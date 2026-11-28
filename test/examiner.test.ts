@@ -731,6 +731,31 @@ describe("a session that writes tasks", () => {
     expect(next.opening).not.toContain("gate not measured");
   });
 
+  it("takes no statement a task held out earlier asked with other data, and frees one whose draft the gate refused", async () => {
+    const s = seat("write", []);
+    const earlier = (taskId: string, base: number, admission: { outcome: string; reason?: string }) => {
+      const task = {
+        taskId,
+        family: "fixture",
+        publicInput: { base, files: [{ path: "a.csv", text: "1" }] },
+        hidden: { seed: 1 },
+      };
+      const version = s.versionOf(taskId, base);
+      append(s.log, PROPOSED, { version, taskId, session: "x-1", task });
+      append(s.log, TASK_ADMISSION, { version, gate: 1, ...admission });
+    };
+    earlier("x-1-001", 7, { outcome: "passed" });
+    earlier("x-1-002", 8, { outcome: "refused", reason: "shape" });
+    const next = writing({ ...s.request, id: "x-2", tasks: [] }, undefined);
+    const regenerated = (base: number, seed: number) => ({ ...instance(base), hidden: { seed } });
+    const said = JSON.stringify(
+      await invoke(toolOf(next), "again", {
+        tasks: [regenerated(7, 2), regenerated(8, 2), regenerated(8, 3)],
+      }),
+    );
+    expect([next.result().puts, said.match(/same statement/gu)?.length]).toEqual([1, 2]);
+  });
+
   it("is told where no objective leaves room, asked for no account of a draft, quotes no archive count, and finishes with a sentence for the log", () => {
     const mode = writing(seat("write", []).request, undefined);
     for (const said of [

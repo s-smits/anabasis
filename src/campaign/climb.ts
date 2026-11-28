@@ -129,6 +129,11 @@ export function starterIn(events: readonly LogEvent[]): string | null {
 
 export const epochsOf = (events: readonly LogEvent[]): Epoch[] => epochsFrom(events, lastReports(events));
 
+export function starterOwed(events: readonly LogEvent[]): boolean {
+  const last = epochsOf(events).at(-1);
+  return last !== undefined && last.reference !== "starter" && last.starter_tally === null;
+}
+
 function epochsFrom(
   events: readonly LogEvent[],
   reports: readonly Reported[],

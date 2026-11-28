@@ -4,7 +4,8 @@
  * and the flags of each move's command. Nothing here knows who makes a move. A paid campaign needs
  * a Referee before it opens, so no rejection it counts goes unruled.
  */
-import { STARTED, startOf } from "#src/campaign/comparison.ts";
+import { starterOwed } from "#src/campaign/climb.ts";
+import { REPORTED, STARTED, startOf } from "#src/campaign/comparison.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { comparisonsOf, cutShort, type Plan } from "#src/campaign/state.ts";
@@ -445,13 +446,14 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
   const wanting = tasksToAskFor(turn.events, turn.plan);
   const tasks = wanting > 0 ? String(wanting) : undefined;
   const reviewer = kind === "write" ? sharedOf(turn).reviewer : [];
-  const reviseFlag = kind === "write" && !opening.revise ? ["--no-revise"] : [];
+  const repairing = eventsOf(turn.events, REPORTED).at(-1)?.event.data.reading === "check-defects";
+  const fixed = !opening.revise || (starterOwed(turn.events) && !repairing);
   return {
     args: [
       ...packOf(values),
       ...seat,
       ...reviewer,
-      ...reviseFlag,
+      ...(kind === "write" && fixed ? ["--no-revise"] : []),
       ...(kind === "draft" ? [] : flag("tasks", tasks)),
     ],
     tasks,

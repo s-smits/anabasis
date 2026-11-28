@@ -238,7 +238,14 @@ export function informative(
 ): boolean {
   const valid = pair[side].filter(Boolean).length;
   if (valid === 0) return knownValidAnswers.has(pair.task);
-  if (valid < pair[side].length || judgedOpen(pair)) return true;
+  return valid < pair[side].length || judgedOpen(pair) || objectiveRoom(pair, side, bests);
+}
+
+export function objectiveRoom(
+  pair: Paired,
+  side: "old" | "fresh",
+  bests: ReadonlyMap<string, number>,
+): boolean {
   const other = pair.objective?.[side === "old" ? "fresh" : "old"] ?? [];
   return gapAgainst(pair, side, [...other, bests.get(pair.task) ?? null]);
 }

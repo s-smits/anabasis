@@ -2,7 +2,7 @@ import {
   carriedBy,
   GAP_FLOOR,
   gainOver,
-  informative,
+  objectiveRoom,
   type Paired,
   pointsOf,
   scoresIn,
@@ -25,7 +25,7 @@ import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, starterIn, tasksByEpoch } from "../campaign/climb.ts";
+import { starterIn, starterOwed, tasksByEpoch } from "../campaign/climb.ts";
 import { reviewInventoryLine, reviewSummariesByTask } from "./reviews.ts";
 
 interface Answered {
@@ -267,11 +267,10 @@ function formatOutcomeLine(
     ...(spreads.length >= 10 &&
     spreads.every((spread) => spread === "every") &&
     pairs.every(
-      (pair) =>
-        pair.objective?.[side].some(isNumber) === true && !informative(pair, side, new Set(), ctx.bests),
+      (pair) => pair.objective?.[side].some(isNumber) === true && !objectiveRoom(pair, side, ctx.bests),
     )
       ? [
-          `All scored tasks passed validity on every attempt, every judged vote tied, and no measured objective gap reached ${String(GAP_FLOOR)} against the other arm or the best known answer; retire easy tasks with retire_tasks before writing harder replacements.`,
+          `All scored tasks passed validity on every attempt and no code-scored objective gap reached ${String(GAP_FLOOR)} against the other arm or the best known answer, so only judged votes can separate the arms on them; retire easy tasks with retire_tasks before writing harder replacements.`,
         ]
       : []),
     ...(paceLine === null ? [] : [paceLine]),
@@ -373,11 +372,8 @@ function promotedLine(events: readonly LogEvent[], since: number, listed: readon
     promotion.kind === "harness.reverted"
       ? "The reference harness was reverted to an earlier harness."
       : `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}.`;
-  const lastEpoch = epochsOf(events).at(-1);
   const owed =
-    promotion.kind === "harness.promoted" &&
-    lastEpoch?.starter_tally === null &&
-    lastEpoch.reference !== "starter"
+    promotion.kind === "harness.promoted" && starterOwed(events)
       ? " Its confirmation comparison against the starter has not run yet and needs fresh unseen tasks written after the promotion."
       : "";
   return `${lead} ${String(before)} of the ${String(listed.length)} tasks listed were held out before then, under the harness it replaced.${owed} Files in your home from sessions before then were written while the harness it replaced was the reference.`;

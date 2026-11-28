@@ -10,7 +10,7 @@ import { candidateDraft, revisionFaults } from "../src/examiner/revise.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
-import { contentOf } from "../src/kernel/history.ts";
+import { statementOf } from "../src/kernel/history.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { endedOf, latestBuilt, promoted } from "../src/kernel/reports.ts";
 import { taskVersion } from "../src/kernel/task.ts";
@@ -815,7 +815,7 @@ describe("successor campaign", () => {
       carried: { sinceStep: 1, attempts: 1, tunedThisEpoch: true },
     });
     expect(parent?.carried.spent).toBeCloseTo(12.5, 4);
-    expect(parent?.lineageTasks).toContain(contentOf(written));
+    expect(parent?.lineageTasks).toContain(statementOf(written));
     expect(budgetLeft(eventsB)?.dollars).toBeCloseTo(37.5, 4);
     expect(stopRule(eventsB).sinceStep).toBe(1);
     expect(riskLines(eventsB).join("\n")).toContain("Carried from parent lineage");
@@ -894,7 +894,7 @@ describe("successor campaign", () => {
 describe("revision in the Examiner session and the campaign loop", () => {
   it("exposes read_exam and revise_exam in writing sessions and ends the session once a revision stands", async () => {
     const dupTask = { family: "fixture", public_input: { base: 7 }, hidden: { seed: 1 } };
-    const dupHash = contentOf({ family: "fixture", publicInput: { base: 7 }, hidden: { seed: 1 } });
+    const dupHash = statementOf({ publicInput: { base: 7, files: [{ path: "a.csv", text: "1" }] } });
     const weights = { ...rubric(codeItem("accuracy", 2), codeItem("depth", 1)) };
     const s = seat("write", [
       call("propose_tasks", { tasks: [dupTask] }),

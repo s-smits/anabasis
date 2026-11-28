@@ -1,6 +1,7 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { type Static, Type } from "typebox";
 import type { Contract } from "../kernel/contract.ts";
+import { DELIVERABLES } from "../kernel/answer-files.ts";
 import { answerImages, extract, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import type { Task } from "../kernel/verify.ts";
@@ -114,6 +115,8 @@ function fairCap(parts: readonly string[], budget: number): number {
   return budget;
 }
 
+const DELIVERED = new RegExp(`^${DELIVERABLES.folder}/`, "u");
+
 async function answerOf(events: readonly LogEvent[], log: string, solve: string, model: Reader["model"]) {
   const verdict = loggedVerdict(events, solve, log);
   if (verdict === null) throw new Error(`solve ${solve} has no answer on record to judge`);
@@ -168,7 +171,7 @@ async function voted(
       path: Type.String({ minLength: 1 }),
     }),
     execute: async (args) => {
-      const image = (args.answer === "A" ? a.images : b.images).get(args.path);
+      const image = (args.answer === "A" ? a.images : b.images).get(args.path.replace(DELIVERED, ""));
       if (image === undefined) throw new Error(`Answer ${args.answer} has no viewable image ${args.path}`);
       return { output: [{ type: "text", text: `Answer ${args.answer}: ${args.path}` }, image] };
     },

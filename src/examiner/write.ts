@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import { openingOf } from "../campaign/opening.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
+import { acceptedAnswers, contentOf, proposalsOf, statementOf, writtenTasks } from "../kernel/history.ts";
 import { poolOf } from "../kernel/reports.ts";
 import {
   append,
@@ -57,6 +57,7 @@ interface Desk {
   proposed: number;
   revised: boolean;
   readonly seen: Map<string, "now" | "earlier">;
+  readonly asked: Set<string>;
   readonly answered: Map<string, { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] }>;
   readonly checked: Map<string, Task>;
   readonly planted: Set<string>;
@@ -177,6 +178,7 @@ async function admitDraft(desk: Desk, instance: Task): Promise<string> {
   if (reason !== null) {
     append(log, "task.state", { version, state: "refused", session });
     desk.refused.push(version);
+    desk.asked.delete(statementOf(instance));
     return `${taskId}: refused: ${reason}`;
   }
   desk.held.push(version);
@@ -208,9 +210,14 @@ function proposeTool(desk: Desk): AgentTool {
     const before = desk.seen.get(content);
     if (before === "now") return "An instance proposed before was not taken again.";
     if (before === "earlier") return "An instance an earlier session wrote was not taken again.";
+    const statement = statementOf(instance);
+    if (desk.asked.has(statement)) {
+      return "An instance was not taken: a task held out in this campaign, or written in the campaign it revises, asks the same statement with other data. Write a new statement.";
+    }
     if (spent(desk)) return "An instance was not taken: this session can propose no further task.";
     if (stop.aborted) return "An instance was not taken: the session has ended.";
     desk.seen.set(content, "now");
+    desk.asked.add(statement);
     desk.proposed += 1;
     return { ...instance, taskId: `${desk.request.id}-${String(desk.proposed).padStart(3, "0")}` };
   };
@@ -226,17 +233,18 @@ function proposeTool(desk: Desk): AgentTool {
         const signal = desk.stop;
         if (supplied(desk)) throw new Error(SUPPLIED);
         if (spent(desk)) throw new Error("This session can propose no further task. Call finish.");
-        const instances = args.tasks.map((given) => {
-          if (!("reference" in given)) return taken(instanceOf("", given), signal);
-          const checked = desk.checked.get(given.reference);
-          return checked === undefined
-            ? `Unknown instance reference ${given.reference}. Known references: ${desk.checked.size === 0 ? "none" : [...desk.checked.keys()].join(", ")}.`
-            : taken(checked, signal);
-        });
-        const used = `${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate in this session.`;
+        const gate = (instance: string | Task) =>
+          isString(instance) ? instance : admitDraft(desk, instance);
         const lines = await Promise.all(
-          instances.map(async (instance) => (isString(instance) ? instance : admitDraft(desk, instance))),
+          args.tasks.map(async (given) => {
+            if (!("reference" in given)) return gate(taken(instanceOf("", given), signal));
+            const checked = desk.checked.get(given.reference);
+            return checked === undefined
+              ? `Unknown instance reference ${given.reference}. Known references: ${desk.checked.size === 0 ? "none" : [...desk.checked.keys()].join(", ")}.`
+              : gate(taken(checked, signal));
+          }),
         );
+        const used = `${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate in this session.`;
         const said = `${lines.join("\n")}\n${used}`;
         if (!supplied(desk)) return text(said);
         const woken = await desk.rest("supplied");
@@ -444,10 +452,12 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
 
 const filed = (desk: Desk): string => (desk.home === undefined ? "" : ` ${FROM_FILE}`);
 
-function admittedDrafts(events: readonly LogEvent[]): Task[] {
-  const admissions = new Set(eventsOf(events, TASK_ADMISSION).map(({ event }) => event.data.version));
+function gatedDrafts(events: readonly LogEvent[]): { readonly task: Task; readonly passed: boolean }[] {
+  const outcomes = new Map(
+    eventsOf(events, TASK_ADMISSION).map(({ event }) => [event.data.version, event.data.outcome]),
+  );
   return proposalsOf(events).flatMap(({ version, task }) =>
-    task !== null && admissions.has(version) ? [task] : [],
+    task !== null && outcomes.has(version) ? [{ task, passed: outcomes.get(version) === "passed" }] : [],
   );
 }
 
@@ -473,7 +483,7 @@ export function writing(
     });
   };
   let told = openedOn(request, before);
-  const lineage = openingOf(before)?.parent?.lineageTasks ?? [];
+  const gated = gatedDrafts(before);
   const desk: Desk = {
     request,
     stop,
@@ -481,9 +491,10 @@ export function writing(
     home,
     proposed: 0,
     revised: false,
-    seen: new Map([
-      ...admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const),
-      ...lineage.map((hash) => [hash, "earlier"] as const),
+    seen: new Map(gated.map(({ task }) => [contentOf(task), "earlier"] as const)),
+    asked: new Set([
+      ...(openingOf(before)?.parent?.lineageTasks ?? []),
+      ...gated.flatMap(({ task, passed }) => (passed ? [statementOf(task)] : [])),
     ]),
     answered: new Map(),
     checked: new Map(),

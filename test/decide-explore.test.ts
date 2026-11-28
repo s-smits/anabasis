@@ -509,23 +509,19 @@ describe("the decision table, searched", () => {
       seen.frontier += Math.sign(pool.frontier.length);
       const promotedAt = activePromotionAt(events);
       const inherited = new Set(taskSets(events.slice(0, Math.max(0, promotedAt))).held);
-      const leftOut = new Set([...pool.awaiting, ...pool.doubted]);
-      expect(pool.frontier.toSorted()).toEqual(
-        held.filter((task) => !inherited.has(task) && !leftOut.has(task)).toSorted(),
-      );
-      expect(pool.practicePool).toEqual(
+      expect(pool.frontier).toEqual(
         held.filter((task) => !inherited.has(task) && !pool.doubted.includes(task)),
       );
-      const order = releaseOrder(events, pool.practicePool, held.length, "seed").map(([task]) => task);
+      const order = releaseOrder(events, pool.frontier, held.length, "seed").map(([task]) => task);
       seen.longOrder += order.length >= 2 ? 1 : 0;
       expect(new Set(order).size).toBe(order.length);
-      expect(order.filter((task) => !pool.practicePool.includes(task))).toEqual([]);
+      expect(order.filter((task) => !pool.frontier.includes(task))).toEqual([]);
       for (const taken of [1, 2]) {
-        const fewer = releaseOrder(events, pool.practicePool, taken, "seed").map(([task]) => task);
+        const fewer = releaseOrder(events, pool.frontier, taken, "seed").map(([task]) => task);
         expect(fewer).toEqual(order.slice(0, taken));
       }
     }
-    // No searched log holds an unruled rejection, so `awaiting` and `doubted` are always empty here.
+    // No searched log holds an unruled rejection, so `doubted` is always empty here.
     expect(Object.values(seen).every((times) => times > 0)).toBe(true);
   });
 
@@ -764,8 +760,8 @@ describe("the decision table, searched", () => {
       }),
     ];
     const pool = poolOf(crossEpoch);
-    expect(pool.practicePool).toEqual(epochTasks);
-    const chosen = releaseOrder(crossEpoch, pool.practicePool, 2, "seed").map(([version]) => version);
+    expect(pool.frontier).toEqual(epochTasks);
+    const chosen = releaseOrder(crossEpoch, pool.frontier, 2, "seed").map(([version]) => version);
     expect(chosen).toEqual(["cur-1", "cur-2"]);
 
     // 2. Small Examiner batches after a comparison release at most half (rounded down) instead of

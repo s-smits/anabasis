@@ -31,7 +31,6 @@ import { SolveAnswerView } from "./solve.tsx";
 
 type Level = 0 | 1 | 2;
 
-const NO_AWAITING: ReadonlySet<string> = new Set();
 const WIDE = "Table row";
 const RULING_KINDS = ["solver-fail", "check-defect", "unclear"] as const;
 
@@ -517,7 +516,6 @@ function SessionDetailView({
               rows={detail.solves}
               reading={reading}
               tier={detail.tier}
-              awaiting={NO_AWAITING}
               show={["task"]}
               onOpen={(id) => enter(navigation, { solve: id })}
             />

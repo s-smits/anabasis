@@ -32,7 +32,6 @@ import { plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
 import { modelNamed } from "../m0/stored-sweep.ts";
 import {
-  awaitingLines,
   campaignLog,
   PROMOTED,
   starter,
@@ -310,7 +309,6 @@ export function printReport(campaign: Campaign, id: string, report: Report): voi
   for (const line of [
     ...reportLines(report),
     ...(said === null ? [] : [`predicted before the first solve: ${said}`, `read: ${report.reading}`]),
-    ...awaitingLines(campaign),
   ]) {
     console.log(line);
   }

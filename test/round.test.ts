@@ -105,7 +105,6 @@ const FAMILIES = new Map([
 const PASS: Ending = { outcome: "pass" };
 const REJECTED: Ending = { outcome: "fail", kind: "rejected" };
 const LATE: Ending = { outcome: "fail", kind: "wall-ended" };
-const UNANSWERED: Ending = { outcome: "fail", kind: "no-answer" };
 const BILLED = 2;
 const NOT_SCORED = "not-scored";
 const NO_STEP = "no-step";
@@ -1722,28 +1721,6 @@ describe("the scored set", () => {
     expect(drawn([...family("c", 2), ...family("b", 2), ...family("a", 6)], 5).toSorted()).toEqual(
       drawn(many, 5).toSorted(),
     );
-  });
-
-  it("leaves out a task with no valid answer after two comparisons and the tasks the reference closed twice, until a person keeps the first", async () => {
-    const s = await setup([], (version) => (version === "s1" ? UNANSWERED : PASS));
-    append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-    await checkpoint(s.paired("g-1"));
-    expect(poolOf(read(s.log)).awaiting).toEqual([]);
-    await checkpoint(s.paired("g-2"));
-    // s2 to s5 were held before the promotion, so with no frontier task left the draw takes none.
-    expect(poolOf(read(s.log))).toMatchObject({ awaiting: ["s1"], frontier: [] });
-    expect(scoredSet(read(s.log), 12, "c")).toEqual({ tasks: [] });
-    // Named for a comparison all the same, it is refused: a name would otherwise be the one way past
-    // the draw.
-    await expect(checkpoint(s.paired("g-3"))).rejects.toThrow(
-      "task s1 waits for a person's label, and is not scored until it has one: tools/campaign/prepare.ts --keep or --infeasible",
-    );
-    append(s.log, TASK_STATE, {
-      version: "s1",
-      state: "held",
-      reason: "a person read the task as feasible",
-    });
-    expect(poolOf(read(s.log)).awaiting).toEqual([]);
   });
 
   it("measures projected frontier overlap against the immediately preceding candidate no-step comparison in the epoch", () => {

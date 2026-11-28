@@ -72,7 +72,7 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
     carried: keyof Measures | null = null,
   ): ScoredTask => {
     const reasons = new Set(
-      [...old, ...fresh].flatMap((row) => (isRejection(row) ? [rulingWithheld(log, row.id, task)] : [])),
+      [...old, ...fresh].flatMap((row) => (isRejection(row) ? [rulingWithheld(log, row.id)] : [])),
     );
     return {
       task,
@@ -202,7 +202,7 @@ export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetai
   const practised = then.released.includes(row.task) && practiceIn(log).has(solve.id);
   const exam = examTier(tier);
   const judged = verdictsIn(log).get(solve.id);
-  const withheld = rulingWithheld(log, solve.id, row.task);
+  const withheld = rulingWithheld(log, solve.id);
   const [load] = Array.isArray(solve.start.load) ? solve.start.load : [];
   const verdict =
     judged === undefined

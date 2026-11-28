@@ -122,7 +122,7 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
     name,
     row(
       "setup",
-      `${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(supply.awaiting)} awaiting human review · ${checker} · reference: ${campaign.reference === null ? "Starter Pack" : called(campaign.reference)}`,
+      `${String(supply.held)} held-out · ${String(supply.released)} practice · ${checker} · reference: ${campaign.reference === null ? "Starter Pack" : called(campaign.reference)}`,
     ),
     ...campaign.steps.map((step) => stepLine(step, now, called)),
     ...(fails.length === 0

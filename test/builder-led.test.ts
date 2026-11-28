@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { short } from "../src/campaign/move.ts";
@@ -1209,7 +1208,6 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
       { ending: "finished" },
       1,
     );
-    expect(["one", "two"].map((world) => supplyOf(logOf(`${STEM}-short-${world}`)).awaiting)).toEqual([7, 7]);
     expect(same).toContain("2 won, 0 lost, 6 tied");
     expect(moved).toBe(same);
   });

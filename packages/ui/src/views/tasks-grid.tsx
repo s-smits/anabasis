@@ -25,14 +25,7 @@ import { OUTCOMES } from "./outcome.ts";
 // the row's note already names its state. The first column and the head stay put while the grid scrolls
 // in its card.
 
-export const AWAITING = "needs human review";
-
 const STATES = ["held", "released", "refused", "disputed"];
-const YES_NO = ["yes", "no"];
-const LABEL_WORDS = new Map([
-  ["yes", "Needs human review"],
-  ["no", "No review needed"],
-]);
 export const STATE_WORDS = new Map<string, string>([
   ["held", "held-out"],
   ["released", "practice"],
@@ -72,8 +65,7 @@ export function outcomeOf(outcome: Outcome): { readonly label: string; readonly 
 }
 
 export function drawWords(draw: TaskDraw | null): string[] {
-  if (draw === null || draw.place === "frontier") return [];
-  return [...(draw.awaitingLabel ? [AWAITING] : []), ...(draw.doubted ? ["quarantined"] : [])];
+  return draw?.place === "doubted" ? ["quarantined"] : [];
 }
 
 function taskNote(row: TaskRow): string {
@@ -124,7 +116,6 @@ function Cell({ cell, state }: { cell: TaskCell | TaskLeftOut | null; state: Tas
 export function TaskGridView({ grid, onOpen }: { grid: TaskGrid; onOpen: (version: string) => void }) {
   const [query, setQuery] = useKept("tasks.search", "");
   const [state, setState] = useKept<readonly string[]>("tasks.state", []);
-  const [label, setLabel] = useKept<readonly string[]>("tasks.label", []);
   if (grid.rows.length === 0) {
     return <NoSignal title="No task yet">No task version has been proposed in this campaign</NoSignal>;
   }
@@ -138,14 +129,6 @@ export function TaskGridView({ grid, onOpen }: { grid: TaskGrid; onOpen: (versio
       set: setState,
       of: (row: TaskRow) => row.state,
       words: STATE_WORDS,
-    },
-    {
-      name: "Human review",
-      every: "All tasks",
-      value: label,
-      set: setLabel,
-      of: (row: TaskRow) => (drawWords(row.draw).includes(AWAITING) ? "yes" : "no"),
-      words: LABEL_WORDS,
     },
   ];
   const searched = grid.rows.filter((row) =>
@@ -172,9 +155,7 @@ export function TaskGridView({ grid, onOpen }: { grid: TaskGrid; onOpen: (versio
               label={name}
               chosen={value}
               onChange={set}
-              values={(name === "Pool" ? STATES : YES_NO).filter(
-                (each) => value.includes(each) || counts.has(each),
-              )}
+              values={STATES.filter((each) => value.includes(each) || counts.has(each))}
               every={{ label: every, detail: String(left.length) }}
               format={(each) => words.get(each) ?? each}
               detail={(each) => String(counts.get(each) ?? 0)}

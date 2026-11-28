@@ -192,12 +192,6 @@ function refuseUnscorable({ tasks }: Terms, log: string): void {
   const twice = tasks.find((version, index) => tasks.indexOf(version) !== index);
   if (twice !== undefined) throw new Error(`task ${twice} is listed twice among the tasks to score`);
   const events = read(log);
-  const waiting = poolOf(events).awaiting.find((version) => tasks.includes(version));
-  if (waiting !== undefined) {
-    throw new Error(
-      `task ${waiting} waits for a person's label, and is not scored until it has one: tools/campaign/prepare.ts --keep or --infeasible`,
-    );
-  }
   const sets = taskSets(events);
   const unfit = tasks.find(
     (version) => !sets.held.includes(version) && sets.states.get(version) !== "disputed",

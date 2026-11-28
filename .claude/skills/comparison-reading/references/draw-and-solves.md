@@ -18,8 +18,7 @@ within an epoch, tasks admitted since the previous comparison started, ordered d
 the contract's hash. Sibling tasks from the same authoring family are included; per-family tallies
 are printed alongside the test (`families` in the report, and `promotion-tuner` replays single-task
 family subsampling via `unit=first`), though family tallies do not gate decisions. The draw excludes
-tasks awaiting review (no valid answer across two comparisons; see "Awaiting task review" in
-`limits-and-room.md`) and marks as **exhausted** any task that the reference solved on every rollout
+doubted tasks and marks as **exhausted** any task that the reference solved on every rollout
 across its last two comparisons (`ownOf`). Only reference solves determine exhaustion, ensuring that
 candidate wins never alter what the Builder observes (rule 3). A task remains open whenever any
 recorded answer beats one of the reference's answers by at least `GAP_FLOOR` (`gapAgainst`). These

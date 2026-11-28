@@ -8,15 +8,12 @@ import {
   stopRule,
   supplyOf,
 } from "../src/campaign/admission.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, eventsOf, type LogEvent, read } from "../src/kernel/log.ts";
 import { ended, solvesIn } from "../src/kernel/solves.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { conditionOf } from "./helpers/logged-round.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
 const STARTER = "starter-h";
@@ -62,18 +59,6 @@ const stoppedLog = (extra: readonly LogEvent[] = []): LogEvent[] => [
   }),
   ...extra,
 ];
-
-const solvePair = (comparison: string, fresh: string, task: string, ending: JsonObject): LogEvent[] =>
-  ([STARTER, fresh] as const).flatMap((harness, i) => {
-    const cond = conditionOf(task, harness);
-    const id = conditionId(cond);
-    const solve = `${comparison}-${task}-${String(i)}`;
-    return [
-      ev("condition.recorded", { id, condition: requireJsonValue(cond) }),
-      ev(SOLVE_STARTED, { solve, condition: id, comparison }),
-      ev(SOLVE_FINISHED, { solve, ending }),
-    ];
-  });
 
 const WANTED = {
   target: 6,
@@ -219,38 +204,7 @@ describe("admission invariants", () => {
     expect(eventsOf(read(overrideLog), "stop.overridden")).toHaveLength(2);
   });
 
-  it("reports awaiting pool notes and enforces admitSession refusals and practice bounds", () => {
-    const setting = settingId(conditionOf("any", "any"));
-    const poolComp = (session: string, fresh: string): LogEvent[] => [
-      ev(COMP_STARTED, { session, old: STARTER, fresh, starter: STARTER }),
-      ...solvePair(session, fresh, "t-0", { outcome: "fail", kind: "no-answer" }),
-      ...solvePair(session, fresh, "t-1", { outcome: "pass" }),
-      ev(COMP_REPORTED, {
-        session,
-        old: STARTER,
-        fresh,
-        starter: STARTER,
-        setting,
-        solves: 1,
-        reading: "no-step",
-        versions: ["t-0", "t-1"],
-        scored: { wins: 0, losses: 0, ties: 2 },
-      }),
-    ];
-    const poolLog = writeLog("comp-pool", [
-      checked(),
-      ...heldTasks(8),
-      ...poolComp("g-1", "h-1"),
-      ...poolComp("g-2", "h-2"),
-    ]);
-    const poolNotes = admitComparison(poolLog, {
-      id: "g-3",
-      wanted: WANTED,
-      seats: "paid",
-      own: () => {},
-    });
-    expect(poolNotes.some((n) => n.includes("waiting for human review"))).toBe(true);
-
+  it("enforces admitSession refusals and practice bounds", () => {
     const unreadNoRel = writeLog("sess-unread-0", [...heldTasks(2)]);
     expect(() => admitSession(unreadNoRel, { id: "s-0", wanted: { cap: null }, seats: "paid" })).toThrow(
       Refused,

@@ -13,7 +13,7 @@ import {
   differenceOf,
 } from "./compare.ts";
 import { failWrongPasses, proposalsOf, wrongPasses, wrongPassesIn } from "./history.ts";
-import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "./log.ts";
+import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { passed, ranUnder, rejected, standsOf } from "./solves.ts";
 import { howOftenValid } from "./size.ts";
 import { taskSets } from "./task.ts";
@@ -49,7 +49,7 @@ interface TaskRecord {
   readonly version: string;
   readonly held: boolean;
   heldAt: number;
-  validAnswer: "independent" | "known" | "none";
+  validAnswer: boolean;
   best: number | null;
   bestScores: Readonly<Record<string, number>> | null;
   readonly tallied: TaskReading[];
@@ -284,7 +284,7 @@ function taskRecords(events: readonly LogEvent[]) {
       version,
       held: held.has(version),
       heldAt: -1,
-      validAnswer: "none",
+      validAnswer: false,
       best: null,
       bestScores: null,
       tallied: [],
@@ -294,19 +294,13 @@ function taskRecords(events: readonly LogEvent[]) {
     records.set(version, made);
     return made;
   };
-  const references = new Set<unknown>([referenceOf(events)]);
   for (const { index, event } of eventsOf(events, RECORD_KINDS)) {
     const { kind, data } = event;
-    if (isReferenceChange(kind)) {
-      references.add(data.harness);
-      references.add(data.from);
-      continue;
-    }
     if (!isString(data.version)) continue;
     if (kind === "task.state" && data.state === "held") recordOf(data.version).heldAt = index;
     const referenceValidAtGate = kind === "task.gate" ? asRecord(data.reference)?.valid : undefined;
     if (kind === "task.feasible" || (isNumber(referenceValidAtGate) && referenceValidAtGate > 0)) {
-      recordOf(data.version).validAnswer = "independent";
+      recordOf(data.version).validAnswer = true;
     }
     if (kind !== "task.feasible") continue;
     const obj = asRecord(data.objective);
@@ -327,11 +321,7 @@ function taskRecords(events: readonly LogEvent[]) {
   for (const solve of ranUnder(events)) {
     const { task, harness } = solve.under;
     const { comparison } = solve.start;
-    if (passed(solve) === true && !wrong.has(solve.id)) {
-      const record = recordOf(task);
-      record.validAnswer =
-        references.has(harness) || record.validAnswer === "independent" ? "independent" : "known";
-    }
+    if (passed(solve) === true && !wrong.has(solve.id)) recordOf(task).validAnswer = true;
     if (!isString(comparison)) continue;
     const key = solveKey(comparison, task, harness);
     if (rejected(solve.ending)) rejectedIn.set(key, [...(rejectedIn.get(key) ?? []), solve.id]);
@@ -376,26 +366,15 @@ function addReportReadings(
 export function poolOf(events: readonly LogEvent[]) {
   const { records, held } = taskRecords(events);
   const heldRecords = records.filter((record) => record.held);
-  const awaiting = orderedBy(heldRecords, ({ validAnswer, heldAt, tallied }) =>
-    validAnswer === "independent"
-      ? undefined
-      : runStart(tallied.filter(({ validity, index }) => validity !== null && index >= heldAt)),
-  );
   const doubted = orderedBy(heldRecords, ({ doubtedAt, heldAt, tallied }) =>
     doubtedAt > heldAt && doubtedAt > (tallied.at(-1)?.index ?? -1) ? doubtedAt : undefined,
   );
-  const leftOut = new Set([...awaiting, ...doubted]);
   const prior = new Set(beforePromotion(events).held);
-  const current = held.filter((task) => !prior.has(task));
   const doubtedSet = new Set(doubted);
   return {
-    frontier: current.filter((task) => !leftOut.has(task)),
-    practicePool: current.filter((task) => !doubtedSet.has(task)),
-    awaiting,
+    frontier: held.filter((task) => !prior.has(task) && !doubtedSet.has(task)),
     doubted,
-    feasible: new Set(
-      records.flatMap(({ version, validAnswer }) => (validAnswer === "none" ? [] : [version])),
-    ),
+    feasible: new Set(records.flatMap(({ version, validAnswer }) => (validAnswer ? [version] : []))),
     bests: new Map(records.flatMap(({ version, best }) => (best === null ? [] : [[version, best] as const]))),
     bestScores: new Map(
       records.flatMap(({ version, bestScores }) =>

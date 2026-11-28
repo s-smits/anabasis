@@ -17,7 +17,6 @@ import { openingOf } from "./opening.ts";
 
 export interface Supply {
   readonly held: number;
-  readonly awaiting: number;
   readonly released: number;
   readonly faults: number | null;
   readonly frozen: boolean;
@@ -72,11 +71,10 @@ export function billedRate(solves: ReturnType<typeof ended>): number | null {
 }
 
 export function supplyOf(events: readonly LogEvent[]): Supply {
-  const { frontier, awaiting } = poolOf(events);
+  const { frontier } = poolOf(events);
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
   return {
     held: frontier.length,
-    awaiting: awaiting.length,
     released: taskSets(events).released.length,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
@@ -178,10 +176,6 @@ function comparisonAdmission(supply: Supply, wanted: Wanted): Admission {
       `${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(scored)} ready to score`,
       ...sizeLines(scored, wanted.level),
       ...holding([
-        [
-          supply.awaiting > 0,
-          `${String(supply.awaiting)} evaluation task(s) waiting for human review and excluded from scoring (tools/campaign/prepare.ts)`,
-        ],
         [wanted.builds && supply.released === 0, UNRELEASED],
         faultNote(supply),
         [

@@ -5,7 +5,7 @@ Read this reference before adding log events or readers, or before moving a camp
 
 Four authoritative folds read campaign state from the log: task status (`held`, `released`,
 `refused`, `disputed`, with legacy `ladder` read as `held`) in `src/kernel/task.ts`; paired
-comparison outcomes in `src/kernel/compare.ts`; the stop rule, tasks awaiting human labels, and
+comparison outcomes in `src/kernel/compare.ts`; the stop rule, the held-out pool, and
 cumulative spend in `src/kernel/reports.ts`; and per-seat execution traces (`solve.turn`,
 `solve.call`, and session turns) exclusively in `src/kernel/trace.ts`.
 

@@ -651,7 +651,7 @@ describe("a round", () => {
     expect(began).toBeGreaterThan(kinds.indexOf("build.finished"));
     expect(kinds.slice(began).filter((kind) => kind === "solve.started")).toHaveLength(16);
     expect(latestBuilt(read(s.log))).toBe(report.fresh);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 1, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
     expect(HELD.map((version) => taskStates(read(s.log)).get(version))).toEqual(copies(4, "held"));
     expect(await s.built()).toEqual(report);
     expect(s.sessions()).toBe(1);
@@ -676,7 +676,7 @@ describe("a round", () => {
     expect(s.of("build.started")[0]).toMatchObject({ parent: s.starter.digest });
     expect(s.asked).toHaveLength(16);
     expect(s.asked.every(({ side }) => side !== "old")).toBe(true);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 1, sinceStep: 1, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 1, stop: false });
     await expect(checkpoint(s.compare("aa", { fresh: { dir: s.parent, digest: s.old } }))).rejects.toThrow(
       "a comparison sets two harnesses against each other, and both sides are",
     );
@@ -727,7 +727,7 @@ describe("a round", () => {
     });
     expect(s.asked).toHaveLength(16);
     expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED });
-    expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 0 });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
     expect(asked.others).toEqual([]);
@@ -1078,7 +1078,7 @@ describe("a round", () => {
       );
       expect(() => settleReading(defect.log, "b-1", new Map())).toThrow("is settled already");
       expect(defect.of(COMPARISON_REPORTED)).toHaveLength(2);
-      expect(stopRule(read(defect.log))).toMatchObject({ checkpoints: 1, sinceStep: 1 });
+      expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 1 });
 
       const earned = await ruledOn();
       await earned.built("b-2");
@@ -1386,7 +1386,7 @@ describe("a round", () => {
     expect(reached.filter((version) => version in ruled)).toHaveLength(2);
     expect(last in ruled).toBe(true);
     expect(s.asked.filter(({ version }) => version === last)).toHaveLength(1);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 0, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
   });
 
   it("counts towards the stop only the comparisons that left room: three harnesses without a step stop at the improvement patience, and none counts where nobody answered or every answer was valid", async () => {
@@ -1400,7 +1400,7 @@ describe("a round", () => {
         const report = await s.built(id);
         expect(report).toMatchObject({ scored: { wins: 0, losses: 0, ties: 4 }, reading: NO_STEP });
         // Patience is six by default (`PATIENCE`), so three harnesses without a step stop nothing here.
-        expect(stopRule(read(s.log))).toEqual({ checkpoints: index + 1, sinceStep: index + 1, stop: false });
+        expect(stopRule(read(s.log))).toEqual({ sinceStep: index + 1, stop: false });
         const three = {
           at: "2026-10-09T00:00:00.000Z",
           kind: "campaign.opened",
@@ -1425,7 +1425,7 @@ describe("a round", () => {
         valid: { old: valid, fresh: valid, informative: { old: 0, fresh: 0 } },
         reading: NO_STEP,
       });
-      expect(stopRule(read(s.log))).toEqual({ checkpoints: 0, sinceStep: 0, stop: false });
+      expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
     }
   });
 
@@ -1522,7 +1522,7 @@ describe("a standalone comparison", () => {
       }
       expect(report).toMatchObject({ scored: null, versions: [], capped: true, reading: NOT_SCORED });
       expect(s.of(COMPARISON_STARTED)[0]).toMatchObject({ cap });
-      expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 0 });
+      expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
       expect(await checkpoint(s.paired("g0", { cap, concurrency }))).toEqual(report);
       expect(s.asked).toHaveLength(solves);
     }
@@ -1587,7 +1587,7 @@ describe("a session with no comparison after it", () => {
     const report = await checkpoint(s.compare("g-1", { fresh: second.kept ?? s.starter }));
     expect(report).toMatchObject({ reading: "step", fresh: second.kept?.digest, old: s.old });
     expect(s.of(COMPARISON_STARTED)).toHaveLength(1);
-    expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 1, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0, stop: false });
   });
 
   it("starts no practice solve its dollar cap holds no reserve for, and says so as a count", async () => {

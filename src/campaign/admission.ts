@@ -1,19 +1,18 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
 import { sweepOf } from "../kernel/compare.ts";
-import { append, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import {
   activePromotionAt,
   type Cap,
-  INTERRUPTED,
+  evalHeadroom,
   lastReports,
   patienceOf,
   poolOf,
-  evalHeadroom,
 } from "../kernel/reports.ts";
-import { ended, practiceRan, rejectionAside, solvesIn, standsOf } from "../kernel/solves.ts";
+import { ended, solvesIn } from "../kernel/solves.ts";
 import { sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import { isNumber } from "../meta/json-shape.ts";
 import { openingOf } from "./opening.ts";
 
 export interface Supply {
@@ -61,7 +60,6 @@ interface Admission {
 export const EXAMINE = "tools/eval/examine.ts";
 const MARGIN = 2;
 const STARTED = "comparison.started";
-const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
 const UNREAD =
   "the campaign's checker has never been read: run tools/eval/accept.ts, which puts every control and the do-nothing answer to the checks and says what each check has been seen to do";
 const UNRELEASED = "no task is released: the Builder has nothing to practise on";
@@ -88,60 +86,21 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
 }
 
 export function stopRule(events: readonly LogEvent[]) {
-  const stands = standsOf(events);
-  const failed = practiceRan(events).filter(
-    (solve) => solve.ending?.outcome === "fail" && !rejectionAside(events, solve, stands),
-  );
-  const whole = ({ data }: LogEvent, harness: "changed" | "unchanged") =>
-    data.changed === (harness === "changed") && !INTERRUPTED.has(data.ended);
-  const finishes = eventsOf(events, "build.finished");
-  const starts = eventsOf(events, "build.started");
-  const changes = eventsOf(events, REFERENCE_KINDS);
-  const builtHarnesses = new Set([
-    ...eventsOf(events, "build.checkpoint").map(({ event }) => event.data.harness),
-    ...finishes.flatMap(({ event }) => (whole(event, "changed") ? [event.data.harness] : [])),
-  ]);
-  const declined = finishes.flatMap(({ index, event: each }) => {
-    if (!whole(each, "unchanged")) return [];
-    const from =
-      starts.findLast(({ index: at, event }) => at < index && event.data.session === each.data.session)
-        ?.index ?? -1;
-    const epoch = changes.findLast(({ index: at }) => at < index)?.index ?? -1;
-    return failed.some(({ started }) => started > Math.max(from, epoch) && started < index)
-      ? [{ index, step: false }]
-      : [];
-  });
-  const revertedHarnesses = new Set(
-    eventsOf(events, "harness.reverted").flatMap(({ event: { data } }) =>
-      isString(data.from) ? [data.from] : [],
-    ),
-  );
-  const pairs = new Map<string, { index: number; step: boolean; counts: boolean }>();
-  for (const { index, data } of lastReports(events)) {
-    const { old, fresh, versions } = data;
-    const tallied = asRecord(data.scored) !== null && Array.isArray(versions) && versions.length > 0;
-    if (!tallied || !isString(fresh) || !builtHarnesses.has(fresh)) continue;
-    const pair = `${fresh} ${isString(old) ? old : ""}`;
-    const earlier = pairs.get(pair);
-    const step = (earlier?.step === true || data.reading === "step") && !revertedHarnesses.has(fresh);
-    const counts = earlier?.counts === true || data.reading === "step" || evalHeadroom(data) === "room";
-    pairs.set(pair, { index: earlier?.index ?? index, step, counts });
-  }
-  const moves = [...pairs.values().filter(({ counts }) => counts), ...declined].toSorted(
-    (one, other) => one.index - other.index,
-  );
   const activeAt = activePromotionAt(events);
-  const reverts = eventsOf(events, "harness.reverted").filter(
-    ({ index, event: { data } }) => index > activeAt && isString(data.from) && builtHarnesses.has(data.from),
+  const reverts = eventsOf(events, "harness.reverted").filter(({ index }) => index > activeAt);
+  const floor = Math.max(activeAt, reverts.at(-1)?.index ?? -1);
+  const moves = lastReports(events).filter(
+    ({ index, data }) =>
+      index > floor &&
+      data.fresh !== data.starter &&
+      Array.isArray(data.versions) &&
+      data.versions.length > 0 &&
+      (data.reading === "step" || evalHeadroom(data) === "room"),
   );
-  const lastRevertAt = reverts.at(-1)?.index ?? -1;
-  const patienceFloor = Math.max(activeAt, lastRevertAt);
-  const epoch = moves.filter(({ index }) => index > patienceFloor);
-  const lastStep = epoch.findLastIndex(({ step }) => step);
-  const carried =
-    patienceFloor === -1 && lastStep === -1 ? (openingOf(events)?.parent?.carried.sinceStep ?? 0) : 0;
-  const sinceStep = epoch.length - 1 - lastStep + carried + (lastStep === -1 ? reverts.length : 0);
-  return { checkpoints: moves.length, sinceStep, stop: sinceStep >= patienceOf(events) };
+  const lastStep = moves.findLastIndex(({ data }) => data.reading === "step");
+  const carried = floor === -1 && lastStep === -1 ? (openingOf(events)?.parent?.carried.sinceStep ?? 0) : 0;
+  const sinceStep = moves.length - 1 - lastStep + carried + (lastStep === -1 ? reverts.length : 0);
+  return { sinceStep, stop: sinceStep >= patienceOf(events) };
 }
 
 export const comparisonFloor = (level: number): number => sweepOf(level) + MARGIN;
@@ -154,7 +113,7 @@ function sizeOf(supply: Supply, wanted: Pick<Wanted, "target" | "level" | "solve
 }
 
 function stopVerdict({ stop }: Supply, pastStop: string | undefined) {
-  const after = `${String(stop.sinceStep)} moves that could have shown a gain`;
+  const after = `${String(stop.sinceStep)} comparisons that left room to gain, and reverts,`;
   return {
     refuses: stop.stop && pastStop === undefined,
     why: `${after} in a row since the last promotion showed no improvement (patience limit reached under --patience). Pass --past-stop "<why>" to continue anyway`,
@@ -286,8 +245,7 @@ function admitStart(
   if (own !== null) own();
   const overridden = eventsOf(events, "stop.overridden").some(({ event }) => event.data.session === id);
   if (supply.stop.stop && pastStop !== undefined && !overridden) {
-    const { checkpoints, sinceStep } = supply.stop;
-    append(log, "stop.overridden", { session: id, reason: pastStop, checkpoints, sinceStep });
+    append(log, "stop.overridden", { session: id, reason: pastStop, sinceStep: supply.stop.sinceStep });
   }
   return [...notes];
 }

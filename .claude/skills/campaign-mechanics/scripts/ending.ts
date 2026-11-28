@@ -45,7 +45,7 @@ function standingOf(events: readonly LogEvent[]) {
   const crashes = crashedRun(events);
   return {
     left: plan.left,
-    patience: { since: stop.sinceStep, of: plan.patience, counted: stop.checkpoints, spent: stop.stop },
+    patience: { since: stop.sinceStep, of: plan.patience, spent: stop.stop },
     supply: { count: supplyRun(events, plan), of: plan.patience },
     crashes: { count: crashes.count, of: CRASHES_IN_A_ROW, last: crashes.crash },
     idle: { count: idleOf(events), of: IDLE },
@@ -89,7 +89,7 @@ function standingLines({
     left === null
       ? "budget: the opening names no total"
       : `budget: $${left.dollars.toFixed(2)} left, a solve held at $${String(left.reserve)}${left.dollars < left.reserve ? " (spent)" : ""}`,
-    `improvement patience: ${String(patience.since)} of ${String(patience.of)} since the last step, ${plural(patience.counted, "counted move")} in all${patience.spent ? " (spent)" : ""}`,
+    `improvement patience: ${String(patience.since)} of ${String(patience.of)} since the last step${patience.spent ? " (spent)" : ""}`,
     `supply patience: ${String(supply.count)} of ${String(supply.of)} readings in a row left nothing to gain`,
     `crashed sessions in a row: ${String(crashes.count)} of ${String(crashes.of)}${crashes.last === null ? "" : `, the last: ${crashes.last}`}`,
     `idle conversations in a row: ${String(idle.count)} of ${String(idle.of)}`,

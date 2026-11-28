@@ -671,7 +671,7 @@ describe("the decision table, searched", () => {
         aside: [],
       }),
     ];
-    expect(stopRule(sticky)).toMatchObject({ checkpoints: 1, sinceStep: 1 });
+    expect(stopRule(sticky)).toMatchObject({ sinceStep: 1 });
   });
 
   const cond = (task: string, harness: string) => {
@@ -694,102 +694,6 @@ describe("the decision table, searched", () => {
     const id = conditionId(condition);
     return { id, setting: settingId(condition), recorded: event("condition.recorded", { id, condition }) };
   };
-
-  it("counts unchanged Builder sessions with in-epoch practice failures toward stopRule, in chronological order with comparisons", () => {
-    const pCond = cond("p-1", STARTER);
-    let seq = 0;
-    const practice = (
-      outcome: "pass" | "fail",
-      ruling: "solver-fail" | "check-defect" = "solver-fail",
-    ): LogEvent[] => {
-      const solve = `ps-${String(++seq)}`;
-      return [
-        event("solve.started", { solve, condition: pCond.id }),
-        event("solve.finished", {
-          solve,
-          ending: outcome === "pass" ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" },
-        }),
-        ...(outcome === "fail" ? [event("referee.finding", { solve, ruling })] : []),
-      ];
-    };
-    const buildStart = (session: string) => event("build.started", { session });
-    const buildFin = (session: string, changed: boolean, ended = "finished") =>
-      event("build.finished", { session, harness: STARTER, changed, ended });
-    const stepReport = (session: string, harness: string): LogEvent[] => [
-      event("build.checkpoint", { session: `c-${session}`, harness }),
-      event(REPORTED_EVENT, {
-        session,
-        old: STARTER,
-        fresh: harness,
-        starter: STARTER,
-        versions: ["t-1"],
-        reading: "step",
-        scored: { wins: 1, losses: 0, ties: 0 },
-        valid: { old: [1, 0], fresh: [0, 1], informative: { old: 1, fresh: 1 } },
-        aside: [],
-      }),
-    ];
-    const base: LogEvent[] = [pCond.recorded];
-
-    const declinedBeforeStep: LogEvent[] = [
-      ...base,
-      buildStart("b-1"),
-      ...practice("fail"),
-      buildStart("b-other"),
-      buildFin("b-1", false),
-      ...stepReport("g-1", "h1"),
-    ];
-    expect(stopRule(declinedBeforeStep)).toEqual({ checkpoints: 2, sinceStep: 0, stop: false });
-
-    const declinedAfterStep: LogEvent[] = [
-      ...base,
-      ...stepReport("g-1", "h1"),
-      buildStart("b-2"),
-      ...practice("fail"),
-      buildFin("b-2", false),
-    ];
-    expect(stopRule(declinedAfterStep)).toEqual({ checkpoints: 2, sinceStep: 1, stop: false });
-
-    for (const ignored of [
-      [...base, buildStart("b-1"), ...practice("pass"), buildFin("b-1", false)],
-      [...base, buildStart("b-1"), ...practice("fail", "check-defect"), buildFin("b-1", false)],
-      [...base, ...practice("fail"), buildStart("b-1"), buildFin("b-1", false)],
-      [...base, buildStart("b-1"), buildFin("b-1", false), ...practice("fail")],
-      [
-        ...base,
-        buildStart("b-1"),
-        ...practice("fail"),
-        event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
-        buildFin("b-1", false),
-      ],
-      [
-        ...base,
-        buildStart("b-1"),
-        ...practice("fail"),
-        event("harness.reverted", { harness: STARTER, from: "h1" }),
-        buildFin("b-1", false),
-      ],
-      [...base, buildStart("b-1"), ...practice("fail"), buildFin("b-1", false, "crashed")],
-      [...base, buildStart("b-1"), ...practice("fail"), buildFin("b-1", false, "killed")],
-      [...base, buildStart("b-1"), ...practice("fail"), buildFin("b-1", true)],
-      [
-        ...base,
-        event("build.checkpoint", { session: "b-1", harness: "h1" }),
-        event(REPORTED_EVENT, {
-          session: "g-empty",
-          old: STARTER,
-          fresh: "h1",
-          starter: STARTER,
-          versions: [],
-          reading: "no-step",
-          scored: { wins: 0, losses: 0, ties: 0 },
-          valid: { old: [0, 0], fresh: [0, 0], informative: { old: 1, fresh: 1 } },
-        }),
-      ],
-    ] as const) {
-      expect(stopRule(ignored)).toEqual({ checkpoints: 0, sinceStep: 0, stop: false });
-    }
-  });
 
   it("keeps prior-epoch tasks out of practicePool and releaseOrder's failed half, and caps small batches at half", () => {
     const solve = (id: string, condition: string, comparison: string, outcome: "pass" | "fail") => [
@@ -1069,18 +973,18 @@ describe("the decision table, searched", () => {
       reportRow("g-3", "h3", "step"),
       event(PROMOTED_EVENT, { harness: "h3", from: STARTER, rests: [] }),
     ];
-    expect(stopRule(beforeRevert)).toEqual({ checkpoints: 3, sinceStep: 0, stop: false });
+    expect(stopRule(beforeRevert)).toEqual({ sinceStep: 0, stop: false });
     const afterRevert: LogEvent[] = [
       ...beforeRevert,
       event(REVERTED_EVENT, { harness: STARTER, from: "h3", reason: "unconfirmed" }),
     ];
-    expect(stopRule(afterRevert)).toEqual({ checkpoints: 3, sinceStep: 1, stop: false });
+    expect(stopRule(afterRevert)).toEqual({ sinceStep: 1, stop: false });
     const afterOneMore: LogEvent[] = [
       ...afterRevert,
       event(CHECKPOINT_EVENT, { session: "b-4", harness: "h4" }),
       reportRow("g-4", "h4", "no-step"),
     ];
-    expect(stopRule(afterOneMore)).toEqual({ checkpoints: 4, sinceStep: 2, stop: false });
+    expect(stopRule(afterOneMore)).toEqual({ sinceStep: 2, stop: false });
     const threeReverts: LogEvent[] = [
       ...afterRevert,
       event(CHECKPOINT_EVENT, { session: "b-4", harness: "h4" }),
@@ -1092,7 +996,7 @@ describe("the decision table, searched", () => {
       event(PROMOTED_EVENT, { harness: "h5", from: STARTER, rests: [] }),
       event(REVERTED_EVENT, { harness: STARTER, from: "h5", reason: "unconfirmed" }),
     ];
-    expect(stopRule(threeReverts)).toEqual({ checkpoints: 5, sinceStep: 3, stop: true });
+    expect(stopRule(threeReverts)).toEqual({ sinceStep: 3, stop: true });
   });
 
   it("releases whole families atomically while preserving both held-out floor and failed-half holdback", () => {

@@ -99,7 +99,8 @@ export function stopRule(events: readonly LogEvent[]) {
   );
   const lastStep = moves.findLastIndex(({ data }) => data.reading === "step");
   const carried = floor === -1 && lastStep === -1 ? (openingOf(events)?.parent?.carried.sinceStep ?? 0) : 0;
-  const sinceStep = moves.length - 1 - lastStep + carried + (lastStep === -1 ? reverts.length : 0);
+  const candidates = new Set(moves.slice(lastStep + 1).map(({ data }) => data.fresh));
+  const sinceStep = candidates.size + carried + (lastStep === -1 ? reverts.length : 0);
   return { sinceStep, stop: sinceStep >= patienceOf(events) };
 }
 
@@ -113,7 +114,7 @@ function sizeOf(supply: Supply, wanted: Pick<Wanted, "target" | "level" | "solve
 }
 
 function stopVerdict({ stop }: Supply, pastStop: string | undefined) {
-  const after = `${String(stop.sinceStep)} comparisons that left room to gain, and reverts,`;
+  const after = `${String(stop.sinceStep)} candidate harnesses compared with room left to gain, and reverts,`;
   return {
     refuses: stop.stop && pastStop === undefined,
     why: `${after} in a row since the last promotion showed no improvement (patience limit reached under --patience). Pass --past-stop "<why>" to continue anyway`,

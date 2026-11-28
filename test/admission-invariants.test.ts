@@ -296,8 +296,8 @@ describe("admission invariants", () => {
     expect(cleanNotes.some((n) => n.includes("fault(s)"))).toBe(false);
   });
 
-  it("counts moves since the epoch's last step, adding a parent's count only before any step or promotion, over every log of up to four moves", () => {
-    const moves = ["step", "flat", "promote"] as const;
+  it("counts distinct harnesses compared since the epoch's last step, adding a parent's count only before any step or promotion, over every log of up to four moves", () => {
+    const moves = ["step", "flat", "again", "promote"] as const;
     const logsOf = (length: number): (typeof moves)[number][][] =>
       length === 0 ? [[]] : logsOf(length - 1).flatMap((head) => moves.map((one) => [...head, one]));
     const opened = (carried: number | null) =>
@@ -317,10 +317,14 @@ describe("admission invariants", () => {
     let logs = 0;
     for (const carried of [null, 0, 3]) {
       for (const order of [0, 1, 2, 3, 4].flatMap(logsOf)) {
+        let previous = "h-none";
+        const names = order.map((move, at) =>
+          move === "again" || move === "promote" ? previous : (previous = `h-${String(at)}`),
+        );
         const log = [
           ...opened(carried),
           ...order.flatMap((move, at) => {
-            const harness = `h-${String(at)}`;
+            const harness = names[at] ?? "";
             return move === "promote"
               ? [ev("harness.promoted", { harness: `p-${String(at)}`, from: STARTER })]
               : [
@@ -340,12 +344,12 @@ describe("admission invariants", () => {
         const promotedAt = order.lastIndexOf("promote");
         const epoch = order.slice(promotedAt + 1);
         const lastStep = epoch.lastIndexOf("step");
-        const since = epoch.length - 1 - lastStep;
+        const since = new Set(names.slice(promotedAt + 1).slice(lastStep + 1)).size;
         const inherited = promotedAt === -1 && lastStep === -1 ? (carried ?? 0) : 0;
         expect(stopRule(log).sinceStep).toBe(since + inherited);
         logs += 1;
       }
     }
-    expect(logs).toBe(3 * (1 + 3 + 9 + 27 + 81));
+    expect(logs).toBe(3 * (1 + 4 + 16 + 64 + 256));
   });
 });

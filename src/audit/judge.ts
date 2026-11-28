@@ -236,10 +236,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
         votes === null
           ? null
           : Object.fromEntries(
-              criteria.map(({ id: one }) => {
-                const vote = VOTE.get(votes[one] ?? "");
-                return [one, vote === undefined ? null : vote * (aIsFirst ? 1 : -1)];
-              }),
+              criteria.map(({ id: one }) => [one, (VOTE.get(votes[one] ?? "") ?? 0) * (aIsFirst ? 1 : -1)]),
             );
       return { status: "fulfilled" as const, value: { voteId, signs, meter } };
     } catch (error) {
@@ -262,9 +259,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
     },
     ...spendOf(passes.map(({ meter }) => meter)),
   };
-  const complete = passes.filter(
-    (pass) => pass.signs !== null && criteria.every(({ id: one }) => isNumber(pass.signs?.[one])),
-  );
+  const complete = passes.filter((pass) => pass.signs !== null);
   if (complete.length < settled.length) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
     const failed =
@@ -276,7 +271,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
   const signsFor = (one: string) => complete.map((pass) => pass.signs?.[one] ?? 0);
   const mean = (one: string) => {
     const own = signsFor(one);
-    return own.reduce((sum, sign) => sum + sign, 0) / Math.max(1, own.length);
+    return own.reduce((sum, sign) => sum + sign, 0) / own.length;
   };
   const weight = scored.reduce((sum, { weight: own }) => sum + own, 0);
   append(given.log, PAIRED, {

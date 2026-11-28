@@ -86,7 +86,7 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
 export function stopRule(events: readonly LogEvent[]) {
   const activeAt = activePromotionAt(events);
   const reverts = eventsOf(events, "harness.reverted").filter(({ index }) => index > activeAt);
-  const floor = Math.max(activeAt, reverts.at(-1)?.index ?? -1);
+  const floor = reverts.at(-1)?.index ?? activeAt;
   const moves = lastReports(events).filter(
     ({ index, data }) =>
       index > floor &&

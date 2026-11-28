@@ -821,8 +821,8 @@ describe("the decision table, searched", () => {
   it("wakes Examiner on supply saturation without granting repeat-compare permission or excusing patience", () => {
     const tasks = Array.from({ length: 12 }, (_, index) => `sat-${String(index + 1)}`);
     const setting = cond("sat-1", STARTER).setting;
-    const makeRun = (solvesPerArm: number, refSide: "old" | "fresh") => {
-      const oldH = refSide === "old" ? STARTER : "h1";
+    const makeRun = (solvesPerArm: number, refSide: "old" | "fresh", reference = STARTER) => {
+      const oldH = refSide === "old" ? reference : "h1";
       const freshH = refSide === "old" ? "h1" : STARTER;
       const solveEvents: LogEvent[] = [];
       for (const task of tasks) {
@@ -855,6 +855,12 @@ describe("the decision table, searched", () => {
       }
       const events: LogEvent[] = [
         event("checker.read", { contract: "c", checks: "k", faults: [] }),
+        ...(reference === STARTER
+          ? []
+          : [
+              event(PROMOTED_EVENT, { harness: reference }),
+              event("exam.finished", { session: "x-2", ended: "finished" }),
+            ]),
         ...tasks.flatMap(heldOut),
         event("build.finished", { session: "b-1", harness: "h1", changed: true, ended: "finished" }),
         event("comparison.started", {
@@ -900,6 +906,12 @@ describe("the decision table, searched", () => {
     expect(wake.move).toBe("examine");
     expect(wake.code).toBe("no-room");
     expect(stopRule(even).sinceStep).toBe(1);
+    const owed = nextAction(makeRun(2, "old", "h0"), {
+      ...PLAN,
+      practice: 0,
+      wanted: { target: 12, level: 0.1, solves: 2 },
+    });
+    expect([owed.move, owed.move === "compare" ? owed.fresh : null]).toEqual(["compare", "starter"]);
 
     const afterExam: LogEvent[] = [
       ...even,

@@ -116,7 +116,6 @@ function refuseInfeasible(
     readonly record: Recorder;
   },
 ): void {
-  if (input.taskIds.length === 0) return;
   const versionById = new Map<string, string>();
   for (const [version, task] of packages) {
     if (!versionById.has(task.taskId)) versionById.set(task.taskId, version);

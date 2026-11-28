@@ -64,7 +64,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import type { AuditFinding, Ruling } from "../src/audit/auditor.ts";
 import { text, tool } from "../src/tools/answer.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { arrayWith, copies, objectWith } from "./helpers/matchers.ts";
+import { copies, objectWith } from "./helpers/matchers.ts";
 
 const COMPARISON_REPORTED = "comparison.reported";
 const COMPARISON_STARTED = "comparison.started";
@@ -272,7 +272,6 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
     reference: { dir: parent, digest: old },
     starter,
     tasks: HELD,
-    retained: [],
     get setting() {
       return settingId(condition("any", "any"));
     },
@@ -646,7 +645,6 @@ describe("a round", () => {
         level: 0.1,
         cap: null,
         tasks: HELD,
-        retained: [],
       },
     ]);
     const kinds = read(s.log).map(({ kind }) => kind);
@@ -1439,7 +1437,6 @@ describe("a round", () => {
       [{ tasks: ["s5"] }, "task s5 is released, and only a held-out task is scored"],
       [{ tasks: ["s9"] }, "task s9 is not proposed, and only a held-out task is scored"],
       [{ tasks: [] }, "no task to score"],
-      [{ retained: ["s9"] }, "retained task s9 is not among the tasks to score"],
       [{ concurrency: Number("four") }, "whole numbers"],
       [{ solves: 0 }, "whole numbers"],
       [{ level: 10 }, "level lies between 0 and 1"],
@@ -1469,33 +1466,6 @@ describe("a standalone comparison", () => {
     expect(s.asked.filter(({ side }) => side === "old")).toHaveLength(8);
     expect(s.asked.filter(({ side }) => side === "starter")).toHaveLength(8);
     expect((await checkpoint(s.compare("g3", { solves: 1 }))).noise).toBeNull();
-  });
-
-  it("reads the frontier and the retained tasks in one test, on sets fixed before its first solve", async () => {
-    // Read as one test, 4-1 by as many pairs is no step, not a 4-0 frontier step with the retained loss
-    // in a second test. The reference answers s1 in every solve and nothing else.
-    const s = await setup([], (version, side) => ((version === "s1") === (side === "old") ? PASS : LATE));
-    append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-    for (const version of ["s6", "s7", "s8", "s9"]) {
-      append(s.log, "task.proposed", { version, family: version < "s8" ? "f3" : "f4" });
-      append(s.log, "task.gate", passedPackageCheck(version));
-    }
-    await checkpoint(s.compare("g1", { tasks: ["s1"] }));
-    await checkpoint(s.compare("g2", { tasks: ["s1"] }));
-    const tasks = ["s1", "s6", "s7", "s8", "s9"];
-    expect(poolOf(read(s.log)).retained.toSorted()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
-    const drawn = scoredSet(read(s.log), 12, "c");
-    expect(drawn.retained).toHaveLength(2);
-    expect(drawn.tasks).toEqual(arrayWith(["s6", "s7", "s8", "s9", ...drawn.retained]));
-    const report = await checkpoint(s.compare("g3", { tasks, retained: ["s1"] }));
-    expect(s.of(COMPARISON_STARTED).at(-1)).toMatchObject({ tasks, retained: ["s1"] });
-    expect(report).toMatchObject({
-      frontier: { tasks: ["s6", "s7", "s8", "s9"], aside: [], wins: 4, losses: 0, ties: 0, p: 0.0625 },
-      retained: { tasks: ["s1"], aside: [], wins: 0, losses: 1, ties: 0, differences: [-1000] },
-      overlap: { with: "g2", tasks: ["s1"] },
-      scored: { wins: 4, losses: 1, ties: 0, p: 0.1875 },
-      reading: "no-step",
-    });
   });
 
   it("names the attempt before it under the same reference, whatever its candidate, and never one of another kind or reference", () => {
@@ -1671,11 +1641,10 @@ describe("the scored set", () => {
     ];
     expect(drawn(released, 12)).not.toContain("v3");
     expect(drawn(heldOut(held), 12).toSorted()).toEqual(held);
-    expect(scoredSet(heldOut(held), 12, "contract-a").retained).toEqual([]);
-    expect(scoredSet([], 12, "contract-a")).toEqual({ tasks: [], retained: [] });
+    expect(scoredSet([], 12, "contract-a")).toEqual({ tasks: [] });
   });
 
-  it("takes the newest epoch's tasks first, and reads every task held before the promotion as retained", () => {
+  it("draws only the tasks written since the promotion, newest epoch first", () => {
     // After two promotions a draw over every epoch at once would take two or three tasks the reference
     // failed out of 19; the tasks written since the last promotion are the exam, so they come first,
     // whole.
@@ -1684,24 +1653,12 @@ describe("the scored set", () => {
       { at, kind: "harness.promoted", data: { harness: "h1" } } as const,
       ...heldOut(["v7", "v8"]),
     ];
-    // Tasks held before the promotion were written for the harness h1 replaced: retained, one for each
-    // three frontier tasks, by their hash. Kept as frontier, one task in four would tie with both sides
-    // always valid.
-    expect(poolOf(climbed)).toMatchObject({ frontier: ["v7", "v8"], retained: held });
-    const newest = scoredSet(climbed, 4, "contract-a");
-    expect(newest.tasks.slice(0, 2).toSorted()).toEqual(["v7", "v8"]);
-    expect(newest.tasks).toHaveLength(3);
-    expect(newest.retained).toEqual(newest.tasks.slice(2));
-    expect(held).toContain(newest.retained[0] ?? "");
-    expect(drawn(climbed, 1).slice(0, 1)).toEqual(drawn(heldOut(["v7", "v8"]), 1));
-    expect(drawn(climbed, 12)).toHaveLength(3);
-    // A frontier that fills the target scores its retained share beside it, not what the frontier
-    // leaves of the target, which here is none.
-    const full = scoredSet(climbed, 2, "contract-a");
-    expect(full.tasks.slice(0, 2).toSorted()).toEqual(["v7", "v8"]);
-    expect(full.retained).toHaveLength(1);
-    expect(full.tasks).toHaveLength(3);
-    // A task of the epoch before that the reference stood in is retained too: it chose the reference.
+    // Tasks held before the promotion were written for the harness h1 replaced, and some chose it:
+    // a draw takes none of them, so every read of h1, its starter read included, is on tasks written after.
+    expect(poolOf(climbed).frontier).toEqual(["v7", "v8"]);
+    expect(drawn(climbed, 4).toSorted()).toEqual(["v7", "v8"]);
+    expect(drawn(climbed, 1)).toEqual(drawn(heldOut(["v7", "v8"]), 1));
+    // A task of the epoch before that the reference stood in stays out too.
     const stood: LogEvent[] = [
       ...climbed,
       {
@@ -1721,35 +1678,7 @@ describe("the scored set", () => {
       ...climbed,
       { at, kind: TASK_STATE, data: { version: "v8", state: "released" } } as const,
     ];
-    const after = drawn(released, 4);
-    expect(after[0]).toBe("v7");
-    expect(after).toHaveLength(2);
-  });
-
-  it("scores every frontier task, and of the retained tasks one for each three frontier tasks", () => {
-    // Nine tasks from before a promotion, three written after: the nine are retained and the set
-    // takes one. Taking three of the nine would top a short frontier up with prior-epoch tasks.
-    const prior = Array.from({ length: 9 }, (_, nth) => `c${String(nth)}`);
-    const open = ["f1", "f2", "f3"];
-    const logged: LogEvent[] = [
-      ...heldOut(prior),
-      { at, kind: "harness.promoted", data: { harness: "h1", from: "h0", rests: [] } },
-      ...heldOut(open),
-    ];
-    expect(poolOf(logged).retained).toHaveLength(9);
-    const set = scoredSet(logged, 12, "contract-a");
-    expect(set.tasks.filter((version) => open.includes(version)).toSorted()).toEqual(open);
-    expect(set.retained).toHaveLength(1);
-    expect(set.tasks).toHaveLength(4);
-    // The retained draw turns with each comparison begun, so the same retained task does not head
-    // every comparison.
-    const begun = (id: string) => ({ at, kind: "comparison.started", data: { session: id } }) as const;
-    const picks = new Set(
-      ["g-3", "g-4", "g-5", "g-6", "g-7"].map((_, nth, ids) =>
-        scoredSet([...logged, ...ids.slice(0, nth + 1).map(begun)], 12, "contract-a").retained.join(","),
-      ),
-    );
-    expect(picks.size).toBeGreaterThan(1);
+    expect(drawn(released, 4)).toEqual(["v7"]);
   });
 
   it("takes the tasks held out since the last comparison began first within an epoch, then the rest by hash", () => {
@@ -1795,21 +1724,6 @@ describe("the scored set", () => {
     );
   });
 
-  it("draws the tasks held out since first and fills the rest from older epochs, whichever sides it compares", () => {
-    // A starter comparison does not score only the tasks held out since: those are above the new
-    // reference's grade, and the reference lost them in starter comparisons on record.
-    const started = { at, kind: "comparison.started", data: { session: "g-1", tasks: held } } as const;
-    const climbed: LogEvent[] = [
-      ...heldOut(held),
-      started,
-      { at, kind: "harness.promoted", data: { harness: "h1" } } as const,
-      ...heldOut(["v7", "v8"]),
-    ];
-    const { tasks } = scoredSet(climbed, 24, "contract-a");
-    expect(tasks).toHaveLength(3);
-    expect(tasks.slice(0, 2).toSorted()).toEqual(["v7", "v8"]);
-  });
-
   it("keeps a task whose solves were cut at their limits, and leaves out one with no valid answer after two comparisons and the tasks the reference closed twice, until a person keeps the first", async () => {
     {
       const s = await setup([], (version) => (version === "s1" ? LATE : PASS));
@@ -1817,20 +1731,15 @@ describe("the scored set", () => {
       await checkpoint(s.paired("g-1"));
       await checkpoint(s.paired("g-2"));
       expect(poolOf(read(s.log)).awaiting).toEqual([]);
-      expect(poolOf(read(s.log)).scorable).toContain("s1");
     }
     const s = await setup([], (version) => (version === "s1" ? UNANSWERED : PASS));
     append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
     await checkpoint(s.paired("g-1"));
     expect(poolOf(read(s.log)).awaiting).toEqual([]);
-    expect(poolOf(read(s.log)).scorable).toContain("s1");
     await checkpoint(s.paired("g-2"));
-    // s2 to s5 were held before the promotion, so they are retained as regression checks;
-    // with no frontier task left the draw takes none.
-    const pool = poolOf(read(s.log));
-    expect(pool).toMatchObject({ awaiting: ["s1"], frontier: [] });
-    expect(pool.retained.toSorted()).toEqual(["s2", "s3", "s4", "s5"]);
-    expect(scoredSet(read(s.log), 12, "c")).toEqual({ tasks: [], retained: [] });
+    // s2 to s5 were held before the promotion, so with no frontier task left the draw takes none.
+    expect(poolOf(read(s.log))).toMatchObject({ awaiting: ["s1"], frontier: [] });
+    expect(scoredSet(read(s.log), 12, "c")).toEqual({ tasks: [] });
     // Named for a comparison all the same, it is refused: a name would otherwise be the one way past
     // the draw.
     await expect(checkpoint(s.paired("g-3"))).rejects.toThrow(
@@ -1841,7 +1750,7 @@ describe("the scored set", () => {
       state: "held",
       reason: "a person read the task as feasible",
     });
-    expect(poolOf(read(s.log)).scorable).toContain("s1");
+    expect(poolOf(read(s.log)).awaiting).toEqual([]);
   });
 
   it("measures projected frontier overlap against the immediately preceding candidate no-step comparison in the epoch", () => {
@@ -1857,7 +1766,6 @@ describe("the scored set", () => {
         fresh: "h1",
         starter: "S",
         tasks: picked.tasks,
-        retained: picked.retained,
       },
     } as const;
     const reportedNoStep = {

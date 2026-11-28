@@ -52,7 +52,7 @@ export async function checkpointCommand(
     id,
     old,
     fresh,
-    ...(await comparedOn({ campaign, setting, cap }, values, seats, reviewers, fresh.digest)),
+    ...(await comparedOn({ campaign, setting, cap }, values, seats, reviewers)),
     ...keyIfDefined("kill", kill),
   };
   const own = () => {

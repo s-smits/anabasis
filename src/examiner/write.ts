@@ -281,7 +281,6 @@ function retireTool(desk: Desk): AgentTool {
     execute: async (args) => {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
-      const regression = new Set(poolOf(events).retained);
       const scored = new Set(
         eventsOf(events, "comparison.reported").flatMap(({ event }) =>
           Array.isArray(event.data.versions) ? event.data.versions.filter(isString) : [],
@@ -301,8 +300,6 @@ function retireTool(desk: Desk): AgentTool {
           skipped.push(`${taskId}: unknown task`);
         } else if (sets.states.get(version) !== "held") {
           skipped.push(`${taskId}: not an active held-out task`);
-        } else if (regression.has(version)) {
-          skipped.push(`${taskId}: kept as a regression check for the promoted harness`);
         } else if (scored.has(version)) {
           append(desk.request.log, "task.state", {
             version,

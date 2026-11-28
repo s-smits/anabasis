@@ -44,7 +44,6 @@ interface Kept {
 interface Terms {
   readonly starter: Kept;
   readonly tasks: readonly string[];
-  readonly retained: readonly string[];
   readonly solves: number;
   readonly level: number;
   readonly objective?: ObjectiveRule | undefined;
@@ -91,23 +90,11 @@ const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
 const UNCOMPARED: ReadonlySet<string> = new Set(["session", "tasks", "retained"]);
 
-export function scoredSet(
-  events: readonly LogEvent[],
-  target: number,
-  contract: string,
-  leftOut: ReadonlySet<string> = new Set(),
-) {
-  const pool = poolOf(events);
+export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const began = events.findLastIndex(({ kind }) => kind === STARTED);
   const since = new Set(tasksByEpoch(events.slice(began + 1)).flat());
-  const held = new Set(pool.frontier.filter((task) => !leftOut.has(task)));
-  const retained = pool.retained.filter((task) => !leftOut.has(task));
+  const held = new Set(poolOf(events).frontier);
   const count = Math.min(target, held.size);
-  const picked = draw(
-    retained,
-    Math.min(retained.length, Math.ceil(count / 3)),
-    `${contract}:retained:${String(events.filter(({ kind }) => kind === STARTED).length)}`,
-  );
   const tiers = tasksByEpoch(events)
     .toReversed()
     .flatMap((epoch) => {
@@ -136,7 +123,7 @@ export function scoredSet(
       }
     }
   }
-  return { tasks: [...tasks, ...picked], retained: picked };
+  return { tasks };
 }
 
 export function frontierOverlap(
@@ -168,9 +155,7 @@ export function frontierOverlap(
   );
   const priorFrontier = new Set(priorTasks.filter((task) => !priorRetained.has(task)));
   if (priorFrontier.size === 0) return null;
-  const projected = scoredSet(events, target, contract);
-  const projectedRetained = new Set(projected.retained);
-  const frontier = projected.tasks.filter((task) => !projectedRetained.has(task));
+  const frontier = scoredSet(events, target, contract).tasks;
   if (frontier.length === 0) return null;
   const overlap = frontier.filter((task) => priorFrontier.has(task)).length;
   return { ratio: overlap / frontier.length, overlap, total: frontier.length, priorSession: prior.session };
@@ -198,7 +183,7 @@ function counts(value: number, least: number): boolean {
   return Number.isInteger(value) && value >= least;
 }
 
-function refuseUnscorable({ tasks, retained }: Terms, log: string): void {
+function refuseUnscorable({ tasks }: Terms, log: string): void {
   if (tasks.length === 0) {
     throw new Error(
       "no task to score: a comparison is asked for with at least one held-out task that waits for no label (tools/campaign/prepare.ts)",
@@ -206,8 +191,6 @@ function refuseUnscorable({ tasks, retained }: Terms, log: string): void {
   }
   const twice = tasks.find((version, index) => tasks.indexOf(version) !== index);
   if (twice !== undefined) throw new Error(`task ${twice} is listed twice among the tasks to score`);
-  const stray = retained.find((version) => !tasks.includes(version));
-  if (stray !== undefined) throw new Error(`retained task ${stray} is not among the tasks to score`);
   const events = read(log);
   const waiting = poolOf(events).awaiting.find((version) => tasks.includes(version));
   if (waiting !== undefined) {
@@ -520,8 +503,7 @@ function begin(request: CheckpointRequest): Fixed {
   };
   const was = startOf(read(log), id);
   if (was === undefined) {
-    const sets = { tasks: [...request.tasks], retained: [...request.retained] };
-    append(log, STARTED, { session: id, ...terms, ...sets });
+    append(log, STARTED, { session: id, ...terms, tasks: [...request.tasks] });
   } else {
     const moved = [...new Set([...Object.keys(terms), ...Object.keys(was)])]
       .filter((name) => !UNCOMPARED.has(name) && !sameJsonValue(was[name], terms[name]))

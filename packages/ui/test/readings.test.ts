@@ -562,8 +562,8 @@ describe("where each task and harness stands", () => {
     const placed = (place: string) =>
       rows.filter(({ draw }) => draw?.place === place).map(({ version }) => version);
     const out = [...new Set([...pool.awaiting, ...pool.doubted])];
-    expect([placed("frontier"), placed("retained"), placed("out")].map((each) => each.toSorted())).toEqual(
-      [pool.frontier, pool.retained, out].map((each) => each.toSorted()),
+    expect([placed("frontier"), placed("out")].map((each) => each.toSorted())).toEqual(
+      [pool.frontier, out].map((each) => each.toSorted()),
     );
     expect(placed("out").length).toBeGreaterThan(0);
     expect(rows.filter(({ state }) => state !== "held").every(({ draw }) => draw === null)).toBe(true);

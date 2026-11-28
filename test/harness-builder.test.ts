@@ -343,7 +343,7 @@ describe("the campaign's executing Bun and opening guards", () => {
 });
 
 describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", () => {
-  it("runs --hitl promotion, load-wait, retained ratio, revert, blind settlement, and handover", async () => {
+  it("runs --hitl promotion, load-wait, a starter read on unchosen tasks, revert, blind settlement, and handover", async () => {
     const name = `${STEM}-climb`;
     const flags = [...seeded(name, TASKS), "--practice", "2", "--target", "8", "--patience", "1"];
     const strayed: string[] = [];
@@ -430,10 +430,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(of(name, "task.state").filter(({ state }) => state === "released")).toHaveLength(
       releasedBeforePromo,
     );
-    const { tasks, retained } = of(name, "comparison.started").at(-1) ?? {};
-    const [scored = 0, beside = 0] = [tasks, retained].map((set) => (Array.isArray(set) ? set.length : 0));
-    expect(beside).toBe(Math.ceil((scored - beside) / 3));
-    expect(beside).toBeGreaterThan(Math.floor((scored - beside) / 3));
+    const { tasks } = of(name, "comparison.started").at(-1) ?? {};
     const chose = of(name, "comparison.started").find(({ session }) => session === "g-1")?.tasks;
     expect(
       Array.isArray(chose) && Array.isArray(tasks) && tasks.filter((task) => chose.includes(task)),
@@ -441,7 +438,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(of(name, "comparison.reported").at(-1)).toMatchObject({
       session: "g-2",
       reading: "no-step",
-      valid: { old: [11, 0, 0], fresh: [11, 0, 0], informative: { old: 3, fresh: 3 } },
+      valid: { old: [8, 0, 0], fresh: [8, 0, 0], informative: { old: 0, fresh: 0 } },
     });
     expect(next).toMatchObject({ move: "revert", harness: first?.starter });
     expect(strayed).toEqual([]);

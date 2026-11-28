@@ -73,7 +73,6 @@ export function outcomeOf(outcome: Outcome): { readonly label: string; readonly 
 
 export function drawWords(draw: TaskDraw | null): string[] {
   if (draw === null || draw.place === "frontier") return [];
-  if (draw.place === "retained") return ["regression check"];
   return [...(draw.awaitingLabel ? [AWAITING] : []), ...(draw.doubted ? ["quarantined"] : [])];
 }
 

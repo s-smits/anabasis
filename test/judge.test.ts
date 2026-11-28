@@ -87,9 +87,12 @@ async function judged(said: Said, first = "s-strong", second = "s-weak") {
 
 const answerA = (shown: string) => shown.slice(shown.indexOf("Answer A:"), shown.indexOf("Answer B:"));
 const allSame = (better: "A" | "B" | "neither", reason = "r") => ({
-  cites: { better, reason },
-  plain: { better, reason },
-  holistic: { better, reason },
+  cites: better,
+  cites_reason: reason,
+  plain: better,
+  plain_reason: reason,
+  holistic: better,
+  holistic_reason: reason,
 });
 const onSubstance: Said = (shown) => allSame(answerA(shown).includes(STRONG) ? "A" : "B");
 
@@ -108,9 +111,12 @@ describe("the pairwise judge", () => {
 
   it("weights criteria as the contract does, counts a tie in both orders as agreement and a half-swap as disagreement", async () => {
     const split: Said = (shown) => ({
-      cites: { better: answerA(shown).includes(STRONG) ? "A" : "B", reason: "r" },
-      plain: { better: "neither", reason: "r" },
-      holistic: { better: "neither", reason: "r" },
+      cites: answerA(shown).includes(STRONG) ? "A" : "B",
+      cites_reason: "r",
+      plain: "neither",
+      plain_reason: "r",
+      holistic: "neither",
+      holistic_reason: "r",
     });
     const { pair } = await judged(split);
     expect(pair).toMatchObject({
@@ -281,8 +287,10 @@ describe("the pairwise judge", () => {
       sawImage.push(hasImageBlock);
       return fauxAssistantMessage(
         fauxToolCall("record_vote", {
-          vis: { better: answer, reason: "visual check" },
-          holistic: { better: answer, reason: "visual check" },
+          vis: answer,
+          vis_reason: "visual check",
+          holistic: answer,
+          holistic_reason: "visual check",
         }),
         { stopReason: "toolUse" },
       );
@@ -368,8 +376,10 @@ describe("the pairwise judge", () => {
         singleSaw.push(shown.includes('"type":"image"'));
         return fauxAssistantMessage(
           fauxToolCall("record_vote", {
-            vis: { better: "neither", reason: "one img" },
-            holistic: { better: "neither", reason: "one img" },
+            vis: "neither",
+            vis_reason: "one img",
+            holistic: "neither",
+            holistic_reason: "one img",
           }),
           { stopReason: "toolUse" },
         );

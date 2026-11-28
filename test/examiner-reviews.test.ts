@@ -99,45 +99,47 @@ describe("Examiner review projection (read_reviews)", () => {
     log.solve("s-open-1", "t-1", HARNESS_OLD, "c-open");
     log.solve("s-open-2", "t-1", HARNESS_FRESH, "c-open");
 
-    const voteAb = "judge-secret-1:clarity:ab";
-    const voteBa = "judge-secret-1:clarity:ba";
-    const voteHolAb = "judge-secret-1:holistic:ab";
-    const voteHolBa = "judge-secret-1:holistic:ba";
+    const voteAb = "judge-secret-1:ab";
+    const voteBa = "judge-secret-1:ba";
+    const vote = (clarity: string, why: string, holistic: string, holisticWhy: string) => ({
+      clarity,
+      clarity_reason: why,
+      holistic,
+      holistic_reason: holisticWhy,
+    });
     log.add("referee.call", {
       reader: voteAb,
       tool: "record_vote",
       isError: false,
-      args: { better: "A", reason: "Answer A states exact error bars and units." },
+      args: vote(
+        "A",
+        "Answer A states exact error bars and units.",
+        "B",
+        "Answer B avoids unsupported extrapolation.",
+      ),
     });
     log.add("referee.call", {
       reader: voteAb,
       tool: "record_vote",
       isError: true,
-      args: { better: "B", reason: "errored vote must be ignored" },
+      args: vote("B", "errored vote must be ignored", "B", "errored vote must be ignored"),
     });
     log.add("referee.call", {
       reader: voteAb,
       tool: "view_image",
       isError: false,
-      args: { better: "B", reason: "non-vote tool must be ignored" },
+      args: vote("B", "non-vote tool must be ignored", "B", "non-vote tool must be ignored"),
     });
     log.add("referee.call", {
       reader: voteBa,
       tool: "record_vote",
       isError: false,
-      args: { better: "B", reason: "Answer B includes the full sensitivity table." },
-    });
-    log.add("referee.call", {
-      reader: voteHolAb,
-      tool: "record_vote",
-      isError: false,
-      args: { better: "B", reason: "Answer B avoids unsupported extrapolation." },
-    });
-    log.add("referee.call", {
-      reader: voteHolBa,
-      tool: "record_vote",
-      isError: false,
-      args: { better: "A", reason: "Answer A stays grounded in the data." },
+      args: vote(
+        "B",
+        "Answer B includes the full sensitivity table.",
+        "A",
+        "Answer A stays grounded in the data.",
+      ),
     });
     log.add("referee.pair", {
       comparison: "c-1",
@@ -145,7 +147,7 @@ describe("Examiner review projection (read_reviews)", () => {
       solve: "s-fresh-1",
       old: "s-old-1",
       reader: "judge-secret-1",
-      readers: [voteAb, voteBa, voteHolAb, voteHolBa],
+      readers: [voteAb, voteBa],
       judge: 1,
       holistic: -1,
       criteria: { clarity: 1, holistic: -1 },
@@ -274,7 +276,9 @@ describe("Examiner review projection (read_reviews)", () => {
     const shown = [
       "Showing 1-7 of 7 matching review records",
       "[pair] c-1 | task=t-1 | cross | judge-gap=1 holistic-gap=1 (opposed)",
-      "Answer A states exact error bars and units.",
+      "pass 1: better=A; Answer A states exact error bars and units.",
+      "pass 2 (swapped): better=B; Answer B includes the full sensitivity table.",
+      "pass 1: better=B; Answer B avoids unsupported extrapolation.",
       "check=check-unseen-primary",
       "extracts: 4 files (1 empty, 1 faults, 2 truncated)",
       "[pair] c-1 | task=t-1 | mirror |",

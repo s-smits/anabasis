@@ -56,8 +56,8 @@ function votesOf(events: readonly LogEvent[]): Map<string, string> {
         return [[reader, `better=${better}; ${clip(reason)}`] as const];
       }
       return Object.entries(args).flatMap(([item, raw]) => {
-        const entry = asRecord(raw);
-        const [itemBetter, itemReason] = [str(entry?.better), str(entry?.reason)];
+        const entry = asRecord(raw) ?? { better: raw, reason: args[`${item}_reason`] };
+        const [itemBetter, itemReason] = [str(entry.better), str(entry.reason)];
         return itemBetter === null || itemReason === null
           ? []
           : [[`${reader}:${item}`, `better=${itemBetter}; ${clip(itemReason)}`] as const];

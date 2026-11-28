@@ -1724,14 +1724,7 @@ describe("the scored set", () => {
     );
   });
 
-  it("keeps a task whose solves were cut at their limits, and leaves out one with no valid answer after two comparisons and the tasks the reference closed twice, until a person keeps the first", async () => {
-    {
-      const s = await setup([], (version) => (version === "s1" ? LATE : PASS));
-      append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-      await checkpoint(s.paired("g-1"));
-      await checkpoint(s.paired("g-2"));
-      expect(poolOf(read(s.log)).awaiting).toEqual([]);
-    }
+  it("leaves out a task with no valid answer after two comparisons and the tasks the reference closed twice, until a person keeps the first", async () => {
     const s = await setup([], (version) => (version === "s1" ? UNANSWERED : PASS));
     append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
     await checkpoint(s.paired("g-1"));

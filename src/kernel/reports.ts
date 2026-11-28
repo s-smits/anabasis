@@ -14,7 +14,6 @@ import {
 } from "./compare.ts";
 import { failWrongPasses, proposalsOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "./log.ts";
-import { providerFailed, windowEnded } from "./solve.ts";
 import { passed, ranUnder, rejected, standsOf } from "./solves.ts";
 import { howOftenValid } from "./size.ts";
 import { taskSets } from "./task.ts";
@@ -42,7 +41,6 @@ interface TaskReading {
   readonly index: number;
   readonly order: number;
   readonly validity: "every" | "some" | "none" | null;
-  readonly referenceCut: boolean;
   readonly won: "reference" | "other" | null;
   readonly by: keyof Measures | null;
 }
@@ -72,13 +70,7 @@ const STARTED = "comparison.started";
 const BUILD_FINISHED = "build.finished";
 const REVERTED = "harness.reverted";
 const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", REVERTED];
-const RECORD_KINDS: readonly EventKind[] = [
-  "solve.turn",
-  ...REFERENCE_KINDS,
-  "task.state",
-  "task.gate",
-  "task.feasible",
-];
+const RECORD_KINDS: readonly EventKind[] = [...REFERENCE_KINDS, "task.state", "task.gate", "task.feasible"];
 const BUILT_KINDS: readonly EventKind[] = ["build.checkpoint", BUILD_FINISHED, REVERTED];
 export function capHolds({ dollars, reserve }: Cap): boolean {
   return [dollars, reserve].every((amount) => Number.isFinite(amount) && amount > 0);
@@ -302,14 +294,9 @@ function taskRecords(events: readonly LogEvent[]) {
     records.set(version, made);
     return made;
   };
-  const lastTurn = new Map<string, JsonObject>();
   const references = new Set<unknown>([referenceOf(events)]);
   for (const { index, event } of eventsOf(events, RECORD_KINDS)) {
     const { kind, data } = event;
-    if (kind === "solve.turn") {
-      if (isString(data.solve)) lastTurn.set(data.solve, data);
-      continue;
-    }
     if (isReferenceChange(kind)) {
       references.add(data.harness);
       references.add(data.from);
@@ -335,38 +322,28 @@ function taskRecords(events: readonly LogEvent[]) {
       record.bestScores = validScores(obj?.scores);
     }
   }
-  const cut = new Set<string>();
   const wrong = wrongPassesIn(events);
   const rejectedIn = new Map<string, string[]>();
   for (const solve of ranUnder(events)) {
-    const { task, limits, harness } = solve.under;
+    const { task, harness } = solve.under;
     const { comparison } = solve.start;
-    const kind = solve.ending?.kind;
     if (passed(solve) === true && !wrong.has(solve.id)) {
       const record = recordOf(task);
       record.validAnswer =
         references.has(harness) || record.validAnswer === "independent" ? "independent" : "known";
     }
     if (!isString(comparison)) continue;
-    const turn = lastTurn.get(solve.id);
-    const last = {
-      stopReason: isString(turn?.stopReason) ? turn.stopReason : null,
-      errorMessage: isString(turn?.error) ? turn.error : null,
-    };
-    const ranOutOfTurns =
-      kind === "turns-ended" && isNumber(limits.modelTurns) && !(windowEnded(last) || providerFailed(last));
     const key = solveKey(comparison, task, harness);
-    if (AT_A_LIMIT.has(kind) && !ranOutOfTurns) cut.add(key);
     if (rejected(solve.ending)) rejectedIn.set(key, [...(rejectedIn.get(key) ?? []), solve.id]);
   }
-  addReportReadings(events, recordOf, { cut, rejectedIn });
+  addReportReadings(events, recordOf, rejectedIn);
   return { records: [...records.values()], held: heldOut, released };
 }
 
 function addReportReadings(
   events: readonly LogEvent[],
   recordOf: (version: string) => TaskRecord,
-  { cut, rejectedIn }: { cut: ReadonlySet<string>; rejectedIn: ReadonlyMap<string, readonly string[]> },
+  rejectedIn: ReadonlyMap<string, readonly string[]>,
 ): void {
   const reference = referenceOf(events);
   const stands = standsOf(events);
@@ -383,7 +360,6 @@ function addReportReadings(
         index,
         order,
         validity: side === null ? null : howOftenValid(pair[side]),
-        referenceCut: isString(refHarness) && cut.has(solveKey(session, task, refHarness)),
         won: side === null || score === 0 ? null : score > 0 === (side === "fresh") ? "reference" : "other",
         by: carriedBy(pointsOf(pair)),
       });
@@ -403,11 +379,7 @@ export function poolOf(events: readonly LogEvent[]) {
   const awaiting = orderedBy(heldRecords, ({ validAnswer, heldAt, tallied }) =>
     validAnswer === "independent"
       ? undefined
-      : runStart(
-          tallied.filter(
-            ({ validity, index, referenceCut }) => validity !== null && index >= heldAt && !referenceCut,
-          ),
-        ),
+      : runStart(tallied.filter(({ validity, index }) => validity !== null && index >= heldAt)),
   );
   const doubted = orderedBy(heldRecords, ({ doubtedAt, heldAt, tallied }) =>
     doubtedAt > heldAt && doubtedAt > (tallied.at(-1)?.index ?? -1) ? doubtedAt : undefined,

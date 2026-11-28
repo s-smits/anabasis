@@ -45,10 +45,8 @@ has earned a promotion since the counted streak.
 
 A task that receives no valid answer across two comparisons enters task review, unless a valid
 answer already exists on record (`task.feasible`: from a prior solve, an author answer verified
-under its task identifier, or a stored pack answer passing at `prepare`) or its solves were
-truncated by a deadline or context window (`poolOf`). Exhausting all model turns does not count as
-truncation because turns are the explicit budget, except when context exhaustion or a provider error
-terminated the final turn (`windowEnded`, `providerFailed`).
+under its task identifier, or a stored pack answer passing at `prepare`) (`poolOf`). A reference
+solve cut at a limit counts as a comparison without a valid answer like any other.
 
 ## Promotion
 

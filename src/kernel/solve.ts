@@ -43,7 +43,7 @@ export function checkCouldNotRun(ending: Ending): boolean {
   return ending.outcome === "non-result" && ending.kind === "check";
 }
 
-export function windowEnded(last: LastTurn): boolean {
+function windowEnded(last: LastTurn): boolean {
   const { stopReason, errorMessage } = last;
   if (stopReason === "length") return true;
   if (stopReason !== "error" || !isString(errorMessage)) return false;
@@ -51,7 +51,7 @@ export function windowEnded(last: LastTurn): boolean {
   return isContextOverflow({ stopReason, errorMessage } as AssistantMessage);
 }
 
-export function providerFailed(last: LastTurn): boolean {
+function providerFailed(last: LastTurn): boolean {
   return last.stopReason === "error" && !windowEnded(last);
 }
 

@@ -216,8 +216,7 @@ export interface SpendPoint {
 export interface Counters {
   readonly withoutGain: number;
   readonly patience: number;
-  /** Waiting for a person's label: held-out tasks no comparison answered (`poolOf`), and rejections
-   *  set aside in comparisons nobody has settled (`toLabel`). */
+  /** Waiting for a person's label: rejections set aside in comparisons nobody has settled (`toLabel`). */
   readonly labels: { readonly rejections: number };
   readonly controls: number;
   readonly controlSteps: number;

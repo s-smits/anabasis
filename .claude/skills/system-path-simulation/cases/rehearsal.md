@@ -32,7 +32,7 @@ Assuming four frontier tasks, two solves per side, `--level 0.10`, and no object
 | --- | --- | --- |
 | `--held none:pass` (default) | `step`, `valid.old` 4/0/0, `valid.fresh` 0/0/4 | four wins give p = 0.0625 |
 | `--held pass:pass` | `no-step` | four ties |
-| `--held none:none` | `no-step`, `unsolved` 4 | after two comparisons each task awaits an infeasibility label (`poolOf`) |
+| `--held none:none` | `no-step`, `unsolved` 4 | with no valid answer each task stays in the frontier as a tie (`poolOf`) |
 | `--held fail:pass` | `not-scored`, `aside` 4 tasks, `counted` 4-0; `step` once `settle.ts` labels each `earned` | unruled rejections |
 | a Builder edit that does not land | `no-change` | the harness froze to its parent's digest |
 | `--held none:pass --starter pass --supply 40` | repeated promotions | each `step` promotes automatically outside `--hitl` |

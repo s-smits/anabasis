@@ -7,10 +7,9 @@ Expands `AGENTS.md` §6 (recorded terms, practice release, refusals, defaults). 
 
 ## Practice release
 
-Triggered after comparisons/promotions (`practiceDue`, `src/campaign/scheduler.ts`) and executed by host (`releasePendingPractice`, `tools/campaign/campaign-actions.ts`) on task admission, Examiner finish, Builder opening with fresh admissions, and non-promoting readings (releasing 1 task if none were newly admitted). Never releases while a comparison is unreported; excludes tasks doubted by a reference rejection (`practicePool`, `poolOf`). Priority order (`releaseOrder`, `src/kernel/reports.ts`):
-1. Tasks the reference failed across two comparisons;
-2. Half (rounded down, counting already released) of tasks leaving headroom on the reference's last reading;
-3. Remaining tasks in deterministic hash order (passing tasks still expose the objective).
+Triggered after comparisons/promotions (`practiceDue`, `src/campaign/scheduler.ts`) and executed by host (`releasePendingPractice`, `tools/campaign/campaign-actions.ts`) on task admission, Examiner finish, Builder opening with fresh admissions, and non-promoting readings (releasing 1 task if none were newly admitted). Never releases while a comparison is unreported; draws from the frontier, which excludes tasks doubted by a reference rejection (`poolOf`). Priority order (`releaseOrder`, `src/kernel/reports.ts`):
+1. Half (rounded down, counting already released) of tasks leaving headroom on the reference's last reading;
+2. Remaining tasks in deterministic hash order (passing tasks still expose the objective).
 
 Inspects reference solves only, so candidate wins never influence practice selection (rule 3). Pre-release comparison solves stay exam-side; Builder sees only its own practice solves (`practiceRan`, `src/kernel/solves.ts`).
 

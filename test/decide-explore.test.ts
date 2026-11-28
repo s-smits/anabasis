@@ -691,7 +691,7 @@ describe("the decision table, searched", () => {
     return { id, setting: settingId(condition), recorded: event("condition.recorded", { id, condition }) };
   };
 
-  it("keeps prior-epoch tasks out of practicePool and releaseOrder's failed half, and caps small batches at half", () => {
+  it("keeps prior-epoch tasks out of the frontier and releaseOrder's failed half, and caps small batches at half", () => {
     const solve = (id: string, condition: string, comparison: string, outcome: "pass" | "fail") => [
       event("solve.started", { solve: id, condition, comparison }),
       event("solve.finished", {
@@ -701,7 +701,7 @@ describe("the decision table, searched", () => {
     ];
 
     // 1. Prior-epoch failed tasks (held and released, earlier comparison order) must neither enter
-    // practicePool nor crowd current-epoch failed tasks out of releaseOrder's first half.
+    // the frontier nor crowd current-epoch failed tasks out of releaseOrder's first half.
     const priorTasks = ["old-1", "old-2", "old-3", "old-4"];
     const epochTasks = ["cur-1", "cur-2", "cur-3", "cur-4"];
     const g1Solves = priorTasks.flatMap((task, index) => {

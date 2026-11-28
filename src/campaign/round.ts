@@ -186,7 +186,7 @@ function counts(value: number, least: number): boolean {
 function refuseUnscorable({ tasks }: Terms, log: string): void {
   if (tasks.length === 0) {
     throw new Error(
-      "no task to score: a comparison is asked for with at least one held-out task that waits for no label (tools/campaign/prepare.ts)",
+      "no task to score: a comparison is asked for with at least one held-out task (tools/campaign/prepare.ts)",
     );
   }
   const twice = tasks.find((version, index) => tasks.indexOf(version) !== index);

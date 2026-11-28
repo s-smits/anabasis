@@ -70,7 +70,7 @@ const STARTED = "comparison.started";
 const BUILD_FINISHED = "build.finished";
 const REVERTED = "harness.reverted";
 const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", REVERTED];
-const RECORD_KINDS: readonly EventKind[] = [...REFERENCE_KINDS, "task.state", "task.gate", "task.feasible"];
+const RECORD_KINDS: readonly EventKind[] = ["task.state", "task.gate", "task.feasible"];
 const BUILT_KINDS: readonly EventKind[] = ["build.checkpoint", BUILD_FINISHED, REVERTED];
 export function capHolds({ dollars, reserve }: Cap): boolean {
   return [dollars, reserve].every((amount) => Number.isFinite(amount) && amount > 0);
@@ -166,7 +166,6 @@ export interface SupplySaturation {
 const SATURATION_MIN_TASKS = 12;
 const SATURATION_VALID_RATE = 0.95;
 const SATURATION_ROOM_FLOOR = 0.04;
-const UNSOLVED_IN_A_ROW = 2;
 
 export function evalHeadroom(
   report: JsonObject,
@@ -269,8 +268,6 @@ function orderedBy(
     .map(([version]) => version);
 }
 
-const runStart = (readings: readonly TaskReading[]) =>
-  readings.length >= UNSOLVED_IN_A_ROW ? readings[0]?.order : undefined;
 const solveKey = (comparison: string, task: string, harness: string) => `${comparison} ${task} ${harness}`;
 
 function taskRecords(events: readonly LogEvent[]) {
@@ -432,20 +429,15 @@ export function releaseOrder(
   const eligible = records.filter(
     ({ held, version }) => !priorEpoch.has(version) && (held || releasedSet.has(version)),
   );
-  const unanswered = orderedBy(eligible, ({ tallied }) => {
-    const own = tallied.filter(({ validity }) => validity !== null);
-    return own.some(({ validity }) => validity !== "none") ? undefined : runStart(own);
-  });
-  const unansweredSet = new Set(unanswered);
   const failed = orderedBy(eligible, (record) => {
     const last = lastReading(record);
     if (last === null || last === "aside" || last.validity === null) return undefined;
     return last.validity === "every" ? undefined : last.order;
-  }).filter((version) => !unansweredSet.has(version));
+  });
   const poolSet = new Set(pool);
-  const releasedFirst = [...unanswered, ...failed.slice(0, Math.floor(failed.length / 2))].filter((version) =>
-    poolSet.has(version),
-  );
+  const releasedFirst = failed
+    .slice(0, Math.floor(failed.length / 2))
+    .filter((version) => poolSet.has(version));
   const failedSet = new Set(failed);
   const takenSet = new Set(releasedFirst);
   const rest = pool.filter((version) => !takenSet.has(version) && !failedSet.has(version));
@@ -490,11 +482,7 @@ export function releaseOrder(
   }
   return chosen.map((version) => [
     version,
-    unansweredSet.has(version)
-      ? ": the reference harness answered it in no solve of two comparisons, and it is"
-      : failedSet.has(version)
-        ? ": the reference harness failed it in the last comparison, and it is"
-        : ":",
+    failedSet.has(version) ? ": the reference harness failed it in the last comparison, and it is" : ":",
   ]);
 }
 

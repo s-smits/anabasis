@@ -731,7 +731,7 @@ export function taskTriggers(log: Index): Trigger[] {
     ...emitIf(
       awaiting.length > 0,
       "AWAITING A LABEL",
-      `${plural(awaiting.length, "task")} with no valid answer on record after two comparisons that cut no solve of it at a limit, left out of the scored set until a person labels each: ${awaiting.map(short).join(" ")}`,
+      `${plural(awaiting.length, "task")} with no valid answer on record after two comparisons, left out of the scored set until a person labels each: ${awaiting.map(short).join(" ")}`,
     ),
     ...tallyTriggers(log.compared),
     ...emitIf(

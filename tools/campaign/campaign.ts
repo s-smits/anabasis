@@ -463,7 +463,7 @@ export function awaitingLines(campaign: {
   const named = awaiting.map((version) => packages.get(version)?.taskId ?? version.slice(0, 8));
   const [has, is, it] = awaiting.length === 1 ? ["has", "is", "it"] : ["have", "are", "them"];
   return [
-    `${plural(awaiting.length, "held-out task")} ${has} no valid answer on record after two comparisons that cut no solve of ${it} at a limit, and ${is} left out of the scored set until a person has read ${it}: ${named.join(", ")}. A task may be hard, wrongly checked, or have no valid answer at all. Label each with tools/campaign/prepare.ts: --keep <task id> returns it to the set, --infeasible <task id> refuses it`,
+    `${plural(awaiting.length, "held-out task")} ${has} no valid answer on record after two comparisons, and ${is} left out of the scored set until a person has read ${it}: ${named.join(", ")}. A task may be hard, wrongly checked, or have no valid answer at all. Label each with tools/campaign/prepare.ts: --keep <task id> returns it to the set, --infeasible <task id> refuses it`,
   ];
 }
 

@@ -1,7 +1,7 @@
 /**
  * Set a campaign's tasks apart for its next comparison: hold the pack's tasks out, release practice
  * and report the scored draw's size. A person also labels a task awaiting review here: one with no
- * valid answer after two comparisons that cut no solve of it at a limit, left out of the scored set
+ * valid answer after two comparisons, left out of the scored set
  * until labelled (`poolOf`, `src/kernel/reports.ts`). `--keep <task id>` returns it to the set,
  * `--infeasible <task id>` refuses it for good; each repeats and is logged with `--note`.
  *

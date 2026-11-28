@@ -479,8 +479,7 @@ function uncomparedTasks(ground: Ground): Move | null {
   );
   const since = heldOutAfter(events, Math.max(lastStarter?.at ?? -1, promotedAt));
   const pending = reference !== null && starter !== null && reference !== starter && since > 0;
-  const currentEpoch = epochsOf(events).at(-1);
-  if (pending && currentEpoch?.starter_tally === null && currentEpoch.confirmed !== true) {
+  if (pending && starterOwed(events)) {
     return compare(
       `Examiner set up ${plural(since, "new task")} for promoted harness ${short(reference)}: running the Starter Pack against it (prioritising the new tasks) to verify the gain holds on unseen tasks`,
       "starter",

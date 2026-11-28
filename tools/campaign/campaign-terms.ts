@@ -5,7 +5,7 @@
  * a Referee before it opens, so no rejection it counts goes unruled.
  */
 import { starterOwed } from "#src/campaign/climb.ts";
-import { REPORTED, STARTED, startOf } from "#src/campaign/comparison.ts";
+import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { comparisonsOf, cutShort, type Plan } from "#src/campaign/state.ts";
@@ -25,7 +25,7 @@ import {
   read,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import { lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
@@ -446,7 +446,7 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
   const wanting = tasksToAskFor(turn.events, turn.plan);
   const tasks = wanting > 0 ? String(wanting) : undefined;
   const reviewer = kind === "write" ? sharedOf(turn).reviewer : [];
-  const repairing = eventsOf(turn.events, REPORTED).at(-1)?.event.data.reading === "check-defects";
+  const repairing = lastReports(turn.events).at(-1)?.data.reading === "check-defects";
   const fixed = !opening.revise || (starterOwed(turn.events) && !repairing);
   return {
     args: [

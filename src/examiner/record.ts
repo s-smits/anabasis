@@ -1,12 +1,4 @@
-import {
-  carriedBy,
-  GAP_FLOOR,
-  gainOver,
-  objectiveRoom,
-  type Paired,
-  pointsOf,
-  scoresIn,
-} from "../kernel/compare.ts";
+import { carriedBy, gainOver, type Paired, pointsOf, scoresIn } from "../kernel/compare.ts";
 import { familySizes, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
@@ -264,15 +256,6 @@ function formatOutcomeLine(
     `${named}, scored ${plural(spreads.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied${carrier}.`,
     `Largest family: ${String(largest)} tasks.`,
     `Reference passed every attempt on ${count("every")}, some on ${count("some")}, none on ${count("none")}; ${String(aside)} excluded pending review.`,
-    ...(spreads.length >= 10 &&
-    spreads.every((spread) => spread === "every") &&
-    pairs.every(
-      (pair) => pair.objective?.[side].some(isNumber) === true && !objectiveRoom(pair, side, ctx.bests),
-    )
-      ? [
-          `All scored tasks passed validity on every attempt and no code-scored objective gap reached ${String(GAP_FLOOR)} against the other arm or the best known answer, so only judged votes can separate the arms on them; retire easy tasks with retire_tasks before writing harder replacements.`,
-        ]
-      : []),
     ...(paceLine === null ? [] : [paceLine]),
     ...(objLine === null ? [] : [objLine]),
     ...(report.data.reading === "check-defects" ? ["Comparison stopped on check defects."] : []),

@@ -131,7 +131,12 @@ export const epochsOf = (events: readonly LogEvent[]): Epoch[] => epochsFrom(eve
 
 export function starterOwed(events: readonly LogEvent[]): boolean {
   const last = epochsOf(events).at(-1);
-  return last !== undefined && last.reference !== "starter" && last.starter_tally === null;
+  return (
+    last !== undefined &&
+    last.reference !== "starter" &&
+    last.starter_tally === null &&
+    last.confirmed !== true
+  );
 }
 
 function epochsFrom(

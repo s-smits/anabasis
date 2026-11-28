@@ -274,33 +274,6 @@ describe("the last comparison the reference stood in", () => {
       );
     }
   });
-
-  it("asks for retirement only when at least ten tasks all passed every attempt with a measured objective and no gap", () => {
-    const cue = "retire easy tasks with retire_tasks";
-    const cases = [
-      [10, [0.9, 0.9], [0.9, 0.9], true],
-      [9, [0.9, 0.9], [0.9, 0.9], false],
-      [10, [0.9, false], [0.9, 0.9], false],
-      [10, [0.2, 0.2], [0.9, 0.9], false],
-      [10, [true, true], [true, true], false],
-    ] as const;
-    for (const [size, first, rest, asked] of cases) {
-      const ids = Array.from({ length: size }, (_, nth) => `k${String(nth)}`);
-      const log = logged();
-      log.hold(ids);
-      for (const [nth, id] of ids.entries()) {
-        log.solved("c-1", id, "h1", nth === 0 ? first : [0.9, 0.9]);
-        log.solved("c-1", id, "h2", nth === 0 ? rest : [0.9, 0.9]);
-      }
-      log.reported("c-1", ["h1", "h2"], ids, { objective: { direction: "higher", scale: "unit" } });
-      expect([
-        size,
-        first,
-        rest,
-        (taskHistory(log.events, ids.map(fixture)).stood ?? "").includes(cue),
-      ]).toEqual([size, first, rest, asked]);
-    }
-  });
 });
 
 describe("the reference's measures on a task", () => {

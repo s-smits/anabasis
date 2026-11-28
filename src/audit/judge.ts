@@ -115,8 +115,6 @@ function fairCap(parts: readonly string[], budget: number): number {
   return budget;
 }
 
-const DELIVERED = new RegExp(`^${DELIVERABLES.folder}/`, "u");
-
 async function answerOf(events: readonly LogEvent[], log: string, solve: string, model: Reader["model"]) {
   const verdict = loggedVerdict(events, solve, log);
   if (verdict === null) throw new Error(`solve ${solve} has no answer on record to judge`);
@@ -171,7 +169,11 @@ async function voted(
       path: Type.String({ minLength: 1 }),
     }),
     execute: async (args) => {
-      const image = (args.answer === "A" ? a.images : b.images).get(args.path.replace(DELIVERED, ""));
+      const image = (args.answer === "A" ? a.images : b.images).get(
+        args.path.startsWith(`${DELIVERABLES.folder}/`)
+          ? args.path.slice(DELIVERABLES.folder.length + 1)
+          : args.path,
+      );
       if (image === undefined) throw new Error(`Answer ${args.answer} has no viewable image ${args.path}`);
       return { output: [{ type: "text", text: `Answer ${args.answer}: ${args.path}` }, image] };
     },

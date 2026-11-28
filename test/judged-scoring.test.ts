@@ -6,7 +6,6 @@ import {
   judgedPairs,
   judgeIn,
   type JudgeWeights,
-  objectiveRoom,
   type Paired,
   pointsOf,
   type Vote,
@@ -137,8 +136,5 @@ describe("judged points", () => {
     expect(informative(missingVote, "old", new Set(), new Map([["t-tie", 0.8]]))).toBe(true);
     expect(informative(split, "old", new Set(), new Map([["t-tie", 0.8]]))).toBe(true);
     expect(informative(holisticSplit, "old", new Set(), new Map([["t-tie", 0.8]]))).toBe(true);
-    for (const judged of [tied, missingVote, split, holisticSplit]) {
-      expect(objectiveRoom(judged, "old", new Map([["t-tie", 0.8]]))).toBe(false);
-    }
   });
 });

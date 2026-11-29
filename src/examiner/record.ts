@@ -173,7 +173,7 @@ function pacingSummary(
   const turns = pairs.flatMap((pair) => answered.get(pair.task)?.turns ?? []);
   if (turns.length === 0) return null;
   const med = medianOf(turns);
-  if (budget === undefined || budget <= 0) {
+  if (budget === undefined) {
     return `Reference valid solves used median ${measured(med)} turns.`;
   }
   const unused = Math.max(0, Math.round((1 - med / budget) * 100));
@@ -204,7 +204,6 @@ function objectiveSummary(
     const prior = items.get(id) ?? { total: 0, count: 0 };
     items.set(id, { total: prior.total + value, count: prior.count + 1 });
   }
-  if (means.length === 0 && items.size === 0) return null;
   const parts: string[] = [];
   if (means.length > 0) {
     const avg = means.reduce((sum, val) => sum + val, 0) / means.length;
@@ -214,14 +213,12 @@ function objectiveSummary(
         : ` (mean room ${measured(rooms.reduce((sum, val) => sum + val, 0) / rooms.length)})`;
     parts.push(`Reference objective mean ${measured(avg)}${roomPart}`);
   }
-  if (items.size > 0) {
-    const itemText = formatScores(
-      Object.fromEntries([...items].map(([id, { total, count }]) => [id, total / count])),
-      (id, val) => `${id}=${measured(val)}`,
-    );
-    if (itemText !== "") {
-      parts.push(parts.length === 0 ? `Reference item means: ${itemText}` : `item means: ${itemText}`);
-    }
+  const itemText = formatScores(
+    Object.fromEntries([...items].map(([id, { total, count }]) => [id, total / count])),
+    (id, val) => `${id}=${measured(val)}`,
+  );
+  if (itemText !== "") {
+    parts.push(parts.length === 0 ? `Reference item means: ${itemText}` : `item means: ${itemText}`);
   }
   return parts.length === 0 ? null : `${parts.join("; ")}.`;
 }
@@ -302,7 +299,6 @@ function revisionCueOf(events: readonly LogEvent[]): string | null {
 
 function starterTracesOf(events: readonly LogEvent[]): Map<string, JsonObject> {
   const starter = starterIn(events);
-  if (starter === null) return new Map();
   const verdicts = verdictsOf(events);
   const passed = (id: string): boolean => verdicts.get(id)?.checker?.kind === "pass";
   const latest = new Map<string, ReturnType<typeof ranUnder>[number]>();
@@ -311,15 +307,13 @@ function starterTracesOf(events: readonly LogEvent[]): Map<string, JsonObject> {
     if (solve.under.harness !== starter || solve.under.side !== "test" || solve.end === null) continue;
     if (held === undefined || passed(solve.id) || !passed(held.id)) latest.set(solve.under.task, solve);
   }
-  if (latest.size === 0) return new Map();
-  const wanted = new Set([...latest.values()].map(({ id }) => id));
   const tools = new Map<string, Record<string, number>>();
   const cmds = new Map<string, string[]>();
   for (const {
     event: { data },
   } of eventsOf(events, "solve.call")) {
-    const id = isString(data.solve) ? data.solve : null;
-    if (id === null || !wanted.has(id)) continue;
+    if (!isString(data.solve)) continue;
+    const id = data.solve;
     const name = isString(data.tool) ? data.tool : "unknown";
     const counts = tools.get(id) ?? {};
     counts[name] = (counts[name] ?? 0) + 1;

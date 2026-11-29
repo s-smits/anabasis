@@ -275,9 +275,11 @@ async function verdict(
       : { ...Bun.env, ANA_RUNNER_ACTIVE: "1", ANA_CHECK_HOST: "here" },
     ...keysIf(!worker.away, () => ({ timeout: seconds * 1000 })),
   });
-  if (worker.away && NO_VERDICT.has(ran.exitCode ?? 0)) return "elsewhere";
-  if (ran.exitCode === null) return null;
-  return VERDICT.test(ran.stdout + ran.stderr) ? ran.exitCode !== 0 : null;
+  const text = ran.stdout + ran.stderr;
+  const why = /^\(fail\) .*$/mu.exec(text)?.[0] ?? `exit ${String(ran.exitCode)}`;
+  if (worker.away && NO_VERDICT.has(ran.exitCode ?? 0)) return { said: "elsewhere" as const, why };
+  if (ran.exitCode === null) return { said: null, why };
+  return { said: VERDICT.test(text) ? ran.exitCode !== 0 : null, why };
 }
 
 const SPAWNS =
@@ -319,13 +321,14 @@ async function baseline(
         const flags = covered ? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${dir}`] : [];
         rmSync(dir, { recursive: true, force: true });
         const began = Date.now();
-        const said = await verdict(seat, paths, seconds, flags);
+        const { said, why } = await verdict(seat, paths, seconds, flags);
         times.set(name, said === false ? Date.now() - began : null);
         if (said === false && covered && existsSync(join(dir, "lcov.info"))) {
           idle.set(name, idleLines(readFileSync(join(dir, "lcov.info"), "utf8")));
         }
         if (said === false) continue;
         const at = seat.place.remote === undefined ? "" : ` on ${seat.place.remote}`;
+        console.error(`baseline suite "${name}"${at} said: ${why}`);
         failed.push(
           `baseline suite "${name}" did not pass unmutated (${said === true ? "failed" : "no verdict"})${at}`,
         );
@@ -393,7 +396,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
           const stopped = ms === null || (settings.stopAtKill && Object.values(killed).includes(true));
           const wall = Math.min(settings.seconds, 30 + Math.ceil((ms ?? 0) / 100));
           const unreached = idle.get(name)?.get(mutant.file)?.has(mutant.line) === true;
-          const said = stopped ? null : unreached ? false : await verdict(worker, paths, wall);
+          const said = stopped ? null : unreached ? false : (await verdict(worker, paths, wall)).said;
           if (said === "elsewhere") {
             console.error(`${place.remote ?? "here"} gave no verdict, so takes no more mutants`);
             return "elsewhere";

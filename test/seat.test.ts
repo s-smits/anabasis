@@ -64,7 +64,6 @@ function seated(responses: readonly FauxResponseStep[], over: Partial<AgentSpec>
     name: "look",
     description: "Look.",
     parameters: Type.Object({}),
-    executionMode: "sequential",
     execute: async (_args, _api, context) => {
       const signal = context.abortSignal ?? new AbortController().signal;
       looked.push(signal);

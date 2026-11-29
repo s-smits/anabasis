@@ -193,10 +193,10 @@ describe("the mutation oracle", () => {
       'import { expect, it } from "bun:test";\nit("fails unmutated", () => expect(1).toBe(2));\n',
     );
     writeFileSync(join(tree, "broken.test.ts"), 'import { missing } from "./nope.ts";\nvoid missing;\n');
-    for (const [kind, testFile, expected] of [
-      ["failing", "failing.test.ts", "failed"],
-      ["broken", "broken.test.ts", "failed"],
-      ["missing", "does-not-exist.test.ts", "no verdict"],
+    for (const [kind, testFile, expected, said] of [
+      ["failing", "failing.test.ts", "failed", 'baseline suite "failing" said: (fail) fails unmutated'],
+      ["broken", "broken.test.ts", "failed", 'baseline suite "broken" said: '],
+      ["missing", "does-not-exist.test.ts", "no verdict", 'baseline suite "missing" said: '],
     ] as const) {
       const suites = join(root, `${kind}-suites.json`);
       const out = join(root, `${kind}-out.jsonl`);
@@ -206,6 +206,7 @@ describe("the mutation oracle", () => {
       expect(run.stderr.toString()).toContain(
         `baseline suite "${kind}" did not pass unmutated (${expected})`,
       );
+      expect(run.stderr.toString()).toContain(said);
       expect(existsSync(out)).toBe(false);
     }
   }, 60_000);
@@ -506,7 +507,7 @@ describe("the nightly pass", () => {
     );
   const doneOf = (state: string) => capturedJsonParse(readFileSync(join(state, "done.json"), "utf8"));
 
-  it("sweeps owners against every test reaching them, then mutates changed lines against direct importers", () => {
+  it("sweeps owners against every test reaching them, then mutates changed lines against the same reach", () => {
     put(
       "src/kernel/solve.ts",
       "export type Flag = boolean;\nexport const above = (x: number): Flag => x > 1;\n",
@@ -595,6 +596,7 @@ describe("the nightly pass", () => {
     expect(rowsOf(`${diffStem("src_extra")}.jsonl`).every(({ killed }) => killed.extra === true)).toBe(true);
     expect(capturedJsonParse(readFileSync(`${diffStem("src_extra")}.suites.json`, "utf8"))).toStrictEqual({
       extra: ["test/extra.test.ts"],
+      "extra-indirect": ["test/extra-indirect.test.ts"],
     });
     expect(
       readFileSync(join(state, head2, `survivors.diff-${head.slice(0, 9)}.ids.txt`), "utf8")
@@ -626,6 +628,17 @@ describe("the nightly pass", () => {
       new Set(rowsOf(join(state, head4, "src_kernel_solve.jsonl")).map(({ line }) => line)),
     ).toStrictEqual(new Set([2, 3]));
     expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    const head4Rows = join(state, head4, "src_kernel_solve.jsonl");
+    const marked = rowsOf(head4Rows).map((row) =>
+      row.line === 2
+        ? { ...row, killed: Object.fromEntries(Object.keys(row.killed).map((name) => [name, false])) }
+        : row,
+    );
+    writeFileSync(head4Rows, marked.map((row) => `${JSON.stringify(row)}\n`).join(""));
+    put("notes.txt", "outside every suite's reach\n");
+    const head4b = commit("unrelated file");
+    expect(runNightly(tree, state, ["--full"]).exitCode).toBe(0);
+    expect(rowsOf(join(state, head4b, "src_kernel_solve.jsonl"))).toStrictEqual(marked);
     put("test/.test-timings.json", "{broken");
     expect(runNightly(tree, join(root, "nightly-bad")).exitCode).toBe(0);
 

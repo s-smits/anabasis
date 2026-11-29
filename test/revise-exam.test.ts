@@ -590,6 +590,7 @@ describe("historical witnesses and the adversarial audit", () => {
     });
     expect((await tryRevise(seed, undefined, skipped)).message).toContain("audit recorded no verdict");
     expect((await seed.runner(SOUND_AUDIT, null)(TUNE_INPUT)).message).toContain("needs a reviewer");
+    expect((await seed.runner(null)(TUNE_INPUT)).message).toContain("the audit needs an auditor");
     const passes: number[] = [];
     const defects = auditing("defects", [...FLAT]);
     const counting: DraftAuditor = async (reader, target) => {

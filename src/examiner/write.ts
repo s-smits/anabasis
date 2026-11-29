@@ -287,10 +287,9 @@ function retireTool(desk: Desk): AgentTool {
         ),
       );
       const byId = new Map(
-        proposalsOf(events).flatMap((proposal) => {
-          const id = proposal.task?.taskId ?? proposal.taskId;
-          return id === null ? [] : [[id, proposal.version] as const];
-        }),
+        proposalsOf(events).flatMap(({ taskId, version }) =>
+          taskId === null ? [] : [[taskId, version] as const],
+        ),
       );
       const retired: string[] = [];
       const skipped: string[] = [];

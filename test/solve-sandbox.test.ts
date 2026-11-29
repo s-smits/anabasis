@@ -149,6 +149,7 @@ describe("the solve isolation's policy", () => {
     expect(remounted).toContain("/");
     expect(remounted).not.toContain("/tmp");
     expect(remounted).not.toContain("/var/tmp");
+    expect(remounted.length).toBeGreaterThan(1);
   });
 
   it("refuses a command an ordinary home canary and reads only an explicit runtime inside a denied root", async () => {

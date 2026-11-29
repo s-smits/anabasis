@@ -124,6 +124,7 @@ describe("Examiner review projection (read_reviews)", () => {
       isError: true,
       args: vote("B", "errored vote must be ignored", "B", "errored vote must be ignored"),
     });
+    log.add("referee.call", { reader: voteAb, tool: "record_vote", isError: false });
     log.add("referee.call", {
       reader: voteAb,
       tool: "view_image",
@@ -416,6 +417,9 @@ describe("Examiner review projection (read_reviews)", () => {
       flipSigns: true,
     });
     expect(perturbed).toBe(baseline);
+    expect(baseline).toContain("pass 1: better=A; Answer A verifies boundary cases.");
+    expect(baseline).toContain("pass 2 (swapped): better=B; Answer B verifies boundary cases.");
+    expect(baseline).not.toContain("reason unavailable");
   });
 
   it("caps a page by count, newest first", () => {

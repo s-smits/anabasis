@@ -17,7 +17,7 @@ import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { judgePair } from "../src/audit/judge.ts";
-import { knownReviewer, modelVendor, rubricLaneOf } from "../tools/campaign/round.ts";
+import { assertKnownReviewer, knownReviewer, modelVendor, rubricLaneOf } from "../tools/campaign/round.ts";
 
 const LINE = "Names each figure's source table and the year it covers.";
 const unit = (items: readonly RubricItem[]): Objective => ({
@@ -125,6 +125,10 @@ describe("the unified rubric", () => {
     expect(rubricLaneOf(undefined)).toBe("code-only");
     expect(rubricLaneOf("claude/claude-opus-5-5")).toBe("judged");
     expect(rubricLaneOf("openai-codex/gpt-6.1-sol")).toBe("judged");
+    expect(() => assertKnownReviewer("claude/claude-opus-5-5")).not.toThrow();
+    expect(() => assertKnownReviewer("openrouter/auto", "--admit-judge: ")).toThrow(
+      "--admit-judge: the reviewer",
+    );
     for (const reseller of [
       "github-copilot/claude-sonnet-4.5",
       "google-vertex/gemini-2.5-pro",

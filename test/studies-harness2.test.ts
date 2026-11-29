@@ -684,6 +684,14 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"))).toBe(false);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"))).toBe(false);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "ws-scan"))).toBe(true);
+    const linkedGuide = join(linkedDir, "agent", "BUILT_AGENTS.md");
+    for (const [guide, kept] of [
+      ["# Guide\n\nKeep this.\n\n", "# Guide\n\nKeep this.\n\n"],
+      [`${HOST_ONLY}\nRun run-host.\n`, ""],
+    ] as const) {
+      writeFileSync(linkedGuide, guide);
+      expect([stripHostOnly(linkedDir).removed, readFileSync(linkedGuide, "utf8")]).toStrictEqual([[], kept]);
+    }
     const exportTree = (log: string, digest: string, name: string) => {
       const ran = runSync(
         [

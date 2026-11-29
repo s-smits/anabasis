@@ -75,9 +75,8 @@ async function restatedOf(log: string, ways: EmbedWays): Promise<string[]> {
   const keyOf = (item: Ruled | undefined) =>
     `${item?.task ?? ""}\u0000${(item?.checks ?? []).toSorted().join(",")}`;
   const exactSplits = [...Map.groupBy(said, keyOf).values()].filter(twoWays);
-  const exactKeys = new Set(exactSplits.map((ruled) => keyOf(ruled[0])));
   const embedGroups = [...Map.groupBy(said, (_, at) => roots[at]).values()].filter(
-    (ruled) => !(twoWays(ruled) && new Set(ruled.map(keyOf)).size === 1 && exactKeys.has(keyOf(ruled[0]))),
+    (ruled) => !(twoWays(ruled) && new Set(ruled.map(keyOf)).size === 1),
   );
   const groups = [...exactSplits, ...embedGroups];
   const named = groups

@@ -195,21 +195,16 @@ export function supplySaturation(
 ): SupplySaturation | null {
   if (report.data.reading !== "no-step") return null;
   const pairs = pairsReported(events, report, "both");
-  if (pairs.length < SATURATION_MIN_TASKS) return null;
-  const validEvery = pairs.filter((pair) => pair[side].length > 0 && pair[side].every(Boolean)).length;
+  const validEvery = pairs.filter((pair) => pair[side].every(Boolean)).length;
   if (validEvery / pairs.length < SATURATION_VALID_RATE) return null;
-  const bests = (pool ?? poolOf(events)).bests;
-  const rooms: number[] = [];
-  for (const pair of pairs) {
-    const obj = pair.objective;
-    if (obj === undefined) continue;
-    const vals = obj[side].filter(isNumber);
-    if (vals.length === 0) continue;
+  const { bests } = pool ?? poolOf(events);
+  const rooms = pairs.flatMap(({ task, objective }) => {
+    const vals = objective?.[side].filter(isNumber) ?? [];
+    if (objective === undefined || vals.length === 0) return [];
     const mean = vals.reduce((sum, val) => sum + val, 0) / vals.length;
-    const ceiling = objectiveCeiling(obj, bests.get(pair.task));
-    if (ceiling === null) continue;
-    rooms.push(Math.max(0, gainOver(obj, ceiling, mean)));
-  }
+    const ceiling = objectiveCeiling(objective, bests.get(task));
+    return ceiling === null ? [] : [Math.max(0, gainOver(objective, ceiling, mean))];
+  });
   if (rooms.length < SATURATION_MIN_TASKS) return null;
   const meanRoom = rooms.reduce((sum, room) => sum + room, 0) / rooms.length;
   if (meanRoom >= SATURATION_ROOM_FLOOR) return null;
@@ -463,19 +458,12 @@ export function releaseOrder(
     let failedReleased = 0;
     const seenFamilies = new Set<string>();
     for (const version of [...releasedFirst, ...draw(rest, rest.length, seed)]) {
-      if (chosen.length >= count) break;
       const family = familyOf(version);
       if (seenFamilies.has(family)) continue;
       seenFamilies.add(family);
       const members = membersByFamily.get(family) ?? [];
       const famFailed = members.filter((member) => failedSet.has(member)).length;
-      if (
-        members.length === 0 ||
-        chosen.length + members.length > count ||
-        failedReleased + famFailed > failedLimit
-      ) {
-        continue;
-      }
+      if (chosen.length + members.length > count || failedReleased + famFailed > failedLimit) continue;
       chosen.push(...members);
       failedReleased += famFailed;
     }

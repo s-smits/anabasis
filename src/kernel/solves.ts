@@ -169,10 +169,9 @@ export function labelsIn(
   );
   return new Map(
     [...last.values()].flatMap((data) =>
-      Object.entries(asRecord(asRecord(data.settled)?.[field]) ?? {}).flatMap(([solve, label]) => {
-        const normalized = field === "labels" ? normalizeRuling(label) : isString(label) ? label : null;
-        return normalized === null ? [] : [[solve, normalized] as const];
-      }),
+      Object.entries(asRecord(asRecord(data.settled)?.[field]) ?? {}).flatMap(([solve, label]) =>
+        isString(label) ? [[solve, label] as const] : [],
+      ),
     ),
   );
 }

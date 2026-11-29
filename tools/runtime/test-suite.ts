@@ -20,6 +20,7 @@ import {
   interruptAndReapProcessGroup,
   killProcessGroup,
   runSync,
+  terminateAndReapProcessGroupId,
 } from "../../src/meta/subprocess.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
@@ -307,7 +308,7 @@ function outputReader(cwd: string): OutputReader {
 }
 
 async function runSandboxed(command: string[], temporaryRoot: string, cwd: string): Promise<WalledRun> {
-  // Its own process group, so the wall ends every descendant at once and no grandchild outlives the kill.
+  // Its own process group, so the wall or its exit ends every descendant at once and no grandchild outlives it.
   const child = Bun.spawn(command, {
     cwd: REPO_ROOT,
     env: {
@@ -343,6 +344,7 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
   const ticker = startWall(child, state);
   await Promise.all([relay(child.stdout, Bun.stdout, "output"), relay(child.stderr, Bun.stderr, "results")]);
   const exitCode = await child.exited;
+  await terminateAndReapProcessGroupId(child.pid);
   clearInterval(ticker);
   return { ...run, exitCode: state.walled ? null : exitCode };
 }

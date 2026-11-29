@@ -85,7 +85,6 @@ export function toolTreeSearchDirs(toolTree: string, scope: "campaign" | "portab
         .filter(
           (entry) =>
             entry.isDirectory() &&
-            !entry.isSymbolicLink() &&
             entry.name !== "node_modules" &&
             !(scope === "portable" && depth === 0 && entry.name === TOOL_HOST_DIR),
         )

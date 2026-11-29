@@ -194,11 +194,7 @@ function parseChangeValue(
   }
   if (edit === null) {
     try {
-      const parsed = capturedJsonParse(change.value ?? "");
-      if (target === "file" && !isString(parsed)) {
-        throw new Error(`${change.path} requires a JSON string value`);
-      }
-      return parsed;
+      return capturedJsonParse(change.value ?? "");
     } catch {
       throw new Error(
         target === "file"

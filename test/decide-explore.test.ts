@@ -132,10 +132,7 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
   const id = `s${String(events.length)}`;
   switch (move.move) {
     case "accept": {
-      return [
-        [event("checker.read", { contract: "c", checks: "k", faults: [] })],
-        [event("checker.read", { contract: "c", checks: "k", faults: ["check-a: authored"] })],
-      ];
+      return [[READ], [event("checker.read", { contract: "c", checks: "k", faults: ["check-a: authored"] })]];
     }
     case "examine": {
       const fresh = Array.from({ length: 6 }, (_, at) => `${id}t${String(at)}`);
@@ -525,6 +522,95 @@ describe("the decision table, searched", () => {
     expect(Object.values(seen).every((times) => times > 0)).toBe(true);
   });
 
+  it("wakes Examiner after a promotion until an exam since it ran, and while too few tasks were written for the owed re-test", () => {
+    const tasks = Array.from({ length: 12 }, (_, index) => `w-${String(index + 1)}`);
+    const setting = cond("w-1", STARTER).setting;
+    const promoted: LogEvent[] = [
+      READ,
+      ...tasks.flatMap(heldOut),
+      event("build.finished", { session: "b-1", harness: "h1", changed: true, ended: "finished" }),
+      event("comparison.started", { session: "g-1", old: STARTER, fresh: "h1", starter: STARTER, setting }),
+      event(REPORTED_EVENT, {
+        session: "g-1",
+        old: STARTER,
+        fresh: "h1",
+        starter: STARTER,
+        level: 0.1,
+        setting,
+        solves: 1,
+        versions: tasks,
+        reading: "step",
+        scored: { differences: tasks.map(() => 1) },
+        valid: { old: [12, 0], fresh: [0, 12], informative: { old: 12, fresh: 12 } },
+        aside: [],
+      }),
+      event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
+    ];
+    const exam = (session: string, ended: string) => [
+      event("exam.started", { session }),
+      event("exam.finished", { session, ended }),
+    ];
+    const plan = { ...PLAN, practice: 0, wanted: { target: 12, level: 0.1, solves: 1 } };
+    const woke = (events: readonly LogEvent[]) => {
+      const decided = nextAction(events, plan);
+      return decided.move === "examine" ? decided.why.split(":")[0] : decided.move;
+    };
+    const written = ["n-1", "n-2", "n-3", "n-4", "n-5", "n-6", "n-7", "n-8"].flatMap(heldOut);
+    expect([
+      woke(promoted),
+      woke([
+        ...promoted,
+        event("build.finished", { session: "b-2", harness: "h1", changed: false, ended: "finished" }),
+      ]),
+      woke([...promoted, ...exam("x-1", "killed")]),
+      woke([...promoted, ...exam("x-1", "finished")]),
+      woke([...promoted, ...exam("x-1", "finished").slice(0, 1)]),
+      woke([...promoted, ...exam("x-1", "finished").slice(1)]),
+      woke([...promoted, ...exam("x-1", "finished"), ...exam("x-2", "finished")]),
+      woke([...promoted, ...exam("x-1", "finished"), ...written]),
+    ]).toEqual([
+      "harness h1 was promoted",
+      "harness h1 was promoted",
+      "harness h1 was promoted",
+      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
+      "end",
+      "compare",
+    ]);
+  });
+
+  it("doubts a task set aside on the reference's rejection until that rejection is ruled the solver's", () => {
+    const { recorded, id } = cond("d-1", STARTER);
+    const aside = (labels: JsonObject) => [
+      ...heldOut("d-1"),
+      recorded,
+      event("comparison.started", { session: "g-d", old: STARTER, fresh: "h1", starter: STARTER }),
+      event("solve.started", { solve: "o-d-1", condition: id, comparison: "g-d" }),
+      event("solve.finished", { solve: "o-d-1", ending: { outcome: "fail", kind: "rejected" } }),
+      event(REPORTED_EVENT, {
+        session: "g-d",
+        old: STARTER,
+        fresh: "h1",
+        starter: STARTER,
+        scored: null,
+        versions: [],
+        reading: "not-scored",
+        aside: ["d-1"],
+        settled: { labels },
+      }),
+    ];
+    const lists = (labels: JsonObject) => {
+      const { frontier, doubted } = poolOf(aside(labels));
+      return { frontier, doubted };
+    };
+    expect([lists({}), lists({ "o-d-1": "check-defect" }), lists({ "o-d-1": "solver-fail" })]).toEqual([
+      { frontier: [], doubted: ["d-1"] },
+      { frontier: [], doubted: ["d-1"] },
+      { frontier: ["d-1"], doubted: [] },
+    ]);
+  });
+
   it("reaches every row, every kind of move and every ending the table names", () => {
     const rows = new Set(ALL.map(({ decided }) => decided.code));
     expect([...rows].toSorted()).toEqual(
@@ -633,7 +719,7 @@ describe("the decision table, searched", () => {
 
     // 2. Post-promotion campaign with practice=0 and only inherited held tasks does not say "holds no task".
     const inheritedOnly: LogEvent[] = [
-      event("checker.read", { contract: "c", checks: "k", faults: [] }),
+      READ,
       event("contract.frozen", { contract: "c", checks: "k" }),
       ...held("t-old"),
       event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
@@ -819,10 +905,10 @@ describe("the decision table, searched", () => {
   });
 
   it("wakes Examiner on supply saturation without granting repeat-compare permission or excusing patience", () => {
-    const tasks = Array.from({ length: 12 }, (_, index) => `sat-${String(index + 1)}`);
+    const tasks = Array.from({ length: 20 }, (_, index) => `sat-${String(index + 1)}`);
     const setting = cond("sat-1", STARTER).setting;
-    const makeRun = (solvesPerArm: number, refSide: "old" | "fresh") => {
-      const oldH = refSide === "old" ? STARTER : "h1";
+    const makeRun = (solvesPerArm: number, refSide: "old" | "fresh", reference = STARTER) => {
+      const oldH = refSide === "old" ? reference : "h1";
       const freshH = refSide === "old" ? "h1" : STARTER;
       const solveEvents: LogEvent[] = [];
       for (const task of tasks) {
@@ -854,7 +940,13 @@ describe("the decision table, searched", () => {
         }
       }
       const events: LogEvent[] = [
-        event("checker.read", { contract: "c", checks: "k", faults: [] }),
+        READ,
+        ...(reference === STARTER
+          ? []
+          : [
+              event(PROMOTED_EVENT, { harness: reference }),
+              event("exam.finished", { session: "x-2", ended: "finished" }),
+            ]),
         ...tasks.flatMap(heldOut),
         event("build.finished", { session: "b-1", harness: "h1", changed: true, ended: "finished" }),
         event("comparison.started", {
@@ -889,17 +981,68 @@ describe("the decision table, searched", () => {
       return events;
     };
 
+    const saturationOf = (events: readonly LogEvent[], side: "old" | "fresh" = "old") => {
+      const index = events.findLastIndex(({ kind }) => kind === REPORTED_EVENT);
+      return supplySaturation(events, { index, session: "g-sat", data: events[index]?.data ?? {} }, side);
+    };
+    const edited = (events: readonly LogEvent[], edit: (one: LogEvent) => LogEvent | null) =>
+      events.flatMap((one) => edit(one) ?? []);
+    const reported = (events: readonly LogEvent[], patch: (data: JsonObject) => JsonObject) =>
+      edited(events, (one) => (one.kind === REPORTED_EVENT ? { ...one, data: patch(one.data) } : one));
+    const scored = (events: readonly LogEvent[], objective: number | null) =>
+      edited(events, (one) => {
+        if (one.kind !== "verdict") return one;
+        const { objective: _dropped, ...rest } = one.data;
+        return { ...one, data: objective === null ? rest : { ...rest, objective } };
+      });
     const even = makeRun(2, "old");
-    const satEven = supplySaturation(
-      even,
-      { index: even.length - 1, session: "g-sat", data: even.at(-1)?.data ?? {} },
-      "old",
-    );
-    expect(satEven).not.toBeNull();
+    const lower = (data: JsonObject): JsonObject => ({
+      ...data,
+      objective: { direction: "lower", scale: "unit" },
+    });
+    const open = (data: JsonObject): JsonObject => ({ ...data, objective: { direction: "higher" } });
+    const bested = [
+      ...reported(even, open),
+      ...tasks.map((version) => event("task.feasible", { version, objective: { measure: 0.99 } })),
+    ];
+    const failing = (solves: readonly string[]) =>
+      edited(even, (one) =>
+        one.kind === "solve.finished" && solves.some((solve) => one.data.solve === solve)
+          ? { ...one, data: { ...one.data, ending: { outcome: "fail", kind: "rejected" } } }
+          : one,
+      );
+    const cases: readonly [string, readonly LogEvent[], boolean][] = [
+      ["even", even, true],
+      ["odd", makeRun(1, "old"), true],
+      ["fresh reference", makeRun(2, "fresh"), true],
+      ["mid-range objective", scored(even, 0.5), false],
+      ["a step reading", reported(even, (data) => ({ ...data, reading: "step" })), false],
+      ["one invalid reference solve in twenty tasks", failing(["old-sat-1-0"]), true],
+      ["two invalid reference solves", failing(["old-sat-1-0", "old-sat-2-0"]), false],
+      ["eleven tasks", reported(even, (data) => ({ ...data, versions: tasks.slice(9) })), false],
+      ["no objective rule", reported(even, ({ objective: _dropped, ...data }) => data), false],
+      ["no objective values", scored(even, null), false],
+      ["an open scale without bests", reported(even, open), false],
+      ["an open scale under the pool's bests", bested, true],
+      ["a lower-is-better unit scale near 0", reported(scored(even, 0.01), lower), true],
+      ["a lower-is-better unit scale near 1", reported(even, lower), false],
+    ];
+    expect(
+      cases.map(([name, events]) => [
+        name,
+        saturationOf(events, name === "fresh reference" ? "fresh" : "old") !== null,
+      ]),
+    ).toEqual(cases.map(([name, , saturated]) => [name, saturated]));
     const wake = nextAction(even, { ...PLAN, practice: 0, wanted: { target: 12, level: 0.1, solves: 2 } });
     expect(wake.move).toBe("examine");
     expect(wake.code).toBe("no-room");
     expect(stopRule(even).sinceStep).toBe(1);
+    const owed = nextAction(makeRun(2, "old", "h0"), {
+      ...PLAN,
+      practice: 0,
+      wanted: { target: 12, level: 0.1, solves: 2 },
+    });
+    expect([owed.move, owed.move === "compare" ? owed.fresh : null]).toEqual(["compare", "starter"]);
 
     const afterExam: LogEvent[] = [
       ...even,
@@ -918,33 +1061,6 @@ describe("the decision table, searched", () => {
       wanted: { target: 12, level: 0.1, solves: 2 },
     });
     expect(afterWake.move).toBe("build");
-
-    const odd = makeRun(1, "old");
-    const satOdd = supplySaturation(
-      odd,
-      { index: odd.length - 1, session: "g-sat", data: odd.at(-1)?.data ?? {} },
-      "old",
-    );
-    expect(satOdd).not.toBeNull();
-
-    const freshRef = makeRun(2, "fresh");
-    const satFresh = supplySaturation(
-      freshRef,
-      { index: freshRef.length - 1, session: "g-sat", data: freshRef.at(-1)?.data ?? {} },
-      "fresh",
-    );
-    expect(satFresh).not.toBeNull();
-
-    const midRange = makeRun(2, "old").map((ev) =>
-      ev.kind === "verdict" ? { ...ev, data: { ...ev.data, objective: 0.5 } } : ev,
-    );
-    expect(
-      supplySaturation(
-        midRange,
-        { index: midRange.length - 1, session: "g-sat", data: midRange.at(-1)?.data ?? {} },
-        "old",
-      ),
-    ).toBeNull();
   });
 
   it("resets pre-revert no-step patience at harness.reverted while bounding revert cycles and preserving checkpoints", () => {
@@ -996,43 +1112,13 @@ describe("the decision table, searched", () => {
   });
 
   it("releases whole families atomically while preserving both held-out floor and failed-half holdback", () => {
-    const proposed = (version: string, family: string) => [
-      event("task.proposed", { version, taskId: version, family }),
+    const proposed = (version: string, family: string | undefined) => [
+      event("task.proposed", { version, taskId: version, ...keyIfDefined("family", family) }),
       event("task.gate", { version, gate: 1, outcome: "passed" }),
     ];
-    const events: LogEvent[] = [
-      ...proposed("big-1", "fam-big"),
-      ...proposed("big-2", "fam-big"),
-      ...proposed("big-3", "fam-big"),
-      ...proposed("small-1", "fam-small"),
-      ...proposed("small-2", "fam-small"),
-      ...proposed("solo-1", "fam-solo"),
-    ];
-    const pool = ["big-1", "big-2", "big-3", "small-1", "small-2", "solo-1"];
-    const capTwo = releaseOrder(events, pool, 2, "seed").map(([v]) => v);
-    expect(capTwo.length).toBeGreaterThan(0);
-    expect(capTwo.length).toBeLessThanOrEqual(2);
-    expect(capTwo.some((v) => v.startsWith("big-"))).toBe(false);
-    const chosenFams = new Set(capTwo.map((v) => v.split("-")[0]));
-    for (const fam of chosenFams) {
-      const members = pool.filter((v) => v.startsWith(`${fam}-`));
-      expect(members.every((m) => capTwo.includes(m))).toBe(true);
-    }
-    const capThree = releaseOrder(events, pool, 3, "seed").map(([v]) => v);
-    expect(capThree).toHaveLength(3);
-    for (const fam of ["big", "small", "solo"]) {
-      const members = pool.filter((v) => v.startsWith(`${fam}-`));
-      const taken = members.filter((m) => capThree.includes(m)).length;
-      expect(taken === 0 || taken === members.length).toBe(true);
-    }
-
     const setting = cond("f-1", STARTER).setting;
-    const failedTasks = ["f-1", "f-2", "f-3"];
-    const failedEvents: LogEvent[] = [
-      ...proposed("f-1", "fam-two"),
-      ...proposed("f-2", "fam-two"),
-      ...proposed("f-3", "fam-one"),
-      ...failedTasks.flatMap((task) => {
+    const failing = (tasks: readonly string[]): LogEvent[] => [
+      ...tasks.flatMap((task) => {
         const cOld = cond(task, STARTER);
         const cFresh = cond(task, "h1");
         return [
@@ -1051,15 +1137,102 @@ describe("the decision table, searched", () => {
         starter: STARTER,
         setting,
         solves: 1,
-        versions: failedTasks,
+        versions: [...tasks],
         reading: "no-step",
-        scored: { wins: 0, losses: 0, ties: 3 },
-        valid: { old: [3, 0], fresh: [3, 0] },
+        scored: { wins: 0, losses: 0, ties: tasks.length },
+        valid: { old: [tasks.length, 0], fresh: [tasks.length, 0] },
         aside: [],
       }),
     ];
-    const failedCap = releaseOrder(failedEvents, failedTasks, 3, "seed").map(([v]) => v);
-    expect(failedCap.some((v) => v === "f-1" || v === "f-2")).toBe(false);
-    expect(failedCap.length).toBeLessThanOrEqual(1);
+    type Member = readonly [version: string, family: string | undefined];
+    const fixtures: readonly (readonly [string, readonly Member[], readonly string[]])[] = [
+      [
+        "three families",
+        [
+          ["big-1", "fam-big"],
+          ["big-2", "fam-big"],
+          ["big-3", "fam-big"],
+          ["small-1", "fam-small"],
+          ["small-2", "fam-small"],
+          ["solo-1", "fam-solo"],
+        ],
+        [],
+      ],
+      [
+        "failed families",
+        [
+          ["f-1", "fam-two"],
+          ["f-2", "fam-two"],
+          ["f-3", "fam-one"],
+        ],
+        ["f-1", "f-2", "f-3"],
+      ],
+      [
+        "unnamed families",
+        [
+          ["lone-1", ""],
+          ["lone-2", undefined],
+          ["pair-1", "fam-pair"],
+          ["pair-2", "fam-pair"],
+        ],
+        [],
+      ],
+      [
+        "one family, half failed",
+        [
+          ["one-1", "fam"],
+          ["one-2", "fam"],
+          ["one-3", "fam"],
+          ["one-4", "fam"],
+        ],
+        ["one-1", "one-2"],
+      ],
+    ];
+    const seen = { whole: 0, held: 0 };
+    for (const [name, members, failed] of fixtures) {
+      const events = [
+        ...members.flatMap(([version, family]) => proposed(version, family)),
+        ...(failed.length > 0 ? failing(failed) : []),
+      ];
+      const pool = members.map(([version]) => version);
+      const familyOf = new Map(
+        members.map(([version, family]) => [
+          version,
+          family === undefined || family === "" ? version : family,
+        ]),
+      );
+      const several = new Set(familyOf.values()).size > 1;
+      for (let room = 1; room <= pool.length; room += 1) {
+        for (const seed of ["seed", "other"]) {
+          const order = releaseOrder(events, pool, room, seed).map(([version]) => version);
+          const label = `${name}, ${String(room)}, ${seed}`;
+          const torn = order.filter((version) =>
+            pool.some((other) => familyOf.get(other) === familyOf.get(version) && !order.includes(other)),
+          );
+          const failedTaken = order.filter((version) => failed.includes(version)).length;
+          expect({
+            label,
+            distinct: new Set(order).size === order.length,
+            fits: order.length <= room,
+            pooled: order.every((version) => pool.includes(version)),
+            torn: several ? torn : [],
+            holdsHalf: failedTaken <= Math.floor(failed.length / 2),
+          }).toEqual({ label, distinct: true, fits: true, pooled: true, torn: [], holdsHalf: true });
+          seen.whole += several && order.length > 1 ? 1 : 0;
+          seen.held += failed.length > 0 && failedTaken < failed.length ? 1 : 0;
+        }
+      }
+    }
+    expect(seen.whole > 0 && seen.held > 0).toBe(true);
+    const unnamed = fixtures[2]?.[1] ?? [];
+    const lone = unnamed.flatMap(([version, family]) => proposed(version, family));
+    expect(
+      releaseOrder(
+        lone,
+        unnamed.map(([version]) => version),
+        1,
+        "seed",
+      ),
+    ).toHaveLength(1);
   });
 });

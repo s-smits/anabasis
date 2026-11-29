@@ -52,6 +52,23 @@ describe("the programs a harness installed", () => {
     expect([installedPrograms(null), accounts(null)]).toEqual([[], []]);
   });
 
+  it("leave the top-level host folder, and every folder under it, out of the portable scope alone", () => {
+    const tree = folder();
+    for (const [path, name] of [
+      ["bin", "a"],
+      ["host", "x"],
+      ["host/bin", "y"],
+      ["lib/host/bin", "z"],
+      ["node_modules/bin", "w"],
+    ] as const) {
+      program(join(tree, path, name), "#!/bin/sh\n");
+    }
+    expect([installedPrograms(tree), installedPrograms(tree, "portable")]).toEqual([
+      ["a", "x", "y", "z"],
+      ["a", "z"],
+    ]);
+  });
+
   it("carry the comment at a program's head past its shebang, and none for a binary or a bare one", () => {
     const tree = folder();
     program(

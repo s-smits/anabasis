@@ -7,7 +7,15 @@
 
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
-import { barLines, type Epoch, epochLine, epochsOf, riskLines, starterOwed } from "../src/campaign/climb.ts";
+import {
+  barLines,
+  type Epoch,
+  epochLine,
+  epochsOf,
+  riskLines,
+  starterOwed,
+  unselectedOf,
+} from "../src/campaign/climb.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import { taskHistory } from "../src/examiner/record.ts";
@@ -398,6 +406,21 @@ describe("the chance of a false promotion among an epoch's attempts", () => {
 });
 
 describe("the starter comparison in an epoch's row", () => {
+  it("reads every margin set up to six tasks as a step exactly when its mirror reads a step for the starter", () => {
+    const sets: number[][] = [[]];
+    for (let size = 1; size <= 6; size++) {
+      for (const set of sets.filter((one) => one.length === size - 1)) {
+        sets.push(...[-1, 0, 1].map((m) => [...set, m]));
+      }
+    }
+    const mirrored = (set: readonly number[]) => set.map((one) => -one);
+    const reads = sets.map((set) => [unselectedOf(set, 0.05), unselectedOf(mirrored(set), 0.05)]);
+    expect(
+      reads.filter(([own, mirror]) => (own === "a step") !== (mirror === "a step for the starter")),
+    ).toEqual([]);
+    expect(reads.some(([own]) => own === "a step")).toBe(true);
+  });
+
   const opened = event("comparison.started", { session: "g-1", old: "S", fresh: "h2", starter: "S" });
   const promoted = event("harness.promoted", { harness: "h2" });
   const starterRead = (scored: JsonObject, more: JsonObject = {}) =>

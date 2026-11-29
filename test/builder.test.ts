@@ -1973,6 +1973,24 @@ describe.concurrent("what a practice solve used", () => {
     expect(result).not.toContain("unused)");
   });
 
+  it("tells a harness broken at finish once, and ends the session as it is at the next finish", async () => {
+    const s = await setup(
+      [
+        call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: "{" }),
+        finish,
+        finish,
+        call("practice", { tasks: ["t-1"] }),
+      ],
+      [],
+      true,
+    );
+    await session(s.request, s, s.walled);
+    const calls = s.of(BUILD_CALL).map(({ text: said }) => JSON.stringify(said));
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toContain("Mend it and call finish again");
+    expect(calls[2]).not.toContain("Mend it");
+  });
+
   it("persists the read_opening cue after Builder compaction until read_opening runs and preserves reusability facts in systemPrompt", async () => {
     const s = await setup(
       [
@@ -2147,7 +2165,7 @@ describe("harness file checks and practice task mentions", () => {
       mkdirSync(join(clean, TOOL_TREE_DIR, "host"), { recursive: true });
       writeFileSync(
         join(clean, TOOL_TREE_DIR, "host", "check-campaign"),
-        "#!/usr/bin/env sh\ncat public/task.json public/answer-format.json\n",
+        "#!/usr/bin/env sh\ncat public/task.json public/answer-format.json # MISSING_COHORT\n",
       );
       chmodSync(join(clean, TOOL_TREE_DIR, "host", "check-campaign"), 0o755);
 
@@ -2155,11 +2173,12 @@ describe("harness file checks and practice task mentions", () => {
         properties: {
           estimateValue: { type: "number" },
           notes: { type: "string" },
-          anomalyCode: { type: "string", enum: ["MISSING_COHORT", "DUPLICATE_ID", "OK"] },
+          anomalyCode: { type: "string", enum: ["MISSING_COHORT", "DUPLICATE_ID", "SKIP", "OK"] },
         },
       });
       expect(answerKeys).toContain("MISSING_COHORT");
       expect(answerKeys).toContain("DUPLICATE_ID");
+      expect(answerKeys).toContain("SKIP");
       expect(answerKeys).not.toContain("OK");
       const starterDir = join(dir, "starter-check");
       writeStarter(starterDir);
@@ -2196,6 +2215,7 @@ describe("harness file checks and practice task mentions", () => {
         plainBins: 0,
         brokenLinks: 0,
         campaignRefs: 0,
+        filesWithKeys: 0,
       });
       expect(namedTasks(cleanInfo.written, tasks)).toEqual([]);
 
@@ -2230,7 +2250,7 @@ describe("harness file checks and practice task mentions", () => {
       chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "inspect"), 0o755);
       writeFileSync(
         join(dirty, TOOL_TREE_DIR, "bin", "legacy-adapter"),
-        "#!/usr/bin/env sh\necho publicInput answer-format.json\n",
+        "#!/usr/bin/env sh\necho publicInput answer-format.json DUPLICATE_ID\n",
       );
       chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "legacy-adapter"), 0o755);
 
@@ -2249,6 +2269,7 @@ describe("harness file checks and practice task mentions", () => {
         brokenLinks: 1,
         campaignRefs: 3,
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
+        filesWithKeys: 2,
       });
       expect(namedTasks(dirtyInfo.written, tasks)).toEqual([
         "guide names task-alpha-1",
@@ -2421,7 +2442,12 @@ describe("harness file checks and practice task mentions", () => {
       ],
     );
     const allCalls = s.of(BUILD_CALL);
-    expect(allCalls.filter(({ tool: name }) => name === "steer")).toHaveLength(4);
+    expect(allCalls.filter(({ tool: name }) => name === "steer").map(({ isError }) => isError)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
     const said = allCalls
       .filter(({ tool: name }) => name !== "steer")
       .map(({ tool: name, text: shown }) => [name, isString(shown) ? shown : ""] as const);

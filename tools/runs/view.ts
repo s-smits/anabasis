@@ -81,11 +81,9 @@ function stepLine(step: Handover, now: number, called: Called): string {
     step.reading === null
       ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${inFlight}`
       : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading})`;
-  const ruled = [
-    rulings["solver-fail"] > 0 && `${plural(rulings["solver-fail"], "rejection")} ruled solver-fail`,
-    rulings["check-defect"] > 0 && `${String(rulings["check-defect"])} ruled check-bug`,
-    rulings.unclear > 0 && `${String(rulings.unclear)} ruled unclear`,
-  ].filter(Boolean);
+  const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((ruling) =>
+    rulings[ruling] > 0 ? [`${plural(rulings[ruling], "rejection")} ruled ${ruling}`] : [],
+  );
   return row(
     step.id,
     [

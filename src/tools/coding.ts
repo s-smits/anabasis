@@ -72,9 +72,7 @@ export function wallExec(wall: CommandSandbox): WallExec {
 function assembleCodingTools(bash: AgentTool, selected: readonly CodingTool[]): AgentTool[] {
   const wanted = new Set<string>(selected);
   const tools: AgentTool[] = [createReadTool({ images }), bash, createEditTool(), createWriteTool()];
-  return tools
-    .filter((each) => wanted.has(each.name))
-    .map((each) => (each.name === "read" ? each : { ...each, executionMode: "sequential" }));
+  return tools.filter((each) => wanted.has(each.name));
 }
 
 export function codingTools(wall: CommandSandbox, selected: readonly CodingTool[]): AgentTool[] {

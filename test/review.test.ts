@@ -172,15 +172,17 @@ describe("answer and file probes", () => {
     expect(rootRows[0]?.moved).toEqual(["span"]);
 
     const coupledRows: ProbeRow[] = [];
-    const coupled = probeTool(verify, TASK, ANSWER, coupledRows, { readTogether: [[SPAN], [AREA]] });
-    await expect(
-      invoke(coupled, {
-        changes: [
-          { path: SPAN, value: "9" },
-          { path: AREA, value: "4" },
-        ],
-      }),
-    ).rejects.toThrow("read together by one refusing check");
+    for (const readTogether of [[[SPAN]], [[SPAN], [AREA]]]) {
+      const coupled = probeTool(verify, TASK, ANSWER, coupledRows, { readTogether });
+      await expect(
+        invoke(coupled, {
+          changes: [
+            { path: SPAN, value: "9" },
+            { path: AREA, value: "4" },
+          ],
+        }),
+      ).rejects.toThrow("read together by one refusing check");
+    }
     expect(coupledRows).toHaveLength(0);
 
     const rows: ProbeRow[] = [];
@@ -195,9 +197,14 @@ describe("answer and file probes", () => {
     const fileTool = probeTool(verify, TASK, ANSWER, fileRows, {
       files: [{ path: "report.txt", base64: "YmFk", text: "bad" }],
     });
-    await expect(
-      invoke(fileTool, { changes: [{ path: "file:report.txt", value: '"bad"' }] }),
-    ).rejects.toThrow("JSON string");
+    for (const value of ['"bad"', "5", "bad"]) {
+      await expect(invoke(fileTool, { changes: [{ path: "file:report.txt", value }] })).rejects.toThrow(
+        "report.txt requires a JSON string value",
+      );
+    }
+    await expect(invoke(tool, { changes: [{ path: SPAN, value: "bad" }] })).rejects.toThrow(
+      "value must be valid JSON text (quote strings)",
+    );
     await probe(AREA, "5");
     expect(rows.map((r) => r.moved)).toEqual([["span"], []]);
 

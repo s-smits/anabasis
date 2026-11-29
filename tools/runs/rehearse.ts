@@ -208,8 +208,8 @@ function scriptedJudge(): Reader {
     const shown = JSON.stringify(context.messages);
     const after = (label: string) => shown.indexOf(label) + label.length;
     const [one, other] = [
-      hashJsonValue(shown.slice(after("Answer A:"), shown.indexOf("Answer B:"))).slice(-8),
-      hashJsonValue(shown.slice(after("Answer B:"), shown.indexOf("Criteria to judge:"))).slice(-8),
+      hashJsonValue(shown.slice(after("Answer A:"), shown.indexOf("Answer B:"))),
+      hashJsonValue(shown.slice(after("Answer B:"), shown.indexOf("Criteria to judge:"))),
     ];
     const better = one === other ? "neither" : one < other ? "A" : "B";
     const block = shown.slice(after("Criteria to judge:"));

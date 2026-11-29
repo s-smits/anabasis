@@ -4,6 +4,7 @@
 // check hosts, and supports both comparative (`--old`) and solo reporting; the nightly pass
 // (`nightly.ts`) picks owners, suites and changed-line mutants and keeps its marks in `done.json`.
 import { afterAll, describe, expect, it } from "bun:test";
+import { LEDGER } from "../.claude/skills/mutation-testing/scripts/mutate.ts";
 import { planOf } from "../.claude/skills/mutation-testing/scripts/nightly.ts";
 import {
   chmodSync,
@@ -59,6 +60,16 @@ const rowsOf = (out: string): Row[] =>
     : [];
 
 describe("the mutation oracle", () => {
+  it("finds every row of the repository's answered-survivors ledger on a line of its file", () => {
+    const empty = join(root, "empty.jsonl");
+    writeFileSync(empty, "");
+    const read = Bun.spawnSync([capturedExecPath, SCRIPT, "report", empty], {
+      ...localPipe(),
+      cwd: join(import.meta.dir, ".."),
+    });
+    expect([read.exitCode, read.stderr.toString()]).toEqual([0, ""]);
+  });
+
   it("records bailed kills, solo and comparative reports, and survivor IDs", () => {
     // `above` is pinned at its bound and on both sides of it, so every mutant of it fails the first
     // test it reaches and the run bails; `label` is read by no test, so every mutant of it survives.
@@ -91,18 +102,52 @@ describe("the mutation oracle", () => {
     expect(new Set(onLine(3).map(({ killed }) => killed.t))).toStrictEqual(new Set([true]));
     expect(new Set(onLine(5).map(({ killed }) => killed.t))).toStrictEqual(new Set([false]));
 
-    const solo = runScript("report", out);
-    expect(solo.exitCode).toBe(0);
+    const reportIn = (...argv: string[]) =>
+      Bun.spawnSync([capturedExecPath, SCRIPT, ...argv], { ...localPipe(), cwd: tree });
+    const solo = reportIn("report", out);
+    expect(solo.exitCode).toBe(1);
     expect(solo.stdout.toString().trim()).toBe(
-      `file  killed  survived  unread\na.ts  ${String(onLine(3).length)}  ${String(onLine(5).length)}  0`,
+      `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
     );
-    const soloSurvivors = runScript("report", out, "--survivors");
-    expect(soloSurvivors.exitCode).toBe(0);
+    const soloSurvivors = reportIn("report", out, "--survivors");
+    expect(soloSurvivors.exitCode).toBe(1);
     expect(soloSurvivors.stdout.toString().trim().split("\n")).toStrictEqual(onLine(5).map((row) => row.id));
+    // One `*` row answers every mutant on its source line, and with none left open the report passes.
+    mkdirSync(join(tree, dirname(LEDGER)), { recursive: true });
+    writeFileSync(
+      join(tree, LEDGER),
+      `path\tlabel\tsource\tkind\treason\na.ts\t*\texport const label = (x: number) => (x > 5 ? "big" : "small");\tpresentation\tread by no test\n`,
+    );
+    const answered = reportIn("report", out);
+    expect([answered.exitCode, answered.stdout.toString().trim()]).toEqual([
+      0,
+      `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  ${String(onLine(5).length)}  0  0`,
+    ]);
+    expect(reportIn("report", out, "--survivors").stdout.toString().trim()).toBe("");
+    const stale = join(root, "stale.jsonl");
+    const gone = { id: "a.ts:9999:> -> >=", file: "a.ts", line: 5, label: "> -> >=", killed: { t: false } };
+    const goneKilled = { ...gone, id: "a.ts:9998:> -> >=", killed: { t: true } };
+    writeFileSync(
+      stale,
+      `${readFileSync(out, "utf8")}${JSON.stringify(gone)}\n${JSON.stringify(goneKilled)}\n`,
+    );
+    const staleRead = reportIn("report", stale, "--survivors");
+    expect([staleRead.exitCode, staleRead.stdout.toString().trim()]).toEqual([1, gone.id]);
+    const ledger = join(tree, LEDGER);
+    const [header = "", ...answers] = readFileSync(ledger, "utf8").split("\n");
+    writeFileSync(
+      ledger,
+      [header, "a.ts\t*\texport const gone = 1;\tequivalent\trewritten", ...answers].join("\n"),
+    );
+    const lapsed = reportIn("report", out);
+    expect([lapsed.exitCode, lapsed.stderr.toString().trim()]).toEqual([
+      1,
+      "ledger row matches no line of its file: a.ts  *  export const gone = 1;",
+    ]);
+    rmSync(join(tree, ".claude"), { recursive: true });
 
-    // Comparative report (`--old t` with no second suite) marks every line-3 kill as `O-`.
     const compared = runScript("report", out, "--old", "t");
-    expect(compared.exitCode).toBe(0);
+    expect(compared.exitCode).toBe(1);
     expect(compared.stdout.toString().trim()).toBe(
       `file  ON  O-  -N  --  unread\na.ts  0  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
     );
@@ -265,7 +310,7 @@ describe("the mutation oracle", () => {
       `${JSON.stringify({ id: "m.ts:1:x", file: "m.ts", line: 1, label: "x", killed: { a: false, b: null } })}\n`,
     );
     expect(runScript("report", mixed).stdout.toString().trim()).toBe(
-      "file  killed  survived  unread\nm.ts  0  0  1",
+      "file  killed  answered  survived  unread\nm.ts  0  0  0  1",
     );
   }, 60_000);
 });
@@ -506,7 +551,7 @@ describe("the nightly pass", () => {
     );
   const doneOf = (state: string) => capturedJsonParse(readFileSync(join(state, "done.json"), "utf8"));
 
-  it("sweeps owners against every test reaching them, then mutates changed lines against direct importers", () => {
+  it("sweeps owners against every test reaching them, then mutates changed lines against the same reach", () => {
     put(
       "src/kernel/solve.ts",
       "export type Flag = boolean;\nexport const above = (x: number): Flag => x > 1;\n",
@@ -592,9 +637,12 @@ describe("the nightly pass", () => {
     expect(
       new Set(solveRows.map(({ line, killed }) => `${String(line)} ${String(killed["literal-mention"])}`)),
     ).toStrictEqual(new Set(["3 false"]));
-    expect(rowsOf(`${diffStem("src_extra")}.jsonl`).every(({ killed }) => killed.extra === true)).toBe(true);
+    expect(
+      rowsOf(`${diffStem("src_extra")}.jsonl`).every(({ killed }) => Object.values(killed).includes(true)),
+    ).toBe(true);
     expect(capturedJsonParse(readFileSync(`${diffStem("src_extra")}.suites.json`, "utf8"))).toStrictEqual({
       extra: ["test/extra.test.ts"],
+      "extra-indirect": ["test/extra-indirect.test.ts"],
     });
     expect(
       readFileSync(join(state, head2, `survivors.diff-${head.slice(0, 9)}.ids.txt`), "utf8")
@@ -626,6 +674,18 @@ describe("the nightly pass", () => {
       new Set(rowsOf(join(state, head4, "src_kernel_solve.jsonl")).map(({ line }) => line)),
     ).toStrictEqual(new Set([2, 3]));
     expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    const head4Rows = join(state, head4, "src_kernel_solve.jsonl");
+    const marked = rowsOf(head4Rows).map((row) =>
+      row.line === 2
+        ? { ...row, killed: Object.fromEntries(Object.keys(row.killed).map((name) => [name, false])) }
+        : row,
+    );
+    writeFileSync(head4Rows, marked.map((row) => `${JSON.stringify(row)}\n`).join(""));
+    put("notes.txt", "outside every suite's reach\n");
+    const head4b = commit("unrelated file");
+    expect(runNightly(tree, state, ["--full"]).exitCode).toBe(0);
+    const byId = (found: readonly { id: string }[]) => found.toSorted((a, b) => a.id.localeCompare(b.id));
+    expect(byId(rowsOf(join(state, head4b, "src_kernel_solve.jsonl")))).toStrictEqual(byId(marked));
     put("test/.test-timings.json", "{broken");
     expect(runNightly(tree, join(root, "nightly-bad")).exitCode).toBe(0);
 

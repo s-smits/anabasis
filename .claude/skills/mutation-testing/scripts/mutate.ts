@@ -11,13 +11,16 @@
  * `--jobs N` caps workers. Each place first runs every suite unmutated: a suite that fails there
  * reads `null` there, and a place where none passes takes no mutants; a suite run here that starts
  * no process reads `false`, unrun, for a mutant on a line its coverage shows it never runs. Under
- * `--stop-at-kill` a mutant tries first the suites that killed most per run and per millisecond on
- * its file so far. A place
+ * `--stop-at-kill` a mutant tries first the suites that killed on its file, most per run and per
+ * millisecond first, then the suites not yet run on it in the caller's order, then the rest. A place
  * that gives no verdict hands its mutant back and takes no more; `--until` stops taking mutants at that time. A run with
  * no pass, fail or bail count, or one past its wall (`--timeout`, at most ten times the suite's
  * unmutated time plus 30 s), records `null` rather than a kill. `report` tabulates per-file kills
- * across `--old` and the other suites (or solo `killed / survived / unread` counts), and
- * `--survivors` prints surviving IDs, then the unread ones a rerun must bring to a verdict.
+ * across `--old` and the other suites (or solo `killed / answered / survived / unread` counts, an unkilled
+ * mutant being answered when a row of `answered-survivors.tsv` under the working directory names
+ * it; an unkilled row whose ID names no current mutant reads unread), `--survivors` prints unanswered
+ * surviving IDs, then the unread ones a rerun must bring to a verdict, and both exit 1 while an
+ * unanswered survivor or unread mutant stands or a ledger row matches no line of its file.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
@@ -205,6 +208,14 @@ export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" 
   return verdicts.length > 0 && verdicts.every((one) => one === false) ? "survived" : "unread";
 }
 
+export const LEDGER = ".claude/skills/mutation-testing/answered-survivors.tsv";
+
+export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
+  const rows = new Set(ledger.split("\n").map((row) => row.split("\t").slice(0, 3).join("\t")));
+  return ({ file, line, label }: Result): boolean =>
+    [label, "*"].some((each) => rows.has([file, each, sourceOf(file, line).trim()].join("\t")));
+}
+
 function cloneTree(root: string, clone: string): void {
   rmSync(clone, { recursive: true, force: true });
   mkdirSync(clone, { recursive: true });
@@ -384,8 +395,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         const { runs, kills } = yieldOf(name);
         return (kills + 0.1) / ((runs + 1) * Math.max(50, took.get(place)?.get(name) ?? 0));
       };
+      const rank = (name: string) => (yieldOf(name).kills > 0 ? 0 : yieldOf(name).runs === 0 ? 1 : 2);
       const order = Object.entries(job.suites).toSorted(([a], [b]) =>
-        settings.stopAtKill ? odds(b) - odds(a) : 0,
+        settings.stopAtKill ? rank(a) - rank(b) || (rank(a) === 0 ? odds(b) - odds(a) : 0) : 0,
       );
       try {
         for (const [name, paths] of order) {
@@ -450,12 +462,30 @@ async function run(args: CommandArgs, root: string, files: readonly string[]): P
   }
 }
 
-function report(args: CommandArgs, results: readonly string[]): void {
+function report(args: CommandArgs, results: readonly string[]): number {
   const old = args.value("old");
   const rows = results.flatMap(resultsOf);
+  const sources = new Map<string, string[]>();
+  const sourceOf = (file: string) => {
+    if (!sources.has(file)) sources.set(file, existsSync(file) ? readFileSync(file, "utf8").split("\n") : []);
+    return sources.get(file) ?? [];
+  };
+  const ledger = linesOf(LEDGER);
+  const answered = answeredBy(ledger.join("\n"), (file, line) => sourceOf(file)[line - 1] ?? "");
+  const ids = new Map<string, Set<string>>();
+  const current = ({ file, id }: Result) => {
+    if (!ids.has(file)) {
+      ids.set(file, new Set(existsSync(file) ? mutantsOf(".", file).map((one) => one.id) : []));
+    }
+    return ids.get(file)?.has(id) === true;
+  };
   const classify =
     old === null
-      ? verdictOf
+      ? (row: Result) => {
+          if (verdictOf(row) === "killed") return "killed";
+          if (!current(row)) return "unread";
+          return answered(row) ? "answered" : verdictOf(row);
+        }
       : ({ killed }: Result) => {
           const others = new Set(
             Object.entries(killed).flatMap(([name, kill]) => (name === old ? [] : [kill])),
@@ -465,16 +495,27 @@ function report(args: CommandArgs, results: readonly string[]): void {
           return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
         };
   const survivorKind = old === null ? "survived" : "O-";
-  if (args.flag("survivors")) {
-    for (const row of rows) if ([survivorKind, "unread"].includes(classify(row))) console.log(row.id);
-    return;
+  const unanswered = rows.filter((row) => [survivorKind, "unread"].includes(classify(row)));
+  const stale = ledger.slice(1).filter((row) => {
+    const [file = "", , source = ""] = row.split("\t");
+    return !sourceOf(file).some((line) => line.trim() === source);
+  });
+  for (const row of stale) {
+    console.error(`ledger row matches no line of its file: ${row.split("\t").slice(0, 3).join("  ")}`);
   }
-  const columns = old === null ? ["killed", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
+  const open = Number(unanswered.length + stale.length > 0);
+  if (args.flag("survivors")) {
+    for (const row of unanswered) console.log(row.id);
+    return open;
+  }
+  const columns =
+    old === null ? ["killed", "answered", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
   console.log(["file", ...columns].join("  "));
   for (const [file, group] of Map.groupBy(rows, (row) => row.file)) {
     const counts = columns.map((kind) => String(group.filter((row) => classify(row) === kind).length));
     console.log([file, ...counts].join("  "));
   }
+  return open;
 }
 
 if (import.meta.main) {

@@ -629,14 +629,14 @@ describe("cross-example and hidden-value probes (probeReading)", () => {
         { id: "flat-item", weight: 1 },
       ],
     };
-    const rubricRead = (hiddens: readonly (JsonValue | null)[]) =>
+    const rubricRead = (hiddens: readonly (JsonValue | null)[], [low, high] = [0.2, 0.9]) =>
       readChecker({
         brief: { ...probeBrief, objective: rubricObjective },
         contract: { ...contract, objective: rubricObjective },
         verify: async (t, a) => {
           if (asRecord(a)?.v !== asRecord(t.publicInput)?.id) return { kind: "fail", blocking: ["ok"] };
           const hidMatch = asRecord(t.hidden)?.h === asRecord(t.publicInput)?.id;
-          const acc = hidMatch ? 0.9 : 0.2;
+          const acc = hidMatch ? high : low;
           const flat = hidMatch ? 1 : 0.995;
           return {
             kind: "pass",
@@ -652,6 +652,15 @@ describe("cross-example and hidden-value probes (probeReading)", () => {
     const probed = await rubricRead([{ h: 1 }, { h: 2 }, { h: 3 }]);
     expect(probed.faults).toEqual([]);
     expect(probed.notes).toEqual([matching(/rubric item flat-item stayed within 1%/u)]);
+    for (const [low, high] of [
+      [0.01, 0.99],
+      [0, 0.01],
+    ] as const) {
+      expect((await rubricRead([{ h: 1 }, { h: 2 }, { h: 3 }], [low, high])).notes).toEqual([
+        matching(/rubric item accuracy produced only 0 or 1 across 9 /u),
+        matching(/rubric item flat-item stayed within 1%/u),
+      ]);
+    }
     // Without hidden values no probe passes, so the three accept controls alone note nothing.
     expect((await rubricRead([null, null, null])).notes).toEqual([]);
   });

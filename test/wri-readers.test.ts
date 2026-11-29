@@ -36,7 +36,7 @@ import { findingsLedger, vettingFaults } from "../tools/wri/findings.ts";
 import { rowsOf } from "../tools/wri/ledger.ts";
 import { epochSpendLines } from "../tools/wri/epoch-spend.ts";
 import { executionRows } from "../tools/wri/execution.ts";
-import { indexOf, TRIGGERS } from "../tools/wri/folds.ts";
+import { indexOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { rankCatalogue } from "../tools/wri/rank-lanes.ts";
 import { gamingRows } from "../tools/wri/gaming.ts";
 import { reportIndex, reportOf, ROWS, sessionsOf } from "../tools/wri/investigation.ts";
@@ -1655,6 +1655,20 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(oldGap.ratio).toBeCloseTo((1.9 + 1.05) / 2, 12);
     expect(freshGap).toMatchObject({ read: 2, unread: 0, atBest: 2 });
     expect(freshGap.ratio).toBeCloseTo(1, 12);
+  });
+});
+
+describe("an earned ruling no probe backs", () => {
+  it("is a solver-fail citing no probe on a solve that took a turn", () => {
+    const earned = { ruling: "solver-fail", probes: [], turns: 1 };
+    const cases = [
+      earned,
+      { ...earned, ruling: "check-defect" },
+      { ...earned, probes: ["p-1"] },
+      { ...earned, turns: 0 },
+      { ...earned, turns: 2 },
+    ];
+    expect(cases.map(unprobedEarned)).toEqual([true, false, false, false, true]);
   });
 });
 

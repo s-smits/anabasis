@@ -163,23 +163,15 @@ export function seedCampaign(from: string, to: string, cut: Cut) {
     const last = events.findLast(
       ({ kind, data }) => HOME_ENDS.has(kind) && !(data.ended === "crashed" && Number(data.running) > 0),
     )?.data.session;
-    const examinerHomeFrom =
-      isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"))
-        ? last
-        : null;
-    const examinerHome =
-      examinerHomeFrom !== null ||
-      (existsSync(join(from, "examiner-home")) &&
-        !lines.slice(kept).some((line) => HOME_ENDS.has(asRecord(capturedJsonParse(line))?.kind)));
-    if (examinerHomeFrom === null && examinerHome) copy("examiner-home");
-    const origin = {
-      from: resolve(from),
-      events: kept,
-      of: lines.length,
-      before: cut.before ?? null,
-      examinerHome,
-      examinerHomeFrom,
-    };
+    const restored =
+      isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"));
+    if (
+      !restored &&
+      !lines.slice(kept).some((line) => HOME_ENDS.has(asRecord(capturedJsonParse(line))?.kind))
+    ) {
+      copy("examiner-home");
+    }
+    const origin = { from: resolve(from), events: kept, of: lines.length, before: cut.before ?? null };
     writeFileSync(join(to, SEED_FILE), `${capturedJsonStringify(origin, null, 2)}\n`);
     return { ...origin, sets: taskSets(events) };
   } catch (error) {
@@ -236,11 +228,6 @@ export async function seed(args: readonly string[]): Promise<void> {
   console.log(
     `  ${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`,
   );
-  if (made.examinerHomeFrom !== null) {
-    console.log(`  Examiner home restored from snapshot ${made.examinerHomeFrom}`);
-  } else if (!made.examinerHome) {
-    console.log("  no Examiner home: the source holds none, or a session after the cut replaced it");
-  }
   if (tree !== repo) console.log(`  in ${tree}, which holds the code the run ran at the cut`);
   console.log(`  scripted  bun run runs rehearse ... --name ${name} --session <id>`);
   console.log(

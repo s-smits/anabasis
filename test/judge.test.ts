@@ -132,6 +132,53 @@ describe("the pairwise judge", () => {
     });
   });
 
+  it("shows an answer of up to 96,000 bytes whole and cuts one byte more", async () => {
+    const overhead = Buffer.byteLength('answer: {"memo":""}');
+    for (const [bytes, cut] of [
+      [96_000, false],
+      [96_001, true],
+    ] as const) {
+      const at = seated(onSubstance);
+      append(at.log, "verdict", {
+        solve: "s-long",
+        task: TASK.taskId,
+        kind: "pass",
+        answer: { memo: "m".repeat(bytes - overhead) },
+      });
+      await judgePair(at.reader, {
+        log: at.log,
+        comparison: "g-long",
+        task: TASK,
+        contract: CONTRACT,
+        first: "s-long",
+        second: "s-weak",
+      });
+      expect(at.sent.some((shown) => shown.includes("omitted]"))).toBe(cut);
+    }
+  });
+
+  it("shows the task, scope and conventions whole up to their caps and cuts one byte more", async () => {
+    const json = 32_000 - Buffer.byteLength('{"ask":""}');
+    const sections: readonly [number, (text: string) => { task: Task; contract: Contract }][] = [
+      [json, (text) => ({ task: { ...TASK, publicInput: { ask: text } }, contract: CONTRACT })],
+      [4000, (text) => ({ task: TASK, contract: { ...CONTRACT, scope: text } })],
+      [2000, (text) => ({ task: TASK, contract: { ...CONTRACT, conventions: text } })],
+    ];
+    for (const [bytes, shown] of sections) {
+      for (const cut of [false, true]) {
+        const at = seated(onSubstance);
+        await judgePair(at.reader, {
+          log: at.log,
+          comparison: "g-task",
+          ...shown("q".repeat(bytes + Number(cut))),
+          first: "s-strong",
+          second: "s-weak",
+        });
+        expect(at.sent.some((sent) => sent.includes("omitted]"))).toBe(cut);
+      }
+    }
+  });
+
   it("bills a pair the judge left unfinished and records no vote for it", async () => {
     let calls = 0;
     const at = seated((shown) => {

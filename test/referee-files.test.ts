@@ -276,6 +276,25 @@ describe("a probe of a file", () => {
     expect(s.refused).toEqual([]);
   });
 
+  it("a probe tells a file emptied, rewritten without a closing newline, or removed", async () => {
+    const s = await reading(
+      SUBMITTED,
+      ["rows", "summary", "span"],
+      [
+        ...['""', String.raw`"a\nb"`, "null"].map((value) =>
+          call(PROBE, { changes: [{ path: DATA, value }] }),
+        ),
+        ruling({ ruling: "unclear", reason: "Read only.", probes: [] }),
+      ],
+    );
+    expect(s.rows).toMatchObject([
+      { texts: [{ now: { lines: 0, bytes: 0 } }] },
+      { texts: [{ now: { lines: 2, bytes: 3 } }] },
+      { texts: [{ now: null }] },
+    ]);
+    expect(s.results[2]).toContain(`  ${DATA} removed\n  ${DATA} removed (was 401 lines,`);
+  });
+
   it("a probe adds a file the answer lacks, and an earned ruling stands on that file once the probe moved its check", async () => {
     const earned = (field: string, probes: number[]) =>
       ruling({ ruling: "solver-fail", rule: "R2", field, reason: "No summary.", probes });

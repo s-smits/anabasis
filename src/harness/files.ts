@@ -288,7 +288,7 @@ export function stripHostOnly(harnessDir: string): { readonly removed: readonly 
     for (const entry of readdirSync(hostDir, { withFileTypes: true })) {
       removed.push(`${TOOL_HOST_DIR}/${entry.name}`);
     }
-    rmSync(hostDir, { recursive: true, force: true });
+    rmSync(hostDir, { recursive: true });
   }
   for (const dir of toolTreeSearchDirs(root, "portable")) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -298,7 +298,7 @@ export function stripHostOnly(harnessDir: string): { readonly removed: readonly 
         ? !existsSync(full) || campaignFiles.has(relative(root, realpathSync(full)))
         : entry.isFile() && campaignFiles.has(rel);
       if (isTarget) {
-        rmSync(full, { force: true });
+        rmSync(full);
         removed.push(rel);
       }
     }

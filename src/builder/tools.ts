@@ -24,7 +24,6 @@ import { GAP_FLOOR, gainOver, gapBasis, type ObjectiveRule } from "../kernel/com
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
-import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isFunction, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -662,19 +661,10 @@ function practiceProgramUsage(
   if (programs.length === 0) return null;
   const solves = practiceRan(events).filter(({ under }) => under.harness !== reference);
   if (solves.length === 0) return null;
-  const installedBy = new Map<string, ReadonlySet<string>>();
-  const hadProgram = (digest: string): ReadonlySet<string> => {
-    const cached = installedBy.get(digest);
-    if (cached !== undefined) return cached;
-    const tree = join(states, digest, TOOL_TREE_DIR);
-    const held = new Set(existsSync(tree) ? installedPrograms(tree) : []);
-    installedBy.set(digest, held);
-    return held;
-  };
   const used = new Map(programs.map((name) => [name, 0]));
   const eligible = new Map(programs.map((name) => [name, 0]));
   for (const { id, under } of solves) {
-    const present = hadProgram(under.harness);
+    const present = new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR)));
     const called = new Set(traceOf(events, "solve", id).calls.flatMap((call) => callPrograms(call).programs));
     for (const name of programs) {
       if (!present.has(name)) continue;

@@ -3,7 +3,6 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import {
   carriedBy,
   draw,
-  gainOver,
   type Measures,
   judgeIn,
   objectiveRuleIn,
@@ -157,16 +156,6 @@ export function comparedAs(events: readonly LogEvent[], harness: string) {
   );
 }
 
-export interface SupplySaturation {
-  readonly validEvery: number;
-  readonly scored: number;
-  readonly meanRoom: number;
-}
-
-const SATURATION_MIN_TASKS = 12;
-const SATURATION_VALID_RATE = 0.95;
-const SATURATION_ROOM_FLOOR = 0.04;
-
 export function evalHeadroom(
   report: JsonObject,
   side: "old" | "fresh" = "old",
@@ -185,30 +174,6 @@ export function objectiveCeiling(
 ): number | null {
   if (rule.scale === "unit") return rule.direction === "higher" ? 1 : 0;
   return best ?? null;
-}
-
-export function supplySaturation(
-  events: readonly LogEvent[],
-  report: Reported,
-  side: "old" | "fresh",
-  pool?: ReturnType<typeof poolOf>,
-): SupplySaturation | null {
-  if (report.data.reading !== "no-step") return null;
-  const pairs = pairsReported(events, report, "both");
-  const validEvery = pairs.filter((pair) => pair[side].every(Boolean)).length;
-  if (validEvery / pairs.length < SATURATION_VALID_RATE) return null;
-  const { bests } = pool ?? poolOf(events);
-  const rooms = pairs.flatMap(({ task, objective }) => {
-    const vals = objective?.[side].filter(isNumber) ?? [];
-    if (objective === undefined || vals.length === 0) return [];
-    const mean = vals.reduce((sum, val) => sum + val, 0) / vals.length;
-    const ceiling = objectiveCeiling(objective, bests.get(task));
-    return ceiling === null ? [] : [Math.max(0, gainOver(objective, ceiling, mean))];
-  });
-  if (rooms.length < SATURATION_MIN_TASKS) return null;
-  const meanRoom = rooms.reduce((sum, room) => sum + room, 0) / rooms.length;
-  if (meanRoom >= SATURATION_ROOM_FLOOR) return null;
-  return { validEvery, scored: pairs.length, meanRoom };
 }
 
 export function patienceOf(events: readonly LogEvent[]): number {

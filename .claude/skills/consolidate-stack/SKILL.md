@@ -37,12 +37,13 @@ Mark each member `keep` | `simplify` | `merge` | `rewrite` | `drop`; verify `mea
 
 ## 4. Order dependencies & trial on a detached worktree
 
-Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing three hard edges (overriding tier defaults when needed):
+Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard edges (overriding tier defaults when needed):
+- **One unexercised seat-facing change per measured run**: a PR that changes what a seat or the runtime sees, and that no live run has exercised, stays its own PR. A fresh run launches at the head of the change it measures, never above a second unexercised one.
 - **Gates above judged sites**: violation fixes stay beneath the lint rule promoting them.
 - **Ledger rows (`tools/oxlint/not-slop.tsv`) above their rule**: rebuild reordered deltas via `formatLedger` (`tools/oxlint/not-slop-ledger.ts`) or `bun run not-slop -- prune`, holding rows until their rule arrives (`.gitattributes` `merge=union` silently creates stale rows without git conflicts).
 - **Exports with first external reader**: `bun run simplify -- --gate` (`tree/no-unused-export`) fails intermediate commits exporting symbols across `AUTHORED_ROOTS` before an external caller exists.
 
-**Partition deep work by compartment, not by PR range.** Range groups rebuilt on their original bases conflict at the next restack. Instead fold the original PRs by Mode A (every pass stays cached) and build each rewrite as a new PR at the stack top on its own disjoint file set; lanes on disjoint files never conflict, and each can run as its own session. A file-level regroup of a deep stack rarely settles; stop it after one failed attempt.
+**Partition deep work by compartment, not by PR range.** Range groups rebuilt on their original bases conflict at the next restack. Instead fold the original PRs by Mode A (every pass stays cached) and build each rewrite as a new PR at the stack top on its own disjoint file set; lanes on disjoint files never conflict, and each can run as its own session. A file-level regroup of a deep stack rarely settles; stop it after one failed attempt. Groups already rebuilt on their original bases restack serially: the lowest group's new top becomes the next group's base, and each group's own agent resolves its conflicts.
 
 Trial on `git worktree add --detach ../anabasis-regroup-trial origin/main`, then `bun install --frozen-lockfile` there (without `node_modules` the pre-push hook fails):
 - Cherry-pick groups in order; run `bun run typecheck && bun run lint -- --strict && bun tools/loc/source-policy.ts && bun run simplify -- --gate` at every group head.
@@ -64,4 +65,5 @@ Trial on `git worktree add --detach ../anabasis-regroup-trial origin/main`, then
    - **List `--head` bottom-to-top through the highest moved PR**: `republish.ts` appends unnamed survivors *after* `--head` entries, breaking parent ordering and aborting (`holds`).
    - **Rebase mid-stack side PRs separately**: `pulls.ts:stackHolding` walks one `longest` chain only and aborts on forks.
    - **Check recovery & stack health**: `.git/ana-republish.json` blocks retries after interruption until `--resume`; confirm zero closed PRs remain in `STACK_MEMBERS` before `gh stack link`.
+   - **Operator-waived sweeps** commit `--no-verify` and prove once at the end (`land -- <top> --sanitize`, then `bun run gate` at the top); the release notes name what still ran and its duration. Fold a fix into the PR whose live run exposed it only when no live run is pinned to that PR's head; otherwise stack it and name the run's commit in the body.
    - **Re-prove cleanly**: run `bun run land -- <top> --sanitize` (reuses unchanged `contentKey` trees; reserve `--from` for operator request since it withholds `mergeable`), and dispatch `.github/workflows/ci.yml` (`linux` job) whenever `src/sandbox/linux-bwrap.ts` changed. Report PR reduction, net production lines across the stack against `origin/main` and against the pre-consolidation top, before/after complexity per group, bodies read, invalidated passes, and open operator decisions.

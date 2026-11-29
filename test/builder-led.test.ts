@@ -227,20 +227,29 @@ describe.concurrent("the host's practice release", () => {
   };
   const released = ({ log }: CampaignContext) => taskSets(read(log)).released.length;
 
-  it("withholds revision from the Examiner while a promotion's starter read is owed, unless checks need repair", async () => {
+  it("withholds revision from the Examiner while a promotion's starter read is owed, unless checks need repair or Referee-ruled defects hold on two tasks", async () => {
     const ctx = await owing(`${STEM}-revise-owed`);
     const revising = () => !examinerRun(turnOf(ctx), "x-9", "write").args.includes("--no-revise");
     const reference = read(ctx.log).find(({ kind }) => kind === OPENED)?.data.starter ?? "s";
     const before = revising();
     append(ctx.log, "harness.promoted", { harness: "h1", from: reference });
     const owed = revising();
+    for (const task of ["t-1", "t-2"]) {
+      append(ctx.log, "referee.finding", {
+        solve: `s-${task}`,
+        task,
+        ruling: "check-defect",
+        check: "check-unit",
+      });
+    }
+    const ruled = revising();
     append(ctx.log, "comparison.reported", {
       session: "g-d",
       old: "h1",
       fresh: "h2",
       reading: "check-defects",
     });
-    expect([before, owed, revising()]).toEqual([true, false, true]);
+    expect([before, owed, ruled, revising()]).toEqual([true, false, true, true]);
   });
 
   it("aborts practice release if a comparison draws concurrently, and deduplicates parallel callers", async () => {

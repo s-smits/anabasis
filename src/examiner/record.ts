@@ -290,7 +290,7 @@ function outcomeSummaryLines(
     .join("\n\n");
 }
 
-function revisionCueOf(events: readonly LogEvent[]): string | null {
+export function revisionCueOf(events: readonly LogEvent[]): string | null {
   const refereeFaulted = refereeFaultedOf(events);
   if (refereeFaulted.size < 2) return null;
   const checks = [...new Set([...refereeFaulted.values()].flatMap((set) => [...set]))].toSorted();

@@ -13,6 +13,7 @@ import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Opening, openingOf, planOf, SEATS, type Seat, TERMS } from "#src/campaign/opening.ts";
 import type { ControlSignal } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/examiner/draft.ts";
+import { revisionCueOf } from "#src/examiner/record.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
@@ -438,7 +439,8 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
   const wanting = tasksToAskFor(turn.events, turn.plan);
   const tasks = wanting > 0 ? String(wanting) : undefined;
   const reviewer = kind === "write" ? sharedOf(turn).reviewer : [];
-  const repairing = lastReports(turn.events).at(-1)?.data.reading === "check-defects";
+  const repairing =
+    lastReports(turn.events).at(-1)?.data.reading === "check-defects" || revisionCueOf(turn.events) !== null;
   const fixed = !opening.revise || (starterOwed(turn.events) && !repairing);
   return {
     args: [

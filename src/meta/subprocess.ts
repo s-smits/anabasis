@@ -178,23 +178,54 @@ async function drainBounded(stream: ReadableStream<Uint8Array>, exited: Promise<
   }
 }
 
+const LIVE_GROUPS = new Set<number>();
+const FORWARDERS = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
+  const forward = (): void => {
+    for (const [step, waitMs] of [
+      [signal, REAP_STEPS[0][1]],
+      ["SIGKILL", 0],
+    ] as const) {
+      for (const id of LIVE_GROUPS) killProcessGroupId(id, step);
+      for (let waited = 0; waited < waitMs && [...LIVE_GROUPS].some(processGroupExists); waited += 10) {
+        Bun.sleepSync(10);
+      }
+    }
+    for (const [name, handler] of FORWARDERS) runtimeProcess.off(name, handler);
+    if (runtimeProcess.listenerCount(signal) === 0) processKill(runtimeProcess.pid, signal);
+  };
+  return [signal, forward] as const;
+});
+
+function holdGroup(id: number): void {
+  LIVE_GROUPS.add(id);
+  for (const [signal, forward] of FORWARDERS) {
+    if (!runtimeProcess.listeners(signal).includes(forward)) runtimeProcess.on(signal, forward);
+  }
+}
+
+function releaseGroup(id: number): void {
+  LIVE_GROUPS.delete(id);
+  if (LIVE_GROUPS.size === 0) for (const [signal, forward] of FORWARDERS) runtimeProcess.off(signal, forward);
+}
+
 export async function runCaptured(
   cmd: readonly string[],
-  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> & { group?: boolean } = {},
+  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> = {},
 ): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string }> {
   try {
-    const group = options.group === true;
     const child = capturedSpawn([...cmd], {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      detached: group,
+      detached: true,
       ...keyIfDefined("cwd", options.cwd),
       ...keyIfDefined("env", options.env),
       ...keyIfDefined("timeout", options.timeout),
     });
+    holdGroup(child.pid);
     const exited = child.exited.then(async (code) => {
-      if (group) await terminateAndReapProcessGroupId(child.pid);
+      await terminateAndReapProcessGroupId(child.pid);
+      releaseGroup(child.pid);
       return code;
     });
     const [stdout, stderr, code] = await Promise.all([

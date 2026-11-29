@@ -3,6 +3,7 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import {
   carriedBy,
   draw,
+  gainOver,
   type Measures,
   judgeIn,
   objectiveRuleIn,
@@ -12,7 +13,7 @@ import {
   differenceOf,
   gapAgainst,
 } from "./compare.ts";
-import { failWrongPasses, wrongPasses, wrongPassesIn } from "./history.ts";
+import { failWrongPasses, proposalsOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "./log.ts";
 import { providerFailed, windowEnded } from "./solve.ts";
 import { passed, ranUnder, rejected, standsOf } from "./solves.ts";
@@ -166,6 +167,16 @@ export function comparedAs(events: readonly LogEvent[], harness: string) {
   );
 }
 
+export interface SupplySaturation {
+  readonly validEvery: number;
+  readonly scored: number;
+  readonly meanRoom: number;
+}
+
+const SATURATION_MIN_TASKS = 12;
+const SATURATION_VALID_RATE = 0.95;
+const SATURATION_ROOM_FLOOR = 0.04;
+
 export function evalHeadroom(
   report: JsonObject,
   side: "old" | "fresh" = "old",
@@ -176,6 +187,38 @@ export function evalHeadroom(
   const anyValid = (counts: unknown) =>
     Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
   return anyValid(valid?.old) || anyValid(valid?.fresh) ? "none" : "too-hard";
+}
+
+export function objectiveCeiling(
+  rule: { readonly direction: "lower" | "higher"; readonly scale?: "unit" },
+  best: number | undefined,
+): number | null {
+  if (rule.scale === "unit") return rule.direction === "higher" ? 1 : 0;
+  return best ?? null;
+}
+
+export function supplySaturation(
+  events: readonly LogEvent[],
+  report: Reported,
+  side: "old" | "fresh",
+  pool?: ReturnType<typeof poolOf>,
+): SupplySaturation | null {
+  if (report.data.reading !== "no-step") return null;
+  const pairs = pairsReported(events, report, "both");
+  const validEvery = pairs.filter((pair) => pair[side].every(Boolean)).length;
+  if (validEvery / pairs.length < SATURATION_VALID_RATE) return null;
+  const { bests } = pool ?? poolOf(events);
+  const rooms = pairs.flatMap(({ task, objective }) => {
+    const vals = objective?.[side].filter(isNumber) ?? [];
+    if (objective === undefined || vals.length === 0) return [];
+    const mean = vals.reduce((sum, val) => sum + val, 0) / vals.length;
+    const ceiling = objectiveCeiling(objective, bests.get(task));
+    return ceiling === null ? [] : [Math.max(0, gainOver(objective, ceiling, mean))];
+  });
+  if (rooms.length < SATURATION_MIN_TASKS) return null;
+  const meanRoom = rooms.reduce((sum, room) => sum + room, 0) / rooms.length;
+  if (meanRoom >= SATURATION_ROOM_FLOOR) return null;
+  return { validEvery, scored: pairs.length, meanRoom };
 }
 
 export function patienceOf(events: readonly LogEvent[]): number {
@@ -467,10 +510,34 @@ export function releaseOrder(
   const failedSet = new Set(failed);
   const takenSet = new Set(releasedFirst);
   const rest = pool.filter((version) => !takenSet.has(version) && !failedSet.has(version));
-  const chosen = [
-    ...releasedFirst.slice(0, count),
-    ...draw(rest, Math.min(rest.length, Math.max(0, count - releasedFirst.length)), seed),
-  ];
+  const familyByVersion = new Map(proposalsOf(events).map(({ version, family }) => [version, family]));
+  const familyOf = (version: string) => familyByVersion.get(version) ?? version;
+  const membersByFamily = new Map<string, string[]>();
+  for (const version of pool) {
+    const family = familyOf(version);
+    membersByFamily.set(family, [...(membersByFamily.get(family) ?? []), version]);
+  }
+  const failedLimit = Math.floor(failed.length / 2);
+  const chosen: string[] = [];
+  if (membersByFamily.size <= 1) {
+    chosen.push(
+      ...releasedFirst.slice(0, count),
+      ...draw(rest, Math.min(rest.length, Math.max(0, count - releasedFirst.length)), seed),
+    );
+  } else {
+    let failedReleased = 0;
+    const seenFamilies = new Set<string>();
+    for (const version of [...releasedFirst, ...draw(rest, rest.length, seed)]) {
+      const family = familyOf(version);
+      if (seenFamilies.has(family)) continue;
+      seenFamilies.add(family);
+      const members = membersByFamily.get(family) ?? [];
+      const famFailed = members.filter((member) => failedSet.has(member)).length;
+      if (chosen.length + members.length > count || failedReleased + famFailed > failedLimit) continue;
+      chosen.push(...members);
+      failedReleased += famFailed;
+    }
+  }
   return chosen.map((version) => [
     version,
     unansweredSet.has(version)

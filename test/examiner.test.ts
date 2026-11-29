@@ -12,7 +12,8 @@ import {
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
-import { type Ask, examine } from "../src/examiner/session.ts";
+import type { ReviseRunner } from "../src/examiner/revise.ts";
+import { type Ask, conversing, examine } from "../src/examiner/session.ts";
 import { EXAMINER_HOMES } from "../src/examiner/home-store.ts";
 import { examinerDirs, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
@@ -970,6 +971,23 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(told).toContain("The reference harness was promoted on the step of comparison c-1");
     expect(told).toContain("No comparison has reported since the host last told you.");
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
+  });
+
+  it("opens afresh rather than wakes a conversation when the next ask flips whether the exam may be revised", async () => {
+    const s = seat("write", [propose(2), propose(3)]);
+    const revise: ReviseRunner = async () => ({ accepted: false, message: "unused" });
+    const { session, close } = conversing(examine);
+    await session({ ...s.request, wanted: 1 });
+    await session({ ...s.request, id: "x-2", wanted: 1, revise });
+    await close();
+    expect(s.of("exam.started").map(({ session: id, conversation }) => [id, conversation ?? null])).toEqual([
+      ["x-1", null],
+      ["x-2", null],
+    ]);
+    expect(s.of("exam.finished").map(({ session: id, ended }) => [id, ended])).toEqual([
+      ["x-1", "supplied"],
+      ["x-2", "supplied"],
+    ]);
   });
 
   it("closes a conversation whose ask finished holding nothing, so the next ask opens afresh", async () => {

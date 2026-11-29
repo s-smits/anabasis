@@ -290,13 +290,6 @@ function outcomeSummaryLines(
     .join("\n\n");
 }
 
-function revisionCueOf(events: readonly LogEvent[]): string | null {
-  const refereeFaulted = refereeFaultedOf(events);
-  if (refereeFaulted.size < 2) return null;
-  const checks = [...new Set([...refereeFaulted.values()].flatMap((set) => [...set]))].toSorted();
-  return `${plural(refereeFaulted.size, "task")} hold Referee-ruled check defects (${checks.join(", ")}). Inspect the active check program with read_exam and repair faulty checks via revise_exam (kind "repair").`;
-}
-
 function starterTracesOf(events: readonly LogEvent[]): Map<string, JsonObject> {
   const starter = starterIn(events);
   const verdicts = verdictsOf(events);
@@ -452,7 +445,6 @@ export function taskHistory(
   });
   return {
     stood,
-    revisionCue: after === undefined || stood !== null ? revisionCueOf(events) : null,
     reviews: after === undefined || stood !== null ? reviewInventoryLine(events) : null,
     metrics: {
       activeFrontier: pool.frontier.length,

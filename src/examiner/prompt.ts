@@ -31,7 +31,7 @@ export function systemPrompt(objective?: ObjectiveRule, revision: "fixed" | "rev
   const floor = `${String(GAP_FLOOR * 100)}%`;
   const revisionNote =
     revision === "revisable"
-      ? ' At a settled boundary, you may inspect the active check program with read_exam and propose a rubric, score, or additive-check revision (kind "tune") or fix a Referee-ruled check-defect (kind "repair") via revise_exam.'
+      ? ' Where the Referee has ruled checks defective, you may inspect the active check program with read_exam and repair them via revise_exam (kind "repair").'
       : "";
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules, answer format and checks. ${TASK}`,
@@ -67,10 +67,9 @@ export function firstMessage(
   campaign: {
     readonly brief: string | null;
     readonly budget: SolveBudget | null;
-    readonly revision?: "fixed" | "revisable";
   },
 ): string {
-  const { brief, budget, revision = "fixed" } = campaign;
+  const { brief, budget } = campaign;
   const families = (row: CheckRow) => (row.families === "all" ? "every family" : row.families.join(", "));
   return [
     ...(brief === null
@@ -95,7 +94,6 @@ ${brief}`,
     ...(budget === null ? [] : [budgetLine(budget)]),
     `The checks, by id:\n${checks.map((row) => `- ${row.id} (${families(row)}): ${row.assertion}`).join("\n") || "(none)"}`,
     ...(tasks.stood === null ? [] : [tasks.stood]),
-    ...(revision === "revisable" && tasks.revisionCue !== null ? [tasks.revisionCue] : []),
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
     tasks.groups.length === 0
       ? "The exam holds no task yet."
@@ -126,7 +124,6 @@ export function wakeMessage(
       ? "The host wakes this session with updated comparison readings."
       : "The host asks for more tasks under the same exam.",
     tasks.stood ?? "No comparison has reported since the host last told you.",
-    ...(revision === "revisable" && tasks.revisionCue !== null ? [tasks.revisionCue] : []),
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
     ...(tasks.groups.length === 0
       ? []

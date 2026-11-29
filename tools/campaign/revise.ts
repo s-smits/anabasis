@@ -321,11 +321,11 @@ async function buildSuccessor(logA: string, logB: string, revised: JsonObject, r
   append(logB, "campaign.opened", successorOpening(eventsA, basename(dirA), revised, draft));
   const setting = eventsOf(eventsA, "campaign.setting").at(-1)?.event.data;
   if (setting !== undefined) append(logB, "campaign.setting", setting);
-  for (const each of ["examiner-home", "memory", SEED_FILE]) {
+  for (const each of ["memory", SEED_FILE]) {
     if (existsSync(join(dirA, each))) cpSync(join(dirA, each), join(dirB, each), COPY);
   }
   const bundle = join(dirA, "revisions", "exams", hashJsonValue(draft).slice(0, 16), "bundle");
-  const tools = [bundle, join(dirA, "examiner-home")].find((dir) => existsSync(dir));
+  const tools = existsSync(join(bundle, TOOL_TREE_DIR)) ? bundle : undefined;
   const { faults, read: seen } = await draftReading(dirB, draft, 4, tools);
   if (seen === undefined || faults.length > 0) {
     throw new Error(`the successor's checker reading faulted: ${faults.join("; ")}`);

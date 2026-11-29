@@ -335,10 +335,12 @@ export function conversing(sitting: Session<"write">) {
   let live: {
     settle: (examined: Examined) => void;
     wake: ((ask: Ask | null) => void) | null;
+    readonly revisable: boolean;
     readonly conversed: Promise<Examined>;
   } | null = null;
   const session: Session<"write"> = async (request, wall) => {
     const answered = Promise.withResolvers<Examined>();
+    if (live !== null && live.revisable !== (request.revise !== undefined)) await close();
     if (live?.wake != null) {
       const { wake } = live;
       [live.settle, live.wake] = [answered.resolve, null];
@@ -354,6 +356,7 @@ export function conversing(sitting: Session<"write">) {
     const own: NonNullable<typeof live> = {
       settle: answered.resolve,
       wake: null,
+      revisable: request.revise !== undefined,
       conversed: sitting({ ...request, rest }, wall).finally(() => {
         own.wake = null;
         if (live === own) live = null;

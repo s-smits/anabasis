@@ -822,9 +822,9 @@ describe("successor campaign", () => {
     expect(riskLines(eventsB).join("\n")).toContain("Carried from parent lineage");
     expect([latestBuilt(eventsB) !== null, promoted(eventsB)]).toEqual([true, null]);
     expect(draftOf(eventsB)?.checks.map(({ id }) => id)).toContain("check-positive");
-    for (const kept of [join("memory", "MEMORY.md"), join("examiner-home", "gen.py")]) {
-      expect(existsSync(join(dirname(next.log), kept))).toBe(true);
-    }
+    expect(
+      [join("memory", "MEMORY.md"), "examiner-home"].map((kept) => existsSync(join(dirname(next.log), kept))),
+    ).toEqual([true, false]);
     expect(lastLaunch(next.log)?.flags).toEqual([
       "--name",
       "lin-a-rev2",

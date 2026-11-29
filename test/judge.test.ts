@@ -271,7 +271,10 @@ describe("the pairwise judge", () => {
       }
       if (!hasImageBlock && shown.includes(VIEW_IMAGE)) {
         return fauxAssistantMessage(
-          fauxToolCall(VIEW_IMAGE, { answer, path: "report.docx#word/media/chart.png" }),
+          fauxToolCall(VIEW_IMAGE, {
+            answer,
+            path: `${answer === "A" ? "deliverables/" : ""}report.docx#word/media/chart.png`,
+          }),
           { stopReason: "toolUse" },
         );
       }

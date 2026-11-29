@@ -1,6 +1,7 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { type Static, Type } from "typebox";
 import type { Contract } from "../kernel/contract.ts";
+import { DELIVERABLES } from "../kernel/answer-files.ts";
 import { answerImages, extract, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import type { Task } from "../kernel/verify.ts";
@@ -168,7 +169,11 @@ async function voted(
       path: Type.String({ minLength: 1 }),
     }),
     execute: async (args) => {
-      const image = (args.answer === "A" ? a.images : b.images).get(args.path);
+      const image = (args.answer === "A" ? a.images : b.images).get(
+        args.path.startsWith(`${DELIVERABLES.folder}/`)
+          ? args.path.slice(DELIVERABLES.folder.length + 1)
+          : args.path,
+      );
       if (image === undefined) throw new Error(`Answer ${args.answer} has no viewable image ${args.path}`);
       return { output: [{ type: "text", text: `Answer ${args.answer}: ${args.path}` }, image] };
     },

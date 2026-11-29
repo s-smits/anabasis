@@ -2,7 +2,7 @@
 // the comparison's own test, and which tasks `starterReads` counts as no step's choice. Invented data.
 import { describe, expect, it } from "bun:test";
 import { stepCount } from "#skills/comparison-reading/scripts/selection.ts";
-import { chosenForReference, epochsOf, starterReads } from "../src/campaign/climb.ts";
+import { epochsOf, starterReads } from "../src/campaign/climb.ts";
 import { OPENING } from "../src/kernel/history.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { flipP, isSignificant } from "../src/kernel/compare.ts";
@@ -128,11 +128,8 @@ describe("a starter read on the tasks no step chose", () => {
     ...comparison("g-3", [THIRD, STARTER], Object.fromEntries(all.map((task) => [task, "PP FF"])), "step"),
   ];
 
-  it("is drawn on none of the tasks a step chose before the reference, retained ones included", () => {
-    expect(chosenForReference(beforeRead, NEW).size).toBe(0);
-    const leftOut = chosenForReference(beforeRead, STARTER);
-    expect([...leftOut].toSorted()).toEqual([...chose, ...second].toSorted());
-    expect(scoredSet(beforeRead, 12, "c", leftOut).tasks.toSorted()).toEqual(after);
+  it("is drawn on none of the tasks a step chose before the reference", () => {
+    expect(scoredSet(beforeRead, 12, "c").tasks.toSorted()).toEqual(after);
   });
 
   it("leaves out an ancestor's chosen tasks, which the origins count as written before and not chosen on", () => {

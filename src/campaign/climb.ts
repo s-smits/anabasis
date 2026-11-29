@@ -129,6 +129,16 @@ export function starterIn(events: readonly LogEvent[]): string | null {
 
 export const epochsOf = (events: readonly LogEvent[]): Epoch[] => epochsFrom(events, lastReports(events));
 
+export function starterOwed(events: readonly LogEvent[]): boolean {
+  const last = epochsOf(events).at(-1);
+  return (
+    last !== undefined &&
+    last.reference !== "starter" &&
+    last.starter_tally === null &&
+    last.confirmed !== true
+  );
+}
+
 function epochsFrom(
   events: readonly LogEvent[],
   reports: readonly Reported[],
@@ -335,13 +345,6 @@ function tasksChosenBefore(
     ({ index, data }) => index < from && stepped(data.fresh) && data.reading === "step",
   );
   return new Set(chose.flatMap((report) => pairsOf(report).map(({ task }) => task)));
-}
-
-export function chosenForReference(events: readonly LogEvent[], fresh: string): ReadonlySet<string> {
-  const starter = starterIn(events);
-  if (starter !== fresh) return new Set();
-  const from = events.findLastIndex(({ kind }) => isReferenceChange(kind));
-  return tasksChosenBefore(lastReports(events), pairLookup(events), (side) => side !== starter, from);
 }
 
 export function unselectedOf(ahead: readonly number[], level: number): Unselected {

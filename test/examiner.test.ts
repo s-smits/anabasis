@@ -792,7 +792,7 @@ describe("a session that writes tasks", () => {
   it("retires only scored active held-out tasks via retire_tasks and warns when pool drops below 10", async () => {
     const s = seat("write", [
       call("retire_tasks", {
-        tasks: ["t-easy", "t-unscored", "t-missing", "t-kept"],
+        tasks: ["t-easy", "t-unscored", "t-missing"],
         reason: "trivial 1.0 ceiling",
       }),
       propose(2),
@@ -807,8 +807,6 @@ describe("a session that writes tasks", () => {
       append(s.log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
       append(s.log, "task.state", { version, state: "held" });
     };
-    hold("t-kept", "v-kept");
-    append(s.log, "harness.promoted", { harness: "h2", from: "h1" });
     for (const [id, version] of [
       ["t-easy", "v-easy"],
       ["t-unscored", "v-unscored"],
@@ -822,17 +820,14 @@ describe("a session that writes tasks", () => {
       starter: "h1",
       setting: "set-1",
       reading: "no-step",
-      versions: ["v-easy", "v-kept"],
-      scored: { differences: [0, 0] },
+      versions: ["v-easy"],
+      scored: { differences: [0] },
     });
     await examine({ ...s.request, wanted: 1 });
     const retiredCall = s.of(CALLED).find(({ tool }) => tool === "retire_tasks");
     expect(retiredCall?.text).toContain("Retired 1 task: t-easy.");
     expect(retiredCall?.text).toContain("Skipped t-unscored: not yet scored in a comparison.");
     expect(retiredCall?.text).toContain("Skipped t-missing: unknown task.");
-    expect(retiredCall?.text).toContain(
-      "Skipped t-kept: kept as a regression check for the promoted harness.",
-    );
     expect(retiredCall?.text).toContain("below 10");
     const states = s
       .of("task.state")

@@ -27,9 +27,9 @@ thresholds live in `SIZE` and `READINGS_IN_A_ROW` (`src/kernel/size.ts`), and ev
 expressed in terms of all, some, or none of a side's solves so that the logic holds for any rollout
 count.
 
-Beyond the target count, one **retained** exhausted task is appended for every three frontier tasks
-(`scoredSet`), ensuring that gains on newly authored tasks cannot mask regressions on previously
-mastered tasks.
+`scoredSet` draws only frontier tasks, written since the active promotion, so no read of a
+reference (its starter read included) scores a task a step chose. Reports keep a `retained` field
+(`unmeasured` since) so logs from when a retained share was drawn stay readable.
 
 ## Fresh solves
 

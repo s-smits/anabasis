@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import { openingOf } from "../campaign/opening.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
+import { acceptedAnswers, contentOf, proposalsOf, statementOf, writtenTasks } from "../kernel/history.ts";
 import { poolOf } from "../kernel/reports.ts";
 import {
   append,
@@ -205,7 +205,7 @@ function spent(desk: Desk): boolean {
 function proposeTool(desk: Desk): AgentTool {
   const taken = (instance: Omit<Task, "taskId">, stop: AbortSignal): string | Task => {
     const content = contentOf(instance);
-    const before = desk.seen.get(content);
+    const before = desk.seen.get(content) ?? desk.seen.get(statementOf(instance));
     if (before === "now") return "An instance proposed before was not taken again.";
     if (before === "earlier") return "An instance an earlier session wrote was not taken again.";
     if (spent(desk)) return "An instance was not taken: this session can propose no further task.";
@@ -281,7 +281,6 @@ function retireTool(desk: Desk): AgentTool {
     execute: async (args) => {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
-      const regression = new Set(poolOf(events).retained);
       const scored = new Set(
         eventsOf(events, "comparison.reported").flatMap(({ event }) =>
           Array.isArray(event.data.versions) ? event.data.versions.filter(isString) : [],
@@ -300,8 +299,6 @@ function retireTool(desk: Desk): AgentTool {
           skipped.push(`${taskId}: unknown task`);
         } else if (sets.states.get(version) !== "held") {
           skipped.push(`${taskId}: not an active held-out task`);
-        } else if (regression.has(version)) {
-          skipped.push(`${taskId}: kept as a regression check for the promoted harness`);
         } else if (scored.has(version)) {
           append(desk.request.log, "task.state", {
             version,

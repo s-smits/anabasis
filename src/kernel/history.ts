@@ -18,6 +18,11 @@ export function contentOf({ family, publicInput, hidden }: Omit<Task, "taskId">)
   return hashJsonValue({ family, publicInput, hidden: hidden ?? null });
 }
 
+export function statementOf({ publicInput }: Pick<Task, "publicInput">): string {
+  const { files: _files, ...statement } = asRecord(publicInput) ?? { publicInput };
+  return hashJsonValue(statement);
+}
+
 const pastRubric = (rubric: unknown) =>
   Array.isArray(rubric)
     ? {

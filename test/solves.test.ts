@@ -21,7 +21,6 @@ const fixed: Fixed = {
   solves: 2,
   level: 0.02,
   tasks: ["t-1"],
-  retained: [],
   objective: undefined,
 };
 const solved: LogEvent[] = [

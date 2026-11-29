@@ -14,7 +14,7 @@ Walk stages **1 through 9** in order before planning iteration repairs (`run-imp
           |
 [2 Exam & Freeze]       DomainPrompt + Limits         --> FrozenContract + Checks + Controls
           |
-[3 Task Supply]         FrozenContract + taskHistory  --> HeldTask[] (frontier + retained)
+[3 Task Supply]         FrozenContract + taskHistory  --> HeldTask[] (frontier)
           |
 [4 Wall & Builder]      BuilderView (AGENTS.md §1)    --> BuiltHarness (guide + .toolchain/)
           |
@@ -177,7 +177,7 @@ Key events: verdict, referee.turn, referee.call, referee.compacted, referee.find
 ## Stage 7. Paired comparison, confirmation, stop rule, and endings
 
 ```ts
-Input:  { oldArm, newArm, sampledTasks (frontier + 1 retained per 3), pairedVerdicts, aaControl, signals }
+Input:  { oldArm, newArm, sampledTasks (frontier), pairedVerdicts, aaControl, signals }
 Owner:  src/kernel/{compare,reports,size,solve}.ts, src/campaign/{comparison,scheduler,admission,climb,signal}.ts
 Output: ComparisonReport {
           reading: "step" | "no-step" | "not-scored" | "check-defects" | "no-change",

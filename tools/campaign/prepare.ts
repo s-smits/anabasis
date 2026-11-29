@@ -191,7 +191,7 @@ export async function prepareCommand(
   applyLabels(packages, events, { labels, note: values.note, record });
   const sets = taskSets(events);
   console.log(`${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`);
-  const scored = Math.min(target, poolOf(events).scorable.length);
+  const scored = Math.min(target, poolOf(events).frontier.length);
   for (const line of [...sizeLines(scored, Number(values.level)), ...awaitingLines(campaign)]) {
     console.log(line);
   }

@@ -9,7 +9,7 @@ import type { ReviseRunner } from "#src/examiner/revise.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import { contentOf, writtenTasks } from "#src/kernel/history.ts";
+import { statementOf, writtenTasks } from "#src/kernel/history.ts";
 import {
   append,
   eventsOf,
@@ -294,7 +294,7 @@ function successorOpening(eventsA: readonly LogEvent[], nameA: string, revised: 
   const prior = openingOf(eventsA)?.parent ?? null;
   const epochs = epochsOf(eventsA);
   const attempts = epochs.reduce((sum, { falsePromotion }) => sum + falsePromotion.attempts, 0);
-  const tasks = [...writtenTasks(eventsA), ...draft.tasks].map(contentOf);
+  const tasks = [...writtenTasks(eventsA), ...draft.tasks].map(statementOf);
   return {
     ...base,
     parent: {

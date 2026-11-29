@@ -112,7 +112,6 @@ export interface Fixed {
   readonly solves: number;
   readonly level: number;
   readonly tasks: readonly string[];
-  readonly retained: readonly string[];
   readonly objective: ObjectiveRule | undefined;
   readonly judge?: JudgeWeights | undefined;
 }
@@ -236,30 +235,22 @@ function setsOf(
   pairs: readonly Paired[],
   aside: readonly string[],
 ) {
-  const [kept, named] = [new Set(fixed.retained), familiesOf(events)];
+  const named = familiesOf(events);
   const familyOf = (task: string) => named.get(task) ?? "unnamed";
-  const part = (set: "frontier" | "retained"): Entered => {
-    const isRetained = set === "retained";
-    const picked = pairs.filter(({ task }) => kept.has(task) === isRetained);
-    return {
-      tasks: fixed.tasks.filter((task) => kept.has(task) === isRetained),
-      aside: aside.filter((task) => kept.has(task) === isRetained),
-      ...scored(picked),
-      of: picked.map(({ task }) => task),
-    };
+  const frontier: Entered = {
+    tasks: fixed.tasks,
+    aside,
+    ...scored(pairs),
+    of: pairs.map(({ task }) => task),
   };
-  const [frontier, retained] = [part("frontier"), part("retained")];
-  const byFamily = Map.groupBy(
-    pairs.filter(({ task }) => !kept.has(task)),
-    ({ task }) => familyOf(task),
-  );
+  const byFamily = Map.groupBy(pairs, ({ task }) => familyOf(task));
   const families = Object.fromEntries(
     [...new Set(fixed.tasks.map(familyOf))].map((family) => {
       const { wins, losses, ties } = scored(byFamily.get(family) ?? []);
       return [family, { frontier: { wins, losses, ties } }] as const;
     }),
   );
-  return { frontier, retained: retained.of && retained.of.length > 0 ? retained : UNMEASURED, families };
+  return { frontier, retained: UNMEASURED, families };
 }
 
 export function coverageOf(all: readonly LogEvent[], fixed: Fixed, labels: Labels = NO_LABELS) {
@@ -472,7 +463,7 @@ export function startOf(events: readonly LogEvent[], id: string): JsonObject | u
 
 export function fixedIn(events: readonly LogEvent[], id: string): Fixed | null {
   const start = startOf(events, id) ?? {};
-  const { old, fresh, starter, setting, solves, level, tasks, retained } = start;
+  const { old, fresh, starter, setting, solves, level, tasks } = start;
   return isString(old) &&
     isString(fresh) &&
     isString(starter) &&
@@ -488,7 +479,6 @@ export function fixedIn(events: readonly LogEvent[], id: string): Fixed | null {
         solves,
         level,
         tasks: Array.isArray(tasks) ? tasks.filter(isString) : [],
-        retained: Array.isArray(retained) ? retained.filter(isString) : [],
         objective: objectiveRuleIn(start),
         judge: judgeIn(start),
       }

@@ -45,11 +45,10 @@ const poolIn = once(({ events }) => poolOf(events));
 export const awaitingIn = once((log) => new Set(poolIn(log).awaiting));
 export const doubtedIn = once((log) => new Set(poolIn(log).doubted));
 export const drawsIn = once((log): ReadonlyMap<string, TaskDraw> => {
-  const { frontier, retained } = poolIn(log);
+  const { frontier } = poolIn(log);
   const [awaiting, doubted] = [awaitingIn(log), doubtedIn(log)];
   return new Map<string, TaskDraw>([
     ...frontier.map((task) => [task, { place: "frontier" }] as const),
-    ...retained.map((task) => [task, { place: "retained" }] as const),
     ...[...awaiting, ...doubted].map(
       (task) =>
         [task, { place: "out", awaitingLabel: awaiting.has(task), doubted: doubted.has(task) }] as const,

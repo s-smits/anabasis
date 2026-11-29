@@ -502,18 +502,17 @@ describe("the decision table, searched", () => {
   // them, so a changed rule for which task is easy or doubted passes and a list that drops, repeats
   // or crosses tasks does not. A release of fewer tasks takes the front of a larger one.
   it("partitions the held tasks into the pool's lists, and releases the front of one order from its pool", () => {
-    const seen = { retained: 0, frontier: 0, longOrder: 0 };
+    const seen = { frontier: 0, longOrder: 0 };
     for (const { events } of SAMPLED) {
       const { held } = taskSets(events);
       const pool = poolOf(events);
-      seen.retained += Math.sign(pool.retained.length);
       seen.frontier += Math.sign(pool.frontier.length);
       const promotedAt = activePromotionAt(events);
       const inherited = new Set(taskSets(events.slice(0, Math.max(0, promotedAt))).held);
       const leftOut = new Set([...pool.awaiting, ...pool.doubted]);
-      expect([...pool.scorable, ...leftOut].toSorted()).toEqual(held.toSorted());
-      expect([...pool.frontier, ...pool.retained].toSorted()).toEqual(pool.scorable.toSorted());
-      expect(pool.frontier.filter((task) => inherited.has(task) || leftOut.has(task))).toEqual([]);
+      expect(pool.frontier.toSorted()).toEqual(
+        held.filter((task) => !inherited.has(task) && !leftOut.has(task)).toSorted(),
+      );
       expect(pool.practicePool).toEqual(
         held.filter((task) => !inherited.has(task) && !pool.doubted.includes(task)),
       );

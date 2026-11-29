@@ -8,7 +8,7 @@ import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { comparisonFloor } from "./admission.ts";
-import { epochsOf, tasksByEpoch } from "./climb.ts";
+import { epochsOf, starterOwed, tasksByEpoch } from "./climb.ts";
 import { crashedRun, cutShort, campaignState, heldOut, type Plan, sessionEnded } from "./state.ts";
 import { type ScheduledAction, type Ending, short } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
@@ -415,9 +415,7 @@ function noRoom(ground: Ground): Move | null {
   if (last === undefined || enoughWrittenSince(ground, last)) return null;
   const side = last.old === reference ? "old" : "fresh";
   const room = evalHeadroom(last.report, side);
-  const lastEpoch = epochsOf(events).at(-1);
-  const starterOwed =
-    lastEpoch !== undefined && lastEpoch.reference !== "starter" && lastEpoch.starter_tally === null;
+  const owed = starterOwed(events);
   if (room === "room") {
     const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
     if (promotedAt !== -1 && events[promotedAt]?.kind !== "harness.reverted") {
@@ -444,14 +442,14 @@ function noRoom(ground: Ground): Move | null {
       }
       const needed = comparisonFloor(ground.plan.wanted.level);
       const writtenAfter = heldOutAfter(events, promotedAt);
-      if (starterOwed && writtenAfter < needed && examSessions.size < MAX_REPAIR_ATTEMPTS) {
+      if (owed && writtenAfter < needed && examSessions.size < MAX_REPAIR_ATTEMPTS) {
         return {
           move: "examine",
           why: `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`,
         };
       }
     }
-    if (starterOwed) return null;
+    if (owed) return null;
     const saturated = supplySaturation(
       events,
       { index: last.reported, session: last.id, data: last.report },
@@ -469,7 +467,7 @@ function noRoom(ground: Ground): Move | null {
       ? `comparison ${last.id} showed no improvement and neither harness produced a valid answer: waking Examiner to write replacement tasks`
       : side === "old"
         ? `comparison ${last.id} showed no improvement and no task separated the arms for the reference harness: waking Examiner to write new tasks`
-        : `harness ${short(reference ?? "")} is the current reference${starterOwed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left no scoring headroom for it: waking Examiner to write harder tasks`;
+        : `harness ${short(reference ?? "")} is the current reference${owed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left no scoring headroom for it: waking Examiner to write harder tasks`;
   return examine(ground, "room", why);
 }
 
@@ -481,8 +479,7 @@ function uncomparedTasks(ground: Ground): Move | null {
   );
   const since = heldOutAfter(events, Math.max(lastStarter?.at ?? -1, promotedAt));
   const pending = reference !== null && starter !== null && reference !== starter && since > 0;
-  const currentEpoch = epochsOf(events).at(-1);
-  if (pending && currentEpoch?.starter_tally === null && currentEpoch.confirmed !== true) {
+  if (pending && starterOwed(events)) {
     return compare(
       `Examiner set up ${plural(since, "new task")} for promoted harness ${short(reference)}: running the Starter Pack against it (prioritising the new tasks) to verify the gain holds on unseen tasks`,
       "starter",

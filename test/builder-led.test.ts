@@ -31,7 +31,7 @@ import {
   releasePendingPractice,
 } from "../tools/campaign/campaign-actions.ts";
 import { openCampaign, packNamed, starter } from "../tools/campaign/campaign.ts";
-import { flagsOf, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
+import { examinerRun, flagsOf, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { HOST } from "../tools/campaign/host.ts";
 import type { Seated } from "../tools/campaign/round.ts";
@@ -227,6 +227,22 @@ describe.concurrent("the host's practice release", () => {
     };
   };
   const released = ({ log }: CampaignContext) => taskSets(read(log)).released.length;
+
+  it("withholds revision from the Examiner while a promotion's starter read is owed, unless checks need repair", async () => {
+    const ctx = await owing(`${STEM}-revise-owed`);
+    const revising = () => !examinerRun(turnOf(ctx), "x-9", "write").args.includes("--no-revise");
+    const reference = read(ctx.log).find(({ kind }) => kind === OPENED)?.data.starter ?? "s";
+    const before = revising();
+    append(ctx.log, "harness.promoted", { harness: "h1", from: reference });
+    const owed = revising();
+    append(ctx.log, "comparison.reported", {
+      session: "g-d",
+      old: "h1",
+      fresh: "h2",
+      reading: "check-defects",
+    });
+    expect([before, owed, revising()]).toEqual([true, false, true]);
+  });
 
   it("aborts practice release if a comparison draws concurrently, and deduplicates parallel callers", async () => {
     const raced = await owing(`${STEM}-release-raced`);

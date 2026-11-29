@@ -21,7 +21,7 @@ import {
   pauseWaitMs,
   unpromotedStep,
 } from "#src/campaign/signal.ts";
-import { epochsOf } from "#src/campaign/climb.ts";
+import { starterOwed } from "#src/campaign/climb.ts";
 import { existsSync, mkdirSync, openSync, statSync } from "#src/meta/filesystem.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -91,8 +91,7 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
   const pendingStep = after === "reported" && unpromotedStep(events);
-  const last = epochsOf(events).at(-1);
-  const unread = after === "reported" && last?.starter_tally === null && last.reference !== "starter";
+  const unread = after === "reported" && starterOwed(events);
   const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
   return [
     ...more,

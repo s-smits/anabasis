@@ -7,7 +7,7 @@
 
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
-import { barLines, type Epoch, epochLine, epochsOf, riskLines } from "../src/campaign/climb.ts";
+import { barLines, type Epoch, epochLine, epochsOf, riskLines, starterOwed } from "../src/campaign/climb.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import { taskHistory } from "../src/examiner/record.ts";
@@ -795,6 +795,7 @@ describe("a campaign against its bars", () => {
     const reverted = [...failedStarter, event("harness.reverted", { harness: "h1", from: "h2" })];
     const epochs = epochsOf(reverted);
     expect(epochs.at(-1)).toMatchObject({ reference: "h1", confirmed: true, reverted: true });
+    expect(starterOwed(reverted)).toBe(false);
     expect(nextAction(reverted, plan).move).toBe("build");
     expect(stopRule(reverted)).toMatchObject({ sinceStep: 1, stop: false });
     expect(barLines(reverted)[0]).toContain("2 promotions (1 revert), 1 confirmed");

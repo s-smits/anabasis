@@ -409,17 +409,13 @@ export function poolOf(events: readonly LogEvent[]) {
   );
   const leftOut = new Set([...awaiting, ...doubted]);
   const prior = new Set(beforePromotion(events).held);
-  const scorable = held.filter((task) => !leftOut.has(task));
-  const retained = scorable.filter((task) => prior.has(task));
   const current = held.filter((task) => !prior.has(task));
   const doubtedSet = new Set(doubted);
   return {
-    scorable,
-    frontier: scorable.filter((task) => !prior.has(task)),
+    frontier: current.filter((task) => !leftOut.has(task)),
     practicePool: current.filter((task) => !doubtedSet.has(task)),
     awaiting,
     doubted,
-    retained,
     feasible: new Set(
       records.flatMap(({ version, validAnswer }) => (validAnswer === "none" ? [] : [version])),
     ),

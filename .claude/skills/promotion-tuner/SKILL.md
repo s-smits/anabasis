@@ -66,12 +66,12 @@ bun .claude/skills/promotion-tuner/scripts/simulate-scoring.ts \
 
 ## Rules already swept
 
-Swept on 2026-11-29 over 505 candidate comparisons and their A/As since 2026-09-01 (`--since 2026-09-01 --from 2026-09-01`). Today's rule reads 230 steps with 7 of 306 powered A/As stepping; pooled over every release the A/A bar is met (7/395, bound 3.3%, `table.ts --rows releases`). Re-propose one of these only with evidence the sweep lacked:
+Swept on 2026-11-29 over 505 candidate comparisons and their A/As since 2026-09-01 (`--since 2026-09-01 --from 2026-09-01`). Today's rule reads 230 steps with 7 of 306 powered A/As stepping in that window, and 7 of 310 over all 608 archived A/As (`replay.ts` with no window, bound 4.2%). Pooled over every release the A/A bar is met (7/395, bound 3.3%, `table.ts --rows releases`): that fold counts each A/A as powered when it was recorded, and the 85 it adds are A/As today's test no longer finds powered or cannot re-read, none stepping. Re-propose one of these only with evidence the sweep lacked:
 
 | Rule | Steps | A/A false steps | Verdict |
 | --- | --- | --- | --- |
 | Sign test in place of signed ranks | 203 | 6/306 | fewer steps at the same rate |
-| Fixed net-win share (wins − losses ≥ 0.25N, ≥ 0.3N) or win ratio ≥ 0.65 | 321, 288, 352 | 54/388, 31/354, 119/522 | false steps far above the bar |
+| Fixed net-win share (wins − losses ≥ 0.25N, ≥ 0.3N) or win ratio ≥ 0.65 (or any monotonic sigmoid on them) | 321, 288, 352 | 54/388, 31/354, 119/522 | false steps far above the bar |
 | `GAP_FLOOR` 0 (`--against`, code and judged paths) | 243 | 8/348 | +16 −3, all gains in the control domain; loses both steps on the primary domain, one starter-confirmed |
 | `GAP_FLOOR` 0.001, 0.0025, 0.005 | 240, 239, 234 | 8/347, 8/338, 8/328 | lose the same two primary-domain steps |
 | `GAP_FLOOR` 0.02, 0.05 | 217, 199 | 5/262, 4/192 | lose 13 and 34 steps (0.05 adds 3) |

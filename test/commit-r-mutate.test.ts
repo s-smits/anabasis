@@ -60,6 +60,16 @@ const rowsOf = (out: string): Row[] =>
     : [];
 
 describe("the mutation oracle", () => {
+  it("finds every row of the repository's answered-survivors ledger on a line of its file", () => {
+    const empty = join(root, "empty.jsonl");
+    writeFileSync(empty, "");
+    const read = Bun.spawnSync([capturedExecPath, SCRIPT, "report", empty], {
+      ...localPipe(),
+      cwd: join(import.meta.dir, ".."),
+    });
+    expect([read.exitCode, read.stderr.toString()]).toEqual([0, ""]);
+  });
+
   it("records bailed kills, solo and comparative reports, and survivor IDs", () => {
     // `above` is pinned at its bound and on both sides of it, so every mutant of it fails the first
     // test it reaches and the run bails; `label` is read by no test, so every mutant of it survives.
@@ -114,7 +124,32 @@ describe("the mutation oracle", () => {
       `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  ${String(onLine(5).length)}  0  0`,
     ]);
     expect(reportIn("report", out, "--survivors").stdout.toString().trim()).toBe("");
+    const stale = join(root, "stale.jsonl");
+    const gone = { id: "a.ts:9999:> -> >=", file: "a.ts", line: 5, label: "> -> >=", killed: { t: false } };
+    const goneKilled = { ...gone, id: "a.ts:9998:> -> >=", killed: { t: true } };
+    writeFileSync(
+      stale,
+      `${readFileSync(out, "utf8")}${JSON.stringify(gone)}\n${JSON.stringify(goneKilled)}\n`,
+    );
+    const staleRead = reportIn("report", stale, "--survivors");
+    expect([staleRead.exitCode, staleRead.stdout.toString().trim()]).toEqual([1, gone.id]);
+    const ledger = join(tree, LEDGER);
+    const [header = "", ...answers] = readFileSync(ledger, "utf8").split("\n");
+    writeFileSync(
+      ledger,
+      [header, "a.ts\t*\texport const gone = 1;\tequivalent\trewritten", ...answers].join("\n"),
+    );
+    const lapsed = reportIn("report", out);
+    expect([lapsed.exitCode, lapsed.stderr.toString().trim()]).toEqual([
+      1,
+      "ledger row matches no line of its file: a.ts  *  export const gone = 1;",
+    ]);
     rmSync(join(tree, ".claude"), { recursive: true });
+    const ranged = join(root, "ranged.jsonl");
+    const runLines = (lines: string) =>
+      runScript("run", tree, "a.ts", "--out", ranged, "--suites", suites, "--jobs", "1", "--lines", lines);
+    expect(runLines("5-5").exitCode).toBe(0);
+    expect(rowsOf(ranged).map(({ id }) => id)).toStrictEqual(onLine(5).map(({ id }) => id));
 
     const compared = runScript("report", out, "--old", "t");
     expect(compared.exitCode).toBe(1);

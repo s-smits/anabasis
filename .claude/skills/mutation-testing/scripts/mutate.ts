@@ -18,8 +18,10 @@
  * unmutated time plus 30 s), records `null` rather than a kill. `report` tabulates per-file kills
  * across `--old` and the other suites (or solo `killed / answered / survived / unread` counts, an unkilled
  * mutant being answered when a row of `answered-survivors.tsv` under the working directory names
- * it), `--survivors` prints unanswered surviving IDs, then the unread ones a rerun must bring to a
- * verdict, and both exit 1 while an unanswered survivor or unread mutant stands.
+ * it; an unkilled row whose ID names no current mutant reads unread), `--survivors` prints unanswered
+ * surviving IDs, then the unread ones a rerun must bring to a verdict, and both exit 1 while an
+ * unanswered survivor or unread mutant stands or a ledger row matches no line of its file. `--lines
+ * <lo>-<hi>` runs only the mutants on that line range of the named files.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
@@ -436,7 +438,19 @@ async function run(args: CommandArgs, root: string, files: readonly string[]): P
   // SAFETY: the suites file is the caller's own map of a suite's name to its test paths.
   const suites = JSON.parse(readFileSync(args.required("suites"), "utf8")) as Record<string, string[]>;
   const only = args.value("only");
-  const ids = only === null ? undefined : new Set(linesOf(only));
+  const named = only === null ? undefined : new Set(linesOf(only));
+  const lines = args.value("lines");
+  const [lo = Number.NaN, hi = lo] = (lines ?? "").split("-").map(Number);
+  const ids =
+    lines === null
+      ? named
+      : new Set(
+          files.flatMap((file) =>
+            mutantsOf(root, file)
+              .filter(({ id, line }) => line >= lo && line <= hi && (named?.has(id) ?? true))
+              .map(({ id }) => id),
+          ),
+        );
   const deadline = args.time("until") ?? Number.POSITIVE_INFINITY;
   let ran: Awaited<ReturnType<typeof runMutants>>;
   try {
@@ -468,13 +482,26 @@ function report(args: CommandArgs, results: readonly string[]): number {
   const old = args.value("old");
   const rows = results.flatMap(resultsOf);
   const sources = new Map<string, string[]>();
-  const answered = answeredBy(linesOf(LEDGER).join("\n"), (file, line) => {
+  const sourceOf = (file: string) => {
     if (!sources.has(file)) sources.set(file, existsSync(file) ? readFileSync(file, "utf8").split("\n") : []);
-    return sources.get(file)?.[line - 1] ?? "";
-  });
+    return sources.get(file) ?? [];
+  };
+  const ledger = linesOf(LEDGER);
+  const answered = answeredBy(ledger.join("\n"), (file, line) => sourceOf(file)[line - 1] ?? "");
+  const ids = new Map<string, Set<string>>();
+  const current = ({ file, id }: Result) => {
+    if (!ids.has(file)) {
+      ids.set(file, new Set(existsSync(file) ? mutantsOf(".", file).map((one) => one.id) : []));
+    }
+    return ids.get(file)?.has(id) === true;
+  };
   const classify =
     old === null
-      ? (row: Result) => (verdictOf(row) !== "killed" && answered(row) ? "answered" : verdictOf(row))
+      ? (row: Result) => {
+          if (verdictOf(row) === "killed") return "killed";
+          if (!current(row)) return "unread";
+          return answered(row) ? "answered" : verdictOf(row);
+        }
       : ({ killed }: Result) => {
           const others = new Set(
             Object.entries(killed).flatMap(([name, kill]) => (name === old ? [] : [kill])),
@@ -485,7 +512,14 @@ function report(args: CommandArgs, results: readonly string[]): number {
         };
   const survivorKind = old === null ? "survived" : "O-";
   const unanswered = rows.filter((row) => [survivorKind, "unread"].includes(classify(row)));
-  const open = Number(unanswered.length > 0);
+  const stale = ledger.slice(1).filter((row) => {
+    const [file = "", , source = ""] = row.split("\t");
+    return !sourceOf(file).some((line) => line.trim() === source);
+  });
+  for (const row of stale) {
+    console.error(`ledger row matches no line of its file: ${row.split("\t").slice(0, 3).join("  ")}`);
+  }
+  const open = Number(unanswered.length + stale.length > 0);
   if (args.flag("survivors")) {
     for (const row of unanswered) console.log(row.id);
     return open;
@@ -503,7 +537,7 @@ function report(args: CommandArgs, results: readonly string[]): number {
 if (import.meta.main) {
   const usage = [
     "usage: mutate.ts list <worktree> <file>...",
-    "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json> [--fleet] [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
+    "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json> [--fleet] [--jobs N] [--local N] [--only <ids>] [--lines <lo>-<hi>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
     "       mutate.ts report <jsonl>... [--old <suite>] [--survivors]",
   ].join("\n");
   await runCommand(
@@ -517,6 +551,7 @@ if (import.meta.main) {
         jobs: "int",
         local: "int",
         only: "text",
+        lines: "text",
         "stop-at-kill": "flag",
         timeout: "int",
         until: "time",

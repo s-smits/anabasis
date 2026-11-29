@@ -831,13 +831,15 @@ describe("a session that writes tasks", () => {
     expect(s.sent[0]).not.toContain("solver-x");
   });
 
-  it("retires only scored active held-out tasks via retire_tasks and warns when pool drops below 10", async () => {
+  it("retires active held-out tasks, scored or not and this session's own, via retire_tasks and warns when pool drops below 10", async () => {
     const s = seat("write", [
+      propose(2),
       call("retire_tasks", {
-        tasks: ["t-easy", "t-unscored", "t-missing"],
+        tasks: ["t-easy", "t-unscored", "t-missing", "t-drawn", "x-1-001"],
         reason: "trivial 1.0 ceiling",
       }),
-      propose(2),
+      propose(3),
+      finish,
       finish,
     ]);
     const hold = (id: string, version: string) => {
@@ -852,9 +854,20 @@ describe("a session that writes tasks", () => {
     for (const [id, version] of [
       ["t-easy", "v-easy"],
       ["t-unscored", "v-unscored"],
+      ["t-drawn", "v-drawn"],
     ] as const) {
       hold(id, version);
     }
+    append(s.log, "comparison.started", {
+      session: "g-2",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      setting: "set-1",
+      solves: 1,
+      level: 0.05,
+      tasks: ["v-drawn"],
+    });
     append(s.log, "comparison.reported", {
       session: "g-1",
       old: "h1",
@@ -865,16 +878,17 @@ describe("a session that writes tasks", () => {
       versions: ["v-easy"],
       scored: { differences: [0] },
     });
-    await examine({ ...s.request, wanted: 1 });
+    expect(await examine({ ...s.request, wanted: 2 })).toMatchObject({
+      ended: "finished",
+      held: [s.versionOf("x-1-002", 3)],
+    });
     const retiredCall = s.of(CALLED).find(({ tool }) => tool === "retire_tasks");
-    expect(retiredCall?.text).toContain("Retired 1 task: t-easy.");
-    expect(retiredCall?.text).toContain("Skipped t-unscored: not yet scored in a comparison.");
+    expect(retiredCall?.text).toContain("Retired 3 tasks: t-easy, t-unscored, x-1-001.");
     expect(retiredCall?.text).toContain("Skipped t-missing: unknown task.");
+    expect(retiredCall?.text).toContain("Skipped t-drawn: drawn into a comparison still running.");
     expect(retiredCall?.text).toContain("below 10");
-    const states = s
-      .of("task.state")
-      .filter(({ version, state }) => version === "v-easy" && state === "refused");
-    expect(states).toHaveLength(1);
+    const states = s.of("task.state").filter(({ state }) => state === "refused");
+    expect(states).toHaveLength(3);
     expect(states[0]).toMatchObject({ by: "examiner", reason: "trivial 1.0 ceiling" });
   });
 

@@ -13,7 +13,7 @@ import {
   draftOf,
   type RubricLane,
 } from "./draft.ts";
-import { FROM_FILE, fromHome } from "./shell.ts";
+import { fromHome } from "./shell.ts";
 
 export type ReviseRunner = (input: {
   readonly session: string;
@@ -114,7 +114,7 @@ export function reviseTool(
   return tool(
     fromHome(desk.home, {
       name: "revise_exam",
-      description: `Revise the frozen exam mid-campaign: tune the rubric, scores or checks at a settled boundary, or repair a check a Referee ruled check-defect. Domain, scope, rules, conventions, answer format, inherited check assertions, examples and controls stay; \`checks\`, \`evaluator\` and \`objective\` replace the exam's own when given, and \`tasks\` and controls add to its own, numbered after the inherited examples. The candidate is read by the checker, replayed on past adjudicated answers and audited adversarially; once it stands, a successor campaign continues under it.${desk.home === undefined ? "" : ` ${FROM_FILE}`}`,
+      description: `Revise the frozen exam mid-campaign: tune the rubric, scores or checks at a settled boundary, or repair a check a Referee ruled check-defect. Domain, scope, rules, conventions, answer format, inherited check assertions, examples and controls stay; \`checks\`, \`evaluator\` and \`objective\` replace the exam's own when given, and \`tasks\` and controls add to its own, numbered after the inherited examples. The candidate is read by the checker, replayed on past adjudicated answers and audited adversarially; once it stands, a successor campaign continues under it.`,
       parameters: PARAMETERS[lane],
       execute: async (args: ReviseArgs) => {
         const parent = draftOf(read(desk.request.log, TRACE_KINDS));

@@ -12,7 +12,7 @@ import { GAP_FLOOR } from "../kernel/compare.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { REACH } from "./difficulty.ts";
 import { budgetLine, FAIR, type SolveBudget, TASK, UNHELD } from "./prompt.ts";
-import { FROM_FILE, fromHome } from "./shell.ts";
+import { fromHome } from "./shell.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
@@ -526,7 +526,7 @@ export function drafting(
   const put = tool(
     fromHome(home, {
       name: "draft_exam",
-      description: `Put a whole draft of the exam to the host's reading, as the system prompt says.${home === undefined ? "" : ` ${FROM_FILE}`}`,
+      description: `Put a whole draft of the exam to the host's reading, as the system prompt says.`,
       parameters: DRAFT_PARAMETERS[lane],
       execute: async (args: DraftArgs) => {
         if (desk.tries >= limits.puts) throw new Error(none);

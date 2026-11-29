@@ -1,6 +1,8 @@
 import type { AgentTool } from "../agent/session.ts";
 import { Type } from "typebox";
+import { fixedIn } from "../campaign/comparison.ts";
 import { openingOf } from "../campaign/opening.ts";
+import { comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, statementOf, writtenTasks } from "../kernel/history.ts";
@@ -30,7 +32,7 @@ import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessag
 import { taskHistory, measured } from "./record.ts";
 import { readReviews } from "./reviews.ts";
 import { readExamTool, type ReviseRunner, reviseTool } from "./revise.ts";
-import { FROM_FILE, fromHome, type Walls } from "./shell.ts";
+import { fromHome, type Walls } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
@@ -217,7 +219,7 @@ function proposeTool(desk: Desk): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "propose_tasks",
-      description: `Put task instances to the host's gate. The gate reads the shape of each package: its family, its inputs, and that the checks have what they need to run on it. No solver is put to it there. Of each it says held out, or refused with its reason. A task held out is in the exam from then on, and a comparison scores no other.${filed(desk)}`,
+      description: `Put task instances to the host's gate. The gate reads the shape of each package: its family, its inputs, and that the checks have what they need to run on it. No solver is put to it there. Of each it says held out, or refused with its reason. A task held out is in the exam from then on, and a comparison scores no other.`,
       parameters: Type.Object({
         tasks: Type.Array(GIVEN, { minItems: 1 }),
       }),
@@ -270,22 +272,19 @@ function retireTool(desk: Desk): AgentTool {
   return tool({
     name: "retire_tasks",
     description:
-      "Retire scored held-out tasks that no longer leave useful headroom on validity, rubric scores, or turn budget so comparisons focus on harder tasks. Retired tasks stay in the log for past comparisons; replace them via propose_tasks.",
+      "Retire held-out tasks that are broken or no longer leave useful headroom on validity, rubric scores, or turn budget so comparisons focus on harder tasks. Retired tasks stay in the log for past comparisons; replace them via propose_tasks.",
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1 }), {
         minItems: 1,
         description: "Task ids to retire from the active held-out pool.",
       }),
-      reason: Type.String({ minLength: 1, description: "Brief domain reason these tasks lack headroom." }),
+      reason: Type.String({ minLength: 1, description: "Brief domain reason: broken, or no headroom." }),
     }),
     execute: async (args) => {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
-      const scored = new Set(
-        eventsOf(events, "comparison.reported").flatMap(({ event }) =>
-          Array.isArray(event.data.versions) ? event.data.versions.filter(isString) : [],
-        ),
-      );
+      const running = comparisonsOf(events).filter(({ report }) => report === null);
+      const drawn = new Set(running.flatMap(({ id }) => fixedIn(events, id)?.tasks ?? []));
       const byId = new Map(
         proposalsOf(events).flatMap(({ taskId, version }) =>
           taskId === null ? [] : [[taskId, version] as const],
@@ -297,18 +296,19 @@ function retireTool(desk: Desk): AgentTool {
         const version = byId.get(taskId);
         if (version === undefined) {
           skipped.push(`${taskId}: unknown task`);
-        } else if (sets.states.get(version) !== "held") {
-          skipped.push(`${taskId}: not an active held-out task`);
-        } else if (scored.has(version)) {
+        } else if (drawn.has(version)) {
+          skipped.push(`${taskId}: drawn into a comparison still running`);
+        } else if (sets.states.get(version) === "held") {
           append(desk.request.log, "task.state", {
             version,
             state: "refused",
             by: "examiner",
             reason: args.reason,
           });
+          desk.held = desk.held.filter((kept) => kept !== version);
           retired.push(taskId);
         } else {
-          skipped.push(`${taskId}: not yet scored in a comparison`);
+          skipped.push(`${taskId}: not an active held-out task`);
         }
       }
       const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
@@ -393,7 +393,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "try_answer",
-      description: `Run the checks on an instance with an answer of yours, and say which checks refuse it, or that none does. Return an instance reference for proposing this checked content without resending it. A try enters no task in the exam. Where the checks pass, the host keeps the answer on the exam side for the Referee, for a task held with that content before or after the try. A refused task stays refused. The gate's reading of the instance's package comes first, where it would refuse it.${filed(desk)}`,
+      description: `Run the checks on an instance with an answer of yours, and say which checks refuse it, or that none does. Return an instance reference for proposing this checked content without resending it. A try enters no task in the exam. Where the checks pass, the host keeps the answer on the exam side for the Referee, for a task held with that content before or after the try. A refused task stays refused. The gate's reading of the instance's package comes first, where it would refuse it.`,
       parameters: Type.Object({
         ...SPELLED,
         answer: Type.Unknown({ description: "An answer in the domain's answer format." }),
@@ -437,8 +437,6 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
     }),
   );
 }
-
-const filed = (desk: Desk): string => (desk.home === undefined ? "" : ` ${FROM_FILE}`);
 
 function admittedDrafts(events: readonly LogEvent[]): Task[] {
   const admissions = new Set(eventsOf(events, TASK_ADMISSION).map(({ event }) => event.data.version));

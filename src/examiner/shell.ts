@@ -36,7 +36,7 @@ import { shellQuote } from "../sandbox/isolation.ts";
 
 const FILE_BYTES = 4_000_000;
 
-export const FROM_FILE =
+const FROM_FILE =
   'Any JSON value may be given as { "from_file": "<path>" } relative to your home: .json loads as JSON, a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), and any other file loads as UTF-8 text.';
 
 export interface Wall extends Walled {
@@ -126,17 +126,20 @@ export function fromHome<Parameters extends TSchema>(
   home: string | undefined,
   definition: ToolRegistration<Parameters>,
 ): ToolRegistration<Parameters> {
-  const expand = (value: JsonValue, field = ""): JsonValue => {
-    if (Array.isArray(value)) return value.map((item) => expand(item));
+  const expand = (value: JsonValue, field = "", deep = 0): JsonValue => {
+    if (Array.isArray(value)) return value.map((item) => expand(item, "", deep));
     if (isString(value) && /^\s*\{\s*"from_file"\s*:\s*"[^"\\]+"\s*\}\s*$/u.test(value)) {
-      return expand(parseJsonAs<JsonValue>(value), field);
+      return expand(parseJsonAs<JsonValue>(value), field, deep);
     }
     if (!isRecord(value)) return value;
     const keys = Object.keys(value);
     if (keys.length === 1 && keys[0] === "from_file" && isString(value.from_file)) {
-      return homeFile(home, value.from_file, field === "base64" ? "base64" : "text");
+      if (deep === 4) {
+        throw new Error(`from_file names ${value.from_file} from a file 4 files deep: give it inline`);
+      }
+      return expand(homeFile(home, value.from_file, field === "base64" ? "base64" : "text"), field, deep + 1);
     }
-    return Object.fromEntries(keys.map((key) => [key, expand(value[key] ?? null, key)]));
+    return Object.fromEntries(keys.map((key) => [key, expand(value[key] ?? null, key, deep)]));
   };
   return {
     ...definition,

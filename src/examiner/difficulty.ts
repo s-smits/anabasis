@@ -37,7 +37,7 @@ export const FIELDS: readonly { readonly field: string; readonly rungs: readonly
 ];
 
 export const SOLVER =
-  "Grades calibrate against this campaign's solver with a shell and domain libraries. It scripts routine work quickly, so clean inputs, stated formulas, step-by-step procedures, or small enumerations sit at grade 2 or below. Raise genuine domain difficulty without inventing artificial tricks or unstated rules: present realistic goals instead of handing over the exact formula or cleaning recipe; include real domain friction (conflicting files, undocumented unit or schema shifts, assumption violations that break default pipelines, interacting constraints near theoretical bounds); and require cross-artifact verification and diagnostics that naive single-pass work misses.";
+  "Grades calibrate against this campaign's solver with a shell and domain libraries. It scripts routine work quickly, so clean inputs, stated formulas, step-by-step procedures, or small enumerations sit at grade 2 or below. Raise genuine domain difficulty without inventing artificial tricks or unstated rules: present realistic goals instead of handing over the exact formula or cleaning recipe; include real domain friction (conflicting files, undocumented unit or schema shifts, assumption violations that break default pipelines, interacting constraints near theoretical bounds) where careful, complete work still reaches a wrong value.";
 
 const SCALE = `Reach is how hard a task is for a strong current model working in the field:\n${GRADES.map((grade) => `- ${grade}`).join("\n")}`;
 

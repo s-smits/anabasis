@@ -454,6 +454,7 @@ export function campaignTools(
       execute: async (args, api, execution) => {
         const before = lastPromoted(read(context.log, TRACE_KINDS));
         const result = await made.execute(args, api, execution);
+        if (result.kind !== undefined) return result;
         if (lastPromoted(read(context.log, TRACE_KINDS)) === before || context.examining != null) {
           return result;
         }

@@ -607,6 +607,7 @@ export function endingWith(each: AgentTool, line: (id: string) => string): Agent
     execute: async (args, api, context) => {
       try {
         const result = await each.execute(args, api, context);
+        if (result.kind !== undefined) return result;
         const said = line(api.callId);
         if (said === "") return result;
         const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];

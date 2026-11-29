@@ -351,7 +351,7 @@ function sessionHooks(seat: AgentSpec, halt: () => void, meter: ReturnType<typeo
           if (over()) return undefined;
           try {
             const said = await seat.next?.();
-            return said === undefined || said === null ? undefined : { continue: said };
+            return said === undefined || said === null ? undefined : { kind: "continue", continue: said };
           } catch (error) {
             frame.fail(error);
             await fence(context);

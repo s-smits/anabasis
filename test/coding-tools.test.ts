@@ -1,6 +1,7 @@
 // Durable registrations run against the real OS wall. The fake invocation API only records
 // output and diagnostics; every file and shell operation uses the seat's walled environment.
 import { describe, expect, it } from "bun:test";
+import { fauxProvider } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -154,8 +155,8 @@ describe("prepareImage capability and MIME gates", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
     );
-    const vision: Parameters<typeof prepareImage>[2] = { input: ["text", "image"] };
-    const textOnly: Parameters<typeof prepareImage>[2] = { input: ["text"] };
+    const vision = fauxProvider({ models: [{ id: "vision", input: ["text", "image"] }] }).getModel();
+    const textOnly = fauxProvider({ models: [{ id: "text", input: ["text"] }] }).getModel();
     expect(await prepareImage(png1x1, "chart.png", textOnly)).toBeNull();
     expect(await prepareImage(png1x1, "notes.txt", vision)).toBeNull();
     expect(await prepareImage(Buffer.from([0x89, 0x50, 0x4e, 0x47]), "broken.png", vision)).toBeNull();

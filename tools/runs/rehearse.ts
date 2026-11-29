@@ -268,20 +268,23 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           );
         }
         const selected = await selectedOf(harness.dir);
-        const put = (path: string, content: string): readonly [string, JsonObject] => {
-          // A delivered file goes by `write` where the harness selects it: a command is one argument of
-          // its shell, which holds 128 KiB on Linux.
-          const shell = selected.includes("bash") && (path === ANSWER_FILE || !selected.includes("write"));
-          if (!shell) return ["write", { path, content }];
-          const made = path === ANSWER_FILE ? "" : `mkdir -p "$(dirname ${shellQuote(path)})" && `;
-          const into = path === ANSWER_FILE ? path : shellQuote(path);
-          return ["bash", { command: `${made}printf %s ${shellQuote(content)} > ${into}` }];
-        };
-        // The files the answer delivered go under the folder submit captures, the text ones alone:
-        // a check that reads a binary one names the solve as strayed.
-        const delivered = (control?.files ?? []).flatMap(({ path, text }) =>
-          text === undefined ? [] : [put(`${DELIVERABLES.folder}/${path}`, text)],
-        );
+        const bash = selected.includes("bash");
+        const put = (path: string, content: string): readonly [string, JsonObject] =>
+          bash
+            ? ["bash", { command: `printf %s ${shellQuote(content)} > ${path}` }]
+            : ["write", { path, content }];
+        // A delivered file goes by `bash` in base64 chunks, as a command is one shell argument of at most
+        // 128 KiB on Linux; without `bash` the text ones go by `write`, and a binary one is left out.
+        const delivered = (control?.files ?? []).flatMap(({ path, text, base64 }) => {
+          const at = `${DELIVERABLES.folder}/${path}`;
+          if (!bash) return text === undefined ? [] : [put(at, text)];
+          const chunks = (base64.match(/.{1,65536}/gs) ?? []).map(
+            (chunk) => `printf %s ${shellQuote(chunk)} | base64 -d >> ${shellQuote(at)}`,
+          );
+          return [`mkdir -p "$(dirname ${shellQuote(at)})" && : > ${shellQuote(at)}`, ...chunks].map(
+            (command) => ["bash", { command }] as const,
+          );
+        });
         const by = scripted(
           [
             ...(answer === null ? [] : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),

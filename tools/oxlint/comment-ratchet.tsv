@@ -394,7 +394,7 @@ tools/runs/pulse-readers.ts	10
 tools/runs/pulse.ts	16
 tools/runs/receipt.ts	22
 tools/runs/registry.ts	13
-tools/runs/rehearse.ts	11
+tools/runs/rehearse.ts	9
 tools/runs/replay.ts	2
 tools/runs/retire.ts	22
 tools/runs/search.ts	8

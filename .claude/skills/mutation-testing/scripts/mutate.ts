@@ -280,7 +280,6 @@ async function verdict(
   const wall = `--timeout=${String(PER_TEST_WALL_MS)}`;
   const argv = ["bun", "test", "--bail", "--max-concurrency=4", wall, ...flags, ...paths.map(exact)];
   const ran = await runCaptured(argv, {
-    group: true,
     cwd: worker.clone,
     env: worker.away
       ? { ...Bun.env, ...placeEnv(worker.place), ANA_RUNNER_WALL: String(seconds) }

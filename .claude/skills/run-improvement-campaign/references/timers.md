@@ -10,7 +10,8 @@ bun .claude/skills/run-improvement-campaign/scripts/until.ts <run> --at harness.
 
 - Start with `--at harness.promoted:next` (resolves to `currentPromotions + 1` on launch, eliminating off-by-one counts across promotions 1 → 2 → 3 → 4 → 5).
 - On wake: execute the per-promotion prediction-backtracking gate (`SKILL.md`). Either arm `runs pause <run> --after reported --yes` and wait for rest, or log the continuation row in `cycle.md` + `deviations.md` and immediately re-arm `--at harness.promoted:next` (up to 5 promotions maximum).
-- Never run recurring interval loops (`90m`, `2h/4h/6h/8h`) to poll campaign progress: a single solve sweep can exceed 90 minutes, causing clock polls to fire twice mid-sweep with no new evidence.
+- `until.ts` lives only as long as its session; pair it with a detached hook when the wake must survive a restart ([SKILL.md](../SKILL.md#event-hooks-and-timers)).
+- A detached hook that launches at the stack top pins the commit when armed; disarm or re-pin it before any restack or consolidation moves the top.
 
 ## Fallback: non-event timers
 

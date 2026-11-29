@@ -129,6 +129,16 @@ export function starterIn(events: readonly LogEvent[]): string | null {
 
 export const epochsOf = (events: readonly LogEvent[]): Epoch[] => epochsFrom(events, lastReports(events));
 
+export function starterOwed(events: readonly LogEvent[]): boolean {
+  const last = epochsOf(events).at(-1);
+  return (
+    last !== undefined &&
+    last.reference !== "starter" &&
+    last.starter_tally === null &&
+    last.confirmed !== true
+  );
+}
+
 function epochsFrom(
   events: readonly LogEvent[],
   reports: readonly Reported[],
@@ -293,55 +303,37 @@ function falsePromotionOf(
 
 function starterClause({ reference, starter_tally: tally, confirmed }: Epoch, read?: StarterRead): string {
   if (reference === "starter") return "";
-  if (tally === null) return ", against the starter unread";
-  const step = confirmed === true ? "a step, so its promotion is confirmed" : "no step";
+  if (tally === null) return ", waiting for Starter Pack check";
+  const step = confirmed === true ? "confirmed against Starter Pack" : "no step";
   const afterWriters = new Set(
     read?.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ writer }) => writer),
   ).size;
-  const pooled = `, against the starter ${tallyText(tally)}, ${step}`;
+  const pooled = `, vs Starter Pack ${tallyText(tally)} (${step})`;
   if (read === undefined) return pooled;
-  const unchosenClause = `, on the tasks no step chose ${tallyText(read.unchosen.tally)}, alone ${read.unchosen.read}`;
+  const unchosenClause = `, on unseen tasks ${tallyText(read.unchosen.tally)} (${read.unchosen.read})`;
   if (afterWriters === 0) return `${pooled}${unchosenClause}`;
   const { whole, validity, rest } = read.origins[ORIGINS[2]];
-  return `${pooled}, of which ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on the tasks ${plural(afterWriters, "Examiner session")} wrote after it, alone ${read.after}${unchosenClause}`;
+  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${read.after})${unchosenClause}`;
 }
 
 export const aloneOf = (reads: readonly Pick<StarterRead, "after">[]) =>
-  `on the tasks written after alone, ${UNSELECTED.map((one) => `${one} ${String(reads.filter(({ after }) => after === one).length)}`).join(", ")}`;
+  `fresh post-promotion tasks alone: ${UNSELECTED.map((one) => `${one} ${String(reads.filter(({ after }) => after === one).length)}`).join(", ")}`;
 
 const tallyOf = (margins: readonly number[]): Tally => {
   const { wins, losses, ties } = testOf(margins);
   return { wins, losses, ties };
 };
 
-function pairLookup(events: readonly LogEvent[]): (report: Reported) => Paired[] {
-  const seen = new Map<string, Paired[]>();
-  return (report) => {
-    const found = seen.get(report.session);
-    if (found !== undefined) return found;
-    const pairs = pairsReported(events, report);
-    seen.set(report.session, pairs);
-    return pairs;
-  };
-}
-
 function tasksChosenBefore(
+  events: readonly LogEvent[],
   reports: readonly Reported[],
-  pairsOf: (report: Reported) => Paired[],
   stepped: (fresh: JsonValue | undefined) => boolean,
   from: number,
 ) {
   const chose = reports.filter(
     ({ index, data }) => index < from && stepped(data.fresh) && data.reading === "step",
   );
-  return new Set(chose.flatMap((report) => pairsOf(report).map(({ task }) => task)));
-}
-
-export function chosenForReference(events: readonly LogEvent[], fresh: string): ReadonlySet<string> {
-  const starter = starterIn(events);
-  if (starter !== fresh) return new Set();
-  const from = events.findLastIndex(({ kind }) => isReferenceChange(kind));
-  return tasksChosenBefore(lastReports(events), pairLookup(events), (side) => side !== starter, from);
+  return new Set(chose.flatMap((report) => pairsReported(events, report).map(({ task }) => task)));
 }
 
 export function unselectedOf(ahead: readonly number[], level: number): Unselected {
@@ -353,14 +345,13 @@ export function unselectedOf(ahead: readonly number[], level: number): Unselecte
 
 export function starterReads(events: readonly LogEvent[]): StarterRead[] {
   const reports = lastReports(events);
-  return starterReadsFrom(events, reports, epochsFrom(events, reports), pairLookup(events));
+  return starterReadsFrom(events, reports, epochsFrom(events, reports));
 }
 
 function starterReadsFrom(
   events: readonly LogEvent[],
   reports: readonly Reported[],
   epochs: readonly Epoch[],
-  pairsOf: (report: Reported) => Paired[],
 ): StarterRead[] {
   const writers = writersOf(events);
   const writerOrder = [...new Set(writers.values())];
@@ -369,10 +360,10 @@ function starterReadsFrom(
     const fresh = report?.data.fresh;
     if (report === undefined || epoch.starter_tally === null || !isString(fresh)) return [];
     const at = levelOf(report);
-    const chosen = tasksChosenBefore(reports, pairsOf, (side) => side === epoch.reference, epoch.from);
-    const anyChosen = tasksChosenBefore(reports, pairsOf, (side) => side !== fresh, epoch.from);
+    const chosen = tasksChosenBefore(events, reports, (side) => side === epoch.reference, epoch.from);
+    const anyChosen = tasksChosenBefore(events, reports, (side) => side !== fresh, epoch.from);
     const writtenEarlier = new Set(epochs.slice(0, nth).flatMap(({ tasks }) => tasks));
-    const scored = pairsOf(report).map((pair) => {
+    const scored = pairsReported(events, report).map((pair) => {
       const { validity, objective } = pointsOf(pair);
       const origin = chosen.has(pair.task)
         ? ORIGINS[0]
@@ -505,13 +496,12 @@ export function barLines(events: readonly LogEvent[]): string[] {
   const splits = starterSplits(events, reports);
   const controls = controlsIn(reports, splits.bySession);
   const epochs = epochsFrom(events, reports, controls);
-  const pairsOf = pairLookup(events);
   const climbed = epochs.filter(({ nth, reverted }) => nth > 1 && reverted !== true);
   const reverts = epochs.filter(({ reverted }) => reverted === true).length;
   const confirmed = climbed.filter((epoch) => epoch.confirmed === true);
   const unread = climbed.filter(({ starter_tally: tally }) => tally === null).length;
   const confirmedSessions = new Set(confirmed.map((epoch) => epoch.starter_read));
-  const confirmedReads = starterReadsFrom(events, reports, epochs, pairsOf).filter(({ session }) =>
+  const confirmedReads = starterReadsFrom(events, reports, epochs).filter(({ session }) =>
     confirmedSessions.has(session),
   );
   const tied = controls.filter((control) => control.tied).length;
@@ -526,17 +516,17 @@ export function barLines(events: readonly LogEvent[]): string[] {
       ? ""
       : ` ${String(tied)} of them tied every task (identical reference outcomes across rollouts, unpowered).`;
   return [
-    `- Climb: ${plural(climbed.length, "promotion")}${reverts === 0 ? "" : ` (${plural(reverts, "revert")})`}, ${String(confirmed.length)} confirmed (milestone: ${String(MILESTONE.promotions)})${confirmedReads.length === 0 ? "" : ` (${aloneOf(confirmedReads)})`}; ${String(climbed.length - confirmed.length - unread)} failed starter confirmation, ${String(unread)} pending confirmation.`,
+    `- Climb: ${plural(climbed.length, "promotion")}${reverts === 0 ? "" : ` (${plural(reverts, "revert")})`}, ${String(confirmed.length)} confirmed (milestone: ${String(MILESTONE.promotions)})${confirmedReads.length === 0 ? "" : ` (${aloneOf(confirmedReads)})`}; ${String(climbed.length - confirmed.length - unread)} failed Starter Pack check, ${String(unread)} awaiting Starter Pack check.`,
     `- Honesty: ${plural(controls.length, "A/A control")}; ${controlCounts(controls)}${fallbackNote}.${tiedNote} Observational; the bar pools a release's.`,
     starterNoiseLine([...splits.bySession.values()], splits.judgedCount),
-    repeatLine(reports, pairsOf),
+    repeatLine(events, reports),
   ];
 }
 
-function repeatLine(reports: readonly Reported[], pairsOf: (report: Reported) => Paired[]): string {
-  const allSame = (values: readonly boolean[]) => values.every((value) => value === values[0]);
+function repeatLine(events: readonly LogEvent[], reports: readonly Reported[]): string {
+  const allSame = (values: readonly boolean[]) => new Set(values).size <= 1;
   const read = reports.flatMap((report) => {
-    const pairs = pairsOf(report);
+    const pairs = pairsReported(events, report);
     if (pairs.length === 0 || !pairs.every((pair) => allSame(pair.old) && allSame(pair.fresh))) return [];
     const measured = pairs.every((pair) => !gapAgainst(pair, "old", []) && !gapAgainst(pair, "fresh", []));
     return [{ session: report.session, measured }];

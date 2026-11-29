@@ -164,7 +164,9 @@ function examLines(
     ...(judged.length === 0
       ? []
       : [
-          `to admit the judged rubric items (${judged.join(", ")}), resume unattended with a cross-family --reviewer, or freeze under --hitl: bun tools/eval/accept.ts ${packOf(values).join(" ")} --admit-judge --freeze`,
+          values.hitl === true
+            ? `to admit the judged rubric items (${judged.join(", ")}) under --hitl, freeze via accept.ts: bun tools/eval/accept.ts ${packOf(values).join(" ")} --admit-judge --freeze (or resume with --no-hitl and a first-party --reviewer)`
+            : `to admit the judged rubric items (${judged.join(", ")}), resume with a first-party --reviewer: bun tools/campaign/harness-builder.ts ${packOf(values).join(" ")} --reviewer <first-party-model>`,
         ]),
   ];
 }
@@ -278,20 +280,27 @@ async function lead(
   context: CampaignContext,
   named: Exclude<ScheduledAction, { move: "end" }>,
 ): Promise<ScheduledAction | null> {
-  const { log, values, seats } = context;
+  const { log, values, seats, campaign } = context;
   const left = await converse(context, named);
   if (left === null) {
     await waitCrashed(log, seats.host);
     return null;
   }
   console.log(`\nnext · ${decidedLine(left)}`);
-  if (left.move === "end" && left.ending !== "revise") {
-    ended(log, read(log), left);
-    if (left.ending !== "environment" && values.handover !== undefined) {
-      await closeCommand([...packOf(values), "--to", values.handover]);
-    }
-  }
+  if (left.move === "end" && left.ending !== "revise") await closeOut(log, values, campaign, left);
   return left;
+}
+
+async function closeOut(
+  log: string,
+  values: Values,
+  campaign: Campaign | null,
+  decided: Extract<ScheduledAction, { move: "end" }>,
+): Promise<void> {
+  ended(log, read(log), decided);
+  if (values.handover !== undefined && campaign !== null) {
+    await closeCommand([...packOf(values), "--to", values.handover]);
+  }
 }
 
 async function handoffRevision(
@@ -477,10 +486,7 @@ export async function harnessBuilder(
           opened: campaign !== null,
         });
       }
-      ended(log, events, decided);
-      if (values.handover !== undefined && campaign !== null) {
-        await closeCommand([...packOf(values), "--to", values.handover]);
-      }
+      await closeOut(log, values, campaign, decided);
       return decided;
     }
     if (values["dry-run"] || made >= most) return decided;

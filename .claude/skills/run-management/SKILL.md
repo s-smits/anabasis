@@ -37,7 +37,7 @@ bun --env-file=<file> run runs fresh <pack> [--model sonnet] [--login N] [--as <
 
 `fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS` (default `anabasis-prompts`), names `<pack>-fresh-<model>[-<suffix>]-<host>[-r<n>]` in `<pack>-fresh`, defaults to Opus in every seat (`--effort hhmm` Opus, `xxhh` Sonnet, `hhhh` else; `gpt` = `openai-codex/gpt-6.1-sol`), \$800 budget and 20-turn / 30-minute solve limits (`LIMITS`, `tools/campaign/campaign.ts`), in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 
-- **Seats**: `--model a,b,c,d` names one model a seat in `--effort` order (Builder, Examiner, Auditor, solver), each at its own default letter unless `--effort` is given. The Auditor is also the judge, so a judged pack names one from another family than the solver: `--model opus,opus,gpt,opus`.
+- **Seats**: `--model a,b,c,d` names one model a seat in `--effort` order (Builder, Examiner, Auditor, solver), each at its own default letter unless `--effort` is given. Seat the backend the operator named: a bare `opus` puts every seat, the Auditor and judge included, on Claude (any first-party reviewer opens the judged lane, `rubricLaneOf`). Name another family only when the operator names it.
 - **Placement**: check `runs loadwatch --once` before `fresh`, `continue` or `move`; pass `--host` if least-loaded under cap (`ANA_RUN_CAP` / `capacity`, default 2) differs from dry-run pick. Launch sequentially (dry runs do not reserve slots).
 - **Env & logins**: pass `--env-file=<file>` (+ `--env-file=.env.runs` for `ANA_LOGINS`, `ANA_LOGIN_RUNS`, `ANA_LOGIN_SUBS`, `ANA_HOSTS`, `ANA_KEEP`); never print or copy env files. Without `--login`, picks an open login under `ANA_LOGIN_RUNS` resetting soonest.
 - **Provenance**: after launch, run `git tag -f run/<first-9-sha> <commit> && git push origin run/<first-9-sha>`.
@@ -46,10 +46,15 @@ bun --env-file=<file> run runs fresh <pack> [--model sonnet] [--login N] [--as <
 ## Continue, pause, keep, words & stop
 
 - **`continue`**: reuses latest receipt flags/login (args after `--` replace stored flags; `--budget` raises cap). Refuses `--at` another commit while `openComparisons` is non-empty; measured runs stay at opening commit.
-- **`pause`**: stops at clean boundary (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` also awaits pending starter confirmation). Default `--after next` drains in-flight solves via a time-bounded `PAUSE` word. One waiter per run, launched under `nohup` from a detached worktree.
+- **`pause`**: stops at a clean boundary (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined). It appends a `PAUSE` word to the log at once (`pauseAt`), so the run honours it even if the waiter dies, and no verb withdraws it: arm it only on a settled decision. `reported` also waits while a promotion is unread against the starter (`starterOwed`) or a step is unpromoted, so a promoting comparison runs one more comparison before stopping. Default `--after next` drains in-flight solves via a time-bounded `PAUSE` word. One waiter per run, launched under `nohup` from a detached worktree; it prints its waiting line, then nothing until it exits.
+- **Pause versus stop**: pausing a run stops it at a clean boundary and is followed by its WRI; stopping a run ends it at once and belongs to the operator alone (`AGENTS.md` §3). For subagents, either word means: finish the current item, write a handover, then end.
 - **`keep`**: auto-attached when alternate logins exist (`ANA_KEEP=off` disables); rotates logins when waits exceed `--wait-hours`, restarts after crashes/`environment` (≤3 restarts without a turn), exits on terminal endings.
 - **Operator words** (`tools/campaign/signal.ts --name <name>`): `--stop "<why>"`, `--budget N`, `--tasks "<why>"` (invisible to seats; `--promotions N|none` is a launch flag).
 - **`sync` & `stop`**: `sync` refuses solver-visible updates on busy hosts without `--force`; prefer `pause` over `stop` (direct `stop --yes` kills in-flight processes and appends `campaign.ended` with `ending: "stop"` unless already ended or paused).
+
+## Reporting run state
+
+Every status message on live runs carries, per run: phase and position (`g-<n>` solves finished of drawn, or session and turn), an ETA taken from the same phase in the archive (`runs view`, prior sessions of the same seat), armed pauses with the condition each still waits on (`heldBy`: owed starter read, open comparison), live waiters and smart hooks with what wakes each and whether it survives the session closing, and messages or words sent to the run. A pause the operator asked for and that has not yet fired is named as pending, with its reason, in every message until it fires.
 
 ## Related skills
 

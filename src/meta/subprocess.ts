@@ -180,21 +180,27 @@ async function drainBounded(stream: ReadableStream<Uint8Array>, exited: Promise<
 
 export async function runCaptured(
   cmd: readonly string[],
-  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> = {},
+  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> & { group?: boolean } = {},
 ): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string }> {
   try {
+    const group = options.group === true;
     const child = capturedSpawn([...cmd], {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
+      detached: group,
       ...keyIfDefined("cwd", options.cwd),
       ...keyIfDefined("env", options.env),
       ...keyIfDefined("timeout", options.timeout),
     });
+    const exited = child.exited.then(async (code) => {
+      if (group) await terminateAndReapProcessGroupId(child.pid);
+      return code;
+    });
     const [stdout, stderr, code] = await Promise.all([
-      drainBounded(child.stdout, child.exited),
-      drainBounded(child.stderr, child.exited),
-      child.exited,
+      drainBounded(child.stdout, exited),
+      drainBounded(child.stderr, exited),
+      exited,
     ]);
     const signal = child.signalCode == null ? null : String(child.signalCode);
     return { exitCode: signal === null ? code : null, signal, stdout, stderr };

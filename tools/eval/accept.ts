@@ -25,7 +25,7 @@ import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "../campaign/campaign.ts";
-import { assertCrossFamily } from "../campaign/round.ts";
+import { assertKnownReviewer } from "../campaign/round.ts";
 import { packControls, toolOnPath } from "../m0/stored-sweep.ts";
 
 const OPTIONS = {
@@ -112,11 +112,9 @@ export async function acceptCommand(args: readonly string[]): Promise<number> {
   if (unknown.length > 0) {
     throw new Error(`--admit names ${unknown.join(", ")}, and the check program holds no such check`);
   }
-  if (values["admit-judge"] && hasJudge(contract.objective)) {
-    const opening = openingOf(read(log));
-    if (opening?.seats.reviewer != null && opening.solver != null) {
-      assertCrossFamily(opening.seats.reviewer.model, opening.solver.model, "--admit-judge: ");
-    }
+  const reviewer = openingOf(read(log))?.seats.reviewer;
+  if (values["admit-judge"] && hasJudge(contract.objective) && reviewer != null) {
+    assertKnownReviewer(reviewer.model, "--admit-judge: ");
   }
   const reading = await readChecker({
     verify: campaign.verify,

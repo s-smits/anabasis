@@ -37,7 +37,7 @@ Rewrite rungs flagged as `below`, `flat`, or undecidable by the stated engine al
 
 ## 3. Seat, launch fresh campaigns, and report claims
 
-Inspect the exact prompt diff via `live-seat.ts prompt` (`cases/optimize.md` step 3) before running paired live seats with operator approval (`pairs` at equal admission counts with matching `--reviewer` and `--reviewer-effort`).
+Inspect the exact prompt diff via `live-seat.ts prompt` (`cases/optimize.md` step 3) before running bounded paired live seats, sized and launched autonomously as `system-path-simulation` describes (`pairs` at equal admission counts with matching `--reviewer` and `--reviewer-effort`).
 
 To inspect comparison power zones and verify task supply on a fresh control/treatment campaign pair (`runs fresh ... --at <commit>` on the same domain, login, and host class):
 

@@ -22,7 +22,7 @@ import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { LOG_FILE, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
-import { latestBuilt, poolOf, promoted } from "#src/kernel/reports.ts";
+import { latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
   checkProgramVersion,
@@ -47,8 +47,7 @@ import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { plural } from "#src/meta/text.ts";
-import { join, resolve } from "#src/meta/path.ts";
+import { dirname, join, resolve } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { gitMaybe, worktrees } from "#src/meta/git.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
@@ -107,7 +106,7 @@ export const PROGRAMS_OF = "programs-of:";
 
 export const LIMITS = {
   wallSeconds: 1800,
-  modelTurns: 20,
+  modelTurns: 50,
   turns: 24,
   shellDefaultSeconds: 300,
   shellMaxSeconds: 900,
@@ -349,7 +348,6 @@ export async function openCampaign(args: CampaignArgs) {
     });
   };
   const reviewers = (reader: Reader) => reviewersOf(reader, { log: written, contract, checks, verify });
-  const sessionsDir = join(dir, CLAUDE_SESSIONS_DIR);
   return {
     repo: REPO,
     trees,
@@ -386,8 +384,8 @@ export async function openCampaign(args: CampaignArgs) {
       effort,
       models: hostSession({ webSearch: false, cacheTtl: "5m" }),
     }),
-    builder: hostSession({ webSearch: true, cacheTtl: "1h", persistDir: sessionsDir }),
-    examiner: hostSession({ webSearch: false, cacheTtl: "1h", persistDir: sessionsDir }),
+    builder: seatSession(log, "builder"),
+    examiner: seatSession(log, "examiner"),
   };
 }
 
@@ -454,20 +452,6 @@ async function programsAblation(campaign: Keeping, source: Kept): Promise<Kept> 
   }
 }
 
-export function awaitingLines(campaign: {
-  readonly log: string;
-  readonly packages: () => Map<string, TaskPackage>;
-}): string[] {
-  const { awaiting } = poolOf(read(campaign.log, TRACE_KINDS));
-  if (awaiting.length === 0) return [];
-  const packages = campaign.packages();
-  const named = awaiting.map((version) => packages.get(version)?.taskId ?? version.slice(0, 8));
-  const [has, is, it] = awaiting.length === 1 ? ["has", "is", "it"] : ["have", "are", "them"];
-  return [
-    `${plural(awaiting.length, "held-out task")} ${has} no valid answer on record after two comparisons that cut no solve of ${it} at a limit, and ${is} left out of the scored set until a person has read ${it}: ${named.join(", ")}. A task may be hard, wrongly checked, or have no valid answer at all. Label each with tools/campaign/prepare.ts: --keep <task id> returns it to the set, --infeasible <task id> refuses it`,
-  ];
-}
-
 /**
  * A Builder keeps WebSearch, since its shell reaches the network anyway; an Examiner's or
  * reviewer's search would be read by nobody.
@@ -486,7 +470,7 @@ export function hostSession(seat: {
         cacheTtl: seat.cacheTtl,
         ...keyIfDefined(
           "persist",
-          seat.persistDir !== undefined && id !== undefined ? { dir: seat.persistDir, seat: id } : undefined,
+          seat.persistDir === undefined || id === undefined ? undefined : { dir: seat.persistDir, seat: id },
         ),
         ...keyIfDefined("fork", seat.fork),
       },
@@ -494,6 +478,13 @@ export function hostSession(seat: {
 }
 
 export const examinerSession = hostSession({ webSearch: false, cacheTtl: "1h" });
+
+const seatSession = (log: string, seat: "builder" | "examiner") =>
+  hostSession({
+    webSearch: seat === "builder",
+    cacheTtl: "1h",
+    persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
+  });
 
 export function stayAwake(): void {
   if (runtimeProcess.platform === "darwin") {

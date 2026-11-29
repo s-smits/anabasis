@@ -216,9 +216,8 @@ export interface SpendPoint {
 export interface Counters {
   readonly withoutGain: number;
   readonly patience: number;
-  /** Waiting for a person's label: held-out tasks no comparison answered (`poolOf`), and rejections
-   *  set aside in comparisons nobody has settled (`toLabel`). */
-  readonly labels: { readonly tasks: number; readonly rejections: number };
+  /** Waiting for a person's label: rejections set aside in comparisons nobody has settled (`toLabel`). */
+  readonly labels: { readonly rejections: number };
   readonly controls: number;
   readonly controlSteps: number;
   /** What the promotion attempts under the current reference risk together (`falsePromotion`,
@@ -404,13 +403,10 @@ export interface TaskRow {
   readonly proposedAt: string | null;
 }
 
-/** A held-out task's one place in the draw (`poolOf`): the frontier; the retained set, which holds
- *  every task the reference answered in every solve of its last readings; or out of the draw,
- *  awaiting a label, doubted (a reference rejection that set it aside stands unearned), or both. */
-export type TaskDraw =
-  | { readonly place: "frontier" }
-  | { readonly place: "retained"; readonly exhausted: boolean }
-  | { readonly place: "out"; readonly awaitingLabel: boolean; readonly doubted: boolean };
+/** A held-out task's one place in the draw (`poolOf`): the frontier, or out of it as doubted. */
+export interface TaskDraw {
+  readonly place: "frontier" | "doubted";
+}
 
 export interface TaskCell {
   readonly outcome: Outcome;

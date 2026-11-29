@@ -33,18 +33,23 @@ each draft, and an empty home directory.
 
 ### Tools
 
-- **Examiner** (`src/examiner/write.ts`): `propose_tasks`, `read_example`, `read_opening`, standard
-  coding tools, `finish`, and `try_answer`, which runs the checks against the Examiner's own
-  answer; a pass on a held-out task is logged as `task.feasible`. The Examiner has no tool that
-  solves under the reference harness: reference outcomes reach it only through comparisons. Logs
-  written before v0.14 may hold session-tagged `try_reference` solves; `countedSolves` still
-  excludes them from every comparison, practice and Builder fold. A drafting session exposes `draft_exam` in place of
-  the task gate (`src/examiner/shell.ts`).
-- **Builder**: standard coding tools, `practice`, `read_trace`, `read_opening`, `check_harness`,
-  `preview_harness`, and `finish`, together with the campaign tools from `AGENTS.md` section 4 when
-  running under the campaign command.
+- **Examiner** (`src/examiner/write.ts`, `revise.ts`): standard coding tools in its home, `propose_tasks`,
+  `read_example`, `read_opening`, `read_reviews`, `retire_tasks`, `read_exam`, `revise_exam`,
+  `finish`, and `try_answer`, which runs the checks against the Examiner's own answer (a pass on a
+  held-out task is logged as `task.feasible`). The host writes `metrics.json` into the home before
+  each session, with one `starterTrace` per scored task. The Examiner has no tool that solves under
+  the reference harness: reference outcomes reach it only through comparisons and `metrics.json`.
+  Logs written before v0.14 may hold session-tagged `try_reference` solves; `countedSolves` still
+  excludes them from every fold. A drafting session exposes `draft_exam` in place of the task gate
+  (`src/examiner/shell.ts`). Where a dedicated tool only edits structured state the seat could keep
+  in a home file, prefer the file.
+- **Builder** (`src/builder/tools.ts`): standard coding tools, `practice`, `read_trace`,
+  `read_opening`, `check_harness`, `wait`, and `finish`, together with the campaign tools from
+  `AGENTS.md` section 4 when running under the campaign command.
 - **Solver**: the five tools listed in `AGENTS.md` section 3. The solver writes its answer to
   `answer.json`, and calling `submit` with `malformed` flags the task instead.
-- **Auditor**: `probe_check`, `read_answer_file`, `read_check_program`, and `record_ruling`.
+- **Auditor** (`src/audit/`): `probe_check`, `read_answer_file`, `read_check_program`, `read_task_file`, and
+  `record_ruling`; the pairwise judge casts `record_vote` (with `view_image`), and the draft audit
+  `record_draft_review`.
 
 Older campaign logs may still contain `diagnosis.*` events from a retired Diagnoser seat.

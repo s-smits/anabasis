@@ -230,7 +230,7 @@ describe("the wall between the tiers", () => {
     const labelled = settled.tasks
       .flatMap(({ fresh }) => fresh)
       .find(({ ending }) => ending?.outcome === "fail" && ending.kind === "rejected");
-    expect(labelled?.ruling).toBe("earned");
+    expect(labelled?.ruling).toBe("solver-fail");
     expect((await ask("solve", { key: KEY, id: labelled?.id ?? "" }, "exam")).answer.ruling?.by).toBe(
       "label",
     );
@@ -242,11 +242,10 @@ describe("the rulings and the endings each tier may see", () => {
     for (const tier of ["default", "exam"] as const) {
       const { answer: reading, text } = await ask("campaign", { key: KEY }, tier);
       const withheld = reading.comparisons.map(({ id, rulings }) => [id, rulings.withheld]);
-      // b-1 holds a rejection of a task that waits for a label, c-1 and b-3 one set aside in a
-      // comparison nobody settled (b-3's unruled), and b-4 never reported; the others are settled or
-      // set nothing aside.
+      // c-1 and b-3 hold a rejection set aside in a comparison nobody settled (b-3's unruled), and
+      // b-4 never reported; the others are settled or set nothing aside.
       expect(withheld).toEqual([
-        ["b-1", true],
+        ["b-1", false],
         ["r-1", false],
         ["c-1", true],
         ["b-2", false],
@@ -266,7 +265,7 @@ describe("the rulings and the endings each tier may see", () => {
       }
       // Where one is withheld, nothing of the comparison names a kind.
       const parsed = capturedJsonParse(text);
-      expect(capturedJsonStringify(parsed).match(/"kinds":/g)?.length).toBe(2 * 4);
+      expect(capturedJsonStringify(parsed).match(/"kinds":/g)?.length).toBe(2 * 5);
       expect(reading.comparisons.find(({ id }) => id === "c-1")?.rulings).toEqual({
         withheld: true,
         ruled: 3,
@@ -561,15 +560,10 @@ describe("where each task and harness stands", () => {
     const { rows } = (await ask("tasks", { key: KEY }, "default")).answer;
     const placed = (place: string) =>
       rows.filter(({ draw }) => draw?.place === place).map(({ version }) => version);
-    const out = [...new Set([...pool.awaiting, ...pool.doubted])];
-    expect([placed("frontier"), placed("retained"), placed("out")].map((each) => each.toSorted())).toEqual(
-      [pool.frontier, pool.retained, out].map((each) => each.toSorted()),
+    expect([placed("frontier"), placed("doubted")].map((each) => each.toSorted())).toEqual(
+      [pool.frontier, pool.doubted].map((each) => each.toSorted()),
     );
-    // An exhausted task is retained, never out, and a task the pool does not hold has no place.
-    const exhausted = rows.filter(({ draw }) => draw?.place === "retained" && draw.exhausted);
-    expect(exhausted.map(({ version }) => version).toSorted()).toEqual(pool.exhausted.toSorted());
-    expect(exhausted.length).toBeGreaterThan(0);
-    expect(placed("out").length).toBeGreaterThan(0);
+    expect(placed("doubted").length).toBeGreaterThan(0);
     expect(rows.filter(({ state }) => state !== "held").every(({ draw }) => draw === null)).toBe(true);
     const { harnesses } = (await ask("campaign", { key: KEY }, "default")).answer;
     expect(harnesses.map(({ by }) => by).filter((by) => by === "starter")).toEqual(["starter"]);

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { capturedSpawn, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { join, sep } from "../src/meta/path.ts";
 import { containsPath, posixContainsPath } from "../src/meta/path-containment.ts";
 import { errorCode } from "../src/meta/runtime-values.ts";
@@ -123,9 +126,24 @@ describe("warn", () => {
 });
 
 describe("runCaptured", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "ana-captured-"));
+  const leftover = join(scratch, "pids");
+  afterAll(() => {
+    if (existsSync(leftover)) {
+      for (const pid of readFileSync(leftover, "utf8").split("\n").filter(Boolean).map(Number)) {
+        if (processAnswers(pid)) runtimeProcess.kill(pid, "SIGKILL");
+      }
+    }
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
   it("returns soon after its child exits while a grandchild still holds both pipes", async () => {
     const started = performance.now();
-    const result = await runCaptured(["/bin/sh", "-c", "echo out; echo err >&2; sleep 30 & exit 3"]);
+    const result = await runCaptured([
+      "/bin/sh",
+      "-c",
+      `echo out; echo err >&2; sleep 30 & echo $! >> ${leftover}; exit 3`,
+    ]);
     expect(performance.now() - started).toBeLessThan(5000);
     expect(result).toEqual({ exitCode: 3, signal: null, stdout: "out\n", stderr: "err\n" });
   });
@@ -139,10 +157,67 @@ describe("runCaptured", () => {
     const chatty = await runCaptured([
       "/bin/sh",
       "-c",
-      "(i=0; while [ $i -lt 40 ]; do echo x; sleep 0.25; i=$((i+1)); done) & exit 0",
+      `(i=0; while [ $i -lt 40 ]; do echo x; sleep 0.25; i=$((i+1)); done) & echo $! >> ${leftover}; exit 0`,
     ]);
     expect(performance.now() - started).toBeLessThan(4000);
     expect(chatty.exitCode).toBe(0);
     expect(chatty.stdout.split("\n").filter((line) => line === "x").length).toBeLessThan(20);
+  });
+});
+
+describe("runCaptured with group", () => {
+  const root = mkdtempSync(join(tmpdir(), "ana-captured-group-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  let seed = 11;
+  const pick = (n: number) => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed % n;
+  };
+  const pidsOf = (name: string) => {
+    const file = join(root, `${name}.pids`);
+    return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : [];
+  };
+  const tree = (name: string, depth: number, isRoot: boolean): string => {
+    const count = isRoot ? 1 + pick(2) : depth === 0 ? 0 : pick(3);
+    const kids = Array.from({ length: count }, (_, k) => tree(`${name}-${String(k)}`, depth - 1, false));
+    const file = join(root, `${name}.sh`);
+    const lines = [
+      pick(3) === 0 ? "trap '' TERM" : "",
+      `echo $$ >> ${join(root, `${name.split("-")[0] ?? name}.pids`)}`,
+      ...kids.map((kid) => `/bin/sh ${kid} &`),
+      "echo up",
+      isRoot ? "exit 0" : "exec /bin/sleep 30",
+    ];
+    writeFileSync(file, `${lines.join("\n")}\n`);
+    return file;
+  };
+  const quiet = { stdin: "ignore", stdout: "ignore", stderr: "ignore" } as const;
+
+  it("reaps every seeded tree it started, held pipes and ignored SIGTERM included, and no neighbour", async () => {
+    const neighbour = capturedSpawn(["/bin/sleep", "30"], { ...quiet, detached: true });
+    const sibling = capturedSpawn(["/bin/sleep", "30"], quiet);
+    try {
+      const names = Array.from({ length: 8 }, (_, k) => `t${String(k)}`);
+      const started = performance.now();
+      const results = await Promise.all(
+        names.map((name) => runCaptured(["/bin/sh", tree(name, 2, true)], { group: true })),
+      );
+      expect(performance.now() - started).toBeLessThan(5000);
+      expect(results.map(({ exitCode }) => exitCode)).toEqual(names.map(() => 0));
+      const pids = names.flatMap(pidsOf);
+      expect(pids.length).toBeGreaterThan(names.length);
+      expect(pids.filter(processAnswers)).toEqual([]);
+      expect([neighbour.pid, sibling.pid].map(processAnswers)).toEqual([true, true]);
+    } finally {
+      neighbour.kill("SIGKILL");
+      sibling.kill("SIGKILL");
+    }
+  });
+
+  it("leaves the same shape of tree running without group, so the reap test can fail", async () => {
+    await runCaptured(["/bin/sh", tree("solo", 1, true)]);
+    const alive = pidsOf("solo").filter(processAnswers);
+    for (const pid of alive) runtimeProcess.kill(pid, "SIGKILL");
+    expect(alive.length).toBeGreaterThan(0);
   });
 });

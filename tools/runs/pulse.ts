@@ -132,7 +132,6 @@ const WATCHED = new Map<string, readonly [string, "alarm" | "reading"]>([
   ["SET SHORT", ["supply", "alarm"]],
   ["NO TASK HELD OUT", ["supply", "alarm"]],
   ["NO VALID ANSWER", ["supply", "alarm"]],
-  ["AWAITING A LABEL", ["supply", "alarm"]],
   ["GATE REFUSED", ["supply", "reading"]],
   ["OUTCOMES BY SESSION", ["supply", "reading"]],
   ["EXAMINER ZERO YIELD", ["supply", "alarm"]],
@@ -477,11 +476,7 @@ async function look(
     .filter(({ run, life, before }) =>
       names.length > 0
         ? names.some((name) => run.name.includes(name))
-        : life.writing ||
-          life.kept ||
-          before?.open === true ||
-          (before?.moments?.length ?? 0) > 0 ||
-          (before === undefined && onStatus(run, "closed", Date.now() - (fileStat(run.path)?.mtimeMs ?? 0))),
+        : life.writing || life.kept || before?.open === true || (before?.moments?.length ?? 0) > 0,
     )
     .flatMap((each) => {
       const read = readLog(each.run.path);

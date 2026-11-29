@@ -24,6 +24,7 @@ import type { Verifier } from "../src/kernel/verify.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -36,6 +37,8 @@ import { dirname, join } from "../src/meta/path.ts";
 import {
   bash,
   call,
+  condition,
+  EXAMPLE,
   failed,
   finish,
   instance,
@@ -54,6 +57,8 @@ import {
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
+import { conditionId } from "../src/kernel/condition.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
 
 const CALLED = "exam.call";
 const TASK_ADMISSION = "task.gate";
@@ -309,13 +314,66 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     writeFileSync(join(keep, "kept.txt"), "kept\n");
     await examine(s.request, { ...WALL, keep });
     await examine({ ...s.request, id: "x-2" }, { ...WALL, keep });
-    expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe("half.txt");
-    expect(readdirSync(keep)).toEqual(["half.txt"]);
+    expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe("half.txt\nmetrics.json");
+    expect(readdirSync(keep).toSorted()).toEqual(["half.txt", "metrics.json"]);
 
     const drafted = seat("draft", [bash("ls; echo gen > generate.py"), PUT.draft, finish]);
     await examine(drafted.request, { ...WALL, keep });
-    expect(drafted.of("draft.call")[0]?.text).toBe("half.txt");
-    expect(readdirSync(keep).toSorted()).toEqual(["generate.py", "half.txt"]);
+    expect(drafted.of("draft.call")[0]?.text).toBe("half.txt\nmetrics.json");
+    expect(readdirSync(keep).toSorted()).toEqual(["generate.py", "half.txt", "metrics.json"]);
+  });
+
+  it("replaces a metrics.json link in the home with its own file, holding the starter's tool calls, and leaves the link's target as it was", async () => {
+    const s = seat("write", [finish]);
+    const keep = join(dirname(s.log), "examiner-home");
+    const outside = join(dirname(s.log), "outside.txt");
+    mkdirSync(keep);
+    writeFileSync(outside, "host\n");
+    symlinkSync(outside, join(keep, "metrics.json"));
+    const ran = condition("v-e", "h1");
+    append(s.log, "task.proposed", {
+      version: "v-e",
+      taskId: EXAMPLE.taskId,
+      task: { ...EXAMPLE },
+    });
+    append(s.log, "comparison.started", {
+      session: "g-1",
+      starter: "h1",
+      old: "h1",
+      fresh: "h2",
+    });
+    append(s.log, "condition.recorded", {
+      id: conditionId(ran),
+      condition: requireJsonValue(ran),
+    });
+    append(s.log, "solve.started", {
+      solve: "t-1",
+      condition: conditionId(ran),
+      comparison: "g-1",
+    });
+    append(s.log, "solve.call", {
+      solve: "t-1",
+      tool: "bash",
+      args: { command: "ls" },
+    });
+    append(s.log, "solve.finished", {
+      solve: "t-1",
+      ending: { outcome: "fail", kind: "rejected" },
+      turns: 2,
+    });
+    await examine(s.request, { ...WALL, keep });
+    expect([readFileSync(outside, "utf8"), lstatSync(join(keep, "metrics.json")).isFile()]).toEqual([
+      "host\n",
+      true,
+    ]);
+    expect(readdirSync(keep)).toEqual(["metrics.json"]);
+    const metrics = parseJsonAs<{ tasks: JsonObject[] }>(readFileSync(join(keep, "metrics.json"), "utf8"));
+    expect(metrics.tasks[0]?.starterTrace).toEqual({
+      valid: false,
+      turns: 2,
+      tools: { bash: 1 },
+      firstCommands: ["ls"],
+    });
   });
 
   it("keeps an ask's home at its rest, before the conversation it rests in ends", async () => {
@@ -328,13 +386,13 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
         ...s.request,
         wanted: 1,
         rest: async () => {
-          atRest.push(readdirSync(keep));
+          atRest.push(readdirSync(keep).toSorted());
           return null;
         },
       },
       { ...WALL, keep },
     );
-    expect(atRest).toEqual([["first.txt"]]);
+    expect(atRest).toEqual([["first.txt", "metrics.json"]]);
     expect(existsSync(join(dirname(s.log), EXAMINER_HOMES, `${s.request.id}.json`))).toBe(true);
   });
 });
@@ -677,6 +735,7 @@ describe("a session that writes tasks", () => {
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
     expect(mode.tools.map(({ name }) => name)).toEqual([
       PROPOSE,
+      "retire_tasks",
       "read_example",
       "read_reviews",
       "try_answer",
@@ -770,6 +829,100 @@ describe("a session that writes tasks", () => {
     ]);
     expect(s.sent[0]).toContain("run by name: fixeng.");
     expect(s.sent[0]).not.toContain("solver-x");
+  });
+
+  it("retires only scored active held-out tasks via retire_tasks and warns when pool drops below 10", async () => {
+    const s = seat("write", [
+      call("retire_tasks", {
+        tasks: ["t-easy", "t-unscored", "t-missing"],
+        reason: "trivial 1.0 ceiling",
+      }),
+      propose(2),
+      finish,
+    ]);
+    const hold = (id: string, version: string) => {
+      append(s.log, "task.proposed", {
+        version,
+        taskId: id,
+        task: { taskId: id, family: "fixture", publicInput: {} },
+      });
+      append(s.log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
+      append(s.log, "task.state", { version, state: "held" });
+    };
+    for (const [id, version] of [
+      ["t-easy", "v-easy"],
+      ["t-unscored", "v-unscored"],
+    ] as const) {
+      hold(id, version);
+    }
+    append(s.log, "comparison.reported", {
+      session: "g-1",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      setting: "set-1",
+      reading: "no-step",
+      versions: ["v-easy"],
+      scored: { differences: [0] },
+    });
+    await examine({ ...s.request, wanted: 1 });
+    const retiredCall = s.of(CALLED).find(({ tool }) => tool === "retire_tasks");
+    expect(retiredCall?.text).toContain("Retired 1 task: t-easy.");
+    expect(retiredCall?.text).toContain("Skipped t-unscored: not yet scored in a comparison.");
+    expect(retiredCall?.text).toContain("Skipped t-missing: unknown task.");
+    expect(retiredCall?.text).toContain("below 10");
+    const states = s
+      .of("task.state")
+      .filter(({ version, state }) => version === "v-easy" && state === "refused");
+    expect(states).toHaveLength(1);
+    expect(states[0]).toMatchObject({ by: "examiner", reason: "trivial 1.0 ceiling" });
+  });
+
+  it("tells the frontier left after a retirement only below 10 or above 40 tasks", async () => {
+    const told: string[] = [];
+    const refused: boolean[][] = [];
+    for (const held of [10, 11, 41, 42]) {
+      const s = seat("write", [
+        call("retire_tasks", { tasks: [""], reason: "" }),
+        call("retire_tasks", { tasks: ["u"], reason: "e" }),
+        call("retire_tasks", { tasks: ["t-0"], reason: "easy" }),
+        propose(1),
+        finish,
+      ]);
+      const versions = Array.from({ length: held }, (_, at) => `v-${String(at)}`);
+      for (const [at, version] of versions.entries()) {
+        const taskId = `t-${String(at)}`;
+        append(s.log, "task.proposed", {
+          version,
+          taskId,
+          task: { taskId, family: "fixture", publicInput: {} },
+        });
+        append(s.log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
+        append(s.log, "task.state", { version, state: "held" });
+      }
+      append(s.log, "comparison.reported", {
+        session: "g-1",
+        old: "h1",
+        fresh: "h2",
+        starter: "h1",
+        setting: "set-1",
+        reading: "no-step",
+        versions: ["v-0"],
+        scored: { differences: [0] },
+      });
+      await examine({ ...s.request, wanted: 1 });
+      const retires = s.of(CALLED).filter(({ tool }) => tool === "retire_tasks");
+      refused.push(retires.map(({ isError }) => isError === true));
+      const text = JSON.stringify(retires.at(-1)?.text ?? "");
+      told.push(/(Warning|Note): \d+ active frontier tasks remain/u.exec(text)?.[0] ?? "");
+    }
+    expect(told).toEqual([
+      "Warning: 9 active frontier tasks remain",
+      "",
+      "",
+      "Note: 41 active frontier tasks remain",
+    ]);
+    expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
   });
 });
 

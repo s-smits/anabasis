@@ -5,8 +5,8 @@ import {
   createEditTool,
   createReadTool,
   createWriteTool,
-  DEFAULT_IMAGE_LIMITS,
   type ImageProcessor,
+  imageLimits,
 } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { Type } from "typebox";
@@ -31,16 +31,11 @@ const images: ImageProcessor = {
 export async function prepareImage(
   bytes: Uint8Array,
   path: string,
-  model: Pick<Model<Api>, "input" | "inputLimits">,
+  model: Model<Api>,
 ): Promise<ImageContent | null> {
   const [mimeType = ""] = Bun.file(path).type.split(";");
   if (!model.input.includes("image") || !mimeType.startsWith("image/")) return null;
-  const resize = model.inputLimits?.images?.resize;
-  const prepared = await images.prepare(bytes, mimeType, {
-    maxWidth: resize?.maxWidth ?? DEFAULT_IMAGE_LIMITS.maxWidth,
-    maxHeight: resize?.maxHeight ?? DEFAULT_IMAGE_LIMITS.maxHeight,
-    maxBytes: resize?.maxBytes ?? DEFAULT_IMAGE_LIMITS.maxBytes,
-  });
+  const prepared = await images.prepare(bytes, mimeType, imageLimits(model));
   return prepared === undefined ? null : { type: "image", data: prepared.data, mimeType: prepared.mimeType };
 }
 
@@ -72,9 +67,7 @@ export function wallExec(wall: CommandSandbox): WallExec {
 function assembleCodingTools(bash: AgentTool, selected: readonly CodingTool[]): AgentTool[] {
   const wanted = new Set<string>(selected);
   const tools: AgentTool[] = [createReadTool({ images }), bash, createEditTool(), createWriteTool()];
-  return tools
-    .filter((each) => wanted.has(each.name))
-    .map((each) => ({ ...each, executionMode: "sequential" }));
+  return tools.filter((each) => wanted.has(each.name));
 }
 
 export function codingTools(wall: CommandSandbox, selected: readonly CodingTool[]): AgentTool[] {

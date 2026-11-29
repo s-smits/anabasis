@@ -99,45 +99,48 @@ describe("Examiner review projection (read_reviews)", () => {
     log.solve("s-open-1", "t-1", HARNESS_OLD, "c-open");
     log.solve("s-open-2", "t-1", HARNESS_FRESH, "c-open");
 
-    const voteAb = "judge-secret-1:clarity:ab";
-    const voteBa = "judge-secret-1:clarity:ba";
-    const voteHolAb = "judge-secret-1:holistic:ab";
-    const voteHolBa = "judge-secret-1:holistic:ba";
+    const voteAb = "judge-secret-1:ab";
+    const voteBa = "judge-secret-1:ba";
+    const vote = (clarity: string, why: string, holistic: string, holisticWhy: string) => ({
+      clarity,
+      clarity_reason: why,
+      holistic,
+      holistic_reason: holisticWhy,
+    });
     log.add("referee.call", {
       reader: voteAb,
       tool: "record_vote",
       isError: false,
-      args: { better: "A", reason: "Answer A states exact error bars and units." },
+      args: vote(
+        "A",
+        "Answer A states exact error bars and units.",
+        "B",
+        "Answer B avoids unsupported extrapolation.",
+      ),
     });
     log.add("referee.call", {
       reader: voteAb,
       tool: "record_vote",
       isError: true,
-      args: { better: "B", reason: "errored vote must be ignored" },
+      args: vote("B", "errored vote must be ignored", "B", "errored vote must be ignored"),
     });
+    log.add("referee.call", { reader: voteAb, tool: "record_vote", isError: false });
     log.add("referee.call", {
       reader: voteAb,
       tool: "view_image",
       isError: false,
-      args: { better: "B", reason: "non-vote tool must be ignored" },
+      args: vote("B", "non-vote tool must be ignored", "B", "non-vote tool must be ignored"),
     });
     log.add("referee.call", {
       reader: voteBa,
       tool: "record_vote",
       isError: false,
-      args: { better: "B", reason: "Answer B includes the full sensitivity table." },
-    });
-    log.add("referee.call", {
-      reader: voteHolAb,
-      tool: "record_vote",
-      isError: false,
-      args: { better: "B", reason: "Answer B avoids unsupported extrapolation." },
-    });
-    log.add("referee.call", {
-      reader: voteHolBa,
-      tool: "record_vote",
-      isError: false,
-      args: { better: "A", reason: "Answer A stays grounded in the data." },
+      args: vote(
+        "B",
+        "Answer B includes the full sensitivity table.",
+        "A",
+        "Answer A stays grounded in the data.",
+      ),
     });
     log.add("referee.pair", {
       comparison: "c-1",
@@ -145,7 +148,7 @@ describe("Examiner review projection (read_reviews)", () => {
       solve: "s-fresh-1",
       old: "s-old-1",
       reader: "judge-secret-1",
-      readers: [voteAb, voteBa, voteHolAb, voteHolBa],
+      readers: [voteAb, voteBa],
       judge: 1,
       holistic: -1,
       criteria: { clarity: 1, holistic: -1 },
@@ -231,7 +234,7 @@ describe("Examiner review projection (read_reviews)", () => {
     log.add("referee.finding", {
       solve: "s-orphan-reuse",
       task: "t-2",
-      ruling: "earned",
+      ruling: "solver-fail",
       check: "check-unseen-primary",
       reusedFrom: "s-missing-primary",
       reason: "reused earned from unseen primary",
@@ -268,19 +271,21 @@ describe("Examiner review projection (read_reviews)", () => {
       findings: [],
       probeRows: [],
     });
-    log.report("c-1", HARNESS_OLD, HARNESS_FRESH, ["v-t-1", "v-t-2"], { "s-fail-1": "earned" });
+    log.report("c-1", HARNESS_OLD, HARNESS_FRESH, ["v-t-1", "v-t-2"], { "s-fail-1": "solver-fail" });
 
     const all = readReviews(log.file());
     const shown = [
       "Showing 1-7 of 7 matching review records",
       "[pair] c-1 | task=t-1 | cross | judge-gap=1 holistic-gap=1 (opposed)",
-      "Answer A states exact error bars and units.",
+      "pass 1: better=A; Answer A states exact error bars and units.",
+      "pass 2 (swapped): better=B; Answer B includes the full sensitivity table.",
+      "pass 1: better=B; Answer B avoids unsupported extrapolation.",
       "check=check-unseen-primary",
       "extracts: 4 files (1 empty, 1 faults, 2 truncated)",
       "[pair] c-1 | task=t-1 | mirror |",
       "reason unavailable",
       "[pair] c-1 | task=t-1 | cross | incomplete",
-      "ruling=check-defect | standing=earned | check=check-units | evidence=replayed (+1 reused)",
+      "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed (+1 reused)",
       "probe #1: fail->pass moved=[check-units]",
       "[draft] d-1 pass=1 | verdict=defects | probes=1",
       "[draft] d-1 pass=2 | verdict=skipped",
@@ -312,7 +317,7 @@ describe("Examiner review projection (read_reviews)", () => {
     const filtered: readonly [Parameters<typeof readReviews>[1], string][] = [
       [{ source: "pair", outcome: "holistic-oppose" }, "Showing 1-1 of 1"],
       [{ source: "pair", outcome: "disagreed" }, "| mirror |"],
-      [{ source: "finding", outcome: "earned" }, "standing=earned"],
+      [{ source: "finding", outcome: "solver-fail" }, "standing=solver-fail"],
       [
         { source: "finding", outcome: "check-defect" },
         "No review records match (source=finding, outcome=check-defect).",
@@ -375,7 +380,7 @@ describe("Examiner review projection (read_reviews)", () => {
       log.add("referee.finding", {
         solve: variant.solveOld,
         task: "t-1",
-        ruling: "earned",
+        ruling: "solver-fail",
         rule: "R1",
         field: "$.answer",
         reason: "Violates R1.",
@@ -412,6 +417,9 @@ describe("Examiner review projection (read_reviews)", () => {
       flipSigns: true,
     });
     expect(perturbed).toBe(baseline);
+    expect(baseline).toContain("pass 1: better=A; Answer A verifies boundary cases.");
+    expect(baseline).toContain("pass 2 (swapped): better=B; Answer B verifies boundary cases.");
+    expect(baseline).not.toContain("reason unavailable");
   });
 
   it("caps a page by count, newest first", () => {
@@ -589,7 +597,7 @@ describe("Examiner review projection (read_reviews)", () => {
     const out = readReviews(log.file());
     expect(out.indexOf("[finding] c-1")).toBeLessThan(out.indexOf("[draft] d-1"));
     const told = taskHistory(log.events, [{ taskId: "t-1", family: "fixture" }]);
-    expect(told.stood).toContain("It stopped on check defects.");
+    expect(told.stood).toContain("Comparison stopped on check defects.");
     expect(told.reviews).toBe(
       "Reported reviews in read_reviews (newest first): 1 finding (1 check-defect), 1 draft audit.",
     );

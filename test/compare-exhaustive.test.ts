@@ -26,7 +26,6 @@ import {
   upperBound,
   sweepOf,
   testOf,
-  WEIGHTS,
   wholePoints,
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
@@ -223,7 +222,7 @@ describe("the test's power", () => {
         wins,
         untied,
       }));
-      for (const level of LEVELS) {
+      for (const level of [...LEVELS, 1]) {
         expect(power(scores, 0.5, level)).toBeLessThanOrEqual(level + CLOSE);
         for (const share of [0.5, 0.7, 0.9]) {
           expect(Math.abs(power(scores, share, level) - weighed(drawn, share, level))).toBeLessThan(1e-9);
@@ -316,14 +315,12 @@ describe("a task's score", () => {
       const n = pair.old.length * pair.fresh.length;
       const freshOnly = pair.fresh.filter(Boolean).length * pair.old.filter((one) => !one).length;
       const oldOnly = pair.old.filter(Boolean).length * pair.fresh.filter((one) => !one).length;
-      expect(
-        Math.abs(pointsOf(pair).validity - (1000 * WEIGHTS.validity * (freshOnly - oldOnly)) / n),
-      ).toBeLessThan(1e-9);
+      expect(Math.abs(pointsOf(pair).validity - (1000 * (freshOnly - oldOnly)) / n)).toBeLessThan(1e-9);
     }
   });
 
-  it("negates exactly when the sides are exchanged, stays within the weights, and names a carrier only for an untied score", () => {
-    const most = 1000 * (WEIGHTS.validity + WEIGHTS.objective);
+  it("negates exactly when the sides are exchanged, stays within the scale, and names a carrier only for an untied score", () => {
+    const most = 1000;
     for (const pair of every) {
       const score = differenceOf(pair);
       expect(differenceOf(swap(pair))).toBe(score === 0 ? 0 : -score);
@@ -334,7 +331,7 @@ describe("a task's score", () => {
     }
   });
 
-  it("gives no objective points to a pairing in which either answer is invalid or two answers tie under the floor", () => {
+  it("gives no objective points to a pairing in which either answer is invalid or two answers tie under the floor, and some to one exactly at it", () => {
     for (const pair of every) {
       const { objective } = pair;
       if (objective === undefined) continue;
@@ -352,6 +349,15 @@ describe("a task's score", () => {
       );
       if (!counts.includes(true)) expect(pointsOf(pair).objective).toBe(0);
     }
+    const once = (scale: "unit" | undefined, fresh: number, old: number) =>
+      pointsOf({
+        task: "t",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "higher", ...keyIfDefined("scale", scale), old: [old], fresh: [fresh] },
+      }).objective;
+    expect(once(undefined, 100, 99)).toBeGreaterThan(0);
+    expect(once("unit", GAP_FLOOR, 0)).toBeGreaterThan(0);
   });
 
   it("rounds every half away from zero and leaves no negative zero", () => {
@@ -427,6 +433,7 @@ describe("how much better one measure is than another", () => {
         expect(gainOver({ direction }, one, other)).toBe(0);
       }
       expect(gainOver({ direction }, 0, 1e-9)).toBe(direction === "lower" ? 1 : -1);
+      expect(gainOver({ direction }, 1e-12, 0)).toBe(direction === "higher" ? 1 : -1);
     }
   });
 });
@@ -566,7 +573,7 @@ describe("a comparison's size, said before it runs", () => {
     }
     return total;
   };
-  const SIZE_LEVELS = [0.0001, 0.02, 0.05, 0.1, 0.2];
+  const SIZE_LEVELS = [0.0001, 0.02, 1 / 32, 0.05, 0.1, 0.2, 0.5];
 
   it("names, for each count of losses, the fewest wins that read a step within the tasks", () => {
     for (const level of SIZE_LEVELS) {
@@ -629,8 +636,7 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ WEIGHTS, GAP_FLOOR, SIZE, PATIENCE }).toEqual({
-      WEIGHTS: { validity: 0.6, objective: 0.3 },
+    expect({ GAP_FLOOR, SIZE, PATIENCE }).toEqual({
       GAP_FLOOR: 0.01,
       SIZE: { tasks: 24, solves: 2 },
       PATIENCE: 6,
@@ -672,7 +678,7 @@ describe("the protocol's measured constants", () => {
         fresh: [true],
         objective: { direction: "higher", scale: "unit", old: [0.7], fresh: [0.85] },
       }),
-    ).toBe(45);
+    ).toBe(150);
     expect(objectiveRuleOf({ direction: "higher", scale: "unit" })).toEqual({
       direction: "higher",
       scale: "unit",
@@ -693,7 +699,7 @@ describe("the protocol's measured constants", () => {
         fresh: [true],
         objective: { ...(roundTripped ?? { direction: "higher" }), old: [0], fresh: [0.02] },
       }),
-    ).toBe(6);
+    ).toBe(20);
     expect(
       differenceOf({
         task: "r-zero",
@@ -701,6 +707,6 @@ describe("the protocol's measured constants", () => {
         fresh: [true],
         objective: { direction: "higher", old: [0], fresh: [0.02] },
       }),
-    ).toBe(300);
+    ).toBe(1000);
   });
 });

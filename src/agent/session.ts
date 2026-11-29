@@ -38,8 +38,10 @@ import { releaseRoot } from "../sandbox/sandbox-root.ts";
 
 export type AgentTool = ToolRegistration;
 
+export type SeatModels = (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
+
 export interface AgentSpec {
-  readonly models: (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
+  readonly models: SeatModels;
   readonly home?: string;
   readonly cwd?: string;
   readonly id: string;
@@ -60,6 +62,7 @@ export interface AgentSpec {
   readonly onCompact?: () => void;
   readonly stops: readonly (AbortSignal | undefined)[];
   readonly spending?: (now: () => Promise<Spent>) => void;
+  readonly steer?: (send: (content: string) => Promise<void>) => void;
 }
 
 export interface AgentRun {
@@ -106,6 +109,16 @@ export function traceSink(log: string, of: SeatKind, id: string | (() => string)
         ms: started === undefined || woke ? null : performance.now() - started.at,
       });
     },
+    steer: (text: string, refused: boolean) => {
+      append(log, traceKind(of, "call"), {
+        ...named(),
+        turn: turn(),
+        tool: "steer",
+        args: {},
+        isError: refused,
+        text,
+      });
+    },
     turn: (message: AssistantMessage, retried: readonly string[] = []) => {
       const { stopReason, errorMessage: error, responseModel, usage, content, diagnostics } = message;
       for (const { type, details } of diagnostics ?? []) {
@@ -131,6 +144,8 @@ export function traceSink(log: string, of: SeatKind, id: string | (() => string)
     },
   };
 }
+
+const STEER = { type: "input", whenBusy: "steer", whenIdle: "reject" } as const;
 
 export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
   const home = seat.home ?? hostScratch("claude-cli-seat-");
@@ -173,12 +188,11 @@ export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
         env: () => seat.env,
         settings: {
           toolExecution: "sequential",
+          steeringMode: "all",
           retry: retryPolicy(seat.model.provider),
           compaction: compactionPolicy(seat.model),
         },
-        onReport: ({ error }) => {
-          frame.fail(error);
-        },
+        onReport: ({ error }) => frame.fail(error),
       },
       BACKGROUND_CONTEXT,
     );
@@ -201,6 +215,12 @@ export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
       init: async (tx, id) => {
         (await tx.doc(ProviderDoc, id)).sessionId = seat.id;
       },
+    });
+    seat.steer?.(async (content) => {
+      const [sent] = await Promise.allSettled([
+        conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT),
+      ]);
+      frame.steer(content, sent?.status === "rejected");
     });
     if (!shutdown.aborted) {
       const input = await conversation.submit({ type: "input", content: seat.opening }, BACKGROUND_CONTEXT);
@@ -287,7 +307,9 @@ function sessionHooks(seat: AgentSpec, halt: () => void, meter: ReturnType<typeo
     }
   };
   return Object.assign(frame, {
+    over,
     before,
+    steer: (text: string, refused: boolean) => sink?.steer(text, refused),
     committed: tools.committed,
     hooks: [
       hook(GenerationTask, {
@@ -329,7 +351,7 @@ function sessionHooks(seat: AgentSpec, halt: () => void, meter: ReturnType<typeo
           if (over()) return undefined;
           try {
             const said = await seat.next?.();
-            return said === undefined || said === null ? undefined : { continue: said };
+            return said === undefined || said === null ? undefined : { kind: "continue", continue: said };
           } catch (error) {
             frame.fail(error);
             await fence(context);

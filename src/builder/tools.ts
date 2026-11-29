@@ -23,10 +23,11 @@ import { objectiveOf } from "../kernel/verify.ts";
 import { GAP_FLOOR, gainOver, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
-import { TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isFunction, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { join } from "../meta/path.ts";
 import { pooled } from "../meta/pool.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { plural } from "../meta/text.ts";
@@ -39,7 +40,6 @@ import type { Harness } from "../harness/open.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { HOST_ONLY, portableGuide } from "../harness/starter.ts";
 import { clockText } from "../solver/run.ts";
-import { STARTED as COMPARISON_STARTED } from "../campaign/comparison.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { type Freezing, frozen, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
 import { type Listed, measuredClause, type ModePrompts, shellWalls } from "./prompt.ts";
@@ -55,10 +55,13 @@ export interface Bench extends Freezing {
   readonly faulty: Set<string>;
   readonly faults: string[];
   readonly halt: AbortController;
+  readonly kill: AbortSignal;
+  practising: Promise<void>;
+  steer: (content: string) => Promise<void>;
   readonly within: <T>(action: () => Promise<T>) => Promise<T>;
   fatal: Error | null;
   note: string | null;
-  readonly told: Map<"broken" | "untried" | "unread", string>;
+  readonly told: Map<"broken" | "untried" | "unread", Set<string>>;
 }
 
 type Unmeasured = (digest: string) => Promise<string | null>;
@@ -79,6 +82,7 @@ interface FoldedPractice {
 }
 
 const BAND_EDGES = [GAP_FLOOR, 0.1, 0.5, 0.9] as const;
+const PRACTICE_SOLVE = "practice solve";
 const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
   solves: [],
   passed: 0,
@@ -322,6 +326,10 @@ function choosePracticeTasks(bench: Bench, requested: readonly string[]) {
   return chosen;
 }
 
+export const PRACTICE_WAIT_SECONDS = 290;
+export const PRACTICE_FAULT =
+  "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.";
+
 export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
@@ -339,78 +347,95 @@ export function practiceTool(bench: Bench): AgentTool {
         }),
       ),
     }),
-    execute: async (args, _api, context) => {
-      const chosen = choosePracticeTasks(bench, args.tasks);
-      const failed = new AbortController();
-      const kill = AbortSignal.any([context.abortSignal ?? bench.halt.signal, failed.signal]);
+    execute: async (args) => {
+      choosePracticeTasks(bench, args.tasks);
       const ran = args.under === "reference" ? bench.reference : await snapshot(bench);
-      if (kill.aborted) throw new Error("The session has ended.");
-      bench.spent += chosen.length;
-      let unstarted = 0;
-      const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
-        if (bench.fatal !== null) return [];
-        try {
-          return [await practise(bench, task, ran, kill)];
-        } catch (error) {
-          if (kill.aborted && error === kill.reason) {
-            unstarted += 1;
+      const run = bench.practising.then(async () => {
+        if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
+        if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
+        const chosen = choosePracticeTasks(bench, args.tasks);
+        const failed = new AbortController();
+        const kill = AbortSignal.any([bench.kill, failed.signal]);
+        bench.spent += chosen.length;
+        let unstarted = 0;
+        const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
+          if (bench.fatal !== null) return [];
+          try {
+            return [await practise(bench, task, ran, kill)];
+          } catch (error) {
+            if (error === kill.reason) {
+              unstarted += 1;
+              return [];
+            }
+            bench.fatal ??= asError(error);
+            failed.abort();
             return [];
           }
-          bench.fatal ??= asError(error);
-          failed.abort();
-          return [];
+        });
+        if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
+        if (unstarted > 0) {
+          bench.spent -= unstarted;
+          throw new Error("The session has ended.");
         }
-      });
-      if (bench.fatal !== null) {
-        throw new Error(
-          "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.",
-        );
-      }
-      if (unstarted > 0) {
-        bench.spent -= unstarted;
-        throw new Error("The session has ended.");
-      }
-      const events = read(request.log);
-      const under = args.under ?? "harness";
-      const roles = [
-        [under === "reference" ? null : ran.harness.digest, "this harness"],
-        [bench.reference.harness.digest, "the reference harness"],
-        [under === "reference" ? (bench.opened?.harness.digest ?? null) : null, "harness/ as last practised"],
-        [bench.parent, "the harness you started from"],
-      ] as const;
-      const label = hasJudge(request.contract.objective)
-        ? "the code-scored part of the objective"
-        : "the objective";
-      const names = [`${label} (${request.contract.objective?.quantity ?? ""})`];
-      const name = () => names.shift() ?? label;
-      const againstFor = againstOf(events, request.contract);
-      const stands = standsOf(events);
-      const scored = verdictsOf(events);
-      const folded = { records: recordsOf(events), verdicts: scored };
-      const solves = new Map(solvesIn(events).map((s) => [s.id, s]));
-      const flat = solved.flat();
-      const last = new Map(flat.map(({ task }, at) => [task.version, at]));
-      const programs = installedPrograms(ran.harness.toolTree);
-      const said = flat.map(({ task, solve, ending, lines }, at) => {
-        const shown = rejectionAside(events, { id: solve, ending }, stands)
-          ? "rejection set aside"
-          : endingText(ending);
-        const against = againstFor(task.version);
-        return [
-          `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${measuredText(scored, solve, against, name)}`,
-          ...(last.get(task.version) === at
-            ? [recordText(folded, task.version, roles, against, name)].filter((line) => line !== "")
-            : []),
-          ...lines,
-        ].join("\n");
-      });
-      const after = practiceLeft(bench, events);
-      return text(
-        `${said.join("\n\n")}\n\n${
+        const events = read(request.log);
+        const under = args.under ?? "harness";
+        const roles = [
+          [under === "reference" ? null : ran.harness.digest, "this harness"],
+          [bench.reference.harness.digest, "the reference harness"],
+          [
+            under === "reference" ? (bench.opened?.harness.digest ?? null) : null,
+            "harness/ as last practised",
+          ],
+          [bench.parent, "the harness you started from"],
+        ] as const;
+        const label = hasJudge(request.contract.objective)
+          ? "the code-scored part of the objective"
+          : "the objective";
+        const names = [`${label} (${request.contract.objective?.quantity ?? ""})`];
+        const name = () => names.shift() ?? label;
+        const againstFor = againstOf(events, request.contract);
+        const stands = standsOf(events);
+        const scored = verdictsOf(events);
+        const folded = { records: recordsOf(events), verdicts: scored };
+        const solves = new Map(solvesIn(events).map((s) => [s.id, s]));
+        const flat = solved.flat();
+        const last = new Map(flat.map(({ task }, at) => [task.version, at]));
+        const programs = installedPrograms(ran.harness.toolTree);
+        const said = flat.map(({ task, solve, ending, lines }, at) => {
+          const shown = rejectionAside(events, { id: solve, ending }, stands)
+            ? "rejection set aside"
+            : endingText(ending);
+          const against = againstFor(task.version);
+          return [
+            `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${measuredText(scored, solve, against, name)}`,
+            ...(last.get(task.version) === at
+              ? [recordText(folded, task.version, roles, against, name)].filter((line) => line !== "")
+              : []),
+            ...lines,
+          ].join("\n");
+        });
+        const after = practiceLeft(bench, events);
+        return `${said.join("\n\n")}\n\n${
           after > 0
             ? `${plural(after, "practice solve")} left.`
             : "No practice solve is left: what you change from here on is measured without a solve having run it."
-        }`,
+        }`;
+      });
+      bench.practising = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      const seconds = request.practiceWaitSeconds ?? PRACTICE_WAIT_SECONDS;
+      const cutoff = Promise.withResolvers<null>();
+      const timer = setTimeout(() => cutoff.resolve(null), seconds * 1000);
+      const done = await Promise.race([run, cutoff.promise]).finally(() => clearTimeout(timer));
+      if (done !== null) return text(done);
+      bench.practising = run.then(
+        (late) => bench.steer(`Practice begun earlier has finished:\n${late}`),
+        (error: unknown) => bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`),
+      );
+      return text(
+        `Practice is still running after ${String(seconds)} s. Its results will arrive once it finishes, and a turn that calls no tool waits for them.`,
       );
     },
   });
@@ -513,33 +538,49 @@ export function traceTool(bench: Bench): AgentTool {
   });
 }
 
+function rememberTold(told: Bench["told"], key: "broken" | "untried" | "unread", value: string): boolean {
+  const seen = told.get(key) ?? new Set<string>();
+  if (seen.has(value)) return false;
+  seen.add(value);
+  told.set(key, seen);
+  return true;
+}
+
+const hasPractiseableTask = (bench: Pick<Bench, "tasks" | "faulty">): boolean =>
+  bench.tasks.some(({ version }) => !bench.faulty.has(version));
+
+export function untriedCompareNotice(
+  bench: Bench,
+  events: readonly LogEvent[],
+  working: string,
+  reference: string,
+): string | null {
+  if (working === reference || working === bench.parent || !hasPractiseableTask(bench)) return null;
+  const left = practiceLeft(bench, events);
+  if (left <= 0 || hasPractice(bench, events, working)) return null;
+  if (!rememberTold(bench.told, "untried", working)) return null;
+  return `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. Practise it first, or call compare again to compare it untried.`;
+}
+
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
   const { request, told } = bench;
   const again = "or call finish again to end the session as it is";
   const now = await harnessNow(bench);
   if (!isString(now)) {
     const why = errorMessage(now);
-    if (told.get("broken") === why) return null;
-    told.set("broken", why);
+    if (!rememberTold(told, "broken", why)) return null;
     const { unpractised, practised } = bench.modePrompts.broken;
     return `${why}. Left so, ${bench.opened === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
   }
   const events = read(request.log, CALL_KINDS);
   const left = practiceLeft(bench, events);
-  const tried =
-    bench.opened === null ||
-    now === bench.parent ||
-    hasPractice(bench, events, now) ||
-    eventsOf(events, COMPARISON_STARTED).some(
-      ({ event: { data } }) => data.old === now || data.fresh === now,
-    );
-  const untried = !tried && left > 0 && told.get("untried") !== now;
+  const tried = bench.opened === null || now === bench.parent || hasPractice(bench, events, now);
+  const untried = !tried && left > 0 && hasPractiseableTask(bench) && rememberTold(told, "untried", now);
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
-  const unread = told.get("unread") === unreadKey ? null : ((await unmeasured?.(now)) ?? null);
-  if (unread !== null) told.set("unread", unreadKey);
+  const unread = told.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
+  if (unread !== null) rememberTold(told, "unread", unreadKey);
   if (untried) {
-    told.set("untried", now);
-    return `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, "practice solve")} ${left === 1 ? "is" : "are"} left. Practise it, ${again} ${bench.modePrompts.untried}.${unread === null ? "" : ` ${unread}`}`;
+    return `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. Practise it, ${again} ${bench.modePrompts.untried}.${unread === null ? "" : ` ${unread}`}`;
   }
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }
@@ -566,6 +607,7 @@ export function endingWith(each: AgentTool, line: (id: string) => string): Agent
     execute: async (args, api, context) => {
       try {
         const result = await each.execute(args, api, context);
+        if (result.kind !== undefined) return result;
         const said = line(api.callId);
         if (said === "") return result;
         const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
@@ -611,30 +653,57 @@ function countPhrases(rows: readonly (readonly [number, string, string?, (readon
   });
 }
 
-function opens(
-  harness: Harness,
-  dir: string,
-  contract: Contract,
-  tasks: readonly PracticeTask[],
-  envIssue: string | null = null,
-): string {
+function practiceProgramUsage(
+  events: readonly LogEvent[],
+  states: string,
+  reference: string,
+  programs: readonly string[],
+): string | null {
+  if (programs.length === 0) return null;
+  const runs = practiceRan(events)
+    .filter(({ under }) => under.harness !== reference)
+    .map(({ id, under }) => ({
+      present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
+      called: new Set(traceOf(events, "solve", id).calls.flatMap((call) => callPrograms(call).programs)),
+    }));
+  if (runs.length === 0) return null;
+  const tallies = programs.map((name) => {
+    const eligible = runs.filter(({ present }) => present.has(name));
+    return { name, total: eligible.length, used: eligible.filter(({ called }) => called.has(name)).length };
+  });
+  const summary = tallies.map(({ name, total, used }) =>
+    total === 0 ? `${name} (unpractised)` : `${name} ${String(used)}/${String(total)}`,
+  );
+  const unused = tallies.flatMap(({ name, total, used }) => (total > 0 && used === 0 ? [name] : []));
+  return `Practice use: ${summary.join(", ")}.${unused.length === 0 ? "" : ` Unused: ${unused.join(", ")}.`}`;
+}
+
+function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | null = null): string {
+  const { contract } = bench.request;
   const presets = selectedCodingTools(harness.presets);
   const programs = installedPrograms(harness.toolTree);
+  const portablePrograms = installedPrograms(harness.toolTree, "portable");
+  const hostPrograms = programs.filter((name) => !portablePrograms.includes(name));
   const ruleIds = [...new Set(contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
   const info = readHarnessFiles(dir, [...new Set(formatKeys(contract.answerFormat))], ruleIds);
   const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
-  const chars = harness.guide?.length ?? 0;
-  const keptChars = portableGuide(harness.guide ?? "").length;
-  const split = info.hasSplit
-    ? `${String(info.keptLines)} before "${HOST_ONLY}" (${String(keptChars)} portable chars), ${String(Math.max(0, guide - info.keptLines))} under it; ${String(chars)} characters`
-    : `${String(chars)} characters; no "${HOST_ONLY}" heading`;
-  const guideLine = harness.guide === null ? "Guide: none." : `Guide: ${plural(guide, "line")} (${split}).`;
+  const splitOf = (written: string) =>
+    info.hasSplit
+      ? `${String(info.keptLines)} before "${HOST_ONLY}" (${String(portableGuide(written).length)} portable chars), ${String(Math.max(0, guide - info.keptLines))} under it; ${String(written.length)} characters`
+      : `${String(written.length)} characters; no "${HOST_ONLY}" heading`;
+  const guideLine =
+    harness.guide === null ? "Guide: none." : `Guide: ${plural(guide, "line")} (${splitOf(harness.guide)}).`;
   const fileIssues = countPhrases([
     [info.hostPaths, "path", " to this machine"],
     [info.hostShebangs, "host-specific shebang"],
-    [info.plainBins, "non-executable file", " in bin/"],
+    [info.plainBins, "non-executable file", ` in bin/ or ${TOOL_HOST_DIR}/`],
     [info.brokenLinks, "broken link"],
-    [info.campaignRefs, "reference", " to campaign files", info.campaignRefFiles],
+    [
+      info.campaignRefs,
+      "reference",
+      ` to campaign files (move adapters to .toolchain/${TOOL_HOST_DIR}/; stripped on export)`,
+      info.campaignRefFiles,
+    ],
   ]);
   const guideIssues = countPhrases([
     [info.keptHostRefs, "host reference", "", info.keptHostRefNames],
@@ -646,12 +715,22 @@ function opens(
     : `The guide names ${listText(guideIssues)}, with no "${HOST_ONLY}" heading to separate them on export.`;
   const mentions = namedTasks(
     info.written,
-    tasks.map(({ task }) => task),
+    bench.tasks.map(({ task }) => task),
+  );
+  const usageLine = practiceProgramUsage(
+    read(bench.request.log, (kind) => kind.endsWith(".turn")),
+    bench.request.states,
+    bench.reference.harness.digest,
+    programs,
   );
   return [
     "The harness opens.",
     `pi's tools: ${presets.join(", ") || "none"}.`,
-    `Programs: ${programs.join(", ") || "none"}.`,
+    `Programs: ${portablePrograms.join(", ") || "none"}.`,
+    ...(hostPrograms.length > 0
+      ? [`Host-only programs (.toolchain/${TOOL_HOST_DIR}/, omitted on export): ${hostPrograms.join(", ")}.`]
+      : []),
+    ...(usageLine === null ? [] : [usageLine]),
     guideLine,
     ...(toolFiles > 0
       ? [`Your files under .toolchain/: ${plural(toolFiles, "file")}, ${plural(toolLines, "line")}.`]
@@ -700,7 +779,7 @@ function checkTool(bench: Bench, wall: CommandSandbox): AgentTool {
     execute: async () =>
       await frozen(bench, async ({ dir, harness }) => {
         const envIssue = await checkEnvScript(wall, harness.toolTree);
-        return text(opens(harness, dir, bench.request.contract, bench.tasks, envIssue));
+        return text(opens(bench, harness, dir, envIssue));
       }),
   });
 }

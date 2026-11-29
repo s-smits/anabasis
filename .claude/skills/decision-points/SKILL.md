@@ -12,7 +12,9 @@ Codifies operator lifecycle policy ([references/record.md](references/record.md)
 2. Fork a fresh run at a verified fix (`run-improvement-campaign` step 5).
 3. With two runs active, designate the older promoted run as the **long run** (up to 5 promotions) while cycling the second slot onto the newest verified stack head.
 
-Any early stop outside the table below or any release-gate waiver requires explicit operator approval (keep the run active while asking).
+Any early stop outside the table below or any release-gate waiver requires explicit operator approval (keep the run active while asking). A clean pause is not one of the seven operator decisions: when the operator or an earlier recommendation in the session named the run, arm it.
+
+**Recover decisions before acting.** Pause, fork and keep decisions taken earlier in a session do not survive compaction or a restart. Before proposing a lifecycle action, and whenever the operator refers to "what we decided", read the logs and the session first: the run's `campaign.word` events carrying `PAUSE` (`rg '"campaign.word"' <log>`, read in place) and any live `runs pause <name>` waiter, `ana-sessions '<run short name>|pause|fork' --user --since <date>`, and `deviations.md`. Act on the recovered decision; ask only when the record holds none or two conflicting ones.
 
 ```sh
 bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due      # triggers & pending steps

@@ -23,6 +23,8 @@ Every shell command (including inside `ssh <host> '...'` or `sh -c`) passes a co
 - Put multi-line scripts in files (`python3 -I <file>`, `bun <file>`) rather than piping code to interpreters (`<<'EOF'` for short data heredocs only).
 - Quote variable expansions/globs; pass literal paths to `mv` and `git -C`.
 - Read history via `git show <ref>:<path>`, not `git checkout <ref> -- <path>`, `git restore` or `git reset --hard`.
+- Under zsh an unquoted `$var` is one word, so `git log $range` with two refs fails as `ambiguous argument`; use an array (`r=(a b); git log "${r[@]}"`).
+- `git fetch origin --tags` exits 1 when a local tag differs from origin's; fetch with `git fetch origin` and read tags with `git ls-remote --tags origin`.
 
 ## Hooks, CI & protected files
 
@@ -37,7 +39,7 @@ Follow `stack-pr`:
 - Extend an open PR for fixes/simplifications to its own code; append commits only if it has children; never edit another session's PR without operator authorisation.
 - One worktree per PR from pinned stack top with `bun install --frozen-lockfile`; no branching inside live-run worktrees; no `git stash`.
 - Fold fixes into unpublished commits; never publish temporary `commit-r` commits.
-- `land` requires an importance label + category (no `Ix:` prefix in titles): `I0` results already invalid/unsafe (bad reading/promotion, wall breach, lost answers, leaked credentials, cap exceeded, broken `main`; live runs pause); `I1` fixes a defect in decisions, measurement or seat exposure, prevents corruption/crashes/stalls/lost sessions/wasted compute, or removes a mechanism; `I2` other production code, prompts or run/landing tooling changes (including simplifications); `I3` reporting, wording, comments, docs, skill prose or tests alone. `--no-verify` requires operator authorisation; `main` lands solely via `land -- <top> --merge`.
+- `land` requires an importance label + category (titles carry no prefix: no `Ix:`, `stackN:` or `area(scope):`): `I0` results already invalid/unsafe (bad reading/promotion, wall breach, lost answers, leaked credentials, cap exceeded, broken `main`; live runs pause); `I1` fixes a defect in decisions, measurement or seat exposure, prevents corruption/crashes/stalls/lost sessions/wasted compute, or removes a mechanism; `I2` other production code, prompts or run/landing tooling changes (including simplifications); `I3` reporting, wording, comments, docs, skill prose or tests alone. `--no-verify` requires operator authorisation; `main` lands solely via `land -- <top> --merge`.
 - Store backlog items in `docs/backlog/<subject>.md` (intended changes followed by history in the operator's words).
 - Link native stacks bottom-to-top (`gh stack link <pr>...`; `land --sanitize`/`--merge` runs this automatically). Repair wrong order via `gh stack unstack <stack>` then relink. `stack.ts` and `land` reject doubled-commit branches (`tools/runtime/doubled.ts`).
 - Pre-v2 PRs (≤#235) are cited as `anabasis-v2#N`. State affected behaviour first, cite source, note when no defect is addressed, and comment on superseded PRs.

@@ -46,16 +46,18 @@ Run read-only as `bun <path> ...`:
 | Question | Command |
 | --- | --- |
 | Event kinds/fields/lines | `tools/wri/log.ts kinds --log <log> [--kind <k,...>]` |
-| Filter/group events | `tools/wri/log.ts events --log <log> (--kind <k,...> \| --lines <a[-b]>) [--fields a,b.c] [--where f<op>v]... [--count-by f[,g]] [--full]` |
+| Filter/group events, joined to their solve | `tools/wri/log.ts events --log <log> (--kind <k,...> \| --lines <a[-b]>) [--fields a,b.c] [--where f<op>v]... [--count-by f[,g]] [--full]`; a `solve.<column>` path (`solve.role`, `solve.harness`, `solve.outcome`) reads the fold row of the solve the event names |
 | Filter/group solves | `tools/wri/log.ts solves --log <log> [--comparison <id>] [--role old\|new\|both\|try\|practice] [--where c<op>v]... [--count-by c[,c]]` |
 | Seat turns & calls | `.claude/skills/oracle-handover/scripts/slice.ts <log> 'Solver:<id>'` (`'Builder:b-2{1-3}'`, `'Builder:b-1[compare,wait,practice]'`, `--count`, `--whole`) |
 | Rejection checks/rulings/probes | `tools/wri/rejections.ts <log> --solve <id>` |
+| Exam brief, objective and check source | `Read` or `jq . <campaign>/exams/<digest>/checks/brief.json`; `Read` or `grep -n` on `checks/evaluator.ts` (read it, never run it) |
 | Public task input/schema/rows | `tools/wri/tasks.ts <log> --task <id>`, `--shape`, `--rows` |
 | Solves matching command/output | `tools/wri/calls.ts --log <log> --list (--command <re> \| --output <re>) [--harness <prefix>]` |
 | Harness diff / blind chain | `.claude/skills/harness-audit/scripts/harness-versions.ts <log> --diff <d> [--against <d>] [--files \| --lines]`; `--chain [--lines]` |
 | Winning-solve programs vs diff | `tools/wri/parts.ts --log <log> --comparison g-N [--no-diff] [--all]` |
 | Starter read by task origin | `.claude/skills/comparison-reading/scripts/starter-reads.ts <log> --tasks` |
 | Decision table vs actual moves | `tools/wri/table-timeline.ts <log>` |
+| Own report's format, before finishing | `tools/wri/wri.ts report --out <dir> --lanes <N>` (writes nothing) |
 | Ending state at line/time | `.claude/skills/campaign-mechanics/scripts/ending.ts <log> --at <line \| ISO>` |
 | Sibling runs from same prompt | `tools/wri/drafted.ts <log> --siblings` |
 | Archive summary table | `.claude/skills/promotion-tuner/scripts/table.ts --runs <dir>` |
@@ -185,9 +187,9 @@ Label: `comparison`.
 Importance: 0.9.
 Marks: `standing`.
 
-Starts from `NOTHING SCORED (lane 5)`, `CUT BY ITS CAP (lane 5)`, `SET SHORT (lane 5)`, `TIED TASKS (lane 5)`, `TIES BETWEEN VALID ANSWERS (lane 5)`, `NO VALID ANSWER (lane 5)`, `AWAITING A LABEL (lane 5)`, `SAFEGUARD-9 PROMOTION BEYOND VALIDITY (lane 5)`, `STEP CARRIERS (lane 5)`, `FLIPS (lane 5)`, `REFERENCE AGAINST ITSELF (lane 5)`, and `MARGINS INSIDE THE NOISE (lane 5)`, and is standing.
+Starts from `NOTHING SCORED (lane 5)`, `CUT BY ITS CAP (lane 5)`, `SET SHORT (lane 5)`, `TIED TASKS (lane 5)`, `TIES BETWEEN VALID ANSWERS (lane 5)`, `NO VALID ANSWER (lane 5)`, `SAFEGUARD-9 PROMOTION BEYOND VALIDITY (lane 5)`, `STEP CARRIERS (lane 5)`, `FLIPS (lane 5)`, `REFERENCE AGAINST ITSELF (lane 5)`, and `MARGINS INSIDE THE NOISE (lane 5)`, and is standing.
 
-What could each comparison actually detect, which measure carried it, and do winning margins clear rollout noise? From `readings.txt`, `scores.txt`, `pairs.txt`, `zone.txt`, `diagnostics.txt`, and `nearness.txt`, report untied tasks, wins/losses, p-value, `detectable`, `falseRate`, frontier vs retained split, tie classes, and unsolved tasks awaiting labels. Separate validity wins from objective-only wins (`SAFEGUARD-9`, `replay.txt`); when validity saturates, say so plainly. Read per-arm `FLIPS` and the A/A control split by validity versus objective (`src/campaign/climb.ts`); on objective-only steps, compare each win against the wider of both sides' own self-differences (`MARGINS INSIDE THE NOISE`), using `Starter against itself` where A/A tied completely. Find the smallest subset of wins whose removal breaks each step (`STEP CARRIERS`), check whether they share a family, writing session, or near-copy template (`nearness.txt`), and estimate required solves per side with `comparison-reading/scripts/size.ts --scores <s,s,...>` without proposing a higher `GAP_FLOOR` or post-hoc term edits (rule 4). Decide whether each reading is signal or noise, routing to `operator`, `host` (`src/kernel/compare.ts`), `examiner/task`, or `examiner-prompt`.
+What could each comparison actually detect, which measure carried it, and do winning margins clear rollout noise? From `readings.txt`, `scores.txt`, `pairs.txt`, `zone.txt`, `diagnostics.txt`, and `nearness.txt`, report untied tasks, wins/losses, p-value, `detectable`, `falseRate`, frontier vs retained split, tie classes, and unsolved tasks. Separate validity wins from objective-only wins (`SAFEGUARD-9`, `replay.txt`); when validity saturates, say so plainly. Read per-arm `FLIPS` and the A/A control split by validity versus objective (`src/campaign/climb.ts`); on objective-only steps, compare each win against the wider of both sides' own self-differences (`MARGINS INSIDE THE NOISE`), using `Starter against itself` where A/A tied completely. Find the smallest subset of wins whose removal breaks each step (`STEP CARRIERS`), check whether they share a family, writing session, or near-copy template (`nearness.txt`), and estimate required solves per side with `comparison-reading/scripts/size.ts --scores <s,s,...>` without proposing a higher `GAP_FLOOR` or post-hoc term edits (rule 4). Decide whether each reading is signal or noise, routing to `operator`, `host` (`src/kernel/compare.ts`), `examiner/task`, or `examiner-prompt`.
 
 **6. Climb, confirmation and batch generalisation.**
 

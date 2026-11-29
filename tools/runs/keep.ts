@@ -36,7 +36,7 @@ import {
   seatModels,
   startRefusal,
 } from "./logins.ts";
-import { checkStart, lastRun, leaveKeeper, rerun, said, start, WAIT_HOURS } from "./manage.ts";
+import { checkStart, lastRun, leaveKeeper, rerun, said, type Started, start, WAIT_HOURS } from "./manage.ts";
 import { flagOf, keepers, logEvents, Misused, processes, type Run, runNamed } from "./registry.ts";
 import { stop } from "./stop.ts";
 
@@ -50,7 +50,7 @@ interface Hands {
   readonly read: typeof readLogins;
   readonly checkStart: (login: string | undefined, flags: readonly string[]) => Promise<void>;
   readonly stop: () => Promise<void>;
-  readonly start: (login: string | undefined) => Promise<boolean>;
+  readonly start: (login: string | undefined) => Promise<Started>;
   readonly handoff?: (successor: string) => void;
   readonly say: (line: string) => void;
   readonly env: Env;

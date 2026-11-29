@@ -383,6 +383,11 @@ function form(
             "",
           ]
         : []),
+      "## Examples",
+      "| problem | log line | potential solution |",
+      "| --- | --- | --- |",
+      "| <the finding id or a short name> | <campaign, log line number and event kind, or a slice.ts selector, with a paraphrase in your own words> | <the change, at its owner, that the count says would have moved it> |",
+      "",
       "## Not read",
       "What you could not read, and why.",
       "```",
@@ -394,6 +399,7 @@ function form(
       : []),
     "Each of the six fields starts a line of its own, as above: the collector counts them by the line's first word, and a finding written as one paragraph is refused.",
     "A heading's `<kind>` is one lowercase word naming the defect's class in your own terms (a misreading, a missing right, a leak, a reuse); the collector numbers each kind within the lane and cites the finding as `lane<N>-<kind><k>`. The `Seen in:` line names every campaign on that one line, `<campaign> <selector>` or `<campaign> absent: <why>`, separated by `;`. A selector points at the log part a reader opens to see the finding, so an Oracle handover prints it beside the finding.",
+    "Under `## Examples`, give each finding one to three real log rows that show it, one table row each, so the synthesis can gather them into its appendix without reopening the log; a no-finding report leaves the section out.",
     `An owner is one of: ${owners.map((owner) => `\`${owner}\``).join(", ")}. Name the file beside \`host\` and a prompt owner.`,
     "You read and you report. Write no file but your report, and scratch in a temporary directory of your own, never under the campaign's folder or the checkout. Start no solve, no session, no round and no check run; `wri.ts grade` is the one exception, and only where your lane names it. Reply with the report's path and one line per finding.",
   ];

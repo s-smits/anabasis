@@ -40,7 +40,7 @@ import {
 } from "../src/builder/session.ts";
 import type { Bench } from "../src/builder/tools.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
-import { draw, informative, pairsOf, WEIGHTS } from "../src/kernel/compare.ts";
+import { draw, informative, pairsOf } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { stopRule } from "../src/campaign/admission.ts";
@@ -64,9 +64,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import type { AuditFinding, Ruling } from "../src/audit/auditor.ts";
 import { text, tool } from "../src/tools/answer.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { roundSolves } from "./helpers/logged-round.ts";
-import { tallied } from "./helpers/tally.ts";
-import { arrayWith, copies, objectWith } from "./helpers/matchers.ts";
+import { copies, objectWith } from "./helpers/matchers.ts";
 
 const COMPARISON_REPORTED = "comparison.reported";
 const COMPARISON_STARTED = "comparison.started";
@@ -107,7 +105,6 @@ const FAMILIES = new Map([
 const PASS: Ending = { outcome: "pass" };
 const REJECTED: Ending = { outcome: "fail", kind: "rejected" };
 const LATE: Ending = { outcome: "fail", kind: "wall-ended" };
-const UNANSWERED: Ending = { outcome: "fail", kind: "no-answer" };
 const BILLED = 2;
 const NOT_SCORED = "not-scored";
 const NO_STEP = "no-step";
@@ -274,7 +271,6 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
     reference: { dir: parent, digest: old },
     starter,
     tasks: HELD,
-    retained: [],
     get setting() {
       return settingId(condition("any", "any"));
     },
@@ -340,11 +336,11 @@ const stoppedAtFirst = (asked: readonly { readonly version: string }[]) => {
 const referee =
   (log: string, ruled: Readonly<Record<string, Ruling>> = {}) =>
   async (solve: string, version: string): Promise<AuditFinding> => {
-    const ruling = ruled[version] ?? "earned";
+    const ruling = ruled[version] ?? "solver-fail";
     append(log, "referee.finding", { solve, ruling });
     return {
       ruling,
-      check: ruling === "earned" ? null : "check-7",
+      check: ruling === "solver-fail" ? null : "check-7",
       rule: "R1",
       field: "answer",
       reason: "r",
@@ -591,7 +587,7 @@ describe("a round", () => {
         // harnesses 1 in 16.
         scored: {
           ...tested,
-          differences: [600, 600, 600, 600],
+          differences: [1000, 1000, 1000, 1000],
           unsolved: 0,
           detectable: 0.95,
           falseRate: 1 / 16,
@@ -600,7 +596,7 @@ describe("a round", () => {
           ...tested,
           tasks: HELD,
           aside: [],
-          differences: [600, 600, 600, 600],
+          differences: [1000, 1000, 1000, 1000],
           of: HELD,
         },
         retained: "unmeasured",
@@ -616,7 +612,7 @@ describe("a round", () => {
         noise: objectWith({ wins: 0, losses: 0, ties: 4, flips: 0 }),
         counted: null,
         objective: null,
-        points: { validity: 2400, objective: 0 },
+        points: { validity: 4000, objective: 0 },
         turns: Object.fromEntries(HELD.map((task) => [task, { old: null, fresh: 10 }])),
         versions: HELD,
         disputed: [],
@@ -648,14 +644,13 @@ describe("a round", () => {
         level: 0.1,
         cap: null,
         tasks: HELD,
-        retained: [],
       },
     ]);
     const kinds = read(s.log).map(({ kind }) => kind);
     expect(began).toBeGreaterThan(kinds.indexOf("build.finished"));
     expect(kinds.slice(began).filter((kind) => kind === "solve.started")).toHaveLength(16);
     expect(latestBuilt(read(s.log))).toBe(report.fresh);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 1, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
     expect(HELD.map((version) => taskStates(read(s.log)).get(version))).toEqual(copies(4, "held"));
     expect(await s.built()).toEqual(report);
     expect(s.sessions()).toBe(1);
@@ -680,7 +675,7 @@ describe("a round", () => {
     expect(s.of("build.started")[0]).toMatchObject({ parent: s.starter.digest });
     expect(s.asked).toHaveLength(16);
     expect(s.asked.every(({ side }) => side !== "old")).toBe(true);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 1, sinceStep: 1, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 1, stop: false });
     await expect(checkpoint(s.compare("aa", { fresh: { dir: s.parent, digest: s.old } }))).rejects.toThrow(
       "a comparison sets two harnesses against each other, and both sides are",
     );
@@ -731,14 +726,14 @@ describe("a round", () => {
     });
     expect(s.asked).toHaveLength(16);
     expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED });
-    expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 0 });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
     expect(asked.others).toEqual([]);
     const settled = settleReading(
       s.log,
       "b-1",
-      new Map(asked.aside.map((solve) => [solve, "earned"] as const)),
+      new Map(asked.aside.map((solve) => [solve, "solver-fail"] as const)),
     );
     expect(settled).toMatchObject({
       scored: { wins: 4, losses: 0 },
@@ -835,7 +830,7 @@ describe("a round", () => {
       (version, side) => (version === "s1" ? LATE : { ending: PASS, objective: mass(version, side) }),
       { objective },
     );
-    const gained = Math.round(1000 * WEIGHTS.objective * (0.2 + 0.1));
+    const gained = Math.round(1000 * (0.2 + 0.1));
     expect(report).toMatchObject({
       scored: { wins: 2, losses: 0, ties: 2, p: 0.25, unsolved: 1 },
       objective,
@@ -1051,7 +1046,7 @@ describe("a round", () => {
       expect(asked.others).toHaveLength(6);
 
       const defect = await ruledOn();
-      expect(() => settleReading(defect.log, "b-1", labelled(["r-0-0"], "earned"))).toThrow(
+      expect(() => settleReading(defect.log, "b-1", labelled(["r-0-0"], "solver-fail"))).toThrow(
         "is no rejected answer",
       );
       expect(() =>
@@ -1077,17 +1072,17 @@ describe("a round", () => {
         passes: {},
       });
       expect(settleReading(defect.log, "b-1", labelled(asked.aside, "check-defect"))).toEqual(settled);
-      expect(() => settleReading(defect.log, "b-1", labelled(asked.aside, "earned"))).toThrow(
+      expect(() => settleReading(defect.log, "b-1", labelled(asked.aside, "solver-fail"))).toThrow(
         "comparison b-1 is settled already, and these labels are not the ones it was settled on",
       );
       expect(() => settleReading(defect.log, "b-1", new Map())).toThrow("is settled already");
       expect(defect.of(COMPARISON_REPORTED)).toHaveLength(2);
-      expect(stopRule(read(defect.log))).toMatchObject({ checkpoints: 1, sinceStep: 1 });
+      expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 1 });
 
       const earned = await ruledOn();
       await earned.built("b-2");
       append(earned.log, TASK_STATE, { version: "s4", state: "released" });
-      expect(settleReading(earned.log, "b-1", labelled(asked.aside, "earned"))).toMatchObject({
+      expect(settleReading(earned.log, "b-1", labelled(asked.aside, "solver-fail"))).toMatchObject({
         scored: { wins: 4, losses: 0 },
         versions: HELD,
         disputed: [],
@@ -1099,7 +1094,10 @@ describe("a round", () => {
 
       const over = await ruledOn();
       const [other = ""] = asked.others;
-      const labels = new Map<string, Ruling>([...labelled(asked.aside, "earned"), [other, "check-defect"]]);
+      const labels = new Map<string, Ruling>([
+        ...labelled(asked.aside, "solver-fail"),
+        [other, "check-defect"],
+      ]);
       const gone = ranUnder(read(over.log)).find(({ id }) => id === other)?.under.task ?? "";
       expect(["s2", "s3", "s4"]).toContain(gone);
       expect(settleReading(over.log, "b-1", labels)).toMatchObject({
@@ -1145,7 +1143,7 @@ describe("a round", () => {
       const [one = ""] = asked.aside;
       const [valid = ""] = passesIn(read(log), "b-1");
       const given = {
-        one: labelled([one], "earned"),
+        one: labelled([one], "solver-fail"),
         none: new Map<string, Ruling>(),
         unclear: labelled(asked.aside, "unclear"),
       }[rejections];
@@ -1170,7 +1168,7 @@ describe("a round", () => {
         settleReading(log, "b-1", labels, judged?.(log));
         return swapped(read(log), "b-1");
       };
-      expect(await swappedOn(labelled(asked.aside, "earned"))).toMatchObject({
+      expect(await swappedOn(labelled(asked.aside, "solver-fail"))).toMatchObject({
         decided: NO_STEP,
         swapped: "step",
         scored: { wins: 4, losses: 0 },
@@ -1387,7 +1385,7 @@ describe("a round", () => {
     expect(reached.filter((version) => version in ruled)).toHaveLength(2);
     expect(last in ruled).toBe(true);
     expect(s.asked.filter(({ version }) => version === last)).toHaveLength(1);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 0, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
   });
 
   it("counts towards the stop only the comparisons that left room: three harnesses without a step stop at the improvement patience, and none counts where nobody answered or every answer was valid", async () => {
@@ -1401,7 +1399,7 @@ describe("a round", () => {
         const report = await s.built(id);
         expect(report).toMatchObject({ scored: { wins: 0, losses: 0, ties: 4 }, reading: NO_STEP });
         // Patience is six by default (`PATIENCE`), so three harnesses without a step stop nothing here.
-        expect(stopRule(read(s.log))).toEqual({ checkpoints: index + 1, sinceStep: index + 1, stop: false });
+        expect(stopRule(read(s.log))).toEqual({ sinceStep: index + 1, stop: false });
         const three = {
           at: "2026-10-09T00:00:00.000Z",
           kind: "campaign.opened",
@@ -1426,7 +1424,7 @@ describe("a round", () => {
         valid: { old: valid, fresh: valid, informative: { old: 0, fresh: 0 } },
         reading: NO_STEP,
       });
-      expect(stopRule(read(s.log))).toEqual({ checkpoints: 0, sinceStep: 0, stop: false });
+      expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
     }
   });
 
@@ -1438,7 +1436,6 @@ describe("a round", () => {
       [{ tasks: ["s5"] }, "task s5 is released, and only a held-out task is scored"],
       [{ tasks: ["s9"] }, "task s9 is not proposed, and only a held-out task is scored"],
       [{ tasks: [] }, "no task to score"],
-      [{ retained: ["s9"] }, "retained task s9 is not among the tasks to score"],
       [{ concurrency: Number("four") }, "whole numbers"],
       [{ solves: 0 }, "whole numbers"],
       [{ level: 10 }, "level lies between 0 and 1"],
@@ -1461,40 +1458,13 @@ describe("a standalone comparison", () => {
     });
     const report = await checkpoint(s.compare("g2"));
     expect(report).toMatchObject({
-      scored: { wins: 0, losses: 4, ties: 0, differences: [-300, -600, -600, -600] },
+      scored: { wins: 0, losses: 4, ties: 0, differences: [-500, -1000, -1000, -1000] },
       noise: { ties: 3, flips: 1 / 4 },
     });
     expect((report.noise?.wins ?? 0) + (report.noise?.losses ?? 0)).toBe(1);
     expect(s.asked.filter(({ side }) => side === "old")).toHaveLength(8);
     expect(s.asked.filter(({ side }) => side === "starter")).toHaveLength(8);
     expect((await checkpoint(s.compare("g3", { solves: 1 }))).noise).toBeNull();
-  });
-
-  it("reads the frontier and the retained tasks in one test, on sets fixed before its first solve", async () => {
-    // Read as one test, 4-1 by as many pairs is no step, not a 4-0 frontier step with the retained loss
-    // in a second test. The reference answers s1 in every solve and nothing else.
-    const s = await setup([], (version, side) => ((version === "s1") === (side === "old") ? PASS : LATE));
-    append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-    for (const version of ["s6", "s7", "s8", "s9"]) {
-      append(s.log, "task.proposed", { version, family: version < "s8" ? "f3" : "f4" });
-      append(s.log, "task.gate", passedPackageCheck(version));
-    }
-    await checkpoint(s.compare("g1", { tasks: ["s1"] }));
-    await checkpoint(s.compare("g2", { tasks: ["s1"] }));
-    const tasks = ["s1", "s6", "s7", "s8", "s9"];
-    expect(poolOf(read(s.log)).retained.toSorted()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
-    const drawn = scoredSet(read(s.log), 12, "c");
-    expect(drawn.retained).toHaveLength(2);
-    expect(drawn.tasks).toEqual(arrayWith(["s6", "s7", "s8", "s9", ...drawn.retained]));
-    const report = await checkpoint(s.compare("g3", { tasks, retained: ["s1"] }));
-    expect(s.of(COMPARISON_STARTED).at(-1)).toMatchObject({ tasks, retained: ["s1"] });
-    expect(report).toMatchObject({
-      frontier: { tasks: ["s6", "s7", "s8", "s9"], aside: [], wins: 4, losses: 0, ties: 0, p: 0.0625 },
-      retained: { tasks: ["s1"], aside: [], wins: 0, losses: 1, ties: 0, differences: [-600] },
-      overlap: { with: "g2", tasks: ["s1"] },
-      scored: { wins: 4, losses: 1, ties: 0, p: 0.1875 },
-      reading: "no-step",
-    });
   });
 
   it("names the attempt before it under the same reference, whatever its candidate, and never one of another kind or reference", () => {
@@ -1551,7 +1521,7 @@ describe("a standalone comparison", () => {
       }
       expect(report).toMatchObject({ scored: null, versions: [], capped: true, reading: NOT_SCORED });
       expect(s.of(COMPARISON_STARTED)[0]).toMatchObject({ cap });
-      expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 0 });
+      expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
       expect(await checkpoint(s.paired("g0", { cap, concurrency }))).toEqual(report);
       expect(s.asked).toHaveLength(solves);
     }
@@ -1616,7 +1586,7 @@ describe("a session with no comparison after it", () => {
     const report = await checkpoint(s.compare("g-1", { fresh: second.kept ?? s.starter }));
     expect(report).toMatchObject({ reading: "step", fresh: second.kept?.digest, old: s.old });
     expect(s.of(COMPARISON_STARTED)).toHaveLength(1);
-    expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 1, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0, stop: false });
   });
 
   it("starts no practice solve its dollar cap holds no reserve for, and says so as a count", async () => {
@@ -1670,11 +1640,10 @@ describe("the scored set", () => {
     ];
     expect(drawn(released, 12)).not.toContain("v3");
     expect(drawn(heldOut(held), 12).toSorted()).toEqual(held);
-    expect(scoredSet(heldOut(held), 12, "contract-a").retained).toEqual([]);
-    expect(scoredSet([], 12, "contract-a")).toEqual({ tasks: [], retained: [] });
+    expect(scoredSet([], 12, "contract-a")).toEqual({ tasks: [] });
   });
 
-  it("takes the newest epoch's tasks first, and reads every task held before the promotion as retained", () => {
+  it("draws only the tasks written since the promotion, newest epoch first", () => {
     // After two promotions a draw over every epoch at once would take two or three tasks the reference
     // failed out of 19; the tasks written since the last promotion are the exam, so they come first,
     // whole.
@@ -1683,24 +1652,12 @@ describe("the scored set", () => {
       { at, kind: "harness.promoted", data: { harness: "h1" } } as const,
       ...heldOut(["v7", "v8"]),
     ];
-    // Tasks held before the promotion were written for the harness h1 replaced: retained, one for each
-    // three frontier tasks, by their hash. Kept as frontier, one task in four would tie with both sides
-    // always valid.
-    expect(poolOf(climbed)).toMatchObject({ frontier: ["v7", "v8"], retained: held });
-    const newest = scoredSet(climbed, 4, "contract-a");
-    expect(newest.tasks.slice(0, 2).toSorted()).toEqual(["v7", "v8"]);
-    expect(newest.tasks).toHaveLength(3);
-    expect(newest.retained).toEqual(newest.tasks.slice(2));
-    expect(held).toContain(newest.retained[0] ?? "");
-    expect(drawn(climbed, 1).slice(0, 1)).toEqual(drawn(heldOut(["v7", "v8"]), 1));
-    expect(drawn(climbed, 12)).toHaveLength(3);
-    // A frontier that fills the target scores its retained share beside it, not what the frontier
-    // leaves of the target, which here is none.
-    const full = scoredSet(climbed, 2, "contract-a");
-    expect(full.tasks.slice(0, 2).toSorted()).toEqual(["v7", "v8"]);
-    expect(full.retained).toHaveLength(1);
-    expect(full.tasks).toHaveLength(3);
-    // A task of the epoch before that the reference stood in is retained too: it chose the reference.
+    // Tasks held before the promotion were written for the harness h1 replaced, and some chose it:
+    // a draw takes none of them, so every read of h1, its starter read included, is on tasks written after.
+    expect(poolOf(climbed).frontier).toEqual(["v7", "v8"]);
+    expect(drawn(climbed, 4).toSorted()).toEqual(["v7", "v8"]);
+    expect(drawn(climbed, 1)).toEqual(drawn(heldOut(["v7", "v8"]), 1));
+    // A task of the epoch before that the reference stood in stays out too.
     const stood: LogEvent[] = [
       ...climbed,
       {
@@ -1720,41 +1677,7 @@ describe("the scored set", () => {
       ...climbed,
       { at, kind: TASK_STATE, data: { version: "v8", state: "released" } } as const,
     ];
-    const after = drawn(released, 4);
-    expect(after[0]).toBe("v7");
-    expect(after).toHaveLength(2);
-  });
-
-  it("scores every frontier task, and of the retained tasks one for each three frontier tasks", () => {
-    // Nine tasks the reference answered in every solve, three in one of two: the nine are retained and
-    // the set takes one. Taking three of the nine would top a short frontier up with tasks that can
-    // only tie.
-    const closed = Array.from({ length: 9 }, (_, nth) => `c${String(nth)}`);
-    const open = ["f1", "f2", "f3"];
-    const outcomes = Object.fromEntries([
-      ...closed.map((version) => [version, "PP PP"] as const),
-      ...open.map((version) => [version, "FP PP"] as const),
-    ]);
-    const logged: LogEvent[] = [...heldOut([...closed, ...open])];
-    for (const id of ["g-1", "g-2"]) {
-      const { events, terms } = roundSolves(id, ["h0", "h1"], outcomes);
-      const data = { session: id, old: "h0", fresh: "h1", starter: "h0", ...tallied(3, 0, 9), ...terms };
-      logged.push(...events, { at, kind: "comparison.reported", data });
-    }
-    expect(poolOf(logged).retained).toHaveLength(9);
-    const set = scoredSet(logged, 12, "contract-a");
-    expect(set.tasks.filter((version) => open.includes(version)).toSorted()).toEqual(open);
-    expect(set.retained).toHaveLength(1);
-    expect(set.tasks).toHaveLength(4);
-    // The retained draw turns with each comparison begun, so the same retained task does not head
-    // every comparison.
-    const begun = (id: string) => ({ at, kind: "comparison.started", data: { session: id } }) as const;
-    const picks = new Set(
-      ["g-3", "g-4", "g-5", "g-6", "g-7"].map((_, nth, ids) =>
-        scoredSet([...logged, ...ids.slice(0, nth + 1).map(begun)], 12, "contract-a").retained.join(","),
-      ),
-    );
-    expect(picks.size).toBeGreaterThan(1);
+    expect(drawn(released, 4)).toEqual(["v7"]);
   });
 
   it("takes the tasks held out since the last comparison began first within an epoch, then the rest by hash", () => {
@@ -1800,63 +1723,6 @@ describe("the scored set", () => {
     );
   });
 
-  it("draws the tasks held out since first and fills the rest from older epochs, whichever sides it compares", () => {
-    // A starter comparison does not score only the tasks held out since: those are above the new
-    // reference's grade, and the reference lost them in starter comparisons on record.
-    const started = { at, kind: "comparison.started", data: { session: "g-1", tasks: held } } as const;
-    const climbed: LogEvent[] = [
-      ...heldOut(held),
-      started,
-      { at, kind: "harness.promoted", data: { harness: "h1" } } as const,
-      ...heldOut(["v7", "v8"]),
-    ];
-    const { tasks } = scoredSet(climbed, 24, "contract-a");
-    expect(tasks).toHaveLength(3);
-    expect(tasks.slice(0, 2).toSorted()).toEqual(["v7", "v8"]);
-  });
-
-  it("keeps a task whose solves were cut at their limits, and leaves out one with no valid answer after two comparisons and the tasks the reference closed twice, until a person keeps the first", async () => {
-    {
-      const s = await setup([], (version) => (version === "s1" ? LATE : PASS));
-      append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-      await checkpoint(s.paired("g-1"));
-      await checkpoint(s.paired("g-2"));
-      expect(poolOf(read(s.log)).awaiting).toEqual([]);
-      expect(poolOf(read(s.log)).scorable).toContain("s1");
-    }
-    const s = await setup([], (version) => (version === "s1" ? UNANSWERED : PASS));
-    append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-    await checkpoint(s.paired("g-1"));
-    expect(poolOf(read(s.log)).awaiting).toEqual([]);
-    expect(poolOf(read(s.log)).scorable).toContain("s1");
-    await checkpoint(s.paired("g-2"));
-    // s2 to s4 were answered by both harnesses in every solve: exhausted, and retained as a check on
-    // regression. s5, held before the promotion and never scored, is retained too; with no frontier
-    // task left the draw takes none.
-    const pool = poolOf(read(s.log));
-    expect(pool).toMatchObject({ awaiting: ["s1"], frontier: [] });
-    expect(pool.retained.toSorted()).toEqual(["s2", "s3", "s4", "s5"]);
-    expect(pool.exhausted.toSorted()).toEqual(["s2", "s3", "s4"]);
-    const judged = {
-      kind: "comparison.started",
-      at: "2026-11-24T00:00:00.000Z",
-      data: { judge: { weights: { code: 0, judge: 1 } } },
-    } as const;
-    expect(poolOf([...read(s.log), judged]).exhausted).toEqual([]);
-    expect(scoredSet(read(s.log), 12, "c")).toEqual({ tasks: [], retained: [] });
-    // Named for a comparison all the same, it is refused: a name would otherwise be the one way past
-    // the draw.
-    await expect(checkpoint(s.paired("g-3"))).rejects.toThrow(
-      "task s1 waits for a person's label, and is not scored until it has one: tools/campaign/prepare.ts --keep or --infeasible",
-    );
-    append(s.log, TASK_STATE, {
-      version: "s1",
-      state: "held",
-      reason: "a person read the task as feasible",
-    });
-    expect(poolOf(read(s.log)).scorable).toContain("s1");
-  });
-
   it("measures projected frontier overlap against the immediately preceding candidate no-step comparison in the epoch", () => {
     const base = heldOut(held);
     expect(frontierOverlap(base, 5, "contract-a", "S")).toBeNull();
@@ -1870,7 +1736,6 @@ describe("the scored set", () => {
         fresh: "h1",
         starter: "S",
         tasks: picked.tasks,
-        retained: picked.retained,
       },
     } as const;
     const reportedNoStep = {

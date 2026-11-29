@@ -22,8 +22,8 @@ import { plural } from "../../../../src/meta/text.ts";
 type Column = "task" | "comparison" | "side" | "harness" | "ruling";
 
 const RULINGS = {
-  earned: { label: "earned", tone: "bad" },
-  "check-defect": { label: "check defect", tone: "warn" },
+  "solver-fail": { label: "solver fail", tone: "bad" },
+  "check-defect": { label: "check bug", tone: "warn" },
   unclear: { label: "unclear", tone: "neutral" },
 } as const satisfies Record<Ruling, { readonly label: string; readonly tone: Tone }>;
 
@@ -80,14 +80,12 @@ export function SolveTable({
   rows,
   reading,
   tier,
-  awaiting,
   show,
   onOpen,
 }: {
   rows: readonly SolveRow[];
   reading: CampaignReading;
   tier: Tier;
-  awaiting: ReadonlySet<string>;
   show: readonly Column[];
   onOpen: (id: string) => void;
 }) {
@@ -157,7 +155,7 @@ export function SolveTable({
       id: "ruling",
       part: "ruling",
       head: "Ruling",
-      cell: (row) => <RulingCell row={row} tier={tier} withheld={awaiting.has(row.task) ? "label" : null} />,
+      cell: (row) => <RulingCell row={row} tier={tier} withheld={null} />,
     },
   ];
   return (

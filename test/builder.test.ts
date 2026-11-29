@@ -15,7 +15,7 @@ import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { type BuildRequest, build, layPractice, type PracticeTask, session } from "../src/builder/session.ts";
 import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
-import { type Bench, practiceLeft, recordsOf } from "../src/builder/tools.ts";
+import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
 import { formatKeys, namedTasks, readHarnessFiles } from "../src/harness/files.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -183,7 +183,7 @@ async function setup(
     return solve;
   };
   solved("v1", digest, { outcome: "fail", kind: "rejected" });
-  add("referee.finding", { solve: "s-1", ruling: "earned" });
+  add("referee.finding", { solve: "s-1", ruling: "solver-fail" });
   const exam = solved("v3", digest, { outcome: "fail", kind: "rejected" });
   const sent: string[] = [];
   const faux = fauxProvider({
@@ -329,9 +329,9 @@ describe.concurrent("the Builder running its campaign", () => {
     const built = await session(
       {
         ...s.request,
-        models: (home, shutdown) => {
+        models: (...given) => {
           opened += 1;
-          return s.request.models(home, shutdown);
+          return s.request.models(...given);
         },
         campaign: (bench) => ({
           hook: () => guidance,
@@ -360,6 +360,7 @@ describe.concurrent("the Builder running its campaign", () => {
     expect(opened).toBe(1);
     expect(built.ended).toBe("finished");
     expect(s.ran).toHaveLength(1);
+    expect(s.sent[0]).toContain("Advice: examine");
     expect(s.sent[2]).toContain("Examiner returned; practice was refreshed.");
     expect(s.sent[2]).toContain(GUIDE.trim());
     expect(s.sent[2]).not.toContain("Advice: compare");
@@ -425,7 +426,7 @@ describe.concurrent("a Builder session", () => {
 
   it("is given the parent's record, practises, reads a trace, and leaves a frozen version", async () => {
     const earned: AuditFinding = {
-      ruling: "earned",
+      ruling: "solver-fail",
       check: null,
       rule: "R1",
       field: "answer",
@@ -684,6 +685,25 @@ describe.concurrent("a Builder session", () => {
     const traced = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_TRACE);
     expect(traced?.isError).toBe(false);
     expect(traced?.text).toContain("ending: rejection set aside");
+    expect(built.ended).toBe("finished");
+  });
+
+  it("remembers every untried digest across A -> B -> A so returning to an already-warned digest does not re-warn", async () => {
+    const s = await setup([
+      call("practice", { tasks: ["t-1"] }),
+      call("write", { path: "harness/agent/BUILT_AGENTS.md", content: "Digest A.\n" }),
+      finish,
+      call("write", { path: "harness/agent/BUILT_AGENTS.md", content: "Digest B.\n" }),
+      finish,
+      call("write", { path: "harness/agent/BUILT_AGENTS.md", content: "Digest A.\n" }),
+      finish,
+    ]);
+    const built = await session(s.request, s, s.walled);
+    const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
+    expect(finishes).toHaveLength(3);
+    expect(finishes[0]?.text).toContain("harness/ has changed since your last practice solve");
+    expect(finishes[1]?.text).toContain("harness/ has changed since your last practice solve");
+    expect(finishes[2]?.text).toContain("Finished.");
     expect(built.ended).toBe("finished");
   });
 
@@ -1340,6 +1360,32 @@ describe.concurrent("a Builder session", () => {
     expect(s.of(BUILD_CALL).map(({ tool: name }) => name)).toEqual(["practice"]);
   });
 
+  it("starts no practice solve after a host fault, in the faulted call or in one queued behind it", async () => {
+    const both = fauxAssistantMessage(
+      [fauxToolCall("practice", { tasks: ["t-1", "t-2"] }), fauxToolCall("practice", { tasks: ["t-2"] })],
+      toolUse,
+    );
+    const s = await setup([both, finish]);
+    const started: string[] = [];
+    await expect(
+      session(
+        {
+          ...s.request,
+          limits: { ...LIMITS, concurrency: 1 },
+          practise: async (task, _dir, _digest, kill) => {
+            started.push(task.version);
+            if (kill.aborted) throw kill.reason;
+            throw new Error("host fault");
+          },
+        },
+        s,
+        s.walled,
+      ),
+    ).rejects.toThrow("host fault");
+    expect(started).toEqual(["v1"]);
+    expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ ended: "crashed", practiceSolves: 2 });
+  });
+
   it("keeps the harness a crashed session last practised as a harness snapshot, and no edit after it", async () => {
     const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" });
     const tried = await setup([edit, call("practice", { tasks: ["t-1"] }), failed]);
@@ -1632,7 +1678,12 @@ describe.concurrent("what crosses to the Builder", () => {
             asked: { ruling: "check-defect", check: kept.check, reason: kept.reason, probes: [] },
             why: `a check-defect names one of the refusing checks: ${kept.check}`,
           });
-          append(log, "referee.finding", { solve, ruling: "earned", check: kept.check, reason: kept.reason });
+          append(log, "referee.finding", {
+            solve,
+            ruling: "solver-fail",
+            check: kept.check,
+            reason: kept.reason,
+          });
         } else {
           append(log, "verdict", {
             solve,
@@ -1726,7 +1777,7 @@ describe.concurrent("what crosses to the Builder", () => {
         ...s.request,
         tasks,
         referee: async () => ({
-          ruling: "earned",
+          ruling: "solver-fail",
           check: kept.check,
           rule: "R1",
           field: "answer",
@@ -1922,6 +1973,24 @@ describe.concurrent("what a practice solve used", () => {
     expect(result).not.toContain("unused)");
   });
 
+  it("tells a harness broken at finish once, and ends the session as it is at the next finish", async () => {
+    const s = await setup(
+      [
+        call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: "{" }),
+        finish,
+        finish,
+        call("practice", { tasks: ["t-1"] }),
+      ],
+      [],
+      true,
+    );
+    await session(s.request, s, s.walled);
+    const calls = s.of(BUILD_CALL).map(({ text: said }) => JSON.stringify(said));
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toContain("Mend it and call finish again");
+    expect(calls[2]).not.toContain("Mend it");
+  });
+
   it("persists the read_opening cue after Builder compaction until read_opening runs and preserves reusability facts in systemPrompt", async () => {
     const s = await setup(
       [
@@ -1938,8 +2007,8 @@ describe.concurrent("what a practice solve used", () => {
     await session(
       {
         ...s.request,
-        models: (home, shutdown) => {
-          const baseModels = s.request.models(home, shutdown);
+        models: (...given) => {
+          const baseModels = s.request.models(...given);
           // SAFETY: inherited instance supplies every method; streamSimple attaches compaction diagnostics on turn 1.
           const compactedModels = Object.create(baseModels) as typeof baseModels;
           compactedModels.streamSimple = (...asked: Parameters<typeof baseModels.streamSimple>) => {
@@ -2053,7 +2122,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toContain(
-      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines (47 characters; no \"## Validity and score\" heading).\nYour files under .toolchain/: 6 files, 9 lines.\nFiles in harness/ carry 1 reference to campaign files (lib/inspect.py).\nThe guide names 1 answer field (answer), with no`,
+      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines (47 characters; no \"## Validity and score\" heading).\nYour files under .toolchain/: 6 files, 9 lines.\nFiles in harness/ carry 1 reference to campaign files (move adapters to .toolchain/host/; stripped on export) (lib/inspect.py).\nThe guide names 1 answer field (answer), with no`,
     );
     expect(calls[8]).not.toContain("Matches a practice task:");
     expect(calls[9]).toContain(String.raw`42\n`);
@@ -2078,6 +2147,32 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       expect(linked).toContain(join("..", name));
     }
   }, 120_000);
+
+  it("tells each program's practice use beside the reference's solves, and a program added since as unpractised", async () => {
+    const install = (name: string) =>
+      call("bash", {
+        command: String.raw`cd "$HOME/harness/.toolchain/bin" && printf '#!/bin/sh\n' > ${name} && chmod +x ${name}`,
+      });
+    const s = await setup(
+      [
+        install("run"),
+        call("practice", { tasks: ["t-1"] }),
+        install("late"),
+        call("check_harness", {}),
+        call("bash", { command: 'rm "$HOME"/harness/.toolchain/bin/*' }),
+        call("check_harness", {}),
+        finish,
+        finish,
+      ],
+      [],
+      true,
+    );
+    await build({ ...s.request, id: `b-use-${s.scratch.slice(-6)}` });
+    const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
+    expect(checked?.text).toContain("Practice use: hello 0/1, late (unpractised), run 1/1. Unused: hello.");
+    expect(emptied?.text).toContain("Programs: none.");
+    expect(emptied?.text).not.toContain("Practice use");
+  }, 120_000);
 });
 
 describe("harness file checks and practice task mentions", () => {
@@ -2093,8 +2188,30 @@ describe("harness file checks and practice task mentions", () => {
       );
       writeFileSync(join(clean, TOOL_TREE_DIR, "bin", "run-tool"), "#!/usr/bin/env sh\necho ok\n");
       chmodSync(join(clean, TOOL_TREE_DIR, "bin", "run-tool"), 0o755);
+      mkdirSync(join(clean, TOOL_TREE_DIR, "host"), { recursive: true });
+      writeFileSync(
+        join(clean, TOOL_TREE_DIR, "host", "check-campaign"),
+        "#!/usr/bin/env sh\ncat public/task.json public/answer-format.json # MISSING_COHORT\n",
+      );
+      chmodSync(join(clean, TOOL_TREE_DIR, "host", "check-campaign"), 0o755);
 
-      const answerKeys = formatKeys({ properties: { estimateValue: { type: "number" } } });
+      const answerKeys = formatKeys({
+        properties: {
+          estimateValue: { type: "number" },
+          notes: { type: "string" },
+          anomalyCode: { type: "string", enum: ["MISSING_COHORT", "DUPLICATE_ID", "SKIP", "OK"] },
+        },
+      });
+      expect(answerKeys).toContain("MISSING_COHORT");
+      expect(answerKeys).toContain("DUPLICATE_ID");
+      expect(answerKeys).toContain("SKIP");
+      expect(answerKeys).not.toContain("OK");
+      const starterDir = join(dir, "starter-check");
+      writeStarter(starterDir);
+      expect(readHarnessFiles(starterDir, answerKeys, ["R-1"])).toMatchObject({
+        keptFormatKeys: 0,
+        filesWithKeys: 0,
+      });
       const shared = "logistic model with exposure and age as linear terms";
       const tasks = [
         {
@@ -2124,6 +2241,7 @@ describe("harness file checks and practice task mentions", () => {
         plainBins: 0,
         brokenLinks: 0,
         campaignRefs: 0,
+        filesWithKeys: 0,
       });
       expect(namedTasks(cleanInfo.written, tasks)).toEqual([]);
 
@@ -2143,7 +2261,7 @@ describe("harness file checks and practice task mentions", () => {
       mkdirSync(join(dirty, TOOL_TREE_DIR, "bin"), { recursive: true });
       writeFileSync(
         join(dirty, "agent", "BUILT_AGENTS.md"),
-        "# Guide\nRead public/task.json for estimateValue under R-1 on task-alpha-1 (drop S01-007): compute the quarterly regional payroll total accurately every month.\n",
+        "# Guide\nRead public/task.json for estimateValue and MISSING_COHORT under R-1 on task-alpha-1 (drop S01-007): compute the quarterly regional payroll total accurately every month.\n",
       );
       writeFileSync(
         join(dirty, TOOL_TREE_DIR, "bin", "bad-bin"),
@@ -2156,22 +2274,28 @@ describe("harness file checks and practice task mentions", () => {
         "#!/usr/bin/env sh\ncat public/task.json\n",
       );
       chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "inspect"), 0o755);
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "bin", "legacy-adapter"),
+        "#!/usr/bin/env sh\necho publicInput answer-format.json DUPLICATE_ID\n",
+      );
+      chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "legacy-adapter"), 0o755);
 
       const dirtyInfo = readHarnessFiles(dirty, answerKeys, ["R-1"]);
       expect(dirtyInfo).toMatchObject({
         hasSplit: false,
         keptHostRefs: 1,
         keptHostRefNames: ["public/task.json"],
-        keptFormatKeys: 1,
-        keptFormatKeyNames: ["estimateValue"],
+        keptFormatKeys: 2,
+        keptFormatKeyNames: ["MISSING_COHORT", "estimateValue"],
         keptRuleIds: 1,
         keptRuleIdNames: ["R-1"],
         hostPaths: 2,
         hostShebangs: 1,
         plainBins: 1,
         brokenLinks: 1,
-        campaignRefs: 1,
-        campaignRefFiles: ["bin/inspect"],
+        campaignRefs: 3,
+        campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
+        filesWithKeys: 2,
       });
       expect(namedTasks(dirtyInfo.written, tasks)).toEqual([
         "guide names task-alpha-1",
@@ -2287,5 +2411,259 @@ describe("harness file checks and practice task mentions", () => {
     expect(calls[4]?.text).toContain("delivered no file absent.png");
     expect(calls[5]?.isError).toBe(true);
     expect(calls[5]?.text).toContain("has no viewable image report.docx#no-such.png");
+  });
+
+  it("backgrounds slow practice past the cutoff, steers results past large tool outputs, waits on yield, and settles before finish", async () => {
+    expect(PRACTICE_WAIT_SECONDS).toBe(290);
+    const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
+    const [first, second, third, fourth] = gates;
+    let settledBeforeFinish = false;
+    const s = await setup([
+      call("practice", { tasks: ["t-1"] }),
+      call("practice", { tasks: ["t-1"] }),
+      call("practice", { tasks: ["t-2"] }),
+      () => {
+        first?.resolve();
+        second?.resolve();
+        return call("big", {});
+      },
+      call("practice", { tasks: ["t-1"] }),
+      () => {
+        setTimeout(() => third?.resolve(), 30);
+        return fauxAssistantMessage("Waiting for practice.");
+      },
+      call("practice", { tasks: ["t-1"] }),
+      () => {
+        setTimeout(() => {
+          settledBeforeFinish = true;
+          fourth?.resolve();
+        }, 60);
+        return finish;
+      },
+    ]);
+    let calls = 0;
+    const built = await session(
+      {
+        ...s.request,
+        limits: { ...LIMITS, practiceSolves: 5 },
+        practiceWaitSeconds: 0.02,
+        practise: async (task, dir, digest, kill) => {
+          calls += 1;
+          if (calls > 1) await gates.shift()?.promise;
+          return await s.request.practise(task, dir, digest, kill);
+        },
+      },
+      s,
+      (bench) => [
+        ...s.walled(bench),
+        tool({
+          name: "big",
+          description: "Returns a full-size result after background practice settles.",
+          parameters: Type.Object({}),
+          execute: async () => {
+            await bench.practising;
+            return text("x".repeat(50_000));
+          },
+        }),
+      ],
+    );
+    const allCalls = s.of(BUILD_CALL);
+    expect(allCalls.filter(({ tool: name }) => name === "steer").map(({ isError }) => isError)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+    const said = allCalls
+      .filter(({ tool: name }) => name !== "steer")
+      .map(({ tool: name, text: shown }) => [name, isString(shown) ? shown : ""] as const);
+    expect(
+      said.map(([name, shown]) => [name, shown.startsWith("Practice is still running after 0.02 s.")]),
+    ).toEqual([
+      ["practice", false],
+      ["practice", true],
+      ["practice", true],
+      ["big", false],
+      ["practice", true],
+      ["practice", true],
+      ["finish", false],
+    ]);
+    expect(said[0]?.[1]).toContain("t-1: pass.");
+    expect(s.sent[3]).toMatch(
+      /Practice begun earlier has finished:\\nt-1: pass\.[^]*Practice begun earlier has finished:\\nt-2: pass\./u,
+    );
+    expect(s.sent[4]?.split("Practice begun earlier has finished").length).toBe(4);
+    expect(built).toMatchObject({ ended: "finished" });
+    expect(settledBeforeFinish).toBe(true);
+    const events = read(s.request.log);
+    expect(events.findLastIndex(({ kind }) => kind === SOLVE_FINISHED)).toBeLessThan(
+      events.findLastIndex(({ kind }) => kind === BUILD_FINISHED),
+    );
+    expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ practiceSolves: 5, crash: null });
+  });
+
+  it("aborts background practice when the turn limit ends the session, and lets it finish after finish", async () => {
+    const outlasting = (seen: boolean[], gate?: Promise<void>) =>
+      (async (_task, _dir, _digest, kill) => {
+        await Promise.race([
+          gate ?? Bun.sleep(3000),
+          new Promise((resolve) => {
+            kill.addEventListener("abort", resolve, { once: true });
+          }),
+        ]);
+        seen.push(kill.aborted);
+        return { solve: "s-bg", ending: { outcome: "non-result", kind: "killed", reason: "killed" } };
+      }) satisfies typeof capped.request.practise;
+    const capped = await setup([
+      call("practice", { tasks: ["t-1"] }),
+      fauxAssistantMessage("Waiting for practice."),
+    ]);
+    const cappedSeen: boolean[] = [];
+    await session(
+      {
+        ...capped.request,
+        limits: { ...LIMITS, turns: 2 },
+        practiceWaitSeconds: 0.02,
+        practise: outlasting(cappedSeen),
+      },
+      capped,
+      capped.walled,
+    );
+    expect(cappedSeen).toEqual([true]);
+
+    const gate = Promise.withResolvers<void>();
+    const finished = await setup([
+      call("practice", { tasks: ["t-1"] }),
+      () => {
+        setTimeout(() => gate.resolve(), 30);
+        return finish;
+      },
+    ]);
+    const finishedSeen: boolean[] = [];
+    await session(
+      { ...finished.request, practiceWaitSeconds: 0.02, practise: outlasting(finishedSeen, gate.promise) },
+      finished,
+      finished.walled,
+    );
+    expect(finishedSeen).toEqual([false]);
+  });
+
+  it("ends crashed, without another model turn, when background practice faults while the Builder waits", async () => {
+    const gate = Promise.withResolvers<void>();
+    const s = await setup([
+      call("practice", { tasks: ["t-1"] }),
+      () => {
+        setTimeout(() => gate.resolve(), 30);
+        return fauxAssistantMessage("Waiting for practice.");
+      },
+      finish,
+    ]);
+    await expect(
+      session(
+        {
+          ...s.request,
+          practiceWaitSeconds: 0.02,
+          practise: async () => {
+            await gate.promise;
+            throw new Error("host fault");
+          },
+        },
+        s,
+        s.walled,
+      ),
+    ).rejects.toThrow("host fault");
+    expect(s.sent).toHaveLength(1);
+    expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ ended: "crashed", crash: "host fault" });
+  });
+
+  it("stops background practice on kill, refunds unstarted solves, and steers late non-fatal errors", async () => {
+    const kill = new AbortController();
+    const killed = await setup([
+      call("practice", { tasks: ["t-1", "t-2"] }),
+      () => {
+        kill.abort(new Error("stopped"));
+        return fauxAssistantMessage("Waiting for practice.");
+      },
+    ]);
+    let started = 0;
+    const built = await session(
+      {
+        ...killed.request,
+        limits: { ...LIMITS, concurrency: 1 },
+        kill: kill.signal,
+        practiceWaitSeconds: 0.02,
+        practise: async (_task, _dir, _digest, signal) => {
+          if (signal.aborted) throw signal.reason;
+          started += 1;
+          await new Promise((resolve) => {
+            signal.addEventListener("abort", resolve);
+          });
+          return { solve: "s-killed", ending: { outcome: "non-result", kind: "killed", reason: "killed" } };
+        },
+      },
+      killed,
+      killed.walled,
+    );
+    expect(started).toBe(1);
+    expect(built).toMatchObject({ ended: "killed", changed: false });
+    expect(killed.of(BUILD_FINISHED)[0]).toMatchObject({ ended: "killed", crash: null, practiceSolves: 1 });
+
+    const gate = Promise.withResolvers<void>();
+    const lateErr = await setup(
+      [
+        call("practice", { tasks: ["t-1"] }),
+        call("practice", { tasks: ["missing-task"] }),
+        call("practice", { tasks: ["t-1"] }),
+        () => {
+          gate.resolve();
+          return fauxAssistantMessage("Waiting for error.");
+        },
+        finish,
+      ],
+      [{ outcome: "non-result", kind: "check", reason: "boom" }],
+    );
+    await session(
+      {
+        ...lateErr.request,
+        practiceWaitSeconds: 0.02,
+        practise: async (task, dir, digest, signal) => {
+          await gate.promise;
+          return await lateErr.request.practise(task, dir, digest, signal);
+        },
+      },
+      lateErr,
+      lateErr.walled,
+    );
+    expect(lateErr.of(BUILD_CALL)[1]).toMatchObject({
+      tool: "practice",
+      isError: true,
+    });
+    expect(lateErr.sent.at(-1)).toContain("Practice begun earlier failed: t-1 is no longer a practice task");
+
+    const queuedGate = Promise.withResolvers<void>();
+    let queuedSolves = 0;
+    const skippedAfterFinish = await setup([
+      call("practice", { tasks: ["t-1"] }),
+      call("practice", { tasks: ["t-2"] }),
+      () => {
+        setTimeout(() => queuedGate.resolve(), 30);
+        return finish;
+      },
+    ]);
+    await session(
+      {
+        ...skippedAfterFinish.request,
+        practiceWaitSeconds: 0.02,
+        practise: async (task, dir, digest, signal) => {
+          queuedSolves += 1;
+          await queuedGate.promise;
+          return await skippedAfterFinish.request.practise(task, dir, digest, signal);
+        },
+      },
+      skippedAfterFinish,
+      skippedAfterFinish.walled,
+    );
+    expect(queuedSolves).toBe(1);
+    expect(skippedAfterFinish.of(BUILD_FINISHED)[0]).toMatchObject({ ended: "finished", practiceSolves: 1 });
   });
 });

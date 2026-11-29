@@ -10,7 +10,7 @@ import { candidateDraft, revisionFaults } from "../src/examiner/revise.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
-import { contentOf } from "../src/kernel/history.ts";
+import { statementOf } from "../src/kernel/history.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { endedOf, latestBuilt, promoted } from "../src/kernel/reports.ts";
 import { taskVersion } from "../src/kernel/task.ts";
@@ -28,6 +28,7 @@ import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts"
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { errorMessage } from "../src/meta/runtime-values.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/stable-json.ts";
@@ -168,6 +169,7 @@ const auditing =
       session: target.session,
       ...keyIfDefined("pass", target.pass),
       ...keyIfDefined("revision", target.revision),
+      ...keyIfDefined("audited", target.audited),
       verdict,
       findings: requireJsonValue(findings),
       summary: verdict,
@@ -190,6 +192,7 @@ async function seedCampaign(opts?: {
   readonly name?: string;
   readonly revise?: boolean;
   readonly attended?: boolean;
+  readonly reviewer?: string;
   readonly budget?: { readonly dollars: number; readonly reserve: number };
 }) {
   const name = opts?.name ?? "camp-a";
@@ -203,7 +206,7 @@ async function seedCampaign(opts?: {
     seats: {
       builder: { model: OPUS, effort: "high" },
       examiner: { model: OPUS, effort: "high" },
-      reviewer: { model: CROSS, effort: "high" },
+      reviewer: { model: opts?.reviewer ?? CROSS, effort: "high" },
     },
     judged: true,
     ...keysIf(opts?.revise === false, () => ({ revise: false })),
@@ -368,7 +371,7 @@ describe("revision faults, refusals, and the log lock", () => {
         criterion: "Reports methodology and assumptions clearly.",
       }),
     });
-    expect(revisionFaults(PARENT_DRAFT, judged, undefined, "code-only").join("\n")).toContain("cross-family");
+    expect(revisionFaults(PARENT_DRAFT, judged, undefined, "code-only").join("\n")).toContain("first-party");
     expect(revisionFaults(PARENT_DRAFT, judged, undefined, "judged")).toEqual([]);
     const tools = (given: string[]) =>
       candidateDraft(PARENT_DRAFT, { why: "w", objective: { ...rubric().objective, tools: given } })
@@ -576,7 +579,7 @@ describe("historical witnesses and the adversarial audit", () => {
     expect(revised).toMatchObject({ kind: "repair", check: "check-strict", parent: { checks: frozen } });
   });
 
-  it("requires a sound audit, caps defect passes, replays prior probes first, and re-checks after the audit", async () => {
+  it("requires a sound audit of every revision, past the defect cap too, replays prior probes first, and re-checks after the audit", async () => {
     const seed = await seedCampaign({ name: "camp-audit" });
     const skipped: DraftAuditor = async () => ({
       verdict: "skipped",
@@ -587,6 +590,7 @@ describe("historical witnesses and the adversarial audit", () => {
     });
     expect((await tryRevise(seed, undefined, skipped)).message).toContain("audit recorded no verdict");
     expect((await seed.runner(SOUND_AUDIT, null)(TUNE_INPUT)).message).toContain("needs a reviewer");
+    expect((await seed.runner(null)(TUNE_INPUT)).message).toContain("the audit needs an auditor");
     const passes: number[] = [];
     const defects = auditing("defects", [...FLAT]);
     const counting: DraftAuditor = async (reader, target) => {
@@ -597,9 +601,8 @@ describe("historical witnesses and the adversarial audit", () => {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       messages.push((await seed.runner(counting)(TUNE_INPUT)).message);
     }
-    expect(passes).toEqual([1, 2, 3]);
+    expect(passes).toEqual([1, 2, 3, 4]);
     expect(messages.every((message) => message.startsWith("Revision failed adversarial audit"))).toBe(true);
-    expect(messages.at(-1)).toContain("could not be verified fixed after the audit cap");
     expect(eventsOf(read(seed.log), REVISED)).toHaveLength(0);
 
     const probed = async (name: string, path: string, defectPasses: readonly number[]) => {
@@ -638,7 +641,10 @@ describe("historical witnesses and the adversarial audit", () => {
     ];
     expect(replays.map(({ accepted }) => accepted)).toEqual([true, true, false]);
     expect(replays[2]?.message).toContain("prior probe still reproduces on this revision");
-    expect(calls).toEqual([{ pass: 2, fixed: 1 }]);
+    expect(calls).toEqual([
+      { pass: 2, fixed: 1 },
+      { pass: 3, fixed: 2 },
+    ]);
 
     const race = await seedCampaign({ name: "camp-race" });
     const raced = race.runner(async (reader, target) => {
@@ -673,6 +679,40 @@ describe("successor campaign", () => {
     expect(eventsOf(read(seed.log), REVISED).map(({ event: { data } }) => data.draftHash)).toEqual([
       hashJsonValue(TUNE),
     ]);
+  });
+
+  it("freezes a staged revision only on a sound audit of its own checks", async () => {
+    const seed = await seedCampaign({ name: "hitl-bound", attended: true });
+    const elsewhere: DraftAuditor = async (reader, target) =>
+      await SOUND_AUDIT(reader, { ...target, audited: "another check program" });
+    expect((await seed.runner(elsewhere)(TUNE_INPUT)).accepted).toBe(false);
+    await expect(freezeCandidate(seed.log, hashJsonValue(TUNE).slice(0, 16), seed.packages)).rejects.toThrow(
+      "no sound audit of its own checks",
+    );
+    expect(eventsOf(read(seed.log), REVISED)).toHaveLength(0);
+  });
+
+  it("freezes a judged revision only where the campaign seats a first-party judging reviewer", async () => {
+    const judged = candidateDraft(PARENT_DRAFT, {
+      why: "judge clarity",
+      ...rubric(codeItem("accuracy", 1), {
+        id: "clarity",
+        weight: 1,
+        kind: "judge",
+        criterion: "Reports methodology and assumptions clearly.",
+      }),
+    });
+    const short = hashJsonValue(judged).slice(0, 16);
+    const frozenUnder = async (reviewer: string) => {
+      const seed = await seedCampaign({ name: `judged-${reviewer.length}`, attended: true, reviewer });
+      await seed.runner(SOUND_AUDIT)({ ...TUNE_INPUT, candidate: judged });
+      return await freezeCandidate(seed.log, short, seed.packages).then(
+        () => eventsOf(read(seed.log), REVISED).length,
+        (error: unknown) => errorMessage(error),
+      );
+    };
+    expect(await frozenUnder("acme/judge-1")).toContain("seats no first-party judging reviewer");
+    expect(await frozenUnder(CROSS)).toBe(1);
   });
 
   it("names successors and rewrites launch flags", () => {
@@ -776,7 +816,7 @@ describe("successor campaign", () => {
       carried: { sinceStep: 1, attempts: 1, tunedThisEpoch: true },
     });
     expect(parent?.carried.spent).toBeCloseTo(12.5, 4);
-    expect(parent?.lineageTasks).toContain(contentOf(written));
+    expect(parent?.lineageTasks).toContain(statementOf(written));
     expect(budgetLeft(eventsB)?.dollars).toBeCloseTo(37.5, 4);
     expect(stopRule(eventsB).sinceStep).toBe(1);
     expect(riskLines(eventsB).join("\n")).toContain("Carried from parent lineage");
@@ -855,7 +895,7 @@ describe("successor campaign", () => {
 describe("revision in the Examiner session and the campaign loop", () => {
   it("exposes read_exam and revise_exam in writing sessions and ends the session once a revision stands", async () => {
     const dupTask = { family: "fixture", public_input: { base: 7 }, hidden: { seed: 1 } };
-    const dupHash = contentOf({ family: "fixture", publicInput: { base: 7 }, hidden: { seed: 1 } });
+    const dupHash = statementOf({ publicInput: { base: 7, files: [{ path: "a.csv", text: "1" }] } });
     const weights = { ...rubric(codeItem("accuracy", 2), codeItem("depth", 1)) };
     const s = seat("write", [
       call("propose_tasks", { tasks: [dupTask] }),

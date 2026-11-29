@@ -20,6 +20,8 @@ import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 
+export const FILE_WRITERS: ReadonlySet<string> = new Set(["write", "edit", "write_file"]);
+
 export interface Trigger {
   readonly lane: number;
   readonly name: keyof typeof TRIGGERS;
@@ -151,7 +153,6 @@ export const TRIGGERS = {
   "TIED TASKS": 5,
   "TIES BETWEEN VALID ANSWERS": 5,
   "NO VALID ANSWER": 5,
-  "AWAITING A LABEL": 5,
   "SAFEGUARD-9 PROMOTION BEYOND VALIDITY": 5,
   "STEP CARRIERS": 5,
   FLIPS: 5,
@@ -500,7 +501,7 @@ export function refusalsByCheck(log: Index): Record<string, number> {
 }
 
 export const unprobedEarned = (data: JsonObject): boolean =>
-  data.ruling === "earned" && items(data.probes).length === 0 && count(data.turns) > 0;
+  data.ruling === "solver-fail" && items(data.probes).length === 0 && count(data.turns) > 0;
 
 /** Practice solves are read from the session's window, not from the tasks its start named, since a
  *  led conversation goes on while its campaign releases more. */
@@ -683,7 +684,7 @@ export function taskTriggers(log: Index): Trigger[] {
     ),
   );
   const unanswered = [...scored.values()].filter(Boolean).length;
-  const [{ outcomes, awaiting }, by] = [poolOf(log.events), short(referenceOf(log.events) ?? "none")];
+  const [{ outcomes }, by] = [poolOf(log.events), short(referenceOf(log.events) ?? "none")];
   const done = log.solves.filter((solve) => solve.side === TEST && solve.outcome === "pass");
   const quick = done.filter(
     (solve) =>
@@ -725,11 +726,6 @@ export function taskTriggers(log: Index): Trigger[] {
       unanswered > 0,
       "NO VALID ANSWER",
       `${share(unanswered, scored.size)} scored tasks have no valid answer from any harness`,
-    ),
-    ...emitIf(
-      awaiting.length > 0,
-      "AWAITING A LABEL",
-      `${plural(awaiting.length, "task")} with no valid answer on record after two comparisons that cut no solve of it at a limit, left out of the scored set until a person labels each: ${awaiting.map(short).join(" ")}`,
     ),
     ...tallyTriggers(log.compared),
     ...emitIf(

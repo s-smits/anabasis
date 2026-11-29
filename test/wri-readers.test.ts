@@ -36,15 +36,17 @@ import { findingsLedger, vettingFaults } from "../tools/wri/findings.ts";
 import { rowsOf } from "../tools/wri/ledger.ts";
 import { epochSpendLines } from "../tools/wri/epoch-spend.ts";
 import { executionRows } from "../tools/wri/execution.ts";
-import { indexOf, TRIGGERS } from "../tools/wri/folds.ts";
+import { indexOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { rankCatalogue } from "../tools/wri/rank-lanes.ts";
 import { gamingRows } from "../tools/wri/gaming.ts";
 import { reportIndex, reportOf, ROWS, sessionsOf } from "../tools/wri/investigation.ts";
 import { buildPackets } from "../tools/wri/packets.ts";
 import { pairRows, sideGap } from "../tools/wri/pairs.ts";
 import { portabilityRows } from "../tools/wri/portability.ts";
+import { spentTo } from "../tools/wri/promotion.ts";
 import { overview } from "../tools/wri/read.ts";
 import { scoreRows } from "../tools/wri/scores.ts";
+import { clockOf } from "../tools/wri/trajectory.ts";
 import { transferRows } from "../tools/wri/transfer.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
@@ -365,7 +367,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const decoy = "| id | lanes | question |\n| --- | --- | --- |\n| Q999 | 4 | decoy outside section |";
     const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n| Q0 | 1, 20 | asked of lanes that may see no framing | none |\n\n## The moved variable\n\n${prediction}`;
     const ids = [...questions.matchAll(/^\| (Q\d+) \|/gmu)].map(([, id = ""]) => id);
-    expect(ids).toHaveLength(55);
+    expect(ids).toHaveLength(34);
     const owedBy = new Map(
       lanes.map((each) => {
         const fault =
@@ -431,7 +433,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const bucketSum = [
       ...scorecardLine.matchAll(/(\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
     ].reduce((sum, [, n]) => sum + Number(n), 0);
-    expect(bucketSum).toBe(55);
+    expect(bucketSum).toBe(34);
     expect(index).toMatch(/- Q16: [^\n]*\(conflict: lane 4 yes vs lane 7 no\)/u);
     expect(index).toMatch(/- Q20: [^\n]*no line from lane 11/u);
     expect(index).not.toContain("- Q0:");
@@ -730,7 +732,11 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       {
         at: AT,
         kind: "referee.finding",
-        data: { solve: "s2", ruling: "earned", probeRows: [{ id: 1, changes: [{ path: "file:out.csv" }] }] },
+        data: {
+          solve: "s2",
+          ruling: "solver-fail",
+          probeRows: [{ id: 1, changes: [{ path: "file:out.csv" }] }],
+        },
       },
       { at: AT, kind: "harness.promoted", data: { harness: digest, from: "hp" } },
       {
@@ -1109,6 +1115,14 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
     ];
     expect(gamingRows(fromFileDraftLog).join("\n")).toContain("checks [none], rules [none]");
+    const items = (weight: number) => ({
+      objective: { quantity: "score", direction: "higher", items: [{ id: "a", weight }] },
+    });
+    const revisedLog: LogEvent[] = [
+      { at: AT, kind: "exam.drafted", data: { session: "d-1", draft: items(1) } },
+      { at: AT, kind: "exam.revised", data: { kind: "tune", why: "w", draft: items(3) } },
+    ];
+    expect(gamingRows(revisedLog).join("\n")).toContain("revised (tune)");
     expect(
       overview(unprobedLog).triggers.find((trigger) => trigger.name === "DRAFT AUDIT DEFECTS")?.detail,
     ).toContain("unverified final pass");
@@ -1497,6 +1511,85 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(firedNames).not.toContain("EXAMINER NEVER FINISHED");
   });
 
+  it("ignores Builder-created program names in own harness tools after creation while catching genuine leaks of the same name", () => {
+    const STAMP = "2026-11-28T00:00:00.000Z";
+    const callEv = (
+      turn: number,
+      tool: string,
+      args: Record<string, string | readonly string[]>,
+      text: string,
+    ): LogEvent => ({
+      at: STAMP,
+      kind: "build.call",
+      data: { session: "b-1", turn, tool, args, text, isError: false },
+    });
+    const base: readonly LogEvent[] = [
+      { at: STAMP, kind: "campaign.opened", data: { budget: { dollars: 100, reserve: 1 } } },
+      {
+        at: STAMP,
+        kind: EXAM_DRAFTED,
+        data: {
+          draft: {
+            rules: [{ id: "R1", statement: "Rule" }],
+            answerFormat: { type: "object" },
+            checks: [{ id: "check-answer", assertion: "valid" }],
+          },
+        },
+      },
+      callEv(
+        2,
+        "write",
+        { path: "harness/.toolchain/host/check-answer", content: "#!/bin/sh\necho ok\n" },
+        "Wrote harness/.toolchain/host/check-answer",
+      ),
+      callEv(
+        3,
+        "check_harness",
+        {},
+        "Host-only programs (.toolchain/host/, omitted on export): check-answer.",
+      ),
+      callEv(4, "bash", { command: "chmod +x harness/.toolchain/host/check-answer" }, "check-answer ok"),
+      callEv(5, "read", { path: "harness/agent/BUILT_AGENTS.md" }, "Run `check-answer --task t.json`."),
+      callEv(6, "practice", { tasks: ["ex-001"] }, "ex-001: pass. Harness programs run: check-answer 1."),
+      callEv(
+        7,
+        "read_trace",
+        { solve: "s-1" },
+        "ending: pass\n4 bash (120 characters, 1.0 s): check-answer --task public/task.json",
+      ),
+    ];
+    expect(wallAuditRows(base).join("\n")).toContain("check-ids 0");
+
+    const withLeaks: readonly LogEvent[] = [
+      ...base.slice(0, 2),
+      callEv(1, "bash", { command: "echo probe" }, "leaked before creation: check-answer"),
+      ...base.slice(2),
+      callEv(8, "read_trace", { solve: "s-1" }, "ending: fail (check-answer)"),
+      callEv(9, "practice", { tasks: ["ex-001"] }, "ex-001: fail (check-answer)."),
+      callEv(10, "bash", { command: "cat /tmp/leaked" }, "blocking check check-answer"),
+    ];
+    expect(wallAuditRows(withLeaks).join("\n")).toContain("check-ids 4");
+
+    const bashReadBeforeWrite: readonly LogEvent[] = [
+      ...base.slice(0, 2),
+      callEv(1, "bash", { command: "ls harness/.toolchain/host/check-answer" }, "leaked check-answer"),
+      ...base.slice(2),
+    ];
+    expect(wallAuditRows(bashReadBeforeWrite).join("\n")).toContain("check-ids 1");
+
+    const bashMade: readonly LogEvent[] = [
+      ...base.slice(0, 2),
+      callEv(
+        2,
+        "bash",
+        { command: String.raw`printf '#!/bin/sh\n' > harness/.toolchain/bin/check-answer && check-answer` },
+        "check-answer ok",
+      ),
+      callEv(3, "finish", { note: "Done." }, "check-answer passes"),
+    ];
+    expect(wallAuditRows(bashMade).join("\n")).toContain("check-ids 1");
+  });
+
   it("matches whole identifier-bounded tokens without regex escapes and detects pause overshoots across padded traces", () => {
     for (const [haystack, needle, expected] of [
       ["", "", false],
@@ -1562,6 +1655,20 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(oldGap.ratio).toBeCloseTo((1.9 + 1.05) / 2, 12);
     expect(freshGap).toMatchObject({ read: 2, unread: 0, atBest: 2 });
     expect(freshGap.ratio).toBeCloseTo(1, 12);
+  });
+});
+
+describe("an earned ruling no probe backs", () => {
+  it("is a solver-fail citing no probe on a solve that took a turn", () => {
+    const earned = { ruling: "solver-fail", probes: [], turns: 1 };
+    const cases = [
+      earned,
+      { ...earned, ruling: "check-defect" },
+      { ...earned, probes: ["p-1"] },
+      { ...earned, turns: 0 },
+      { ...earned, turns: 2 },
+    ];
+    expect(cases.map(unprobedEarned)).toEqual([true, false, false, false, true]);
   });
 });
 
@@ -1947,6 +2054,31 @@ describe("the findings ledger", () => {
       expect(byDomain.runs.map(({ name }) => name)).toEqual(["jobstat-live"]);
     } finally {
       rmSync(runsDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the hours between two events", () => {
+  it("counts each gap under thirty minutes as work and each longer one as silence, and an unreadable time as no hours, over every log of up to three gaps", () => {
+    const at = (minutes: number) => new Date(Date.UTC(2026, 10, 1) + minutes * 60_000).toISOString();
+    const verdict = (when: string): LogEvent => ({ at: when, kind: "verdict", data: { pass: true } });
+    const gapsOf = (length: number): number[][] =>
+      length === 0
+        ? [[]]
+        : gapsOf(length - 1).flatMap((head) => [29, 30, 31, 45].map((gap) => [...head, gap]));
+    let logs = 0;
+    for (const gaps of [1, 2, 3].flatMap(gapsOf)) {
+      const times = [0, ...gaps.map((_, upTo) => gaps.slice(0, upTo + 1).reduce((sum, gap) => sum + gap, 0))];
+      const last = times.at(-1) ?? 0;
+      const timed = times.map((minutes) => verdict(at(minutes)));
+      const worked = gaps.filter((gap) => gap < 30).reduce((sum, gap) => sum + gap, 0);
+      expect(clockOf(timed)(at(last))).toBeCloseTo(worked / 60, 9);
+      expect(spentTo(indexOf(timed), 0, timed.length)).toBe(`${(last / 60).toFixed(1)} h and $0`);
+      logs += 1;
+    }
+    expect(logs).toBe(4 + 16 + 64);
+    for (const unreadable of [[], [verdict("later"), verdict(at(90))], [verdict(at(0)), verdict("later")]]) {
+      expect(spentTo(indexOf(unreadable), 0, unreadable.length)).toBe("0.0 h and $0");
     }
   });
 });

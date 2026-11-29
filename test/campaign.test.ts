@@ -243,35 +243,18 @@ describe("a campaign", () => {
     );
   });
 
-  it("takes a person's label of a held-out task: kept in the scored set, or refused as infeasible", async () => {
+  it("takes a person's label of a held-out task as infeasible, and refuses it", async () => {
     const campaign = await openCampaign(ARGS);
     const packages = campaign.packages();
-    const [kept = "", gone = ""] = taskSets(read(campaign.log)).held;
+    const [gone = ""] = taskSets(read(campaign.log)).held;
     const idOf = (version: string) => packages.get(version)?.taskId ?? "";
-    const told = await prepare(
-      "--keep",
-      idOf(kept),
-      "--infeasible",
-      idOf(gone),
-      "--note",
-      "no member carries it",
-    );
-    expect(told).toStartWith(
-      `${idOf(kept)}: kept in the scored set\n${idOf(gone)}: refused as infeasible\n5 held out, 2 released`,
-    );
+    const told = await prepare("--infeasible", idOf(gone), "--note", "no member carries it");
+    expect(told).toStartWith(`${idOf(gone)}: refused as infeasible\n5 held out, 2 released`);
     const sets = taskSets(read(campaign.log));
-    expect(sets.held).toContain(kept);
     expect(sets.states.get(gone)).toBe("refused");
     expect(
       read(campaign.log).filter(({ kind, data }) => kind === "task.state" && "reason" in data),
     ).toMatchObject([
-      {
-        data: {
-          version: kept,
-          state: "held",
-          reason: "a person read the task as feasible: no member carries it",
-        },
-      },
       {
         data: {
           version: gone,
@@ -281,11 +264,10 @@ describe("a campaign", () => {
       },
     ]);
     // A run that labels releases nothing, whatever --practice it carries: a release cannot be taken back.
-    expect(await prepare("--practice", "4", "--keep", idOf(kept))).toContain("5 held out, 2 released");
+    expect(await prepare("--practice", "4", "--infeasible", idOf(gone))).toContain("is no held-out task");
     expect(taskSets(read(campaign.log)).released).toHaveLength(2);
-    expect(await prepare("--keep", idOf(gone))).toContain("is no held-out task of this campaign");
     expect(await prepare("--infeasible", idOf(sets.released[0] ?? ""))).toContain("is no held-out task");
-    expect(await prepare("--keep", "t-99")).toContain("t-99 is no held-out task of this campaign");
+    expect(await prepare("--infeasible", "t-99")).toContain("t-99 is no held-out task of this campaign");
   });
 
   it("starts from the Starter Built Harness, and keeps it and the latest a session left, each by name", async () => {
@@ -490,10 +472,10 @@ describe("a campaign", () => {
     expect(await promote("--harness", digest.slice(0, 8))).toContain("is no harness this campaign keeps");
     const refused = await promote("--harness", digest, "--yes");
     expect(refused).toContain(
-      `the plan would not promote it now: harness ${digest.slice(0, 8)} has no comparison that read a step against the reference harness`,
+      `the plan would not promote it now: harness ${digest.slice(0, 8)} has not beaten the reference harness in a comparison yet`,
     );
     expect(refused).toContain(
-      "not promoted: a harness is promoted where a comparison against the reference read a step",
+      "not promoted: a harness is only promoted after beating the reference harness in a comparison",
     );
     expect(promotions()).toEqual([]);
     const despite = "the record is under test";
@@ -609,7 +591,7 @@ describe("the judged comparison's reserve", () => {
   it("adds its judging to the test's price, so a cap the solves alone fit refuses a judged comparison", () => {
     for (const solves of [1, 2, 3, 4]) {
       for (const held of [6, 12, 30]) {
-        const supply = { held, awaiting: 0, exhausted: 0, released: 0, faults: 0, frozen: true, billed: 1 };
+        const supply = { held, awaiting: 0, released: 0, faults: 0, frozen: true, billed: 1 };
         const scored = Math.min(12, held);
         const solvesPrice = 2 * scored * solves;
         const judging = JUDGED_TASK_DOLLARS * scored * Math.max(1, solves / 2);

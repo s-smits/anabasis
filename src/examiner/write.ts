@@ -3,14 +3,24 @@ import { Type } from "typebox";
 import { openingOf } from "../campaign/opening.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
+import { acceptedAnswers, contentOf, proposalsOf, statementOf, writtenTasks } from "../kernel/history.ts";
 import { poolOf } from "../kernel/reports.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  read,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import { objectiveOf, scoresOf, type Task, type Verdict, type Verifier } from "../kernel/verify.ts";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
+import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
@@ -21,6 +31,10 @@ import { taskHistory, measured } from "./record.ts";
 import { readReviews } from "./reviews.ts";
 import { readExamTool, type ReviseRunner, reviseTool } from "./revise.ts";
 import { FROM_FILE, fromHome, type Walls } from "./shell.ts";
+
+const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
+  [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
+);
 
 interface Terms {
   readonly id: string;
@@ -191,7 +205,7 @@ function spent(desk: Desk): boolean {
 function proposeTool(desk: Desk): AgentTool {
   const taken = (instance: Omit<Task, "taskId">, stop: AbortSignal): string | Task => {
     const content = contentOf(instance);
-    const before = desk.seen.get(content);
+    const before = desk.seen.get(content) ?? desk.seen.get(statementOf(instance));
     if (before === "now") return "An instance proposed before was not taken again.";
     if (before === "earlier") return "An instance an earlier session wrote was not taken again.";
     if (spent(desk)) return "An instance was not taken: this session can propose no further task.";
@@ -252,6 +266,75 @@ function exampleTool(tasks: () => readonly Task[]): AgentTool {
   });
 }
 
+function retireTool(desk: Desk): AgentTool {
+  return tool({
+    name: "retire_tasks",
+    description:
+      "Retire scored held-out tasks that no longer leave useful headroom on validity, rubric scores, or turn budget so comparisons focus on harder tasks. Retired tasks stay in the log for past comparisons; replace them via propose_tasks.",
+    parameters: Type.Object({
+      tasks: Type.Array(Type.String({ minLength: 1 }), {
+        minItems: 1,
+        description: "Task ids to retire from the active held-out pool.",
+      }),
+      reason: Type.String({ minLength: 1, description: "Brief domain reason these tasks lack headroom." }),
+    }),
+    execute: async (args) => {
+      const events = read(desk.request.log, CALL_KINDS);
+      const sets = taskSets(events);
+      const scored = new Set(
+        eventsOf(events, "comparison.reported").flatMap(({ event }) =>
+          Array.isArray(event.data.versions) ? event.data.versions.filter(isString) : [],
+        ),
+      );
+      const byId = new Map(
+        proposalsOf(events).flatMap(({ taskId, version }) =>
+          taskId === null ? [] : [[taskId, version] as const],
+        ),
+      );
+      const retired: string[] = [];
+      const skipped: string[] = [];
+      for (const taskId of new Set(args.tasks)) {
+        const version = byId.get(taskId);
+        if (version === undefined) {
+          skipped.push(`${taskId}: unknown task`);
+        } else if (sets.states.get(version) !== "held") {
+          skipped.push(`${taskId}: not an active held-out task`);
+        } else if (scored.has(version)) {
+          append(desk.request.log, "task.state", {
+            version,
+            state: "refused",
+            by: "examiner",
+            reason: args.reason,
+          });
+          retired.push(taskId);
+        } else {
+          skipped.push(`${taskId}: not yet scored in a comparison`);
+        }
+      }
+      const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
+      const poolNote =
+        remaining < 10
+          ? [
+              `Warning: ${plural(remaining, "active frontier task")} remain (below 10); propose harder replacements.`,
+            ]
+          : remaining > 40
+            ? [
+                `Note: ${plural(remaining, "active frontier task")} remain (above 40); consider retiring easy tasks.`,
+              ]
+            : [];
+      return text(
+        [
+          retired.length === 0
+            ? "Retired no tasks."
+            : `Retired ${plural(retired.length, "task")}: ${retired.join(", ")}.`,
+          ...skipped.map((line) => `Skipped ${line}.`),
+          ...poolNote,
+        ].join("\n"),
+      );
+    },
+  });
+}
+
 function reviewsTool(desk: Desk): AgentTool {
   return tool({
     name: "read_reviews",
@@ -267,7 +350,7 @@ function reviewsTool(desk: Desk): AgentTool {
         outcome: Type.Optional(
           Type.String({
             description:
-              "Filter by ruling, verdict, or flag (earned, check-defect, unclear, disagreed, holistic-oppose, incomplete, skipped).",
+              "Filter by ruling, verdict, or flag (solver-fail, check-defect, unclear, disagreed, holistic-oppose, incomplete, skipped).",
           }),
         ),
         limit: Type.Optional(
@@ -370,12 +453,21 @@ export function writing(
   { stop = new AbortController().signal, rest = async () => null, home }: Lent = {},
 ) {
   const { verify } = request;
-  const before = read(request.log, CALL_KINDS);
-  const openedOn = (asked: Terms, events: readonly LogEvent[]) =>
-    firstMessage(asked.contract, asked.checks, taskHistory(events, asked.tasks), asked.limits, {
+  const before = read(request.log, OPENING_KINDS);
+  const openedOn = (asked: Terms, events: readonly LogEvent[]) => {
+    const history = taskHistory(events, asked.tasks);
+    if (home !== undefined) {
+      const fresh = mkdtempSync(join(home, ".metrics-"));
+      writeFileSync(join(fresh, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
+      renameSync(join(fresh, "metrics.json"), join(home, "metrics.json"));
+      rmSync(fresh, { recursive: true });
+    }
+    return firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
+      revision: asked.revise === undefined ? "fixed" : "revisable",
     });
+  };
   let told = openedOn(request, before);
   const lineage = openingOf(before)?.parent?.lineageTasks ?? [];
   const desk: Desk = {
@@ -417,6 +509,7 @@ export function writing(
     },
     tools: [
       proposeTool(desk),
+      retireTool(desk),
       exampleTool(() => [...writtenTasks(read(desk.request.log, TRACE_KINDS)), ...desk.request.tasks]),
       reviewsTool(desk),
       ...(verify === null ? [] : [tryTool(desk, verify)]),
@@ -435,7 +528,7 @@ export function writing(
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
       Object.assign(desk, { request: next, proposed: 0, revised: false, held: [], refused: [] });
-      const events = read(next.log, CALL_KINDS);
+      const events = read(next.log, OPENING_KINDS);
       told = openedOn(next, events);
       return wakeOn(events, next.tasks, next.limits, next.revise === undefined ? "fixed" : "revisable");
     },

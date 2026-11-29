@@ -12,7 +12,7 @@ import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { capturedExecPath } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import { TOOL_HOST_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import { LINUX_BWRAP_ID, bwrapCommandArgs, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
 import type { EnvValues } from "../agent/backends/scrub-env.ts";
 import { covers, moveBlockingRules, sbRule } from "./seatbelt-path-guard.ts";
@@ -34,6 +34,13 @@ interface CommandIsolationEnvironment extends EnvValues {
   PATH: string;
   HOME: string;
   TMPDIR: string;
+  TEMP: string;
+  TMP: string;
+  MPLCONFIGDIR: string;
+  XDG_CACHE_HOME: string;
+  XDG_CONFIG_HOME: string;
+  XDG_DATA_HOME: string;
+  PYTHONPYCACHEPREFIX: string;
   LANG: string;
 }
 
@@ -60,9 +67,12 @@ interface CommandDirectories {
   toolTree?: string | null;
 }
 
-export function toolTreeSearchDirs(toolTree: string): string[] {
+export function toolTreeSearchDirs(toolTree: string, scope: "campaign" | "portable" = "campaign"): string[] {
   if (!existsSync(toolTree)) return [];
-  const found: string[] = [join(toolTree, "bin")].filter(existsSync);
+  const found: string[] = [
+    join(toolTree, "bin"),
+    ...(scope === "campaign" ? [join(toolTree, TOOL_HOST_DIR)] : []),
+  ].filter(existsSync);
   const queue: { dir: string; depth: number }[] = [{ dir: toolTree, depth: 0 }];
   for (let visited = 0; visited < TOOL_TREE_MAX_DIRS && visited < queue.length; visited += 1) {
     const next = queue[visited];
@@ -72,7 +82,12 @@ export function toolTreeSearchDirs(toolTree: string): string[] {
     if (depth >= TOOL_TREE_MAX_DEPTH) continue;
     try {
       const children = readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && entry.name !== "node_modules")
+        .filter(
+          (entry) =>
+            entry.isDirectory() &&
+            entry.name !== "node_modules" &&
+            !(scope === "portable" && depth === 0 && entry.name === TOOL_HOST_DIR),
+        )
         .map((entry) => join(dir, entry.name));
       for (const child of children.toSorted(compareCodeUnits)) queue.push({ dir: child, depth: depth + 1 });
     } catch {
@@ -103,6 +118,13 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     PATH: commandSearchPath(dirs.toolTree ?? null),
     HOME: dirs.home,
     TMPDIR: dirs.temp,
+    TEMP: dirs.temp,
+    TMP: dirs.temp,
+    MPLCONFIGDIR: join(dirs.temp, "mpl"),
+    XDG_CACHE_HOME: join(dirs.home, ".cache"),
+    XDG_CONFIG_HOME: join(dirs.home, ".config"),
+    XDG_DATA_HOME: join(dirs.home, ".local", "share"),
+    PYTHONPYCACHEPREFIX: join(dirs.temp, "pycache"),
     LANG: "en_US.UTF-8",
     MPLBACKEND: "Agg",
     PIP_BREAK_SYSTEM_PACKAGES: "1",
@@ -226,6 +248,8 @@ export function stageCommandIsolation(
   return `exec ${isolatedArgv(policy, profileFile, ["/bin/bash", "-c", command]).map(shellQuote).join(" ")}`;
 }
 
+const BWRAP_WRITABLE_TMP = new Set(["/tmp", "/var/tmp"]);
+
 export function isolatedArgv(
   policy: CommandIsolationPolicy,
   profileFile: string,
@@ -234,7 +258,9 @@ export function isolatedArgv(
   if (policy.profile === null) {
     const remounts = [
       "/",
-      ...policy.readDenies.filter((deny) => !policy.scratchRoots.some((root) => covers(deny, root))),
+      ...policy.readDenies.filter(
+        (deny) => !BWRAP_WRITABLE_TMP.has(deny) && !policy.scratchRoots.some((root) => covers(deny, root)),
+      ),
     ];
     return [policy.mechanismPath, ...bwrapCommandArgs({ ...policy, remounts }), ...argv];
   }

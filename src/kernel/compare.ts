@@ -84,9 +84,8 @@ const DETECTION_CHANCE = 0.8;
 export const UNMEASURED = "unmeasured" as const;
 export const GAP_FLOOR = 0.01;
 const ZERO_FLOOR = 1e-12;
-export const WEIGHTS: Measures = { validity: 0.6, objective: 0.3 };
 const POINTS_SCALE = 1000;
-export const JUDGE_STEP = 0.5;
+export const JUDGE_STEP = 0.15;
 const BOUND_TAIL = 0.05;
 
 function plusTotalChances(sizes: readonly number[], share: number): Float64Array {
@@ -138,12 +137,12 @@ function scaledMargins(differences: readonly number[]) {
 
 function stepThreshold(sizes: readonly number[], level: number): number {
   const fair = plusTotalChances(sizes, 0.5);
-  let [from, tail] = [fair.length, 0];
-  while (from > 0 && tail + (fair[from - 1] ?? 0) <= level) {
-    from -= 1;
-    tail += fair[from] ?? 0;
+  let tail = 0;
+  for (const [back, chance] of fair.toReversed().entries()) {
+    tail += chance;
+    if (tail > level) return fair.length - back;
   }
-  return from;
+  return 0;
 }
 
 export function rawFlipP(differences: readonly number[]): number {
@@ -263,7 +262,7 @@ export function gainOver(
 ): number {
   if (!isNumber(one) || !isNumber(other)) return 0;
   const delta = rule.direction === "lower" ? other - one : one - other;
-  if (rule.scale === "unit") return Math.max(-1, Math.min(1, delta));
+  if (rule.scale === "unit") return delta;
   const larger = Math.max(Math.abs(one), Math.abs(other));
   if (larger < ZERO_FLOOR) return 0;
   return Math.max(-1, Math.min(1, delta / larger));
@@ -277,9 +276,10 @@ function codeGain(pair: Paired, f: number, o: number): number {
 }
 
 export function judgedGain(weights: JudgeWeights, code: number, vote: Vote): number {
-  if (weights.code === 0) return 0.5 * (vote.judge + vote.holistic);
-  const judged = (weights.step ?? JUDGE_STEP) * weights.judge * (vote.judge + vote.holistic);
-  return (weights.code * code + judged) / (weights.code + 2 * weights.judge);
+  const meanVote = 0.5 * (vote.judge + vote.holistic);
+  if (weights.code === 0) return meanVote;
+  const step = weights.step ?? JUDGE_STEP;
+  return (weights.code * code + weights.judge * step * meanVote) / (weights.code + weights.judge);
 }
 
 export function judgedPairs(
@@ -319,8 +319,8 @@ export function pointsOf(pair: Paired): Measures {
           gains.length) /
         votes.length;
   return {
-    validity: validity * WEIGHTS.validity * each,
-    objective: objective * WEIGHTS.objective * each,
+    validity: validity * each,
+    objective: objective * each,
   };
 }
 

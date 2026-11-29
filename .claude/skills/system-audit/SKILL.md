@@ -5,23 +5,23 @@ description: "Use when auditing Anabasis subsystems as a whole, hunting fundamen
 
 # System audit
 
-Read-only whole-system audit at a pinned commit against `AGENTS.md` §1. Independent sessions inspect one subsystem through one lens, a challenge session tries to refute their claims, and the primary session vets every claim at source/logs before any edit. Everything is open to challenge except measurement honesty (sandbox wall and rules 3–8).
+Read-only whole-system audit at a pinned commit against `AGENTS.md` §1. Independent sessions inspect one subsystem through one lens, a challenge session tries to refute their claims, and the primary session vets every claim at source/logs before any edit. Everything is open to challenge except measurement validity (sandbox wall and rules 3–8).
 
 ## The pillars and v1.0 bar
 
-Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales in `docs/backlog/v1-bar.md`. Thresholds are fixed by the operator pre-graduation (rule 4) and never shown to seats:
+Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales in `docs/backlog/v1-bar.md`. Thresholds are fixed by the operator pre-graduation (rule 4) and never shown to seats. Read `climb` together with `outside`: a climb that holds only on the tasks promotions were chosen on, or does not lift the outside benchmark against `bareSolver`, advances neither row.
 
 | Pillar | v1.0 bar | Authoritative reader |
 | --- | --- | --- |
 | `wall` | All wall tests pass on macOS & Linux at top; 0 `sandbox-crash` in measured runs | `bun run gate` (both OSes); `close.ts` |
 | `supply` | Post-setup comparisons score ≥6 untied tasks (at 0.02); ≥1 validity-won step (or release notes objective-only climb); stronger bare solver beats weaker beyond A/A spread on opening tasks | `reading.ts --zone`; `table.ts --rows runs`; `compare-systems/scripts/systems.ts` |
 | `climb` | 6 confirmed promotions (`confirmed`, `climb.ts`) in one fresh measured `jobstat` run + replicated in a cold second domain (`v1-bar.md` #7, with `buffer` as control), with more `after` slices stepping for reference than starter | `barLines`; `starter-reads.ts`; `table.ts --rows cost` |
-| `honesty` | 95% exact upper bound on A/A false steps ≤2× level over powered A/As pooled across the release's measured campaigns, split validity vs objective-only (using Starter A/A where reference A/A is unpowered); each campaign reports all its A/As with the same bound | `trend.ts` / `table.ts --rows runs` (`falseSteps`); `barLines` |
-| `verdicts` | Pooled blind human labels: ≥30 rejections (≥8 defects), ≥3/4 defects caught, ≤1/10 earned voided (PABAK & kappa); ≥20 sampled passes (`PASS_LABELS`), ≤1/10 wrong | `tools/campaign/settle.ts` (`clears`, `agreement.ts`) |
+| `outside` | Measured `jobstat` confirmed references, run in native `pi`, beat `bareSolver` blind under the JobBench judge beyond Starter spread (and the same-sitting Starter and one-pass Builder), then ≥ Harness² `heldout`, non-decreasing along promotions | `runs bench --store`; `score.ts table`/`spread`; `trend.ts --bench` |
+| `false-positives` | 95% exact upper bound on A/A false steps ≤2× level over powered A/As pooled across the release's measured campaigns, split validity vs objective-only (using Starter A/A where reference A/A is unpowered); each campaign reports all its A/As with the same bound | `trend.ts` / `table.ts --rows runs` (`falseSteps`); `barLines` |
+| `audit` | Pooled blind human labels: ≥30 rejections (≥8 defects), ≥3/4 defects caught, ≤1/10 `solver-fail` rulings voided (PABAK & kappa); ≥20 sampled passes (`PASS_LABELS`), ≤1/10 wrong | `tools/campaign/settle.ts` (`clears`, `agreement.ts`) |
 | `grounding` | One domain invoking its pinned reference engine with 0 authored checks (`--admit-authored` unused, rule 10) | `close.ts` (`unadmitted`); `tools/eval/accept.ts` |
 | `economy` | Single-meter USD & active hours/promotion, reference solve cost ≤ Starter within spread | `close.ts`; `table.ts --rows cost`; `score.ts table` |
 | `systems` | Cheaper builtSolver matches/beats dearer bareSolver on held-out tasks (`compare-systems`) + ablation vs `programs-of:<digest>` | `compare-systems/scripts/systems.ts`; `checkpoint.ts` |
-| `outside` | Measured `jobstat` confirmed references blind under JobBench judge beside same-sitting Starter & one-pass Builder: above both beyond Starter spread, then ≥ Harness² `heldout`, non-decreasing along promotions | `score.ts table`/`spread`; `compare.ts read`; `trend.ts --bench` |
 
 ## Lenses and subsystems ([references/brief.md](references/brief.md))
 
@@ -38,7 +38,7 @@ Every lens also emits uncapped **Does not make sense** items (`path:line`, anoma
 ## Procedure (`.ana/wri/<date>-<subject>-audit-<round>/`)
 
 1. **Pin**: detach worktree at published stack top (`git worktree add --detach ../anabasis-audit-<round> <commit>`) and snapshot recent runs (`bun .claude/skills/system-audit/scripts/recent.ts --limit 16 --json > <dir>/recent-logs.json`).
-2. **Brief & run**: copy [references/brief.md](references/brief.md) to `<dir>/shared-instructions.md` (adding prior confirmed findings under **Assumed repaired**), assign 3–6 read-only sessions (including `rethink`) via [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) (`--model gpt-6.1-sol --reasoning-effort high`, `"sandbox": "read-only"`, `"search": false`) or Claude.
+2. **Brief & run**: copy [references/brief.md](references/brief.md) to `<dir>/shared-instructions.md` (adding prior confirmed findings under **Assumed repaired**), assign 3–6 read-only sessions (including `rethink`) on the backend the operator names: Claude subagents, or [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) (`"sandbox": "read-only"`, `"search": false`) when the operator names Codex. Give each session source and logs, never your own hypothesis.
 3. **Challenge & vet**: pass raw claims (reasoning stripped) to an independent read-only challenger; triage by first blocked v1.0 row; recount in `<dir>/vetting.md` (`confirmed` | `plausible` | `refuted`); report ranked findings, complexity deltas and v1.0 status.
 
 ## Related skills

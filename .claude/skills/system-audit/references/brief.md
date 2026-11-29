@@ -4,9 +4,9 @@
 
 ## Question & scope
 
-Operator question: «the operator's question, in their words». «n» independent read-only sessions each inspect one subsystem through one lens (`flaws`, `rethink`, `delete`, `factors`, `fault-tolerance`). Evaluate against pinned `AGENTS.md` §1; tag every claim with its pillar (`wall`, `supply`, `climb`, `honesty`, `verdicts`, `grounding`, `economy`, `systems`, `outside`, or `none`) and the v1.0 bar row it blocks/advances (`system-audit`). Never presume defects exist or equate missing proof with failure.
+Operator question: «the operator's question, in their words». «n» independent read-only sessions each inspect one subsystem through one lens (`flaws`, `rethink`, `delete`, `factors`, `fault-tolerance`). Evaluate against pinned `AGENTS.md` §1; tag every claim with its pillar (`wall`, `supply`, `climb`, `outside`, `false-positives`, `audit`, `grounding`, `economy`, `systems`, or `none`) and the v1.0 bar row it blocks/advances (`system-audit`). Never presume defects exist or equate missing proof with failure.
 
-**Open to question**: everything except measurement honesty (sandbox wall and rules 3–8), which requires proof that honesty stays intact. Mechanisms, prompts, defaults, readers, skills and rules stay only while their rule-13 chain holds; check whether alternatives reopen historical failures noted in head comments.
+**Open to question**: everything except measurement validity (sandbox wall and rules 3–8), which requires proof that validity stays intact. Mechanisms, prompts, defaults, readers, skills and rules stay only while their rule-13 chain holds; check whether alternatives reopen historical failures noted in head comments.
 
 ## Lens rules
 
@@ -40,8 +40,8 @@ Rate-limit waits, exhausted logins and wall-clock hours are operational conditio
 Include sections required by your lens, in order:
 - **Sketch** (`rethink`): unmodified first-principles design written before opening source.
 - **Findings** (`flaws`, optional elsewhere; ≤«3 in R1, 2 later», unpadded): pillar & v1.0 row; one-sentence typed claim (correctness fault | operational condition | observability defect | design trade-off); impact surviving assumed repairs; owner/callers/tests; runs, event locators & counts/denominators; rival explanations tested; grade (**demonstrated** | **supported** | **unproved**).
-- **Proposals** (`rethink`, `delete`, `fault-tolerance`; ≤3, ranked by capability kept per machinery removed): pillar & v1.0 row; one-sentence change; measured current cost (lines, branches, options, events, readers); what is removed/kept/sacrificed; honesty impact; decisive test + falsifying prediction.
+- **Proposals** (`rethink`, `delete`, `fault-tolerance`; ≤3, ranked by capability kept per machinery removed): pillar & v1.0 row; one-sentence change; measured current cost (lines, branches, options, events, readers); what is removed/kept/sacrificed; false-positive impact; decisive test + falsifying prediction.
 - **Does not make sense** (all lenses, uncapped): `path:line`, anomaly, one verifiable sentence.
 - **Pillars** (`factors`): row per pillar with owning fold (or `none`), conflicting restatements and refuted claims.
-- **Rule challenges**: flawed rules/defaults with evidence and honesty risk (operator decisions).
+- **Rule challenges**: flawed rules/defaults with evidence and false-positive risk (operator decisions).
 - **Works**: strongest case the system works, sound components, runs inspected/uninspected with snapshots, access limits.

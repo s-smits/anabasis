@@ -329,7 +329,7 @@ function gatesOf(where: Where): Gate[] {
         ? null
         : [`write ${blank.map((heading) => `"${heading}"`).join(", ")} in ${at(SHARED)}`];
     }),
-    gate("lanes", () => (manifests(dir).length > 0 ? null : ["", wri("lanes", " --agents 4")])),
+    gate("lanes", () => (manifests(dir).length > 0 ? null : ["", wri("lanes")])),
     gate("reports", () => {
       const owed = sessionsIn(dir).filter(
         ({ ownedPaths = [] }) => ownedPaths.length === 0 || ownedPaths.some((path) => !existsSync(path)),

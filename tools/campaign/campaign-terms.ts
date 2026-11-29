@@ -4,27 +4,20 @@
  * and the flags of each move's command. Nothing here knows who makes a move. A paid campaign needs
  * a Referee before it opens, so no rejection it counts goes unruled.
  */
+import { starterOwed } from "#src/campaign/climb.ts";
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { comparisonsOf, cutShort, type Plan } from "#src/campaign/state.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Opening, openingOf, planOf, SEATS, type Seat, TERMS } from "#src/campaign/opening.ts";
-import { ANSWERED, type ControlSignal } from "#src/campaign/signal.ts";
+import type { ControlSignal } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import {
-  append,
-  CALL_KINDS,
-  eachEvent,
-  eventsOf,
-  type LogEvent,
-  read,
-  TRACE_KINDS,
-} from "#src/kernel/log.ts";
-import { latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
@@ -40,9 +33,9 @@ import type { DraftAuditor } from "../eval/draft.ts";
 import {
   type Campaign,
   COMPARISON_OPTIONS,
-  assertCrossFamily,
+  assertKnownReviewer,
   capRead,
-  crossFamilyVendors,
+  knownReviewer,
   SESSION_OPTIONS,
   type Seated,
   solved,
@@ -262,8 +255,8 @@ function validateOpening(
     if (reviewer === null) {
       throw new Error("name --reviewer: a paid campaign needs a Referee to rule its rejections");
     }
-    if (frozenChecker(events) !== null && hasJudge(draftOf(events)?.objective) && opening.solver !== null) {
-      assertCrossFamily(reviewer.model, opening.solver.model);
+    if (frozenChecker(events) !== null && hasJudge(draftOf(events)?.objective)) {
+      assertKnownReviewer(reviewer.model);
     }
   }
   counted(
@@ -361,9 +354,7 @@ export function opened(
   };
   const attended = values.hitl ?? was?.attended ?? false;
   const revise = values.revise ?? was?.revise ?? true;
-  const crossFamily =
-    resolvedSeats.reviewer !== null && crossFamilyVendors(resolvedSeats.reviewer.model, solver.model);
-  const judged = !attended && crossFamily;
+  const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
   const opening: Opening = {
     project: projectOf(log, values.project, was),
     budget,
@@ -447,13 +438,14 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
   const wanting = tasksToAskFor(turn.events, turn.plan);
   const tasks = wanting > 0 ? String(wanting) : undefined;
   const reviewer = kind === "write" ? sharedOf(turn).reviewer : [];
-  const reviseFlag = kind === "write" && !opening.revise ? ["--no-revise"] : [];
+  const repairing = lastReports(turn.events).at(-1)?.data.reading === "check-defects";
+  const fixed = !opening.revise || (starterOwed(turn.events) && !repairing);
   return {
     args: [
       ...packOf(values),
       ...seat,
       ...reviewer,
-      ...reviseFlag,
+      ...(kind === "write" && fixed ? ["--no-revise"] : []),
       ...(kind === "draft" ? [] : flag("tasks", tasks)),
     ],
     tasks,
@@ -551,31 +543,9 @@ export function comparisonOf(decided: CompareMove, turn: Turn) {
   };
 }
 
-function readForTurn(log: string): LogEvent[] {
-  const events: LogEvent[] = [];
-  const heard = new Set<number>();
-  const words: number[] = [];
-  eachEvent(
-    log,
-    (event, index) => {
-      events.push(event);
-      if (Array.isArray(event.data.answers)) {
-        for (const at of event.data.answers) {
-          if (isNumber(at)) heard.add(at);
-        }
-      }
-      if (event.kind === "campaign.word" && ANSWERED.some((word) => word === event.data.word)) {
-        words.push(index);
-      }
-    },
-    CALL_KINDS,
-  );
-  return words.some((at) => !heard.has(at)) ? read(log) : events;
-}
-
 export function turnOf(source: TurnSource): Turn {
   const { log, values, opening, seats, held, campaign } = source;
-  const events = readForTurn(log);
+  const events = read(log);
   return {
     events,
     opening,

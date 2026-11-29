@@ -12,7 +12,7 @@ import type { Handover } from "../../../../src/campaign/summary.ts";
 import { rejected } from "../../../../src/kernel/solves.ts";
 import { isString } from "../../../../src/meta/json-shape.ts";
 import type { Rulings, Withheld } from "../models.ts";
-import { awaitingIn, type Log, once, ranIn, reportsIn, solvedIn } from "./folds.ts";
+import { type Log, once, ranIn, reportsIn, solvedIn } from "./folds.ts";
 
 const reportedIdsIn = once((log) => new Set(reportsIn(log).map(({ session }) => session)));
 
@@ -37,20 +37,20 @@ const unreportedIn = once((log) => {
 
 const withheldComparisonsIn = once((log) => {
   const held = new Set<string>();
-  const [unreported, awaiting, unsettled] = [unreportedIn(log), awaitingIn(log), unsettledIn(log)];
-  for (const { id: solve, start, ending, under } of ranIn(log)) {
+  const [unreported, unsettled] = [unreportedIn(log), unsettledIn(log)];
+  for (const { id: solve, start, ending } of ranIn(log)) {
     const id = start.comparison;
     if (!isString(id) || held.has(id) || !rejected(ending)) continue;
-    if (unreported.has(solve) || awaiting.has(under.task) || unsettled.has(solve)) held.add(id);
+    if (unreported.has(solve) || unsettled.has(solve)) held.add(id);
   }
   return held;
 });
 
-/** Why the ruling of solve `solve`, of task version `task`, is held back from both tiers; null
+/** Why the ruling of solve `solve` is held back from both tiers; null
  *  where it is not. */
-export function rulingWithheld(log: Log, solve: string, task: string): Withheld {
+export function rulingWithheld(log: Log, solve: string): Withheld {
   if (unreportedIn(log).has(solve)) return "report";
-  return awaitingIn(log).has(task) || unsettledIn(log).has(solve) ? "label" : null;
+  return unsettledIn(log).has(solve) ? "label" : null;
 }
 
 export const unsettledCount = (log: Log): number => unsettledIn(log).size;
@@ -58,6 +58,6 @@ export const unsettledCount = (log: Log): number => unsettledIn(log).size;
 export function rulingsOf(log: Log, step: Extract<Handover, { readonly step: "comparison" }>): Rulings {
   const { rulings: kinds } = step;
   return !reportedIdsIn(log).has(step.id) || withheldComparisonsIn(log).has(step.id)
-    ? { withheld: true, ruled: kinds.earned + kinds["check-defect"] + kinds.unclear }
+    ? { withheld: true, ruled: kinds["solver-fail"] + kinds["check-defect"] + kinds.unclear }
     : { withheld: false, kinds };
 }

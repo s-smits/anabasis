@@ -2,6 +2,7 @@
 // stood in, from its side, then every task under the reference's outcome on it, with its turns,
 // measures and checks ruled at fault, then the promotion; at a wake, only what came since.
 import { beforeAll, describe, expect, it } from "bun:test";
+import { firstMessage, wakeMessage } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
@@ -10,7 +11,7 @@ import type { Ending } from "../src/kernel/solve.ts";
 import { isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { condition, finish, propose, seat } from "./helpers/examiner-seat.ts";
+import { CONTRACT, condition, finish, propose, seat } from "./helpers/examiner-seat.ts";
 
 const TASK_ADMISSION = "task.gate";
 const PROPOSED = "task.proposed";
@@ -79,7 +80,12 @@ function logged() {
       session: string,
       [old, fresh]: readonly [string, string],
       ids: readonly string[],
-      more: { aside?: readonly string[]; differences?: readonly number[]; noise?: JsonObject } = {},
+      more: {
+        aside?: readonly string[];
+        differences?: readonly number[];
+        noise?: JsonObject;
+        objective?: JsonObject;
+      } = {},
     ) =>
       add("comparison.reported", {
         session,
@@ -93,6 +99,7 @@ function logged() {
         aside: (more.aside ?? []).map((id) => `v-${id}`),
         scored: { differences: [...(more.differences ?? ids.map(() => 0))] },
         noise: more.noise ?? null,
+        ...keyIfDefined("objective", more.objective),
       }),
   };
 }
@@ -132,27 +139,27 @@ describe("the tasks a writing session hears", () => {
   it("groups each task under the reference's outcome, with the turns its valid answers took, who won and on which measure, and whether a valid answer is on record", () => {
     const told = taskHistory(log.events, tasks);
     const order = [
-      "no solve",
-      "some solves",
-      "every solve",
+      "Failed every",
+      "Passed some",
+      "Passed every",
       "Not yet compared",
-      "Set aside",
-      "at fault",
+      "Awaiting human review",
+      "Quarantined",
       "practice",
     ];
     expect(told.groups.map(({ heading }) => order.findIndex((word) => heading.includes(word)))).toEqual([
       0, 1, 2, 3, 4, 5, 6,
     ]);
-    const none = block(told, "no solve");
+    const none = block(told, "Failed every");
     expect(Object.keys(none)).toEqual(["none", "unsolved"]);
     for (const [line, facts] of [
       [none.none, [VALID, "won there by the harness it was compared with on validity"]],
       [none.unsolved, [NONE, "tied there"]],
-      [block(told, "some solves").some, ["in 7 turns", "won there by the harness it was compared with"]],
-      [block(told, "every solve").every, ["in 3, 3 turns", "tied there"]],
+      [block(told, "Passed some").some, ["in 7 turns", "won there by the harness it was compared with"]],
+      [block(told, "Passed every").every, ["in 3, 3 turns", "tied there"]],
       [block(told, "Not yet compared").new, [NONE]],
-      [block(told, "Set aside").aside, [NONE]],
-      [block(told, "at fault").faulted, []],
+      [block(told, "Awaiting human review").aside, [NONE]],
+      [block(told, "Quarantined").faulted, []],
     ] as const) {
       expect(line).toBeDefined();
       for (const fact of facts) expect(line).toContain(fact);
@@ -220,10 +227,10 @@ describe("the last comparison the reference stood in", () => {
     for (const fact of [
       "c-1",
       "scored 3 tasks",
-      "the reference harness won 0, the harness it was compared with won 1, and 2 tied",
-      "valid in every solve on 1 of them, in some on 1 and in none on 1",
-      "1 more was set aside",
-      "differed on 2 of the 3",
+      "reference won 0, candidate won 1, 2 tied",
+      "Reference passed every attempt on 1, some on 1, none on 1",
+      "1 excluded pending review",
+      "Reference A/A control differed on 2 of 3 tasks, its largest margin 600; 0 of 3 comparison margins were larger.",
     ]) {
       expect(told.stood).toContain(fact);
     }
@@ -246,11 +253,27 @@ describe("the last comparison the reference stood in", () => {
     });
     log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
     const told = taskHistory(log.events, ["a", "b", "c"].map(fixture));
-    expect(told.stood).toContain(
-      "the reference harness won 2, the harness it was compared with won 1, and 0 tied",
-    );
-    expect(told.stood).toContain("valid in every solve on 2 of them, in some on 0 and in none on 1");
+    expect(told.stood).toContain("reference won 2, candidate won 1, 0 tied");
+    expect(told.stood).toContain("Reference passed every attempt on 2, some on 0, none on 1");
     expect(told.stood).not.toContain("differed");
+  });
+
+  it("counts the comparison margins larger than any A/A margin of the reference against itself", () => {
+    const cases = [
+      [[700, 50, -650], 2],
+      [[600, -600, 0], 0],
+      [[601, -601, 599], 2],
+    ] as const;
+    for (const [differences, beyond] of cases) {
+      const log = compared();
+      log.reported("c-1", ["h1", "h2"], ["a", "b", "c"], {
+        differences,
+        noise: { differences: [0, 600, -120] },
+      });
+      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).stood).toContain(
+        `its largest margin 600; ${String(beyond)} of 3 comparison margins were larger.`,
+      );
+    }
   });
 });
 
@@ -264,9 +287,9 @@ describe("the reference's measures on a task", () => {
     log.solved("c-1", "spread", "h2", [0.125, 0.375]);
     log.reported("c-1", ["h1", "h2"], ["capped", "spread"]);
     const told = taskHistory(log.events, ["capped", "spread"].map(fixture));
-    expect(block(told, "every solve").capped).toContain("in 6, 6 turns; measured 1, 1");
-    expect(block(told, "some solves").spread).toContain("in 4 turns; measured 0.875");
-    expect(block(told, "every solve").capped).not.toContain("author");
+    expect(block(told, "Passed every").capped).toContain("in 6, 6 turns; measured 1, 1");
+    expect(block(told, "Passed some").spread).toContain("in 4 turns; measured 0.875");
+    expect(block(told, "Passed every").capped).not.toContain("author");
     for (const unsaid of ["0.25", "0.5", "0.125", "0.375", "harder"]) {
       expect(JSON.stringify(told)).not.toContain(unsaid);
     }
@@ -276,23 +299,23 @@ describe("the reference's measures on a task", () => {
 describe("a check ruled at fault on a task", () => {
   it("is named on the task's line, open or in practice, and an earned, unclear or overruled one names none", () => {
     const log = logged();
-    log.hold(["open", "practice", "earned"]);
+    log.hold(["open", "practice", "solver-fail"]);
     log.add(TASK_STATE, { version: "v-practice", state: "released" });
     const ruled = (task: string, ruling: string, check: string | null) =>
       log.add("referee.finding", { solve: `s-${task}-${ruling}`, task, ruling, check, reason: SOLVER });
     ruled("open", "check-defect", "check-manifest");
     ruled("open", "check-defect", "check-manifest");
     ruled("practice", "check-defect", "check-unit");
-    ruled("earned", "earned", null);
-    ruled("earned", "unclear", null);
-    const later = { solve: "s-later", task: "earned", reason: SOLVER };
+    ruled("solver-fail", "solver-fail", null);
+    ruled("solver-fail", "unclear", null);
+    const later = { solve: "s-later", task: "solver-fail", reason: SOLVER };
     log.add("referee.finding", { ...later, ruling: "check-defect", check: "check-later" });
-    log.add("referee.finding", { ...later, ruling: "earned", check: null });
-    const told = taskHistory(log.events, ["open", "practice", "earned"].map(fixture));
+    log.add("referee.finding", { ...later, ruling: "solver-fail", check: null });
+    const told = taskHistory(log.events, ["open", "practice", "solver-fail"].map(fixture));
     const fault = "ruled at fault on an answer to it: ";
     expect(block(told, "Not yet compared").open).toEndWith(`; ${fault}check-manifest`);
     expect(block(told, "practice").practice).toBe(`practice (fixture); ${fault}check-unit`);
-    expect(block(told, "Not yet compared").earned).not.toContain(fault);
+    expect(block(told, "Not yet compared")["solver-fail"]).not.toContain(fault);
     expect(JSON.stringify(told)).not.toContain(SOLVER);
   });
 
@@ -316,7 +339,7 @@ describe("a check ruled at fault on a task", () => {
     log.reported("g-1", ["h1", "h2"], []);
     log.add("comparison.reported", {
       ...log.events.findLast(({ kind }) => kind === "comparison.reported")?.data,
-      settled: { labels: { "s-cleared": "earned", "s-blamed": "check-defect" } },
+      settled: { labels: { "s-cleared": "solver-fail", "s-blamed": "check-defect" } },
     });
     expect(named()).toEqual([false, true, true]);
   });
@@ -447,12 +470,12 @@ describe("a wake", () => {
     const woken = taskHistory(log.events, tasks, since).stood ?? "";
     const told = woken.split("\n\n");
     expect(told.map((line) => line.split(",")[0])).toEqual(["Comparison g-3", "Comparison g-5"]);
-    expect(told[0]).toContain("the reference harness won 0, the harness it was compared with won 1");
-    expect(told[1]).toContain("the reference harness won 1, the harness it was compared with won 0");
+    expect(told[0]).toContain("reference won 0, candidate won 1");
+    expect(told[1]).toContain("reference won 1, candidate won 0");
     expect(woken).not.toContain("g-4");
     const opening = taskHistory(log.events, tasks).stood ?? "";
     expect(opening).toStartWith(
-      "The last comparison the reference harness stood in, g-5, scored 0 tasks: the ",
+      "The last comparison the reference harness stood in, g-5, scored 0 tasks: reference ",
     );
     expect(opening).not.toContain("g-3");
   });
@@ -479,7 +502,14 @@ describe("a wake", () => {
     expect(lines).toEqual(taskHistory(log.events, [fixture("run")]).groups.flatMap((group) => group.lines));
     expect(lines[0]).toEndWith("; ruled at fault on an answer to it: check-unit");
     const quiet = taskHistory(log.events, tasks, log.events.length);
-    expect(quiet).toEqual({ stood: null, reviews: null, groups: [], promoted: null, refused: [] });
+    expect(quiet).toMatchObject({
+      stood: null,
+      revisionCue: null,
+      reviews: null,
+      groups: [],
+      promoted: null,
+      refused: [],
+    });
   });
 });
 
@@ -492,8 +522,9 @@ describe("a resumed comparison at a wake", () => {
     log.reported("b-1", ["h1", "h2"], ["run"]);
     const since = log.events.length;
     log.reported("b-1", ["h1", "h2"], ["run"]);
-    expect(taskHistory(log.events, [fixture("run")], since)).toEqual({
+    expect(taskHistory(log.events, [fixture("run")], since)).toMatchObject({
       stood: null,
+      revisionCue: null,
       reviews: null,
       groups: [],
       promoted: null,
@@ -514,7 +545,7 @@ describe("the largest family of a comparison the reference stood in", () => {
     log.reported("c-1", ["h1", "h2"], ["a", "b", "c", "d"]);
     const told = taskHistory(log.events, []).stood;
     expect(told).toContain("scored 4 tasks");
-    expect(told).toContain("The largest family among them held 3.");
+    expect(told).toContain("Largest family: 3 tasks.");
     // The exam holds four of that family and then five: a count over the exam would say so.
     log.hold(["later"], "wide");
     expect(taskHistory(log.events, []).stood).toBe(told);
@@ -532,22 +563,25 @@ describe("the author's answer to a task", () => {
     ] as const) {
       log.add("task.feasible", { version, session: "x-1", objective: { measure, direction: "higher" } });
     }
-    log.solved("c-1", "closed", "h1", [0.94, 0.94]);
+    log.solved("c-1", "closed", "h1", [0.94, 0.94], [4, 9]);
     log.solved("c-1", "closed", "h2", [0.25, 0.25]);
     log.solved("c-1", "open", "h1", [false, false]);
     log.solved("c-1", "open", "h2", [false, false]);
-    log.reported("c-1", ["h1", "h2"], ["closed", "open"]);
+    log.reported("c-1", ["h1", "h2"], ["closed", "open"], { objective: { direction: "higher" } });
     const told = taskHistory(log.events, ["closed", "open"].map(fixture));
-    expect(block(told, "every solve").closed).toContain(
+    expect(block(told, "Passed every").closed).toContain(
       "measured 0.94, 0.94; the author's answer measured 0.95",
     );
     // A task the reference answered in no solve has no measure of its own to set the author's beside.
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
+    expect(told.stood).toBe(
+      "The last comparison the reference harness stood in, c-1, scored 2 tasks: reference won 0, candidate won 0, 2 tied (0 decided by validity, 1 by objective). Largest family: 2 tasks. Reference passed every attempt on 1, some on 0, none on 1; 0 excluded pending review. Reference valid solves used median 6.5 turns. Reference objective mean 0.94 (mean room 0.0105263).",
+    );
   });
 });
 
-describe("a task the reference has closed", () => {
-  it("stands apart from the open ones, its turns told against the solve's budget", () => {
+describe("a task the reference passed every attempt on", () => {
+  it("reports its turns against the solve's budget under Passed every attempt", () => {
     const log = logged();
     log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
     log.hold(["shut", "open"]);
@@ -559,9 +593,32 @@ describe("a task the reference has closed", () => {
       log.reported(comparison, ["h1", "h2"], ["shut", "open"]);
     }
     const told = taskHistory(log.events, ["shut", "open"].map(fixture));
-    expect(block(told, "Closed").shut).toContain("in 6, 7 of 20 turns");
-    expect(block(told, "Closed").open).toBeUndefined();
-    expect(block(told, "some solves").open).toBeDefined();
+    expect(block(told, "Passed every").shut).toContain("in 6, 7 of 20 turns");
+    expect(block(told, "Passed every").open).toBeUndefined();
+    expect(block(told, "Passed some").open).toBeDefined();
+    expect(told.stood).toBe(
+      "The last comparison the reference harness stood in, c-2, scored 2 tasks: reference won 0, candidate won 0, 2 tied (1 decided by validity, 0 by objective). Largest family: 2 tasks. Reference passed every attempt on 1, some on 1, none on 0; 0 excluded pending review. Reference valid solves used median 7/20 turns (65% of turn budget unused).",
+    );
+  });
+
+  it("tells the median of unsorted turns past the budget as none unused, counts tied carriers, and tells no pace without a valid solve", () => {
+    const log = logged();
+    log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
+    log.hold(["valid", "scored"]);
+    log.solved("c-1", "valid", "h1", [true, true], [30, 21]);
+    log.solved("c-1", "valid", "h2", [false, false]);
+    log.solved("c-1", "scored", "h1", [0.9, 0.9], [40, 22]);
+    log.solved("c-1", "scored", "h2", [0.5, 0.5]);
+    log.reported("c-1", ["h1", "h2"], ["valid", "scored"], { objective: { direction: "higher" } });
+    const told = taskHistory(log.events, ["valid", "scored"].map(fixture)).stood;
+    expect(told).toContain("(1 decided by validity, 1 by objective)");
+    expect(told).toContain("used median 26/20 turns (0% of turn budget unused)");
+    for (const task of ["valid", "scored"]) {
+      log.solved("c-2", task, "h1", [false, false]);
+      log.solved("c-2", task, "h2", [true, true]);
+    }
+    log.reported("c-2", ["h1", "h2"], ["valid", "scored"]);
+    expect(taskHistory(log.events, ["valid", "scored"].map(fixture)).stood).not.toContain("used median");
   });
 
   it("reports mean per-item rubric scores with best author baselines and surfaces all faulty rubric modes", () => {
@@ -613,12 +670,114 @@ describe("a task the reference has closed", () => {
     log.add(TASK_STATE, { version: "v-broken", state: "disputed" });
     log.reported("c-r", ["h1", "h2"], ["graded", "missed"]);
     const told = taskHistory(log.events, ["graded", "missed", "broken"].map(fixture));
-    expect(block(told, "every solve").graded).toContain(
+    expect(block(told, "Passed every").graded).toContain(
       "rubric accuracy=0.9 (author 1), calibration=0.4 (author 0.8)",
     );
-    expect(block(told, "no solve").missed).not.toContain("rubric");
-    expect(block(told, "at fault").broken).toContain(
+    expect(block(told, "Failed every").missed).not.toContain("rubric");
+    expect(block(told, "Quarantined").broken).toContain(
       "ruled at fault on an answer to it: objective (calibration), objective (accuracy)",
     );
+    expect(told.stood).toContain("Reference item means: accuracy=0.9, calibration=0.4.");
+  });
+
+  it("surfaces revisionCue on check-defect clusters, excludes checker-only faulty verdicts, and tells it only to a session that may revise", async () => {
+    const log = logged();
+    log.hold(["a", "b", "c"]);
+    log.add("referee.finding", { solve: "s-a", task: "a", ruling: "check-defect", check: "check-a" });
+    log.add("verdict", { solve: "s-c", task: "c", kind: "faulty", check: "objective", reason: "score bad" });
+    expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).revisionCue).toBeNull();
+    log.add("referee.finding", { solve: "s-b", task: "b", ruling: "check-defect", check: "check-b" });
+    const told = taskHistory(log.events, ["a", "b", "c"].map(fixture));
+    expect(told.revisionCue).toContain("2 tasks hold Referee-ruled check defects (check-a, check-b)");
+    expect(told.revisionCue).toContain('revise_exam (kind "repair")');
+    log.solved("g-1", "a", "h1", [true]);
+    log.reported("g-1", ["h1", "h2"], ["a"]);
+    const woke = (after: number) => taskHistory(log.events, ["a", "b", "c"].map(fixture), after).revisionCue;
+    expect([woke(log.events.length), woke(log.events.length - 1)]).toEqual([null, told.revisionCue]);
+    const limits = { wallSeconds: 60, turns: 10, puts: 2 };
+    const heard = (revision: "fixed" | "revisable") => [
+      firstMessage(CONTRACT, [], told, limits, {
+        brief: null,
+        budget: null,
+        revision,
+      }),
+      wakeMessage(told, limits, revision),
+    ];
+    expect(
+      [heard("fixed"), heard("revisable")].map((both) =>
+        both.map((text) => text.includes(told.revisionCue ?? "")),
+      ),
+    ).toEqual([
+      [false, false],
+      [true, true],
+    ]);
+    const opened = await Promise.all(
+      [undefined, async () => await Promise.resolve({ accepted: false, message: "unused" })].map(
+        async (revise) => {
+          const s = seat("write", [finish]);
+          for (const event of log.events) append(s.log, event.kind, event.data);
+          await examine({
+            ...s.request,
+            tasks: ["a", "b", "c"].map((id) => ({
+              ...fixture(id),
+              publicInput: {},
+              hidden: null,
+            })),
+            revise,
+          });
+          return (s.sent[0] ?? "").includes(JSON.stringify(told.revisionCue).slice(1, -1));
+        },
+      ),
+    );
+    expect(opened).toEqual([false, true]);
+  });
+
+  it("shows one baseStarter solve as starterTrace, a valid one where any passed, and no Builder harness solve", () => {
+    const log = logged();
+    log.hold(["t1", "t2"]);
+    log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
+    log.solved("g-1", "t1", "h1", [true, false], [3, 5]);
+    log.add("solve.call", { solve: "t-1", tool: "bash", args: { command: "python3 solve.py" } });
+    log.add("solve.call", { solve: "t-2", tool: "bash", args: { command: "cat  notes.txt" } });
+    log.solved("g-1", "t1", "h-built", [true], [1]);
+    log.add("solve.call", { solve: "t-3", tool: "bash", args: { command: "SECRET_BUILDER_CMD" } });
+    log.solved("g-1", "t2", "h1", [false, false], [4, 6]);
+    const long = `run ${"x".repeat(130)}`;
+    for (const command of [long, "two", "three", "four", "five"]) {
+      log.add("solve.call", { solve: "t-5", tool: "bash", args: { command } });
+    }
+    log.add("solve.call", { solve: "t-5", tool: "bash", args: {} });
+    const unfinished = condition("v-t2", "h1");
+    log.add("solve.started", { solve: "t-open", condition: conditionId(unfinished), comparison: "g-1" });
+    const practice = { ...condition("v-t2", "h1"), side: "strong" as const };
+    log.add("condition.recorded", { id: conditionId(practice), condition: requireJsonValue(practice) });
+    log.add("solve.started", { solve: "t-practice", condition: conditionId(practice) });
+    log.add("solve.finished", { solve: "t-practice", ending: PASS, turns: 2 });
+    const told = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
+    const [first, second] = told.metrics.tasks;
+    expect([first?.starterTrace, second?.starterTrace]).toEqual([
+      { valid: true, turns: 3, tools: { bash: 1 }, firstCommands: ["python3 solve.py"] },
+      {
+        valid: false,
+        turns: 6,
+        tools: { bash: 6 },
+        firstCommands: [long.slice(0, 120), "two", "three", "four"],
+      },
+    ]);
+    expect([told.metrics.turnBudget, second]).toStrictEqual([
+      null,
+      {
+        taskId: "t2",
+        family: "fixture",
+        state: "held",
+        outcome: "Not yet compared",
+        turns: [],
+        measures: [],
+        bestAuthor: null,
+        itemMeans: {},
+        starterTrace: second?.starterTrace ?? null,
+      },
+    ]);
+    expect(JSON.stringify([first, second])).not.toContain("SECRET_BUILDER_CMD");
   });
 });

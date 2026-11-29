@@ -5,17 +5,15 @@ import {
   billedRate,
   Refused,
   refusals,
+  stopRule,
   supplyOf,
 } from "../src/campaign/admission.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, eventsOf, type LogEvent, read } from "../src/kernel/log.ts";
 import { ended, solvesIn } from "../src/kernel/solves.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { conditionOf } from "./helpers/logged-round.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
 const STARTER = "starter-h";
@@ -61,18 +59,6 @@ const stoppedLog = (extra: readonly LogEvent[] = []): LogEvent[] => [
   }),
   ...extra,
 ];
-
-const solvePair = (comparison: string, fresh: string, task: string, ending: JsonObject): LogEvent[] =>
-  ([STARTER, fresh] as const).flatMap((harness, i) => {
-    const cond = conditionOf(task, harness);
-    const id = conditionId(cond);
-    const solve = `${comparison}-${task}-${String(i)}`;
-    return [
-      ev("condition.recorded", { id, condition: requireJsonValue(cond) }),
-      ev(SOLVE_STARTED, { solve, condition: id, comparison }),
-      ev(SOLVE_FINISHED, { solve, ending }),
-    ];
-  });
 
 const WANTED = {
   target: 6,
@@ -207,7 +193,7 @@ describe("admission invariants", () => {
       seats: "paid",
       own: () => {},
     });
-    expect(stopNotes.some((n) => n.includes("going on past the plan's stop rule"))).toBe(true);
+    expect(stopNotes.some((n) => n.includes("continuing past the patience stop rule"))).toBe(true);
     expect(eventsOf(read(overrideLog), "stop.overridden")).toHaveLength(2);
     admitComparison(overrideLog, {
       id: "g-ov",
@@ -218,39 +204,7 @@ describe("admission invariants", () => {
     expect(eventsOf(read(overrideLog), "stop.overridden")).toHaveLength(2);
   });
 
-  it("reports awaiting and exhausted pool notes and enforces admitSession refusals and practice bounds", () => {
-    const setting = settingId(conditionOf("any", "any"));
-    const poolComp = (session: string, fresh: string): LogEvent[] => [
-      ev(COMP_STARTED, { session, old: STARTER, fresh, starter: STARTER }),
-      ...solvePair(session, fresh, "t-0", { outcome: "fail", kind: "no-answer" }),
-      ...solvePair(session, fresh, "t-1", { outcome: "pass" }),
-      ev(COMP_REPORTED, {
-        session,
-        old: STARTER,
-        fresh,
-        starter: STARTER,
-        setting,
-        solves: 1,
-        reading: "no-step",
-        versions: ["t-0", "t-1"],
-        scored: { wins: 0, losses: 0, ties: 2 },
-      }),
-    ];
-    const poolLog = writeLog("comp-pool", [
-      checked(),
-      ...heldTasks(8),
-      ...poolComp("g-1", "h-1"),
-      ...poolComp("g-2", "h-2"),
-    ]);
-    const poolNotes = admitComparison(poolLog, {
-      id: "g-3",
-      wanted: WANTED,
-      seats: "paid",
-      own: () => {},
-    });
-    expect(poolNotes.some((n) => n.includes("wait for a person's label"))).toBe(true);
-    expect(poolNotes.some((n) => n.includes("only as retained tasks"))).toBe(true);
-
+  it("enforces admitSession refusals and practice bounds", () => {
     const unreadNoRel = writeLog("sess-unread-0", [...heldTasks(2)]);
     expect(() => admitSession(unreadNoRel, { id: "s-0", wanted: { cap: null }, seats: "paid" })).toThrow(
       Refused,
@@ -294,5 +248,62 @@ describe("admission invariants", () => {
     });
     expect(cleanNotes.some((n) => n.includes("no task is released"))).toBe(false);
     expect(cleanNotes.some((n) => n.includes("fault(s)"))).toBe(false);
+  });
+
+  it("counts distinct harnesses compared since the epoch's last step, adding a parent's count only before any step or promotion, over every log of up to four moves", () => {
+    const moves = ["step", "flat", "again", "promote"] as const;
+    const logsOf = (length: number): (typeof moves)[number][][] =>
+      length === 0 ? [[]] : logsOf(length - 1).flatMap((head) => moves.map((one) => [...head, one]));
+    const opened = (carried: number | null) =>
+      carried === null
+        ? []
+        : [
+            ev("campaign.opened", {
+              parent: {
+                campaign: "a",
+                revised: "r",
+                kind: "tune",
+                carried: { spent: 0, sinceStep: carried, attempts: 0, tunes: 1 },
+              },
+            }),
+          ];
+    const room = { old: [1, 1, 0], fresh: [1, 1, 0], informative: { old: 1, fresh: 1 } };
+    let logs = 0;
+    for (const carried of [null, 0, 3]) {
+      for (const order of [0, 1, 2, 3, 4].flatMap(logsOf)) {
+        let previous = "h-none";
+        const names = order.map((move, at) =>
+          move === "again" || move === "promote" ? previous : (previous = `h-${String(at)}`),
+        );
+        const log = [
+          ...opened(carried),
+          ...order.flatMap((move, at) => {
+            const harness = names[at] ?? "";
+            return move === "promote"
+              ? [ev("harness.promoted", { harness: `p-${String(at)}`, from: STARTER })]
+              : [
+                  ev("build.checkpoint", { session: `b-${String(at)}`, harness }),
+                  ev(COMP_REPORTED, {
+                    session: `g-${String(at)}`,
+                    old: STARTER,
+                    fresh: harness,
+                    reading: move === "step" ? "step" : "no-step",
+                    versions: ["t-0"],
+                    scored: { wins: 0, losses: 0, ties: 1 },
+                    valid: room,
+                  }),
+                ];
+          }),
+        ];
+        const promotedAt = order.lastIndexOf("promote");
+        const epoch = order.slice(promotedAt + 1);
+        const lastStep = epoch.lastIndexOf("step");
+        const since = new Set(names.slice(promotedAt + 1).slice(lastStep + 1)).size;
+        const inherited = promotedAt === -1 && lastStep === -1 ? (carried ?? 0) : 0;
+        expect(stopRule(log).sinceStep).toBe(since + inherited);
+        logs += 1;
+      }
+    }
+    expect(logs).toBe(3 * (1 + 4 + 16 + 64 + 256));
   });
 });

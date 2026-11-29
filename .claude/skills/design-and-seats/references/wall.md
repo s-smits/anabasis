@@ -21,4 +21,10 @@ The wall is asymmetric. The Examiner observes reference outcomes and each task's
 which creates a mild feedback risk that new tasks drift towards the latest harness. Admission
 mitigates this by requiring unresolved frontier tasks on the reference harness, and the operator
 explicitly accepts the residual risk. Only the closed list in `AGENTS.md` section 1 crosses to the
-build side, and this boundary is tested byte for byte (rule 3).
+build side. Rule 3 is a perturbation invariant: changing a hidden value, check, `judge` criterion
+or held-out winner leaves every Builder and solver message byte-identical except the budget
+(`builder.test.ts`, `wall-practice.test.ts`, `judge-rubric.test.ts`). It constrains what may
+depend on hidden state, not the wording of what a seat already sees. Rewording a seat prompt, tool
+description or tool result that depends on no hidden state keeps the invariant; it is an ordinary
+engineering change, tested with `seat-view.ts` and its wall tests and judged by held-out
+comparisons, and needs no operator approval (only solver inputs and limits do, `AGENTS.md` §3).

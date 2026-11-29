@@ -5,9 +5,9 @@ task review, and promotion (`AGENTS.md` section 7).
 
 ## Rejections
 
-A verifier rejection counts as a failure only once the Auditor rules it `earned` on the basis of an
+A verifier rejection counts as a failure only once the Auditor rules it `solver-fail` (legacy logs: `earned`) on the basis of an
 answer probe that changes a refusing check's outcome (`src/audit/auditor.ts`). Otherwise the task
-is set aside until human labels settle it (`settle.ts`). If more than 3 tasks incur a check defect
+is quarantined until human labels settle it (`settle.ts`). If more than 3 tasks incur a check defect
 or an unrunnable check (`--defects`), the comparison halts because the check program requires
 inspection before spending further budget.
 
@@ -39,16 +39,13 @@ eligible when a Builder session's modified harness was evaluated against the ref
 comparison that tallied at least one task and left room, or when a session left the harness
 unchanged despite a failing practice solve. Starter comparisons and comparisons that scored no tasks
 or found no room do not increment the counter, and the stop rule never terminates a campaign that
-has earned a promotion since the counted streak.
+has won a promotion since the counted streak.
 
-## Awaiting task review
+## Tasks with no valid answer
 
-A task that receives no valid answer across two comparisons enters task review, unless a valid
-answer already exists on record (`task.feasible`: from a prior solve, an author answer verified
-under its task identifier, or a stored pack answer passing at `prepare`) or its solves were
-truncated by a deadline or context window (`poolOf`). Exhausting all model turns does not count as
-truncation because turns are the explicit budget, except when context exhaustion or a provider error
-terminated the final turn (`windowEnded`, `providerFailed`).
+A held-out task with no valid answer stays in the draw and scores as a tie until the epoch's next
+promotion takes it out of the frontier; a person refuses one for good with
+`tools/campaign/prepare.ts --infeasible <task id>`.
 
 ## Promotion
 

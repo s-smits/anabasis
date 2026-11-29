@@ -1,6 +1,6 @@
 ---
 name: codex-gpt-swarm
-description: "Use when asked for Luna or Sol sessions (`gpt-6-luna` or `gpt-6.1-sol`), a Codex swarm, parallel subagents, specific reasoning efforts, a Codex subagent from Claude Code, or later report collection. Owns the Codex execution transport (single manifest, detached launcher, one report per session, incremental draining, targeted retries) whenever another skill defines the questions; distinguish launch from wait-and-collect requests."
+description: "Use only when the operator names Codex or GPT: Luna or Sol sessions (`gpt-6-luna` or `gpt-6.1-sol`), a Codex swarm, a Codex subagent from Claude Code, or collecting such reports later. Parallel work on another backend does not trigger it. Owns the Codex execution transport (single manifest, detached launcher, one report per session, incremental draining, targeted retries) whenever another skill defines the questions; distinguish launch from wait-and-collect requests."
 ---
 
 # Codex GPT swarm
@@ -54,7 +54,7 @@ nohup bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts \
   > <scratch>/gpt.log 2>&1 &
 ```
 
-Drain incrementally with `--drain` (`reports.md` persists if the launcher dies); after `gpt_sessions.completed`, check `summary.json` (`failureKind`: `spawn` \| `rate-limit` \| `null`; `--retries` default 1, max 5). Verify exact model from each session's event log when claims depend on it. If every session fails immediately with `rate-limit` and zero spend, Codex quota is exhausted—stop scheduling Codex and route urgent work to Claude (`wri-lane` for WRI). For sporadic limits, let the batch settle and retry incomplete rows:
+Drain incrementally with `--drain` (`reports.md` persists if the launcher dies); after `gpt_sessions.completed`, check `summary.json` (`failureKind`: `spawn` \| `rate-limit` \| `null`; `--retries` default 1, max 5). Verify exact model from each session's event log when claims depend on it. If every session fails immediately with `rate-limit` and zero spend, Codex quota is exhausted: stop scheduling Codex, say so in one line, and wait for the operator to name the backend instead of moving the work to another one yourself. For sporadic limits, let the batch settle and retry incomplete rows:
 
 ```sh
 bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts --retry <output dir> --max-active 4 --start-interval-ms 5000

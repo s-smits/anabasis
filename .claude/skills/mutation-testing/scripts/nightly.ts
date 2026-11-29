@@ -2,6 +2,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -19,7 +20,7 @@ import { availableParallelism } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { type Job, mutantsOf, resultsOf, runMutants, verdictOf } from "./mutate.ts";
+import { answeredBy, type Job, LEDGER, mutantsOf, resultsOf, runMutants, verdictOf } from "./mutate.ts";
 
 const CAMPAIGN_SUITES = ["test/harness-builder.test.ts", "test/campaign-kill.test.ts", "test/climb.test.ts"];
 
@@ -72,7 +73,7 @@ const joinedPath = (path: string): string =>
     .map((part) => JSON.stringify(part))
     .join(", ");
 
-function testIndex(tree: string, depth: number) {
+function testIndex(tree: string) {
   const tests = readdirSync(join(tree, "test"))
     .filter((name) => name.endsWith(".test.ts"))
     .map((name) => `test/${name}`);
@@ -84,9 +85,8 @@ function testIndex(tree: string, depth: number) {
         return [test, seen] as const;
       }),
     );
-  const reachable = reachAt(depth);
-  const direct = depth === 1 ? reachable : reachAt(1);
-  let transitive: Map<string, Set<string>> | null = null;
+  const reachable = reachAt(Number.POSITIVE_INFINITY);
+  const direct = reachAt(1);
   const code = new Map(tests.map((test) => [test, runtimeText(tree, test)] as const));
   const named = (test: string, path: string) =>
     [path, joinedPath(path)].some((needle) => code.get(test)?.includes(needle) === true);
@@ -101,10 +101,6 @@ function testIndex(tree: string, depth: number) {
   };
   return (owner: string): string[] => {
     let matched = tests.filter((test) => reachable.get(test)?.has(owner) === true || named(test, owner));
-    if (matched.length === 0 && depth < Number.POSITIVE_INFINITY) {
-      transitive ??= reachAt(Number.POSITIVE_INFINITY);
-      matched = tests.filter((test) => transitive?.get(test)?.has(owner) === true);
-    }
     const parent = dirname(owner);
     if (matched.length === 0 && parent.includes("/")) {
       matched = tests.filter((test) => code.get(test)?.includes(joinedPath(parent)) === true);
@@ -145,7 +141,7 @@ export function planOf(tree: string, here: string, head: string, wanted: string 
     targets === null
       ? [...OWNERS.keys()].filter((owner) => existsSync(join(tree, owner)))
       : [...targets.keys()];
-  const suitesFor = testIndex(tree, targets === null ? Number.POSITIVE_INFINITY : 1);
+  const suitesFor = testIndex(tree);
   const jobs: Job[] = [];
   const untested: [string, number][] = [];
   for (const owner of owners) {
@@ -166,6 +162,33 @@ export function planOf(tree: string, here: string, head: string, wanted: string 
   return { base, jobs, untested };
 }
 
+function carryForward(tree: string, state: string, head: string, earlier: ReadonlySet<string>, job: Job) {
+  const reach = new Set(
+    [job.file, ...Object.values(job.suites).flat()].flatMap((root) => [
+      root,
+      ...within(tree, root, Number.POSITIVE_INFINITY),
+    ]),
+  );
+  const wanted = job.ids ?? new Set(mutantsOf(tree, job.file).map(({ id }) => id));
+  const have = new Set(resultsOf(job.out).map(({ id }) => id));
+  const name = slug(job.file);
+  for (const commit of earlier) {
+    const dir = join(state, commit);
+    if (commit === head || !existsSync(dir)) continue;
+    if (gitMaybe(tree, "diff", "--quiet", commit, head, "--", ...reach) === null) continue;
+    const rows = readdirSync(dir)
+      .filter(
+        (file) => file === `${name}.jsonl` || (file.startsWith(`${name}.diff-`) && file.endsWith(".jsonl")),
+      )
+      .flatMap((file) => resultsOf(join(dir, file)));
+    for (const row of rows) {
+      if (!wanted.has(row.id) || have.has(row.id) || verdictOf(row) === "unread") continue;
+      have.add(row.id);
+      appendFileSync(job.out, `${JSON.stringify(row)}\n`);
+    }
+  }
+}
+
 function deadlineOf(clock: string | null): number {
   if (clock === null) return Number.POSITIVE_INFINITY;
   const [hours = Number.NaN, minutes = Number.NaN] = clock.split(":").map(Number);
@@ -179,12 +202,15 @@ type Rows = ReturnType<typeof resultsOf>;
 
 function survivorsOf(tree: string, commit: string, rows: Rows) {
   const sources = new Map<string, string[]>();
+  const sourceOf = (file: string, line: number) => {
+    const lines = sources.get(file) ?? (gitMaybe(tree, "show", `${commit}:${file}`) ?? "").split("\n");
+    sources.set(file, lines);
+    return lines[line - 1] ?? "";
+  };
+  const answered = answeredBy(gitMaybe(tree, "show", `${commit}:${LEDGER}`) ?? "", sourceOf);
   return rows.flatMap((row) => {
-    if (verdictOf(row) !== "survived") return [];
-    if (!sources.has(row.file)) {
-      sources.set(row.file, (gitMaybe(tree, "show", `${commit}:${row.file}`) ?? "").split("\n"));
-    }
-    const source = sources.get(row.file)?.[row.line - 1]?.trim() ?? "";
+    if (verdictOf(row) !== "survived" || answered(row)) return [];
+    const source = sourceOf(row.file, row.line).trim();
     const what = `${row.label}  ${source}`;
     return [{ id: row.id, key: `${row.file}  ${what}`, line: `${row.file}:${String(row.line)}  ${what}` }];
   });
@@ -207,7 +233,9 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
   const tally = (rows: Rows, kind: string) => rows.filter((row) => verdictOf(row) === kind).length;
   const table = jobs.map(({ file, out }) => {
     const rows = resultsOf(out);
-    return [`\`${file}\``, ...["killed", "survived", "unread"].map((kind) => String(tally(rows, kind)))];
+    const open = survivorsOf(tree, head, rows).length;
+    const counts = [tally(rows, "killed"), tally(rows, "survived") - open, open, tally(rows, "unread")];
+    return [`\`${file}\``, ...counts.map(String)];
   });
   const left = new Map<string, number>();
   if (base === null && prevFull !== null) {
@@ -236,7 +264,7 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
       ? `# Nightly mutation at ${head.slice(0, 9)}`
       : `# Nightly diff mutation at ${head.slice(0, 9)} (since ${base.slice(0, 9)})`,
     "",
-    printed(["owner", "killed", "survived", "unread"], table),
+    printed(["owner", "killed", "answered", "survived", "unread"], table),
     "",
     ...untested.map(([owner, count]) => `No nearby test: \`${owner}\` (${String(count)} mutants)`),
     ...unfinished.map(
@@ -252,7 +280,7 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
   writeFileSync(join(here, "report.md"), `${lines.join("\n")}\n`);
   return {
     total: now.length,
-    survived: tally(now, "survived"),
+    survived: survivorsOf(tree, head, now).length,
     added: added.length,
     unread: tally(now, "unread"),
   };
@@ -300,6 +328,8 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
     console.log(`${head.slice(0, 9)}: 0 diff mutants since ${base.slice(0, 9)}; ${reportPath}`);
     return 0;
   }
+  const earlier = new Set([done?.commit, done?.full].filter(isString));
+  for (const job of jobs) carryForward(tree, state, head, earlier, job);
   const deadline = deadlineOf(args.value("until"));
   let finished = jobs.length === 0;
   if (!finished && Date.now() < deadline) {

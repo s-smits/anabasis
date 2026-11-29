@@ -13,7 +13,13 @@ import type { Opening } from "#src/campaign/opening.ts";
 import { formatComparisonHistory } from "#src/builder/past.ts";
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type BuildRequest, layPractice } from "#src/builder/session.ts";
-import { type Bench, endingWith, waitTool } from "#src/builder/tools.ts";
+import {
+  type Bench,
+  endingWith,
+  PRACTICE_FAULT,
+  untriedCompareNotice,
+  waitTool,
+} from "#src/builder/tools.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { contractHash } from "#src/kernel/contract.ts";
@@ -150,14 +156,14 @@ async function runAction(
     bench.halt.abort();
     return text(message);
   };
-  const spent = "The campaign move limit has been reached; the host will stop this conversation.";
-  if (context.used >= context.maxMoves) return halt(spent);
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text("The campaign has been stopped by the host.");
   const writing = context.examining;
   if (move === "examine" && writing != null) {
     return text(`Examiner session ${writing.session} is still writing.`);
   }
+  if (move === "compare") await bench.practising;
+  if (bench.fatal !== null) return text(PRACTICE_FAULT);
   if (move === "compare" && writing != null && promotedSince(read(context.log, TRACE_KINDS))) {
     await bench.within(() => writing.done);
   }
@@ -173,7 +179,6 @@ async function runAction(
     if (previous !== undefined) await bench.within(() => previous);
   }
   try {
-    if (context.used >= context.maxMoves) return halt(spent);
     if (context.failed !== null) return text("The campaign has been stopped by the host.");
     const { host } = context.seats;
     await waitPaused(context.log, context.began, context.campaign.limits.wallSeconds, {
@@ -196,7 +201,9 @@ async function runAction(
     // An action that threw with nothing written after its move never started: a refusal the Builder may
     // answer with another action.
     let begun: number | null = null;
+    const revised = new Error("the exam was revised");
     const begin = (made: JsonObject) => {
+      if (eventsOf(read(context.log, TRACE_KINDS), "exam.revised").length > 0) throw revised;
       begun = read(context.log).length + 1;
       context.used += 1;
       moved(context.log, { move, code: named ? decided.code : LED, why: named ? decided.why : CHOSE }, made);
@@ -208,6 +215,7 @@ async function runAction(
         await waitCrashed(context.log, host);
         return text(outcome.said);
       } catch (error) {
+        if (error === revised) return halt("The exam was revised; this campaign hands off to its successor.");
         // Asked before the throw is read as a refusal: a limit that ended a session before its first
         // event is no refusal, and asked again at once the action would meet the same limit.
         if (await waitOut(context.log, error, host?.sleep)) {
@@ -223,10 +231,6 @@ async function runAction(
               ? `The host refused the ${label} action: ${error.message}`
               : `The host refused the ${label} action; choose another action.`,
           );
-        }
-        if (eventsOf(read(context.log, TRACE_KINDS), "exam.revised").length > 0) {
-          bench.halt.abort();
-          return text("The exam was revised; this campaign hands off to its successor.");
         }
         context.failed = { move, why: errorMessage(error) };
         bench.halt.abort();
@@ -333,7 +337,7 @@ async function comparedOf(
     return { refused: "harness/ does not open, so it cannot be compared: check_harness says why." };
   }
   const reference = (await resolveCheckpoint(context.campaign, "--reference", PROMOTED)).digest;
-  return selectComparison({
+  const selected = selectComparison({
     events,
     plan,
     decided,
@@ -343,6 +347,9 @@ async function comparedOf(
     hasExaminer: context.seats.seated === solved || context.seats.examine !== undefined,
     examiningSession: context.examining?.session ?? null,
   });
+  if ("refused" in selected || selected.move === decided) return selected;
+  const untried = untriedCompareNotice(bench, events, working, reference);
+  return untried === null ? selected : { refused: untried };
 }
 
 const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
@@ -424,8 +431,9 @@ function halted(context: CampaignContext, bench: Bench) {
   const reading = actionTurn(context);
   const { decided } = reading;
   const waits = decided.move === "promote" && context.opening.attended;
-  const repairDue = decided.move === "examine" && decided.code === "bound";
-  if (context.used >= context.maxMoves || decided.move === "end" || waits || repairDue) bench.halt.abort();
+  if (context.used >= context.maxMoves || decided.move === "end" || decided.code === "bound" || waits) {
+    bench.halt.abort();
+  }
   return reading;
 }
 
@@ -446,6 +454,7 @@ export function campaignTools(
       execute: async (args, api, execution) => {
         const before = lastPromoted(read(context.log, TRACE_KINDS));
         const result = await made.execute(args, api, execution);
+        if (result.kind !== undefined) return result;
         if (lastPromoted(read(context.log, TRACE_KINDS)) === before || context.examining != null) {
           return result;
         }

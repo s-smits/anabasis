@@ -1,25 +1,22 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
 import { sweepOf } from "../kernel/compare.ts";
-import { append, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import {
   activePromotionAt,
   type Cap,
-  INTERRUPTED,
+  evalHeadroom,
   lastReports,
   patienceOf,
   poolOf,
-  evalHeadroom,
 } from "../kernel/reports.ts";
-import { ended, practiceRan, rejectionAside, solvesIn, standsOf } from "../kernel/solves.ts";
+import { ended, solvesIn } from "../kernel/solves.ts";
 import { sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import { isNumber } from "../meta/json-shape.ts";
 import { openingOf } from "./opening.ts";
 
 export interface Supply {
   readonly held: number;
-  readonly awaiting: number;
-  readonly exhausted: number;
   readonly released: number;
   readonly faults: number | null;
   readonly frozen: boolean;
@@ -62,7 +59,6 @@ interface Admission {
 export const EXAMINE = "tools/eval/examine.ts";
 const MARGIN = 2;
 const STARTED = "comparison.started";
-const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
 const UNREAD =
   "the campaign's checker has never been read: run tools/eval/accept.ts, which puts every control and the do-nothing answer to the checks and says what each check has been seen to do";
 const UNRELEASED = "no task is released: the Builder has nothing to practise on";
@@ -75,12 +71,10 @@ export function billedRate(solves: ReturnType<typeof ended>): number | null {
 }
 
 export function supplyOf(events: readonly LogEvent[]): Supply {
-  const { frontier, awaiting, exhausted } = poolOf(events);
+  const { frontier } = poolOf(events);
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
   return {
     held: frontier.length,
-    awaiting: awaiting.length,
-    exhausted: exhausted.length,
     released: taskSets(events).released.length,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
@@ -90,54 +84,22 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
 }
 
 export function stopRule(events: readonly LogEvent[]) {
-  const stands = standsOf(events);
-  const failed = practiceRan(events).filter(
-    (solve) => solve.ending?.outcome === "fail" && !rejectionAside(events, solve, stands),
+  const activeAt = activePromotionAt(events);
+  const reverts = eventsOf(events, "harness.reverted").filter(({ index }) => index > activeAt);
+  const floor = reverts.at(-1)?.index ?? activeAt;
+  const moves = lastReports(events).filter(
+    ({ index, data }) =>
+      index > floor &&
+      data.fresh !== data.starter &&
+      Array.isArray(data.versions) &&
+      data.versions.length > 0 &&
+      (data.reading === "step" || evalHeadroom(data) === "room"),
   );
-  const whole = ({ data }: LogEvent, harness: "changed" | "unchanged") =>
-    data.changed === (harness === "changed") && !INTERRUPTED.has(data.ended);
-  const finishes = eventsOf(events, "build.finished");
-  const starts = eventsOf(events, "build.started");
-  const changes = eventsOf(events, REFERENCE_KINDS);
-  const builtHarnesses = new Set([
-    ...eventsOf(events, "build.checkpoint").map(({ event }) => event.data.harness),
-    ...finishes.flatMap(({ event }) => (whole(event, "changed") ? [event.data.harness] : [])),
-  ]);
-  const declined = finishes.flatMap(({ index, event: each }) => {
-    if (!whole(each, "unchanged")) return [];
-    const from =
-      starts.findLast(({ index: at, event }) => at < index && event.data.session === each.data.session)
-        ?.index ?? -1;
-    const epoch = changes.findLast(({ index: at }) => at < index)?.index ?? -1;
-    return failed.some(({ started }) => started > Math.max(from, epoch) && started < index)
-      ? [{ index, step: false }]
-      : [];
-  });
-  const revertedHarnesses = new Set(
-    eventsOf(events, "harness.reverted").flatMap(({ event: { data } }) =>
-      isString(data.from) ? [data.from] : [],
-    ),
-  );
-  const pairs = new Map<string, { index: number; step: boolean; counts: boolean }>();
-  for (const { index, data } of lastReports(events)) {
-    const { old, fresh, versions } = data;
-    const tallied = asRecord(data.scored) !== null && Array.isArray(versions) && versions.length > 0;
-    if (!tallied || !isString(fresh) || !builtHarnesses.has(fresh)) continue;
-    const pair = `${fresh} ${isString(old) ? old : ""}`;
-    const earlier = pairs.get(pair);
-    const step = (earlier?.step === true || data.reading === "step") && !revertedHarnesses.has(fresh);
-    const counts = earlier?.counts === true || data.reading === "step" || evalHeadroom(data) === "room";
-    pairs.set(pair, { index: earlier?.index ?? index, step, counts });
-  }
-  const moves = [...pairs.values().filter(({ counts }) => counts), ...declined].toSorted(
-    (one, other) => one.index - other.index,
-  );
-  const epochAt = activePromotionAt(events);
-  const epoch = moves.filter(({ index }) => index > epochAt);
-  const lastStep = epoch.findLastIndex(({ step }) => step);
-  const carried = epochAt === -1 && lastStep === -1 ? (openingOf(events)?.parent?.carried.sinceStep ?? 0) : 0;
-  const sinceStep = epoch.length - 1 - lastStep + carried;
-  return { checkpoints: moves.length, sinceStep, stop: sinceStep >= patienceOf(events) };
+  const lastStep = moves.findLastIndex(({ data }) => data.reading === "step");
+  const carried = floor === -1 && lastStep === -1 ? (openingOf(events)?.parent?.carried.sinceStep ?? 0) : 0;
+  const candidates = new Set(moves.slice(lastStep + 1).map(({ data }) => data.fresh));
+  const sinceStep = candidates.size + carried + (lastStep === -1 ? reverts.length : 0);
+  return { sinceStep, stop: sinceStep >= patienceOf(events) };
 }
 
 export const comparisonFloor = (level: number): number => sweepOf(level) + MARGIN;
@@ -150,14 +112,14 @@ function sizeOf(supply: Supply, wanted: Pick<Wanted, "target" | "level" | "solve
 }
 
 function stopVerdict({ stop }: Supply, pastStop: string | undefined) {
-  const after = `${String(stop.sinceStep)} moves that could have shown a gain`;
+  const after = `${String(stop.sinceStep)} candidate harnesses compared with room left to gain, and reverts,`;
   return {
     refuses: stop.stop && pastStop === undefined,
-    why: `the campaign has had ${after} since its last standing step, and none did: its patience is spent (--patience). To go on all the same, pass --past-stop "<why>", which is logged`,
+    why: `${after} in a row since the last promotion showed no improvement (patience limit reached under --patience). Pass --past-stop "<why>" to continue anyway`,
     notes: holding([
       [
         stop.stop && pastStop !== undefined,
-        `going on past the plan's stop rule, ${after} after the last standing step: ${String(pastStop)}`,
+        `continuing past the patience stop rule (${after} since the last promotion): ${String(pastStop)}`,
       ],
     ]),
   };
@@ -168,28 +130,24 @@ export function refusals(supply: Supply, wanted: SizedWant) {
   const { cap } = wanted;
   const [size = ""] = sizeLines(scored, wanted.level);
   const price = supply.billed === null ? null : test * supply.billed + judging;
-  const askForMore = `An Examiner session writes more held-out tasks (examine, or ${EXAMINE} by hand)`;
+  const askForMore = `Wake Examiner to write more evaluation tasks (examine, or ${EXAMINE} manually)`;
   const stop = stopVerdict(supply, wanted.pastStop);
   const rows = [
     [
       "no-held",
       supply.held === 0,
-      "the log holds no held-out task to score: an Examiner session writes them (examine), or tools/campaign/prepare.ts takes a pack's tasks in",
+      "no hidden evaluation tasks are available to score: wake Examiner to write them (examine), or import a pack via tools/campaign/prepare.ts",
     ],
     [
       "held-short",
       supply.held > 0 && scored < floor,
-      `${size}. A paid comparison needs at least ${String(floor)} frontier tasks, leaving room for one set-aside task and one tie. ${askForMore}${wanted.target < floor ? `. The --target of ${String(wanted.target)} is below ${String(floor)}` : ""}`,
+      `${size}. A paid comparison needs at least ${String(floor)} active evaluation tasks, leaving room for one disputed task and one tie. ${askForMore}${wanted.target < floor ? `. The --target of ${String(wanted.target)} is below ${String(floor)}` : ""}`,
     ],
-    [
-      "unread",
-      supply.faults === null,
-      `${UNREAD}. A comparison on an unread checker pays for rejections nobody can attribute`,
-    ],
+    ["unread", supply.faults === null, `${UNREAD}. Cannot run a comparison before the checker is audited`],
     [
       "cap-short",
       cap !== null && price !== null && cap.dollars < price,
-      `the cap of $${String(cap?.dollars.toFixed(2))} is below the $${String(price?.toFixed(2))} the comparison's test alone costs, ${String(test)} solves at what this campaign's finished solves billed each: it would be cut short and read not-scored`,
+      `budget cap of $${String(cap?.dollars.toFixed(2))} is below the estimated $${String(price?.toFixed(2))} needed for ${String(test)} comparison solves (based on mean spend so far): comparison would be cut short and unscored`,
     ],
     ["stopped", stop.refuses, stop.why],
   ] as const;
@@ -199,7 +157,7 @@ export function refusals(supply: Supply, wanted: SizedWant) {
 function faultNote(supply: Supply): readonly [boolean, string] {
   return [
     (supply.faults ?? 0) > 0 && !supply.frozen,
-    `the checker's last reading holds ${String(supply.faults)} fault(s) and the operator has not frozen it: a rejection here may be the check's own (tools/eval/accept.ts)`,
+    `checker audit found ${String(supply.faults)} fault(s) and the exam is not frozen: rejections may be checker bugs (tools/eval/accept.ts)`,
   ];
 }
 
@@ -210,25 +168,14 @@ function comparisonAdmission(supply: Supply, wanted: Wanted): Admission {
   return {
     refusals: [
       ...holding([
-        [
-          cap === null,
-          "no --cap is named: a comparison is launched under a dollar cap, and one the cap cuts short reads not-scored",
-        ],
+        [cap === null, "no --cap is set: comparisons require a dollar cap to prevent unbounded spend"],
       ]),
       ...refusals(supply, wanted).map(({ why }) => why),
     ],
     notes: [
-      `${String(supply.held)} held out · ${String(supply.released)} released for practice · ${String(scored)} to score`,
+      `${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(scored)} ready to score`,
       ...sizeLines(scored, wanted.level),
       ...holding([
-        [
-          supply.awaiting > 0,
-          `${String(supply.awaiting)} held-out task(s) wait for a person's label and are not scored (tools/campaign/prepare.ts)`,
-        ],
-        [
-          supply.exhausted > 0,
-          `${String(supply.exhausted)} held-out task(s) were answered by the reference harness in every solve of their last two comparisons, with no objective telling two valid answers apart, and are scored only as retained tasks: they can only tie again or be lost`,
-        ],
         [wanted.builds && supply.released === 0, UNRELEASED],
         faultNote(supply),
         [
@@ -293,8 +240,7 @@ function admitStart(
   if (own !== null) own();
   const overridden = eventsOf(events, "stop.overridden").some(({ event }) => event.data.session === id);
   if (supply.stop.stop && pastStop !== undefined && !overridden) {
-    const { checkpoints, sinceStep } = supply.stop;
-    append(log, "stop.overridden", { session: id, reason: pastStop, checkpoints, sinceStep });
+    append(log, "stop.overridden", { session: id, reason: pastStop, sinceStep: supply.stop.sinceStep });
   }
   return [...notes];
 }

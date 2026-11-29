@@ -282,45 +282,30 @@ function wallTargetsOf(events: readonly LogEvent[]) {
   };
 }
 
-function programPathId(path: string): string | null {
-  return BUILDER_PROGRAM_FILE_RE.exec(path)?.[1] ?? null;
-}
-
 function recordBuilderPrograms(
-  created: Map<string, number>,
-  index: number,
+  created: Set<string | undefined>,
   toolName: string,
   args: ReturnType<typeof asRecord>,
 ): void {
   if (FILE_WRITERS.has(toolName)) {
-    const name = programPathId(text(args?.path));
-    if (name !== null && !created.has(name)) created.set(name, index);
+    created.add(BUILDER_PROGRAM_FILE_RE.exec(text(args?.path))?.[1]);
     return;
   }
-  if (toolName !== "bash") return;
-  for (const match of text(args?.command).matchAll(BASH_WRITE_PROGRAM_RE)) {
-    const name = match[1];
-    if (name !== undefined && !created.has(name)) created.set(name, index);
-  }
+  for (const match of text(args?.command).matchAll(BASH_WRITE_PROGRAM_RE)) created.add(match[1]);
 }
 
 function isOwnProgramMention(
-  created: ReadonlyMap<string, number>,
+  created: ReadonlySet<string | undefined>,
   call: {
-    readonly index: number;
     readonly toolName: string;
     readonly args: ReturnType<typeof asRecord>;
     readonly body: string;
   },
   id: string,
 ): boolean {
-  const { index, toolName, args, body } = call;
-  const madeAt = created.get(id);
-  if (madeAt === undefined) return false;
-  if (FILE_WRITERS.has(toolName)) {
-    return index >= madeAt && HARNESS_PATH_RE.test(text(args?.path));
-  }
-  if (index <= madeAt) return false;
+  const { toolName, args, body } = call;
+  if (!created.has(id)) return false;
+  if (FILE_WRITERS.has(toolName)) return HARNESS_PATH_RE.test(text(args?.path));
   if (toolName === "check_harness") return true;
   if (toolName === "read") return HARNESS_PATH_RE.test(text(args?.path));
   if (toolName === "bash") return BASH_HARNESS_TARGET_RE.test(text(args?.command));
@@ -337,7 +322,7 @@ function isOwnProgramMention(
 
 function wallScanOf(events: readonly LogEvent[]) {
   const { checkList, heldTasks, digestList, shortDigests } = wallTargetsOf(events);
-  const createdPrograms = new Map<string, number>();
+  const createdPrograms = new Set<string | undefined>();
   let [buildCheckIds, buildHeldTasks, buildInternalKinds, examHarnessDigests, examInternalKinds] = [
     0, 0, 0, 0, 0,
   ];
@@ -346,8 +331,8 @@ function wallScanOf(events: readonly LogEvent[]) {
     if (event.kind === "build.call") {
       const toolName = text(event.data.tool);
       const args = asRecord(event.data.args);
-      recordBuilderPrograms(createdPrograms, index, toolName, args);
-      const call = { index, toolName, args, body };
+      recordBuilderPrograms(createdPrograms, toolName, args);
+      const call = { toolName, args, body };
       if (
         body.includes("check-") &&
         checkList.some((id) => hasWholeToken(body, id) && !isOwnProgramMention(createdPrograms, call, id))

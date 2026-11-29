@@ -197,11 +197,14 @@ describe("answer and file probes", () => {
     const fileTool = probeTool(verify, TASK, ANSWER, fileRows, {
       files: [{ path: "report.txt", base64: "YmFk", text: "bad" }],
     });
-    for (const value of ['"bad"', "5"]) {
+    for (const value of ['"bad"', "5", "bad"]) {
       await expect(invoke(fileTool, { changes: [{ path: "file:report.txt", value }] })).rejects.toThrow(
         "report.txt requires a JSON string value",
       );
     }
+    await expect(invoke(tool, { changes: [{ path: SPAN, value: "bad" }] })).rejects.toThrow(
+      "value must be valid JSON text (quote strings)",
+    );
     await probe(AREA, "5");
     expect(rows.map((r) => r.moved)).toEqual([["span"], []]);
 

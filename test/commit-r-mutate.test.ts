@@ -655,7 +655,8 @@ describe("the nightly pass", () => {
     put("notes.txt", "outside every suite's reach\n");
     const head4b = commit("unrelated file");
     expect(runNightly(tree, state, ["--full"]).exitCode).toBe(0);
-    expect(rowsOf(join(state, head4b, "src_kernel_solve.jsonl"))).toStrictEqual(marked);
+    const byId = (found: readonly { id: string }[]) => found.toSorted((a, b) => a.id.localeCompare(b.id));
+    expect(byId(rowsOf(join(state, head4b, "src_kernel_solve.jsonl")))).toStrictEqual(byId(marked));
     put("test/.test-timings.json", "{broken");
     expect(runNightly(tree, join(root, "nightly-bad")).exitCode).toBe(0);
 

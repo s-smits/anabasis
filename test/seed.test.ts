@@ -213,9 +213,7 @@ describe("deduped examiner-home snapshots", () => {
     writeFileSync(join(source, "memory", "b-mem", "MEMORY.md"), "safe memory\n");
 
     const seeded = join(root, "sim-before-x2");
-    const made = seedCampaign(source, seeded, { before: "x-2" });
-    expect(made.examinerHome).toBe(true);
-    expect(made.examinerHomeFrom).toBe("x-crash-0");
+    expect(seedCampaign(source, seeded, { before: "x-2" }).before).toBe("x-2");
     expect(readFileSync(join(seeded, "memory", "b-mem", "MEMORY.md"), "utf8")).toBe("safe memory\n");
     expect(readFileSync(join(seeded, "examiner-home", "NOTES.md"), "utf8")).toBe("x-1 notes\n");
     expect(readFileSync(join(seeded, "examiner-home", "gen.py"), "utf8")).toBe("print('x-1')\n");
@@ -251,12 +249,9 @@ describe("deduped examiner-home snapshots", () => {
         row("exam.finished", { session: "x-2", ended: "supplied" }),
       ].join("\n")}\n`,
     );
-    const liveAll = seedCampaign(liveSource, join(root, "sim-live-all"), {});
-    expect(liveAll.examinerHome).toBe(true);
-    expect(liveAll.examinerHomeFrom).toBeNull();
+    seedCampaign(liveSource, join(root, "sim-live-all"), {});
     expect(readlinkSync(join(root, "sim-live-all", "examiner-home", "dangling"))).toBe("missing-target");
-    const liveEarly = seedCampaign(liveSource, join(root, "sim-live-early"), { before: "x-2" });
-    expect(liveEarly.examinerHome).toBe(false);
+    seedCampaign(liveSource, join(root, "sim-live-early"), { before: "x-2" });
     expect(existsSync(join(root, "sim-live-early", "examiner-home"))).toBe(false);
   });
 

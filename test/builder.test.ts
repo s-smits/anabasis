@@ -2468,7 +2468,12 @@ describe("harness file checks and practice task mentions", () => {
       ],
     );
     const allCalls = s.of(BUILD_CALL);
-    expect(allCalls.filter(({ tool: name }) => name === "steer")).toHaveLength(4);
+    expect(allCalls.filter(({ tool: name }) => name === "steer").map(({ isError }) => isError)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
     const said = allCalls
       .filter(({ tool: name }) => name !== "steer")
       .map(({ tool: name, text: shown }) => [name, isString(shown) ? shown : ""] as const);

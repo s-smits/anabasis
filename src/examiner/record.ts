@@ -307,12 +307,13 @@ function starterTracesOf(events: readonly LogEvent[]): Map<string, JsonObject> {
     if (solve.under.harness !== starter || solve.under.side !== "test" || solve.end === null) continue;
     if (held === undefined || passed(solve.id) || !passed(held.id)) latest.set(solve.under.task, solve);
   }
+  const wanted = new Set([...latest.values()].map(({ id }) => id));
   const tools = new Map<string, Record<string, number>>();
   const cmds = new Map<string, string[]>();
   for (const {
     event: { data },
   } of eventsOf(events, "solve.call")) {
-    if (!isString(data.solve)) continue;
+    if (!isString(data.solve) || !wanted.has(data.solve)) continue;
     const id = data.solve;
     const name = isString(data.tool) ? data.tool : "unknown";
     const counts = tools.get(id) ?? {};

@@ -11,8 +11,8 @@
  * `--jobs N` caps workers. Each place first runs every suite unmutated: a suite that fails there
  * reads `null` there, and a place where none passes takes no mutants; a suite run here that starts
  * no process reads `false`, unrun, for a mutant on a line its coverage shows it never runs. Under
- * `--stop-at-kill` a mutant tries first the suites that killed most per run and per millisecond on
- * its file so far. A place
+ * `--stop-at-kill` a mutant tries first the suites that killed on its file, most per run and per
+ * millisecond first, then the suites not yet run on it in the caller's order, then the rest. A place
  * that gives no verdict hands its mutant back and takes no more; `--until` stops taking mutants at that time. A run with
  * no pass, fail or bail count, or one past its wall (`--timeout`, at most ten times the suite's
  * unmutated time plus 30 s), records `null` rather than a kill. `report` tabulates per-file kills
@@ -397,8 +397,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         const { runs, kills } = yieldOf(name);
         return (kills + 0.1) / ((runs + 1) * Math.max(50, took.get(place)?.get(name) ?? 0));
       };
+      const rank = (name: string) => (yieldOf(name).kills > 0 ? 0 : yieldOf(name).runs === 0 ? 1 : 2);
       const order = Object.entries(job.suites).toSorted(([a], [b]) =>
-        settings.stopAtKill ? odds(b) - odds(a) : 0,
+        settings.stopAtKill ? rank(a) - rank(b) || (rank(a) === 0 ? odds(b) - odds(a) : 0) : 0,
       );
       try {
         for (const [name, paths] of order) {

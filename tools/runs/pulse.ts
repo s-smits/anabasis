@@ -476,11 +476,7 @@ async function look(
     .filter(({ run, life, before }) =>
       names.length > 0
         ? names.some((name) => run.name.includes(name))
-        : life.writing ||
-          life.kept ||
-          before?.open === true ||
-          (before?.moments?.length ?? 0) > 0 ||
-          (before === undefined && onStatus(run, "closed", Date.now() - (fileStat(run.path)?.mtimeMs ?? 0))),
+        : life.writing || life.kept || before?.open === true || (before?.moments?.length ?? 0) > 0,
     )
     .flatMap((each) => {
       const read = readLog(each.run.path);

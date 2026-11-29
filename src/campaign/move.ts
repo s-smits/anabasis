@@ -37,12 +37,7 @@ export type ScheduledAction = (
 export const short = (digest: string): string => digest.slice(0, 8);
 
 export function decidedLine(decided: ScheduledAction): string {
-  const named = (harness: string) =>
-    harness.length > 16
-      ? short(harness)
-      : harness === "starter"
-        ? "the Starter Pack"
-        : `the ${harness} harness`;
+  const named = (harness: string) => (harness === "starter" ? "the Starter Pack" : short(harness));
   const what = (): string => {
     switch (decided.move) {
       case "draft": {

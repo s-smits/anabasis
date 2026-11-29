@@ -79,7 +79,12 @@ function logged() {
       session: string,
       [old, fresh]: readonly [string, string],
       ids: readonly string[],
-      more: { aside?: readonly string[]; differences?: readonly number[]; noise?: JsonObject } = {},
+      more: {
+        aside?: readonly string[];
+        differences?: readonly number[];
+        noise?: JsonObject;
+        objective?: JsonObject;
+      } = {},
     ) =>
       add("comparison.reported", {
         session,
@@ -93,6 +98,7 @@ function logged() {
         aside: (more.aside ?? []).map((id) => `v-${id}`),
         scored: { differences: [...(more.differences ?? ids.map(() => 0))] },
         noise: more.noise ?? null,
+        ...keyIfDefined("objective", more.objective),
       }),
   };
 }
@@ -223,7 +229,7 @@ describe("the last comparison the reference stood in", () => {
       "reference won 0, candidate won 1, 2 tied",
       "Reference passed every attempt on 1, some on 1, none on 1",
       "1 excluded pending review",
-      "Reference A/A control differed on 2 of 3 tasks",
+      "Reference A/A control differed on 2 of 3 tasks, its largest margin 600; 0 of 3 comparison margins were larger.",
     ]) {
       expect(told.stood).toContain(fact);
     }
@@ -249,6 +255,24 @@ describe("the last comparison the reference stood in", () => {
     expect(told.stood).toContain("reference won 2, candidate won 1, 0 tied");
     expect(told.stood).toContain("Reference passed every attempt on 2, some on 0, none on 1");
     expect(told.stood).not.toContain("differed");
+  });
+
+  it("counts the comparison margins larger than any A/A margin of the reference against itself", () => {
+    const cases = [
+      [[700, 50, -650], 2],
+      [[600, -600, 0], 0],
+      [[601, -601, 599], 2],
+    ] as const;
+    for (const [differences, beyond] of cases) {
+      const log = compared();
+      log.reported("c-1", ["h1", "h2"], ["a", "b", "c"], {
+        differences,
+        noise: { differences: [0, 600, -120] },
+      });
+      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).stood).toContain(
+        `its largest margin 600; ${String(beyond)} of 3 comparison margins were larger.`,
+      );
+    }
   });
 });
 
@@ -641,16 +665,21 @@ describe("a task the reference passed every attempt on", () => {
     expect(told.revisionCue).toContain('revise_exam (kind "repair")');
   });
 
-  it("includes baseStarter-only starterTrace in metrics and excludes Builder harness solves", () => {
+  it("shows one baseStarter solve as starterTrace, a valid one where any passed, and no Builder harness solve", () => {
     const log = logged();
-    log.hold(["t1"]);
+    log.hold(["t1", "t2"]);
     log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
-    log.solved("g-1", "t1", "h1", [true], [3]);
+    log.solved("g-1", "t1", "h1", [true, false], [3, 5]);
     log.add("solve.call", { solve: "t-1", tool: "bash", args: { command: "python3 solve.py" } });
+    log.add("solve.call", { solve: "t-2", tool: "bash", args: { command: "cat  notes.txt" } });
     log.solved("g-1", "t1", "h-built", [true], [1]);
-    log.add("solve.call", { solve: "t-2", tool: "bash", args: { command: "SECRET_BUILDER_CMD" } });
-    const row = taskHistory(log.events, [fixture("t1")]).metrics.tasks[0];
-    expect(row?.starterTrace).toEqual({ turns: 3, tools: { bash: 1 }, commands: ["python3 solve.py"] });
-    expect(JSON.stringify(row)).not.toContain("SECRET_BUILDER_CMD");
+    log.add("solve.call", { solve: "t-3", tool: "bash", args: { command: "SECRET_BUILDER_CMD" } });
+    log.solved("g-1", "t2", "h1", [false, false], [4, 6]);
+    const [first, second] = taskHistory(log.events, [fixture("t1"), fixture("t2")]).metrics.tasks;
+    expect([first?.starterTrace, second?.starterTrace]).toEqual([
+      { valid: true, turns: 3, tools: { bash: 1 }, firstCommands: ["python3 solve.py"] },
+      { valid: false, turns: 6, tools: {}, firstCommands: [] },
+    ]);
+    expect(JSON.stringify([first, second])).not.toContain("SECRET_BUILDER_CMD");
   });
 });

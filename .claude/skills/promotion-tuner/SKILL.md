@@ -64,6 +64,22 @@ bun .claude/skills/promotion-tuner/scripts/simulate-scoring.ts \
    - *Simplification*: keeps all rightful promotions, no added A/A false step, maintains hours/promotion, lowers `reduce-complexity` metrics.
 4. Report aggregate counts, digests and campaign names only (no exam-side task measures); validate live only in a fresh run on operator approval (`AGENTS.md` §10).
 
+## Rules already swept
+
+Swept on 2026-11-29 over 505 candidate comparisons and their A/As since 2026-09-01 (`--since 2026-09-01 --from 2026-09-01`). Today's rule reads 230 steps with 7 of 306 powered A/As stepping; pooled over every release the A/A bar is met (7/395, bound 3.3%, `table.ts --rows releases`). Re-propose one of these only with evidence the sweep lacked:
+
+| Rule | Steps | A/A false steps | Verdict |
+| --- | --- | --- | --- |
+| Sign test in place of signed ranks | 203 | 6/306 | fewer steps at the same rate |
+| Fixed net-win share (wins − losses ≥ 0.25N, ≥ 0.3N) or win ratio ≥ 0.65 | 321, 288, 352 | 54/388, 31/354, 119/522 | false steps far above the bar |
+| `GAP_FLOOR` 0 (`--against`, code and judged paths) | 243 | 8/348 | +16 −3, all gains in the control domain; loses both steps on the primary domain, one starter-confirmed |
+| `GAP_FLOOR` 0.001, 0.0025, 0.005 | 240, 239, 234 | 8/347, 8/338, 8/328 | lose the same two primary-domain steps |
+| `GAP_FLOOR` 0.02, 0.05 | 217, 199 | 5/262, 4/192 | lose 13 and 34 steps (0.05 adds 3) |
+| Validity only (`objective=0`) | 33 | 0/19 | the objective carries most steps |
+| Family as the unit, or 2 tasks per family | 145, 174 | 7/212, 6/232 | fewer steps |
+
+The overlap refusal (`frontierOverlap`, `OVERLAP_LIMIT`) fired in 9 of 395 archived logs, each on a near-full redraw (8 of 8 up to 24 of 24 tasks), so it stays.
+
 ## Related skills
 
 - Scoring semantics & comparison scripts: [comparison-reading](../comparison-reading/SKILL.md)

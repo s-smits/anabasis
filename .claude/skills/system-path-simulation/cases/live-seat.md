@@ -80,6 +80,8 @@ A backend can be probed outside any campaign directly through its provider (`cla
   or hint at the desired outcome. When testing a prompt edit, that edit is the sole experimental
   variable and the seed holds every other condition constant.
 - **Keep live runs bounded and operator-approved.** Propose **1 to 2 live angles** for a small PR and **4 to 8 live angles** (covering distinct seams, domains, or controls) for a large PR or stack, run **at most 2 concurrently** on a quiet host, and launch only on the operator's word with the backend, model, login and caps the operator names (see [SKILL.md](../SKILL.md#proposing-live-angles)). Bound each angle with `--proposals` / `--turns` / `--tries` (Examiner/draft), `--moves 1 --turns` / `--practice-solves` (Builder), or `--cap` (comparisons), and replay rare (<5%) archived events model-free instead of spending \$15 to \$40 on a single draw.
+- **A seam the angle never reached is `unreached`, not `held`.** Report it with the reason (cap,
+  login, seam absent after the cut) and re-cut closer to the seam rather than counting it.
 
 Report a single live seat as a verified execution path (`exercised live`) rather than a
 statistical measurement of model performance (`AGENTS.md` rule 6). Nothing produced by a seed enters a

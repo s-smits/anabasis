@@ -18,13 +18,12 @@ within an epoch, tasks admitted since the previous comparison started, ordered d
 the contract's hash. Sibling tasks from the same authoring family are included; per-family tallies
 are printed alongside the test (`families` in the report, and `promotion-tuner` replays single-task
 family subsampling via `unit=first`), though family tallies do not gate decisions. The draw excludes
-doubted tasks and marks as **exhausted** any task that the reference solved on every rollout
-across its last two comparisons (`ownOf`). Only reference solves determine exhaustion, ensuring that
-candidate wins never alter what the Builder observes (rule 3). A task remains open whenever any
-recorded answer beats one of the reference's answers by at least `GAP_FLOOR` (`gapAgainst`). These
-thresholds live in `SIZE` and `READINGS_IN_A_ROW` (`src/kernel/size.ts`), and every predicate is
-expressed in terms of all, some, or none of a side's solves so that the logic holds for any rollout
-count.
+doubted tasks (`poolOf`, `src/kernel/reports.ts`) and tasks the Examiner retired (`retire_tasks`,
+`src/examiner/write.ts`); retiring easy tasks is the Examiner's judgement rather than a host
+threshold. A task leaves the reference room whenever any recorded answer beats one of the
+reference's answers by at least `GAP_FLOOR` (`gapAgainst`). Sizes live in `SIZE`
+(`src/kernel/size.ts`), and every predicate is expressed in terms of all, some, or none of a side's
+solves so that the logic holds for any rollout count.
 
 `scoredSet` draws only frontier tasks, written since the active promotion, so no read of a
 reference (its starter read included) scores a task a step chose. Reports keep a `retained` field

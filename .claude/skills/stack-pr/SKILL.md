@@ -28,16 +28,13 @@ One worktree per PR from pinned top SHA, with `bun install --frozen-lockfile`:
 ```sh
 git worktree add -b claude/<topic> ../anabasis-<topic> <top-head-sha>
 ```
-Never branch inside a live-run worktree (`bun run runs pulse`) or use `git stash` (salvage via `git diff --binary HEAD > <scratch>/work.patch` + `git apply --3way`). Every commit must pass checks independently (fold fixes via `--fixup` + `--autosquash`; regroup before first push). Keep hooks enabled (`bun run hooks:install`) and run `/simplify` before pushing source diffs.
+Never branch inside a live-run worktree (`bun run runs pulse`) or use `git stash` (salvage via `git diff --binary HEAD > <scratch>/work.patch` + `git apply --3way`). Every commit must pass checks independently (fold fixes via `--fixup` + `--autosquash`; regroup before first push): a fix sitting two commits above the code it repairs fails the proof of the commit beneath. Keep hooks enabled (`bun run hooks:install`) and run `/simplify` before pushing source diffs.
 
 ## 4. Run what CI runs
 
-`.github/workflows/ci.yml` runs on GitHub Actions only when dispatched by `land --merge` (or `ci-fixes` on test-only failure):
-- **Darwin**: `bun install --frozen-lockfile`, `ui:deps`, `typecheck`, `lint -- --strict`, `format:check`, `secrets`, `test`.
-- **Darwin UI**: `ui:deps`, `ui:build`, `test -- packages/ui/test`.
-- **Linux**: `bubblewrap` + unprivileged userns, `test`, `ANA_CLIMB=1 test -- test/climb.test.ts`.
+`.github/workflows/ci.yml` runs only when dispatched by `land --merge` (or `ci-fixes` on test-only failure): **darwin** (`typecheck`, `lint -- --strict`, `format:check`, `secrets`, `test`), **darwin-ui** (`ui:build`, `test -- packages/ui/test`) and **linux** (Bubblewrap `test`, `ANA_CLIMB=1 test -- test/climb.test.ts`).
 
-`bun run gate` runs both Darwin jobs locally + `tools/loc/source-policy.ts` + `simplify -- --gate` (`-- --static` limits tests to adjacent hops). Report host and pass/skip/fail counts for manual runs.
+`bun run gate` runs both Darwin jobs locally + `tools/loc/source-policy.ts` + `simplify -- --gate` (`-- --static` limits tests to adjacent hops); run it at the top before `--merge` so the one `ci.yml` dispatch per landing passes first time (budget in `local-checks`). Report host and pass/skip/fail counts for manual runs.
 
 ## 5. Publish, title & describe
 
@@ -48,10 +45,13 @@ gh pr create --draft --base <parent> --head <branch> --title "<title>" --body-fi
 ```
 
 Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate -- --static`); commits stay unproved until `bun run land -- <top> --sanitize` (`ANA_GATE_FRESH=1` bypasses tree-hash cache). Every PR opens as draft with one `importance:I0`–`I3` label and ≥1 category (`CATEGORIES`, `tools/runtime/land.ts`).
-- **Title**: imperative ≤~10 words in canonical nouns (no rationale, colon or `Ix:` prefix; keep operator titles verbatim).
+- **Title**: imperative ≤~10 words in canonical nouns (no rationale, colon, or prefix such as `Ix:`, `stackN:` or `area(scope):`; keep operator titles verbatim).
 - **Body**: open with `Stacked on #<n>.`, summary paragraph, **Problem and method** (counts/denominators, owner, related PRs, archive replay diffs), **Validation and limits** (commands, host, pass/skip/fail, evidence rung §9, untested surfaces). Update title/body on every push.
+- **Dependency upgrade**: read the changelog and the export diff first, and list in the body each upstream helper, hook or fix that lets us delete our own code, adopted or declined.
 
 ## 6. Restack, land & release notes
+
+Before `--sanitize` after a push, confirm GitHub shows the pushed head (`gh pr view <n> --json headRefOid`); a landing read straight after a push can prove the old one.
 
 When a parent moves, replay children via `git rebase --onto` or `bun run land -- <top> --sanitize`. When `stack.ts` prints `off main:`, replay onto `origin/main` on operator approval:
 ```sh
@@ -60,13 +60,17 @@ bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--yes]
 
 Merging/tagging require explicit operator approval:
 ```sh
-bun run land -- <top> [--sanitize [--watch | --from <pr>] | --merge [--tag vX.Y.Z]]
+bun run land -- <top> [--watch] [--sanitize [--from <pr>] | --merge [--alone] [--tag vX.Y.Z]]
 bun run split -- <pr> --yes   # split stack prefix (operator approval)
 ```
 
 Before `--merge`: (1) fresh proof run at top reaching 2 promotions (`run-improvement-campaign`); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`).
 
 Release notes (`gh release edit vX.Y.Z --notes-file <file>`): 550–800 words matching recent releases—opening sentences (what changed, small vs big release, proof run), `Includes **N PRs from #a to #b**, merged at \`<sha>\`.`, 3–4 subject groups with counts/PRs, and **Validation and limits** (no host/login/account names).
+
+## 7. Status reports
+
+Open every stack status with the answers the operator asks most: whether the change is on the stack yet (PR number, base, pushed head), how many PR bodies were read of how many, what is proved (`ana/commit`, gate, `ci.yml`), what is left with an estimate of time, and any armed hook or background job. Give net production lines against `origin/main` for consolidations.
 
 ## Related skills
 

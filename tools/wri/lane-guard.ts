@@ -68,7 +68,7 @@ const LIFE = new Set([
   "fetch",
   "on",
 ]);
-const PRIMARY = new Set(["start", "lanes", "collect", "synthesis", "derive", "packets", "index"]);
+const PRIMARY = new Set(["start", "lanes", "collect", "record", "synthesis", "derive", "packets", "index"]);
 
 const GIT =
   /^(?:commit|push|pull|checkout|switch|reset|rebase|merge|cherry-pick|revert|am|apply|add|rm|mv|restore|clean|stash|worktree)$/u;
@@ -94,6 +94,34 @@ const WRAPPERS = new Set([
   "sudo",
 ]);
 
+const READS = new Set([
+  "ls",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "grep",
+  "jq",
+  "cut",
+  "diff",
+  "stat",
+  "readlink",
+  "du",
+  "find",
+]);
+
+const FIND_ACTS = new Set([
+  "-delete",
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-fprint",
+  "-fprint0",
+  "-fprintf",
+  "-fls",
+]);
+
 const INTERPRETER =
   /^(?:python[\d.]*|pypy[\d.]*|pytest|perl[\d.]*|ruby|node|deno|php|Rscript|julia|lua|osascript)$/u;
 
@@ -114,7 +142,11 @@ const SED_ACTS = /(?:^|[^A-Za-z0-9])[gpiIMm0-9]*[wWe](?:\s+|$)([^;\n}]*)/gu;
 const INSTEAD = new Map([
   [
     "a command run inside a campaign",
-    "name its files by absolute path from outside it, which any reader may",
+    "`ls`, `cat`, `grep`, `jq`, `find` and the other plain readers run there; anything else names its files by absolute path from outside it",
+  ],
+  [
+    "the primary's step",
+    "check the lane's own report with `bun tools/wri/wri.ts report --out <dir> --lanes <N>`, which writes nothing",
   ],
   [
     "an interpreter naming a campaign",
@@ -376,16 +408,22 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
   const tool = basename(name);
   const inside = (dir: string) => CAMPAIGN_PATH.test(`${pathOf(dir, scope.cwd)}/`);
   const moves = tool === "cd" || tool === "pushd";
-  if (!moves && (inside(scope.cwd) || dirsOf(tool, words, plain).some(inside))) {
+  const reads = READS.has(tool) && !rest.some((word) => FIND_ACTS.has(word));
+  if (!moves && !reads && (inside(scope.cwd) || dirsOf(tool, words, plain).some(inside))) {
     return "a command run inside a campaign";
   }
   if (["bash", "sh", "zsh"].includes(tool) && rest.includes("-c")) {
     return refusalOfLine(rest.at(rest.indexOf("-c") + 1) ?? "", scope.cwd);
   }
   if (tool === "claude" || tool === "codex") return "a paid session";
-  if (tool === "find" && rest.some((word) => word === "-exec" || word === "-execdir")) {
-    const at = rest.findIndex((word) => word === "-exec" || word === "-execdir");
-    const why = commandRefusal(rest.slice(at + 1), scope);
+  const act = tool === "find" ? rest.findIndex((word) => /^-(?:exec|ok)(?:dir)?$/u.test(word)) : -1;
+  if (act !== -1) {
+    const end = rest.findIndex((word) => /^[-(!]/u.test(word));
+    const roots = end === 0 ? ["."] : rest.slice(0, end === -1 ? rest.length : end);
+    const run = rest
+      .slice(act + 1)
+      .flatMap((word) => (word.includes("{}") ? roots.map((root) => word.replaceAll("{}", root)) : [word]));
+    const why = commandRefusal(run, scope);
     if (why !== null) return why;
   }
   if (tool === "bun") {
@@ -420,6 +458,7 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
 
 function refusalOfLine(line: string, start: string): string | null {
   const known = new Map<string, string>();
+  const named: string[] = [];
   let cwd = start;
   for (const raw of commandsOf(line)) {
     const words = raw.map((word) =>
@@ -434,8 +473,12 @@ function refusalOfLine(line: string, start: string): string | null {
       const assigns = words.length === 1 || (words.length === 2 && words[0] === "export");
       if (key !== undefined && value !== undefined && assigns) known.set(key, value);
     }
-    const why = commandRefusal(words, { cwd, known });
+    const fedByPipe = words.some((word) => basename(word) === "xargs")
+      ? [...words.filter((_, at) => !["-I", "-J"].includes(words[at - 1] ?? "")), ...named]
+      : words;
+    const why = commandRefusal(fedByPipe, { cwd, known });
     if (why !== null) return why;
+    named.push(...words.filter((word) => CAMPAIGN_PATH.test(`${pathOf(word, cwd)}/`)));
     if (words[0] === "cd" || words[0] === "pushd") cwd = pathOf(words[1] ?? "~", cwd);
   }
   return null;

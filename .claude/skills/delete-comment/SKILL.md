@@ -25,13 +25,14 @@ Skip `vendor/` (ignored by `.oxlintrc.json`; governed by `AGENTS.md` §11 verbat
 
 ## 2. Categorise every non-exempt comment
 
-Read each comment in context and assign exactly one category:
+Read each comment against the code it describes, and `git grep` every name, flag and default it cites: in practice about half are slightly off. Assign exactly one category:
 
 | Category | Definition | Required action |
 | --- | --- | --- |
 | **Tautology** | Repeats what the symbol name, type signature, or adjacent code already states | Delete the comment |
 | **Stale** | Cites retired versions, v1 history, deleted files, or behaviour no longer present | Delete the comment |
 | **Excuse** | Justifies a hack, private upstream mirror, misleading filename, or compatibility shim | Delete the comment and add an actionable entry to `docs/backlog/comment-excuses.md` (or file a GitHub issue when asked) |
+| **Drifted** | States a reason the code cannot show, but names a renamed symbol, a wrong flag or default, or more than it needs | Correct it in place, shorter, keeping the author's words and plain voice; in tests keep only the reason an assertion or fixture shape does not show |
 | **Decision Record** | Captures a non-obvious architectural, statistical, security, or evaluation-wall constraint | Move the rationale into `docs/adr/NNNN-<slug>.md` (indexed in `docs/adr/README.md`) and delete the inline comment |
 
 Never delete machine-enforced comments (`SAFETY:`, core-rule `oxlint-disable`, empty `catch` explanations, shebangs, or `no fix` rule headers). Collapse any multi-line `// SAFETY:` note onto a single comment so continuation lines are not orphaned.

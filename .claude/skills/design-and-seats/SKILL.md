@@ -1,6 +1,6 @@
 ---
 name: design-and-seats
-description: "Use before editing or answering questions about src/{builder,examiner,solver,referee,harness}/, a seat's prompt, tool description, tool result, home files, HARNESS.md, the starter, or the information wall. Explains what the evaluation measures (supply, climb, honesty, verdicts, economy), the wall (rule 3), code versus model authority, what each seat may read, and the operator's decisions (AGENTS.md sections 1 to 3). seat-view.ts identifies required wall tests; examiner-view.ts and builder-view.ts print what the next session opening would receive."
+description: "Use before editing or answering questions about src/{builder,examiner,solver,audit,harness}/, a seat's prompt, tool description, tool result, home files, HARNESS.md, the starter, or the information wall. Explains what the evaluation measures (task supply, climb, false-positive rate, audit accuracy, economy), the wall (rule 3), code versus model authority, what each seat may read, and the operator's decisions (AGENTS.md sections 1 to 3). seat-view.ts identifies required wall tests; examiner-view.ts and builder-view.ts print what the next session opening would receive."
 ---
 
 # Design and seats
@@ -17,9 +17,11 @@ the source code is authoritative and the reference must be updated in the same c
 | 3. Each seat's view and tools | `references/seats.md` |
 | 3. The operator's decisions and the harness | `references/operator-and-harness.md` |
 
-Before modifying anything a Builder or solver can read, consult `wall.md` and `seats.md`, then run
-`seat-view.ts`. Before introducing a new limit, classifier, or narrower permission grant, verify it
-against `stance.md` (consequences 3, 4, and 6). Changes to a factor's reader or threshold belong
+Seat-visible text is editable: when changing anything a Builder or solver can read, check against
+`wall.md` that it depends on no hidden state, then run `seat-view.ts` and the wall tests it names.
+Prefer a file the seat edits in its home (with `bash`, `python` or `jq`) over a dedicated tool or a
+new seat, and widen a seat's freedom before narrowing it; verify any new limit, classifier, tool or
+narrower grant against `stance.md` (consequences 3, 4, and 6). Changes to a factor's reader or threshold belong
 under `question-and-factors.md` (and are audited across the system via [system-audit](../system-audit/SKILL.md)). When calibrating Examiner task difficulty (`src/examiner/difficulty.ts`, `draft.ts`, `prompt.ts`), use [examiner-complexity](../examiner-complexity/SKILL.md) and paired live-seat rounds in [system-path-simulation](../system-path-simulation/cases/optimize.md). Changes to harness components or the starter are described in
 `operator-and-harness.md` and audited through [harness-audit](../harness-audit/SKILL.md).
 

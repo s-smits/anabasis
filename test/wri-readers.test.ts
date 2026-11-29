@@ -367,7 +367,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const decoy = "| id | lanes | question |\n| --- | --- | --- |\n| Q999 | 4 | decoy outside section |";
     const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n| Q0 | 1, 20 | asked of lanes that may see no framing | none |\n\n## The moved variable\n\n${prediction}`;
     const ids = [...questions.matchAll(/^\| (Q\d+) \|/gmu)].map(([, id = ""]) => id);
-    expect(ids).toHaveLength(55);
+    expect(ids).toHaveLength(34);
     const owedBy = new Map(
       lanes.map((each) => {
         const fault =
@@ -433,7 +433,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const bucketSum = [
       ...scorecardLine.matchAll(/(\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
     ].reduce((sum, [, n]) => sum + Number(n), 0);
-    expect(bucketSum).toBe(55);
+    expect(bucketSum).toBe(34);
     expect(index).toMatch(/- Q16: [^\n]*\(conflict: lane 4 yes vs lane 7 no\)/u);
     expect(index).toMatch(/- Q20: [^\n]*no line from lane 11/u);
     expect(index).not.toContain("- Q0:");

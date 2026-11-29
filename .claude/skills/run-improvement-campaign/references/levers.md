@@ -33,7 +33,7 @@ Every `plan.md` combines defect **repairs** and evidence-backed lever **tunings*
 ## Reading, Verdicts & Economy
 | # | Lever | Owner | Trigger (`wri.ts read`) |
 | --- | --- | --- | --- |
-| R1 | Tally weights (*operator*) | `WEIGHTS`, `src/kernel/compare.ts` | `STEP CARRIERS` dominated by noise; `SAFEGUARD-9 PROMOTION BEYOND VALIDITY` |
+| R1 | Judge step (*operator*) | `JUDGE_STEP`, `src/kernel/compare.ts` | `STEP CARRIERS` dominated by judge steps; `SAFEGUARD-9 PROMOTION BEYOND VALIDITY` |
 | R2 | Objective gap floor (*operator*) | `GAP_FLOOR`, `src/kernel/compare.ts` | `REFERENCE AGAINST ITSELF` splits >1%; `MARGINS INSIDE THE NOISE` |
 | R3 | Solves/side & alpha (*operator*) | `SIZE`, `src/kernel/size.ts` | underpowered untied counts; `UNDERPOWERED NO-STEPS` |
 | R4 | Starter confirmation timing (*operator*) | `heldSince`, `src/campaign/scheduler.ts` | `PROMOTION UNCONFIRMED`; excessive epoch hours confirming |

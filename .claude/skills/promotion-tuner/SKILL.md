@@ -11,9 +11,9 @@ Evaluates alternative scoring and promotion rules off-policy against archived so
 
 | Parameter | Production owner | `--try` knob |
 | --- | --- | --- |
-| Validity & objective weights | `WEIGHTS`, `src/kernel/compare.ts` | `validity=`, `objective=` |
+| Validity & objective weights | unweighted sum in `differenceOf` / `pointsOf`, `src/kernel/compare.ts` | `validity=`, `objective=` |
 | Resource metric as gain or guard | none in production | `bill=`, `turns=`, `seconds=` (`when=`, `side=`, `lead=`, `floor=`); `mostBill=`, `mostTurns=`, `mostSeconds=` |
-| Objective gap floor & gain curve | `GAP_FLOOR`, `gainOver`, `pointsOf` (judged tasks floor code gain before `judgedGain`, `JUDGE_STEP = 0.25`, equal-weight `holistic`, and keep production's objective under `room`/`gain`) | `room=`, `gain=` |
+| Objective gap floor & gain curve | `GAP_FLOOR`, `gainOver`, `pointsOf` (judged tasks floor code gain before `judgedGain`, `JUDGE_STEP`, equal-weight `holistic`, and keep production's objective under `room`/`gain`) | `room=`, `gain=` |
 | Test, unit & inclusion | `flipP` (exact Wilcoxon signed-rank), one-sided `isSignificant`, `pairsOf` | `test=` (`rank`\|`flip`\|`sign`; `STANDARD` tests `sign` and `flip` against `rank`), `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
 | Custom rule or worktree | | `--mechanism <file>`, `--against <worktree>` (loads `isSignificant`, pre-`a6567557a` `readsStep`, and `stepOf`) |
 
@@ -29,7 +29,7 @@ bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts \
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts \
   [--tree <worktree>] [--logs <dir>] [--since <date>] [--name <campaign>]... [--totals]
 
-# 3. Per-run, per-promotion, repriced-cost or per-release honesty tables
+# 3. Per-run, per-promotion, repriced-cost or per-release false-positive tables
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/table.ts \
   [--rows recent|runs|promotions|cost|releases] [--since <date>] [--name <part>]... [--last 20] \
   [--has <text>]... [--holds <commit>]... [--format md|tsv] [--runs <dir>]
@@ -60,7 +60,7 @@ bun .claude/skills/promotion-tuner/scripts/simulate-scoring.ts \
 1. Pre-register predictions in `.ana/wri/<date>-<what>/`.
 2. Verify baseline reconciliation, then sweep via `--try`, `--mechanism` or `--against`.
 3. Judge against an explicit bar:
-   - *Gain*: promotions up or hours/promotion down, A/A false steps no more than the tree's and their exact bound within the honesty bar, no added step contradicted on repeat.
+   - *Gain*, in this order: (a) more starter confirmations on post-promotion tasks alone (`starter-reads.ts`, comparison-reading), since promotions won on the tasks they were chosen on are selection; (b) no loss on the outside benchmark against `bareSolver` for the digests the rule adds (`trend.ts --bench <store>`); only then (c) promotions up or hours/promotion down. A/A false steps no more than the tree's, their exact bound within the false-positive bar, and no added step contradicted on repeat. A rule that adds promotions only on judged runs, where each difference is one `JUDGE_STEP`, needs (b) before it counts.
    - *Simplification*: keeps all rightful promotions, no added A/A false step, maintains hours/promotion, lowers `reduce-complexity` metrics.
 4. Report aggregate counts, digests and campaign names only (no exam-side task measures); validate live only in a fresh run on operator approval (`AGENTS.md` §10).
 

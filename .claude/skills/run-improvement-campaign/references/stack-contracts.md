@@ -48,7 +48,7 @@ Key events: campaign.opened (judged, attended, seats, solver, budget), campaign.
 **What must all hold:**
 - The run opens in a clean, dedicated worktree at one published commit (`treeFault` rejects the main checkout and `ana-followed` trees); every planned fix is an ancestor of the launch commit.
 - Every seat runs on the exact backend and model named at launch with zero silent fallback, and the target host holds live auth for every named family.
-- When a cross-family reviewer is seated (`reviewer.family !== solver.family`), Examiner sees the full Unified Rubric during `d-1` (and `revise_exam`) and chooses dynamically whether the domain needs `kind: "judge"` items or stays `$0` code-only, with unattended openings auto-admitting judged items (`judged = !attended && crossFamily`). When seats are same-family (`rubricLaneOf` returns `"code-only"`), `draft_exam` and `revise_exam` keep the schema code-only and fail closed on `kind: "judge"` inside the session before audit or `exam.drafted`.
+- When a first-party reviewer is seated (`knownReviewer`, any vendor in `FIRST_PARTY_VENDORS`, the solver's family included), Examiner sees the full Unified Rubric during `d-1` (and `revise_exam`) and chooses dynamically whether the domain needs `kind: "judge"` items or stays `$0` code-only, with unattended openings auto-admitting judged items (`campaign-terms.ts`: `judged = !attended && knownReviewer(reviewer)`). With no reviewer or an unknown vendor (`rubricLaneOf` returns `"code-only"`), `draft_exam` and `revise_exam` keep the schema code-only and fail closed on `kind: "judge"` inside the session before audit or `exam.drafted`.
 - Workspace-bearing seats (Solver, Builder, and walled Examiner) launch with `cwd === dirs.home` while private runtime state (`HOME`, `CLAUDE_CONFIG_DIR`) stays outside `dirs.home`, preventing relative-path write refusals. (The Auditor/Referee has no workspace and runs in its private `home`.)
 
 **Verify with:** `bun run runs source <run>`, `bun tools/runs/degradations.ts <run>`, `bun run runs active --here --codex`, `bun run test -- test/claude-backend.test.ts test/runs-placement.test.ts`.
@@ -153,7 +153,7 @@ Key events: solve.started, solve.turn, solve.call, solve.compacted, solve.finish
 
 ---
 
-## Stage 6. Offline verification, rejection adjudication, and cross-family judging
+## Stage 6. Offline verification, rejection adjudication, and first-party judging
 
 ```ts
 Input:  { submission, hiddenTask, frozenChecks, contract, (when hasJudge) blindedValidPair }
@@ -167,7 +167,7 @@ Key events: verdict, referee.turn, referee.call, referee.compacted, referee.find
 **What must all hold:**
 - The Verifier runs completely offline via `isolatedArgv` (`src/kernel/verify.ts`, bypassing `src/tools/command.ts` and never setting `BASH_ENV`), never executes harness code, and returns finite `[0, 1]` item scores (no NaN or silent `Number("") === 0` vacuous passes).
 - Reproducible rejections are adjudicated before entering failure denominators; `earned` rulings carry real `probe_check` evidence rather than restating the check or compacting into zero-probe `unclear`.
-- When `hasJudge(contract.objective)` holds, cross-family `referee.pair` executes live (`> 0` events), runs both swapped orderings (`A/B` and `B/A`), scores one criterion per vote, and combines criterion votes with equal-weight rubric-free `holistic` judgement (which never sees hidden values).
+- When `hasJudge(contract.objective)` holds, first-party `referee.pair` executes live (`> 0` events), runs both swapped orderings (`A/B` and `B/A`), scores one criterion per vote, and combines criterion votes with equal-weight rubric-free `holistic` judgement (which never sees hidden values).
 - Rejection and pass accuracy are calibrated against blind human labels (`settle.ts`, `agreement.ts`) rather than trusting self-consistent checks alone.
 
 **Verify with:** `wri.ts reader checks`, `reader rejections`, `reader scores`, `bun tools/campaign/settle.ts`, `bun run test -- test/review.test.ts test/judge-rubric.test.ts`.
@@ -189,7 +189,7 @@ Key events: comparison.started, comparison.reported, harness.promoted, harness.r
 ```
 
 **What must all hold:**
-- Both arms solve held-out tasks afresh (no cached solves); outcomes, exclusions, and `pointsOf` / `WEIGHTS` / `GAP_FLOOR` / `isSignificant` scoring follow `AGENTS.md` §7 (cost never enters scores).
+- Both arms solve held-out tasks afresh (no cached solves); outcomes, exclusions, and `pointsOf` / `JUDGE_STEP` / `GAP_FLOOR` / `isSignificant` scoring follow `AGENTS.md` §7 (cost never enters scores).
 - Every promotion faces an owed starter comparison (`scheduler.ts`) on unseen `written-after` tasks before counting as confirmed; a failing starter read reverts cleanly (`harness.reverted`), and unchanged digests are not re-compared to fish past alpha.
 - Pooled A/A false steps remain inside the statistical bar (`95%` exact upper bound `<= 2 * alpha`), and winning margins clear within-task rollout noise (`A/A` self-difference) with adequate sample power (`detectable`).
 - Operator pauses (`campaign.word`, `runs pause --after reported`) land cleanly after the owed starter read, `stopRule` (`admission.ts`) halts fruitless loops honestly, and every finished run records an explicit `campaign.ended` reason.

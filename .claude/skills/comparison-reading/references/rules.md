@@ -9,9 +9,10 @@ additional commentary are omitted.
 
 - **3. The wall.** The core regression tests are "what crosses to the Builder" in
   `test/builder.test.ts` and "tells the Builder the same whichever held-out task was won" in
-  `test/builder-led.test.ts`. The rule governs the entire build side, covering prompts, tool
-  descriptions, tool results, home directory files, and practice task selection; any pull request
-  modifying those surfaces must explain how it verified the wall. The Examiner's asymmetric view is
+  `test/builder-led.test.ts`. The rule is a perturbation invariant: changing a hidden value, check,
+  `judge` criterion or held-out winner must leave build-side messages byte-identical. It does not
+  freeze wording; prompts, tool descriptions, results, home files and practice selection may change
+  freely, and a pull request touching them says which wall test it ran. The Examiner's asymmetric view is
   documented in `design-and-seats` (`seats.md`).
 
 - **4. Terms first.** The task list, rollout count per side, significance level, dollar cap, and

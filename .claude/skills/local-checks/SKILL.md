@@ -19,6 +19,8 @@ GitHub Actions runs `ci.yml` exclusively (dispatched by `bun run land -- <top> -
 
 `--no-verify` bypasses the pre-push hook and its pending reset.
 
+**Actions budget: one `ci.yml` run per stack landing, under $100 a month.** `land --merge` reuses a run already on the top's head and reruns only the jobs no runner took, so extra runs come from a first run that fails (then `ci-fixes` runs only the failed files) or a top head that moved after its run. Run `bun run gate` at the top first, read flaky failures (the climb simulation, seat-process tests) before re-dispatching, and do not restack a proved top between its `ci.yml` run and `--merge`. A by-hand `gh workflow run ci.yml` is for a Linux-only surface or the operator's word. Read the count with `actions.ts --hours 720` before and after any change to where checks run.
+
 ## Host routing (`tools/runtime/router/`, installed via `router/install.ts`)
 
 - `bun run test|typecheck|lint|secrets|gate` and `bun test`: unset `ANA_CHECK_HOST` = `auto`—probes 1m load/core across local + `ANA_HOSTS` (`tools/runs/load.ts`, 5s timeout `ANA_RUNNER_PICK_WAIT`) and picks the least-loaded free slot (falls back to local if no hosts configured). `ANA_CHECK_HOST=here` forces local; naming a host targets it directly. `ANA_CHECK_HOST=all` splits `test` into chunks of like recorded time (`test/.test-timings.json`; unknown files weigh the median), two per slot, over the places under 0.5 1m load/core (the least loaded where none is), moving a chunk elsewhere on no verdict; other tasks run as `auto` over those places.

@@ -12,7 +12,9 @@
  * order with the kind beside each, a line, at the log's line numbers, with every string over 80 characters cut and a digest shortened (`--full` lifts both), or
  * counts one field's values. `solves` prints one row a solve from the folds (`indexOf`,
  * `folds.ts`): its comparison is the one its start names or the fold's window for an older report,
- * never the comparison that started last, and its `--where` and `--count-by` name its columns. `trace` names the `slice.ts` command (oracle-handover)
+ * never the comparison that started last, and its `--where` and `--count-by` name its columns. In
+ * `events`, a path `solve.<column>` reads that column of the solve the event's `data.solve` names, so
+ * `--kind solve.call --count-by solve.role,tool` groups calls by side with no script. `trace` names the `slice.ts` command (oracle-handover)
  * that prints a solve's or a session's turns and calls.
  *
  * Without it nearly every lane session lists an event kind's keys and selects a kind by hand, joins
@@ -46,6 +48,7 @@ import { indexOf, type Solve } from "./folds.ts";
 const CELL_CHARS = 80;
 const DIGEST = /^[0-9a-f]{64}$/u;
 const NOT_RECORDED = "n/r";
+const SOLVE_PATH = "solve.";
 const SLICE = ".claude/skills/oracle-handover/scripts/slice.ts";
 const SLICE_SEATS = new Map(
   Object.entries({
@@ -174,24 +177,26 @@ function cell(value: JsonValue | undefined, full: boolean): string {
     : said;
 }
 
+type Lookup = (path: string) => JsonValue | undefined;
+
 /** Whether an event's field meets one `--where`, on the uncut value. */
-function meets(data: JsonValue, condition: string): boolean | "unmeasured" {
+function meets(valueAt: Lookup, condition: string): boolean | "unmeasured" {
   const [, path = "", op = "", wanted = ""] = /^([\w.]+)(!=|>=|<=|=|~|>|<)(.*)$/u.exec(condition) ?? [];
   const bound = BOUNDS.get(op);
   if (path === "" || (bound !== undefined && (wanted.trim() === "" || !Number.isFinite(Number(wanted))))) {
     throw new Error(`--where ${condition}: write f=v, f!=v, f~prefix, or f>n, f>=n, f<n, f<=n with a number`);
   }
-  const field = fieldOf(data, path);
+  const field = valueAt(path);
   if (bound !== undefined) return isNumber(field) ? bound(field, Number(wanted)) : "unmeasured";
   const value = whole(field);
   if (op === "~") return value.startsWith(wanted);
   return op === "=" ? value === wanted : value !== wanted;
 }
 
-function filtered<T>(items: readonly T[], dataOf: (item: T) => JsonValue, where: readonly string[]) {
+function filtered<T>(items: readonly T[], lookupOf: (item: T) => Lookup, where: readonly string[]) {
   let unmeasured = 0;
   const chosen = items.filter((item) => {
-    const met = where.map((condition) => meets(dataOf(item), condition));
+    const met = where.map((condition) => meets(lookupOf(item), condition));
     if (met.includes("unmeasured")) unmeasured += 1;
     return met.every((each) => each === true);
   });
@@ -212,6 +217,16 @@ function eventRows(events: readonly LogEvent[], query: EventQuery): string[] {
     throw new Error("name one --kind (log.ts kinds lists them) or a range of --lines");
   }
   const kinds = new Set((query.kind ?? "").split(","));
+  let solves: ReadonlyMap<string, JsonObject> | undefined;
+  const lookupOf =
+    (data: JsonValue): Lookup =>
+    (path) => {
+      const id = asRecord(data)?.solve;
+      if (!path.startsWith(SOLVE_PATH) || !isString(id)) return fieldOf(data, path);
+      solves ??= solveRecords(events);
+      const record = solves.get(id);
+      return record === undefined ? undefined : fieldOf(record, path.slice(SOLVE_PATH.length));
+    };
   const several = every || kinds.size > 1;
   const { chosen, filters: met } = filtered(
     events.flatMap((event, index) =>
@@ -219,7 +234,7 @@ function eventRows(events: readonly LogEvent[], query: EventQuery): string[] {
         ? [{ line: lineOf(index), event }]
         : [],
     ),
-    ({ event }) => event.data,
+    ({ event }) => lookupOf(event.data),
     query.where,
   );
   const asked = every ? "of every kind" : (query.kind ?? "");
@@ -229,7 +244,7 @@ function eventRows(events: readonly LogEvent[], query: EventQuery): string[] {
     const counts = countBy(chosen, ({ event }) =>
       by
         .split(",")
-        .map((field) => cell(fieldOf(event.data, field), query.full))
+        .map((field) => cell(lookupOf(event.data)(field), query.full))
         .join(" "),
     );
     return [
@@ -246,10 +261,11 @@ function eventRows(events: readonly LogEvent[], query: EventQuery): string[] {
     `events: ${String(chosen.length)} ${asked}${filters}, a row each: log line, time, ${several ? "kind, " : ""}then ${query.fields.length === 0 ? "every data field" : query.fields.join(", ")}${cut}`,
     ...chosen.map(({ line, event }) => {
       const named = query.fields.length === 0 ? Object.keys(event.data) : query.fields;
+      const valueAt = lookupOf(event.data);
       const cells = named.map((path) =>
         query.fields.length === 0
-          ? `${path}=${cell(fieldOf(event.data, path), query.full)}`
-          : cell(fieldOf(event.data, path), query.full),
+          ? `${path}=${cell(valueAt(path), query.full)}`
+          : cell(valueAt(path), query.full),
       );
       return [String(line), event.at, ...(several ? [event.kind] : []), ...cells].join("\t");
     }),
@@ -288,17 +304,28 @@ function solveCell(record: JsonObject, column: string): string {
   return whole(value);
 }
 
-function solveRows(events: readonly LogEvent[], only: SolveQuery): string[] {
+function solveRecords(events: readonly LogEvent[]): ReadonlyMap<string, JsonObject> {
   const index = indexOf(events);
   const families = familiesOf(events);
-  const records = index.solves
-    .filter(
-      (solve) =>
-        (only.comparison === undefined || solve.comparison === only.comparison) &&
-        (only.role === undefined || solve.role === only.role),
-    )
-    .map((solve) => solveRecord(solve, index.stands.get(solve.id), families.get(solve.version) ?? null));
-  const { chosen, filters } = filtered(records, (record) => record, only.where ?? []);
+  return new Map(
+    index.solves.map((solve) => [
+      solve.id,
+      solveRecord(solve, index.stands.get(solve.id), families.get(solve.version) ?? null),
+    ]),
+  );
+}
+
+function solveRows(events: readonly LogEvent[], only: SolveQuery): string[] {
+  const records = [...solveRecords(events).values()].filter(
+    (record) =>
+      (only.comparison === undefined || record.comparison === only.comparison) &&
+      (only.role === undefined || record.role === only.role),
+  );
+  const { chosen, filters } = filtered(
+    records,
+    (record) => (path) => fieldOf(record, path),
+    only.where ?? [],
+  );
   const by = only.countBy;
   if (by !== undefined) {
     const columns = by.split(",");

@@ -5,9 +5,9 @@ task review, and promotion (`AGENTS.md` section 7).
 
 ## Rejections
 
-A verifier rejection counts as a failure only once the Auditor rules it `earned` on the basis of an
+A verifier rejection counts as a failure only once the Auditor rules it `solver-fail` (legacy logs: `earned`) on the basis of an
 answer probe that changes a refusing check's outcome (`src/audit/auditor.ts`). Otherwise the task
-is set aside until human labels settle it (`settle.ts`). If more than 3 tasks incur a check defect
+is quarantined until human labels settle it (`settle.ts`). If more than 3 tasks incur a check defect
 or an unrunnable check (`--defects`), the comparison halts because the check program requires
 inspection before spending further budget.
 
@@ -39,7 +39,7 @@ eligible when a Builder session's modified harness was evaluated against the ref
 comparison that tallied at least one task and left room, or when a session left the harness
 unchanged despite a failing practice solve. Starter comparisons and comparisons that scored no tasks
 or found no room do not increment the counter, and the stop rule never terminates a campaign that
-has earned a promotion since the counted streak.
+has won a promotion since the counted streak.
 
 ## Tasks with no valid answer
 

@@ -54,6 +54,28 @@ describe("the lane guard", () => {
     }
   });
 
+  it("follows a campaign path into what find runs on it and what xargs is fed, from inside or out", () => {
+    const run = "/a/.ana/d2/run";
+    for (const cwd of ["/tmp", run]) {
+      const at = (command: string) => refusalOf("Bash", { command }, cwd);
+      for (const writer of ["rm", "sed -i s/a/b/", "truncate -s 0", "touch", "trash"]) {
+        expect(at(`find ${run} -name '*.jsonl' -exec ${writer} {} \\;`)).not.toBeNull();
+        expect(at(`find ${run} -okdir ${writer} {} +`)).not.toBeNull();
+        expect(at(`ls ${run} | xargs ${writer}`)).not.toBeNull();
+        expect(at(`find ${run} -print0 | xargs -0 -I {} ${writer} {}`)).not.toBeNull();
+      }
+      expect(refusalOf("Bash", { command: "find -exec rm {} +" }, run)).not.toBeNull();
+    }
+    for (const reader of [
+      `find ${run} -name '*.jsonl' -exec grep -c solve {} +`,
+      `grep -l promoted ${run}/log.jsonl | xargs wc -l`,
+      "find /tmp/lane-07 -exec rm {} +",
+      "ls /tmp/lane-07 | xargs rm",
+    ]) {
+      expect(refusalOf("Bash", { command: reader }, "/tmp")).toBeNull();
+    }
+  });
+
   it("reads what a command runs and where it writes, never what it only names", () => {
     // Each of these was refused by an earlier guard in a lane session, replayed.
     for (const ok of [
@@ -174,13 +196,17 @@ describe("the lane guard", () => {
       "grep -C 3 solve /a/.ana/d2/r/log.jsonl",
       "tar -cf /tmp/lane/s.tar /a/.ana/d2/r/states",
       "tar -xf /tmp/lane/s.tar -C /tmp/lane/out",
+      "cd /a/.ana/d2/r && ls",
+      "cd /a/data/runs/h/r/states && find . -name '*.py' | head; grep -rn open . | wc -l",
+      "cd /a/.ana/d2/r && jq -r .kind log.jsonl > /tmp/lane/kinds.txt",
     ]) {
       expect(bash(ok)).toBeNull();
     }
     for (const refused of [
       `cd /a/.ana/d2/run/states; sed -i '' 's/a/b/' ${WRI}/lanes/14-report.md`,
       "cd /a/.ana/d2/r/states/h && python3 -B run.py",
-      "cd /a/.ana/d2/r && ls",
+      "cd /a/.ana/d2/r && find . -name x -delete",
+      "cd /a/.ana/d2/r && sort -o x.txt log.jsonl",
       "tar -C /a/.ana/d2/r/states -xf /tmp/x.tar",
       "tar -xf /tmp/x.tar -C/a/.ana/d2/r/states",
       "git -C /a/.ana/d2/r/states/h status",
@@ -190,9 +216,11 @@ describe("the lane guard", () => {
       expect(bash(refused)).toBe("a command run inside a campaign");
     }
     expect(refusalOf("Bash", { command: "ls" }, "/a/anabasis")).toBeNull();
-    expect(refusalOf("Bash", { command: "ls" }, "/a/.ana/d2/r/states/h")).toBe(
+    expect(refusalOf("Bash", { command: "ls" }, "/a/.ana/d2/r/states/h")).toBeNull();
+    expect(refusalOf("Bash", { command: "make" }, "/a/.ana/d2/r/states/h")).toBe(
       "a command run inside a campaign",
     );
+    expect(bash("cd /a/.ana/d2/r && cat log.jsonl > notes.md")).toBe("a write under a campaign");
     expect(refusalOf("Bash", { command: "cd /tmp && ls" }, "/a/.ana/d2/r/states/h")).toBeNull();
   });
 
@@ -221,11 +249,13 @@ describe("the lane guard", () => {
     for (const step of [
       "bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts open r1",
       "bun tools/wri/wri.ts index",
+      "bun tools/wri/wri.ts record --out /a",
     ]) {
       expect(bash(step)).toBe("the primary's step");
     }
     expect(bash(`bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts next ${WRI}`)).toBeNull();
     expect(bash("bun tools/wri/wri.ts climb --log /a/.ana/d2/r/log.jsonl")).toBeNull();
+    expect(bash(`bun tools/wri/wri.ts report --out ${WRI} --lanes 7`)).toBeNull();
   });
 
   it("reads a word inside quotes and substitutions whole, so a campaign's path runs only as the command", () => {

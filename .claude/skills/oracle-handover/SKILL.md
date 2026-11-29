@@ -5,7 +5,7 @@ description: "Use when preparing an Oracle question, second opinion, log slice (
 
 # Oracle handover
 
-Packages a design or diagnostic question for an external Oracle model as either **one pasteable Markdown document** (`document.ts`, typically 100k–250k `o200k` tokens, most of it PR diffs) or **a task document (`REVIEW.md`) plus a zip archive** (`bundle.ts`).
+Packages a design or diagnostic question for an external Oracle model as either **one pasteable Markdown document** (`document.ts`, up to about 100k `o200k` tokens a paste, most of it PR diffs, split into parts beyond that) or **a task document (`REVIEW.md`) plus a zip archive** (`bundle.ts`).
 
 **Information boundary**: the Oracle acts as the operator's analyst and may receive exam-side logs, but the boundary is strictly one-way—**no Oracle output may ever reach a Builder, Examiner, Solver, or Auditor**, and every Oracle claim must be verified at the source before acting on it (`AGENTS.md` section 11; [attribution-and-proof](../attribution-and-proof/SKILL.md), [whole-run-investigation](../whole-run-investigation/SKILL.md)).
 
@@ -34,7 +34,8 @@ findings .ana/wri/<date>-<run> lane3-misreading1 lane7-reuse1 :: The findings in
 `AGENTS.md` is always the first appendix, whole, so the Oracle reads the invariants and terms before any part; a `src AGENTS.md` line is refused. `file` and `findings` paths resolve against the parts file's folder, so give a repository path absolutely.
 
 - `slice.ts` selectors: `<Seat>` (summary rows; seats are `Builder`, `Examiner`, `Drafter`, `Referee`, `Solver`, `Repair`), `<Seat>{4-7}` / `{4,7}` / `{10-}` / `{~3}` (turns with tool calls/results), `<Seat>:<session>[<tool>,...]` (tool-filtered turns), `--count '<phrase>'`, `--whole` (lifts the 6,000-char middle truncation), or `<event.kind>{1,~1}`.
-- `document.ts` redacts home paths (`~`), worktrees (`<tree>`), scratchpads (`<scratch>`), login numbers, and host names (`host-a`, `host-b`; `--aliases` prints the key) and refuses credential-shaped lines. (`slice.ts` alone does not redact.)
+- `document.ts` redacts home paths (`~`), worktrees (`<tree>`), scratchpads (`<scratch>`), login numbers, and host names (`host-a`, `host-b`; `--aliases` prints the key) and refuses credential-shaped lines. (`slice.ts` alone does not redact.) A refusal names a line of the output, not a part: a `pr` part carries lockfile hunks (`bun.lock`), so give a dependency PR as `diff <from>..<to> <paths>` without the lockfile, and bisect the parts file when the line is unclear.
+- One paste holds about 100k tokens: build parts of 90k–100k each (`part 1 of 2` in each head, the question and deliverables in part 1) rather than one document over the cap.
 
 ## 2. Document plus zip archive (`bundle.ts`) and open PRs (`open-pulls.ts`)
 
@@ -60,4 +61,4 @@ Title the document `# Review: <subject>` and open with: `"This document is the t
 4. **What I doubt**: numbered doubts (`D1`...), each a hypothesis with the count that would falsify it, stated without the operator's preference.
 5. **Deliver this**: one recommendation (with its production-line and concept delta where it changes code), each doubt rated `held` / `refuted` / `undecided` with the cheapest model-free check for an undecided one, an owner per finding, and the next run with its pre-registered count prediction.
 
-Include another session's open PR where it bears on a doubt, read only. After building, check that no host name or home path survived redaction (`grep` the output for them) and report the output paths, token count, and zip size.
+Include another session's open PR where it bears on a doubt, read only, and say in §2 which PR bodies you read yourself and which only appear as diffs. After building, check that no host name or home path survived redaction (`grep` the output for them) and report the output paths, token count, and zip size.

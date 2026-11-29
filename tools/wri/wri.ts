@@ -12,8 +12,9 @@
  *   bun tools/wri/wri.ts packets --log <log>,<log>[,...] --out <dir> [--graders 2]
  *   bun tools/wri/wri.ts packets --out <dir> --join
  *   bun tools/wri/wri.ts start --log .ana/d2/truss/log.jsonl[,<log>,<log>] --out .ana/wri/20261008-truss [--snapshot]
- *   bun tools/wri/wri.ts lanes --out .ana/wri/20261008-truss [--lanes 1-4,7] [--agents 3] [--high K] [--regroup] [--min-promo N] [--with-evals]
+ *   bun tools/wri/wri.ts lanes --out .ana/wri/20261008-truss [--lanes 1-4,7] [--agents N, default promotions + 1, at least 2] [--high K] [--regroup] [--min-promo N] [--with-evals]
  *   bun tools/wri/wri.ts collect --out .ana/wri/20261008-truss
+ *   bun tools/wri/wri.ts report --out .ana/wri/20261008-truss [--lanes 7]      (a lane checks its own report; writes nothing)
  *   bun tools/wri/wri.ts record --out .ana/wri/20261008-truss
  *   bun tools/wri/wri.ts synthesis --out .ana/wri/20261008-truss
  *   bun tools/wri/wri.ts findings [--root <dir>] [--window 7] [--until <date>]
@@ -26,7 +27,8 @@
  */
 import { campaignLabel } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/print.ts";
-import { LOG_FILE, read } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { epochsOf } from "#src/campaign/climb.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { mainTree } from "#src/meta/git.ts";
@@ -94,7 +96,7 @@ interface Investigation {
 const REPO = resolve(import.meta.dir, "..", "..");
 const REGRESSIONS = "regressions.txt";
 const USAGE =
-  "usage: bun run wri check | regressions | read | climb | trajectory | backtrack | start | lanes | collect | record | synthesis | findings | grade | derive | reader | index | packets";
+  "usage: bun run wri check | regressions | read | climb | trajectory | backtrack | start | lanes | collect | report | record | synthesis | findings | grade | derive | reader | index | packets";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -357,6 +359,13 @@ const climbOf = (logs: readonly string[]) =>
 
 const promptPath = (out: string, lane: number) => join(out, "lanes", `${stem(lane)}-prompt.md`);
 
+function sessionsFor(logs: readonly (readonly LogEvent[])[]): number {
+  const promotions = logs.map(
+    (events) => epochsOf(events).filter(({ promoted }) => promoted !== null).length,
+  );
+  return Math.max(2, 1 + Math.max(0, ...promotions));
+}
+
 function lanes(): number {
   const { out, shared, campaigns } = opened();
   refuseRunning(campaigns.map(({ log }) => log));
@@ -382,7 +391,8 @@ function lanes(): number {
   );
   const launched = asked.filter((lane) => !kept.includes(lane));
   const built = launched.filter((lane) => !existsSync(promptPath(out, lane.number)));
-  const count = Number(values.agents ?? 4);
+  const count =
+    values.agents === undefined ? sessionsFor(campaigns.map(({ log }) => read(log))) : Number(values.agents);
   if (!Number.isInteger(count) || count < 1) {
     throw new Error(`--agents ${String(values.agents)}: name a whole number from 1`);
   }
@@ -483,6 +493,15 @@ function collect(): number {
     `${open === 0 ? "every report is in" : `${plural(open, "report")} missing or invalid`}; ${String(reports.length - omitted)} read, ${String(omitted)} omitted`,
   );
   return open === 0 && reports.length > 0 ? 0 : 1;
+}
+
+function reportCheck(): number {
+  const named = values.lanes === undefined ? null : new Set(numbersOf(values.lanes));
+  const reports = collected(opened()).reports.filter(({ lane }) => named === null || named.has(lane));
+  for (const { lane, state, faults } of reports) {
+    console.log(`lane ${String(lane)}: ${state}${faults.length === 0 ? "" : `, ${faults.join("; ")}`}`);
+  }
+  return reports.length > 0 && reports.every(({ state }) => state === "ok") ? 0 : 1;
 }
 
 function record(): number {
@@ -655,7 +674,7 @@ async function main(): Promise<number> {
     console.log(lines.join("\n"));
     return 0;
   }
-  const steps = { start, lanes, collect, record, synthesis };
+  const steps = { start, lanes, collect, report: reportCheck, record, synthesis };
   const step = Object.entries(steps).find(([name]) => name === verb)?.[1];
   if (step === undefined) throw new Error(USAGE);
   return await step();

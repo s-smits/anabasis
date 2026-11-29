@@ -21,7 +21,7 @@ import { gitText } from "../src/meta/git.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
+import { capturedExecPath, processAnswers } from "../src/meta/process.ts";
 
 const SCRIPT = join(import.meta.dir, "..", ".claude", "skills", "mutation-testing", "scripts", "mutate.ts");
 const NIGHTLY = join(import.meta.dir, "..", ".claude", "skills", "mutation-testing", "scripts", "nightly.ts");
@@ -187,13 +187,14 @@ describe("the mutation oracle", () => {
     expect(rows.slice(1).map(({ killed }) => killed.blind)).toStrictEqual(rows.slice(1).map(() => null));
   }, 60_000);
 
-  it("records a mutant that hangs past --timeout as unread, never as a kill", () => {
+  it("records a mutant that hangs past --timeout as unread, never as a kill, and ends what its test started", () => {
     const tree = join(root, "hang-tree");
+    const pids = join(root, "hang-pids");
     mkdirSync(tree);
     writeFileSync(join(tree, "c.ts"), "export const done = (x: number) => x > 1;\n");
     writeFileSync(
       join(tree, "c.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n',
+      `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  const kid = Bun.spawn(["sleep", "300"], { stdio: ["ignore", "ignore", "ignore"] });\n  appendFileSync(${JSON.stringify(pids)}, \`\${kid.pid}\\n\`);\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n`,
     );
     const suites = join(root, "hang-suites.json");
     writeFileSync(suites, JSON.stringify({ old: ["c.test.ts"], new: ["c.test.ts"] }));
@@ -227,6 +228,9 @@ describe("the mutation oracle", () => {
         .map(({ id }) => id)
         .join("\n"),
     );
+    const started = readFileSync(pids, "utf8").trim().split("\n").map(Number);
+    expect(started.length).toBeGreaterThan(2);
+    expect(started.filter((pid) => processAnswers(pid))).toStrictEqual([]);
   }, 60_000);
 
   it("refuses to run mutants when a baseline suite fails or gives no verdict unmutated", () => {

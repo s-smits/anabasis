@@ -4,7 +4,6 @@
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { eachEvent, eventsOf, type LogEvent, TRACE_KINDS } from "#src/kernel/log.ts";
-import { stopRule } from "#src/campaign/admission.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -39,7 +38,6 @@ function replayed(path: string): string {
     `${String(sets.held.length)} held out, ${String(sets.released.length)} released`,
     `${String(writtenTasks(events).length)} written by a session`,
     `${String(lastReports(events).length)} compared`,
-    `${String(stopRule(events).checkpoints)} counted by the stop rule`,
     ...lineageTags(events),
   ].join(" · ");
 }

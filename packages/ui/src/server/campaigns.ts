@@ -175,7 +175,7 @@ const coreIn = once((log) => {
     counters: {
       withoutGain: sinceStep,
       patience: patienceOf(log.events),
-      labels: { tasks: campaign.supply.awaiting, rejections: unsettledCount(log) },
+      labels: { rejections: unsettledCount(log) },
       controls: bars.filter((bar) => bar.noise !== null).length,
       controlSteps: bars.filter(({ noise, level }) => noise !== null && isSignificant(noise.scores, level))
         .length,

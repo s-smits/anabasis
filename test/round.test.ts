@@ -105,7 +105,6 @@ const FAMILIES = new Map([
 const PASS: Ending = { outcome: "pass" };
 const REJECTED: Ending = { outcome: "fail", kind: "rejected" };
 const LATE: Ending = { outcome: "fail", kind: "wall-ended" };
-const UNANSWERED: Ending = { outcome: "fail", kind: "no-answer" };
 const BILLED = 2;
 const NOT_SCORED = "not-scored";
 const NO_STEP = "no-step";
@@ -651,7 +650,7 @@ describe("a round", () => {
     expect(began).toBeGreaterThan(kinds.indexOf("build.finished"));
     expect(kinds.slice(began).filter((kind) => kind === "solve.started")).toHaveLength(16);
     expect(latestBuilt(read(s.log))).toBe(report.fresh);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 1, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
     expect(HELD.map((version) => taskStates(read(s.log)).get(version))).toEqual(copies(4, "held"));
     expect(await s.built()).toEqual(report);
     expect(s.sessions()).toBe(1);
@@ -676,7 +675,7 @@ describe("a round", () => {
     expect(s.of("build.started")[0]).toMatchObject({ parent: s.starter.digest });
     expect(s.asked).toHaveLength(16);
     expect(s.asked.every(({ side }) => side !== "old")).toBe(true);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 1, sinceStep: 1, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 1, stop: false });
     await expect(checkpoint(s.compare("aa", { fresh: { dir: s.parent, digest: s.old } }))).rejects.toThrow(
       "a comparison sets two harnesses against each other, and both sides are",
     );
@@ -727,7 +726,7 @@ describe("a round", () => {
     });
     expect(s.asked).toHaveLength(16);
     expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED });
-    expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 0 });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
     expect(asked.others).toEqual([]);
@@ -1078,7 +1077,7 @@ describe("a round", () => {
       );
       expect(() => settleReading(defect.log, "b-1", new Map())).toThrow("is settled already");
       expect(defect.of(COMPARISON_REPORTED)).toHaveLength(2);
-      expect(stopRule(read(defect.log))).toMatchObject({ checkpoints: 1, sinceStep: 1 });
+      expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 1 });
 
       const earned = await ruledOn();
       await earned.built("b-2");
@@ -1386,7 +1385,7 @@ describe("a round", () => {
     expect(reached.filter((version) => version in ruled)).toHaveLength(2);
     expect(last in ruled).toBe(true);
     expect(s.asked.filter(({ version }) => version === last)).toHaveLength(1);
-    expect(stopRule(read(s.log))).toEqual({ checkpoints: 0, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
   });
 
   it("counts towards the stop only the comparisons that left room: three harnesses without a step stop at the improvement patience, and none counts where nobody answered or every answer was valid", async () => {
@@ -1400,7 +1399,7 @@ describe("a round", () => {
         const report = await s.built(id);
         expect(report).toMatchObject({ scored: { wins: 0, losses: 0, ties: 4 }, reading: NO_STEP });
         // Patience is six by default (`PATIENCE`), so three harnesses without a step stop nothing here.
-        expect(stopRule(read(s.log))).toEqual({ checkpoints: index + 1, sinceStep: index + 1, stop: false });
+        expect(stopRule(read(s.log))).toEqual({ sinceStep: index + 1, stop: false });
         const three = {
           at: "2026-10-09T00:00:00.000Z",
           kind: "campaign.opened",
@@ -1425,7 +1424,7 @@ describe("a round", () => {
         valid: { old: valid, fresh: valid, informative: { old: 0, fresh: 0 } },
         reading: NO_STEP,
       });
-      expect(stopRule(read(s.log))).toEqual({ checkpoints: 0, sinceStep: 0, stop: false });
+      expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
     }
   });
 
@@ -1522,7 +1521,7 @@ describe("a standalone comparison", () => {
       }
       expect(report).toMatchObject({ scored: null, versions: [], capped: true, reading: NOT_SCORED });
       expect(s.of(COMPARISON_STARTED)[0]).toMatchObject({ cap });
-      expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 0 });
+      expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
       expect(await checkpoint(s.paired("g0", { cap, concurrency }))).toEqual(report);
       expect(s.asked).toHaveLength(solves);
     }
@@ -1587,7 +1586,7 @@ describe("a session with no comparison after it", () => {
     const report = await checkpoint(s.compare("g-1", { fresh: second.kept ?? s.starter }));
     expect(report).toMatchObject({ reading: "step", fresh: second.kept?.digest, old: s.old });
     expect(s.of(COMPARISON_STARTED)).toHaveLength(1);
-    expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 1, sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0, stop: false });
   });
 
   it("starts no practice solve its dollar cap holds no reserve for, and says so as a count", async () => {
@@ -1722,35 +1721,6 @@ describe("the scored set", () => {
     expect(drawn([...family("c", 2), ...family("b", 2), ...family("a", 6)], 5).toSorted()).toEqual(
       drawn(many, 5).toSorted(),
     );
-  });
-
-  it("keeps a task whose solves were cut at their limits, and leaves out one with no valid answer after two comparisons and the tasks the reference closed twice, until a person keeps the first", async () => {
-    {
-      const s = await setup([], (version) => (version === "s1" ? LATE : PASS));
-      append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-      await checkpoint(s.paired("g-1"));
-      await checkpoint(s.paired("g-2"));
-      expect(poolOf(read(s.log)).awaiting).toEqual([]);
-    }
-    const s = await setup([], (version) => (version === "s1" ? UNANSWERED : PASS));
-    append(s.log, "harness.promoted", { harness: s.old, from: s.starter.digest, rests: [] });
-    await checkpoint(s.paired("g-1"));
-    expect(poolOf(read(s.log)).awaiting).toEqual([]);
-    await checkpoint(s.paired("g-2"));
-    // s2 to s5 were held before the promotion, so with no frontier task left the draw takes none.
-    expect(poolOf(read(s.log))).toMatchObject({ awaiting: ["s1"], frontier: [] });
-    expect(scoredSet(read(s.log), 12, "c")).toEqual({ tasks: [] });
-    // Named for a comparison all the same, it is refused: a name would otherwise be the one way past
-    // the draw.
-    await expect(checkpoint(s.paired("g-3"))).rejects.toThrow(
-      "task s1 waits for a person's label, and is not scored until it has one: tools/campaign/prepare.ts --keep or --infeasible",
-    );
-    append(s.log, TASK_STATE, {
-      version: "s1",
-      state: "held",
-      reason: "a person read the task as feasible",
-    });
-    expect(poolOf(read(s.log)).awaiting).toEqual([]);
   });
 
   it("measures projected frontier overlap against the immediately preceding candidate no-step comparison in the epoch", () => {

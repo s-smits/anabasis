@@ -56,7 +56,7 @@ test("in the default tier shows and receives nothing of the exam side on any pan
     ...PANES.map((pane) => `pane=${pane}`),
     ...moves.map((move) => `pane=moves&move=${String(move.index)}`),
     ...solves.map((solve) => `pane=moves&solve=${solve}`),
-    ...[fixture.awaiting, fixture.disputed].map((task) => `pane=tasks&task=${task}`),
+    `pane=tasks&task=${fixture.disputed}`,
     ...Object.values(fixture.harnesses).map((digest) => `harness=${digest}`),
   ];
   const texts: string[] = [];

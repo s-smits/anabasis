@@ -277,7 +277,7 @@ it("keeps a winning completed prefix unscored after earned labels for both defec
     expect(settled.aside).toEqual([]);
     expect(settled.settled).toMatchObject({ restored: [] });
     expect(comparison.swapped(read(s.log), ID)).toBeNull();
-    expect(stopRule(read(s.log))).toMatchObject({ checkpoints: 0, sinceStep: 0 });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
     expect(epochsOf(read(s.log))[0]?.falsePromotion.attempts).toBe(0);
     expect(await checkpoint(s.request)).toEqual(settled);
   }

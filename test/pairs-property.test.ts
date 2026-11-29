@@ -372,7 +372,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
     expect(latestBuilt(crashed)).toBe("h-chk");
   });
 
-  it("orders unanswered tasks by first reading, floors failed-task holdback, caps draws, and leaves untouched tasks out of outcomes", () => {
+  it("floors failed-task holdback, caps draws, and leaves untouched tasks out of outcomes", () => {
     let seq = 0;
     const held = (version: string) => [
       event("task.proposed", { version }),
@@ -404,7 +404,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
         scored: { wins: 0, losses: 0, ties: versions.length },
       });
 
-    const unansweredLog: LogEvent[] = [
+    const readLog: LogEvent[] = [
       ...["t1", "t2", "untouched"].flatMap(held),
       event("task.state", { version: "untouched", state: "held" }),
       ...run("g-1", "t1", "old", "fail"),
@@ -419,10 +419,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
       ...run("g-3", "t1", "new", "fail"),
       report("g-3", ["t2", "t1"]),
     ];
-    expect(releaseOrder(unansweredLog, ["t1", "t2"], 2, "seed").map(([v]) => v)).toEqual(["t1", "t2"]);
-    expect(releaseOrder(unansweredLog, ["t1", "t2"], 1, "seed").map(([v]) => v)).toEqual(["t1"]);
-    expect(releaseOrder(unansweredLog, ["t1", "t2"], 0, "seed")).toEqual([]);
-    expect(poolOf(unansweredLog).outcomes.has("untouched")).toBe(false);
+    expect(poolOf(readLog).outcomes.has("untouched")).toBe(false);
 
     const failedLog: LogEvent[] = [
       ...["f1", "f2", "f3", "p1", "p2"].flatMap(held),

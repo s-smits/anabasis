@@ -243,35 +243,18 @@ describe("a campaign", () => {
     );
   });
 
-  it("takes a person's label of a held-out task: kept in the scored set, or refused as infeasible", async () => {
+  it("takes a person's label of a held-out task as infeasible, and refuses it", async () => {
     const campaign = await openCampaign(ARGS);
     const packages = campaign.packages();
-    const [kept = "", gone = ""] = taskSets(read(campaign.log)).held;
+    const [gone = ""] = taskSets(read(campaign.log)).held;
     const idOf = (version: string) => packages.get(version)?.taskId ?? "";
-    const told = await prepare(
-      "--keep",
-      idOf(kept),
-      "--infeasible",
-      idOf(gone),
-      "--note",
-      "no member carries it",
-    );
-    expect(told).toStartWith(
-      `${idOf(kept)}: kept in the scored set\n${idOf(gone)}: refused as infeasible\n5 held out, 2 released`,
-    );
+    const told = await prepare("--infeasible", idOf(gone), "--note", "no member carries it");
+    expect(told).toStartWith(`${idOf(gone)}: refused as infeasible\n5 held out, 2 released`);
     const sets = taskSets(read(campaign.log));
-    expect(sets.held).toContain(kept);
     expect(sets.states.get(gone)).toBe("refused");
     expect(
       read(campaign.log).filter(({ kind, data }) => kind === "task.state" && "reason" in data),
     ).toMatchObject([
-      {
-        data: {
-          version: kept,
-          state: "held",
-          reason: "a person read the task as feasible: no member carries it",
-        },
-      },
       {
         data: {
           version: gone,
@@ -281,11 +264,10 @@ describe("a campaign", () => {
       },
     ]);
     // A run that labels releases nothing, whatever --practice it carries: a release cannot be taken back.
-    expect(await prepare("--practice", "4", "--keep", idOf(kept))).toContain("5 held out, 2 released");
+    expect(await prepare("--practice", "4", "--infeasible", idOf(gone))).toContain("is no held-out task");
     expect(taskSets(read(campaign.log)).released).toHaveLength(2);
-    expect(await prepare("--keep", idOf(gone))).toContain("is no held-out task of this campaign");
     expect(await prepare("--infeasible", idOf(sets.released[0] ?? ""))).toContain("is no held-out task");
-    expect(await prepare("--keep", "t-99")).toContain("t-99 is no held-out task of this campaign");
+    expect(await prepare("--infeasible", "t-99")).toContain("t-99 is no held-out task of this campaign");
   });
 
   it("starts from the Starter Built Harness, and keeps it and the latest a session left, each by name", async () => {

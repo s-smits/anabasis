@@ -44,7 +44,7 @@ function drawOf(events: readonly LogEvent[], target: number, contract: string) {
       before === undefined
         ? null
         : { session: before.session, again: tasks.filter((task) => tested.has(task)).length },
-    pool: { frontier: pool.frontier.length, awaiting: pool.awaiting.length },
+    pool: { frontier: pool.frontier.length },
     scored: tasks.length,
     byEpoch,
     epochs: epochs.length,
@@ -73,7 +73,7 @@ export function drawLines(
   const { pool } = drawn;
   const refused = refusals(supplyOf(events), { ...askedOf(plan), target, level });
   return [
-    `held-out pool: ${String(pool.frontier)} frontier, ${String(pool.awaiting)} awaiting task review and left out`,
+    `held-out pool: ${String(pool.frontier)} frontier`,
     `next comparison at target ${String(target)}: ${plural(drawn.scored, "frontier task")}`,
     grainLine(drawn.families),
     ...(drawn.before === null

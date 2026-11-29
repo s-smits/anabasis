@@ -83,7 +83,6 @@ export interface Fixture {
     readonly d: string;
     readonly e: string;
   };
-  readonly awaiting: string;
   readonly withheld: readonly string[];
   readonly practiceSolve: string;
   readonly heldOutSolve: string;
@@ -138,10 +137,7 @@ const UNITS = {
   b: sha256("units harness b"),
 };
 const CAP = { dollars: 12, reserve: 0.5 };
-/** The held-out tasks the reference's room solves answered at the gate (`task.gate`). Only
- *  harnesses other than the campaign's last reference answer them in the comparisons, and a
- *  candidate's valid answer keeps no task from waiting for a label (`poolOf`), so without this each
- *  would wait as `word-06` does. */
+/** The held-out tasks the reference's room solves answered at the gate (`task.gate`). */
 const ROOM_ANSWERED = new Set(["word-02", "word-07", "word-08", "word-10", "word-11", "word-12", "word-16"]);
 const range = (prefix: string, from: number, to: number): string[] =>
   Array.from({ length: to - from + 1 }, (_, at) => `${prefix}-${String(from + at).padStart(2, "0")}`);
@@ -695,7 +691,7 @@ function firstPart(w: Writer) {
     practiceSolve,
     heldOutSolve: first.get("word-01 fresh 0") ?? "",
     ruledSolve: first.get("word-01 old 0") ?? "",
-    withheld: [first.get("word-06 fresh 1") ?? "", control.get("word-14 fresh 0") ?? ""],
+    withheld: [control.get("word-14 fresh 0") ?? ""],
   };
 }
 
@@ -875,7 +871,6 @@ export function writeFixtureCampaign(root: string): Fixture {
       units: "units",
       projects: PROJECTS,
       harnesses: HARNESSES,
-      awaiting: versionOf("word-06"),
       disputed: versionOf("word-05"),
       unreportedSolve,
       ...said,

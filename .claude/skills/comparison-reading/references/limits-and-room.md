@@ -41,14 +41,11 @@ unchanged despite a failing practice solve. Starter comparisons and comparisons 
 or found no room do not increment the counter, and the stop rule never terminates a campaign that
 has earned a promotion since the counted streak.
 
-## Awaiting task review
+## Tasks with no valid answer
 
-A task that receives no valid answer across two comparisons enters task review, unless a valid
-answer already exists on record (`task.feasible`: from a prior solve, an author answer verified
-under its task identifier, or a stored pack answer passing at `prepare`) or its solves were
-truncated by a deadline or context window (`poolOf`). Exhausting all model turns does not count as
-truncation because turns are the explicit budget, except when context exhaustion or a provider error
-terminated the final turn (`windowEnded`, `providerFailed`).
+A held-out task with no valid answer stays in the draw and scores as a tie until the epoch's next
+promotion takes it out of the frontier; a person refuses one for good with
+`tools/campaign/prepare.ts --infeasible <task id>`.
 
 ## Promotion
 

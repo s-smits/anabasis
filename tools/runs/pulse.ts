@@ -132,7 +132,6 @@ const WATCHED = new Map<string, readonly [string, "alarm" | "reading"]>([
   ["SET SHORT", ["supply", "alarm"]],
   ["NO TASK HELD OUT", ["supply", "alarm"]],
   ["NO VALID ANSWER", ["supply", "alarm"]],
-  ["AWAITING A LABEL", ["supply", "alarm"]],
   ["GATE REFUSED", ["supply", "reading"]],
   ["OUTCOMES BY SESSION", ["supply", "reading"]],
   ["EXAMINER ZERO YIELD", ["supply", "alarm"]],

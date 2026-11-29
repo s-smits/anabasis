@@ -1,9 +1,7 @@
 /**
  * Set a campaign's tasks apart for its next comparison: hold the pack's tasks out, release practice
- * and report the scored draw's size. A person also labels a task awaiting review here: one with no
- * valid answer after two comparisons that cut no solve of it at a limit, left out of the scored set
- * until labelled (`poolOf`, `src/kernel/reports.ts`). `--keep <task id>` returns it to the set,
- * `--infeasible <task id>` refuses it for good; each repeats and is logged with `--note`.
+ * and report the scored draw's size. A person refuses a held-out task with no valid answer here:
+ * `--infeasible <task id>` refuses it for good; it repeats and is logged with `--note`.
  *
  *   bun tools/campaign/prepare.ts --name <campaign> --practice 6
  */
@@ -18,14 +16,13 @@ import { SIZE, sizeLines } from "#src/kernel/size.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { awaitingLines, openCampaign, PACK_OPTIONS, packNamed } from "./campaign.ts";
+import { openCampaign, PACK_OPTIONS, packNamed } from "./campaign.ts";
 import { exampleId } from "./exam.ts";
 import { type Campaign, COMPARISON_OPTIONS } from "./round.ts";
 import { recordedSetting, targetNamed } from "./setting.ts";
 
 type Recorder = (kind: EventKind, data: Parameters<typeof append>[2]) => void;
 type Packages = ReadonlyMap<string, ReturnType<Campaign["pack"]>>;
-type LabelEntry = readonly [string, "held" | "refused", string, string];
 
 export const PRACTICE = 6;
 const OPTIONS = {
@@ -33,7 +30,6 @@ const OPTIONS = {
   practice: { type: "string", default: String(PRACTICE) },
   level: COMPARISON_OPTIONS.level,
   target: COMPARISON_OPTIONS.target,
-  keep: { type: "string", multiple: true },
   infeasible: { type: "string", multiple: true },
   note: { type: "string" },
 } as const;
@@ -111,33 +107,33 @@ async function verifyAccepted(
   return true;
 }
 
-function applyLabels(
+function refuseInfeasible(
   packages: Packages,
   events: readonly LogEvent[],
   input: {
-    readonly labels: readonly LabelEntry[];
+    readonly taskIds: readonly string[];
     readonly note: string | undefined;
     readonly record: Recorder;
   },
 ): void {
-  if (input.labels.length === 0) return;
+  if (input.taskIds.length === 0) return;
   const versionById = new Map<string, string>();
   for (const [version, task] of packages) {
     if (!versionById.has(task.taskId)) versionById.set(task.taskId, version);
   }
   const held = new Set(taskSets(events).held);
-  for (const [taskId, state, verdict, said] of input.labels) {
+  for (const taskId of input.taskIds) {
     const version = versionById.get(taskId);
     if (version === undefined || !held.has(version)) {
       throw new Error(`${taskId} is no held-out task of this campaign, and only one is labelled`);
     }
     input.record("task.state", {
       version,
-      state,
-      reason: `a person read the task as ${verdict}${input.note === undefined ? "" : `: ${input.note}`}`,
+      state: "refused",
+      reason: `a person read the task as infeasible${input.note === undefined ? "" : `: ${input.note}`}`,
     });
-    if (state === "refused") held.delete(version);
-    console.log(`${taskId}: ${said}`);
+    held.delete(version);
+    console.log(`${taskId}: refused as infeasible`);
   }
 }
 
@@ -167,15 +163,11 @@ export async function prepareCommand(
   if (await verifyAccepted(campaign, events, packages, record)) events = read(log, TRACE_KINDS);
   const [before, currentPool] = [taskSets(events), poolOf(events)];
 
-  const labels: LabelEntry[] = [
-    ...(values.keep ?? []).map((taskId) => [taskId, "held", "feasible", "kept in the scored set"] as const),
-    ...(values.infeasible ?? []).map(
-      (taskId) => [taskId, "refused", "infeasible", "refused as infeasible"] as const,
-    ),
-  ];
+  const infeasible = values.infeasible ?? [];
   const target = targetNamed(values.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
-  const pool = currentPool.practicePool;
-  const missing = labels.length > 0 || heldBack(events) ? 0 : Math.max(0, practice - before.released.length);
+  const pool = currentPool.frontier;
+  const missing =
+    infeasible.length > 0 || heldBack(events) ? 0 : Math.max(0, practice - before.released.length);
   const released = Math.min(missing, Math.floor(pool.length / 2));
   const picked = releaseOrder(events, pool, released, `${contractHash(contract)}:practice`);
   for (const [version, why] of picked) {
@@ -188,11 +180,11 @@ export async function prepareCommand(
     );
   }
 
-  applyLabels(packages, events, { labels, note: values.note, record });
+  refuseInfeasible(packages, events, { taskIds: infeasible, note: values.note, record });
   const sets = taskSets(events);
   console.log(`${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`);
   const scored = Math.min(target, poolOf(events).frontier.length);
-  for (const line of [...sizeLines(scored, Number(values.level)), ...awaitingLines(campaign)]) {
+  for (const line of sizeLines(scored, Number(values.level))) {
     console.log(line);
   }
   return 0;

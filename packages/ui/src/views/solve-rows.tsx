@@ -80,14 +80,12 @@ export function SolveTable({
   rows,
   reading,
   tier,
-  awaiting,
   show,
   onOpen,
 }: {
   rows: readonly SolveRow[];
   reading: CampaignReading;
   tier: Tier;
-  awaiting: ReadonlySet<string>;
   show: readonly Column[];
   onOpen: (id: string) => void;
 }) {
@@ -157,7 +155,7 @@ export function SolveTable({
       id: "ruling",
       part: "ruling",
       head: "Ruling",
-      cell: (row) => <RulingCell row={row} tier={tier} withheld={awaiting.has(row.task) ? "label" : null} />,
+      cell: (row) => <RulingCell row={row} tier={tier} withheld={null} />,
     },
   ];
   return (

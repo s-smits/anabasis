@@ -103,7 +103,7 @@ export function solveRow(log: Log, solve: Solve, tier: Tier): SolveRow {
   const harness = under?.harness ?? "";
   const comparison = isString(solve.start.comparison) ? solve.start.comparison : null;
   const ruling =
-    examTier(tier) && rulingWithheld(log, solve.id, task) === null
+    examTier(tier) && rulingWithheld(log, solve.id) === null
       ? (rulingOf(log, solve.id)?.ruling ?? null)
       : undefined;
   const { end } = solve;

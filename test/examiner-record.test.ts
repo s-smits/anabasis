@@ -601,6 +601,26 @@ describe("a task the reference passed every attempt on", () => {
     );
   });
 
+  it("tells the median of unsorted turns past the budget as none unused, counts tied carriers, and tells no pace without a valid solve", () => {
+    const log = logged();
+    log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
+    log.hold(["valid", "scored"]);
+    log.solved("c-1", "valid", "h1", [true, true], [30, 21]);
+    log.solved("c-1", "valid", "h2", [false, false]);
+    log.solved("c-1", "scored", "h1", [0.9, 0.9], [40, 22]);
+    log.solved("c-1", "scored", "h2", [0.5, 0.5]);
+    log.reported("c-1", ["h1", "h2"], ["valid", "scored"], { objective: { direction: "higher" } });
+    const told = taskHistory(log.events, ["valid", "scored"].map(fixture)).stood;
+    expect(told).toContain("(1 decided by validity, 1 by objective)");
+    expect(told).toContain("used median 26/20 turns (0% of turn budget unused)");
+    for (const task of ["valid", "scored"]) {
+      log.solved("c-2", task, "h1", [false, false]);
+      log.solved("c-2", task, "h2", [true, true]);
+    }
+    log.reported("c-2", ["h1", "h2"], ["valid", "scored"]);
+    expect(taskHistory(log.events, ["valid", "scored"].map(fixture)).stood).not.toContain("used median");
+  });
+
   it("reports mean per-item rubric scores with best author baselines and surfaces all faulty rubric modes", () => {
     const log = logged();
     log.hold(["graded", "missed", "broken"]);

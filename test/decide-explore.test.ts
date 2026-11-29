@@ -905,7 +905,7 @@ describe("the decision table, searched", () => {
   });
 
   it("wakes Examiner on supply saturation without granting repeat-compare permission or excusing patience", () => {
-    const tasks = Array.from({ length: 12 }, (_, index) => `sat-${String(index + 1)}`);
+    const tasks = Array.from({ length: 20 }, (_, index) => `sat-${String(index + 1)}`);
     const setting = cond("sat-1", STARTER).setting;
     const makeRun = (solvesPerArm: number, refSide: "old" | "fresh", reference = STARTER) => {
       const oldH = refSide === "old" ? reference : "h1";
@@ -1005,22 +1005,21 @@ describe("the decision table, searched", () => {
       ...reported(even, open),
       ...tasks.map((version) => event("task.feasible", { version, objective: { measure: 0.99 } })),
     ];
+    const failing = (solves: readonly string[]) =>
+      edited(even, (one) =>
+        one.kind === "solve.finished" && solves.some((solve) => one.data.solve === solve)
+          ? { ...one, data: { ...one.data, ending: { outcome: "fail", kind: "rejected" } } }
+          : one,
+      );
     const cases: readonly [string, readonly LogEvent[], boolean][] = [
       ["even", even, true],
       ["odd", makeRun(1, "old"), true],
       ["fresh reference", makeRun(2, "fresh"), true],
       ["mid-range objective", scored(even, 0.5), false],
       ["a step reading", reported(even, (data) => ({ ...data, reading: "step" })), false],
-      [
-        "one invalid reference solve",
-        edited(even, (one) =>
-          one.kind === "solve.finished" && one.data.solve === "old-sat-1-0"
-            ? { ...one, data: { ...one.data, ending: { outcome: "fail", kind: "rejected" } } }
-            : one,
-        ),
-        false,
-      ],
-      ["eleven tasks", reported(even, (data) => ({ ...data, versions: tasks.slice(1) })), false],
+      ["one invalid reference solve in twenty tasks", failing(["old-sat-1-0"]), true],
+      ["two invalid reference solves", failing(["old-sat-1-0", "old-sat-2-0"]), false],
+      ["eleven tasks", reported(even, (data) => ({ ...data, versions: tasks.slice(9) })), false],
       ["no objective rule", reported(even, ({ objective: _dropped, ...data }) => data), false],
       ["no objective values", scored(even, null), false],
       ["an open scale without bests", reported(even, open), false],

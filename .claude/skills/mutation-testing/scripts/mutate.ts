@@ -16,8 +16,10 @@
  * that gives no verdict hands its mutant back and takes no more; `--until` stops taking mutants at that time. A run with
  * no pass, fail or bail count, or one past its wall (`--timeout`, at most ten times the suite's
  * unmutated time plus 30 s), records `null` rather than a kill. `report` tabulates per-file kills
- * across `--old` and the other suites (or solo `killed / survived / unread` counts), and
- * `--survivors` prints surviving IDs, then the unread ones a rerun must bring to a verdict.
+ * across `--old` and the other suites (or solo `killed / answered / survived / unread` counts, an unkilled
+ * mutant being answered when a row of `answered-survivors.tsv` under the working directory names
+ * it), `--survivors` prints unanswered surviving IDs, then the unread ones a rerun must bring to a
+ * verdict, and both exit 1 while an unanswered survivor or unread mutant stands.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
@@ -203,6 +205,14 @@ export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" 
   const verdicts = Object.values(killed);
   if (verdicts.includes(true)) return "killed";
   return verdicts.length > 0 && verdicts.every((one) => one === false) ? "survived" : "unread";
+}
+
+export const LEDGER = ".claude/skills/mutation-testing/answered-survivors.tsv";
+
+export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
+  const rows = new Set(ledger.split("\n").map((row) => row.split("\t").slice(0, 3).join("\t")));
+  return ({ file, line, label }: Result): boolean =>
+    [label, "*"].some((each) => rows.has([file, each, sourceOf(file, line).trim()].join("\t")));
 }
 
 function cloneTree(root: string, clone: string): void {
@@ -453,12 +463,17 @@ async function run(args: CommandArgs, root: string, files: readonly string[]): P
   }
 }
 
-function report(args: CommandArgs, results: readonly string[]): void {
+function report(args: CommandArgs, results: readonly string[]): number {
   const old = args.value("old");
   const rows = results.flatMap(resultsOf);
+  const sources = new Map<string, string[]>();
+  const answered = answeredBy(linesOf(LEDGER).join("\n"), (file, line) => {
+    if (!sources.has(file)) sources.set(file, existsSync(file) ? readFileSync(file, "utf8").split("\n") : []);
+    return sources.get(file)?.[line - 1] ?? "";
+  });
   const classify =
     old === null
-      ? verdictOf
+      ? (row: Result) => (verdictOf(row) !== "killed" && answered(row) ? "answered" : verdictOf(row))
       : ({ killed }: Result) => {
           const others = new Set(
             Object.entries(killed).flatMap(([name, kill]) => (name === old ? [] : [kill])),
@@ -468,16 +483,20 @@ function report(args: CommandArgs, results: readonly string[]): void {
           return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
         };
   const survivorKind = old === null ? "survived" : "O-";
+  const unanswered = rows.filter((row) => [survivorKind, "unread"].includes(classify(row)));
+  const open = Number(unanswered.length > 0);
   if (args.flag("survivors")) {
-    for (const row of rows) if ([survivorKind, "unread"].includes(classify(row))) console.log(row.id);
-    return;
+    for (const row of unanswered) console.log(row.id);
+    return open;
   }
-  const columns = old === null ? ["killed", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
+  const columns =
+    old === null ? ["killed", "answered", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
   console.log(["file", ...columns].join("  "));
   for (const [file, group] of Map.groupBy(rows, (row) => row.file)) {
     const counts = columns.map((kind) => String(group.filter((row) => classify(row) === kind).length));
     console.log([file, ...counts].join("  "));
   }
+  return open;
 }
 
 if (import.meta.main) {

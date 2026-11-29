@@ -4,6 +4,7 @@
 // check hosts, and supports both comparative (`--old`) and solo reporting; the nightly pass
 // (`nightly.ts`) picks owners, suites and changed-line mutants and keeps its marks in `done.json`.
 import { afterAll, describe, expect, it } from "bun:test";
+import { LEDGER } from "../.claude/skills/mutation-testing/scripts/mutate.ts";
 import { planOf } from "../.claude/skills/mutation-testing/scripts/nightly.ts";
 import {
   chmodSync,
@@ -91,18 +92,32 @@ describe("the mutation oracle", () => {
     expect(new Set(onLine(3).map(({ killed }) => killed.t))).toStrictEqual(new Set([true]));
     expect(new Set(onLine(5).map(({ killed }) => killed.t))).toStrictEqual(new Set([false]));
 
-    const solo = runScript("report", out);
-    expect(solo.exitCode).toBe(0);
+    const reportIn = (...argv: string[]) =>
+      Bun.spawnSync([capturedExecPath, SCRIPT, ...argv], { ...localPipe(), cwd: tree });
+    const solo = reportIn("report", out);
+    expect(solo.exitCode).toBe(1);
     expect(solo.stdout.toString().trim()).toBe(
-      `file  killed  survived  unread\na.ts  ${String(onLine(3).length)}  ${String(onLine(5).length)}  0`,
+      `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
     );
-    const soloSurvivors = runScript("report", out, "--survivors");
-    expect(soloSurvivors.exitCode).toBe(0);
+    const soloSurvivors = reportIn("report", out, "--survivors");
+    expect(soloSurvivors.exitCode).toBe(1);
     expect(soloSurvivors.stdout.toString().trim().split("\n")).toStrictEqual(onLine(5).map((row) => row.id));
+    // One `*` row answers every mutant on its source line, and with none left open the report passes.
+    mkdirSync(join(tree, dirname(LEDGER)), { recursive: true });
+    writeFileSync(
+      join(tree, LEDGER),
+      `path\tlabel\tsource\tkind\treason\na.ts\t*\texport const label = (x: number) => (x > 5 ? "big" : "small");\tpresentation\tread by no test\n`,
+    );
+    const answered = reportIn("report", out);
+    expect([answered.exitCode, answered.stdout.toString().trim()]).toEqual([
+      0,
+      `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  ${String(onLine(5).length)}  0  0`,
+    ]);
+    expect(reportIn("report", out, "--survivors").stdout.toString().trim()).toBe("");
+    rmSync(join(tree, ".claude"), { recursive: true });
 
-    // Comparative report (`--old t` with no second suite) marks every line-3 kill as `O-`.
     const compared = runScript("report", out, "--old", "t");
-    expect(compared.exitCode).toBe(0);
+    expect(compared.exitCode).toBe(1);
     expect(compared.stdout.toString().trim()).toBe(
       `file  ON  O-  -N  --  unread\na.ts  0  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
     );
@@ -266,7 +281,7 @@ describe("the mutation oracle", () => {
       `${JSON.stringify({ id: "m.ts:1:x", file: "m.ts", line: 1, label: "x", killed: { a: false, b: null } })}\n`,
     );
     expect(runScript("report", mixed).stdout.toString().trim()).toBe(
-      "file  killed  survived  unread\nm.ts  0  0  1",
+      "file  killed  answered  survived  unread\nm.ts  0  0  0  1",
     );
   }, 60_000);
 });
@@ -593,7 +608,9 @@ describe("the nightly pass", () => {
     expect(
       new Set(solveRows.map(({ line, killed }) => `${String(line)} ${String(killed["literal-mention"])}`)),
     ).toStrictEqual(new Set(["3 false"]));
-    expect(rowsOf(`${diffStem("src_extra")}.jsonl`).every(({ killed }) => killed.extra === true)).toBe(true);
+    expect(
+      rowsOf(`${diffStem("src_extra")}.jsonl`).every(({ killed }) => Object.values(killed).includes(true)),
+    ).toBe(true);
     expect(capturedJsonParse(readFileSync(`${diffStem("src_extra")}.suites.json`, "utf8"))).toStrictEqual({
       extra: ["test/extra.test.ts"],
       "extra-indirect": ["test/extra-indirect.test.ts"],

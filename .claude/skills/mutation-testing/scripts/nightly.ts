@@ -20,7 +20,7 @@ import { availableParallelism } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { type Job, mutantsOf, resultsOf, runMutants, verdictOf } from "./mutate.ts";
+import { answeredBy, type Job, LEDGER, mutantsOf, resultsOf, runMutants, verdictOf } from "./mutate.ts";
 
 const CAMPAIGN_SUITES = ["test/harness-builder.test.ts", "test/campaign-kill.test.ts", "test/climb.test.ts"];
 
@@ -202,12 +202,15 @@ type Rows = ReturnType<typeof resultsOf>;
 
 function survivorsOf(tree: string, commit: string, rows: Rows) {
   const sources = new Map<string, string[]>();
+  const sourceOf = (file: string, line: number) => {
+    const lines = sources.get(file) ?? (gitMaybe(tree, "show", `${commit}:${file}`) ?? "").split("\n");
+    sources.set(file, lines);
+    return lines[line - 1] ?? "";
+  };
+  const answered = answeredBy(gitMaybe(tree, "show", `${commit}:${LEDGER}`) ?? "", sourceOf);
   return rows.flatMap((row) => {
-    if (verdictOf(row) !== "survived") return [];
-    if (!sources.has(row.file)) {
-      sources.set(row.file, (gitMaybe(tree, "show", `${commit}:${row.file}`) ?? "").split("\n"));
-    }
-    const source = sources.get(row.file)?.[row.line - 1]?.trim() ?? "";
+    if (verdictOf(row) !== "survived" || answered(row)) return [];
+    const source = sourceOf(row.file, row.line).trim();
     const what = `${row.label}  ${source}`;
     return [{ id: row.id, key: `${row.file}  ${what}`, line: `${row.file}:${String(row.line)}  ${what}` }];
   });
@@ -230,7 +233,9 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
   const tally = (rows: Rows, kind: string) => rows.filter((row) => verdictOf(row) === kind).length;
   const table = jobs.map(({ file, out }) => {
     const rows = resultsOf(out);
-    return [`\`${file}\``, ...["killed", "survived", "unread"].map((kind) => String(tally(rows, kind)))];
+    const open = survivorsOf(tree, head, rows).length;
+    const counts = [tally(rows, "killed"), tally(rows, "survived") - open, open, tally(rows, "unread")];
+    return [`\`${file}\``, ...counts.map(String)];
   });
   const left = new Map<string, number>();
   if (base === null && prevFull !== null) {
@@ -259,7 +264,7 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
       ? `# Nightly mutation at ${head.slice(0, 9)}`
       : `# Nightly diff mutation at ${head.slice(0, 9)} (since ${base.slice(0, 9)})`,
     "",
-    printed(["owner", "killed", "survived", "unread"], table),
+    printed(["owner", "killed", "answered", "survived", "unread"], table),
     "",
     ...untested.map(([owner, count]) => `No nearby test: \`${owner}\` (${String(count)} mutants)`),
     ...unfinished.map(
@@ -275,7 +280,7 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
   writeFileSync(join(here, "report.md"), `${lines.join("\n")}\n`);
   return {
     total: now.length,
-    survived: tally(now, "survived"),
+    survived: survivorsOf(tree, head, now).length,
     added: added.length,
     unread: tally(now, "unread"),
   };

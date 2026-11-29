@@ -2,7 +2,7 @@
 // to prove complete, separate spills inside one seat without a model, an OS wall or live hosts.
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ToolExecutionApi, ToolExecutionResult } from "@earendil-works/pi-durable";
+import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
 import { FileError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
@@ -61,7 +61,7 @@ function api(callId: string, env?: NodeExecutionEnv): ToolExecutionApi {
   return { callId, env, retainedOutput: () => ({ text: LONG, truncated: false }) } as ToolExecutionApi;
 }
 
-function shown(result: ToolExecutionResult): string {
+function shown(result: ToolExecutionResult | ToolPark): string {
   const part = result.output?.[0];
   if (part?.type !== "text") throw new Error("missing text result");
   return part.text;

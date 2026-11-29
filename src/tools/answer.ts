@@ -120,6 +120,7 @@ export function tool<Parameters extends TSchema>(definition: ToolRegistration<Pa
     ...definition,
     execute: async (args, api, context) => {
       const result = await definition.execute(args, api, context);
+      if (result.kind !== undefined) return result;
       const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
       const value = textsOf(output).join("");
       if (Buffer.byteLength(value) <= RESULT.bytes && value.split("\n").length <= RESULT.lines) {

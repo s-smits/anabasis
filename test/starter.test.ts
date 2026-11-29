@@ -141,6 +141,7 @@ describe("the Starter and its worked harness", () => {
           };
           // SAFETY: bash uses this API subset, with no document or task methods.
           const result = await shell.execute({ command }, api as ToolExecutionApi, BACKGROUND_CONTEXT);
+          if (result.kind !== undefined) return result;
           return { ...result, output: result.output ?? [{ type: "text" as const, text: chunks.join("") }] };
         };
         const within = "ann: 8 of 12 hours, ok\nbo: 6 of 8 hours, ok\n";

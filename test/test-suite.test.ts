@@ -61,20 +61,22 @@ it("runs after the flaky file", () => appendFileSync(${JSON.stringify(after)}, "
   };
 }
 
-it("ends a process a test left in a group of its own, which names the suite's root", () => {
+it("ends the processes a test left: one in the suite's group, one in a group of its own naming the root", () => {
   const work = mkdtempSync(join(fixture, "left-"));
   const pidFile = join(work, "pid");
-  // A sleeper with the root on its command line, detached with its own stdio as the UI's browser
-  // tests start serve.ts.
+  // A sleeper started as checker-commands.test.ts starts rehearse, and one with the root on its
+  // command line, detached with its own stdio as the UI's browser tests start serve.ts.
   writeFileSync(
     join(work, "leaves.test.ts"),
     `import { it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "${join(import.meta.dir, "..", "src", "meta", "os.ts")}";
-it("starts a server and never stops it", () => {
-  const left = Bun.spawn([process.execPath, "-e", "await Bun.sleep(300000)", tmpdir()], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
-  left.unref();
-  writeFileSync(${JSON.stringify(pidFile)}, String(left.pid));
+it("starts two sleepers and never stops them", () => {
+  const sleeper = [process.execPath, "-e", "await Bun.sleep(300000)"];
+  const quiet = { stdio: ["ignore", "ignore", "ignore"] } as const;
+  const left = [Bun.spawn(sleeper, quiet), Bun.spawn([...sleeper, tmpdir()], { ...quiet, detached: true })];
+  for (const child of left) child.unref();
+  writeFileSync(${JSON.stringify(pidFile)}, left.map((child) => child.pid).join(" "));
 });
 `,
   );
@@ -82,8 +84,8 @@ it("starts a server and never stops it", () => {
     env: { ...Bun.env, ANA_TEST_WORKERS: "1" },
     timeout: 120_000,
   });
-  const pid = Number(readFileSync(pidFile, "utf8"));
-  const alive = () => {
+  const pids = readFileSync(pidFile, "utf8").split(" ").map(Number);
+  const alive = (pid: number) => {
     try {
       runtimeProcess.kill(pid, 0);
       return true;
@@ -94,10 +96,10 @@ it("starts a server and never stops it", () => {
   // A killed process answers until its new parent reaps it, which takes a moment on a loaded Linux
   // runner; a missed sleeper sleeps for minutes, so the wait still fails on it.
   const until = Date.now() + 5000;
-  while (alive() && Date.now() < until) Bun.sleepSync(20);
-  const left = alive();
-  if (left) runtimeProcess.kill(pid, "SIGKILL");
-  expect({ status: result.status, left }).toEqual({ status: 0, left: false });
+  while (pids.some(alive) && Date.now() < until) Bun.sleepSync(20);
+  const left = pids.filter(alive);
+  for (const pid of left) runtimeProcess.kill(pid, "SIGKILL");
+  expect({ status: result.status, left }).toEqual({ status: 0, left: [] });
 });
 
 it("claims its root under the suites' parent while it runs, and removes the root and the claim at its end", () => {

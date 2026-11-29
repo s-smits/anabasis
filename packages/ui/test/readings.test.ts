@@ -342,7 +342,6 @@ describe("the rulings and the endings each tier may see", () => {
     expect(campDefault.answer.nextMove?.why).not.toContain(checkMarker);
     const campExam = await ask("campaign", { key }, "exam", root);
     expect(campExam.answer.row.ending?.why).toContain(checkMarker);
-    expect(campExam.answer.nextMove?.why).toContain(checkMarker);
 
     const logDefault = await ask("log", { key }, "default", root);
     expect(logDefault.text.includes(checkMarker)).toBe(false);

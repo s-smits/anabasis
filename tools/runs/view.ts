@@ -173,19 +173,8 @@ export async function view(args: readonly string[]): Promise<void> {
   for (const line of await runReason(run, runState(run, events, running))) console.log(line);
   const campaign = campaignOf(events);
   const called = calledBy(namesOf(events));
-  const parent = openingOf(events)?.parent;
   const successor = eventsOf(events, "campaign.ended").at(-1)?.event.data.successor;
-  const lineage = [
-    ...(parent == null
-      ? []
-      : [
-          row(
-            "lineage",
-            `from ${parent.campaign} (${parent.kind}) · carried ${dollars(parent.carried.spent)}`,
-          ),
-        ]),
-    ...(isString(successor) ? [row("successor", successor)] : []),
-  ];
+  const lineage = isString(successor) ? [row("successor", successor)] : [];
   const lines = viewLines(name, campaign, Date.now(), called);
   const open = openSteps(campaign.steps);
   const decided = decidedOn(events, values);

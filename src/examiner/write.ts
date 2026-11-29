@@ -462,17 +462,13 @@ export function writing(
     });
   };
   let told = openedOn(request, before);
-  const lineage = openingOf(before)?.parent?.lineageTasks ?? [];
   const desk: Desk = {
     request,
     stop,
     rest,
     home,
     proposed: 0,
-    seen: new Map([
-      ...admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const),
-      ...lineage.map((hash) => [hash, "earlier"] as const),
-    ]),
+    seen: new Map(admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const)),
     answered: new Map(),
     checked: new Map(),
     planted: new Set(),

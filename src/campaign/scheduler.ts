@@ -1,6 +1,6 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { sweepOf } from "../kernel/compare.ts";
-import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
+import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { evalHeadroom, INTERRUPTED, poolOf, supplySaturation } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -24,7 +24,6 @@ const ROWS: readonly {
   readonly move: (ground: Ground) => (Move & { readonly code?: string }) | null;
 }[] = [
   { code: "stop", move: stop },
-  { code: "revised", move: revised },
   { code: "exam", move: exam },
   {
     code: "bound",
@@ -174,13 +173,6 @@ function stop({ events, plan }: Ground): Move | null {
     ...end("operator", `the operator's word${stopped.why === "" ? "" : `: ${stopped.why}`}`),
     answers: words.filter(({ at }) => at <= stopped.at).map(({ at }) => at),
   };
-}
-
-function revised({ events }: Ground): Move | null {
-  const entry = eventsOf(events, "exam.revised").at(-1)?.event.data;
-  if (entry === undefined) return null;
-  const why = isString(entry.why) ? entry.why : "exam revised for successor campaign";
-  return end("revise", why);
 }
 
 function exam(ground: Ground): Move | null {

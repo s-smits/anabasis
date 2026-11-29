@@ -19,7 +19,6 @@ import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "
 import { latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
@@ -298,10 +297,6 @@ function persistOpening(
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
-    ...keyIfDefined(
-      "parent",
-      opening.parent === null ? undefined : parseJsonAs<JsonObject>(capturedJsonStringify(opening.parent)),
-    ),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
     terms: { ...opening.terms },
@@ -357,7 +352,6 @@ export function opened(
     seats: resolvedSeats,
     attended,
     judged,
-    parent: was?.parent ?? null,
     prompt,
     solver,
     terms: resolveTerms(events, was, values),
@@ -431,9 +425,8 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
   ];
   const wanting = tasksToAskFor(turn.events, turn.plan);
   const tasks = wanting > 0 ? String(wanting) : undefined;
-  const reviewer = kind === "write" ? sharedOf(turn).reviewer : [];
   return {
-    args: [...packOf(values), ...seat, ...reviewer, ...(kind === "draft" ? [] : flag("tasks", tasks))],
+    args: [...packOf(values), ...seat, ...(kind === "draft" ? [] : flag("tasks", tasks))],
     tasks,
   };
 }

@@ -35,8 +35,6 @@ const EXAMINE_OPTIONS = {
   session: { type: "string" },
   examiner: { type: "string" },
   "examiner-effort": { type: "string", default: "high" },
-  reviewer: { type: "string" },
-  "reviewer-effort": { type: "string" },
   tasks: { type: "string", default: "12" },
   proposals: { type: "string", default: "36" },
   minutes: { type: "string", default: "240" },

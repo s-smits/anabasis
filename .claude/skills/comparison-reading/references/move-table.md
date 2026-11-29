@@ -5,38 +5,37 @@ determined (`AGENTS.md` section 7).
 
 ## What follows a reading
 
-`nextAction` (`src/campaign/scheduler.ts`) evaluates its eleven ordered `ROWS` and returns the first rule
+`nextAction` (`src/campaign/scheduler.ts`) evaluates its ten ordered `ROWS` and returns the first rule
 that matches, together with a rule code printed on the last line of `runs view`:
 
 1. `stop`: an operator stop signal is pending, or the operator's promotion cap is reached.
-2. `revised`: an archived log holds `exam.revised` (nothing writes it now); the campaign ends with `revise`.
-3. `exam`: the exam is not yet valid. The host either drafts an exam or validates the checker when
+2. `exam`: the exam is not yet valid. The host either drafts an exam or validates the checker when
    no checker reading exists or when the operator has admitted a new check; any unaddressed fault
    that is neither frozen nor admitted ends the campaign.
-4. `bound`: a stopping bound has been reached, namely budget exhaustion, the crash rule
+3. `bound`: a stopping bound has been reached, namely budget exhaustion, the crash rule
    (`crashedRun`), the stop rule, a defect stop, a dollar-cap cut, or a remaining budget below the
    estimated cost of the next comparison (`cap-short`).
-5. `tasks`: pack tasks must be admitted, owed practice tasks must be released, or new tasks must be
+4. `tasks`: pack tasks must be admitted, owed practice tasks must be released, or new tasks must be
    authored because the pool is empty, because the operator requested more tasks (after any pending
    step is promoted), or because the pool before the first comparison is below the admission floor
    plus owed practice.
-6. `unfinished`: an already started comparison resumes to completion.
-7. `step`: a comparison reading produced a step naming a harness to promote; when several wait, the
+5. `unfinished`: an already started comparison resumes to completion.
+6. `step`: a comparison reading produced a step naming a harness to promote; when several wait, the
    newest is promoted (`unpromoted` explains why others are skipped).
-8. `revert`: the current promotion's starter read did not confirm it (`unconfirmedRevert`); the reference returns to the last confirmed harness or the Starter Pack.
-9. `no-room`: the reference harness's last comparison left no improvement headroom, so the Examiner
+7. `revert`: the current promotion's starter read did not confirm it (`unconfirmedRevert`); the reference returns to the last confirmed harness or the Starter Pack.
+8. `no-room`: the reference harness's last comparison left no improvement headroom, so the Examiner
    must author tasks that challenge it. Following a promotion (which leaves room by construction),
    this row schedules an Examiner session for the new reference until one completes cleanly: a
    session ended by a provider crash or stop signal remains owed regardless of whether it admitted
    any tasks.
-10. `unread`: tasks admitted since the last reading are evaluated (`uncomparedTasks`), whereas a candidate
+9. `unread`: tasks admitted since the last reading are evaluated (`uncomparedTasks`), whereas a candidate
    harness that has never been compared waits for the Builder's own `compare` call. After a
    promotion, until a comparison tallies at least one task in the new epoch, this row triggers a
    **starter comparison**, prioritising newly admitted tasks before older ones so confirmation tests
    beyond tasks calibrated solely to the new reference. A waiting harness is re-evaluated only if
    its prior reading tested zero tasks or found no room; a harness that had room and read `no-step`
    must be modified by the Builder rather than receiving a second draw.
-11. `build`: otherwise the Builder runs. If comparison admission would fail for lack of tasks
+10. `build`: otherwise the Builder runs. If comparison admission would fail for lack of tasks
    (`refusals`, `src/campaign/admission.ts`) or the previous comparison tallied nothing, the reason
    indicates that tasks are needed, and supply patience eventually terminates the campaign with
    `exam`.

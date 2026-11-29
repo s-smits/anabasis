@@ -26,14 +26,15 @@ When a PR changes model-facing prompts, schemas, agent flows, or scoring, do not
 - **Concurrency:** run **at most 2** live simulations concurrently on a quiet host.
 - **Bounds:** keep each live angle short and bounded (`--cap`, `--minutes`, `--tries`, `--proposals`, `--moves`). Use [optimize](cases/optimize.md) only for deliberate paired prompt/parameter sweeps.
 
-### Autonomous parameter selection once live simulation is requested
+### Proposing live angles
 
-Never start unprompted paid runs when the operator has not asked for live-model simulation. Once the operator asks to run live simulations (for example, "simulate with real models", "run 4–6 live angles", or "continue" on an approved live-simulation plan) without spelling out every parameter, determine the omitted values from recent history rather than pausing to ask:
+Live-model simulation spends budget, so it runs only on the operator's word naming it, on the backend the operator names. Simulating a PR that changes model-facing prompts, schemas, agent flows, tool wiring, or scoring ends with a proposal, written to `.ana/wri/sim-<date>-<topic>/predictions.md` before any launch:
 
-1. **Angles:** pick the 1–2 (small PR) or 4–8 (large PR / stack) highest-signal angles covering every changed seam plus a control domain. Where code refuses a seat combination on the chosen backend (for example, same-family judged pairs), state that in one line and substitute an angle that runs cleanly on the chosen backend alone.
-2. **Model and effort:** the operator determines each backend — never choose, keep, or switch to another backend on your own (ask if no backend was named). Within the operator-named backend, infer omitted model tier or effort from recent `.ana/wri/sim-*` records, prior session history, and `tools/runs/fresh.ts` (`NAMED`), keeping all seats on that backend unless the operator named a split.
-3. **Login and host:** run `bun run runs usage`, `bun run runs active`, and `bun run runs loadwatch --once` (never print `--env-file`). Pick an open login with headroom (preferring the most remaining weekly quota / earliest reset among open logins within plan concurrency caps) and a quiet non-benchmark host.
-4. **Dollar and minute caps:** derive a bounded per-angle cap from prior `.ana/wri/sim-*` sittings of the same seat kind (typically \$15 to \$50 and 20 to 30 minutes per bounded seat, scaled to seat scope). Record the chosen angles, model, effort, cap, and falsifiers in `.ana/wri/sim-<date>-<topic>/predictions.md` before launch, then start Wave 1 immediately.
+1. **Angles:** the 1–2 (small PR) or 4–8 (large PR / stack) highest-signal angles covering every changed seam plus a control domain. Where code refuses a seat combination on the operator's backend (for example, same-family judged pairs), state that in one line and substitute an angle that runs cleanly on that backend alone.
+2. **Falsifiers:** for each angle, the count or event that would show the change failed.
+3. **Bounds:** a per-angle dollar and minute bound read from prior `.ana/wri/sim-*` sittings of the same seat kind, for the operator to confirm; the operator picks the backend, model, effort and login.
+
+Once the operator approves, launch Wave 1 within those bounds. **3 minutes after launching each live wave**, inspect the running seats (`live-seat.ts read` / task log / `log.jsonl` tail) to check they are advancing cleanly on the intended seam, not stalled, error-looping, or burning budget off-target. Stop a seat you launched early via `live-seat.ts stop` if it is wedged or has already answered the question.
 
 ## Practical rules
 

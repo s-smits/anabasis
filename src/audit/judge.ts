@@ -1,5 +1,5 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { type Static, Type } from "typebox";
+import { Type } from "typebox";
 import type { Contract } from "../kernel/contract.ts";
 import { DELIVERABLES } from "../kernel/answer-files.ts";
 import { answerImages, extract, headOf } from "../kernel/extract.ts";
@@ -25,7 +25,7 @@ const PROMPT_BYTES = 4000;
 const CONVENTIONS_BYTES = 2000;
 const TASK_JSON_BYTES = 32_000;
 const PAIR_CONCURRENCY = 4;
-const VOTE = { A: 1, B: -1, neither: 0 } as const;
+const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
 
 interface Criterion {
   readonly id: string;
@@ -65,13 +65,12 @@ const PAIR_SYSTEM = [
 const HOLISTIC_LINE =
   "Overall, which answer serves the person who set this task better? Weigh complete requirement coverage, accuracy, methodological rigour, clear presentation and actionable conclusions; penalise omissions, padding, repetition, hedging and decoration.";
 
-const VOTE_ENTRY = Type.Object({
-  better: Type.Union([Type.Literal("A"), Type.Literal("B"), Type.Literal("neither")]),
-  reason: Type.String({ minLength: 1 }),
-});
-type VoteEntry = Static<typeof VOTE_ENTRY>;
+const CHOICE = Type.Union([Type.Literal("A"), Type.Literal("B"), Type.Literal("neither")]);
 const voteParameters = (criteria: readonly Criterion[]) =>
-  Type.Object(Object.fromEntries(criteria.map(({ id }) => [id, VOTE_ENTRY])));
+  Type.Object({
+    ...Object.fromEntries(criteria.map(({ id }) => [`${id}_reason`, Type.String({ minLength: 1 })])),
+    ...Object.fromEntries(criteria.map(({ id }) => [id, CHOICE])),
+  });
 
 function taskLines({ task, contract, prompt }: JudgeCase, hidden: boolean): string[] {
   const clip = (value: string, bytes: number) => boundText(value, bytes).shown;
@@ -159,7 +158,7 @@ async function voted(
   criteria: readonly Criterion[],
   [a, b]: readonly [Awaited<ReturnType<typeof answerOf>>, Awaited<ReturnType<typeof answerOf>>],
 ) {
-  const kept: Record<string, VoteEntry>[] = [];
+  const kept: Record<string, string>[] = [];
   const fenced = (answer: string) => `${given.fence}\n${answer}\n${given.fence}`;
   const view = tool({
     name: "view_image",
@@ -237,10 +236,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
         votes === null
           ? null
           : Object.fromEntries(
-              criteria.map(({ id: one }) => {
-                const entry = votes[one];
-                return [one, entry === undefined ? null : VOTE[entry.better] * (aIsFirst ? 1 : -1)];
-              }),
+              criteria.map(({ id: one }) => [one, (VOTE.get(votes[one] ?? "") ?? 0) * (aIsFirst ? 1 : -1)]),
             );
       return { status: "fulfilled" as const, value: { voteId, signs, meter } };
     } catch (error) {
@@ -263,9 +259,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
     },
     ...spendOf(passes.map(({ meter }) => meter)),
   };
-  const complete = passes.filter(
-    (pass) => pass.signs !== null && criteria.every(({ id: one }) => isNumber(pass.signs?.[one])),
-  );
+  const complete = passes.filter((pass) => pass.signs !== null);
   if (complete.length < settled.length) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
     const failed =
@@ -277,7 +271,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
   const signsFor = (one: string) => complete.map((pass) => pass.signs?.[one] ?? 0);
   const mean = (one: string) => {
     const own = signsFor(one);
-    return own.reduce((sum, sign) => sum + sign, 0) / Math.max(1, own.length);
+    return own.reduce((sum, sign) => sum + sign, 0) / own.length;
   };
   const weight = scored.reduce((sum, { weight: own }) => sum + own, 0);
   append(given.log, PAIRED, {

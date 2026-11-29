@@ -156,9 +156,12 @@ describe("referee.pair extract telemetry", () => {
     const reply = () =>
       fauxAssistantMessage(
         fauxToolCall("record_vote", {
-          cites: { better: "A", reason: "r" },
-          depth: { better: "A", reason: "r" },
-          holistic: { better: "A", reason: "r" },
+          cites: "A",
+          cites_reason: "r",
+          depth: "A",
+          depth_reason: "r",
+          holistic: "A",
+          holistic_reason: "r",
         }),
         { stopReason: "toolUse" },
       );

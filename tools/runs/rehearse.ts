@@ -213,11 +213,9 @@ function scriptedJudge(): Reader {
     ];
     const better = one === other ? "neither" : one < other ? "A" : "B";
     const block = shown.slice(after("Criteria to judge:"));
-    const keys = [...block.matchAll(/(?:\\n|\n)- ([a-z][a-z0-9-]*):/gu)].map(
-      (match) => match[1] ?? "holistic",
-    );
+    const ids = [...block.matchAll(/(?:\\n|\n)- ([a-z][a-z0-9-]*):/gu)].map(([, id = ""]) => id);
     const payload = Object.fromEntries(
-      (keys.length === 0 ? ["holistic"] : keys).map((key) => [key, { better, reason: "scripted" }]),
+      ids.flatMap((id) => Object.entries({ [`${id}_reason`]: "scripted", [id]: better })),
     );
     return fauxAssistantMessage(fauxToolCall("record_vote", payload), TOOL_USE);
   };

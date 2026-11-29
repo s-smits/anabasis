@@ -14,7 +14,7 @@
  * `folds.ts`): its comparison is the one its start names or the fold's window for an older report,
  * never the comparison that started last, and its `--where` and `--count-by` name its columns. In
  * `events`, a path `solve.<column>` reads that column of the solve the event's `data.solve` names, so
- * `--kind solve.call --count-by solve.role,tool` groups calls by side with no script. `trace` names the `slice.ts` command (oracle-handover)
+ * `--kind solve.call --count-by solve.role,tool` groups calls by side with no script. `trace` names the `grab-traces.ts` command (oracle-handover)
  * that prints a solve's or a session's turns and calls.
  *
  * Without it nearly every lane session lists an event kind's keys and selects a kind by hand, joins
@@ -49,8 +49,8 @@ const CELL_CHARS = 80;
 const DIGEST = /^[0-9a-f]{64}$/u;
 const NOT_RECORDED = "n/r";
 const SOLVE_PATH = "solve.";
-const SLICE = ".claude/skills/oracle-handover/scripts/slice.ts";
-const SLICE_SEATS = new Map(
+const GRAB_TRACES = ".claude/skills/oracle-handover/scripts/grab-traces.ts";
+const TRACE_SEATS = new Map(
   Object.entries({
     build: "Builder",
     exam: "Examiner",
@@ -373,10 +373,10 @@ function traceRows(events: readonly LogEvent[], id: string, log: string): string
     ];
   }
   return [
-    `trace: the command that prints ${id}'s turns, each with the calls it made (slice.ts, oracle-handover), cut at 2000 characters an item`,
+    `trace: the command that prints ${id}'s turns, each with the calls it made (grab-traces.ts, oracle-handover), cut at 2000 characters an item`,
     ...found.map(([key, owner]) => {
-      const seat = SLICE_SEATS.get(key.split(" ")[0] ?? "") ?? "";
-      return `bun ${SLICE} ${log} '${seat}:${owner}{1-}' --max-chars 2000`;
+      const seat = TRACE_SEATS.get(key.split(" ")[0] ?? "") ?? "";
+      return `bun ${GRAB_TRACES} ${log} '${seat}:${owner}{1-}' --max-chars 2000`;
     }),
   ];
 }

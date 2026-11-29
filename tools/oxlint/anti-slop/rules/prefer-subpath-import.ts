@@ -17,12 +17,12 @@ export const preferSubpathImportRule = defineRule({
         {
           before: 'import { join } from "../../../../src/meta/path.ts";',
           after: 'import { join } from "#src/meta/path.ts";',
-          path: ".claude/skills/zip-run/scripts/pack.ts",
+          path: ".claude/skills/oracle-handover/scripts/bundle.ts",
         },
         {
           before: 'const { receipts } = await import("../../../../tools/runs/receipt.ts");',
           after: 'const { receipts } = await import("#tools/runs/receipt.ts");',
-          path: ".claude/skills/zip-run/scripts/pack.ts",
+          path: ".claude/skills/oracle-handover/scripts/bundle.ts",
         },
       ] satisfies RuleExample[],
     },

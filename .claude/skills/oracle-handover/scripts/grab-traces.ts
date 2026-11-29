@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
- * Prints parts of one campaign's log as markdown, chosen by where they stand in the run: `slice.ts
- * <run | log | folder> <selector>... [--whole] [--max-chars 6000] [--count <phrase>]`.
+ * Prints a seat's traces or other parts of one campaign's log as markdown, chosen by where they stand in
+ * the run: `grab-traces.ts <run | log | folder> <selector>... [--whole] [--minimal] [--max-chars 6000]
+ * [--count <phrase>]`. `--minimal` keeps each turn's words and one line a call (its tool and the start of its arguments).
  */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
@@ -33,6 +34,7 @@ interface Selector {
 
 interface Shown {
   readonly whole: boolean;
+  readonly minimal: boolean;
   readonly maxChars: number;
   readonly count?: string;
 }
@@ -186,6 +188,14 @@ function callMarkdown(call: Call, number: number, shown: Shown): string {
   ].join("\n");
 }
 
+function callLine(call: Call): string {
+  const command = asRecord(call.args)?.command;
+  const args = (isString(command) ? command : capturedJsonStringify(call.args)).replaceAll(/\s+/gu, " ");
+  const gist = args.length > 200 ? `${args.slice(0, 200)} ...` : args;
+  const tick = "`".repeat(Math.max(0, ...[...gist.matchAll(/`+/gu)].map((run) => run[0].length)) + 1);
+  return `- \`${call.tool}\`${call.isError ? ", failed" : ""}: ${tick} ${gist} ${tick}`;
+}
+
 function groupMarkdown(group: Group, label: string, shown: Shown): string {
   const turn = group.turn === null ? "" : `, turn ${String(group.turn)}`;
   const billed = group.said?.billed;
@@ -196,13 +206,11 @@ function groupMarkdown(group: Group, label: string, shown: Shown): string {
   const said = words === "" ? "_No words in this turn._" : fenced(clip(words, shown), "markdown");
   const stop =
     group.said?.error === null || group.said?.error === undefined ? [] : [`Error: ${group.said.error}`];
-  return [
-    head,
-    "",
-    said,
-    ...stop,
-    ...group.calls.map((call, at) => `\n${callMarkdown(call, at + 1, shown)}`),
-  ].join("\n");
+  const spoken = shown.minimal && words === "" ? [] : ["", said];
+  const calls = shown.minimal
+    ? ["", ...group.calls.map(callLine)]
+    : group.calls.map((call, at) => `\n${callMarkdown(call, at + 1, shown)}`);
+  return [head, ...spoken, ...stop, ...calls].join("\n");
 }
 
 function overview(groups: readonly Group[], selector: Selector): string {
@@ -301,7 +309,7 @@ function withTools(groups: readonly Group[], tools: readonly string[] | undefine
   });
 }
 
-export function slice(events: readonly LogEvent[], text: string, shown: Shown): string {
+export function grab(events: readonly LogEvent[], text: string, shown: Shown): string {
   const selector = parseSelector(text);
   if (selector.seat === null) return eventsMarkdown(events, selector, shown);
   const all = groupsOf(events, selector.seat, selector.id);
@@ -331,25 +339,34 @@ export function slice(events: readonly LogEvent[], text: string, shown: Shown): 
     .join("\n\n");
 }
 
-export async function sliceRun(named: string, selectors: readonly string[], shown: Shown): Promise<string> {
+export async function grabTraces(named: string, selectors: readonly string[], shown: Shown): Promise<string> {
   const path = await logAcross(named, "record");
   const run = basename(path === named && !named.endsWith(LOG_FILE) ? named : dirname(path));
-  const events = read(path);
-  return selectors.map((text) => `### ${run}: \`${text}\`\n\n${slice(events, text, shown)}`).join("\n\n");
+  return tracesOf(run, read(path), selectors, shown);
+}
+
+export function tracesOf(
+  run: string,
+  events: readonly LogEvent[],
+  selectors: readonly string[],
+  shown: Shown,
+): string {
+  return selectors.map((text) => `### ${run}: \`${text}\`\n\n${grab(events, text, shown)}`).join("\n\n");
 }
 
 if (import.meta.main) {
   await runCommand(
     {
-      name: "slice",
+      name: "grab-traces",
       usage: [
         "What a seat read and said at a turn: the text of a tool's result (read_opening, compare, wait,",
         "practice), a turn's words, an event whole, or how often a phrase stands in each result.",
         "",
-        "slice.ts <run | log | folder> <selector>... [--whole] [--max-chars 6000] [--count <phrase>]",
+        "grab-traces.ts <run | log | folder> <selector>... [--whole] [--minimal] [--max-chars 6000] [--count <phrase>]",
+        "  --minimal: each turn's words and one line a call (its tool and the start of its arguments)",
         "  selector: <seat or kind>[:<session>][[<tool>,...]][{<items>}], as Builder:b-1[read_opening]{~1}",
       ].join("\n"),
-      options: { whole: "flag", "max-chars": "int", count: "text" },
+      options: { whole: "flag", minimal: "flag", "max-chars": "int", count: "text" },
       positionals: [2, 64],
     },
     async (args: CommandArgs) => {
@@ -357,8 +374,9 @@ if (import.meta.main) {
       const count = args.value("count");
       if (count === "") args.die("--count takes a phrase of at least one character");
       console.log(
-        await sliceRun(named, selectors, {
+        await grabTraces(named, selectors, {
           whole: args.flag("whole"),
+          minimal: args.flag("minimal"),
           maxChars: args.int("max-chars") ?? DEFAULT_MAX_CHARS,
           ...keyIfNotNull("count", count),
         }),

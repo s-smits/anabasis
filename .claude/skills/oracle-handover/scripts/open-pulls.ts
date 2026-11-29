@@ -26,7 +26,7 @@ import { beneath, chains, openPulls, type Pull, ranksOf } from "#tools/runtime/p
 import { scanText } from "#tools/secrets/rules.ts";
 import { madeLine, maxBytesOf, zipped } from "./bundle.ts";
 import { pullTold, tokensOf, webOf } from "./document.ts";
-import { fenced } from "./slice.ts";
+import { fenced } from "./grab-traces.ts";
 
 interface Told {
   readonly web: string;

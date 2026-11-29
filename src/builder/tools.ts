@@ -659,24 +659,21 @@ function practiceProgramUsage(
   programs: readonly string[],
 ): string | null {
   if (programs.length === 0) return null;
-  const solves = practiceRan(events).filter(({ under }) => under.harness !== reference);
-  if (solves.length === 0) return null;
-  const used = new Map(programs.map((name) => [name, 0]));
-  const eligible = new Map(programs.map((name) => [name, 0]));
-  for (const { id, under } of solves) {
-    const present = new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR)));
-    const called = new Set(traceOf(events, "solve", id).calls.flatMap((call) => callPrograms(call).programs));
-    for (const name of programs) {
-      if (!present.has(name)) continue;
-      eligible.set(name, (eligible.get(name) ?? 0) + 1);
-      if (called.has(name)) used.set(name, (used.get(name) ?? 0) + 1);
-    }
-  }
-  const summary = programs.map((name) => {
-    const total = eligible.get(name) ?? 0;
-    return total === 0 ? `${name} (unpractised)` : `${name} ${String(used.get(name) ?? 0)}/${String(total)}`;
+  const runs = practiceRan(events)
+    .filter(({ under }) => under.harness !== reference)
+    .map(({ id, under }) => ({
+      present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
+      called: new Set(traceOf(events, "solve", id).calls.flatMap((call) => callPrograms(call).programs)),
+    }));
+  if (runs.length === 0) return null;
+  const tallies = programs.map((name) => {
+    const eligible = runs.filter(({ present }) => present.has(name));
+    return { name, total: eligible.length, used: eligible.filter(({ called }) => called.has(name)).length };
   });
-  const unused = programs.filter((name) => (eligible.get(name) ?? 0) > 0 && (used.get(name) ?? 0) === 0);
+  const summary = tallies.map(({ name, total, used }) =>
+    total === 0 ? `${name} (unpractised)` : `${name} ${String(used)}/${String(total)}`,
+  );
+  const unused = tallies.flatMap(({ name, total, used }) => (total > 0 && used === 0 ? [name] : []));
   return `Practice use: ${summary.join(", ")}.${unused.length === 0 ? "" : ` Unused: ${unused.join(", ")}.`}`;
 }
 
@@ -720,7 +717,7 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
     bench.tasks.map(({ task }) => task),
   );
   const usageLine = practiceProgramUsage(
-    read(bench.request.log, CALL_KINDS),
+    read(bench.request.log, (kind) => kind.endsWith(".turn")),
     bench.request.states,
     bench.reference.harness.digest,
     programs,

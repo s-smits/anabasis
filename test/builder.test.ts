@@ -2147,6 +2147,32 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       expect(linked).toContain(join("..", name));
     }
   }, 120_000);
+
+  it("tells each program's practice use beside the reference's solves, and a program added since as unpractised", async () => {
+    const install = (name: string) =>
+      call("bash", {
+        command: String.raw`cd "$HOME/harness/.toolchain/bin" && printf '#!/bin/sh\n' > ${name} && chmod +x ${name}`,
+      });
+    const s = await setup(
+      [
+        install("run"),
+        call("practice", { tasks: ["t-1"] }),
+        install("late"),
+        call("check_harness", {}),
+        call("bash", { command: 'rm "$HOME"/harness/.toolchain/bin/*' }),
+        call("check_harness", {}),
+        finish,
+        finish,
+      ],
+      [],
+      true,
+    );
+    await build({ ...s.request, id: `b-use-${s.scratch.slice(-6)}` });
+    const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
+    expect(checked?.text).toContain("Practice use: hello 0/1, late (unpractised), run 1/1. Unused: hello.");
+    expect(emptied?.text).toContain("Programs: none.");
+    expect(emptied?.text).not.toContain("Practice use");
+  }, 120_000);
 });
 
 describe("harness file checks and practice task mentions", () => {

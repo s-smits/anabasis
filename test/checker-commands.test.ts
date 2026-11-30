@@ -108,7 +108,7 @@ suite("acceptance and freezing over a drafted exam", () => {
 
     // A reject control whose answer is still right: the check it names lets it pass, and the
     // operator's word does not freeze a checker read so.
-    const fault = /reject control.*ex-001.*check-product.*pass/u;
+    const fault = /Reject control.*ex-001.*check-product.*pass/u;
     expect(mislabelled.said).toMatch(fault);
     expect(mislabelled.said).toContain("not frozen");
     expect(mislabelled.code).toBe(1);
@@ -118,7 +118,7 @@ suite("acceptance and freezing over a drafted exam", () => {
 
   it.concurrent("refuses to freeze over a stale accept control, and freezes over it on the operator's word", async () => {
     const refused = await accept(STALE, ADMIT, "--freeze");
-    expect(refused.said).toMatch(/fault:.*accept control.*ex-002.*fail check-product/u);
+    expect(refused.said).toMatch(/fault:.*Accept control.*ex-002.*fail check-product/u);
     expect(refused.code).toBe(1);
     expect(held(STALE, "contract.frozen")).toEqual([]);
     const given = await accept(

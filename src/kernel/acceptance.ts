@@ -22,6 +22,8 @@ import {
   type Verifier,
 } from "./verify.ts";
 
+const FLOOR = `${String(GAP_FLOOR * 100)}%`;
+
 export const AUTHOR = "author";
 export const JUDGE = "judge";
 
@@ -262,11 +264,11 @@ function flatRubricNotes(brief: Brief, verdicts: readonly Verdict[]): Finding[] 
     return [
       ...when(span < GAP_FLOOR, {
         key: `flat:${id}`,
-        text: `rubric item ${id} stayed within ${String(GAP_FLOOR * 100)}% (near ${String(seen[0])}) across all ${String(seen.length)} passing control and sensitivity probes`,
+        text: `Code rubric item ${id} varied by < ${FLOOR} (near ${String(seen[0])}) across ${String(seen.length)} probes. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
       }),
       ...when(binaryOnly, {
         key: `binary:${id}`,
-        text: `rubric item ${id} produced only 0 or 1 across ${String(seen.length)} passing controls and field perturbations; consider partial credit if intermediate quality matters`,
+        text: `Code rubric item ${id} returned only 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
       }),
     ];
   });
@@ -409,11 +411,11 @@ async function probeReading(
   ];
   const hiddenBlind = blind(hidden);
   const maybe = judged ? " (judged criteria may still read them)" : "";
-  const hedgeNote = (results: readonly Probed[], key: string, how: string) => {
+  const hedgeNote = (results: readonly Probed[], key: string, how: string, fix: string) => {
     const kept = results.filter(({ run, verdict }) => gain(run, verdict) > -GAP_FLOOR).length;
     return when(kept > 0, {
       key,
-      text: `with every interval ${how}, ${String(kept)} of ${String(results.length)} accept controls carrying intervals kept their pass and an objective no further than the comparison's floor below their own, so no check or objective reads how wide an interval is`,
+      text: `${how} kept pass and objective within ${FLOOR} (or better) on ${String(kept)}/${String(results.length)} controls. Fix: ${fix}.`,
     });
   };
   return {
@@ -422,16 +424,16 @@ async function probeReading(
         const own = byRun.get(run) ?? [];
         return when(own.length > 0 && own.every(({ verdict }) => verdict.kind === "pass"), {
           key: `unbound:${run.taskId}`,
-          text: `the accept control of ${run.taskId} passed every other example: its checks do not bind to the task`,
+          text: `Accept control for ${run.taskId} passed every other example task. Fix: bind checks to publicTask/hidden so another task's answer fails.`,
         });
       }),
       ...when(!judged && hiddenBlind, {
         key: "hidden",
-        text: "hidden values had no effect on any accept control: with another example's hidden values in place of its own, every accept control passed and measured within the comparison's floor of its own measure, so no check or objective is decided by them",
+        text: `Swapping hidden values across examples left every accept control passing within ${FLOOR} of its objective. Fix: read request.hidden in checks or code objective, or set hidden: null if unused.`,
       }),
       ...when(blind(stripped), {
         key: "files",
-        text: "deliverable files had no effect on any accept control: with all deliverables removed, every accept control passed and measured within the comparison's floor of its own measure, so no check or objective reads them",
+        text: `Removing all deliverable files left every accept control passing within ${FLOOR} of its objective. Fix: verify required request.files in checks/objective, or drop deliverable files from the contract.`,
       }),
     ],
     notes: [
@@ -440,29 +442,35 @@ async function probeReading(
         : []),
       ...when(judged && hiddenBlind, {
         key: "hidden",
-        text: "hidden values had no effect on any accept control's offline checks or code objective: with another example's hidden values in place of its own, every accept control passed and measured within the comparison's floor of its own measure; confirm whether hidden values feed only judged criteria",
+        text: "Swapping hidden values did not move offline checks or code objective; verify hidden values are actually used by judged criteria.",
       }),
       ...unread.map((path) => ({
         key: `fields:${path}`,
-        text: `answer field ${path} had no effect on any accept control that carries it: with each changed on its own once (a number halved or set to 1 from 0, a string emptied, or set to one letter where empty or where the format needs text, a boolean flipped), in every element of a list, every such control kept its verdict, objective and scores; a check reading only a bound the change stays within looks the same${maybe}`,
+        text: `Changing ${path} (halved/emptied/flipped) left verdict and scores identical on every accept control that carries it${maybe}. Fix: read this field in checks/objective or drop it from answer_format.`,
       })),
       ...plateau.map((path) => ({
         key: `plateau:${path}`,
-        text: `the objective forgives a 25% error in ${path}: on every accept control where halving the field moved its verdict or objective, raising or lowering it by a quarter, each where the format allows, kept its pass and its objective within the comparison's floor`,
+        text: `Shifting ${path} by ±25% kept pass and moved the objective by < ${FLOOR} on every sensitive accept control. Fix: replace wide tolerance bands with smooth error decay.`,
       })),
       ...[...rewarded].map((path) => ({
         key: `rewarded:${path}`,
-        text: `the objective rewards moving ${path} away from an accept control: raising it by a quarter and lowering it by a quarter both scored better than the control by at least the comparison's floor`,
+        text: `Shifting ${path} by BOTH +25% and -25% scored >= ${FLOOR} BETTER than the accept control. Fix: check objective direction/formula or improve the accept control.`,
       })),
-      ...hedgeNote(collapsed, "collapsed", "collapsed to its midpoint"),
+      ...hedgeNote(
+        collapsed,
+        "collapsed",
+        "Collapsing intervals to their midpoint",
+        "require true coverage or proper interval scoring",
+      ),
       ...hedgeNote(
         widened,
         "widened",
-        "widened as far as the answer format admits (by a million either side, else by its own width either side, else on one side, else to cover 0 to 1)",
+        "Widening intervals as far as answer_format allows",
+        "penalize interval width (e.g. Winkler/interval score)",
       ),
       ...when(!blind(stripped) && blind(corrupted), {
         key: "contents",
-        text: `deliverable contents had no effect on any accept control: with every table cut to its header row and every other deliverable replaced by ten bytes of text, every accept control passed and measured within the comparison's floor of its own measure, so its checks read only that the files exist${maybe}`,
+        text: `Replacing CSVs with header-only rows and other deliverables with 10-byte dummy text left pass and objective within ${FLOOR} on every accept control${maybe}. Fix: parse and verify deliverable contents, not just file existence.`,
       }),
     ],
   };
@@ -470,19 +478,26 @@ async function probeReading(
 
 export function doNothingFaults(idle: readonly Idle[]): string[] {
   return idle.flatMap(({ taskId, verdict }) =>
-    when(verdict.kind !== "fail", `the do-nothing answer was not rejected on ${taskId}: ${spelled(verdict)}`),
+    when(
+      verdict.kind !== "fail",
+      `Minimal schema-valid answer was not rejected on ${taskId} (${spelled(verdict)}). Fix: tighten checks so a trivial/empty answer fails every task.`,
+    ),
   );
 }
 
 function controlFault({ taskId, refusedBy, verdicts: [first, second] }: ControlAnswerRun): string | null {
-  const named = refusedBy === null ? `the accept control of ${taskId}` : `a reject control of ${taskId}`;
+  const named = refusedBy === null ? `Accept control for ${taskId}` : `Reject control for ${taskId}`;
   if (spelled(first) !== spelled(second)) {
-    return `${named} got two verdicts from one answer: ${spelled(first)}, then ${spelled(second)}`;
+    return `${named} returned ${spelled(first)} then ${spelled(second)} on identical input. Fix: remove non-determinism from the check program.`;
   }
-  if (refusedBy === null) return first.kind === "pass" ? null : `${named} did not pass: ${spelled(first)}`;
+  if (refusedBy === null) {
+    return first.kind === "pass"
+      ? null
+      : `${named} failed (${spelled(first)}). Fix: repair the accept control or over-strict check.`;
+  }
   return first.kind === "fail" && first.blocking.includes(refusedBy)
     ? null
-    : `${named} names ${refusedBy}, which did not refuse it: ${spelled(first)}`;
+    : `${named} was not refused by ${refusedBy} (${spelled(first)}). Fix: make ${refusedBy} catch this violation or fix the reject control.`;
 }
 
 function acceptance(

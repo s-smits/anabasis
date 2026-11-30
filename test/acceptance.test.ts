@@ -158,9 +158,9 @@ describe("control tallies, faults, and instruments", () => {
       ],
     });
     expect(bad.faults).toEqual([
-      matching(/accept.*roof-1.*fail mass/u),
-      matching(/reject.*roof-1.*span.*: pass$/u),
-      matching(/roof-1.*fail mass.*pass$/u),
+      matching(/Accept.*roof-1.*failed \(fail mass\)/u),
+      matching(/Reject.*roof-1.*not refused by span \(pass\)/u),
+      matching(/roof-1.*fail mass then pass/u),
       matching(/mass.*no reject control/u),
       matching(/span.*refused nothing/u),
     ]);
@@ -352,7 +352,9 @@ describe("do-nothing answer and schema synthesis", () => {
         ? { kind: "faulty", check: "span", reason: "no span to read" }
         : verify(task, answer);
     const idleFaults = async (checks: Verifier) =>
-      (await readUnder({ type: "object" }, checks)).faults.filter((f) => f.startsWith("the do-nothing"));
+      (await readUnder({ type: "object" }, checks)).faults.filter((f) =>
+        f.startsWith("Minimal schema-valid"),
+      );
     expect(await idleFaults(lax)).toEqual([
       matching(/roof-1.*faulty span.*no span to read/u),
       matching(/mast-1.*pass/u),
@@ -362,7 +364,7 @@ describe("do-nothing answer and schema synthesis", () => {
     // Unformed schema emits a note, not a do-nothing fault.
     const unformed = await readUnder(massField({ type: "string", pattern: "^[0-9]+$" }));
     expect(unformed.rejected).toEqual([]);
-    expect(unformed.faults.filter((f) => f.startsWith("the do-nothing"))).toEqual([]);
+    expect(unformed.faults.filter((f) => f.startsWith("Minimal schema-valid"))).toEqual([]);
     expect(unformed.notes).toHaveLength(1);
     expect(unformed.notes[0]).toContain('{"mass":""}');
     expect(unformed.unformed).toContain("pattern");

@@ -266,7 +266,7 @@ describe("draft shape and session gate", () => {
     for (const phrase of [
       "returns actionable faults (which block freezing)",
       "never search for, fetch, or copy tasks from public benchmarks",
-      "penalising wrong or hedged claims",
+      "Penalise wrong, degenerate, or hedged claims",
       "runtime.tools.run",
       "coupled domain invariants",
     ]) {
@@ -442,7 +442,7 @@ describe.concurrent("staging and offline reading", () => {
     for (const [index, facts] of [
       ["ex-001", "check-product", "reject control", "pass"],
       ["check-product", "refused nothing"],
-      ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "do-nothing", "pass"]),
+      ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "Minimal schema-valid", "pass"]),
       ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "passed every other example"]),
     ].entries()) {
       for (const fact of facts) expect(laxFaults[index]).toContain(fact);
@@ -524,7 +524,7 @@ describe.concurrent("staging and offline reading", () => {
     expect(bookOk.faults).toEqual([]);
     expect(bookFlat.faults.join("\n")).toContain("accept control");
     expect(unreadRes.faults).toEqual([
-      expect.stringContaining("hidden values had no effect on any accept control"),
+      expect.stringContaining("Swapping hidden values across examples left every accept control passing"),
     ]);
     expect(decidedRead.faults).toEqual([]);
     expect(decidedRead.read?.reading.notes).toEqual([]);
@@ -1328,7 +1328,7 @@ describe.concurrent("campaign draft lifecycle", () => {
       },
       async (action) => await action(),
     );
-    expect(codeDesk.system).toContain("no first-party judging reviewer");
+    expect(codeDesk.system).toContain("no judging reviewer");
     expect(codeDesk.system).not.toContain("pairwise judging");
     expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-judge", draftArgs(judgedDraft))).toThrow(
       'expected "code"',
@@ -1349,7 +1349,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     const readRes = await draftReading(join(root, "rubric-read"), rubricDraft, 2);
     expect(readRes.faults).toEqual([]);
     expect(
-      readRes.read?.reading.notes.some((n) => n.includes("rubric item constant-item stayed within 1%")),
+      readRes.read?.reading.notes.some((n) => n.includes("Code rubric item constant-item varied by < 1%")),
     ).toBe(true);
   });
 });

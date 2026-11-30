@@ -6,13 +6,11 @@
  *   bun tools/wri/wri.ts reader pairs --log <log>
  */
 import {
-  type Measures,
   carriedBy,
   differenceOf,
   gainOver,
   gapAgainst,
   type Paired,
-  pointsOf,
   GAP_FLOOR,
   scoresIn,
   testOf,
@@ -166,7 +164,6 @@ function pairRow(context: Context, pair: Paired): string {
       .map((valid, at) => (valid ? PASS : endingOf(context.ran.get(pair.solves?.[which][at] ?? ""))))
       .join(",");
   const difference = differenceOf(pair);
-  const measures: Measures = pointsOf(pair);
   const rebuilt = context.aa.get(pair.task);
   const self = context.self.get(pair.task);
   const stored = context.stored.get(pair.task);
@@ -176,7 +173,7 @@ function pairRow(context: Context, pair: Paired): string {
     side("old"),
     side("fresh"),
     String(difference),
-    carriedBy(measures) ?? NONE,
+    carriedBy(pair) ?? NONE,
     stored === undefined ? NONE : String(stored),
     rebuilt === undefined ? NONE : String(differenceOf(rebuilt)),
     self === undefined ? NONE : String(differenceOf(self)),

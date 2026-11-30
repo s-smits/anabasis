@@ -18,7 +18,6 @@ import {
   draw,
   flipP,
   type Paired,
-  pointsOf,
   isSignificant,
   scored,
 } from "#src/kernel/compare.ts";
@@ -227,7 +226,7 @@ export function pairLines(
   const { wins, losses, ties, p, differences } = scored(pairs);
   // Exchanging the sides negates every score, so the other way is the same scores negated.
   const other = differences.map((one) => -one);
-  const carried = pairs.map((pair) => carriedBy(pointsOf(pair)));
+  const carried = pairs.map((pair) => carriedBy(pair));
   const by = (measure: string) => carried.filter((one) => one === measure).length;
   const shift = detectable(differences, at.level);
   const reading = isSignificant(differences, at.level)
@@ -237,7 +236,7 @@ export function pairLines(
       : `no step either way at the level ${String(at.level)}. That is no proof they are equal: ${shift === null ? "too few tasks are untied for any difference to show" : `this size shows four times in five a side that wins ${String(Math.round(shift * 100))}% of the untied tasks`}`;
   return [
     heading,
-    `  ${x} won ${String(wins)}, lost ${String(losses)}, tied ${String(ties)}; untied tasks carried by validity ${String(by("validity"))}, by the objective ${String(by("objective"))}`,
+    `  ${x} won ${String(wins)}, lost ${String(losses)}, tied ${String(ties)}; untied tasks carried by validity ${String(by("validity"))}, by the code items ${String(by("code"))}, by judged criteria ${String(by("judge"))}`,
     `  one-sided sign-flip p for ${x} over ${y} is ${p.toFixed(3)}, and for ${y} over ${x} is ${flipP(other).toFixed(3)}; ${reading}`,
     aside,
   ];

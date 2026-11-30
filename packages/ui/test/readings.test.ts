@@ -154,9 +154,10 @@ describe("what carried a comparison's wins", () => {
     const { answer } = await ask("campaign", { key: KEY }, "default");
     const reported = answer.comparisons.filter((bar) => bar.tally !== null && bar.carried !== null);
     expect(reported.length).toBeGreaterThan(0);
-    const sum = ({ validity, objective }: { validity: number; objective: number }) => validity + objective;
+    const sum = ({ validity, code, judge }: { validity: number; code: number; judge: number }) =>
+      validity + code + judge;
     for (const bar of reported) {
-      const none = { validity: 0, objective: 0 };
+      const none = { validity: 0, code: 0, judge: 0 };
       expect({ id: bar.id, won: sum(bar.carried?.won ?? none) }).toEqual({
         id: bar.id,
         won: bar.tally?.wins ?? -1,

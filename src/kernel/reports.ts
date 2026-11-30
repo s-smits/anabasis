@@ -3,12 +3,11 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import {
   carriedBy,
   draw,
-  type Measures,
+  type Carrier,
   judgeIn,
   objectiveRuleIn,
   type Paired,
   pairsOf,
-  pointsOf,
   differenceOf,
 } from "./compare.ts";
 import { failWrongPasses, proposalsOf, wrongPasses, wrongPassesIn } from "./history.ts";
@@ -33,7 +32,7 @@ export type Outcome =
 
 export interface Standing {
   readonly won: "reference" | "other" | null;
-  readonly by: keyof Measures | null;
+  readonly by: Carrier | null;
 }
 
 interface TaskReading {
@@ -41,7 +40,7 @@ interface TaskReading {
   readonly order: number;
   readonly validity: "every" | "some" | "none" | null;
   readonly won: "reference" | "other" | null;
-  readonly by: keyof Measures | null;
+  readonly by: Carrier | null;
 }
 
 interface TaskRecord {
@@ -308,7 +307,7 @@ function addReportReadings(
         order,
         validity: side === null ? null : howOftenValid(pair[side]),
         won: side === null || score === 0 ? null : score > 0 === (side === "fresh") ? "reference" : "other",
-        by: carriedBy(pointsOf(pair)),
+        by: carriedBy(pair),
       });
     }
     for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {

@@ -7,7 +7,7 @@
  * an id is taken where it names exactly one move.
  */
 import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { carriedBy, type Measures, pointsOf, testedSet } from "../../../../src/kernel/compare.ts";
+import { type Carrier, carriedBy, testedSet } from "../../../../src/kernel/compare.ts";
 import type { Ran } from "../../../../src/kernel/solves.ts";
 import { taskSets } from "../../../../src/kernel/task.ts";
 import { blockingOf } from "../../../../src/kernel/verify.ts";
@@ -69,7 +69,7 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
     task: string,
     outcome: Outcome | null,
     [old, fresh]: readonly [SolveRow[], SolveRow[]],
-    carried: keyof Measures | null = null,
+    carried: Carrier | null = null,
   ): ScoredTask => {
     const reasons = new Set(
       [...old, ...fresh].flatMap((row) => (isRejection(row) ? [rulingWithheld(log, row.id)] : [])),
@@ -98,7 +98,7 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
       pair.task,
       outcomeOf(pair),
       [byId(pair.solves?.old ?? []), byId(pair.solves?.fresh ?? [])],
-      carriedBy(pointsOf(pair)),
+      carriedBy(pair),
     ),
   );
   // A task set aside is in no pair: its solves are the comparison's on it under each side, cut to its

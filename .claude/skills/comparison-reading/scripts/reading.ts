@@ -19,7 +19,6 @@ import {
   carriedBy,
   flipP,
   type Paired,
-  pointsOf,
   isSignificant,
   scoresIn,
   testedSet,
@@ -77,7 +76,10 @@ interface Cap {
 }
 
 type Zone = Readonly<
-  Record<"tasks" | "none" | "some" | "all" | "valid" | "solves" | "validity" | "objective" | "tied", number>
+  Record<
+    "tasks" | "none" | "some" | "all" | "valid" | "solves" | "validity" | "code" | "judge" | "tied",
+    number
+  >
 >;
 
 export interface Row {
@@ -254,7 +256,8 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>):
     valid: 0,
     solves: 0,
     validity: 0,
-    objective: 0,
+    code: 0,
+    judge: 0,
     tied: 0,
   };
   for (const pair of pairs) {
@@ -262,7 +265,7 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>):
     zone.valid += valid;
     zone.solves += pair.old.length;
     zone[valid === 0 ? "none" : valid === pair.old.length ? "all" : "some"] += 1;
-    zone[carriedBy(pointsOf(pair)) ?? "tied"] += 1;
+    zone[carriedBy(pair) ?? "tied"] += 1;
   }
   return { zone, gap };
 }
@@ -373,7 +376,7 @@ function pairedLines({ zone, gap }: Row): string[] {
     ...(zone === null
       ? []
       : [
-          `  zone: reference none/some/every ${String(zone.none)}/${String(zone.some)}/${String(zone.all)} of ${String(zone.tasks)}, valid share ${share(zone.valid, zone.solves)}; untied by validity ${String(zone.validity)}, by objective ${String(zone.objective)}, tied ${String(zone.tied)}`,
+          `  zone: reference none/some/every ${String(zone.none)}/${String(zone.some)}/${String(zone.all)} of ${String(zone.tasks)}, valid share ${share(zone.valid, zone.solves)}; untied by validity ${String(zone.validity)}, by code items ${String(zone.code)}, by judged criteria ${String(zone.judge)}, tied ${String(zone.tied)}`,
         ]),
     ...(gap === null ? [] : [`  gap: reference ${sideLine(gap.old)} | candidate ${sideLine(gap.fresh)}`]),
   ];
@@ -385,7 +388,7 @@ export function zoneRows(campaign: string, events: readonly LogEvent[]): string[
     const aaUntied = aa === null ? null : aa.wins + aa.losses;
     const meta = [campaign, session, kind, String(epoch), reading === "unknown" ? "" : reading];
     const counts = [z.tasks, z.none, z.some, z.all].map(String);
-    const untied = [z.validity, z.objective, z.tied].map(String);
+    const untied = [z.validity, z.code + z.judge, z.tied].map(String);
     const aaCols =
       aa === null || aaUntied === null ? ["", ""] : [String(aaUntied), share(aaUntied, aaUntied + aa.ties)];
     return [
@@ -394,7 +397,7 @@ export function zoneRows(campaign: string, events: readonly LogEvent[]): string[
         ...counts,
         share(z.valid, z.solves),
         ...untied,
-        share(z.validity + z.objective, z.tasks),
+        share(z.validity + z.code + z.judge, z.tasks),
         ...aaCols,
       ],
     ];

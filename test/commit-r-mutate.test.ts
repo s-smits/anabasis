@@ -70,7 +70,7 @@ describe("the mutation oracle", () => {
     expect([read.exitCode, read.stderr.toString()]).toEqual([0, ""]);
   });
 
-  it("records bailed kills, solo and comparative reports, and survivor IDs", () => {
+  it("records bailed kills, solo and comparative reports, survivor IDs, and answers above a tenth of the earlier pass's survivors", () => {
     // `above` is pinned at its bound and on both sides of it, so every mutant of it fails the first
     // test it reaches and the run bails; `label` is read by no test, so every mutant of it survives.
     const tree = join(root, "tree");
@@ -124,6 +124,17 @@ describe("the mutation oracle", () => {
       `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  ${String(onLine(5).length)}  0  0`,
     ]);
     expect(reportIn("report", out, "--survivors").stdout.toString().trim()).toBe("");
+    const answeredCount = onLine(5).length;
+    const passOf = (survivors: number) => {
+      const path = join(root, `pass-${String(survivors)}.jsonl`);
+      const row = (at: number) => JSON.stringify({ ...onLine(5)[0], id: `a.ts:${String(at)}:x` });
+      writeFileSync(path, `${Array.from({ length: survivors }, (_, at) => row(at)).join("\n")}\n`);
+      return path;
+    };
+    const capped = [10 * answeredCount - 1, 10 * answeredCount].map(
+      (survivors) => reportIn("report", out, "--before", passOf(survivors)).exitCode,
+    );
+    expect(capped).toEqual([1, 0]);
     const stale = join(root, "stale.jsonl");
     const gone = { id: "a.ts:9999:> -> >=", file: "a.ts", line: 5, label: "> -> >=", killed: { t: false } };
     const goneKilled = { ...gone, id: "a.ts:9998:> -> >=", killed: { t: true } };

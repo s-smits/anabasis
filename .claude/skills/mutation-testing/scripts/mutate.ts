@@ -20,7 +20,9 @@
  * mutant being answered when a row of `answered-survivors.tsv` under the working directory names
  * it; an unkilled row whose ID names no current mutant reads unread), `--survivors` prints unanswered
  * surviving IDs, then the unread ones a rerun must bring to a verdict, and both exit 1 while an
- * unanswered survivor or unread mutant stands or a ledger row matches no line of its file.
+ * unanswered survivor or unread mutant stands or a ledger row matches no line of its file. `--before`
+ * names the pass the fixes answer: the report also exits 1 when more than a tenth of the survivors
+ * that pass found stand answered.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
@@ -209,6 +211,7 @@ export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" 
 }
 
 export const LEDGER = ".claude/skills/mutation-testing/answered-survivors.tsv";
+const ANSWERED_SHARE = 0.1;
 
 export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
   const rows = new Set(ledger.split("\n").map((row) => row.split("\t").slice(0, 3).join("\t")));
@@ -503,7 +506,16 @@ function report(args: CommandArgs, results: readonly string[]): number {
   for (const row of stale) {
     console.error(`ledger row matches no line of its file: ${row.split("\t").slice(0, 3).join("  ")}`);
   }
-  const open = Number(unanswered.length + stale.length > 0);
+  const before = args.value("before");
+  const found = before === null ? 0 : resultsOf(before).filter((row) => verdictOf(row) !== "killed").length;
+  const answers = rows.filter((row) => classify(row) === "answered").length;
+  const overAnswered = before !== null && answers > found * ANSWERED_SHARE;
+  if (overAnswered) {
+    console.error(
+      `${String(answers)} survivors answered of the ${String(found)} the pass found; fix all but ${String(Math.floor(found * ANSWERED_SHARE))}`,
+    );
+  }
+  const open = Number(unanswered.length + stale.length > 0 || overAnswered);
   if (args.flag("survivors")) {
     for (const row of unanswered) console.log(row.id);
     return open;
@@ -522,7 +534,7 @@ if (import.meta.main) {
   const usage = [
     "usage: mutate.ts list <worktree> <file>...",
     "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json> [--fleet] [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
-    "       mutate.ts report <jsonl>... [--old <suite>] [--survivors]",
+    "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors]",
   ].join("\n");
   await runCommand(
     {
@@ -541,6 +553,7 @@ if (import.meta.main) {
         clones: "text",
         old: "text",
         survivors: "flag",
+        before: "text",
       },
       positionals: [2, Number.POSITIVE_INFINITY],
     },

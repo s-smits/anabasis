@@ -325,7 +325,7 @@ function reviewsTool(desk: Desk): AgentTool {
   return tool({
     name: "read_reviews",
     description:
-      "Read reported Reviewer outputs for this campaign (newest first): pairwise judge votes and reasons, rejection audit rulings and probe summaries, and draft audit history. Unfinished comparisons are omitted, and internal solve/harness identifiers and raw answer patches are stripped.",
+      "Read reported Reviewer outputs for this campaign (newest first): pairwise judge votes per criterion, rejection audit rulings and probe summaries, and draft audit history. Unfinished comparisons are omitted, and internal solve/harness identifiers and raw answer patches are stripped.",
     parameters: Type.Object(
       {
         source: Type.Optional(

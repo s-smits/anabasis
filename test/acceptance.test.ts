@@ -8,6 +8,7 @@ import {
   type Control,
   departure,
   doNothingFaults,
+  JUDGE,
   type Read,
   readChecker,
   unadmitted,
@@ -163,6 +164,15 @@ describe("control tallies, faults, and instruments", () => {
       matching(/mass.*no reject control/u),
       matching(/span.*refused nothing/u),
     ]);
+    const once = await reading({
+      tasks: [ROOF],
+      width: 1,
+      controls: [
+        { taskId: "roof-1", answer: { mass: 5 }, refusedBy: null },
+        { taskId: "roof-1", answer: { mass: 50 }, refusedBy: "span" },
+      ],
+    });
+    expect(once.faults.some((f) => f.includes("mass has refused no reject control"))).toBe(true);
 
     // Missing tool and unrun check: a faulty check is named missing and `could not run`, never `refused
     // nothing` or `let nothing pass`.
@@ -256,6 +266,25 @@ describe("control tallies, faults, and instruments", () => {
       caught: 0,
     });
     expect(authoredFaults(checks, new Set(["span"]))).toEqual([matching(/objective.*--admit objective/u)]);
+    const rubric: Brief = {
+      ...BRIEF,
+      objective: {
+        quantity: "score",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "acc", weight: 1 },
+          { id: "style", weight: 1, kind: "judge", criterion: "The answer reads plainly." },
+        ],
+      },
+    };
+    const { checks: mixed } = await reading({ ...sound, brief: rubric });
+    expect(mixed.filter(({ id }) => id === "acc" || id === "style")).toEqual([
+      { id: "style", instrument: JUDGE, missing: [], passed: 0, refused: 0, named: 0, caught: 0 },
+    ]);
+    expect(authoredFaults(mixed, new Set(["span", "objective"]))).toEqual([
+      matching(/style.*--admit-judge/u),
+    ]);
 
     // Host-forwarded objectiveTools stay author-decided while still faulting when missing; pack-installed engines clear authoredFaults.
     const pyObj: Brief = { ...measured, objectiveTools: ["python3"] };
@@ -346,6 +375,8 @@ describe("do-nothing answer and schema synthesis", () => {
       [massField({ type: ["string", "null"], minLength: 3 }), { mass: "xxx" }],
       [massField({ type: "array", minItems: 2, items: { type: "number", minimum: 7 } }), { mass: [7, 7] }],
       [massField({ type: "unknown" }), { mass: null }],
+      [massField({ type: "array", minItems: 1 }), { mass: [null] }],
+      [massField({ $ref: "#/" }), { mass: null }],
     ];
     for (const [schema, expected] of cases) {
       expect((await readUnder(schema)).idle).toEqual(expected);
@@ -813,6 +844,295 @@ describe("flat and binary rubric items", () => {
       expect([span, kindsOf(await rubricRead(hiddens, span))]).toEqual([span, kinds]);
     }
     expect(kindsOf(await rubricRead([null, null, null], [0.2, 0.9]))).toEqual([]);
+  });
+});
+
+describe("the edges each probe turns on", () => {
+  const UNIT = { quantity: "score", direction: "higher", scale: "unit" } as const;
+  const own = (task: Task, answer: JsonValue | undefined) => asRecord(answer)?.v === idOf(task);
+  const edgeRead = (
+    checker: Verifier,
+    answers: readonly JsonObject[],
+    properties: JsonObject = {},
+    objective: Brief["objective"] | null = UNIT,
+  ) =>
+    readChecker({
+      brief: {
+        correctnessContract: "check-program/v1",
+        ...keyIfDefined("objective", objective ?? undefined),
+        truthChecks: [OK_CHECK],
+      },
+      contract: {
+        answerFormat: {
+          type: "object",
+          required: ["v"],
+          properties: { v: { type: "number" }, ...properties },
+        },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: checker,
+      tasks: answers.map((_, at) => ({
+        taskId: `ex-00${String(at + 1)}`,
+        family: "f",
+        publicInput: { id: at + 1 },
+        hidden: null,
+      })),
+      controls: answers.map((answer, at) => ({
+        taskId: `ex-00${String(at + 1)}`,
+        answer: { v: at + 1, ...answer },
+        refusedBy: null,
+      })),
+      found: () => true,
+      width: 2,
+    });
+  const TAGGED = /^(fault|note) (?!unknown)/u;
+  const kindsLike = async (read: ReturnType<typeof readChecker>, pattern: RegExp) =>
+    kindsOf(await read).filter((kind) => pattern.test(kind));
+
+  it("changes each leaf within its format, and reads moved, plateaued and rewarded fields by the comparison's floor", async () => {
+    const leaves = { count: 3, zero: 0, tag: "x", gap: null };
+    const formats = {
+      count: { type: "integer" },
+      zero: { type: "number", maximum: 1 },
+      tag: { type: "string", minLength: 1 },
+    };
+    const kept = (answer: JsonValue | undefined) => {
+      const { count, zero, tag } = asRecord(answer) ?? {};
+      return { count, untouched: zero === 0 && tag === "x" };
+    };
+    const verifiers: readonly [string, Verifier, Brief["objective"] | null, string[]][] = [
+      [
+        "reads none",
+        async (task, answer) =>
+          own(task, answer) ? { kind: "pass", objective: 0.5 } : { kind: "fail", blocking: ["ok"] },
+        UNIT,
+        ["note fields $.count", "note fields $.tag", "note fields $.zero"],
+      ],
+      [
+        "reads all",
+        async (task, answer) => {
+          const { count, untouched } = kept(answer);
+          return own(task, answer) && untouched && count === 3
+            ? { kind: "pass", objective: 0.5 }
+            : { kind: "fail", blocking: ["ok"] };
+        },
+        UNIT,
+        [],
+      ],
+      [
+        "unmeasured",
+        async (task, answer) => {
+          const { count, untouched } = kept(answer);
+          return own(task, answer) && untouched && isNumber(count) && count >= 2
+            ? { kind: "pass" }
+            : { kind: "fail", blocking: ["ok"] };
+        },
+        null,
+        [],
+      ],
+      [
+        "rewards a quarter's error by the floor exactly",
+        async (task, answer) => {
+          const { count, untouched } = kept(answer);
+          if (!own(task, answer) || !untouched) return { kind: "fail", blocking: ["ok"] };
+          return { kind: "pass", objective: count === 3 ? 0 : count === 1 ? 0.5 : 0.01 };
+        },
+        UNIT,
+        ["note rewarded $.count"],
+      ],
+    ];
+    for (const [world, checker, objective, kinds] of verifiers) {
+      const got = await kindsLike(
+        edgeRead(checker, [leaves, leaves], formats, objective),
+        /fields|plateau|rewarded/u,
+      );
+      expect([world, got]).toEqual([world, kinds]);
+    }
+  });
+
+  it("reads a field as unread when its check holds only a bound that halving keeps, as the note says", async () => {
+    const halves: readonly [JsonObject, number][] = [
+      [{ n: { type: "integer" } }, 4],
+      [{ n: { type: "number" } }, 1.5],
+    ];
+    for (const [properties, n] of halves) {
+      const atLeastHalf: Verifier = async (task, answer) => {
+        const got = asRecord(answer)?.n;
+        return own(task, answer) && isNumber(got) && got >= n / 2
+          ? { kind: "pass", objective: 0.5 }
+          : { kind: "fail", blocking: ["ok"] };
+      };
+      const got = await kindsLike(edgeRead(atLeastHalf, [{ n }, { n }], properties), /fields/u);
+      expect([n, got]).toEqual([n, ["note fields $.n"]]);
+    }
+  });
+
+  it("hedges every interval shape and leaves every other pair alone, and counts kept controls by the floor", async () => {
+    const DECOYS = {
+      back: { lo: 3, hi: 1 },
+      str: { lo: "1", hi: 2 },
+      mixed: { lo: 1, hi: "5" },
+      odd_ci: [1, 2, 3],
+      back_ci: [3, 1],
+      str_ci: [1, "5"],
+    };
+    const pair = (value: JsonValue): [number, number] | null => {
+      const [lo, hi] = Array.isArray(value) ? value : [asRecord(value)?.lo, asRecord(value)?.hi];
+      return isNumber(lo) && isNumber(hi) ? [lo, hi] : null;
+    };
+    const covering =
+      (intervalOf: (answer: JsonObject) => JsonValue): Verifier =>
+      async (task, answer) => {
+        const fields = asRecord(answer) ?? {};
+        const t = idOf(task) + 0.5;
+        const span = pair(intervalOf(fields) ?? null);
+        const intact = Object.entries(DECOYS).every(
+          ([key, decoy]) => capturedJsonStringify(fields[key] ?? null) === capturedJsonStringify(decoy),
+        );
+        return own(task, answer) && intact && span !== null && span[0] <= t && t <= span[1]
+          ? { kind: "pass", objective: 0.5 }
+          : { kind: "fail", blocking: ["ok"] };
+      };
+    const t = (at: number) => at + 1.5;
+    const placings: readonly [
+      string,
+      (at: number) => JsonObject,
+      (answer: JsonObject) => JsonValue,
+      JsonObject,
+    ][] = [
+      [
+        "nested in a list",
+        (at) => ({ est: [{ lo: t(at) - 0.1, hi: t(at) + 0.3 }] }),
+        ({ est }) => (Array.isArray(est) ? (est[0] ?? null) : null),
+        {},
+      ],
+      ["a pair under a ci key", (at) => ({ ci: [t(at) - 0.1, t(at) + 0.3] }), ({ ci }) => ci ?? null, {}],
+      ["a point as bounds", (at) => ({ lo: t(at), hi: t(at) }), (fields) => fields, {}],
+      ["a point as a pair", (at) => ({ ci: [t(at), t(at)] }), ({ ci }) => ci ?? null, {}],
+      [
+        "bounds above zero",
+        (at) => ({ ci: { lo: t(at) - 0.1, hi: t(at) + 0.3 } }),
+        ({ ci }) => ci ?? null,
+        {
+          ci: { type: "object", properties: { lo: { type: "number", minimum: 0 }, hi: { type: "number" } } },
+        },
+      ],
+      [
+        "bounds summing below zero, no lower than -100",
+        (at) => ({ ci: { lo: t(at) - 10, hi: t(at) + 0.3 } }),
+        ({ ci }) => ci ?? null,
+        { ci: { type: "object", properties: { lo: { type: "number", minimum: -100 } } } },
+      ],
+      [
+        "bounds no lower than -10",
+        (at) => ({ ci: { lo: -9, hi: t(at) + 0.3 } }),
+        ({ ci }) => ci ?? null,
+        { ci: { type: "object", properties: { lo: { type: "number", minimum: -10 } } } },
+      ],
+      [
+        "bounds no higher than 10",
+        (at) => ({ ci: { lo: t(at) - 0.1, hi: 9.9 } }),
+        ({ ci }) => ci ?? null,
+        { ci: { type: "object", properties: { hi: { type: "number", maximum: 10 } } } },
+      ],
+      [
+        "bounds between 0 and 3",
+        () => ({ ci: { lo: 0.2, hi: 2.9 } }),
+        ({ ci }) => ci ?? null,
+        {
+          ci: {
+            type: "object",
+            properties: { lo: { type: "number", minimum: 0 }, hi: { type: "number", maximum: 3 } },
+          },
+        },
+      ],
+    ];
+    for (const [placing, answerAt, intervalOf, properties] of placings) {
+      const answers = [0, 1].map((at) => ({ ...answerAt(at), ...DECOYS }));
+      const got = await kindsLike(edgeRead(covering(intervalOf), answers, properties), /collapsed|widened/u);
+      expect([placing, got]).toEqual([placing, ["note widened"]]);
+    }
+    const lowOf = (task: Task) => idOf(task) + 0.4;
+    const millionBelow: Verifier = async (task, answer) => {
+      const span = pair(asRecord(answer)?.ci ?? null);
+      return own(task, answer) && span !== null && span[0] >= lowOf(task) - 1e6 && span[0] <= lowOf(task)
+        ? { kind: "pass", objective: 0.5 }
+        : { kind: "fail", blocking: ["ok"] };
+    };
+    const lows = [0, 1].map((at) => ({ ci: [t(at) - 0.1, t(at) + 0.3] }));
+    expect(await kindsLike(edgeRead(millionBelow, lows), /widened/u)).toEqual(["note widened"]);
+    const narrowing =
+      (drops: readonly number[]): Verifier =>
+      async (task, answer) => {
+        const span = pair(asRecord(answer)?.ci ?? null);
+        if (!own(task, answer) || span === null) return { kind: "fail", blocking: ["ok"] };
+        return {
+          kind: "pass",
+          objective: span[1] - span[0] > 0.41 ? 0.02 - (drops[idOf(task) - 1] ?? 0) : 0.02,
+        };
+      };
+    const intervals = [0, 1, 2].map((at) => ({ ci: { lo: t(at) - 0.1, hi: t(at) + 0.3 } }));
+    const widths: readonly [readonly number[], string[]][] = [
+      [[0.01, 0.01, 0.01], []],
+      [[0, 0.5, 0.5], ["note widened"]],
+    ];
+    for (const [drops, kinds] of widths) {
+      expect([drops, await kindsLike(edgeRead(narrowing(drops), intervals), /widened/u)]).toEqual([
+        drops,
+        kinds,
+      ]);
+    }
+  });
+
+  it("binds, blinds, flattens and binarises on the fewest probes that can show it", async () => {
+    const items = { ...UNIT, items: [{ id: "acc", weight: 1 }] };
+    const scoredBy =
+      (acc: (n: JsonValue | undefined) => number | undefined): Verifier =>
+      async (task, answer) => {
+        const score = acc(asRecord(answer)?.n);
+        if (!own(task, answer)) return { kind: "fail", blocking: ["ok"] };
+        return score === undefined
+          ? { kind: "pass", objective: 1 }
+          : { kind: "pass", objective: score, scores: { acc: score } };
+      };
+    const rows: readonly [string, (n: JsonValue | undefined) => number | undefined, string[]][] = [
+      ["constant", () => 1, ["note fields $.n", "note flat acc"]],
+      ["all or nothing", (n) => (n === 4 ? 1 : 0), ["note binary acc"]],
+      ["scored on the control alone", (n) => (n === 4 ? 1 : undefined), []],
+    ];
+    for (const [world, acc, kinds] of rows) {
+      const got = await kindsLike(
+        edgeRead(scoredBy(acc), [{ n: 4 }], { n: { type: "number" } }, items),
+        TAGGED,
+      );
+      expect([world, got]).toEqual([world, kinds]);
+    }
+    const blind = await readChecker({
+      brief: { correctnessContract: "check-program/v1", objective: UNIT, truthChecks: [OK_CHECK] },
+      contract: {
+        answerFormat: { type: "object", required: ["n"], properties: { n: { type: "number" } } },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: async () => ({ kind: "pass", objective: 0.5 }),
+      tasks: [1, 2].map((id) => ({
+        taskId: `ex-00${String(id)}`,
+        family: "f",
+        publicInput: { id },
+        hidden: { k: id },
+      })),
+      controls: [{ taskId: "ex-001", answer: { n: 4 }, refusedBy: null }],
+      found: () => true,
+      width: 2,
+    });
+    expect(kindsOf(blind).filter((kind) => TAGGED.test(kind))).toEqual([
+      "fault hidden",
+      "fault unbound ex-001",
+      "note fields $.n",
+    ]);
   });
 });
 

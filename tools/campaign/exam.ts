@@ -104,7 +104,7 @@ function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
   }
   const hostOnly = engines.filter((engine) => Bun.which(engine, { PATH: stagedPath }) === null);
   const hostFile = join(toolchain, HOST_TOOLS_FILE);
-  rmSync(hostFile, { recursive: true, force: true });
+  rmSync(hostFile, { force: true });
   writeFileSync(hostFile, `${capturedJsonStringify({ origin: "draft", tools: hostOnly }, null, 2)}\n`);
 }
 
@@ -144,12 +144,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
       };
     }),
     ...keyIfDefined("objective", draft.objective),
-    ...keyIfDefined(
-      "objectiveTools",
-      draft.objective !== undefined && draft.objectiveTools !== undefined && draft.objectiveTools.length > 0
-        ? [...draft.objectiveTools]
-        : undefined,
-    ),
+    ...keyIfDefined("objectiveTools", draft.objective === undefined ? undefined : draft.objectiveTools),
     artifactSchema: [],
     designRuleConstants: [],
   };

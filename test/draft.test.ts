@@ -2,7 +2,7 @@
 // acceptance (`tools/campaign/exam.ts`), and campaign drafting lifecycle (`tools/eval/draft.ts`).
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import { ANSWERS, type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults } from "../src/kernel/acceptance.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
@@ -357,6 +357,16 @@ describe.concurrent("staging and offline reading", () => {
     expect(stageExam(join(root, "staged"), SOUND)).toEqual(staged);
     expect(staged.bundle).toMatch(/\/exams\/[0-9a-f]{16}\/bundle$/u);
     expect(stagedExamOf(join(root, "staged", "empty.jsonl"))).toBeNull();
+    const unstaged = join(root, "unstaged");
+    mkdirSync(unstaged, { recursive: true });
+    const draftLog = join(unstaged, "log.jsonl");
+    append(draftLog, "exam.drafted", {
+      session: "d-1",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(SOUND)),
+    });
+    expect(() => stagedExamOf(draftLog)).toThrow("not staged");
+    const fresh = stageExam(unstaged, SOUND);
+    expect(stagedExamOf(draftLog)).toEqual(fresh);
     const { brief, tasks } = readPack(staged.bundle);
     expect(tasks.map(({ taskId }) => taskId)).toEqual(["ex-001", "ex-002", "ex-003"]);
     expect(brief.ruleDecisions).toMatchObject([
@@ -524,6 +534,31 @@ describe.concurrent("staging and offline reading", () => {
     expect(partialRead.read?.reading.notes).toEqual([]);
   });
 
+  it("excuses a raised note by a keyed, reasoned row of the drafting home's answers, from a home without a toolchain", async () => {
+    const remarked: Draft = {
+      ...SOUND,
+      answerFormat: {
+        type: "object",
+        properties: { answer: { type: "string" }, remark: { type: "string" } },
+        required: ["answer"],
+      },
+      accept: SOUND.accept.map((control) => ({
+        ...control,
+        answer: { ...asRecord(control.answer), remark: "a" },
+      })),
+    };
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-answers-")));
+    const why = "the remark is free prose";
+    writeFileSync(join(home, ANSWERS), `fields:$.remark\t${why}\n \tno key\nfields:$.answer\t \n`);
+    const { faults, read: answered } = await draftReading(join(root, "answered"), remarked, 2, home);
+    rmSync(home, { recursive: true, force: true });
+    expect(faults).toEqual([]);
+    expect(answered?.reading.notes).toEqual([]);
+    expect(answered?.reading.answered.map(({ finding, why: reason }) => [finding, reason])).toEqual([
+      ["fields:$.remark", why],
+    ]);
+  });
+
   it("dispatches declared host tools via host-tools.json manifest, keeps drafted checks author-decided, pins real binaries, and refuses missing/undeclared tools", async () => {
     const hostEngined: Draft = {
       ...MEASURED,
@@ -633,6 +668,7 @@ describe.concurrent("staging and offline reading", () => {
     mkdirSync(binDir, { recursive: true });
     mkdirSync(libDir, { recursive: true });
     writeFileSync(join(libDir, "factor.txt"), "5\n");
+    symlinkSync("factor.txt", join(libDir, "factor-link.txt"));
     const engineBin = join(binDir, "scale-engine");
     writeFileSync(
       engineBin,
@@ -687,13 +723,20 @@ describe.concurrent("staging and offline reading", () => {
     rmSync(join(badHome, TOOL_TREE_DIR, "bin", "scale-engine"));
     const nonExec = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
     writeFileSync(nonExec, "#!/bin/sh\necho OK\n");
-    chmodSync(nonExec, 0o644);
+    chmodSync(nonExec, 0o666);
     expect(() => stageExam(join(root, "non-exec"), customDraft, badHome)).toThrow("is not executable");
     rmSync(nonExec);
     const namedScript = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
     writeFileSync(namedScript, `#!/bin/sh\ncat "${badHome}/x"\n`);
     chmodSync(namedScript, 0o755);
     expect(() => stageExam(join(root, "named-home"), customDraft, badHome)).toThrow("name your home");
+    rmSync(namedScript);
+    rmSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
+    mkdirSync(join(badHome, TOOL_TREE_DIR, "real-bin"));
+    symlinkSync("real-bin", join(badHome, TOOL_TREE_DIR, "bin"));
+    expect(() => stageExam(join(root, "linked-bin"), customDraft, badHome)).toThrow(
+      "bin in your drafting home must be a directory",
+    );
     rmSync(join(badHome, TOOL_TREE_DIR), { recursive: true, force: true });
     symlinkSync(root, join(badHome, TOOL_TREE_DIR));
     expect(() => stageExam(join(root, "symlink-tree"), customDraft, badHome)).toThrow("must be a directory");

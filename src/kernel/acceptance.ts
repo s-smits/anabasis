@@ -135,10 +135,9 @@ const BOUNDS = [
 const shifted =
   (sign: 1 | -1): Leaf =>
   (value) => {
-    if (!isNumber(value) || value === 0) return undefined;
-    const moved = Number.isInteger(value)
-      ? Math.round(value * (1 + sign * SHIFT))
-      : value * (1 + sign * SHIFT);
+    if (!isNumber(value)) return undefined;
+    const exact = value * (1 + sign * SHIFT);
+    const moved = Number.isInteger(value) ? Math.round(exact) : exact;
     return moved === value ? undefined : moved;
   };
 
@@ -149,15 +148,14 @@ function partnerOf(key: string, keys: readonly string[]): string | undefined {
   return wanted === undefined ? undefined : keys.find((other) => other.toLowerCase() === wanted);
 }
 
-type Span = (lo: number, hi: number) => [number, number];
+type Span = (lo: number, hi: number, width: number) => [number, number];
 
 const COLLAPSED: readonly Span[] = [(lo, hi) => [(lo + hi) / 2, (lo + hi) / 2]];
 const WIDENED: readonly Span[] = [
-  (lo, hi) => [(lo + hi) / 2 - WIDE, (lo + hi) / 2 + WIDE],
-  (lo, hi) => [lo - 2 * (hi - lo), hi + 2 * (hi - lo)],
-  (lo, hi) => [lo - (hi - lo) / 2, hi + (hi - lo) / 2],
-  (lo, hi) => [lo, hi + (hi - lo)],
-  (lo, hi) => [lo - (hi - lo), hi],
+  (lo, hi) => [lo - WIDE, hi + WIDE],
+  (lo, hi, width) => [lo - width, hi + width],
+  (lo, hi, width) => [lo, hi + width],
+  (lo, hi, width) => [lo - width, hi],
   (lo, hi) => [Math.min(lo, 0), Math.max(hi, 1)],
 ];
 
@@ -172,11 +170,8 @@ function hedgedAll(
   answer: JsonValue,
   spanOf: (at: number) => Span | undefined,
 ): { readonly hedged: JsonValue; readonly intervals: number } {
-  let seen = 0;
-  const span: Span = (lo, hi) => {
-    seen += 1;
-    return spanOf(seen - 1)?.(lo, hi) ?? [lo, hi];
-  };
+  const seen: number[] = [];
+  const span = (lo: number, hi: number) => spanOf(seen.push(lo) - 1)?.(lo, hi, hi - lo) ?? [lo, hi];
   const walk = (value: JsonValue): JsonValue => {
     if (Array.isArray(value)) return value.map(walk);
     if (!isRecord(value)) return value;
@@ -196,7 +191,7 @@ function hedgedAll(
     return out;
   };
   const hedged = walk(answer);
-  return { hedged, intervals: seen };
+  return { hedged, intervals: seen.length };
 }
 
 type SchemaHandler = (
@@ -324,10 +319,12 @@ async function probeReading(
     ({ refusedBy, verdicts: [first] }) => refusedBy === null && first.kind === "pass",
   );
   const formed = (answer: JsonValue) => answerFormatFault(given.contract.answerFormat, answer) === null;
+  const ownOf = ({ verdicts: [own] }: ControlAnswerRun) => own;
   const gain = (run: ControlAnswerRun, verdict: Verdict) =>
-    verdict.kind === "pass" ? gainOver(rule, objectiveOf(verdict), objectiveOf(run.verdicts[0])) : null;
-  const within = (run: ControlAnswerRun, verdict: Verdict) =>
-    Math.abs(gain(run, verdict) ?? GAP_FLOOR) < GAP_FLOOR;
+    verdict.kind === "pass"
+      ? gainOver(rule, objectiveOf(verdict), objectiveOf(ownOf(run)))
+      : Number.NEGATIVE_INFINITY;
+  const within = (run: ControlAnswerRun, verdict: Verdict) => Math.abs(gain(run, verdict)) < GAP_FLOOR;
   const blind = (results: readonly Probed[]) =>
     results.length > 0 && results.every(({ run, verdict }) => within(run, verdict));
   const probe = (run: ControlAnswerRun, over: Omit<Partial<Probe>, "run"> = {}): Probe => ({
@@ -390,22 +387,20 @@ async function probeReading(
     coded && field !== undefined && !within(run, verdict) ? [{ run, path: field.path }] : [],
   );
   const shifts = await pooled(moved, width, async ({ run, path }) => {
-    const raised = await shiftedBy(run, path, 1);
-    const worse = raised !== undefined && (gain(run, raised) ?? -1) <= -GAP_FLOOR;
-    const lowered = worse ? undefined : await shiftedBy(run, path, -1);
-    return { run, path, seen: [raised, lowered].filter((one) => one !== undefined) };
+    const seen = [await shiftedBy(run, path, 1), await shiftedBy(run, path, -1)];
+    return { run, path, seen: seen.filter((one) => one !== undefined) };
   });
   const tolerated = new Map<string, boolean>();
   const rewarded = new Set<string>();
   for (const { run, path, seen } of shifts) {
     if (seen.length === 0) continue;
     tolerated.set(path, (tolerated.get(path) ?? true) && seen.every((one) => within(run, one)));
-    if (seen.length === 2 && seen.every((one) => (gain(run, one) ?? -1) >= GAP_FLOOR)) rewarded.add(path);
+    if (seen.length === 2 && seen.every((one) => gain(run, one) >= GAP_FLOOR)) rewarded.add(path);
   }
 
   const plateau = [...tolerated].flatMap(([path, all]) => (all ? [path] : []));
   const unread = [...Map.groupBy(changed, ({ field }) => field?.path ?? "")].flatMap(([path, results]) =>
-    results.every(({ run, verdict }) => spelled(verdict) === spelled(run.verdicts[0])) ? [path] : [],
+    results.every(({ run, verdict }) => spelled(verdict) === spelled(ownOf(run))) ? [path] : [],
   );
   const byRun = Map.groupBy(swaps, ({ run }) => run);
   const verdicts = [
@@ -415,7 +410,7 @@ async function probeReading(
   const hiddenBlind = blind(hidden);
   const maybe = judged ? " (judged criteria may still read them)" : "";
   const hedgeNote = (results: readonly Probed[], key: string, how: string) => {
-    const kept = results.filter(({ run, verdict }) => (gain(run, verdict) ?? -1) > -GAP_FLOOR).length;
+    const kept = results.filter(({ run, verdict }) => gain(run, verdict) > -GAP_FLOOR).length;
     return when(kept > 0, {
       key,
       text: `with every interval ${how}, ${String(kept)} of ${String(results.length)} accept controls carrying intervals kept their pass and an objective no further than the comparison's floor below their own, so no check or objective reads how wide an interval is`,
@@ -463,7 +458,7 @@ async function probeReading(
       ...hedgeNote(
         widened,
         "widened",
-        "widened as far as the answer format admits (by a million, or twice or half its width, either side, else by its width on one side, else to cover 0 to 1)",
+        "widened as far as the answer format admits (by a million either side, else by its own width either side, else on one side, else to cover 0 to 1)",
       ),
       ...when(!blind(stripped) && blind(corrupted), {
         key: "contents",

@@ -32,6 +32,7 @@ const SHOWN_BYTES = 4096;
 const NAME_BYTES = 255;
 
 export const DELIVERABLES = { folder: "deliverables", count: 64, bytes: 16 * 1024 * 1024 };
+export const TASK_FILES = "public/files";
 
 function filing(): (path: string, bytes: Buffer) => AnswerFile {
   let left = DELIVERABLES.bytes;

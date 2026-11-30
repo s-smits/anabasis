@@ -308,23 +308,13 @@ function retireTool(desk: Desk): AgentTool {
         }
       }
       const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
-      const poolNote =
-        remaining < 10
-          ? [
-              `Warning: ${plural(remaining, "active frontier task")} remain (below 10); propose harder replacements.`,
-            ]
-          : remaining > 40
-            ? [
-                `Note: ${plural(remaining, "active frontier task")} remain (above 40); consider retiring easy tasks.`,
-              ]
-            : [];
       return text(
         [
           retired.length === 0
             ? "Retired no tasks."
             : `Retired ${plural(retired.length, "task")}: ${retired.join(", ")}.`,
           ...skipped.map((line) => `Skipped ${line}.`),
-          ...poolNote,
+          `${plural(remaining, "active frontier task")} remain.`,
         ].join("\n"),
       );
     },

@@ -1,5 +1,5 @@
 import type { AgentTool } from "../agent/session.ts";
-import { DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
+import { DELIVERABLES, fileRowBytes, TASK_FILES } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { GUIDE_FILE } from "../meta/bundle-layout.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
@@ -36,8 +36,6 @@ export interface Told {
   readonly programs: readonly string[];
   readonly network: NetworkReach;
 }
-
-const TASK_FILES = "public/files";
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
 

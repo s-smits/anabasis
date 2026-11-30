@@ -833,7 +833,7 @@ describe("a session that writes tasks", () => {
     expect(s.sent[0]).not.toContain("solver-x");
   });
 
-  it("retires active held-out tasks, scored or not and this session's own, via retire_tasks and warns when pool drops below 10", async () => {
+  it("retires active held-out tasks, scored or not and this session's own, via retire_tasks and tells the frontier left", async () => {
     const s = seat("write", [
       propose(2),
       call("retire_tasks", {
@@ -888,16 +888,16 @@ describe("a session that writes tasks", () => {
     expect(retiredCall?.text).toContain("Retired 3 tasks: t-easy, t-unscored, x-1-001.");
     expect(retiredCall?.text).toContain("Skipped t-missing: unknown task.");
     expect(retiredCall?.text).toContain("Skipped t-drawn: drawn into a comparison still running.");
-    expect(retiredCall?.text).toContain("below 10");
+    expect(retiredCall?.text).toMatch(/\n\d+ active frontier tasks? remain\.$/u);
     const states = s.of("task.state").filter(({ state }) => state === "refused");
     expect(states).toHaveLength(3);
     expect(states[0]).toMatchObject({ by: "examiner", reason: "trivial 1.0 ceiling" });
   });
 
-  it("tells the frontier left after a retirement only below 10 or above 40 tasks", async () => {
+  it("tells the frontier left after a retirement, with no bound or directive", async () => {
     const told: string[] = [];
     const refused: boolean[][] = [];
-    for (const held of [10, 11, 41, 42]) {
+    for (const held of [10, 42]) {
       const s = seat("write", [
         call("retire_tasks", { tasks: [""], reason: "" }),
         call("retire_tasks", { tasks: ["u"], reason: "e" }),
@@ -929,15 +929,10 @@ describe("a session that writes tasks", () => {
       await examine({ ...s.request, wanted: 1 });
       const retires = s.of(CALLED).filter(({ tool }) => tool === "retire_tasks");
       refused.push(retires.map(({ isError }) => isError === true));
-      const text = JSON.stringify(retires.at(-1)?.text ?? "");
-      told.push(/(Warning|Note): \d+ active frontier tasks remain/u.exec(text)?.[0] ?? "");
+      const text = retires.at(-1)?.text;
+      told.push((isString(text) ? text : "").split("\n").at(-1) ?? "");
     }
-    expect(told).toEqual([
-      "Warning: 9 active frontier tasks remain",
-      "",
-      "",
-      "Note: 41 active frontier tasks remain",
-    ]);
+    expect(told).toEqual(["9 active frontier tasks remain.", "41 active frontier tasks remain."]);
     expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
   });
 });

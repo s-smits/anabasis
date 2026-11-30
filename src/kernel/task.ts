@@ -1,9 +1,10 @@
 import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
 import { existsSync } from "../meta/filesystem.ts";
-import { type JsonObject, type JsonValue, isString } from "../meta/json-shape.ts";
+import { asRecord, type JsonObject, type JsonValue, isString } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
+import { TASK_FILES } from "./answer-files.ts";
 import type { Contract } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import {
@@ -97,6 +98,14 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
     ] as const
   ).find(([, missing]) => missing);
   if (absent !== undefined) return `no ${absent[0]}`;
+  const rows = asRecord(task.publicInput)?.files;
+  const nested = (Array.isArray(rows) ? rows : [])
+    .map((row) => asRecord(row)?.path)
+    .filter(isString)
+    .find((path) => path.startsWith(`${TASK_FILES}/`));
+  if (nested !== undefined) {
+    return `file ${nested} repeats ${TASK_FILES}/, the folder every task file is already written under`;
+  }
   try {
     checkProgramFiles(task.checks);
   } catch (error) {

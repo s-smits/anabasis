@@ -91,7 +91,7 @@ describe("the shape check", () => {
     expect(packageGate(CONTRACT, pkg({ checks: dir, hidden: served }))).toEqual({ outcome: "passed" });
   });
 
-  it("refuses missing inputs, unknown or undisclosed rules, and checks that cover nothing", () => {
+  it("refuses missing inputs, unknown or undisclosed rules, checks that cover nothing, and a file path repeating the files folder", () => {
     for (const [changes, fact] of [
       [{ publicInput: null }, /inputs/u],
       [{ ruleIds: [] }, /rule ids/u],
@@ -101,12 +101,18 @@ describe("the shape check", () => {
       [{ checks: program("all", []) }, /spans.*rule/u],
       [{ checks: program("all", undefined) }, /spans.*rule/u],
       [{ ruleIds: ["load-rule"] }, /spans.*span-rule/u],
+      [
+        { publicInput: { gapM: 4, files: [{ path: "in.csv" }, { path: "public/files/load.csv" }] } },
+        /load\.csv repeats public\/files\//u,
+      ],
     ] satisfies [Partial<TaskPackage>, RegExp][]) {
       expect(packageGate(CONTRACT, pkg(changes))).toMatchObject({
         outcome: "refused",
         reason: matching(fact),
       });
     }
+    const named = { gapM: 4, files: [{ path: "public/load.csv" }, { path: "files/public/files.csv" }] };
+    expect(packageGate(CONTRACT, pkg({ publicInput: named }))).toEqual({ outcome: "passed" });
   });
 });
 

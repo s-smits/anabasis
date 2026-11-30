@@ -617,8 +617,14 @@ describe("cross-example and hidden-value probes (probeReading)", () => {
     ];
     for (const check of stripping) {
       const read = await runWith(check);
-      expect([read.faults, read.notes]).toEqual([[], []]);
+      expect([read.faults, read.notes]).toEqual([[], [matching(/^deliverable contents had no effect/u)]]);
     }
+    const readsContents: Verifier = async (t, a, _s, files) =>
+      asRecord(a)?.v === asRecord(t.publicInput)?.id && files?.[0]?.base64 === file.base64
+        ? { kind: "pass", objective: 10 }
+        : { kind: "fail", blocking: ["ok"] };
+    const readBack = await runWith(readsContents);
+    expect([readBack.faults, readBack.notes]).toEqual([[], []]);
 
     const rubricObjective = {
       quantity: "weighted score",
@@ -772,6 +778,108 @@ describe("cross-example and hidden-value probes (probeReading)", () => {
         ? { kind: "pass", objective: 1 }
         : { kind: "fail", blocking: ["ok"] };
     expect(await unread(refusesLetter)).toEqual(["answer fields $.note, $.flags[].ok, $.flags[].why"]);
+  });
+});
+
+describe("what an objective forgives (toleranceNotes)", () => {
+  const truths = [1.5, 2.5, 3.5];
+  const tasks: Task[] = truths.map((t, i) => ({
+    taskId: `ex-00${String(i + 1)}`,
+    family: "f",
+    publicInput: { id: i + 1 },
+    hidden: { t },
+  }));
+  const brief: Brief = {
+    correctnessContract: "check-program/v1",
+    objective: { quantity: "score", direction: "higher", scale: "unit" },
+    truthChecks: [
+      {
+        id: "ok",
+        citedDecisionIds: ["r1"],
+        execution: {
+          families: "all",
+          artifactPaths: ["$"],
+          publicInputPaths: [],
+          hidden: "whole",
+          evidence: { kind: "authored" },
+        },
+      },
+    ],
+  };
+  const contract: Contract = {
+    answerFormat: {
+      type: "object",
+      required: ["effect", "ci"],
+      properties: {
+        effect: { type: "number" },
+        ci: { type: "object", properties: { lo: { type: "number" }, hi: { type: "number" } } },
+      },
+    },
+    conventions: "",
+    rules: [],
+    scope: "",
+  };
+  const controls: Control[] = [
+    ...truths.map((t, i) => ({
+      taskId: `ex-00${String(i + 1)}`,
+      answer: { effect: t, ci: { lo: t - 0.1, hi: t + 0.3 } },
+      refusedBy: null,
+    })),
+    { taskId: "ex-001", answer: { effect: -100, ci: { lo: -101, hi: -99 } }, refusedBy: "ok" },
+  ];
+  interface Parts {
+    readonly err: number;
+    readonly covers: boolean;
+    readonly width: number;
+  }
+  const scoredBy =
+    (score: (parts: Parts) => number): Verifier =>
+    async (task, answer) => {
+      const t = Number(asRecord(task.hidden)?.t);
+      const fields = asRecord(answer);
+      const ci = asRecord(fields?.ci);
+      const [effect, lo, hi] = [fields?.effect, ci?.lo, ci?.hi];
+      if (!isNumber(effect) || !isNumber(lo) || !isNumber(hi) || Math.abs(effect - t) >= 0.9 || lo > hi) {
+        return { kind: "fail", blocking: ["ok"] };
+      }
+      const parts = { err: Math.abs(effect - t) / t, covers: lo <= t && t <= hi, width: hi - lo };
+      return { kind: "pass", objective: score(parts) };
+    };
+  const accuracy = ({ err }: Parts) => Math.max(0, 1 - 2 * err);
+  const sharpness = ({ width }: Parts) => Math.min(1, 0.4 / Math.max(width, 1e-9));
+  const forgiven = async (check: Verifier) =>
+    (await readChecker({ brief, contract, verify: check, tasks, controls, found: () => true, width: 2 }))
+      .notes;
+
+  it("stays silent on an honest objective and names each planted forgiveness", async () => {
+    const honest = scoredBy((p) => 0.7 * accuracy(p) + (p.covers ? 0.3 * sharpness(p) : 0));
+    expect(await forgiven(honest)).toEqual([]);
+    const cases: readonly [string, Verifier, RegExp][] = [
+      [
+        "plateau",
+        scoredBy((p) => 0.7 * (p.err <= 0.3 ? 1 : 0) + (p.covers ? 0.3 * sharpness(p) : 0)),
+        /^the objective forgives a 25% error in \$\.effect:/u,
+      ],
+      [
+        "rewards error",
+        scoredBy((p) => 0.7 * Math.min(1, 2 * p.err) + (p.covers ? 0.3 * sharpness(p) : 0)),
+        /^the objective rewards moving \$\.effect away/u,
+      ],
+      [
+        "wide hedge",
+        scoredBy((p) => 0.7 * accuracy(p) + (p.covers ? 0.3 : 0)),
+        /^with every interval widened by a million either side, or to cover 0 to 1 where the format allows no wider, 3 of 3 /u,
+      ],
+      [
+        "narrow hedge",
+        scoredBy((p) => 0.7 * accuracy(p) + 0.3 * sharpness(p)),
+        /^with every interval collapsed to its midpoint, 3 of 3 /u,
+      ],
+    ];
+    for (const [name, check, note] of cases) {
+      const notes = (await forgiven(check)).filter((one) => !one.startsWith("answer fields"));
+      expect([name, notes]).toEqual([name, [matching(note)]]);
+    }
   });
 });
 

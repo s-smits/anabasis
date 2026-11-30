@@ -1,4 +1,4 @@
-import { carriedBy, gainOver, type Paired, scoresIn } from "../kernel/compare.ts";
+import { carriedBy, gainOver, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
 import { familySizes, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
@@ -11,7 +11,6 @@ import {
   type Reported,
   type Standing,
 } from "../kernel/reports.ts";
-import { howOftenValid } from "../kernel/size.ts";
 import { ranUnder, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
@@ -235,28 +234,24 @@ function formatOutcomeLine(
   ctx: OutcomeContext,
 ): string {
   const side = report.data.fresh === ctx.reference ? "fresh" : "old";
-  const spreads = pairs.map((pair) => howOftenValid(pair[side]));
   const largest =
     familySizes(
       events,
       pairs.map(({ task }) => task),
     ).sizes[0] ?? 0;
-  const count = (spread: string) => String(spreads.filter((each) => each === spread).length);
   const scores = scoresIn(report.data.scored).map((score) => (side === "fresh" ? score : -score));
   const won = (sign: number) => String(scores.filter((score) => Math.sign(score) === sign).length);
-  const decided = Object.entries(CARRIED).flatMap(([by, phrase]) => {
-    const many = pairs.filter((pair) => carriedBy(pair) === by).length;
-    return many === 0 ? [] : [`${String(many)} ${phrase}`];
-  });
-  const carrier = decided.length === 0 ? "" : ` (decided ${decided.join(", ")})`;
+  const bandOf = (pair: Paired) => (unsolved(pair) ? "beyond" : (carriedBy(pair) ?? "even"));
+  const landed = (band: string) => String(pairs.filter((pair) => bandOf(pair) === band).length);
+  const decided = Object.entries(CARRIED).map(([by, phrase]) => `${landed(by)} ${phrase}`);
   const aside = Array.isArray(report.data.aside) ? report.data.aside.length : 0;
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const objLine = objectiveSummary(pairs, side, ctx.bests, ctx.answered);
   const paceLine = pacingSummary(pairs, ctx.answered, ctx.budget);
   return [
-    `${named}, scored ${plural(spreads.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied${carrier}.`,
+    `${named}, scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
     `Largest family: ${String(largest)} tasks.`,
-    `Reference passed every attempt on ${count("every")}, some on ${count("some")}, none on ${count("none")}; ${String(aside)} excluded pending review.`,
+    `Where its tasks landed: ${landed("beyond")} beyond both harnesses, decided ${decided.join(", ")}, ${landed("even")} even; ${String(aside)} excluded pending review.`,
     ...(paceLine === null ? [] : [paceLine]),
     ...(objLine === null ? [] : [objLine]),
     ...(report.data.reading === "check-defects" ? ["Comparison stopped on check defects."] : []),

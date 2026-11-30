@@ -645,15 +645,12 @@ export function reportOf(
   const unowned = named.filter((line) => !owners.some((owner) => line.includes(owner))).length;
   // Each entry is a campaign's whole name and its triage: a name that holds another as a prefix must
   // not pass for it.
+  const seen = lines.flatMap((line) => (line.startsWith(SEEN) ? [line.slice(SEEN.length)] : []));
   const unseen = names.filter((name) =>
-    lines.some(
-      (line) =>
-        line.startsWith(SEEN) &&
-        !line
-          .slice(SEEN.length)
-          .split(/[,;](?![^{]*\})/u)
-          .some((entry) => entry.trim().split(" ")[0] === name),
-    ),
+    seen.some((line) => !line.split(/[,;](?![^{]*\})/u).some((entry) => entry.trim().split(" ")[0] === name)),
+  );
+  const bare = names.filter((name) =>
+    seen.some((line) => line.split(";").some((entry) => entry.trim() === name)),
   );
   const faults = [
     ...(lines[0]?.startsWith(`# Lane ${String(lane.number)}:`) === true
@@ -688,6 +685,9 @@ export function reportOf(
       ? [`${String(unowned)} of ${String(named.length)} owners are not in the owner table`]
       : []),
     ...(unseen.length > 0 && names.length > 1 ? [`a ${SEEN} line leaves out ${unseen.join(", ")}`] : []),
+    ...(bare.length > 0
+      ? [`a ${SEEN} line names ${bare.join(", ")} with no selector, absent or cannot show`]
+      : []),
   ];
   const state = faults.length === 0 ? "ok" : "invalid";
   return { lane: lane.number, state, faults, verdict, written, resolved, answered };

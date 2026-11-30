@@ -244,6 +244,15 @@ describe("a lane's report, as the synthesis collects it", () => {
       ["a Seen in: line leaves out buffer-a"],
     ],
     [
+      "a Seen in entry that names its campaign alone",
+      4,
+      `${head}\nVerdict: finding, one.\n${finding("t", "Seen in: buffer-a ; buffer-b absent")}`,
+      two,
+      "invalid",
+      "finding",
+      ["a Seen in: line names buffer-a with no selector, absent or cannot show"],
+    ],
+    [
       "a finding with none written",
       4,
       `${head}\nVerdict: finding, one.\n`,

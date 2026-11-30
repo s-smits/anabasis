@@ -466,6 +466,8 @@ function parsedDescribe(line: string): ReleaseRef | null {
   return { tag, label: count === "0" ? tag : `after ${tag}` };
 }
 
+const RELEASE_TAGS = ["--match", "v[0-9]*", "--exclude", "v*-*", "--exclude", "v*.*.*.*"];
+
 function prefetchReleases(
   commits: readonly (string | null)[],
   repo: string,
@@ -475,7 +477,7 @@ function prefetchReleases(
     ...new Set(commits.filter((commit): commit is string => commit !== null && !cache.has(commit))),
   ];
   if (todo.length === 0) return;
-  const out = gitMaybe(repo, "describe", "--tags", "--long", "--match", "v[0-9]*", ...todo);
+  const out = gitMaybe(repo, "describe", "--tags", "--long", ...RELEASE_TAGS, ...todo);
   if (out !== null) {
     const lines = out.trim().split("\n");
     if (lines.length === todo.length) {
@@ -484,7 +486,7 @@ function prefetchReleases(
     }
   }
   for (const commit of todo) {
-    const one = gitMaybe(repo, "describe", "--tags", "--long", "--match", "v[0-9]*", commit);
+    const one = gitMaybe(repo, "describe", "--tags", "--long", ...RELEASE_TAGS, commit);
     cache.set(commit, one === null ? null : parsedDescribe(one));
   }
 }

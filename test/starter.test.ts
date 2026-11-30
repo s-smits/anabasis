@@ -25,6 +25,7 @@ import { openHarness } from "../src/harness/open.ts";
 import { EXAMPLE, HARNESS_ACCOUNT, HOST_ONLY, portableGuide, writeStarter } from "../src/harness/starter.ts";
 import { solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const TASK = {
@@ -98,7 +99,7 @@ describe("the Starter and its worked harness", () => {
       const example = join(root, "example");
       const dirs = solveDirs(`starter-${String(runtimeProcess.pid)}-${String(Date.now())}`);
       try {
-        writeHarness(example, EXAMPLE);
+        writeHarness(example, EXAMPLE_HARNESS);
         makeSeatDirs(dirs);
         mkdirSync(join(dirs.home, "public"), { recursive: true });
         for (const [file, value] of [

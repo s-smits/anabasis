@@ -23,7 +23,7 @@ const ATTESTED_BWRAP = new Map<string, { metadata: string; mechanismDigest: stri
 
 const BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"] as const;
 
-const TMPFS_BYTES = String(512 * 1024 ** 2);
+const TMPFS_BYTES = String(4 * 1024 ** 3);
 
 const LINUX_SYSTEM_READ_ROOTS = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"] as const;
 

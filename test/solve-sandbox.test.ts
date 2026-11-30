@@ -475,7 +475,7 @@ describe.skipIf(runtimeProcess.platform !== "linux")("the Linux wall's edges", (
   it("caps the writable /tmp and /var/tmp in memory", async () => {
     await inSeat(workRepo(), [], async (_wall, run) => {
       const sizes = (await run("df -B1 --output=size /tmp /var/tmp | tail -n 2")).trim().split(/\s+/);
-      expect(sizes).toEqual([String(512 * 1024 ** 2), String(512 * 1024 ** 2)]);
+      expect(sizes).toEqual([String(4 * 1024 ** 3), String(4 * 1024 ** 3)]);
     });
   }, 60_000);
 });

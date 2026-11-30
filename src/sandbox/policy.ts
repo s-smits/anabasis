@@ -29,9 +29,13 @@ export const SUITE_SCRATCH_ROOT = join(tmpdir(), "ana-test-suite");
 export const TOOLCHAIN_HOME_ROOTS = [
   ".bun",
   ".cargo/bin",
+  ".cargo/git",
+  ".cargo/registry",
   ".deno",
   ".espressif",
   ".local/bin",
+  ".local/lib",
+  ".local/share/uv",
   ".nvm",
   ".platformio",
   ".pyenv",

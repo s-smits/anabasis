@@ -1286,6 +1286,13 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-judge", draftArgs(judgedDraft))).toThrow(
       'expected "code"',
     );
+    for (const objective of [{ items: rubricObjective.items }, { direction: "higher" }]) {
+      const reply = await invoke(toolOf(codeDesk, "draft_exam"), "call-part", {
+        ...draftArgs(rubricDraft),
+        objective,
+      });
+      expect(JSON.stringify(reply)).toContain("this draft gives part of one");
+    }
     expect(readings).toBe(0);
     expect(codeDesk.counted()).toEqual({ tries: 0, stands: false });
 

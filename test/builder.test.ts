@@ -2169,7 +2169,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     await build({ ...s.request, id: `b-use-${s.scratch.slice(-6)}` });
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
-    expect(checked?.text).toContain("Practice use: hello 0/1, late (unpractised), run 1/1. Unused: hello.");
+    expect(checked?.text).toContain("Practice use: hello 0/1, late (unpractised), run 1/1.\n");
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).not.toContain("Practice use");
   }, 120_000);

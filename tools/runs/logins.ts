@@ -20,10 +20,12 @@ import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
 import { recordedSetting } from "../campaign/setting.ts";
 import { asked } from "./hosts.ts";
-import { hostsOf, isLocalOnly } from "./host-config.ts";
+import { shellOn, shellPath } from "./host-command.ts";
+import { type Bench, benchesOf, hostsOf, isLocalOnly } from "./host-config.ts";
 import { CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./live.ts";
+import { closedOnStatus } from "./pulse.ts";
 import { remember } from "./pulse-readers.ts";
-import { archived, isCampaign } from "./registry.ts";
+import { archived, HERE, isCampaign } from "./registry.ts";
 import {
   closures,
   historyFile,
@@ -438,13 +440,9 @@ function perRunRate(history: readonly Snapshot[]): number | null {
   return runHours < LEAST_RUN_HOURS ? null : spans.reduce((sum, span) => sum + span.used, 0) / runHours;
 }
 
-function perRunHour(week: Week, on: number, rate: number | null, now: number): number | null {
-  if (rate !== null) return rate * ACTIVE_SHARE;
-  return on > 0 ? weekPace(week, now) / on : null;
-}
-
-function fitOf(week: Week, perHour: number | null, now: number): number | null {
-  if (perHour === null) return null;
+function fitOf(week: Week, on: number, rate: number | null, now: number): number | null {
+  if (rate === null && on === 0) return null;
+  const perHour = rate === null ? weekPace(week, now) / on : rate * ACTIVE_SHARE;
   const need = perHour * Math.max(0, Math.min(RUN_HOURS, (week.reset - now) / HOUR_MS));
   return need <= 0 ? Number.POSITIVE_INFINITY : Math.floor(Math.max(0, 100 - week.pct) / need);
 }
@@ -491,47 +489,52 @@ function activeLines(
   live: readonly Live[],
   allowed: readonly string[],
   unasked: readonly string[],
-  env: Env = {},
+  env: Env,
 ): string[] {
   const named = [...new Set([...allowed, CODEX, ...live.flatMap(({ login }) => login ?? [])])];
   const lines = [...named, null].flatMap((login) => {
     const on = live.filter((run) => run.login === login).map(({ name, host }) => `${name} (${host})`);
     if (login === null && on.length === 0) return [];
     const head = login === null ? "no login" : login === CODEX ? CODEX : `login ${login}`;
-    const cap = login === null ? null : capOf(env, login);
-    const sub = login === null ? null : subOf(env, login);
-    const count =
-      cap === null
-        ? `${String(on.length)} live`
-        : login === CODEX
-          ? `${String(on.length)} live, at most ${cap} per host`
-          : `${String(on.length)}/${cap} live`;
+    const [cap, sub] = login === null ? [null, null] : [capOf(env, login), subOf(env, login)];
+    const of = cap === null || login === CODEX ? "" : `/${cap}`;
+    const most = login === CODEX ? `, at most ${String(cap)} per host` : "";
     return [
-      `${head.padEnd(10)}${count}${sub === null ? "" : ` (${sub.sub})`}${on.length === 0 ? "" : `: ${on.join(", ")}`}`,
+      `${head.padEnd(10)}${String(on.length)}${of} live${most}${sub === null ? "" : ` (${sub.sub})`}${on.length === 0 ? "" : `: ${on.join(", ")}`}`,
     ];
   });
   return unasked.length === 0 ? lines : [...lines, uncounted(unasked)];
 }
+
+const sittingOf = ({ name, host, sitting }: Bench): string => {
+  const said = runSync(shellOn(host, `${shellPath(sitting)} status | head -n 1`), { timeout: 20_000 });
+  return `bench ${name} (${host?.name ?? HERE}): ${zeroExitText(said) ?? "no answer"}`;
+};
 
 export async function active(args: readonly string[]): Promise<void> {
   const { values } = parseArgs({
     args: [...args],
     options: { here: FLAG, login: { type: "string" }, codex: FLAG },
   });
+  const { env } = runtimeProcess;
   if (values.here) {
+    const { codex, login } = values;
     console.log(
       capturedJsonStringify(
-        values.codex
-          ? codexAuthStatus()
-          : values.login === undefined
-            ? liveHere()
-            : loginsIn(runtimeProcess.env).includes(values.login),
+        codex ? codexAuthStatus() : login === undefined ? liveHere() : loginsIn(env).includes(login),
       ),
     );
     return;
   }
   const { live, unasked } = await liveEverywhere();
-  console.log(activeLines(live, allowedLogins(runtimeProcess.env), unasked, runtimeProcess.env).join("\n"));
+  const closed = await closedOnStatus(live);
+  console.log(
+    [
+      ...activeLines(live, allowedLogins(env), unasked, env),
+      ...closed,
+      ...benchesOf(env).map(sittingOf),
+    ].join("\n"),
+  );
 }
 
 export async function logins(args: readonly string[], readUsage = readLogins): Promise<void> {
@@ -540,22 +543,27 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
     allowPositionals: true,
     options: { json: FLAG, open: FLAG, closed: FLAG },
   });
-  const numbered = loginsIn(runtimeProcess.env);
-  const held = numbered.length === 0 && plainOnly(runtimeProcess.env) ? [PLAIN] : numbered;
+  const { env } = runtimeProcess;
+  const numbered = loginsIn(env);
+  const held = numbered.length === 0 && plainOnly(env) ? [PLAIN] : numbered;
   if (held.length === 0) {
     throw new Error(
       `neither ${TOKEN} nor ${TOKEN}<N> is set: add ${TOKEN} to .env (\`bun run setup --token\`) or pass bun --env-file=<file>`,
     );
   }
-  const whole = !values.json && positionals.length === 0;
   const [readings, counted] = await Promise.all([
-    readUsage(positionals.length > 0 ? positionals : held, runtimeProcess.env),
+    readUsage(positionals.length > 0 ? positionals : held, env),
     values.json ? null : liveEverywhere(),
   ]);
   const now = Date.now();
   noteReadings(readings, now);
-  const onEach = (login: string) => counted?.live.filter((run) => (run.login ?? PLAIN) === login).length ?? 0;
-  const allowed = allowedLogins(runtimeProcess.env);
+  const listed = listedBy(readings, values);
+  if (counted === null) {
+    console.log(capturedJsonStringify(listed, null, 2));
+    return;
+  }
+  const onEach = (login: string) => counted.live.filter((run) => (run.login ?? PLAIN) === login).length;
+  const allowed = allowedLogins(env);
   const weeks = readings.flatMap((reading): Week[] => {
     const reset = "error" in reading ? null : resetOf(reading.sevenDay.resetsAt);
     const spendable = allowed.length === 0 || allowed.includes(reading.login) || onEach(reading.login) > 0;
@@ -566,31 +574,23 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
   const history = historyFile();
   const prior = cachedUsageHistory(history);
   const rate = perRunRate(prior.filter(({ at }) => now - at < RATE_MS));
-  const complete = whole && weeks.length > 0;
+  const complete = positionals.length === 0 && weeks.length > 0;
   const read = weeksFor(weeks, complete ? [] : prior, now);
   const snapshot: Snapshot = {
     at: now,
     weeks: read,
-    ...keysIf(!isLocalOnly() && counted?.unasked.length === 0, () => ({
+    ...keysIf(!isLocalOnly() && counted.unasked.length === 0, () => ({
       runs: Object.fromEntries(Object.keys(read).map((login) => [login, onEach(login)])),
     })),
   };
   const recorded = [...prior.filter(({ at }) => now - at < HISTORY_RETENTION_MS), snapshot];
   const forecast =
-    values.json || weeks.length === 0
-      ? null
-      : modelLines(weeks, recorded, assess(recorded, now, perRunRate), now, rate);
-  const listed = listedBy(readings, values);
-  if (values.json) console.log(capturedJsonStringify(listed, null, 2));
-  for (const reading of values.json ? [] : listed) {
+    weeks.length === 0 ? null : modelLines(weeks, recorded, assess(recorded, now, perRunRate), now, rate);
+  for (const reading of listed) {
     const week = weeks.find(({ login }) => login === reading.login);
-    const fit =
-      week === undefined ? null : fitOf(week, perRunHour(week, onEach(reading.login), rate, now), now);
-    const runsOn =
-      counted === null
-        ? ""
-        : ` · ${carried(onEach(reading.login), capOf(runtimeProcess.env, reading.login), fit)}`;
-    const sub = subOf(runtimeProcess.env, reading.login);
+    const fit = week === undefined ? null : fitOf(week, onEach(reading.login), rate, now);
+    const runsOn = ` · ${carried(onEach(reading.login), capOf(env, reading.login), fit)}`;
+    const sub = subOf(env, reading.login);
     const own = reading.login === PLAIN ? `plain ${TOKEN}` : `login ${reading.login}`;
     const state = stateWords(reading, allowed, clock);
     const head = `${own}${sub === null ? "" : ` · ${sub.sub}`}${state}${runsOn}${reading.plain && reading.login !== PLAIN ? `  (= plain ${TOKEN})` : ""}`;
@@ -600,21 +600,18 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
         : `${head}${reading.fiveHour === null ? "" : `\n  5h    ${shown(reading.fiveHour, 5 * 60, now)}`}\n  week  ${shown(reading.sevenDay, 7 * 1440, now, forecast?.ends?.get(reading.login))}${reading.notes.length > 0 ? `\n  ${reading.notes.join(" · ")}` : ""}`,
     );
   }
-  const subs = held.flatMap((login) => subOf(runtimeProcess.env, login) ?? []);
-  if (counted !== null && !values.json && subs.length > 0) {
+  const subs = held.flatMap((login) => subOf(env, login) ?? []);
+  if (subs.length > 0) {
     const kinds = Object.entries(SUBS.claude).flatMap(([sub, runs]) => {
       const many = subs.filter((one) => one.sub === sub).length;
       return many === 0 ? [] : [`${String(many)} ${sub} (${runs} runs each)`];
     });
-    const most = held.reduce((sum, login) => sum + Number(capOf(runtimeProcess.env, login) ?? 0), 0);
+    const most = held.reduce((sum, login) => sum + Number(capOf(env, login) ?? 0), 0);
     const on = held.reduce((sum, login) => sum + onEach(login), 0);
     console.log(`subs  ${kinds.join(", ")}: ${String(on)}/${String(most)} live runs across the logins`);
   }
-  if (counted !== null && !values.json) {
-    const codex = counted.live.filter((run) => run.login === CODEX);
-    console.log(activeLines(codex, [CODEX], [], runtimeProcess.env).join("\n"));
-  }
-  if ((counted?.unasked.length ?? 0) > 0) console.log(uncounted(counted?.unasked ?? []));
+  const codex = counted.live.filter((run) => run.login === CODEX);
+  console.log(activeLines(codex, [CODEX], counted.unasked, env).join("\n"));
   if (!complete) return;
   console.log(poolLine(weeks, held.length - weeks.length, now));
   console.log(

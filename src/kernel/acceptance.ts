@@ -472,9 +472,7 @@ export async function readChecker(given: Read) {
   const { checks, faults } = acceptance(brief, byId, runs, given.found);
   const probed = given.probes === false ? { faults: [], notes: [] } : await probeReading(given, runs);
   const tagged = ({ key, text }: Finding) => `[${key}] ${text}`;
-  const unmatched = [...(given.answers?.keys() ?? [])].filter(
-    (key) => !probed.notes.some((note) => note.key === key),
-  );
+  const misanswered = probed.faults.flatMap(({ key }) => (given.answers?.has(key) === true ? [key] : []));
   const answered = probed.notes.flatMap(({ key, text }) => {
     const why = given.answers?.get(key);
     return why === undefined ? [] : [{ finding: key, text, why }];
@@ -494,8 +492,8 @@ export async function readChecker(given: Read) {
       ),
       ...probed.notes.filter(({ key }) => given.answers?.has(key) !== true).map(tagged),
       ...when(
-        unmatched.length > 0,
-        `[answers] these answers name no note this draft raises, and a fault is mended rather than answered: ${unmatched.join(", ")}`,
+        misanswered.length > 0,
+        `[answers] these answers name a fault, which is mended rather than answered: ${misanswered.join(", ")}`,
       ),
     ],
     answered,

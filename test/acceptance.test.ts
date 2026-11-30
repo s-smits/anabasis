@@ -608,7 +608,10 @@ describe("what the probes find each input does (probeReading)", () => {
           const answered = read.answered.map(({ finding, why }) => `${finding} ${why}`).toSorted();
           const excused = told.filter((kind) => kind.startsWith("note "));
           const owed: [string[], string[]] = [
-            [...kinds.filter((kind) => !excused.includes(kind)), "note answers"].toSorted(),
+            [
+              ...kinds.filter((kind) => !excused.includes(kind)),
+              ...(told.some((kind) => kind.startsWith("fault ")) ? ["note answers"] : []),
+            ].toSorted(),
             excused.map((kind) => `${keyOf(kind)} the exam is sound here`).toSorted(),
           ];
           return [world, [kindsOf(read), answered], owed] as const;

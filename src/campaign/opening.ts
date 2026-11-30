@@ -33,7 +33,6 @@ export interface Opening {
   readonly seats: Readonly<Record<(typeof SEATS)[number], Seat | null>>;
   readonly attended: boolean;
   readonly judged: boolean;
-  readonly revise: boolean;
   readonly parent: OpeningParent | null;
   readonly prompt: string | null;
   readonly solver: Seat | null;
@@ -124,7 +123,6 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
     seats: { builder: seat("builder"), examiner: seat("examiner"), reviewer: seat("reviewer") },
     attended: data.attended === true,
     judged: data.judged === true,
-    revise: data.revise !== false,
     parent: parentOf(data.parent),
     prompt: isString(data.prompt) ? data.prompt : null,
     solver: seated(asRecord(data.solver)),
@@ -168,6 +166,5 @@ export function planOf(
     admits: [...new Set([...(beside.admits ?? []), ...autoAuthor, ...autoJudge])],
     practice: beside.practice ?? null,
     promotions: Number.isInteger(cap) && cap > 0 ? cap : null,
-    canRevise: opening?.revise !== false,
   };
 }

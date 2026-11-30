@@ -9,7 +9,7 @@ determined (`AGENTS.md` section 7).
 that matches, together with a rule code printed on the last line of `runs view`:
 
 1. `stop`: an operator stop signal is pending, or the operator's promotion cap is reached.
-2. `revised`: the exam was revised for a successor campaign (`exam.revised`); the campaign ends with `revise`.
+2. `revised`: an archived log holds `exam.revised` (nothing writes it now); the campaign ends with `revise`.
 3. `exam`: the exam is not yet valid. The host either drafts an exam or validates the checker when
    no checker reading exists or when the operator has admitted a new check; any unaddressed fault
    that is neither frozen nor admitted ends the campaign.

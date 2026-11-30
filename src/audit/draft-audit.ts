@@ -43,7 +43,6 @@ import {
 export interface DraftAuditCase {
   readonly session: string;
   readonly pass?: number;
-  readonly revision?: string;
   readonly prompt: string;
   readonly contract: Contract;
   readonly checks: string;
@@ -77,15 +76,14 @@ export interface DraftAuditFinding {
 
 type PriorAudit = Pick<DraftAuditFinding, "findings" | "probes">;
 
-export function persistedDraftDefects(
-  events: readonly LogEvent[],
-  revision?: string,
-): { readonly audits: number; readonly prior: readonly PriorAudit[] } {
+export function persistedDraftDefects(events: readonly LogEvent[]): {
+  readonly audits: number;
+  readonly prior: readonly PriorAudit[];
+} {
   let [audits, prior]: [number, PriorAudit[]] = [0, []];
   for (const {
     event: { data },
   } of eventsOf(events, "referee.draft")) {
-    if (data.revision !== revision) continue;
     if (data.verdict === "sound") {
       [audits, prior] = [0, []];
     } else if (data.verdict === "defects") {
@@ -313,7 +311,6 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
         append(target.log, "referee.draft.refused", {
           session: target.session,
           ...keyIfDefined("pass", target.pass),
-          ...keyIfDefined("revision", target.revision),
           ruling: args.verdict,
           why: problem,
           reason: boundText(args.summary, REASON_DISPLAY_BYTES).shown,
@@ -375,7 +372,6 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
   append(target.log, "referee.draft", {
     session: target.session,
     pass,
-    ...keyIfDefined("revision", target.revision),
     ...keyIfDefined("audited", target.audited),
     verdict: result.verdict,
     findings: result.findings,

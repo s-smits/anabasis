@@ -27,11 +27,10 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { type RubricLane, TEXT_FILES } from "./draft.ts";
+import { TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { taskHistory, measured } from "./record.ts";
 import { readReviews } from "./reviews.ts";
-import { readExamTool, type ReviseRunner, reviseTool } from "./revise.ts";
 import { fromHome, type Walls } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
@@ -49,15 +48,12 @@ interface Terms {
   readonly pack: (task: Task) => TaskPackage;
   readonly budget: SolveBudget | null;
   readonly verify: Verifier | null;
-  readonly revise?: ReviseRunner | undefined;
-  readonly lane?: RubricLane | undefined;
 }
 
 interface Desk {
   request: Terms;
   readonly stop: AbortSignal;
   proposed: number;
-  revised: boolean;
   readonly seen: Map<string, "now" | "earlier">;
   readonly answered: Map<string, { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] }>;
   readonly checked: Map<string, Task>;
@@ -463,7 +459,6 @@ export function writing(
     return firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
-      revision: asked.revise === undefined ? "fixed" : "revisable",
     });
   };
   let told = openedOn(request, before);
@@ -474,7 +469,6 @@ export function writing(
     rest,
     home,
     proposed: 0,
-    revised: false,
     seen: new Map([
       ...admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const),
       ...lineage.map((hash) => [hash, "earlier"] as const),
@@ -487,7 +481,7 @@ export function writing(
   };
   return {
     kind: "exam" as const,
-    system: systemPrompt(request.contract.objective, request.revise === undefined ? "fixed" : "revisable"),
+    system: systemPrompt(request.contract.objective),
     get opening() {
       return told;
     },
@@ -511,9 +505,6 @@ export function writing(
       exampleTool(() => [...writtenTasks(read(desk.request.log, TRACE_KINDS)), ...desk.request.tasks]),
       reviewsTool(desk),
       ...(verify === null ? [] : [tryTool(desk, verify)]),
-      ...(request.revise === undefined
-        ? []
-        : [readExamTool(request.log), reviseTool(desk, request.revise, request.lane ?? "judged")]),
     ],
     enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
     nudge: "Propose further tasks",
@@ -521,14 +512,14 @@ export function writing(
     get declined() {
       return spent(desk) ? null : MORE;
     },
-    done: (): "stands" | "supplied" | null => (desk.revised ? "stands" : supplied(desk) ? "supplied" : null),
+    done: (): "supplied" | null => (supplied(desk) ? "supplied" : null),
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
-      Object.assign(desk, { request: next, proposed: 0, revised: false, held: [], refused: [] });
+      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [] });
       const events = read(next.log, OPENING_KINDS);
       told = openedOn(next, events);
-      return wakeOn(events, next.tasks, next.limits, next.revise === undefined ? "fixed" : "revisable");
+      return wakeOn(events, next.tasks, next.limits);
     },
   };
 }
@@ -537,8 +528,7 @@ export function wakeOn(
   events: readonly LogEvent[],
   tasks: readonly Pick<Task, "taskId" | "family">[],
   told: Parameters<typeof wakeMessage>[1],
-  revision: "fixed" | "revisable" = "fixed",
 ): string {
   const since = events.findLastIndex(({ kind }) => kind === "exam.started");
-  return wakeMessage(taskHistory(events, tasks, since), told, revision);
+  return wakeMessage(taskHistory(events, tasks, since), told);
 }

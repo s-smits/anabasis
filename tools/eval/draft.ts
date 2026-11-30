@@ -66,20 +66,15 @@ type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
 /** Replays prior defect probes at no model cost before spending an audit pass, and still replays
  *  them past `MAX_DRAFT_AUDITS`. */
-export function draftAuditGate(given: {
+function draftAuditGate(given: {
   readonly session: string;
   readonly prompt: string;
   readonly log: string;
   readonly auditor: DraftAuditor | null;
   readonly reader: Reader | null;
-  readonly revision?: string;
-  readonly required?: boolean;
 }) {
   return async (seen: DraftSeen): Promise<readonly string[]> => {
-    const { audits, prior: priorReviews } = persistedDraftDefects(
-      read(given.log, TRACE_KINDS),
-      given.revision,
-    );
+    const { audits, prior: priorReviews } = persistedDraftDefects(read(given.log, TRACE_KINDS));
     const verifiedFixed: string[] = [];
     const unverified: string[] = [];
     for (const prior of priorReviews) {
@@ -94,17 +89,15 @@ export function draftAuditGate(given: {
       unverified.push(...replay.unverified);
     }
     const cap = unverified.length > 0 ? MAX_DRAFT_AUDITS + 1 : MAX_DRAFT_AUDITS;
-    if (audits >= cap && given.required !== true) {
+    if (audits >= cap) {
       return unverified.map(
         (finding) => `${finding} (prior defect probe could not be verified fixed after the audit cap)`,
       );
     }
-    if (given.auditor === null) return given.required === true ? ["the audit needs an auditor"] : [];
-    if (given.reader === null) return given.required === true ? ["the audit needs a reviewer seat"] : [];
+    if (given.auditor === null || given.reader === null) return [];
     const review = await given.auditor(given.reader, {
       session: given.session,
       pass: audits + 1,
-      ...keyIfDefined("revision", given.revision),
       prompt: given.prompt,
       contract: seen.contract,
       checks: seen.checks,
@@ -118,7 +111,7 @@ export function draftAuditGate(given: {
       log: given.log,
     });
     if (review.verdict === "skipped") {
-      return review.error === undefined || given.required === true
+      return review.error === undefined
         ? [`independent check audit recorded no verdict (${review.summary}); submit the draft again to retry`]
         : [];
     }
@@ -126,7 +119,7 @@ export function draftAuditGate(given: {
   };
 }
 
-export function draftAuditReader(
+function draftAuditReader(
   values: { readonly reviewer?: string | undefined; readonly "reviewer-effort"?: string | undefined },
   opening: ReturnType<typeof openingOf>,
 ): Reader | null {

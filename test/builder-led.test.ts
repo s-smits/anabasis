@@ -30,13 +30,12 @@ import {
   releasePendingPractice,
 } from "../tools/campaign/campaign-actions.ts";
 import { openCampaign, packNamed, starter } from "../tools/campaign/campaign.ts";
-import { examinerRun, flagsOf, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
+import { flagsOf, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { HOST } from "../tools/campaign/host.ts";
 import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
-import { successorName } from "../tools/campaign/revise.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
 import {
   type FixtureTask,
@@ -226,22 +225,6 @@ describe.concurrent("the host's practice release", () => {
     };
   };
   const released = ({ log }: CampaignContext) => taskSets(read(log)).released.length;
-
-  it("withholds revision from the Examiner while a promotion's starter read is owed, unless checks need repair", async () => {
-    const ctx = await owing(`${STEM}-revise-owed`);
-    const revising = () => !examinerRun(turnOf(ctx), "x-9", "write").args.includes("--no-revise");
-    const reference = read(ctx.log).find(({ kind }) => kind === OPENED)?.data.starter ?? "s";
-    const before = revising();
-    append(ctx.log, "harness.promoted", { harness: "h1", from: reference });
-    const owed = revising();
-    append(ctx.log, "comparison.reported", {
-      session: "g-d",
-      old: "h1",
-      fresh: "h2",
-      reading: "check-defects",
-    });
-    expect([before, owed, revising()]).toEqual([true, false, true]);
-  });
 
   it("aborts practice release if a comparison draws concurrently, and deduplicates parallel callers", async () => {
     const raced = await owing(`${STEM}-release-raced`);
@@ -497,34 +480,6 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(said(practisedName, "compare")).toHaveLength(1);
     expect(said(practisedName, "compare")[0]).not.toContain("has changed since your last practice solve");
     expect(of(practisedName, COMPARED)).toHaveLength(1);
-  });
-
-  it("hands off without a move when the exam is revised while a compare readies its seats", async () => {
-    const name = `${STEM}-compare-revised`;
-    let comparing = false;
-    const compareStep: Step = {
-      wait: async () => {
-        comparing = true;
-        return ["compare", {}];
-      },
-    };
-    const base = builderScript(winning(), [CHANGE_GUIDE, ["compare", {}], compareStep, FINISH_IDLE]);
-    const seats: Seats = {
-      seated: (campaign, given) => {
-        if (comparing) append(campaign.log, "exam.revised", { kind: "tune", why: "raced" });
-        comparing = false;
-        return base(campaign, given);
-      },
-    };
-    const flags = await prepared(name);
-    names.push(successorName(name));
-    const compares = () => of(name, MOVED).filter(({ move }) => move === "compare").length;
-    const before = compares();
-    await expect(harnessBuilder([...flags, ...FLAGS, "--moves", "4"], seats)).rejects.toThrow();
-    expect(said(name, "compare").at(-1)).toContain(
-      "The exam was revised; this campaign hands off to its successor.",
-    );
-    expect(compares()).toBe(before);
   });
 
   it("lets Builder practise while Examiner writes, declines unmeasured finish once, and guards practice symlinks", async () => {

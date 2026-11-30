@@ -371,29 +371,6 @@ describe("a keeper's looks, scripted", () => {
       acted: ["start 3"],
     });
   });
-
-  it("leaves the successor to its own keeper when a run ends on revise", async () => {
-    const handed: string[] = [];
-    const said: string[] = [];
-    const events: LogEvent[] = [event(ENDED, { ending: "revise", successor: "sample-rev2" })];
-    const look = keeperOf("sample", async () => ["3", "2"], WAIT_MS, {
-      events: () => events,
-      stands: (ev, now) => stateOf(ev, { writing: false, kept: false }, now),
-      last: () => ({ login: "2", flags: [`--builder=${OPUS}`] }),
-      fleet: () => Promise.resolve({ live: [], unasked: [] }),
-      read: (wanted) =>
-        Promise.resolve([read("3", 10), read("2", 50)].filter((r) => wanted.includes(r.login))),
-      checkStart: () => Promise.resolve(),
-      stop: () => Promise.resolve(),
-      start: () => Promise.resolve("running" as const),
-      handoff: (successor) => handed.push(successor),
-      say: (line) => said.push(line),
-      env: { ANA_LOGIN_RUNS: "2" },
-    });
-    expect(await look(NOW)).toBe(true);
-    expect(handed).toEqual(["sample-rev2"]);
-    expect(said).toEqual(["sample ended on revise: kept no longer"]);
-  });
 });
 
 describe.concurrent("going on with a live run after a pause", () => {

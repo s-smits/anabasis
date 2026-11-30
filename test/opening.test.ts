@@ -46,11 +46,7 @@ describe("what a campaign runs by", () => {
       prompted: false,
       admits: [],
       promotions: null,
-      canRevise: true,
     });
-    expect(planOf([event("campaign.opened", { ...opened.data, revise: false })], ASKED).canRevise).toBe(
-      false,
-    );
   });
 
   it("reads a successor opening's carried fields with defaults for omitted counters", () => {

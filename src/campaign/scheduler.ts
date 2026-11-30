@@ -271,16 +271,6 @@ function bound(ground: Ground): Move | null {
     );
   }
   if (read?.report.reading === "check-defects") {
-    const repairAttempts = events
-      .slice(read.reported)
-      .filter((event) => event.kind === "exam.finished" && !INTERRUPTED.has(event.data.ended)).length;
-    if (plan.canRevise === true && repairAttempts < MAX_REPAIR_ATTEMPTS) {
-      return examine(
-        ground,
-        "tasks",
-        `comparison ${read.id} stopped on check defects: Examiner may repair the check via revise_exam`,
-      );
-    }
     return end(
       "exam",
       `comparison ${read.id} stopped on its check defects: the check program needs its author before more is spent`,

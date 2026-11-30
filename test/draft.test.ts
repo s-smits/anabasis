@@ -64,7 +64,6 @@ const referee =
     append(target.log, "referee.draft", {
       session: target.session,
       pass: target.pass ?? 1,
-      ...keyIfDefined("revision", target.revision),
       verdict: result.verdict,
       findings: result.findings,
       summary: result.summary,

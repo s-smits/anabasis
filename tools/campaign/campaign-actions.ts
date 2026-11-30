@@ -23,7 +23,7 @@ import {
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { contractHash } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, CALL_KINDS, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { promoted as lastPromoted } from "#src/kernel/reports.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -201,9 +201,7 @@ async function runAction(
     // An action that threw with nothing written after its move never started: a refusal the Builder may
     // answer with another action.
     let begun: number | null = null;
-    const revised = new Error("the exam was revised");
     const begin = (made: JsonObject) => {
-      if (eventsOf(read(context.log, TRACE_KINDS), "exam.revised").length > 0) throw revised;
       begun = read(context.log).length + 1;
       context.used += 1;
       moved(context.log, { move, code: named ? decided.code : LED, why: named ? decided.why : CHOSE }, made);
@@ -215,7 +213,6 @@ async function runAction(
         await waitCrashed(context.log, host);
         return text(outcome.said);
       } catch (error) {
-        if (error === revised) return halt("The exam was revised; this campaign hands off to its successor.");
         // Asked before the throw is read as a refusal: a limit that ended a session before its first
         // event is no refusal, and asked again at once the action would meet the same limit.
         if (await waitOut(context.log, error, host?.sleep)) {
@@ -265,7 +262,6 @@ const examineAction =
       args,
       (request, wall) => examiner.session({ ...request, opened: resolve }, wall),
       AbortSignal.any([bench.halt.signal, ...(bench.request.kill === undefined ? [] : [bench.request.kill])]),
-      seats.audit,
     ).then(() => refreshCampaign(context, bench));
     await Promise.race([work, onRecord]);
     const done = work

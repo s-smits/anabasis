@@ -210,11 +210,11 @@ const draftParameters = (lane: RubricLane) =>
     ),
     tasks: Type.Array(Type.Object(TASK_FIELDS)),
   });
-export const DRAFT_PARAMETERS = {
+const DRAFT_PARAMETERS = {
   judged: draftParameters("judged"),
   "code-only": draftParameters("code-only"),
 };
-export type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
+type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
@@ -449,7 +449,7 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
   ];
 }
 
-export function draftedFrom(args: DraftArgs): Draft {
+function draftedFrom(args: DraftArgs): Draft {
   const { quantity, direction, items, tools } = args.objective;
   const rubric: readonly RubricItem[] | undefined =
     items !== undefined && items.length > 0

@@ -32,7 +32,7 @@ if (import.meta.main) {
               : [];
           });
           const open = [...strings(event.data.faults), ...strings(event.data.notes)].flatMap(
-            (text) => /^\[(\S+)\] /u.exec(text)?.[1] ?? [],
+            (text) => /^\[(\S+)\] /u.exec(text)?.[1] ?? "unkeyed",
           );
           for (const [key, told] of [
             ...open.map((one) => [one, false] as const),

@@ -12,7 +12,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
-  bwrapOpenReadArgs,
+  bwrapCommandArgs,
   bwrapTmpfsDenies,
   linuxBwrapSupport,
   nodeRuntimeReadRoots,
@@ -44,23 +44,38 @@ describe("Linux bubblewrap support", () => {
 });
 
 describe("the resolver an open network needs", () => {
-  // Opening egress is not reaching a name: Ubuntu points /etc/resolv.conf into /run, so a wall binding
-  // only /etc leaves the resolver a dangling symlink.
+  const commandArgs = (network: boolean) =>
+    bwrapCommandArgs({
+      network,
+      readDenies: ["/run"],
+      readAllowRoots: [],
+      scratchRoots: [],
+      keptRoots: [],
+      remounts: [],
+      environment: {},
+    });
+
+  // Opening egress is not reaching a name: Ubuntu points /etc/resolv.conf into the closed /run, so a
+  // wall binding only /etc leaves the resolver a dangling symlink.
   it("binds nothing extra while the network stays closed", () => {
-    const args = bwrapOpenReadArgs({ network: false });
+    const args = commandArgs(false);
     expect(args).toContain("--unshare-net");
     expect(args.filter((arg) => arg.endsWith("resolv.conf"))).toEqual([]);
   });
 
   // A resolver that is a file under /etc already reads through the root bind, as on GitHub's Ubuntu
   // runner.
-  it.if(runtimeProcess.platform === "linux")("binds the resolved resolver when the network is open", () => {
-    const args = bwrapOpenReadArgs({ network: true });
-    expect(args).not.toContain("--unshare-net");
-    const resolver = realpathSync("/etc/resolv.conf");
-    const own = resolver.startsWith("/run/") ? [resolver, resolver] : [];
-    expect(args.filter((arg) => arg === resolver)).toEqual(own);
-  });
+  it.if(runtimeProcess.platform === "linux")(
+    "binds the resolved resolver over the closed /run when the network is open",
+    () => {
+      const args = commandArgs(true);
+      expect(args).not.toContain("--unshare-net");
+      const resolver = realpathSync("/etc/resolv.conf");
+      const own = resolver.startsWith("/run/") ? [resolver, resolver] : [];
+      expect(args.filter((arg) => arg === resolver)).toEqual(own);
+      if (own.length > 0) expect(args.lastIndexOf(resolver)).toBeGreaterThan(args.indexOf("/run"));
+    },
+  );
 });
 
 describe("the runtime prefix a wall reopens", () => {

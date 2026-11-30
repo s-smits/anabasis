@@ -40,7 +40,7 @@ export function solveIsolationPolicy(input: {
     ...(input.packRoots ?? []),
     home,
   ]);
-  const sharedTmp = canonicalRoots([tmpdir(), "/tmp", "/var/tmp", ...userTempRules().roots]);
+  const sharedTmp = canonicalRoots([tmpdir(), ...userTempRules().shared]);
   const allowedReads = canonicalRoots([...nodeRuntimeReadRoots(), ...(input.readAllowRoots ?? [])]).filter(
     (path) => reads.some((root) => covers(root, path)) || sharedTmp.some((root) => covers(root, path)),
   );

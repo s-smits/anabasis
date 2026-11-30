@@ -165,12 +165,11 @@ function darwinCommandProfile(
 ) {
   const closed = hostRoots();
   const userTemp = userTempRules();
-  const sharedTmp = canonicalRoots(["/tmp", "/var/tmp", ...userTemp.roots]);
+  const sharedTmp = userTemp.shared;
   const readDenies = [...new Set([...base.deniedReadRoots, ...closed])].toSorted();
   const { roots: readAllows, manifests } = commandReadAllows(base, readDenies, dirs, sharedTmp);
   const profile = [
     ...seatbeltBaseRules(base),
-    "(deny process-info* (target others))",
     '(deny process-exec* (literal "/bin/launchctl"))',
     "(allow file-read*)",
     ...(base.network
@@ -227,7 +226,7 @@ export function commandIsolationPolicy(
     const { profile, readAllows } = darwinCommandProfile(base, shared.scratchRoots, shared.keptRoots, dirs);
     return { ...shared, profile, readAllowRoots: readAllows, readDenies: [] };
   }
-  const readDenies = [...new Set([...base.deniedReadRoots, tmpdir(), "/tmp", "/var/tmp"])].toSorted();
+  const readDenies = [...new Set([...base.deniedReadRoots, tmpdir(), "/tmp", "/var/tmp", "/run"])].toSorted();
   return {
     ...shared,
     profile: null,

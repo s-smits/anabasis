@@ -23,6 +23,8 @@ const ATTESTED_BWRAP = new Map<string, { metadata: string; mechanismDigest: stri
 
 const BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"] as const;
 
+const TMPFS_BYTES = String(512 * 1024 ** 2);
+
 const LINUX_SYSTEM_READ_ROOTS = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"] as const;
 
 const USER_NAMESPACE_REFUSALS = [
@@ -162,7 +164,7 @@ function bwrapEnvironmentArgs(environment: OptionalEnvValues): string[] {
 const bwrapBinds = (flag: "--ro-bind" | "--bind", paths: readonly string[]): string[] =>
   paths.flatMap((path) => [flag, path, path]);
 
-export function bwrapOpenReadArgs(options: { network: boolean }): string[] {
+function bwrapOpenReadArgs(options: { network: boolean }): string[] {
   return [
     "--die-with-parent",
     "--new-session",
@@ -183,7 +185,6 @@ export function bwrapOpenReadArgs(options: { network: boolean }): string[] {
     "/proc",
     "--dev",
     "/dev",
-    ...(options.network ? bwrapBinds("--ro-bind", networkResolverReadPaths()) : []),
   ];
 }
 
@@ -199,6 +200,7 @@ export function bwrapCommandArgs(options: {
   return [
     ...bwrapOpenReadArgs({ network: options.network }),
     ...bwrapTmpfsDenies(options.readDenies),
+    ...(options.network ? bwrapBinds("--ro-bind", networkResolverReadPaths()) : []),
     ...bwrapBinds("--ro-bind", options.readAllowRoots),
     ...bwrapBinds("--bind", options.scratchRoots),
     ...bwrapBinds("--ro-bind", options.keptRoots),
@@ -222,7 +224,9 @@ export function bwrapTmpfsDenies(paths: readonly string[]): string[] {
   }
   return [...seen].flatMap((path) => {
     try {
-      return statSync(path).isFile() ? ["--ro-bind", "/dev/null", path] : ["--tmpfs", path];
+      return statSync(path).isFile()
+        ? ["--ro-bind", "/dev/null", path]
+        : ["--size", TMPFS_BYTES, "--tmpfs", path];
     } catch {
       return [];
     }

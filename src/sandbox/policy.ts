@@ -2,7 +2,7 @@ import type { OptionalEnvValues } from "../agent/backends/scrub-env.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "../meta/filesystem.ts";
 import { activeDeveloperBinDirs } from "../meta/host-tool.ts";
-import { dirname, isAbsolute, join, resolve } from "../meta/path.ts";
+import { basename, dirname, isAbsolute, join, resolve } from "../meta/path.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { homedir, tmpdir } from "../meta/os.ts";
 import { runtimeProcess } from "../meta/process.ts";
@@ -28,10 +28,10 @@ export const SUITE_SCRATCH_ROOT = join(tmpdir(), "ana-test-suite");
 
 export const TOOLCHAIN_HOME_ROOTS = [
   ".bun",
-  ".cargo",
+  ".cargo/bin",
   ".deno",
   ".espressif",
-  ".local",
+  ".local/bin",
   ".nvm",
   ".platformio",
   ".pyenv",
@@ -67,10 +67,15 @@ export function canonicalRoots(paths: readonly string[]): string[] {
 
 export function darwinToolchainInstallRoots(): string[] {
   const home = closedHome();
-  return ["/usr/local", ...(home === undefined ? [] : TOOLCHAIN_HOME_ROOTS.map((rel) => join(home, rel)))]
-    .filter(existsSync)
-    .toSorted(compareCodeUnits);
+  const homeRoots =
+    home === undefined
+      ? []
+      : [...TOOLCHAIN_HOME_ROOTS.map((rel) => join(home, rel)), dirname(pinnedPythonDir(home))];
+  return ["/usr/local", ...homeRoots].filter(existsSync).toSorted(compareCodeUnits);
 }
+
+export const toolchainBins = (root: string): string[] =>
+  basename(root) === "bin" ? [root] : [join(root, "bin"), join(root, "shims")];
 
 function darwinAnswer(...command: string[]): string | undefined {
   if (runtimeProcess.platform !== "darwin") return undefined;
@@ -84,8 +89,11 @@ function darwinAnswer(...command: string[]): string | undefined {
 }
 
 export function userTempRules() {
-  const confstr = darwinAnswer("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR")?.replace(/\/$/, "");
-  const roots = confstr === undefined ? [] : canonicalForms(confstr);
+  const confRoots = (name: string) => {
+    const confstr = darwinAnswer("/usr/bin/getconf", name)?.replace(/\/$/, "");
+    return confstr === undefined ? [] : canonicalForms(confstr);
+  };
+  const [roots, cache] = [confRoots("DARWIN_USER_TEMP_DIR"), confRoots("DARWIN_USER_CACHE_DIR")];
   const made = `([^/]+[.]${"[A-Za-z0-9]".repeat(10)}|tmp${"[a-z0-9_]".repeat(8)})`;
   const rules = roots.flatMap((root) => {
     const under = `(regex-quote ${capturedJsonStringify(root)})`;
@@ -95,12 +103,12 @@ export function userTempRules() {
       `(allow file-read-metadata (literal ${capturedJsonStringify(root)}))`,
     ];
   });
-  return { roots, rules };
+  return { roots, shared: canonicalRoots(["/tmp", "/var/tmp", ...roots, ...cache]), rules };
 }
 
 export function toolchainPathDirs(): string[] {
   const user = ["/usr/local/bin", "/opt/homebrew/bin", "/opt/zerobrew/bin"];
-  const installed = darwinToolchainInstallRoots().flatMap((root) => [join(root, "bin"), join(root, "shims")]);
+  const installed = darwinToolchainInstallRoots().flatMap(toolchainBins);
   const system = [...activeDeveloperBinDirs(), "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   const scan = { onlyFiles: false, absolute: true, followSymlinks: true };
   const glob = (cwd: string) => [...new Bun.Glob("opt/python*/libexec/bin").scanSync({ ...scan, cwd })];

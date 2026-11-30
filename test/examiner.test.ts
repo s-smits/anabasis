@@ -132,7 +132,7 @@ describe("a session of any mode", () => {
               ...s.request,
               reading: async () => {
                 record();
-                return [];
+                return { faults: [], notes: [] };
               },
             }
           : {
@@ -168,7 +168,7 @@ describe("a session of any mode", () => {
       const { limits } = turned.request;
       const faulted = {
         ...turned.request,
-        reading: async () => ["a fault"],
+        reading: async () => ({ faults: ["a fault"], notes: [] }),
         limits: { ...limits, turns: 1 },
       };
       expect(await examine(faulted)).toMatchObject({ ended: "turns", puts: 1 });
@@ -403,12 +403,17 @@ describe("a session that drafts an exam", () => {
     let readings = 0;
     const reading = async () => {
       readings += 1;
-      return readings === 1 ? ["the accept control of t-1 did not pass: fail check-product"] : [];
+      return readings === 1
+        ? {
+            faults: ["the accept control of t-1 did not pass: fail check-product"],
+            notes: ["[flat:fit] a note"],
+          }
+        : { faults: [], notes: [] };
     };
     const examined = await examine({ ...s.request, reading });
     expect(examined).toEqual({ ended: "stands", puts: 2, held: [], refused: [] });
     expect(s.of("draft.call").map(({ text }) => text)).toEqual([
-      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nMend them and put the whole draft again. This session can put 3 more drafts.",
+      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nWhere a note misreads a sound exam, add the line `<key><tab><why>` to answers.tsv in your home; the reviewer reads each answer with its reason.\nMend them and put the whole draft again. This session can put 3 more drafts.",
       "The draft stands: it is the campaign's exam. The session ends here.",
     ]);
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 2 }]);
@@ -423,7 +428,7 @@ describe("a session that drafts an exam", () => {
     const s = seat("draft", [PUT.draft, finish]);
     const reading = async () => {
       await Bun.sleep(400);
-      return ["a fault"];
+      return { faults: ["a fault"], notes: [] };
     };
     const { limits } = s.request;
     const examined = await examine({ ...s.request, reading, limits: { ...limits, wallSeconds: 0.3 } });

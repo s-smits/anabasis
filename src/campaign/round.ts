@@ -185,9 +185,7 @@ function counts(value: number, least: number): boolean {
 
 function refuseUnscorable({ tasks }: Terms, log: string): void {
   if (tasks.length === 0) {
-    throw new Refused(
-      "no task to score: a comparison is asked for with at least one held-out task (tools/campaign/prepare.ts)",
-    );
+    throw new Refused("no held-out task to score: call examine to hold out fresh tasks, then compare");
   }
   const twice = tasks.find((version, index) => tasks.indexOf(version) !== index);
   if (twice !== undefined) throw new Error(`task ${twice} is listed twice among the tasks to score`);

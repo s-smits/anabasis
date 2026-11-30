@@ -67,9 +67,13 @@ interface DraftingTerms {
   readonly prompt: string;
   readonly budget: SolveBudget;
   readonly lane?: RubricLane;
-  readonly reading: (draft: Draft, home?: string) => Promise<readonly string[]>;
+  readonly reading: (
+    draft: Draft,
+    home?: string,
+  ) => Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }>;
 }
 
+export const ANSWERS = "answers.tsv";
 const EXAMPLES = 3;
 const EVALUATOR_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
 const OUTSIDE = [
@@ -201,8 +205,8 @@ const draftParameters = (lane: RubricLane) =>
             minItems: 1,
             description:
               lane === "judged"
-                ? 'Weighted `[0, 1]` rubric items (`direction: "higher"`). Code items map via `scores[id](request, runtime) => number` in `[0, 1]`; optional `kind: "judge"` items take a one-line `criterion` (20-220 chars, never id `"holistic"`, at most 4) scored by swapped pairwise judging when qualitative substance cannot be checked in code.'
-                : 'Weighted `[0, 1]` deterministic `code` rubric items (`direction: "higher"`), each mapped via `scores[id](request, runtime) => number` in `[0, 1]`.',
+                ? 'Weighted `[0, 1]` rubric items, put beside a `quantity` and `direction: "higher"`. Code items map via `scores[id](request, runtime) => number` in `[0, 1]`; optional `kind: "judge"` items take a one-line `criterion` (20-220 chars, never id `"holistic"`, at most 4) scored by swapped pairwise judging when qualitative substance cannot be checked in code.'
+                : 'Weighted `[0, 1]` deterministic `code` rubric items, put beside a `quantity` and `direction: "higher"`, each mapped via `scores[id](request, runtime) => number` in `[0, 1]`.',
           }),
         ),
       },
@@ -233,7 +237,9 @@ const systemPromptOf = (lane: RubricLane): string =>
     `Designing validity and the objective: enforce structural, delivery, and domain invariants in validity, keeping quantitative accuracy against independent ground truth and graded performance in smooth objective scores (never 0/1 cliffs). Compute the objective via \`objective(request, runtime)\` or \`objective.items\` + \`scores\` mapping each code item to \`[0, 1]\` (penalising wrong or hedged claims). ${lane === "judged" ? LANE_CHOICE : LANE_CODE} Generate \`publicInput\` forward from exact \`hidden\` ground truth or mechanical invariants—never solve a task with a stronger model. Both \`objective\` and \`scores\` may read per-task rubric targets in \`request.hidden\`. Give every code rubric item smooth partial credit on \`[0, 1]\` from quantitative accuracy or verifiable structure—avoid arbitrary taxonomy-label F1 items whose rollout variance swamps real gains, never award \`1.0\` vacuously when a hidden target list is empty, and avoid saturating presence checks.${lane === "judged" ? ' Place qualitative multi-artifact dimensions (requirement completeness, formal diagnostics, methodological justification, clear presentation and visuals, actionable recommendations) in `kind: "judge"` items rather than brittle string-matching code heuristics.' : ""}`,
     `Rules, scope and conventions: the host enforces \`answer_format\` JSON Schema before checks run, so focus rules and checks on coupled domain invariants, artifact format and computation integrity, and executable behaviour while keeping surface formatting lenient. Any numeric or size bound in \`answer_format\` is a public rule and belongs in scope. Cite authoritative domain standards without restating their procedures or tables. ${UNHELD} Draft a broad scope covering every grade and regime (never listing planted faults). Honour every computable requirement in the operator's prompt at full strength.`,
     `Check program: one offline TypeScript module exporting \`checks\` (and \`objective\` or \`scores\` when declared) with no imports, network, clock or randomness. Each function takes \`(request, runtime)\` where \`request\` holds \`publicTask\`, \`artifact\`, \`hidden\` and \`files\`. Declare needed host or \`.toolchain/\` binaries (such as \`python3\`) in \`tools\` and call \`await runtime.tools.run({ toolId, args, files, stdin })\`. Checks must finish well under ${String(PER_CHECK_MS / 60_000)} minutes, throw rather than catching computation errors into \`false\`/\`0\`, hold stated bounds with small float epsilon (1e-9), and verify properties rather than comparing against a fixed reference answer.`,
-    `Examples and controls: supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry hidden values or none), one accept control per example (beating naive baselines by at least ${FLOOR} when an objective exists), and at least one format-valid reject control per check. Empty/minimal format-valid answers must fail every task. draft_exam validates the whole draft and returns any faults; a fault-free draft becomes the campaign's fixed exam.`,
+    `Examples and controls: supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry hidden values or none), one accept control per example (beating naive baselines by at least ${FLOOR} when an objective exists), and at least one format-valid reject control per check.`,
+    "Acceptance invariants verified by `draft_exam`: controls are deterministic; every check both passes and refuses controls; empty/minimal format-valid answers fail every task; checks bind to the task, hidden ground truth, and real deliverable contents (not mere file presence); and code objectives respond smoothly to real errors and interval width without wide tolerance plateaus.",
+    "`draft_exam` returns actionable faults (which block freezing) and notes (forwarded to the independent Draft Auditor). Fix real flaws and resubmit until fault-free.",
   ].join("\n\n");
 
 const NAMING = [
@@ -539,8 +545,10 @@ export function drafting(
           ...draftFaults(draft, lane),
         ];
         if (unformed.length === 0) desk.tries += 1;
-        const faults =
-          unformed.length > 0 ? unformed : await within(async () => await terms.reading(draft, home));
+        const { faults, notes } =
+          unformed.length > 0
+            ? { faults: unformed, notes: [] }
+            : await within(async () => await terms.reading(draft, home));
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", {
             session: terms.id,
@@ -554,6 +562,13 @@ export function drafting(
           [
             `The ${kind} does not stand. ${plural(faults.length, "fault")}:`,
             ...faults.map((fault) => `- ${fault}`),
+            ...(notes.length > 0
+              ? [
+                  "Notes, which refuse nothing alone:",
+                  ...notes.map((note) => `- ${note}`),
+                  `Where a note misreads a sound exam, add the line \`<key><tab><why>\` to ${ANSWERS} in your home; the reviewer reads each answer with its reason.`,
+                ]
+              : []),
             left > 0
               ? `Mend them and put the whole ${kind} again. This session can put ${plural(left, `more ${kind}`)}.`
               : none,

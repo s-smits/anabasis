@@ -204,7 +204,7 @@ describe("draft shape and session gate", () => {
       ...s.request,
       reading: async (draft: Draft) => {
         reached.push(draft);
-        return [];
+        return { faults: [], notes: [] };
       },
     });
     expect(examined).toMatchObject({ ended: "stands", puts: 1 });
@@ -221,7 +221,7 @@ describe("draft shape and session gate", () => {
     await examine({
       ...exhausted.request,
       limits: { ...exhausted.request.limits, puts: 1 },
-      reading: async () => ["check failed"],
+      reading: async () => ({ faults: ["check failed"], notes: [] }),
     });
     expect(exhausted.of("draft.call")[0]?.text).toContain("This session can put no further draft");
     const withToolsDraft: Draft = { ...MEASURED, scope: "x", objectiveTools: ["python3"] };
@@ -264,7 +264,7 @@ describe("draft shape and session gate", () => {
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 1 }]);
     expect(s.of("draft.finished")[0]).not.toHaveProperty("measurement");
     for (const phrase of [
-      "draft_exam validates the whole draft and returns any faults",
+      "returns actionable faults (which block freezing)",
       "never search for, fetch, or copy tasks from public benchmarks",
       "penalising wrong or hedged claims",
       "runtime.tools.run",
@@ -284,7 +284,11 @@ describe("draft shape and session gate", () => {
       writeFileSync(join(home, "format.json"), JSON.stringify(SOUND.answerFormat));
       writeFileSync(join(home, "evaluator.ts"), SOUND.evaluator);
       const homeSeat = seat("draft", []);
-      const mode = drafting({ ...homeSeat.request, reading: async () => [] }, async (act) => act(), home);
+      const mode = drafting(
+        { ...homeSeat.request, reading: async () => ({ faults: [], notes: [] }) },
+        async (act) => act(),
+        home,
+      );
       expect(toolOf(mode).description).toContain("from_file");
       expect(JSON.stringify(toolOf(mode).parameters)).toContain('"from_file"');
       const args = {
@@ -1276,7 +1280,7 @@ describe.concurrent("campaign draft lifecycle", () => {
         limits: { wallSeconds: 60, turns: 10, puts: 2 },
         reading: async () => {
           readings += 1;
-          return [];
+          return { faults: [], notes: [] };
         },
       },
       async (action) => await action(),

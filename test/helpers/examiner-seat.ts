@@ -237,7 +237,7 @@ export function seat<M extends Mode>(mode: M, responses: readonly FauxResponseSt
       mode: "draft",
       prompt: "A fixture.",
       budget: { modelTurns: 20, minutes: 30, solves: 2 },
-      reading: async () => [],
+      reading: async () => ({ faults: [], notes: [] }),
     },
     write: {
       ...common,

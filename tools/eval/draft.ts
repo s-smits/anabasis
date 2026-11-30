@@ -104,7 +104,12 @@ function draftAuditGate(given: {
       verify: seen.verify,
       tasks: seen.tasks,
       controls: seen.controls,
-      notes: seen.reading.notes,
+      notes: [
+        ...seen.reading.notes,
+        ...seen.reading.answered.map(
+          ({ finding, text, why }) => `the author answered [${finding}] ${text} — saying: ${why}`,
+        ),
+      ],
       priorFindings: unverified,
       verifiedFixed,
       audited: seen.checker.checks,
@@ -177,7 +182,8 @@ export async function draftCommand(
       reading: async (draft, home) => {
         const { faults, read: seen } = await draftReading(dirname(log), draft, Number(values.jobs), home);
         readings.push(seen);
-        return faults.length > 0 || seen === undefined ? faults : await auditClean(seen);
+        const notes = seen?.reading.notes ?? [];
+        return { faults: faults.length > 0 || seen === undefined ? faults : await auditClean(seen), notes };
       },
       model,
       // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.

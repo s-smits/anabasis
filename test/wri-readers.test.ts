@@ -435,7 +435,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     ].reduce((sum, [, n]) => sum + Number(n), 0);
     expect(bucketSum).toBe(34);
     expect(index).toMatch(/- Q16: [^\n]*\(conflict: lane 4 yes vs lane 7 no\)/u);
-    expect(index).toMatch(/- Q20: [^\n]*no line from lane 11/u);
+    expect(index).toMatch(/- Q59: [^\n]*no line from lane 11/u);
     expect(index).not.toContain("- Q0:");
     expect(index).not.toContain("- Q999:");
     expect(index).toMatch(/- Q1: [^\n]* \(lane 6, 13 not opened\)/u);

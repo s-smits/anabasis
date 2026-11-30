@@ -69,7 +69,7 @@ Key events: draft.started, draft.turn, draft.call, draft.finished, exam.drafted,
 ```
 
 **What must all hold:**
-- Offline structural faults (`unformed`) do not consume live draft tries, and launch `--tries` (default `6`) leaves headroom beyond `MAX_DRAFT_AUDITS` (`2`) so pass-2 audit findings can be repaired and re-probed without deadlocking.
+- Offline structural faults (`unformed`) do not consume live draft tries; every replay-clean draft is audited, so launch `--tries` (default `8`) bounds the audits and a draft no audit calls sound never freezes.
 - `rules` stay scoped to computable or invariant requirements (no arbitrary hidden-convention traps rejecting equivalent valid answers); `objective.items` measures every substantive prompt requirement without saturating presence or word-count items near `1.0`.
 - When `hasJudge(contract.objective)` is true, judge criteria sit strictly on the exam side and are paired with equal-weight rubric-free `holistic` judgement.
 - Mechanical probes (`doNothing`, hidden-value swap, control execution) pass without throwing; every final `defects` audit finding carries a mechanical probe and is re-probed after repair before `contract.frozen`.

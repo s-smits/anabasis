@@ -1,7 +1,7 @@
 /**
  * One Examiner drafting session (`bun tools/eval/draft.ts`): each draft is read offline
- * (`draftReading`), a mechanically clean one gets up to `MAX_DRAFT_AUDITS` Adversarial Judge audits
- * (`reviewDraft`) when a reviewer is named, and an accepted draft records `checker.read` /
+ * (`draftReading`), every mechanically clean one gets an Adversarial Judge audit (`reviewDraft`)
+ * when a reviewer is named, and an accepted draft records `checker.read` /
  * `contract.frozen`.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
@@ -41,9 +41,6 @@ import { modelNamed } from "../m0/stored-sweep.ts";
 
 export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 
-/** The initial audit and one verify-after-fix pass. */
-const MAX_DRAFT_AUDITS = 2;
-
 const OPTIONS = {
   name: { type: "string" },
   session: { type: "string" },
@@ -64,8 +61,7 @@ const OPTIONS = {
 
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
-/** Replays prior defect probes at no model cost before spending an audit pass, and still replays
- *  them past `MAX_DRAFT_AUDITS`. */
+/** Replays prior defect probes at no model cost before spending an audit pass. */
 function draftAuditGate(given: {
   readonly session: string;
   readonly prompt: string;
@@ -87,12 +83,6 @@ function draftAuditGate(given: {
       if (replay.stillBroken.length > 0) return replay.stillBroken;
       verifiedFixed.push(...replay.verifiedFixed);
       unverified.push(...replay.unverified);
-    }
-    const cap = unverified.length > 0 ? MAX_DRAFT_AUDITS + 1 : MAX_DRAFT_AUDITS;
-    if (audits >= cap) {
-      return unverified.map(
-        (finding) => `${finding} (prior defect probe could not be verified fixed after the audit cap)`,
-      );
     }
     if (given.auditor === null || given.reader === null) return [];
     const review = await given.auditor(given.reader, {

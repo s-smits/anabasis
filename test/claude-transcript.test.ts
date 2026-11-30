@@ -38,6 +38,7 @@ const transcript = `${[
     message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "ok" }] },
   }),
   row("attachment", "att-1"),
+  row("attachment", "snapshot-1", { attachment: { type: "prompt_snapshot", systemPrompt: "Old prompt." } }),
   row("progress", "prog-1"),
   assistant("side-1", "msg_side", [{ type: "text", text: "side" }], { isSidechain: true }),
   row("assistant", "synth-1", {
@@ -59,7 +60,7 @@ const compacted = `${transcript}${row("system", "cb", { subtype: "compact_bounda
 describe.concurrent("Claude transcript forks and saves", () => {
   it("forks at the last entry of a complete turn and refuses unanswered, absent and pre-compaction turns", () => {
     const cases: readonly [string, number, string][] = [
-      [transcript, 1, "att-1"],
+      [transcript, 1, "snapshot-1"],
       [`${transcript}{"torn`, 2, "a2-text"],
       [transcript, 3, "unanswered tool calls (tu_orphan)"],
       [transcript, 4, "out of range: the transcript holds 3 turns"],
@@ -77,11 +78,11 @@ describe.concurrent("Claude transcript forks and saves", () => {
           transcript: join(dir, "src.jsonl"),
           atTurn,
         });
-      if (/^a[0-9]|^att/u.test(expected)) {
+      if (/^a[0-9]|^snapshot/u.test(expected)) {
         expect(stage()).toEqual({ resume: sid, resumeSessionAt: expected });
         expect(
           readFileSync(join(dir, "config", "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`), "utf8"),
-        ).toBe(raw);
+        ).toBe(raw.replace(',"systemPrompt":"Old prompt."', ""));
       } else expect(stage).toThrow(expected);
     }
   });

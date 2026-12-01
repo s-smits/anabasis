@@ -2,7 +2,8 @@
 /**
  * Prints a seat's traces or other parts of one campaign's log as markdown, chosen by where they stand in
  * the run: `grab-traces.ts <run | log | folder> <selector>... [--whole] [--minimal] [--max-chars 6000]
- * [--count <phrase>]`. `--minimal` keeps each turn's words and one line a call (its tool and the start of its arguments).
+ * [--count <phrase>]`. `--minimal` keeps each turn's words, one line a call (its tool and the start of its arguments), and
+ * the start of each host tool's result.
  */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
@@ -13,7 +14,10 @@ import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull } from "#src/meta/optional-key.ts";
 import { basename, dirname } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
+import { CODING_TOOLS } from "#src/tools/coding.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
+
+const UNSHOWN_RESULTS = new Set<string>([...CODING_TOOLS, "read_trace"]);
 
 interface Group {
   readonly seat: Seat;
@@ -196,6 +200,15 @@ function callLine(call: Call): string {
   return `- \`${call.tool}\`${call.isError ? ", failed" : ""}: ${tick} ${gist} ${tick}`;
 }
 
+function minimalCall(call: Call, shown: Shown): string {
+  if (UNSHOWN_RESULTS.has(call.tool)) return callLine(call);
+  const result = clip(call.text || "(no result recorded)", {
+    ...shown,
+    maxChars: Math.min(shown.maxChars, 1000),
+  });
+  return `${callLine(call)}\n\n${fenced(result, "text")}`;
+}
+
 function groupMarkdown(group: Group, label: string, shown: Shown): string {
   const turn = group.turn === null ? "" : `, turn ${String(group.turn)}`;
   const billed = group.said?.billed;
@@ -208,7 +221,7 @@ function groupMarkdown(group: Group, label: string, shown: Shown): string {
     group.said?.error === null || group.said?.error === undefined ? [] : [`Error: ${group.said.error}`];
   const spoken = shown.minimal && words === "" ? [] : ["", said];
   const calls = shown.minimal
-    ? ["", ...group.calls.map(callLine)]
+    ? ["", ...group.calls.map((call) => minimalCall(call, shown))]
     : group.calls.map((call, at) => `\n${callMarkdown(call, at + 1, shown)}`);
   return [head, ...spoken, ...stop, ...calls].join("\n");
 }
@@ -363,7 +376,7 @@ if (import.meta.main) {
         "practice), a turn's words, an event whole, or how often a phrase stands in each result.",
         "",
         "grab-traces.ts <run | log | folder> <selector>... [--whole] [--minimal] [--max-chars 6000] [--count <phrase>]",
-        "  --minimal: each turn's words and one line a call (its tool and the start of its arguments)",
+        "  --minimal: each turn's words, one line a call, and the first 1,000 characters of a host tool's result",
         "  selector: <seat or kind>[:<session>][[<tool>,...]][{<items>}], as Builder:b-1[read_opening]{~1}",
       ].join("\n"),
       options: { whole: "flag", minimal: "flag", "max-chars": "int", count: "text" },

@@ -7,6 +7,7 @@ import { join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
+import { portableGuide } from "./starter.ts";
 
 export interface Harness {
   readonly guide: string | null;
@@ -51,7 +52,13 @@ export async function openHarness(dir: string): Promise<Harness> {
   const toolchain = resolve(dir, TOOL_TREE_DIR);
   const toolTree = existsSync(toolchain) ? toolchain : null;
   const tree = toolTree === null ? null : keptTreeContent(toolTree);
-  return { guide, presets, toolTree, digest: hashJsonValue({ module: NO_TOOLS_MODULE, spec, guide, tree }) };
+  const read = portableGuide(guide ?? "");
+  return {
+    guide: read.trim() === "" ? null : read,
+    presets,
+    toolTree,
+    digest: hashJsonValue({ module: NO_TOOLS_MODULE, spec, guide, tree }),
+  };
 }
 
 export function pathsUnder(dir: string): string[] {

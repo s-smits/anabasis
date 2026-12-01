@@ -290,7 +290,7 @@ export function stripHostOnly(harnessDir: string): { readonly removed: readonly 
     }
     rmSync(hostDir, { recursive: true });
   }
-  for (const dir of toolTreeSearchDirs(root, "portable")) {
+  for (const dir of toolTreeSearchDirs(root)) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       const rel = relative(root, full);

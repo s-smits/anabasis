@@ -1,5 +1,5 @@
 import type { LogEvent } from "../kernel/log.ts";
-import { CORRECTNESS_MODEL_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import {
   cpSync,
   existsSync,
@@ -18,6 +18,7 @@ import {
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
+import { readHarnessFiles } from "../harness/files.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault } from "../harness/place.ts";
 import { writeStarter } from "../harness/starter.ts";
@@ -205,8 +206,21 @@ export async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) =>
   }
 }
 
+function refuseCampaignFiles(dir: string): void {
+  const coupled = [
+    ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`${TOOL_HOST_DIR}/`] : []),
+    ...readHarnessFiles(dir, [], []).campaignRefFiles,
+  ];
+  if (coupled.length > 0) {
+    throw new Error(
+      `harness/.toolchain/ holds ${coupled.join(", ")}, which exported harnesses cannot run: they meet workspaces without this campaign's task and answer files, so each program takes the files it reads as arguments`,
+    );
+  }
+}
+
 export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
   return await frozen(bench, ({ dir, harness }) => {
+    refuseCampaignFiles(dir);
     const kept = join(dirname(dir), harness.digest);
     try {
       renameSync(dir, kept);
@@ -222,5 +236,8 @@ export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
 }
 
 export async function harnessNow(bench: Freezing): Promise<string | Error> {
-  return await frozen(bench, ({ harness }) => harness.digest).catch(asError);
+  return await frozen(bench, ({ dir, harness }) => {
+    refuseCampaignFiles(dir);
+    return harness.digest;
+  }).catch(asError);
 }

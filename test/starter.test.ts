@@ -22,11 +22,19 @@ import { type CommandSandbox, makeSeatDirs, solveDirs } from "../src/tools/comma
 import { walledEnv } from "../src/tools/env.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { EXAMPLE, HARNESS_ACCOUNT, HOST_ONLY, portableGuide, writeStarter } from "../src/harness/starter.ts";
+import {
+  EXAMPLE,
+  HARNESS_ACCOUNT,
+  portableGuide,
+  STARTER_GUIDE,
+  writeStarter,
+} from "../src/harness/starter.ts";
 import { solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
 import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+
+const HOST_ONLY = "## Validity and score";
 
 const TASK = {
   taskId: "t-1",
@@ -64,11 +72,12 @@ describe("the Starter and its worked harness", () => {
     expect(starter.presets).toEqual([...CODING_TOOLS]);
     expect(selectedCodingTools(starter.presets)).toEqual(["read", "bash", "edit", "write"]);
     expect(starter.toolTree).toBeNull();
-    // The account prints the guide whole as the starter instructions, so a Builder reads what it starts
-    // from.
+    // The account prints the starter guide as its file holds it, so a Builder reads what it starts from.
     const headings = (guide: string | null) => guide?.split("\n").filter((line) => line.startsWith("#"));
     expect(headings(starter.guide)).toEqual(headings(EXAMPLE.guide));
-    expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${starter.guide?.trimEnd()}\n\`\`\``);
+    expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${STARTER_GUIDE.trimEnd()}\n\`\`\``);
+    // Solvers read it up to its empty heading, as an export does.
+    expect(starter.guide).toBe(portableGuide(STARTER_GUIDE));
     // Its two files are the whole of it, so it is one harness wherever it is written.
     const again = join(dir, "again");
     writeStarter(again);
@@ -77,9 +86,9 @@ describe("the Starter and its worked harness", () => {
     // record keeps its name.
     expect(starter.digest).toBe("26cefa2d376237cb521a8a312989495ed972ebc1fba098bc906a8a13ff14fc7f");
     expect(existsSync(join(dir, "agent", "tools.ts"))).toBe(false);
-    // The worked example models the portable boundary: no campaign-specific path above HOST_ONLY.
-    expect(portableGuide(EXAMPLE.guide)).not.toContain("public/task.json");
-    expect(EXAMPLE.guide).toContain("public/task.json");
+    // The worked example is one guide everywhere: it names no campaign file and is read whole.
+    expect(portableGuide(EXAMPLE.guide)).toBe(EXAMPLE.guide);
+    expect(EXAMPLE.guide).not.toContain("public/task.json");
     // portableGuide strips HOST_ONLY at line start, mid-file, or EOF, without cutting prefix headings.
     expect(portableGuide(`${HOST_ONLY}\nhidden\n`)).toBe("");
     expect(portableGuide(`# Guide\n\nKeep\n\n${HOST_ONLY}`)).toBe("# Guide\n\nKeep\n");
@@ -146,13 +155,12 @@ describe("the Starter and its worked harness", () => {
           return { ...result, output: result.output ?? [{ type: "text" as const, text: chunks.join("") }] };
         };
         const within = "ann: 8 of 12 hours, ok\nbo: 6 of 8 hours, ok\n";
-        // Portable program reads plain workspace files only; campaign adapter in .toolchain/host/ wraps public/task.json.
+        // The program reads only the workspace files it is named.
         expect(readHarnessFiles(example, [], []).campaignRefs).toBe(0);
         expect(said(await run("check-rota rota.json limits.json"))).toContain(within);
-        expect(said(await run("check-task-rota rota.json public/task.json"))).toContain(within);
         // It opens no file it was not named: without the limits it does not run.
         expect(said(await run("check-rota rota.json"))).toEndWith("Command exited with code 2");
-        const over = await run("check-task-rota over.json public/task.json");
+        const over = await run("check-rota over.json limits.json");
         expect(said(over)).toContain("ann: 14 of 12 hours, over by 2\nbo: 6 of 8 hours, ok");
         expect(over.isError).toBe(true);
         expect(said(over)).toEndWith("Command exited with code 1");

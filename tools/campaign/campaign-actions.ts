@@ -329,8 +329,8 @@ async function comparedOf(
   let working: string;
   try {
     working = (await snapshot(bench)).harness.digest;
-  } catch {
-    return { refused: "harness/ does not open, so it cannot be compared: check_harness says why." };
+  } catch (error) {
+    return { refused: `harness/ cannot be compared: ${errorMessage(error)}` };
   }
   const reference = (await resolveCheckpoint(context.campaign, "--reference", PROMOTED)).digest;
   const selected = selectComparison({

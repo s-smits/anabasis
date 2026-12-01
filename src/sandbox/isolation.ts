@@ -67,12 +67,9 @@ interface CommandDirectories {
   toolTree?: string | null;
 }
 
-export function toolTreeSearchDirs(toolTree: string, scope: "campaign" | "portable" = "campaign"): string[] {
+export function toolTreeSearchDirs(toolTree: string): string[] {
   if (!existsSync(toolTree)) return [];
-  const found: string[] = [
-    join(toolTree, "bin"),
-    ...(scope === "campaign" ? [join(toolTree, TOOL_HOST_DIR)] : []),
-  ].filter(existsSync);
+  const found: string[] = [join(toolTree, "bin")].filter(existsSync);
   const queue: { dir: string; depth: number }[] = [{ dir: toolTree, depth: 0 }];
   for (let visited = 0; visited < TOOL_TREE_MAX_DIRS && visited < queue.length; visited += 1) {
     const next = queue[visited];
@@ -86,7 +83,7 @@ export function toolTreeSearchDirs(toolTree: string, scope: "campaign" | "portab
           (entry) =>
             entry.isDirectory() &&
             entry.name !== "node_modules" &&
-            !(scope === "portable" && depth === 0 && entry.name === TOOL_HOST_DIR),
+            !(depth === 0 && entry.name === TOOL_HOST_DIR),
         )
         .map((entry) => join(dir, entry.name));
       for (const child of children.toSorted(compareCodeUnits)) queue.push({ dir: child, depth: depth + 1 });

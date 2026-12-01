@@ -23,7 +23,7 @@ import { objectiveOf } from "../kernel/verify.ts";
 import { GAP_FLOOR, gainOver, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
-import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import { TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isFunction, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -38,7 +38,6 @@ import { type CommandSandbox, type NetworkReach, runSandboxed } from "../tools/c
 import { formatKeys, namedTasks, readHarnessFiles } from "../harness/files.ts";
 import type { Harness } from "../harness/open.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { HOST_ONLY, portableGuide } from "../harness/starter.ts";
 import { clockText } from "../solver/run.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { type Freezing, frozen, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
@@ -681,26 +680,22 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
   const { contract } = bench.request;
   const presets = selectedCodingTools(harness.presets);
   const programs = installedPrograms(harness.toolTree);
-  const portablePrograms = installedPrograms(harness.toolTree, "portable");
-  const hostPrograms = programs.filter((name) => !portablePrograms.includes(name));
   const ruleIds = [...new Set(contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
   const info = readHarnessFiles(dir, [...new Set(formatKeys(contract.answerFormat))], ruleIds);
   const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
-  const splitOf = (written: string) =>
-    info.hasSplit
-      ? `${String(info.keptLines)} before "${HOST_ONLY}" (${String(portableGuide(written).length)} portable chars), ${String(Math.max(0, guide - info.keptLines))} under it; ${String(written.length)} characters`
-      : `${String(written.length)} characters; no "${HOST_ONLY}" heading`;
   const guideLine =
-    harness.guide === null ? "Guide: none." : `Guide: ${plural(guide, "line")} (${splitOf(harness.guide)}).`;
+    harness.guide === null
+      ? "Guide: none."
+      : `Guide: ${plural(guide, "line")}${info.hasSplit ? `, of which solvers read the ${String(info.keptLines)} before its "Validity and score" heading` : ""}.`;
   const fileIssues = countPhrases([
     [info.hostPaths, "path", " to this machine"],
     [info.hostShebangs, "host-specific shebang"],
-    [info.plainBins, "non-executable file", ` in bin/ or ${TOOL_HOST_DIR}/`],
+    [info.plainBins, "non-executable file", " in bin/"],
     [info.brokenLinks, "broken link"],
     [
       info.campaignRefs,
       "reference",
-      ` to campaign files (move adapters to .toolchain/${TOOL_HOST_DIR}/; stripped on export)`,
+      " to campaign files (practice and comparisons refuse them: take each file as an argument)",
       info.campaignRefFiles,
     ],
   ]);
@@ -709,9 +704,6 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
     [info.keptRuleIds, "rule id", "", info.keptRuleIdNames],
     [info.keptFormatKeys, "answer field", "", info.keptFormatKeyNames],
   ]);
-  const exportNote = info.hasSplit
-    ? `Before "${HOST_ONLY}", the guide names ${listText(guideIssues)}; text before that heading stays in exported harnesses.`
-    : `The guide names ${listText(guideIssues)}, with no "${HOST_ONLY}" heading to separate them on export.`;
   const mentions = namedTasks(
     info.written,
     bench.tasks.map(({ task }) => task),
@@ -725,10 +717,7 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
   return [
     "The harness opens.",
     `pi's tools: ${presets.join(", ") || "none"}.`,
-    `Programs: ${portablePrograms.join(", ") || "none"}.`,
-    ...(hostPrograms.length > 0
-      ? [`Host-only programs (.toolchain/${TOOL_HOST_DIR}/, omitted on export): ${hostPrograms.join(", ")}.`]
-      : []),
+    `Programs: ${programs.join(", ") || "none"}.`,
     ...(usageLine === null ? [] : [usageLine]),
     guideLine,
     ...(toolFiles > 0
@@ -739,7 +728,9 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
       ? ["The solver has no shell, so it can run none of the programs itself."]
       : []),
     ...(fileIssues.length > 0 ? [`Files in harness/ carry ${listText(fileIssues)}.`] : []),
-    ...(guideIssues.length > 0 ? [exportNote] : []),
+    ...(guideIssues.length > 0
+      ? [`The guide names ${listText(guideIssues)}, and exported harnesses carry it whole.`]
+      : []),
     ...(mentions.length > 0 ? [`Matches a practice task: ${mentions.join("; ")}.`] : []),
   ].join("\n");
 }
@@ -773,7 +764,7 @@ function checkTool(bench: Bench, wall: CommandSandbox): AgentTool {
   return tool({
     name: "check_harness",
     description:
-      "Validate harness/ without spending a solve: reports tools, programs, guide length and portable split, host-path/campaign leaks, env.sh health and practice-task leakage.",
+      "Validate harness/ without spending a solve: reports tools, programs, guide length, host-path/campaign leaks, env.sh health and practice-task leakage.",
     parameters: Type.Object({}),
     execute: async () =>
       await frozen(bench, async ({ dir, harness }) => {

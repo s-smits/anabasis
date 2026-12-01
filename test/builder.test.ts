@@ -2050,7 +2050,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("General, composable programs under .toolchain/");
-    expect(s.sent[0]).toContain("## Validity and score");
+    expect(s.sent[0]).toContain("rather than naming `public/task.json`");
   });
 });
 
@@ -2086,7 +2086,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }),
         call("check_harness", {}),
         call("bash", {
-          command: "python3 -c 'import helper; print(helper.VALUE)'; pwd -P; head -1 HARNESS.md",
+          command:
+            "rm harness/.toolchain/lib/inspect.py; python3 -c 'import helper; print(helper.VALUE)'; pwd -P; head -1 HARNESS.md",
         }),
         call("edit", {
           path: GUIDE_PATH,
@@ -2122,7 +2123,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toContain(
-      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines (47 characters; no \"## Validity and score\" heading).\nYour files under .toolchain/: 6 files, 9 lines.\nFiles in harness/ carry 1 reference to campaign files (move adapters to .toolchain/host/; stripped on export) (lib/inspect.py).\nThe guide names 1 answer field (answer), with no`,
+      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines.\nYour files under .toolchain/: 6 files, 9 lines.\nFiles in harness/ carry 1 reference to campaign files (practice and comparisons refuse them: take each file as an argument) (lib/inspect.py).\nThe guide names 1 answer field (answer), and exported harnesses carry it whole.`,
     );
     expect(calls[8]).not.toContain("Matches a practice task:");
     expect(calls[9]).toContain(String.raw`42\n`);

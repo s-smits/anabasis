@@ -4,6 +4,7 @@
  *
  *   bun tools/wri/wri.ts reader continuity --log <log>
  */
+import { COMPACTED_OPENING_CUE } from "#src/examiner/session.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { Call, Traced } from "#src/kernel/trace.ts";
 import { isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -31,7 +32,11 @@ export function rereadAfter(
       each.part === "call" && each.seat === seat && each.id === id && each.index > after,
   );
   if (next.length === 0) return "end";
-  return next.slice(0, REREAD_WINDOW).some((call) => call.tool === "read_opening") ? "yes" : "no";
+  return next
+    .slice(0, REREAD_WINDOW)
+    .some((call) => call.tool === "read_opening" || call.text.includes(COMPACTED_OPENING_CUE))
+    ? "yes"
+    : "no";
 }
 
 function endBilled(events: readonly LogEvent[], seat: string, id: string): number | null | undefined {

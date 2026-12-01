@@ -1081,7 +1081,7 @@ describe("one Examiner conversation across the host's asks", () => {
     ]);
   });
 
-  it("persists the read_opening cue after compaction until read_opening runs and skips trailing calls on a new ask", async () => {
+  it("delivers the ask opening record once on the first post-compaction turn and skips trailing calls on a new ask", async () => {
     const multiSupplyThenTrailing = fauxAssistantMessage(
       [fauxToolCall(PROPOSE, { tasks: [instance(3)] }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
       { stopReason: "toolUse" },
@@ -1126,10 +1126,13 @@ describe("one Examiner conversation across the host's asks", () => {
       rest: async () => asks.shift() ?? null,
     });
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
-    const cue = "Context compacted; read_opening holds the ask's opening record and limits.";
+    const cue = "Context compacted. Opening record and limits for this ask:";
+    const opening = texts[2]?.split("\nTurn ")[0] ?? "";
+    expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
-    // Cue persists on the second turn because read_opening has not run yet.
-    expect(texts[1]).toContain(cue);
+    expect(texts[0]).toContain(opening);
+    // Opening record is delivered once on the first post-compaction turn and not repeated afterwards.
+    expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");

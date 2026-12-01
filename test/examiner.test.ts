@@ -935,6 +935,36 @@ describe("a session that writes tasks", () => {
     expect(told).toEqual(["9 active frontier tasks remain.", "41 active frontier tasks remain."]);
     expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
   });
+
+  it("credits same-epoch prior-session retirements toward replacement supply without inflating pre-promotion asks", async () => {
+    const seedTask = (log: string, version: string, taskId: string) => {
+      append(log, "task.proposed", { version, taskId, task: { taskId, family: "fixture", publicInput: {} } });
+      append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
+      append(log, "task.state", { version, state: "held" });
+    };
+    const sameEpoch = seat("write", [
+      call("retire_tasks", { tasks: ["t-prev"], reason: "no headroom" }),
+      propose(1),
+      propose(2),
+      finish,
+    ]);
+    seedTask(sameEpoch.log, "v-prev", "t-prev");
+    const replaced = await examine({ ...sameEpoch.request, wanted: 1 });
+    expect(replaced.ended).toBe("supplied");
+    expect(replaced.held).toHaveLength(2);
+
+    const priorEpoch = seat("write", [
+      call("retire_tasks", { tasks: ["t-old"], reason: "no headroom" }),
+      propose(1),
+      propose(2),
+      finish,
+    ]);
+    seedTask(priorEpoch.log, "v-old", "t-old");
+    append(priorEpoch.log, "harness.promoted", { harness: "h2", from: "h1", rests: [] });
+    const postPromo = await examine({ ...priorEpoch.request, wanted: 1 });
+    expect(postPromo.ended).toBe("supplied");
+    expect(postPromo.held).toHaveLength(1);
+  });
 });
 
 describe("one Examiner conversation across the host's asks", () => {

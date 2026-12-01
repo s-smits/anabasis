@@ -12,6 +12,7 @@ import {
   CALL_KINDS,
   type EventKind,
   eventsOf,
+  isReferenceChange,
   type LogEvent,
   read,
   TRACE_KINDS,
@@ -60,6 +61,7 @@ interface Desk {
   readonly planted: Set<string>;
   held: string[];
   refused: string[];
+  replaced: number;
   readonly rest: (ended: "supplied") => Promise<string | null>;
   readonly home: string | undefined;
 }
@@ -194,7 +196,7 @@ async function admitDraft(desk: Desk, instance: Task): Promise<string> {
   return held;
 }
 
-const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted;
+const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted + desk.replaced;
 
 function spent(desk: Desk): boolean {
   return desk.proposed >= desk.request.limits.puts;
@@ -279,6 +281,12 @@ function retireTool(desk: Desk): AgentTool {
     execute: async (args) => {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
+      const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+      const proposedAt = new Map(
+        eventsOf(events, "task.proposed").flatMap(({ index, event: { data } }) =>
+          isString(data.version) ? [[data.version, index] as const] : [],
+        ),
+      );
       const running = comparisonsOf(events).filter(({ report }) => report === null);
       const drawn = new Set(running.flatMap(({ id }) => fixedIn(events, id)?.tasks ?? []));
       const byId = new Map(
@@ -301,7 +309,15 @@ function retireTool(desk: Desk): AgentTool {
             by: "examiner",
             reason: args.reason,
           });
+          const own = desk.held.includes(version);
           desk.held = desk.held.filter((kept) => kept !== version);
+          if (
+            !own &&
+            (proposedAt.get(version) ?? -1) > promotedAt &&
+            desk.request.wanted + desk.replaced < desk.request.limits.puts
+          ) {
+            desk.replaced += 1;
+          }
           retired.push(taskId);
         } else {
           skipped.push(`${taskId}: not an active held-out task`);
@@ -464,6 +480,7 @@ export function writing(
     planted: new Set(),
     held: [],
     refused: [],
+    replaced: 0,
   };
   return {
     kind: "exam" as const,
@@ -502,7 +519,7 @@ export function writing(
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
-      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [] });
+      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [], replaced: 0 });
       const events = read(next.log, OPENING_KINDS);
       told = openedOn(next, events);
       return wakeOn(events, next.tasks, next.limits);

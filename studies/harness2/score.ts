@@ -49,21 +49,31 @@ import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import { inGroup, REFUSED, type Agent, type Claude } from "./h2/claude.ts";
 import { NAMESPACE } from "./h2/recursion.ts";
-import { cutOf, envOf, jobBench, MAX_CHARS_PER_FILE, ownInstaller, pilotClaude, SCRUB } from "./jobbench.ts";
+import {
+  cutOf,
+  envOf,
+  jobBench,
+  MAX_CHARS_PER_FILE,
+  NO_INLINE_IMAGES,
+  ownInstaller,
+  pilotClaude,
+  SCRUB,
+} from "./jobbench.ts";
 
 /** The judge as the pilot ran it (`h2l1.sh`, `judge-arm.sh`, `_run_judge`). */
 const JUDGE = { model: "anthropic/claude-opus-5-5", effort: "medium", timeoutS: 1800 } as const;
 /**
- * judge.py loaded as a module, as `EXTRACT_DRIVER` loads it, with `MAX_CHARS_PER_FILE` set before
- * `main()` runs; `extract_all_file_contents` reads that global at each call.
+ * judge.py loaded as a module, as `EXTRACT_DRIVER` loads it, reading images as `NO_INLINE_IMAGES`
+ * does and with `MAX_CHARS_PER_FILE` set before `main()` runs; `extract_all_file_contents` reads
+ * that global at each call.
  */
-const WIDER = `import importlib.util, sys
+const JUDGE_DRIVER = `import importlib.util, sys
 
 judge_py, cap = sys.argv[1], int(sys.argv[2])
 spec = importlib.util.spec_from_file_location("_jb_judge_wider", judge_py)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-mod.MAX_CHARS_PER_FILE = cap
+${NO_INLINE_IMAGES}mod.MAX_CHARS_PER_FILE = cap
 sys.argv = [judge_py, *sys.argv[3:]]
 mod.main()
 `;
@@ -565,7 +575,10 @@ async function judge(
     const code = await inGroup(
       [
         join(jb, ".venv", "bin", "python"),
-        ...(cap === undefined ? [judgePy] : ["-c", WIDER, judgePy, String(cap)]),
+        "-c",
+        JUDGE_DRIVER,
+        judgePy,
+        String(cap ?? MAX_CHARS_PER_FILE),
         ...Object.entries(flags).flatMap(([k, v]) => [`--${k}`, v]),
       ],
       {

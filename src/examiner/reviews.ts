@@ -235,50 +235,6 @@ export function reviewInventoryLine(events: readonly LogEvent[]): string | null 
     : `Reported reviews in read_reviews (newest first): ${chunks.join(", ")}.`;
 }
 
-export function reviewSummariesByTask(events: readonly LogEvent[]): Map<string, string> {
-  const order = new Map(lastReports(events, "all").map(({ session }, at) => [session, at]));
-  const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
-  const latest = new Map<string, { readonly rank: number; readonly pairs: Map<string, JsonObject> }>();
-  for (const {
-    event: { data },
-  } of eventsOf(events, PAIR)) {
-    const [task, rank] = [str(data.task), order.get(str(data.comparison) ?? "")];
-    if (task === null || rank === undefined || mirrored(harnessOf, data)) continue;
-    const held = latest.get(task);
-    if (held !== undefined && held.rank > rank) continue;
-    const pairs = held?.rank === rank ? held.pairs : new Map<string, JsonObject>();
-    const key = `${str(data.solve) ?? ""}\u0000${str(data.old) ?? ""}`;
-    if (!pairs.has(key) || (isNumber(data.judge) && isNumber(data.holistic))) pairs.set(key, data);
-    latest.set(task, { rank, pairs });
-  }
-  return new Map([...latest].map(([task, { pairs }]) => [task, pairClause([...pairs.values()])]));
-}
-
-function pairClause(pairs: readonly JsonObject[]): string {
-  let [done, splits, votes, disagreed, faults, truncated] = [0, 0, 0, 0, 0, 0];
-  const opposed = new Set<string>();
-  for (const row of pairs) {
-    const extracts = asRecord(row.extracts);
-    faults += num(extracts?.faults);
-    truncated += num(extracts?.truncated);
-    if (!isNumber(row.judge) || !isNumber(row.holistic)) continue;
-    done += 1;
-    if (row.judge !== 0 || row.holistic !== 0) splits += 1;
-    const criteria = Object.entries(asRecord(row.criteria) ?? {});
-    votes += criteria.length;
-    disagreed += strings(row.disagreed).length;
-    for (const [id, score] of criteria) {
-      if (id !== HOLISTIC && relation(score, row.holistic) === "opposed") opposed.add(id);
-    }
-  }
-  return [
-    `reviews ${String(done)}/${String(pairs.length)} pairs${done > 0 && splits === 0 ? " (all tied)" : ""}`,
-    ...(votes > 0 ? [`swap-disagreed ${String(disagreed)}/${String(votes)}`] : []),
-    ...(opposed.size > 0 ? [`holistic opposed ${[...opposed].join(", ")}`] : []),
-    ...(faults > 0 || truncated > 0 ? [`extracts ${String(faults)}f/${String(truncated)}t`] : []),
-  ].join(", ");
-}
-
 export function readReviews(log: string, query: ReviewQuery = {}): string {
   const filters = (["source", "outcome"] as const).flatMap((key) =>
     query[key] === undefined || query[key] === "" ? [] : [`${key}=${query[key]}`],

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { taskHistory } from "../src/examiner/record.ts";
-import { readReviews, reviewInventoryLine, reviewSummariesByTask } from "../src/examiner/reviews.ts";
+import { readReviews, reviewInventoryLine } from "../src/examiner/reviews.ts";
 import { examine } from "../src/examiner/session.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
@@ -534,13 +534,6 @@ describe("Examiner review projection (read_reviews)", () => {
     });
     log.report("c-1", HARNESS_OLD, HARNESS_FRESH, ["v-graded", "v-tied"]);
 
-    const summaries = reviewSummariesByTask(log.events);
-    expect(summaries.get("graded")).toBe(
-      "reviews 1/1 pairs, swap-disagreed 1/2, holistic opposed clarity, extracts 1f/1t",
-    );
-    expect(summaries.get("tied")).toBe("reviews 1/1 pairs (all tied), swap-disagreed 0/2");
-    expect(summaries.get("halfzero")).toBe("reviews 1/1 pairs, swap-disagreed 0/2");
-    expect(summaries.get("inc")).toBe("reviews 0/1 pairs");
     const halfzero = readReviews(log.file(), { limit: 20 });
     expect(halfzero).toContain("task=halfzero | cross | judge-gap=0 holistic-gap=1 (tie)");
     expect(halfzero).toContain("clarity: tie, swap-consistent, holistic=tie");
@@ -550,8 +543,6 @@ describe("Examiner review projection (read_reviews)", () => {
       ["graded", "tied", "prac"].map((taskId) => ({ taskId, family: "fixture" })),
     );
     const allLines = told.groups.flatMap((group) => group.lines);
-    expect(allLines.find((line) => line.startsWith("graded "))).toContain("holistic opposed clarity");
-    expect(allLines.find((line) => line.startsWith("tied "))).toContain("reviews 1/1 pairs (all tied)");
     expect(allLines.find((line) => line.startsWith("prac "))).toBe("prac (fixture)");
     expect(told.reviews).toBe(
       "Reported reviews in read_reviews (newest first): 8 pairs (1 swap-disagreed, 1 holistic-opposed).",

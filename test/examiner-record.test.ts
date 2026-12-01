@@ -727,4 +727,27 @@ describe("a task the reference passed every attempt on", () => {
     ]);
     expect(JSON.stringify([first, second])).not.toContain("SECRET_BUILDER_CMD");
   });
+
+  it("tags reference-every tasks with zero code headroom as saturated while leaving open-headroom tasks untagged", () => {
+    const log = logged();
+    log.hold(["t-sat", "t-open"]);
+    log.add("task.feasible", {
+      version: "v-t-sat",
+      objective: { measure: 1, direction: "higher" },
+    });
+    log.add("task.feasible", {
+      version: "v-t-open",
+      objective: { measure: 1, direction: "higher" },
+    });
+    log.solved("g-1", "t-sat", "h1", [1, 1], [4, 4]);
+    log.solved("g-1", "t-sat", "h2", [1, 1], [5, 5]);
+    log.solved("g-1", "t-open", "h1", [0.5, 0.5], [6, 6]);
+    log.solved("g-1", "t-open", "h2", [0.8, 0.8], [6, 6]);
+    log.reported("g-1", ["h1", "h2"], ["t-sat", "t-open"], {
+      objective: { direction: "higher", scale: "unit" },
+    });
+    const told = taskHistory(log.events, [fixture("t-sat"), fixture("t-open")]);
+    expect(block(told, "Passed every")["t-sat"]).toContain("no code headroom (saturated)");
+    expect(block(told, "Passed every")["t-open"]).not.toContain("no code headroom (saturated)");
+  });
 });

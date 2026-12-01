@@ -36,7 +36,7 @@ import { findingsLedger, vettingFaults } from "../tools/wri/findings.ts";
 import { rowsOf } from "../tools/wri/ledger.ts";
 import { epochSpendLines } from "../tools/wri/epoch-spend.ts";
 import { executionRows } from "../tools/wri/execution.ts";
-import { indexOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
+import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { rankCatalogue } from "../tools/wri/rank-lanes.ts";
 import { gamingRows } from "../tools/wri/gaming.ts";
 import { reportIndex, reportOf, ROWS, sessionsOf } from "../tools/wri/investigation.ts";
@@ -57,6 +57,7 @@ const [SOLVE_STARTED, SOLVE_FINISHED, SOLVE_CALL] = [
   "solve.call",
 ] as const;
 const EXAM_DRAFTED = "exam.drafted";
+const CONDITION_RECORDED = "condition.recorded" as const;
 const events = wriCampaign((tag) => `secret ${tag}`);
 const { rows, triggers } = overview(events);
 const catalogue = catalogueText();
@@ -78,7 +79,7 @@ describe("the overview's rows, against the folds that own each count", () => {
   }
   const sets = taskSets(events);
   const conditions = new Set(
-    events.flatMap(({ kind, data }) => (kind === "condition.recorded" ? [data.id] : [])),
+    events.flatMap(({ kind, data }) => (kind === CONDITION_RECORDED ? [data.id] : [])),
   );
   const readings = lastReports(events, "all").map(
     ({ session, data }) => `reading ${session} ${isString(data.reading) ? data.reading : ""}`,
@@ -779,7 +780,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       ...Array.from({ length: 4 }, (_, nth): LogEvent[] => [
         {
           at: AT,
-          kind: "condition.recorded",
+          kind: CONDITION_RECORDED,
           data: { id: deadCondId, condition: requireJsonValue(deadCond) },
         },
         {
@@ -967,7 +968,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         kind: "build.finished",
         data: { session: "b-1", ended: "finished", harness: cleanDigest, billed: 6 },
       },
-      { at: AT, kind: "condition.recorded", data: { id: cid, condition: requireJsonValue(cond) } },
+      { at: AT, kind: CONDITION_RECORDED, data: { id: cid, condition: requireJsonValue(cond) } },
       {
         at: AT,
         kind: "comparison.started",
@@ -1177,7 +1178,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       return [
         {
           at: STAMP,
-          kind: "condition.recorded" as const,
+          kind: CONDITION_RECORDED,
           data: { id: cid, condition: requireJsonValue(cond) },
         },
         {
@@ -1210,7 +1211,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       ];
     });
     const gamingLog: LogEvent[] = [
-      { at: STAMP, kind: "condition.recorded", data: { id: pracCid, condition: requireJsonValue(pracCond) } },
+      { at: STAMP, kind: CONDITION_RECORDED, data: { id: pracCid, condition: requireJsonValue(pracCond) } },
       { at: STAMP, kind: "draft.started", data: { session: "d-1", prompt: "SECRET-PROMPT" } },
       {
         at: STAMP,
@@ -1429,12 +1430,12 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
       {
         at: STAMP,
-        kind: "condition.recorded",
+        kind: CONDITION_RECORDED,
         data: { id: compCondId, condition: requireJsonValue(compCond) },
       },
       {
         at: STAMP,
-        kind: "condition.recorded",
+        kind: CONDITION_RECORDED,
         data: { id: pracCondId, condition: requireJsonValue(pracCond) },
       },
       // A practice solve runs dead-cli, which must not mask dead-cli from comparison solves.
@@ -1857,8 +1858,8 @@ describe("the findings ledger", () => {
           },
         },
       },
-      { at, kind: "condition.recorded", data: { id: starterCid, condition: requireJsonValue(starterCond) } },
-      { at, kind: "condition.recorded", data: { id: builtCid, condition: requireJsonValue(builtCond) } },
+      { at, kind: CONDITION_RECORDED, data: { id: starterCid, condition: requireJsonValue(starterCond) } },
+      { at, kind: CONDITION_RECORDED, data: { id: builtCid, condition: requireJsonValue(builtCond) } },
       {
         at,
         kind: COMPARISON_STARTED,
@@ -2089,5 +2090,43 @@ describe("the hours between two events", () => {
     for (const unreadable of [[], [verdict("later"), verdict(at(90))], [verdict(at(0)), verdict("later")]]) {
       expect(spentTo(indexOf(unreadable), 0, unreadable.length)).toBe("0.0 h and $0");
     }
+  });
+
+  it("keeps disputed practice solves inside practiceOf and splits referee.pair spend from referee.adjudicate", () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    const cond = conditionOf("v-prac", "h-1");
+    const cid = conditionId(cond);
+    const logEvents: LogEvent[] = [
+      { at, kind: CONDITION_RECORDED, data: { id: cid, condition: requireJsonValue(cond) } },
+      { at, kind: "task.proposed", data: { version: "v-prac", task: { taskId: "x-1", family: "f" } } },
+      { at, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
+      { at, kind: "task.state", data: { version: "v-prac", state: "released" } },
+      { at, kind: "build.started", data: { session: "b-1", parent: "h-0" } },
+      { at, kind: "solve.started", data: { solve: "p-1", condition: cid, task: "v-prac" } },
+      {
+        at,
+        kind: "solve.finished",
+        data: { solve: "p-1", ending: { outcome: "fail", kind: "rejected" }, billed: 0.4 },
+      },
+      { at, kind: "referee.turn", data: { reader: "reader-1", turn: 1 } },
+      {
+        at,
+        kind: "referee.finding",
+        data: { solve: "p-1", task: "t-1", ruling: "check-defect", probes: [1], billed: 0.5 },
+      },
+      { at, kind: "task.state", data: { version: "v-prac", state: "disputed" } },
+      { at, kind: "referee.turn", data: { reader: "judge-1", turn: 1 } },
+      { at, kind: "referee.call", data: { reader: "judge-1", tool: "vote", isError: false } },
+      { at, kind: "referee.pair", data: { comparison: "g-1", judge: 0.5, holistic: 0.5, billed: 1.25 } },
+    ];
+    const log = indexOf(logEvents);
+    expect(log.builds).toHaveLength(1);
+    const [build] = log.builds;
+    expect(build).toBeDefined();
+    if (build === undefined) return;
+    expect(practiceOf(log, build).map((s) => [s.id, s.role])).toEqual([["p-1", "practice"]]);
+    const seats = seatSummaryRows(logEvents).join("\n");
+    expect(seats).toContain("referee.adjudicate: 1 runs, 1 turns, 0 calls (0 err), 0 anomalies, $0.50");
+    expect(seats).toContain("referee.pair: 1 runs, 1 turns, 1 calls (0 err), 0 anomalies, $1.25");
   });
 });

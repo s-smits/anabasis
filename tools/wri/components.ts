@@ -76,6 +76,13 @@ const CLEAN_EXAM_ENDS = new Set(["supplied", "finished"]);
 const VERIFIER_NON_RESULTS = new Set(["check", "verifier"]);
 const REFEREE_DRAFT = "referee.draft";
 const REFEREE_ADJUDICATE = "referee.adjudicate";
+const REFEREE_PAIR = "referee.pair";
+const REFEREE_ROLES: readonly (readonly [string, string])[] = [
+  ["draft-", REFEREE_DRAFT],
+  ["judge-", REFEREE_PAIR],
+];
+const refereeRole = (id: string) =>
+  REFEREE_ROLES.find(([prefix]) => id.startsWith(prefix))?.[1] ?? REFEREE_ADJUDICATE;
 const SOLVE_FINISHED = "solve.finished";
 const SEAT_ROLES = {
   draft: "draft",
@@ -440,8 +447,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     return held;
   };
   for (const trace of traces) {
-    const role =
-      trace.seat === "referee" && trace.id.startsWith("draft-") ? REFEREE_DRAFT : SEAT_ROLES[trace.seat];
+    const role = trace.seat === "referee" ? refereeRole(trace.id) : SEAT_ROLES[trace.seat];
     const entry = rowOf(role);
     if (trace.part === "turn") entry.turns += 1;
     else if (trace.part === "call") {
@@ -451,6 +457,10 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   }
   const auditPasses = draftAuditPasses(events);
   const auditBilled = auditPasses.reduce((sum, row) => sum + row.billed, 0);
+  const pairBilled = eventsOf(events, REFEREE_PAIR).reduce(
+    (sum, { event: { data } }) => sum + (isNumber(data.billed) ? data.billed : 0),
+    0,
+  );
   const draftBilled = eventsOf(events, "draft.finished").reduce(
     (sum, { event: { data } }) => sum + (isNumber(data.billed) ? data.billed : 0),
     0,
@@ -476,6 +486,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
       "referee.finding",
       (d) => !isString(d.reusedFrom) && text(d.ruling) === "unclear" && items(d.probes).length === 0,
     ],
+    [REFEREE_PAIR, REFEREE_PAIR, REFEREE_PAIR, (d) => !isNumber(d.judge)],
   ];
   for (const [role, start, end, bad] of roleSpecs) {
     const entry = rowOf(role);
@@ -488,13 +499,17 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   auditRow.turns = auditPasses.reduce((sum, row) => sum + row.turns, 0);
   auditRow.anomalies = auditPasses.filter(({ verdict }) => verdict === "skipped").length;
   const spend = new Map(spendOf(events));
+  const pairRow = rowOf(REFEREE_PAIR);
   const billedBy: readonly (readonly [string, number])[] = [
     ["draft", draftBilled],
     [REFEREE_DRAFT, auditBilled],
     ["examiner", Math.max(0, (spend.get("examiner") ?? 0) - draftBilled)],
     ["builder", spend.get("builder") ?? 0],
     ["solver", spend.get("solver") ?? 0],
-    [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled)],
+    [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled - pairBilled)],
+    ...(pairRow.runs > 0 || pairRow.turns > 0 || pairBilled > 0
+      ? ([[REFEREE_PAIR, pairBilled]] as const)
+      : []),
   ];
   const rows: RoleRow[] = billedBy.map(([role, billed]) => ({ role, ...rowOf(role), billed }));
   const totalBilled = rows.reduce((sum, row) => sum + row.billed, 0);

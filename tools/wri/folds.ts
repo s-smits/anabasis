@@ -9,7 +9,14 @@ import { type Paired, testOf, unsolved as noneAnswered } from "#src/kernel/compa
 import { lastReports, poolOf, pairsReported, referenceOf } from "#src/kernel/reports.ts";
 import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import { examinerSessions, type Judged, solvesIn, standsOf, verdictsOf } from "#src/kernel/solves.ts";
+import {
+  examinerSessions,
+  type Judged,
+  practiceRan,
+  solvesIn,
+  standsOf,
+  verdictsOf,
+} from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
 import type { Handover } from "#src/campaign/summary.ts";
@@ -406,9 +413,9 @@ export function indexOf(events: readonly LogEvent[]): Index {
   for (const { own, scoring } of compared) {
     for (const solve of scoring) solve.role ??= placeIn(own, solve.harness);
   }
-  const practice = new Set(released);
+  const practice = new Set(practiceRan(events).map(({ id }) => id));
   for (const solve of solves) {
-    if (solve.role === null && solve.comparison === null && practice.has(solve.version)) {
+    if (solve.role === null && practice.has(solve.id)) {
       solve.role = "practice";
     }
   }
@@ -506,14 +513,8 @@ export const unprobedEarned = (data: JsonObject): boolean =>
 /** Practice solves are read from the session's window, not from the tasks its start named, since a
  *  led conversation goes on while its campaign releases more. */
 export function practiceOf(log: Index, build: Build): Solve[] {
-  const released = new Set(log.released);
   return log.solves.filter(
-    (solve) =>
-      solve.index > build.from &&
-      solve.index < build.until &&
-      solve.side === TEST &&
-      solve.comparison === null &&
-      released.has(solve.version),
+    (solve) => solve.index > build.from && solve.index < build.until && solve.role === "practice",
   );
 }
 

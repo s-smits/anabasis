@@ -38,12 +38,9 @@ import {
   windowOpen,
 } from "./login-state.ts";
 import {
-  assess,
   byTime,
   clock,
-  type End,
-  endWords,
-  modelLines,
+  forecastLine,
   poolLine,
   sameWindow,
   type Snapshot,
@@ -400,7 +397,7 @@ function pace(window: Window, length: number, now: number): string {
     : `ends in ${spanOf(mins)} (${clock(now + mins * 60_000)})`;
 }
 
-function shown(window: Window, length: number, now: number, end?: End): string {
+function shown(window: Window, length: number, now: number): string {
   const filled = window.pct === null ? null : Math.min(20, Math.round(window.pct / 5));
   const bar = filled === null ? "?".repeat(20) : "#".repeat(filled) + ".".repeat(20 - filled);
   const pct = window.pct === null ? "  ?" : `${String(Math.round(window.pct)).padStart(3)}%`;
@@ -410,7 +407,7 @@ function shown(window: Window, length: number, now: number, end?: End): string {
       ? ""
       : `resets in ${spanOf(Math.max(0, Math.round((reset - now) / 60_000))).padEnd(6)} (${clock(reset)})`;
   const status = window.status !== undefined && window.status !== "allowed";
-  const said = end === undefined || (window.pct ?? 0) >= 100 ? pace(window, length, now) : endWords(end, now);
+  const said = pace(window, length, now);
   const tail = status ? `  ${said.padEnd(26)}  [${window.status}]` : `  ${said}`;
   return `[${bar}] ${pct}  ${until}${tail.trimEnd()}`;
 }
@@ -582,8 +579,6 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
     })),
   };
   const recorded = [...prior.filter(({ at }) => now - at < HISTORY_RETENTION_MS), snapshot];
-  const forecast =
-    weeks.length === 0 ? null : modelLines(weeks, recorded, assess(recorded, now, perRunRate), now, rate);
   for (const reading of listed) {
     const week = weeks.find(({ login }) => login === reading.login);
     const fit = week === undefined ? null : fitOf(week, onEach(reading.login), rate, now);
@@ -595,7 +590,7 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
     console.log(
       "error" in reading
         ? `${head}\n  ${reading.error}`
-        : `${head}${reading.fiveHour === null ? "" : `\n  5h    ${shown(reading.fiveHour, 5 * 60, now)}`}\n  week  ${shown(reading.sevenDay, 7 * 1440, now, forecast?.ends?.get(reading.login))}${reading.notes.length > 0 ? `\n  ${reading.notes.join(" · ")}` : ""}`,
+        : `${head}${reading.fiveHour === null ? "" : `\n  5h    ${shown(reading.fiveHour, 5 * 60, now)}`}\n  week  ${shown(reading.sevenDay, 7 * 1440, now)}${reading.notes.length > 0 ? `\n  ${reading.notes.join(" · ")}` : ""}`,
     );
   }
   const subs = held.flatMap((login) => subOf(env, login) ?? []);
@@ -617,6 +612,6 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
       ? `  a run       no measured rate yet (under ${String(LEAST_RUN_HOURS)} run-hours): each login's week pace over its live runs`
       : `  a run       ~${rate.toFixed(2)}% of a login's week an hour, active ${String(Math.round(ACTIVE_SHARE * 24))} of 24h: the most each login carries for ${String(RUN_HOURS)}h`,
   );
-  console.log(forecast?.lines.join("\n"));
+  console.log(forecastLine(weeks, recorded, now, rate));
   remember(history, `${recorded.map((one) => capturedJsonStringify(one)).join("\n")}\n`);
 }

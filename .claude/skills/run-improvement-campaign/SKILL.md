@@ -26,7 +26,7 @@ Only a fresh campaign opened from a prompt at a single commit is valid climb evi
 | Planning repairs, checking alignment, or diagnosing cross-seam regression | [references/stack-contracts.md](references/stack-contracts.md) | Walk stages 1–9 (pseudo-data inputs/outputs and invariants) and repair the earliest broken seam |
 | Step open 2 days or double-claimed | Elapsed hours in `due`; `cycle.md` | Claim step, log deviation or assign one owner in `cycle.md` |
 | `jobstat` rests with a promoted reference and no outside read | `bun run wri regressions --log <run>` (exit 1 names the read owed) | Follow [references/outside.md](references/outside.md): one `runs bench` read per digest, never a hand-started wrapper sitting; never let owed reads pile up |
-| Handover or timer audit | `timers.ts <transcripts>`, active `until.ts` hooks | Verify promotion hooks are armed in `cycle.md`, retire dead timers, report the five points |
+| Handover or hook audit | `cycle.md`, active `until.ts` hooks | Verify promotion hooks are armed in `cycle.md`, retire dead timers, report the five points |
 
 ## The release cycle
 
@@ -181,7 +181,7 @@ Never run recurring clock-polling loops (`1h`, `90m`, `2h/4h/6h/8h`) — a singl
 
 **Durability.** `until.ts`, `runs pause` and other background commands are in-session waiters: they die with the session or its server, and their wake is lost. Any wake that must fire while nobody is watching (a pause that frees a slot for a queued launch, a promotion on an overnight run, another session finishing) gets a detached smart hook as well: a `launchd` or `setsid` waiter with a once-per-event marker that resumes the session headless, per the operator's smart-hook template. List every armed waiter and hook in `cycle.md` with what wakes it and whether it is detached. On every handover, resume or compaction, check each is still alive (its PID, its marker) and re-arm the dead ones before anything else; recover pause and fork decisions the way [decision-points](../decision-points/SKILL.md) describes.
 
-Reserve one-shot timers strictly for non-event deadlines such as the 12h non-promoting ceiling or a single handover ([references/timers.md](references/timers.md); audit via `timers.ts`). On non-promotion wakes: check `date -u`, `wri2p2.ts due` and `cycle.md` (if idle, print one line and touch no files); execute one authorised step; chain a 10m one-shot only if actionable steps remain, else wait on the next event; log a `cycle.md` row only on state change.
+Reserve one-shot timers strictly for non-event deadlines such as the 12h non-promoting ceiling or a single handover ([references/timers.md](references/timers.md)). On non-promotion wakes: check `date -u`, `wri2p2.ts due` and `cycle.md` (if idle, print one line and touch no files); execute one authorised step; chain a 10m one-shot only if actionable steps remain, else wait on the next event; log a `cycle.md` row only on state change.
 
 ## Related skills
 

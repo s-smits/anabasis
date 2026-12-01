@@ -35,11 +35,3 @@ Move deterministic checks into `wri2p2.ts due`, `bun run runs` or local jobs rat
 5. Quiet rule: emit one summary line, write no ledger row, change no hooks or timers.
 
 Keep wakes idempotent: re-read `due`/`next` fresh and write predictions before any `--yes`.
-
-## Auditing timers
-
-```sh
-bun .claude/skills/run-improvement-campaign/scripts/timers.ts <transcript.jsonl | dir> ... [--since <ISO>]
-```
-
-Inspect active vs quiet splits: replace recurring polls with `until.ts` event hooks, collapse duplicate readers, and delete any timer that stays quiet in ≥3/4 firings.

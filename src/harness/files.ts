@@ -182,8 +182,8 @@ function walkTree(state: string, scope: "full" | "own") {
 export const ownFiles = (state: string): { readonly root: string; readonly paths: readonly string[] } =>
   walkTree(state, "own");
 
-export function writtenFiles(state: string, scope: "full" | "own" = "full") {
-  const { root, paths, brokenLinks, treeFiles } = walkTree(state, scope);
+function writtenFiles(state: string) {
+  const { root, paths, brokenLinks, treeFiles } = walkTree(state, "full");
   const guideFile = join(state, GUIDE_PATH);
   const entries = [
     ...paths.map((path) => [path, join(root, path)] as const),

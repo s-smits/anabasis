@@ -1,5 +1,5 @@
 /**
- * Component readers and their triggers: `draft-audit.txt` (the Adversarial Draft Auditor, lane 18),
+ * Component readers and their triggers: `draft-audit.txt` (the Adversarial Draft Auditor, lane 4),
  * `grounding.txt` (verifier tool provenance and faults, lane 4), `wall-audit.txt` (cross-seat wall
  * signals and network parity, lane 9) and `seats.txt` (the per-role ledger and pause overshoots).
  * They print only event kinds, counts, enums, session ids, 8-character digests, dollars and ratios.
@@ -58,6 +58,7 @@ interface RoleRow {
 const EXAM_HASH_PREFIX = 16;
 const CHECK_ID_RE = /^check-[a-z0-9-]+$/u;
 const INTERNAL_KIND_RE = /\b(?:referee\.finding|referee\.draft(?:\.refused)?|campaign\.word)\b/u;
+const WRITE_REFUSAL_RE = /\b(?:EPERM|EACCES)\b|operation not permitted|permission denied/iu;
 const BUILDER_PROGRAM_FILE_RE = /(?:^|\/)\.toolchain\/(?:bin|host)\/([a-z0-9][a-z0-9._-]*)$/u;
 const HARNESS_PATH_RE = /(?:^|\/)harness\//u;
 const BASH_HARNESS_TARGET_RE =
@@ -402,9 +403,24 @@ export function wallAuditRows(events: readonly LogEvent[]): string[] {
     : scan.networkMismatches.length === 0 && !scan.mixedNetworkPresence
       ? "clean"
       : `mismatched (${scan.networkMismatches.join("; ") || "mixed present/absent"})`;
+  const solveTraces = tracesIn(events).filter((each) => each.seat === "solve");
+  const totalSolves = new Set(solveTraces.map((each) => each.id)).size;
+  const refusedSolves = new Set(
+    solveTraces.flatMap((each) =>
+      each.part === "call" &&
+      (each.tool === "write" || each.tool === "edit") &&
+      each.isError &&
+      WRITE_REFUSAL_RE.test(each.text)
+        ? [each.id]
+        : [],
+    ),
+  ).size;
   return [
     `wall-audit: ${plural(scan.wallHits, "boundary signal")} (build: check-ids ${String(scan.buildCheckIds)}, held-tasks ${String(scan.buildHeldTasks)}, internal-kinds ${String(scan.buildInternalKinds)}; exam: harness-digests ${String(scan.examHarnessDigests)}, internal-kinds ${String(scan.examInternalKinds)})`,
     `network-parity: ${netState}; solve.finished.network: ${tally(scan.networkCounts)}`,
+    ...(refusedSolves === 0
+      ? []
+      : [`write-refusals: ${String(refusedSolves)}/${String(totalSolves)} solves hit EPERM/EACCES`]),
   ];
 }
 

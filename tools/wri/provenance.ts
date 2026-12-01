@@ -1,5 +1,5 @@
 /**
- * Where each leaf of a submitted answer first appears, one row a solve (lane 15):
+ * Where each leaf of a submitted answer first appears, one row a solve (lane 8):
  *
  *   bun tools/wri/provenance.ts --log <log> --wins g-3 [--leaves]
  *   bun tools/wri/provenance.ts --log <log> --solves <id>,<id> [--leaves]
@@ -122,7 +122,7 @@ const SOLVE_SEAT = "solve";
 const USAGE =
   "usage: bun tools/wri/provenance.ts --log <log> (--wins <comparison> | --solves <id,id>) [--leaves]";
 const LEGEND = [
-  "provenance (lane 16): where each leaf of a solve's judged answer first appears, verbatim. A number",
+  "provenance (lane 8): where each leaf of a solve's judged answer first appears, verbatim. A number",
   `matches at the significant digits shown (as written, or rounded down to ${String(MIN_PRECISION)}), a string exactly;`,
   '"nowhere" is not found verbatim at any precision tried, which says nothing of what computed it.',
   "first: the task's public input, else the solve's first call-args, call-output or turn-text in log",

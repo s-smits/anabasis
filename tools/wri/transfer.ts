@@ -1,5 +1,5 @@
 /**
- * Practice discipline, the coarse-band channel and the starter-read family transfer matrix (lane 12):
+ * Practice discipline, the coarse-band channel and the starter-read family transfer matrix (lane 7):
  *
  *   bun tools/wri/wri.ts reader transfer --log <log>
  *

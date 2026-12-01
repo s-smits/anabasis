@@ -270,7 +270,7 @@ test/word.test.ts	13
 test/wri-backtrack.test.ts	6
 test/wri-examiner-view.test.ts	2
 test/wri-lane-guard.test.ts	7
-test/wri-readers.test.ts	17
+test/wri-readers.test.ts	16
 test/wri-selection.test.ts	4
 test/wri-source-flags.test.ts	2
 test/wri-table-timeline.test.ts	4
@@ -436,17 +436,16 @@ tools/wri/components.ts	2
 tools/wri/continuity.ts	3
 tools/wri/deliverables.ts	4
 tools/wri/derive.ts	22
-tools/wri/diagnostics.ts	6
 tools/wri/drafted.ts	3
 tools/wri/embed.ts	8
-tools/wri/epoch-spend.ts	2
+tools/wri/epoch-spend.ts	1
 tools/wri/execution.ts	3
 tools/wri/findings.ts	7
-tools/wri/folds.ts	49
+tools/wri/folds.ts	43
 tools/wri/gaming.ts	1
 tools/wri/grade.ts	6
 tools/wri/index.ts	16
-tools/wri/investigation.ts	6
+tools/wri/investigation.ts	1
 tools/wri/lane-guard.ts	19
 tools/wri/launches.ts	3
 tools/wri/ledger.ts	7
@@ -462,7 +461,6 @@ tools/wri/practice.ts	2
 tools/wri/promotion.ts	13
 tools/wri/provenance.ts	6
 tools/wri/public-exam.ts	1
-tools/wri/rank-lanes.ts	2
 tools/wri/read.ts	6
 tools/wri/record.ts	2
 tools/wri/rejections.ts	2
@@ -475,4 +473,4 @@ tools/wri/tasks.ts	4
 tools/wri/time.ts	8
 tools/wri/trajectory.ts	9
 tools/wri/transfer.ts	8
-tools/wri/wri.ts	14
+tools/wri/wri.ts	13

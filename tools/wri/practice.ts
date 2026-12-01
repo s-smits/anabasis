@@ -1,8 +1,7 @@
 /**
- * Every practice solve, one a row, with the place its harness held in the log when it started (lane 12):
+ * Every practice solve, one a row, with the place its harness held in the log when it started (lane 16):
  *
- *   bun tools/wri/practice.ts <log>
- *   bun tools/wri/practice.ts --log <log> [--session b-2]
+ *   bun tools/wri/wri.ts reader practice --log <log>
  *
  * A row names the Builder session, the `practice` call's turn, the task, the harness and its role
  * (`starter`, `reference`, `compared g-N` or `practised-only`), and whether the state moved since the
@@ -10,19 +9,15 @@
  * wrote the harness are context, since a shell write leaves no `edit` call. It prints outcomes, so the
  * blind grading lane reads it only after grading.
  */
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { starterIn } from "#src/campaign/climb.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
-import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Build, FILE_WRITERS, type Index, indexOf, practiceOf, type Solve, tally } from "./folds.ts";
 import { proposedTasks } from "./tasks.ts";
 
-const USAGE = "usage: bun tools/wri/practice.ts (<log> | --log <log>) [--session <id>]";
-const OPTIONS = { log: "text", session: "text" } as const;
 /** A shell command that names the harness's own folders writes there as often as it reads; it names
  *  the guide's folder too. */
 const NAMES_HARNESS = /(^|[\s"'=/])(harness\/|\.toolchain|agent\/)/;
@@ -158,14 +153,4 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
       ? []
       : [`practice solves in no Builder session's window (practiceRan): ${String(outside)}`]),
   ];
-}
-
-async function main(args: CommandArgs): Promise<number> {
-  const named = args.value("log") ?? args.positionals[0] ?? args.die(USAGE);
-  console.log(practiceRows(read(await logAcross(named, "record")), args.value("session")).join("\n"));
-  return 0;
-}
-
-if (import.meta.main) {
-  await runCommand({ name: "practice", usage: USAGE, options: OPTIONS, positionals: [0, 1] }, main);
 }

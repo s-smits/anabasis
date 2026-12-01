@@ -1,5 +1,5 @@
 /**
- * Seat continuity (lane 13): context compactions and the `read_opening` that recovers from them,
+ * Seat continuity (lane 6): context compactions and the `read_opening` that recovers from them,
  * resting Examiner conversations across asks, and interrupted Builder handovers:
  *
  *   bun tools/wri/wri.ts reader continuity --log <log>
@@ -21,7 +21,7 @@ const END_KINDS: readonly EventKind[] = [
 ];
 
 /** Whether `seat` / `id` called `read_opening` within `REREAD_WINDOW` calls after log line `after`. */
-export function rereadAfter(
+function rereadAfter(
   traces: readonly Traced[],
   seat: string,
   id: string,

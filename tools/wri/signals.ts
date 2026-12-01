@@ -130,21 +130,12 @@ function examinerSignalTriggers(log: Index): Trigger[] {
     log.of("task.proposed").filter((data) => isString(data.session)),
     (data) => text(data.session),
   );
-  const triesBy = countBy(
-    log.traces.filter(
-      (each) => each.part === "call" && each.seat === "exam" && each.tool === "try_reference",
-    ),
-    (each) => each.id,
-  );
   const zeroYield = log.of(EXAM_END).flatMap((data) => {
     const session = text(data.session);
     const held = items(data.held).length;
     if (held > 0) return [];
     const proposed = proposedBy[session] ?? 0;
-    const tries = triesBy[session] ?? 0;
-    return [
-      `${session} (${text(data.ended) || "ended"}, ${String(proposed)} proposed, ${String(tries)} try_reference)`,
-    ];
+    return [`${session} (${text(data.ended) || "ended"}, ${String(proposed)} proposed)`];
   });
   const familyOf = new Map<string, string>();
   for (const data of log.of("task.proposed")) {

@@ -1,5 +1,5 @@
 /**
- * What each side's solves ran on the tasks a comparison's new harness won (lane 15):
+ * What each side's solves ran on the tasks a comparison's new harness won (lane 8):
  *
  *   bun tools/wri/parts.ts --log <log> --comparison g-3 [--no-diff] [--all]
  *
@@ -146,7 +146,7 @@ function partsLines(
   const list = (paths: readonly string[]) => (paths.length === 0 ? "none" : paths.join(" "));
   const prefix = sharedPrefix(rows.map(({ solve }) => solve));
   const head = [
-    `parts (lane 10): ${session}, reference ${old.slice(0, 8)} against new ${fresh.slice(0, 8)}; the new harness won ${String(tasks)} of ${String(paired)} paired tasks, read as the report recorded each (WINS).`,
+    `parts (lane 8): ${session}, reference ${old.slice(0, 8)} against new ${fresh.slice(0, 8)}; the new harness won ${String(tasks)} of ${String(paired)} paired tasks, read as the report recorded each (WINS).`,
     "One row a solve of a won task: valid as the comparison read it, objective, ending, calls, and each program its calls ran with its count of calls (callPrograms).",
     ...(prefix === "" ? [] : [`Solve ids leave off their shared prefix ${prefix}.`]),
     ...(written === null

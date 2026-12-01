@@ -18,7 +18,7 @@ export interface Lane {
   readonly isolated: boolean;
   /** Grades blind to outcomes, so a session that holds it reads it before any other lane. */
   readonly blind: boolean;
-  /** Is given every campaign under review side by side, in lane 18's columns. */
+  /** Is given every campaign under review side by side, in lanes 2 and 6's columns. */
   readonly sideBySide: boolean;
   readonly label: string;
   /** How much the lane weighs when lanes are packed into sessions, from 0 to 1. */

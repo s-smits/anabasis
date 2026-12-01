@@ -4,6 +4,7 @@
  * side by side.
  */
 import { campaignName } from "#skills/main/logs.ts";
+import { printed } from "#skills/main/print.ts";
 import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
@@ -215,14 +216,14 @@ function entryOf(root: string, folder: string): Entry {
   const standIn = title === undefined ? null : `title: ${firstSentence(title) ?? ""}`;
   const constraint = section === null ? standIn : firstSentence(section);
   const findings = synthesis === null ? null : findingsOf(synthesis);
-  const read = vetting === null ? null : tallied(markedOf(vetting, /^(verdict|resolution)\b/u, WORDS));
-  const lanes = reports === null ? null : lanesOf(reports);
   const lanesDir = join(dir, "lanes");
   const reportFiles = existsSync(lanesDir)
     ? readdirSync(lanesDir).filter((file) => file.endsWith("-report.md")).length
     : 0;
-  const laneCount = lanes === null ? reportFiles : lanes.found + lanes.none + lanes.unread + lanes.other;
   const subfolders = names.filter((name) => name !== "lanes" && isDirectory(join(dir, name))).length;
+  const read = vetting === null ? null : tallied(markedOf(vetting, /^(verdict|resolution)\b/u, WORDS));
+  const lanes = reports === null ? null : lanesOf(reports);
+  const laneCount = lanes === null ? reportFiles : lanes.found + lanes.none + lanes.unread + lanes.other;
   return {
     folder,
     date: dateOf(folder),
@@ -277,12 +278,12 @@ function constraintText({ constraint, summary }: Entry): string {
   return summary === null ? "no synthesis" : "no binding constraint section";
 }
 
-function rowOf(entry: Entry): string {
+function rowOf(entry: Entry): string[] {
   const vetted =
     entry.vetting === null
       ? "none"
       : `${counted(entry.vetting, VERDICTS)}; predictions ${counted(entry.vetting, PREDICTIONS)}`;
-  const cells = [
+  return [
     entry.date ?? "undated",
     `\`${entry.folder}\``,
     campaignsText(entry.campaigns),
@@ -291,7 +292,6 @@ function rowOf(entry: Entry): string {
     vetted,
     `${textOr(entry.files.join(", "), "notes only")}; ${PARSED_WORDS[entry.parsed]}`,
   ];
-  return `| ${cells.join(" | ")} |`;
 }
 
 function groupsText(entries: readonly Entry[]): string {
@@ -387,12 +387,6 @@ function movedRows(
     ([one = "", a = ""], [other = "", b = ""]) => compareCodeUnits(other, one) || compareCodeUnits(a, b),
   );
 }
-
-const tableOf = (header: readonly string[], rows: readonly (readonly string[])[]): string[] => [
-  `| ${header.join(" | ")} |`,
-  `| ${header.map(() => "---").join(" | ")} |`,
-  ...rows.map((row) => `| ${row.join(" | ")} |`),
-];
 
 function perRunOf(root: string, dirs: readonly string[], run: string): PerRun {
   const files: PerRun["files"] = {};
@@ -559,9 +553,10 @@ export function investigationIndex(root: string, { notes, runs, now }: Beyond) {
     "",
     `${plural(entries.length, "folder")}: ${counted(parsed)}.${loose.length > 0 ? ` Files at the root: ${loose.map((name) => `\`${name}\``).join(", ")}.` : ""}`,
     "",
-    "| date | folder | campaigns | binding constraint | findings by outcome | vetting | files |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
-    ...entries.map(rowOf),
+    printed(
+      ["date", "folder", "campaigns", "binding constraint", "findings by outcome", "vetting", "files"],
+      entries.map(rowOf),
+    ),
     "",
     "## By campaign group",
     "",
@@ -571,7 +566,7 @@ export function investigationIndex(root: string, { notes, runs, now }: Beyond) {
     "",
     `${plural(ledgers.length, "folder")} under \`${root}\` and \`${notes}\` hold a cycle file or a prediction ledger. Predictions are counted from any table column headed verdict, resolution, outcome, or "confirmed, refuted, or not-observed" (including legacy "held, falsified, or unreached").`,
     "",
-    ...tableOf(
+    printed(
       ["date", "folder", "where", "files", "predictions"],
       ledgers.map(({ row }) => row),
     ),
@@ -580,16 +575,13 @@ export function investigationIndex(root: string, { notes, runs, now }: Beyond) {
     "",
     `${plural(moved.length, "campaign")} took an event in the ${String(RECENT_DAYS)} days to ${new Date(now).toISOString().slice(0, 10)}. Read from this machine's worktrees and its archive alone, with no network: a peer's campaign shows as far as the last gather copied it. Seeds are left out. Promotions and their confirmations come from \`epochsOf\`; a ledger is listed where its files name the campaign whole.`,
     "",
-    ...tableOf(
-      ["last event", "campaign", "where", "ending", "promotions", "investigations", "ledgers"],
-      moved,
-    ),
+    printed(["last event", "campaign", "where", "ending", "promotions", "investigations", "ledgers"], moved),
     "",
     "## Pull requests and their forks",
     "",
     `${plural(pulls.length, "pull request")} named by an investigation's \`plan.md\` (\`Pull request: #N\`) or by a fork's name (\`forkedPR<N>\`). Each fork's \`predictions-<run>.md\`, \`outcomes-<run>.md\` and \`still-missing-<run>.md\` are read from the cycle folders and the investigation that names the pull request; a fork from before them reads "${NO_FILES}". Carried compares a fork's \`## Carried\` with the ids its parent investigation's runs did not hold, as \`<run>:<id>\`.`,
     "",
-    ...tableOf(
+    printed(
       [
         "pull request",
         "investigations",

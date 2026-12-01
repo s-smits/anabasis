@@ -3,22 +3,17 @@
  * identifier from its public input, word by word; or copy a phrase of its public input. Each hit
  * carries the tasks it names and whether each was practice or held out.
  *
- *   bun tools/wri/names.ts <log>
- *   bun tools/wri/names.ts --log <log> [--harness <prefix>]
+ *   bun tools/wri/wri.ts reader names --log <log>
  */
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { QUOTE_WORDS, quotedSpans, spansOf, stringsIn } from "#src/harness/files.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { lstatSync, readFileSync } from "#src/meta/filesystem.ts";
 import { isString } from "#src/meta/json-shape.ts";
-import { dirname, join } from "#src/meta/path.ts";
-import { logAcross } from "#tools/runs/snapshots.ts";
+import { join } from "#src/meta/path.ts";
 import { proposedTasks } from "./tasks.ts";
 import { keptStates, writtenIn } from "./trajectory.ts";
 
-const USAGE = "usage: bun tools/wri/names.ts (<log> | --log <log>) [--harness <prefix>]";
-const OPTIONS = { log: "text", harness: "text" } as const;
 const MIN_TOKEN = 6;
 const RARE = 2;
 const PREFIX_CHARS = 8;
@@ -207,14 +202,4 @@ export function nameRows(events: readonly LogEvent[], states: string, only: stri
       }),
     ]),
   ];
-}
-
-async function main(args: CommandArgs): Promise<number> {
-  const log = await logAcross(args.value("log") ?? args.positionals[0] ?? args.die(USAGE));
-  console.log(nameRows(read(log), join(dirname(log), "states"), args.value("harness")).join("\n"));
-  return 0;
-}
-
-if (import.meta.main) {
-  await runCommand({ name: "names", usage: USAGE, options: OPTIONS, positionals: [0, 1] }, main);
 }

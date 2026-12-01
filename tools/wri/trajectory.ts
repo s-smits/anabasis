@@ -12,6 +12,7 @@
  * choose the harness join it. Work hours subtract every recorded wait and any half-hour silence, so
  * they are a lower bound.
  */
+import { printed } from "#skills/main/print.ts";
 import { waitsOf } from "#skills/main/time.ts";
 import { DIGEST } from "#src/campaign/names.ts";
 import { epochsOf, starterIn } from "#src/campaign/climb.ts";
@@ -327,20 +328,12 @@ function referenceAt(
   return promotions.findLast((one) => one.hour <= hour)?.harness ?? starter;
 }
 
-function row(cells: readonly (string | number)[]): string {
-  return `| ${cells.join(" | ")} |`;
-}
-
-function table(head: readonly string[], rows: readonly (readonly (string | number)[])[]): string {
-  return [row(head), row(head.map(() => "---")), ...rows.map(row)].join("\n");
-}
-
 function byHour(
   runs: readonly Trajectory[],
   hours: readonly number[],
   at: (run: Trajectory, hour: number) => string,
 ) {
-  return table(
+  return printed(
     ["run", ...hours.map((hour) => `${String(hour)} h`), "at its end"],
     runs.map((run) => [
       run.name,
@@ -351,7 +344,7 @@ function byHour(
 }
 
 function stretchesOf(runs: readonly Trajectory[]): string {
-  return table(
+  return printed(
     [
       "run",
       "opened",
@@ -403,7 +396,7 @@ function comparisonsOf(run: Trajectory): string {
       : `${fixed(side.turns / Math.max(side.results, 1))}, ${String(side.valid)}/${String(side.results)}`;
   return [
     `#### ${run.name}`,
-    table(
+    printed(
       [
         "comparison",
         "work h",

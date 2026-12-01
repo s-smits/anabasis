@@ -473,7 +473,13 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       buildOf: "base",
       tasks: [
         { task: SOC_TASK, points: 66, total: 66 },
-        { task: STAT_TASK, points: 16, total: 116, cut: [{ file: "memo.docx", chars: 300_000 }] },
+        {
+          task: STAT_TASK,
+          points: 16,
+          total: 116,
+          cut: [{ file: "memo.docx", chars: 300_000 }],
+          rubrics: [{ index: 0, weight: 20, passed: false, cPassed: 1, cTotal: 3 }],
+        },
       ],
     });
 
@@ -492,19 +498,24 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect([report.wins, report.losses, report.ties]).toEqual([1, 1, 0]);
     expect(report.tasks[0]?.task).toBe(SOC_TASK);
     expect(report.tasks[0]?.builtRubricMisses).toEqual([{ index: 1, weight: 8, passed: 2, total: 3 }]);
+    expect(report.tasks[1]?.baselineRubricMisses).toEqual([{ index: 1, weight: 20, passed: 1, total: 3 }]);
     expect(report.tools).toEqual([
-      { tool: "boot", campaignSolves: 0, externalTasks: 1 },
-      { tool: "ci", campaignSolves: 0, externalTasks: 0 },
-      { tool: "estimate", campaignSolves: 0, externalTasks: 1 },
-      { tool: "inspect-workspace", campaignSolves: 1, externalTasks: 1 },
-      { tool: "pystat", campaignSolves: 1, externalTasks: 0 },
+      { tool: "boot", campaignSolves: 0, externalTasks: 1, externalWins: 0, externalLosses: 1 },
+      { tool: "ci", campaignSolves: 0, externalTasks: 0, externalWins: 0, externalLosses: 0 },
+      { tool: "estimate", campaignSolves: 0, externalTasks: 1, externalWins: 1, externalLosses: 0 },
+      { tool: "inspect-workspace", campaignSolves: 1, externalTasks: 1, externalWins: 0, externalLosses: 1 },
+      { tool: "pystat", campaignSolves: 1, externalTasks: 0, externalWins: 0, externalLosses: 0 },
     ]);
 
     const text = formatRegressionReport(report);
     expect(text).toContain("base-pi-p2 (bareSolver");
     expect(text).toContain("R1(w8,2/3)");
-    expect(text).toContain("inspect-workspace: campaign 1/1 solves | external 1/2 tasks");
-    expect(text).toContain("pystat: campaign 1/1 solves | external 0/2 tasks");
+    expect(text).toContain("bareSolver misses: R1(w20,1/3) | tools: estimate");
+    expect(text).toContain(
+      "inspect-workspace: campaign 1/1 solves | external 1/2 tasks (wins 0/1, losses 1/1)",
+    );
+    expect(text).toContain("estimate: campaign 0/1 solves | external 1/2 tasks (wins 1/1, losses 0/1)");
+    expect(text).toContain("pystat: campaign 1/1 solves | external 0/2 tasks (wins 0/1, losses 0/1)");
     expect(text).toContain("Cross-version cohort backtrack");
     expect(text).toContain("solve $");
     expect(text).toContain("insufficient-baseline (k=1 same-runtime bareSolver");

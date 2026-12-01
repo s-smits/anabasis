@@ -24,6 +24,7 @@ import { ended, passed, type Ran, ranUnder } from "#src/kernel/solves.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { median } from "#src/meta/tally.ts";
+import { type JudgeBiasIndex, judgeBiasIndex, judgeBiasLines } from "./scores.ts";
 
 /** The kind of a tied task, by its solves. */
 type TieKind = "both-invalid" | "exact-repeat" | "within-room" | "both-valid" | "cancelling";
@@ -327,7 +328,7 @@ function versionsIn(value: JsonValue | undefined): string[] {
   return Array.isArray(value) ? value.filter(isString) : [];
 }
 
-function judgeSummaryOf(events: readonly LogEvent[], session: string): string[] {
+function judgeSummaryOf(events: readonly LogEvent[], session: string, bias: JudgeBiasIndex): string[] {
   const ofSession = (kind: "referee.pair" | "referee.brief") =>
     eventsOf(events, kind).flatMap(({ event: { data } }) => (data.comparison === session ? [data] : []));
   const [pairs, briefs] = [ofSession("referee.pair"), ofSession("referee.brief")];
@@ -350,6 +351,7 @@ function judgeSummaryOf(events: readonly LogEvent[], session: string): string[] 
       : `, extracts ${String(extSum("files"))} files (${String(extSum("empty"))} empty, ${String(extSum("faults"))} faults, ${String(extSum("truncated"))} truncated)`;
   return [
     `== ${session} judge: ${String(done.length)}/${String(pairs.length)} pairs (${String(pairs.length - done.length)} null), swap disagreements ${String(disagreed)}/${String(votes)} votes${extPart}, billed $${billed.toFixed(2)}`,
+    ...judgeBiasLines(events, session, bias),
   ];
 }
 
@@ -357,7 +359,7 @@ function comparisonRows(
   events: readonly LogEvent[],
   start: JsonObject,
   report: Reported | undefined,
-  shared: Pick<Context, "writers" | "ran" | "byTask" | "bests">,
+  shared: Pick<Context, "writers" | "ran" | "byTask" | "bests"> & { readonly bias: JudgeBiasIndex },
   grain: Grain = null,
 ): string[] {
   const data = report?.data ?? start;
@@ -373,7 +375,7 @@ function comparisonRows(
     self: report === undefined ? new Map() : byTask(pairsReported(events, report, "fresh")),
   };
   const sides = [old, fresh] as const;
-  const judged = judgeSummaryOf(events, context.session);
+  const judged = judgeSummaryOf(events, context.session, shared.bias);
   if (report === undefined) {
     const rows = versionsIn(start.tasks).map((task) => unpairedRow(context, "open", task, sides));
     return [
@@ -431,8 +433,15 @@ export function pairRows(events: readonly LogEvent[]): string[] {
   const grains = new Map(
     campaignOf(events).steps.flatMap((step) => (step.step === "comparison" ? [[step.id, step.grain]] : [])),
   );
+  const bias = judgeBiasIndex(events);
   const rows = [...starts].flatMap(([session, start]) =>
-    comparisonRows(events, start, reports.get(session), { writers, ran, byTask, bests }, grains.get(session)),
+    comparisonRows(
+      events,
+      start,
+      reports.get(session),
+      { writers, ran, byTask, bests, bias },
+      grains.get(session),
+    ),
   );
   const unaligned = [...reports.values()].filter(
     ({ data }) => asRecord(data.noise) !== null && storedOf(data).size === 0,

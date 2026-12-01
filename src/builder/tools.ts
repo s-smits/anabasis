@@ -670,10 +670,14 @@ function practiceProgramUsage(
     const eligible = runs.filter(({ present }) => present.has(name));
     return { name, total: eligible.length, used: eligible.filter(({ called }) => called.has(name)).length };
   });
-  const summary = tallies.map(({ name, total, used }) =>
-    total === 0 ? `${name} (unpractised)` : `${name} ${String(used)}/${String(total)}`,
-  );
-  return `Practice use: ${summary.join(", ")}.`;
+  const groups = Map.groupBy(tallies, ({ used }) => (used > 0 ? "ran" : "unused"));
+  const listed = (group: "ran" | "unused") =>
+    (groups.get(group) ?? [])
+      .map(({ name, total, used }) =>
+        total === 0 ? `${name} (unpractised)` : `${name} ${String(used)}/${String(total)}`,
+      )
+      .join(", ") || "none";
+  return `Practice use: ${listed("ran")}. Unused in practice: ${listed("unused")}.`;
 }
 
 function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | null = null): string {
@@ -729,7 +733,9 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
       : []),
     ...(fileIssues.length > 0 ? [`Files in harness/ carry ${listText(fileIssues)}.`] : []),
     ...(guideIssues.length > 0
-      ? [`The guide names ${listText(guideIssues)}, and exported harnesses carry it whole.`]
+      ? [
+          `The guide names ${listText(guideIssues)}; exported harnesses carry it whole, and practice refuses campaign files in it.`,
+        ]
       : []),
     ...(mentions.length > 0 ? [`Matches a practice task: ${mentions.join("; ")}.`] : []),
   ].join("\n");

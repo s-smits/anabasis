@@ -207,13 +207,15 @@ export async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) =>
 }
 
 function refuseCampaignFiles(dir: string): void {
+  const files = readHarnessFiles(dir, [], []);
   const coupled = [
-    ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`${TOOL_HOST_DIR}/`] : []),
-    ...readHarnessFiles(dir, [], []).campaignRefFiles,
+    ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
+    ...files.campaignRefFiles.map((file) => `.toolchain/${file}`),
+    ...(files.keptHostRefNames.some((name) => name !== "submit") ? ["the guide"] : []),
   ];
   if (coupled.length > 0) {
     throw new Error(
-      `harness/.toolchain/ holds ${coupled.join(", ")}, which exported harnesses cannot run: they meet workspaces without this campaign's task and answer files, so each program takes the files it reads as arguments`,
+      `harness/ ties ${coupled.join(", ")} to this campaign, which exported harnesses cannot follow: they meet workspaces without this campaign's task and answer files, so each program takes the files it reads as arguments and the guide names none of them`,
     );
   }
 }

@@ -50,6 +50,7 @@ const planOf = (over: Partial<Plan> = {}): Plan => ({
   held: null,
   wait: false,
   baseline: "base",
+  judged: "",
   ...over,
 });
 
@@ -113,6 +114,10 @@ describe("runs bench", () => {
     // Reference must succeed before the paired baseline rolls.
     expect(steps[6]).toContain("--yes && ");
     expect(steps[6]).not.toContain("--yes; ");
+    const low = text(planOf({ judged: " --judge-effort low" }));
+    expect(low.map((step) => (step.match(/--judge-effort low/gu) ?? []).length)).toEqual([
+      0, 0, 0, 0, 1, 1, 2,
+    ]);
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {
@@ -147,9 +152,12 @@ describe("runs bench", () => {
   test("completedBenchPairs pairs base- and starter- baselines by exact tasks until a store scoring covers them", async () => {
     const store = mkdtempSync(join(tmpdir(), "ana-bench-scores-"));
     scratch.push(store);
-    const put = (arm: string, task: string, runtime?: string) => {
+    const put = (arm: string, task: string, runtime?: string, judgeEffort?: string) => {
       mkdirSync(join(store, "judged", arm), { recursive: true });
-      writeFileSync(join(store, "judged", arm, `${task}.json`), `${JSON.stringify({ task, runtime })}\n`);
+      writeFileSync(
+        join(store, "judged", arm, `${task}.json`),
+        `${JSON.stringify({ task, runtime, judgeEffort })}\n`,
+      );
     };
     put("ref-a1", "t1");
     put("starter-ref-a1", "t1");
@@ -162,7 +170,15 @@ describe("runs bench", () => {
     put("pi-self-mixed", "t2", "claude-code");
     put("base-pi-self-mixed", "t1", "pi-durable");
     put("base-pi-self-mixed", "t2", "pi-durable");
+    put("pi-low", "t1", "pi-durable", "low");
+    put("base-pi-low", "t1", "pi-durable");
     expect(completedBenchPairs(store)).toEqual([{ label: "pi-a2", baseline: "base-pi-a2" }]);
+    put("base-pi-low", "t1", "pi-durable", "low");
+    expect(completedBenchPairs(store)).toEqual([
+      { label: "pi-a2", baseline: "base-pi-a2" },
+      { label: "pi-low", baseline: "base-pi-low" },
+    ]);
+    rmSync(join(store, "judged", "pi-low"), { recursive: true, force: true });
     put("ref-a1", "t2");
     expect(completedBenchPairs(store)).toEqual([
       { label: "pi-a2", baseline: "base-pi-a2" },

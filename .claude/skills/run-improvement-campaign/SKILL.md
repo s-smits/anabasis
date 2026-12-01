@@ -1,13 +1,13 @@
 ---
 name: run-improvement-campaign
-description: "Use when managing ongoing improvement cycles (the Super Loop), forking fresh runs, working toward a release, running a pass or audit, interpreting a promotion, diagnosing a non-promoting campaign, or planning the next run. Tracks milestones and pre-registered predictions, backtracks predictions after each promotion to decide pause-and-act vs continue up to 5 promotions, enforces transfer-first checks and recurrence escalation, investigates via `scripts/wri2p2.ts`, stacks fixes, proves model-free, and forks fresh evaluation runs. Owns the experiment and its evidence; `AGENTS.md` section 3 owns operator decisions."
+description: "Use when managing ongoing improvement cycles (the Super Loop), forking fresh runs, working toward a release, running a pass or audit, interpreting a promotion, diagnosing a non-promoting campaign, or planning the next run. Tracks milestones and pre-registered predictions, backtracks predictions after each promotion, pauses by the 4th comparison or the 2nd promotion (`scripts/pause-at.ts`), enforces transfer-first checks and recurrence escalation, investigates via `scripts/wri2p2.ts`, stacks fixes, proves model-free, and forks fresh evaluation runs. Owns the experiment and its evidence; `AGENTS.md` section 3 owns operator decisions."
 ---
 
 # Run improvement campaign (the Super Loop)
 
 Three nested cycles:
 - **Release cycle**: merges the PR stack on operator authorisation once a fresh proof run at the stack top promotes twice at one unchanged commit.
-- **Iteration (WRI2P2)**: backtracks predictions at each promotion (1–5 max) or non-promotion trigger to decide pause vs continue, pauses cleanly, investigates (single run or paired ablation as equals), vets adversarially, lands confirmed repairs/removals as one stacked PR, proves model-free, and forks fresh evaluation runs at its head.
+- **Iteration (WRI2P2)**: backtracks predictions at each promotion or non-promotion trigger, pauses cleanly by the 4th comparison or the 2nd promotion, investigates (single run or paired ablation as equals), vets adversarially, lands confirmed repairs/removals as one stacked PR, proves model-free, and forks fresh evaluation runs at its head.
 - **Pass**: reports the five points, locates the bottleneck link, repairs its owner, proves model-free, pre-registers predictions, and launches fresh.
 
 Only a fresh campaign opened from a prompt at a single commit is valid climb evidence (`AGENTS.md` §10, item 9).
@@ -53,6 +53,30 @@ Live in `.ana/wri/<YYYY-MM-DD>-cycle-<release>/` on the central archive host, ne
 - `plan.md` (inside the iteration dir, linked from `cycle.md`): one row per confirmed finding (`vet-<n>`), refuted prediction, live defect and lever ([references/levers.md](references/levers.md), ≥3 lever ids), each fix marked `seat-facing` (changes what a seat or the runtime sees) or `neutral` so the stack keeps one unexercised seat-facing change per measured run ([consolidate-stack](../consolidate-stack/SKILL.md) §4), plus `## Not done` and `## Intentionally opposed` (≥1 trade-off or `none`). Retire obsolete or superseded parent predictions under `## Intentionally opposed` so `carryOf` does not snowball them into future forks. Name `Pull request: #N` (or `Pull request: none — <reason>` when vetting leaves zero code repairs), and update `plan.md` with empirical count and `date -u` whenever the PR diverges.
 - `wri2p2.ts ledger <dir>` derives cycle, dropped and still-missing views; never write those views by hand.
 
+### Comparison cadence (the default pause point)
+
+Pause for investigation after the 4th comparison, or after the comparison that follows the 2nd promotion (its owed starter read), whichever comes first. Arm the hook at launch, detached:
+
+```sh
+nohup bun .claude/skills/run-improvement-campaign/scripts/pause-at.ts <name> [--eval] [--comparisons 4] [--promotions 2]
+```
+
+It polls the log until it holds 3 reported comparisons or 2 promotions, arms one `runs pause <name> --after reported --yes` (one waiter a run, so a later manual `runs pause` refuses until it ends), and prints one wake line when the run rests or ends first.
+
+**Why this cadence.** Across 14 jobstat campaigns (2026-11-27 to 12-01), the step rate by comparison was:
+
+| Comparison | Steps |
+|---|---|
+| 1st | 8/14 |
+| 2nd | 2/11 |
+| 3rd | 1/10 |
+| 4th | 2/7 |
+| 5th to 7th | 1/7 |
+
+Every second promotion landed by the 4th comparison, and a comparison takes 1.5–2.5 h. Replayed over the same runs, the hook arms in every run that reached 3 comparisons. It ends three runs 1–3 comparisons sooner, saving about 23 h.
+
+A run with no promotion by its 4th comparison is itself the error signal, and goes to WRI2P2 like a climbing run. The gate below may pause earlier. Continuing past the cadence needs named prediction ids that only a later epoch settles, recorded in `cycle.md`, and the helper stopped by its exact PID before it arms.
+
 ### Per-promotion decision gate (1 to 5 promotions)
 
 Every promotion (`harness.promoted`, 1st through 5th) triggers a sequential **prediction-backtracking triage** surfaced by `wri2p2.ts due` (`step: decide` for promotions 1–4; `step: pause` at ceiling 5), `runs pulse` and promotion hooks (`until.ts <run> --at harness.promoted:next`). Deciding at each promotion avoids auto-piloting to a fixed count of 2 when evidence is already settled at 1 or still incomplete at 2–4.
@@ -64,7 +88,7 @@ Every promotion (`harness.promoted`, 1st through 5th) triggers a sequential **pr
    - **Stale-code zombie check**: if `measures` shows newer proved runtime/seat fixes above the run's commit and the run's unresolved predictions are already superseded (not a paired ablation control or high-signal climb), prefer pausing after its active comparison so the slot tests the current head.
 3. **Decide pause-and-act now vs continue to promotion `N+1` (ceiling 5)**:
    - **Pause and act now** (as early as promotion 1, or at 2, 3 or 4) when backtracked predictions (`first`/`again` rows, exercised mechanism events, or a decisive falsification/defect) already supply enough evidence that another epoch would not change the repair plan, when `written-after` transfer fails, or when a newly added component already misses its keep-bar.
-   - **Continue to the next promotion (up to 5 promotions maximum)** only when transfer is healthy (or still awaiting its first starter read) AND specific named multi-epoch predictions remain `not-observed`/`pending` and genuinely require a later epoch to observe (starter confirmation of the new reference, post-promotion Examiner difficulty/refusal/practice behaviour, epoch-2+ practice boundary, multi-epoch compounding, or separating genuine climb from single-epoch noise). Record in `cycle.md` the promotion `#`, settled vs open prediction ids, target promotion `N+1` and falsifier; add `| pause:<run> | past <N> promotion(s): waiting for <ids> |` in `<cycle>/deviations.md` (naming the exact trigger `"1 promotion"`, `"2 promotions"`, `"3 promotions"` or `"4 promotions"` so `deferredBy` silences `due` now and automatically re-triggers when promotion `N+1` lands); and immediately re-arm `until.ts <run> --at harness.promoted:next`.
+   - **Continue to the next promotion (past the cadence above only by recorded exception; up to 5 promotions maximum)** only when transfer is healthy (or still awaiting its first starter read) AND specific named multi-epoch predictions remain `not-observed`/`pending` and genuinely require a later epoch to observe (starter confirmation of the new reference, post-promotion Examiner difficulty/refusal/practice behaviour, epoch-2+ practice boundary, multi-epoch compounding, or separating genuine climb from single-epoch noise). Record in `cycle.md` the promotion `#`, settled vs open prediction ids, target promotion `N+1` and falsifier; add `| pause:<run> | past <N> promotion(s): waiting for <ids> |` in `<cycle>/deviations.md` (naming the exact trigger `"1 promotion"`, `"2 promotions"`, `"3 promotions"` or `"4 promotions"` so `deferredBy` silences `due` now and automatically re-triggers when promotion `N+1` lands); and immediately re-arm `until.ts <run> --at harness.promoted:next`.
    - **Ceiling at 5 promotions**: at promotion 5, pause and investigate rather than drifting indefinitely (continue past 5 only on explicit operator direction toward the 6-confirmed milestone, naming `"5 promotions"` in `deviations.md`).
 4. **Non-promotion triggers** (when a run stays at 0 promotions): 12 elapsed hours since opening, a scored comparison with 0 untied tasks, or a natural ending after ≥1 comparison.
 5. **Always pause cleanly**: pause via `runs pause <name> --after reported --yes` (under `nohup`; add `--eval` on `jobstat` from promotion 2 onwards), never directly at `harness.promoted`, so the owed starter confirmation (`heldBy`) tallies before investigation opens. Wait until the run rests, then re-resolve `outcomes-<run>.md` at the final event count.
@@ -89,7 +113,7 @@ bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts next <dir>
    - **Whole-stack contract check**: before writing `plan.md`, walk all nine stages of [references/stack-contracts.md](references/stack-contracts.md) so cross-seam misalignments are repaired at their earliest owning boundary rather than patched downstream.
    - **Cross-domain & plan**: inspect 5–10 recent vetted investigations from other domains into `cross-domain.md`; write `plan.md` covering every confirmed `vet-<n>` row, ≥3 lever ids (`references/levers.md`), `## Not done` and `## Intentionally opposed` (retiring dead/superseded predictions so `carryOf` stays lean). If vetting leaves zero code repairs, record `Pull request: none — <reason>` so the iteration closes cleanly without a pointless fork.
 4. **Implement in separable, ablatable, simulatable slices**: fold refinements into your own owning PR when touching the same compartment (`stack-pr`), otherwise land each mechanism as a clean, independently ablatable and pre-run simulatable PR at the stack top (avoid mixing unrelated mechanisms into one un-ablatable rewrite; consolidate by mechanism before release). Run `/simplify`, execute a pre-run model-free simulation gate for every behavioural slice via `system-path-simulation` against its stage contract in [references/stack-contracts.md](references/stack-contracts.md) (before/after counterfactual archive replays on real logs, seeded `runs rehearse`, wall perturbation probes, or bounded property checks — proving the defect reproduces before and clears after at \$0; when the slice changes prompts, schemas, tools or scoring, add the bounded live angles `system-path-simulation` sizes), prove the full stack with `bun run land -- <top> --sanitize`, and record `Pull request: #N` in `plan.md`.
-5. **Predict & fork**: skip forking if the PR changes zero files in `CODE_TREES` (`log` in `deviations.md` as `| launch | ... |`). Otherwise verify launch/seat-family alignment against [references/stack-contracts.md](references/stack-contracts.md) stage 1, dry-run `runs fresh --as forkedPR<N>` to lock the exact run name, write a crisp `predictions-<run>.md` (carrying non-opposed unheld parent ids in `## Carried`, tagging early vs multi-epoch rows, and setting keep/revert bars for new components), launch only `ready: yes` entries, and immediately arm `until.ts <run> --at harness.promoted:next`.
+5. **Predict & fork**: skip forking if the PR changes zero files in `CODE_TREES` (`log` in `deviations.md` as `| launch | ... |`). Otherwise verify launch/seat-family alignment against [references/stack-contracts.md](references/stack-contracts.md) stage 1, dry-run `runs fresh --as forkedPR<N>` to lock the exact run name, write a crisp `predictions-<run>.md` (carrying non-opposed unheld parent ids in `## Carried`, tagging early vs multi-epoch rows, and setting keep/revert bars for new components), launch only `ready: yes` entries, and immediately arm `pause-at.ts <run>` (the cadence above) and `until.ts <run> --at harness.promoted:next`.
 
 `next` gates: `open` → `instruct` → `lanes` → `reports` → `record` → `isolated` → `synthesise` → per-run `predictions`/`outcomes`/`carry`/`outside` → `vet` → `across` → `plan` → `implement` → `launch` → `forks` → `done`. Override any gate except `done` via `| <step>[:<run>] | <reason> |` in `deviations.md`.
 
@@ -152,7 +176,7 @@ On stalls (spend without milestone progress; exclude rule-15 limit waits), walk 
 
 ## Event hooks and timers
 
-Never run recurring clock-polling loops (`1h`, `90m`, `2h/4h/6h/8h`) — a single solve sweep can outlast 90 minutes, so clock polls fire repeatedly mid-sweep with no new evidence. Drive the loop from events: promotions (`until.ts <name> --at harness.promoted:next`, stepping 1 → 2 → 3 → 4 → 5), `campaign.ended`, `runs alerts`, `runs pulse` or subagent completions. On each promotion wake, execute the per-promotion backtracking gate above: either arm `runs pause <name> --after reported --yes` and wait for rest to open WRI2P2, or record the unresolved prediction ids in `cycle.md` + `<cycle>/deviations.md` and immediately re-arm `until.ts <name> --at harness.promoted:next` (up to 5 promotions maximum).
+Never run recurring clock-polling loops (`1h`, `90m`, `2h/4h/6h/8h`) — a single solve sweep can outlast 90 minutes, so clock polls fire repeatedly mid-sweep with no new evidence. Drive the loop from events: the cadence pause (`pause-at.ts <name>`), promotions (`until.ts <name> --at harness.promoted:next`, stepping 1 → 2 → 3 → 4 → 5), `campaign.ended`, `runs alerts`, `runs pulse` or subagent completions. On each promotion wake, execute the per-promotion backtracking gate above: either arm `runs pause <name> --after reported --yes` and wait for rest to open WRI2P2, or record the unresolved prediction ids in `cycle.md` + `<cycle>/deviations.md` and immediately re-arm `until.ts <name> --at harness.promoted:next` (up to 5 promotions maximum).
 
 **Durability.** `until.ts`, `runs pause` and other background commands are in-session waiters: they die with the session or its server, and their wake is lost. Any wake that must fire while nobody is watching (a pause that frees a slot for a queued launch, a promotion on an overnight run, another session finishing) gets a detached smart hook as well: a `launchd` or `setsid` waiter with a once-per-event marker that resumes the session headless, per the operator's smart-hook template. List every armed waiter and hook in `cycle.md` with what wakes it and whether it is detached. On every handover, resume or compaction, check each is still alive (its PID, its marker) and re-arm the dead ones before anything else; recover pause and fork decisions the way [decision-points](../decision-points/SKILL.md) describes.
 

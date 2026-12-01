@@ -333,16 +333,12 @@ export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
     name: "practice",
-    description: `Run practice tasks with harness/ (or \`under: "reference"\`) using the measured solver and limits. Returns ending, time/turns/tokens, tool-call and harness-program counts, solve id for read_trace, cumulative records and coarse objective band vs author (level within ${percent(GAP_FLOOR)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}). Broken harnesses spend no solve.`,
+    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records and objective band vs author (level within ${percent(GAP_FLOOR)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}). Broken harnesses spend nothing.`,
     parameters: Type.Object({
-      tasks: Type.Array(Type.String(), {
-        minItems: 1,
-        description: "Practice task ids, as the opening message lists them.",
-      }),
+      tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(
         Type.Union([Type.Literal("harness"), Type.Literal("reference")], {
-          description:
-            "Which harness solves: harness/ as it stands (the default), or the reference harness yours is compared with.",
+          description: "harness/ (default) or reference.",
         }),
       ),
     }),
@@ -405,8 +401,13 @@ export function practiceTool(bench: Bench): AgentTool {
             ? "rejection set aside"
             : endingText(ending);
           const against = againstFor(task.version);
+          const files = scored.get(solve)?.files ?? [];
+          const delivered =
+            files.length === 0
+              ? ""
+              : ` Delivered: ${files.map(({ path, bytes }) => `${path} (${String(bytes)} B)`).join(", ")}.`;
           return [
-            `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${measuredText(scored, solve, against, name)}`,
+            `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${delivered}${measuredText(scored, solve, against, name)}`,
             ...(last.get(task.version) === at
               ? [recordText(folded, task.version, roles, against, name)].filter((line) => line !== "")
               : []),
@@ -486,14 +487,12 @@ export function traceTool(bench: Bench): AgentTool {
   return tool({
     name: "read_trace",
     description:
-      "Inspect a practice solve: overview (ending, answer, delivered files, closing text, tool calls), one full call (`call`), or a delivered file (`file`, paged from `from` bytes, including structured contents, tables, formulas, embedded visuals, and direct image rendering).",
+      "Inspect a practice solve: overview, one call (`call`), or a delivered file (`file`, paged from `from` bytes, with extracted text/tables and images).",
     parameters: Type.Object({
-      solve: Type.String({ description: "A solve's id." }),
-      call: Type.Optional(Type.Number({ minimum: 1, description: "A call's number, from the list." })),
-      file: Type.Optional(Type.String({ description: "A delivered file's path, from the list." })),
-      from: Type.Optional(
-        Type.Number({ minimum: 0, description: "The byte of the file's text a page starts at." }),
-      ),
+      solve: Type.String({ description: "Solve id." }),
+      call: Type.Optional(Type.Number({ minimum: 1, description: "Call number." })),
+      file: Type.Optional(Type.String({ description: "Delivered file path." })),
+      from: Type.Optional(Type.Number({ minimum: 0, description: "Start byte offset." })),
     }),
     execute: async (args) => {
       const versions = new Set(bench.tasks.map(({ version }) => version));
@@ -730,6 +729,11 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
     ...(guideIssues.length > 0
       ? [`The guide names ${listText(guideIssues)}; campaign solves and exported harnesses read it alike.`]
       : []),
+    ...(info.coupledBins.length > 0
+      ? [
+          `Programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+        ]
+      : []),
     ...(ties.length > 0
       ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
       : []),
@@ -766,7 +770,7 @@ function checkTool(bench: Bench, wall: CommandSandbox): AgentTool {
   return tool({
     name: "check_harness",
     description:
-      "Validate harness/ without spending a solve: reports tools, programs, guide length, host-path/campaign leaks, env.sh health and practice-task leakage.",
+      "Validate harness/ (free): tools, programs, guide size, leaks, env.sh, and practice matches.",
     parameters: Type.Object({}),
     execute: async () =>
       await frozen(bench, async ({ dir, harness }) => {

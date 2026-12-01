@@ -214,6 +214,8 @@ export function formatKeys(node: JsonValue | undefined): string[] {
   return [...own, ...enums, ...formatKeys(held.items)];
 }
 
+const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
+
 export function readHarnessFiles(
   stateDir: string,
   answerKeys: readonly string[],
@@ -221,19 +223,22 @@ export function readHarnessFiles(
 ) {
   const { written, brokenLinks, treeFiles, size } = writtenFiles(stateDir);
   const examKeys = answerKeys.filter((key) => !hasWholeToken(STARTER_PORTABLE, key));
-  let [hostPaths, hostShebangs, plainBins, filesWithKeys] = [0, 0, 0, 0];
-  const matchedKeys = new Set<string>();
+  let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const campaignRefFiles: string[] = [];
+  const coupledBins: string[] = [];
   for (const { path, text, executable } of written) {
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
     plainBins += Number((path.startsWith("bin/") || hostOnly) && !executable);
     if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
-    if (!hostOnly) {
-      const matched = examKeys.filter((key) => hasWholeToken(text, key));
-      for (const key of matched) matchedKeys.add(key);
-      filesWithKeys += Number(matched.length > 0);
+    if (
+      !hostOnly &&
+      path.startsWith("bin/") &&
+      JSON_CLI_RE.test(text) &&
+      examKeys.filter((key) => hasWholeToken(text, key)).length >= 2
+    ) {
+      coupledBins.push(path);
     }
   }
   const guideEntry = written.find(({ path }) => path === "guide");
@@ -259,8 +264,7 @@ export function readHarnessFiles(
     hostShebangs,
     plainBins,
     campaignRefFiles: campaignRefFiles.toSorted(),
-    matchedKeys,
-    filesWithKeys,
+    coupledBins: coupledBins.toSorted(),
   };
 }
 

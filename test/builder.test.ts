@@ -475,11 +475,15 @@ describe.concurrent("a Builder session", () => {
     expect(s.sent[0]).toContain("resources.json");
     const practised = s.sent[2] ?? "";
     expect(practised).toContain("t-1: fail (rejected). Solve s-3.");
+    expect(practised).toContain("Delivered: memo.md (16808 B).");
     expect(practised).toContain(
       "passed 0 of 1. Under the reference harness, which is also the harness you started from: 0 of 1.",
     );
     expect(practised).not.toContain("Diagnosis");
     expect(practised).toContain("t-2: pass. Solve s-4.");
+    const t2Line =
+      practised.split(String.raw`\n`).find((line) => line.includes("t-2: pass. Solve s-4.")) ?? "";
+    expect(t2Line).not.toContain("Delivered:");
     expect(practised).toContain("1 practice solve left.");
     expect(s.sent[3]).toContain(String.raw`ending: fail (rejected)\nsubmitted answer: {\"answer\":\"41\"}`);
     expect(s.sent[3]).toContain(String.raw`\n1 bash (13 characters): run`);
@@ -2166,16 +2170,20 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     }
   }, 120_000);
 
-  it("tells each program's practice use beside the reference's solves, and a program added since as unpractised", async () => {
-    const install = (name: string) =>
+  it("tells each program's practice use beside the reference's solves, and advises on schema-coupled bin scripts", async () => {
+    const install = (name: string, body = String.raw`#!/bin/sh\n`) =>
       call("bash", {
-        command: String.raw`cd "$HOME/harness/.toolchain/bin" && printf '#!/bin/sh\n' > ${name} && chmod +x ${name}`,
+        command: `cd "$HOME/harness/.toolchain/bin" && printf '${body}' > ${name} && chmod +x ${name}`,
       });
     const s = await setup(
       [
-        install("run"),
+        install("run", String.raw`#!/bin/sh\n# json.loads answer\n`),
         call("practice", { tasks: ["t-1"] }),
-        install("late"),
+        install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
+        call("bash", {
+          command:
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py"',
+        }),
         call("check_harness", {}),
         call("bash", { command: 'rm "$HOME"/harness/.toolchain/bin/*' }),
         call("check_harness", {}),
@@ -2185,11 +2193,27 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       [],
       true,
     );
-    await build({ ...s.request, id: `b-use-${s.scratch.slice(-6)}` });
+    await build({
+      ...s.request,
+      id: `b-use-${s.scratch.slice(-6)}`,
+      contract: {
+        ...CONTRACT,
+        answerFormat: {
+          type: "object",
+          properties: { answer: { type: "number" }, cohortSummary: { type: "string" } },
+          required: ["answer"],
+        },
+      },
+    });
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     expect(checked?.text).toContain(
       "Practice use: run 1/1. Unused in practice: hello 0/1, late (unpractised).\n",
     );
+    expect(checked?.text).toContain(
+      "Programs parsing campaign answer keys (bin/late): exported harnesses run without this exam's schema.",
+    );
+    expect(checked?.text).not.toContain("lib/helper.py");
+    expect(checked?.text).not.toContain("bin/run");
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).not.toContain("Practice use");
   }, 120_000);
@@ -2230,7 +2254,7 @@ describe("harness file checks and practice task mentions", () => {
       writeStarter(starterDir);
       expect(readHarnessFiles(starterDir, answerKeys, ["R-1"])).toMatchObject({
         keptFormatKeys: 0,
-        filesWithKeys: 0,
+        coupledBins: [],
       });
       const shared = "logistic model with exposure and age as linear terms";
       const tasks = [
@@ -2261,7 +2285,7 @@ describe("harness file checks and practice task mentions", () => {
         plainBins: 0,
         brokenLinks: 0,
         campaignRefFiles: [],
-        filesWithKeys: 0,
+        coupledBins: [],
       });
       expect(namedTasks(cleanInfo.written, tasks)).toEqual([]);
 
@@ -2299,6 +2323,26 @@ describe("harness file checks and practice task mentions", () => {
         "#!/usr/bin/env sh\necho publicInput answer-format.json DUPLICATE_ID\n",
       );
       chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "legacy-adapter"), 0o755);
+      mkdirSync(join(dirty, TOOL_TREE_DIR, "lib"), { recursive: true });
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "lib", "domain.py"),
+        "import json\n# json.loads estimateValue MISSING_COHORT\n",
+      );
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "bin", "one-key"),
+        "#!/usr/bin/env sh\n# json.loads estimateValue\n",
+      );
+      chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "one-key"), 0o755);
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "bin", "schema-check"),
+        "#!/usr/bin/env sh\n# --schema estimateValue MISSING_COHORT\n",
+      );
+      chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "schema-check"), 0o755);
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "bin", "json-wrap"),
+        "#!/usr/bin/env sh\n# json.loads estimateValue DUPLICATE_ID\n",
+      );
+      chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "json-wrap"), 0o755);
 
       const dirtyInfo = readHarnessFiles(dirty, answerKeys, ["R-1"]);
       expect(dirtyInfo).toMatchObject({
@@ -2314,7 +2358,7 @@ describe("harness file checks and practice task mentions", () => {
         plainBins: 1,
         brokenLinks: 1,
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
-        filesWithKeys: 2,
+        coupledBins: ["bin/json-wrap", "bin/schema-check"],
       });
       expect(namedTasks(dirtyInfo.written, tasks)).toEqual([
         "guide names task-alpha-1",

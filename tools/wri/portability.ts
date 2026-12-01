@@ -29,9 +29,7 @@ function summaryRow(
   const ratio = toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`;
   const hazards = info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks;
   const examPart =
-    answerKeys.length === 0
-      ? "exam-keys n/a"
-      : `exam-keys ${String(info.matchedKeys.size)}/${String(answerKeys.length)} in ${plural(info.filesWithKeys, "file")}`;
+    answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(info.coupledBins.length)}`;
   return `${digest.slice(0, 8)} (${role}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${examPart}`;
 }
 

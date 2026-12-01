@@ -823,9 +823,9 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(deliv).toContain("referee file:* probes 1/");
     expect(deliverableRows(events).join("\n")).toContain("deliverables: none");
     const port = portabilityRows(log, states).join("\n");
-    expect(port).toContain("host-only no, portable 1L, above-leaks 0");
+    expect(port).toContain("host-only no, portable 1L, above-leaks 0, above-keys 1");
     expect(port).toContain("host-paths 2, bad-shebangs 1, non-exec-bins 1");
-    expect(port).toContain("exam-keys 1/2 in 1 file");
+    expect(port).toContain("coupled-bins 0");
     expect(port).not.toContain("secretKeyAlpha");
     expect(port).not.toContain("/Users/");
     const xfer = transferRows(log).join("\n");

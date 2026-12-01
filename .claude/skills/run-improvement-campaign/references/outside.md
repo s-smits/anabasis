@@ -4,17 +4,24 @@ External-transfer row of the v1.0 bar (`system-audit`, `docs/plan.md`): tests wh
 
 ## Trigger and `outside-reads.md` ledger
 
-At least one live slot stays on `jobstat`. Evaluate a `jobstat` run's newest promoted reference on the eight tasks below, through one `runs bench` read per digest (a wrapper sitting started by hand pays for the same read twice):
-- **At every rest from promotion 2 onwards**: automatically, without waiting for operator approval or lane 8 (`runs pause … --eval` queues it once the run rests: `evalOf`, `tools/runs/bench.ts`).
-- **At a rest or ending with 1 promotion**: run lane 8 first; skip if soundness ≤2 or bloat, unless the operator named the read.
-
-A rest without its read shows as `ablation-needed` in `wri regressions`; with no promotion the row reads `skipped`.
+At least one live slot stays on `jobstat`. Evaluate a `jobstat` run's newest promoted reference on the eight tasks below, through one `runs bench` read per digest (a wrapper sitting started by hand pays for the same read twice), at every rest or ending that holds a promotion, without waiting for operator approval or lane 8. `runs pause … --eval` queues it once the run rests (`evalOf`, `tools/runs/bench.ts`); a rest or ending without it shows as `ablation-needed` in `wri regressions`, and the session rolls it with `runs bench <run> --wait --yes`. With no promotion the row reads `skipped`.
 
 Record every read in `<cycle>/outside-reads.md` (`scored`, `skipped` or `owed`; `wri2p2.ts next` enforces the `outside` gate before vetting). Even when `owed`, run the dry run immediately so the reference exports before `retire` archives the campaign:
 
 ```text
 | run | digest | step: tally, measure that carried it | starter read: confirmed, written-after tally | audit: soundness, weight | fair five: reference, Starter beside it | first task and outside pair: reference, Starter | scored, skipped or owed |
 ```
+
+## Outside lanes
+
+Once the read scores, open the domain's outside lanes beside the standard ones (`wri lanes --out <dir> --lanes <n>,<m>`, one session each; on `jobstat`, lanes 22 and 23 in the gitignored `/.wri/domains/jobstat/lanes.md`). They read this read and the four before it in the same stratum, trajectories included, and answer five questions with denominators and the `bareSolver` spread as the noise floor:
+1. Is the system improving outside the campaign, and is the trend decided at this n?
+2. Is the harness cheaper at equal or better points (solve dollars, minutes, turns, guide and toolchain weight, build cost)?
+3. Does the campaign's climb predict the outside delta, and which campaign-side signal diverges where it does not?
+4. Where did each task move beyond the spread, and was the deciding behaviour blocked, overly eager, lazy, prompt-caused or plain capability?
+5. Which toolchain programs ran outside, worked and were used, and is transferring tooling growing?
+
+The eight tasks are a thermometer: no repair may be keyed to them, their files or their rubrics.
 
 ## Eight-task partitions and execution
 

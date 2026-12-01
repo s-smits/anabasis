@@ -266,29 +266,27 @@ function internalStarterLine(events: readonly LogEvent[], harness: string): stri
   return `${read.session}: ${read.confirmed ? "confirmed" : "unconfirmed"} (overall ${formatTally(read.stored)}, written-after ${formatTally(read.origins[ORIGINS[2]].whole)}, ${read.after})`;
 }
 
+const T_ONE_SIDED_90 = [3.078, 1.886, 1.638, 1.533, 1.476, 1.44, 1.415, 1.397, 1.383, 1.372];
+
 function cohortVerdict(
   target: CohortArmRow | undefined,
-  cleanCount: number,
+  baselines: readonly number[],
   baselineTier: SolverTier,
-  baselineUncutRange: readonly [number, number] | null,
   bestByDelta: CohortArmRow | null,
 ): string | null {
   if (target === undefined) return null;
-  if (cleanCount < 2 || baselineUncutRange === null) {
-    return `insufficient-baseline (k=1 same-runtime ${baselineTier}; direction only)`;
+  const k = baselines.length;
+  if (k < 2) return `insufficient-baseline (k=${String(k)} same-runtime ${baselineTier}; direction only)`;
+  const mean = baselines.reduce((sum, one) => sum + one, 0) / k;
+  const s = Math.sqrt(baselines.reduce((sum, one) => sum + (one - mean) ** 2, 0) / (k - 1));
+  const width = (T_ONE_SIDED_90[k - 2] ?? 1.282) * s * Math.sqrt(1 + 1 / k);
+  const band = `${baselineTier} band ${(mean - width).toFixed(1)}–${(mean + width).toFixed(1)} (k=${String(k)}, mean ${mean.toFixed(1)}, s ${s.toFixed(1)}, one-sided 10%)`;
+  if (target.uncutBuilt > mean + width) return `above ${band}`;
+  if (target.uncutBuilt < mean - width) return `below ${band}`;
+  if (bestByDelta !== null && bestByDelta.uncutDelta - target.uncutDelta > width) {
+    return `regressed vs best (${bestByDelta.arm}, gap ${String(target.uncutDelta - bestByDelta.uncutDelta)} > ${width.toFixed(0)}) within ${band}`;
   }
-  const [bMin, bMax] = baselineUncutRange;
-  const halfSpan = (bMax - bMin) / 2;
-  if (target.uncutBuilt > bMax) {
-    return `above ${baselineTier} band (+${String(target.uncutBuilt - bMax)} uncut)`;
-  }
-  if (target.uncutBuilt < bMin) {
-    return `below ${baselineTier} band (-${String(bMin - target.uncutBuilt)} uncut)`;
-  }
-  if (bestByDelta !== null && bestByDelta.uncutDelta - target.uncutDelta > halfSpan) {
-    return `regressed vs best (${bestByDelta.arm}, gap ${String(target.uncutDelta - bestByDelta.uncutDelta)} > half-span ${halfSpan.toFixed(0)})`;
-  }
-  return `within ${baselineTier} spread (fair-uncut band ${String(bMin)}–${String(bMax)}, ±${halfSpan.toFixed(0)})`;
+  return `within ${band}`;
 }
 
 function buildRuntimeCohort(
@@ -372,7 +370,12 @@ function buildRuntimeCohort(
       clean.length >= 2 && uncutNegDeltas.some((d) => d !== 0) ? rawFlipP(uncutNegDeltas) : null,
     bestByDelta,
     bestByRaw: clean.toSorted((a, b) => b.builtTotal - a.builtTotal)[0] ?? null,
-    targetVerdict: cohortVerdict(target, clean.length, baselineTier, baselineUncutRange, bestByDelta),
+    targetVerdict: cohortVerdict(
+      target,
+      clean.map((row) => row.uncutBaseline),
+      baselineTier,
+      bestByDelta,
+    ),
   };
 }
 

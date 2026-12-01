@@ -25,7 +25,7 @@ Only a fresh campaign opened from a prompt at a single commit is valid climb evi
 | Spend with no milestone progress | `runs pulse <name>`, `wri.ts read --log <log>` | Diagnose via "Milestones and the walk" below and [references/stack-contracts.md](references/stack-contracts.md) |
 | Planning repairs, checking alignment, or diagnosing cross-seam regression | [references/stack-contracts.md](references/stack-contracts.md) | Walk stages 1–9 (pseudo-data inputs/outputs and invariants) and repair the earliest broken seam |
 | Step open 2 days or double-claimed | Elapsed hours in `due`; `cycle.md` | Claim step, log deviation or assign one owner in `cycle.md` |
-| `jobstat` pauses at ≥2 promotions (or pauses/stops with 1) without outside read | Prior prediction, `score.ts table`, `compare.ts levels` | Follow [references/outside.md](references/outside.md) (`runs bench`, `outside-reads.md`); never let owed reads pile up |
+| `jobstat` rests with a promoted reference and no outside read | `bun run wri regressions --log <run>` (exit 1 names the read owed) | Follow [references/outside.md](references/outside.md): one `runs bench` read per digest, never a hand-started wrapper sitting; never let owed reads pile up |
 | Handover or timer audit | `timers.ts <transcripts>`, active `until.ts` hooks | Verify promotion hooks are armed in `cycle.md`, retire dead timers, report the five points |
 
 ## The release cycle
@@ -61,7 +61,7 @@ Pause for investigation after the 4th comparison, or after the comparison that f
 nohup bun .claude/skills/run-improvement-campaign/scripts/pause-at.ts <name> [--eval] [--comparisons 4] [--promotions 2]
 ```
 
-It polls the log until it holds 3 reported comparisons or 2 promotions, arms one `runs pause <name> --after reported --yes` (one waiter a run, so a later manual `runs pause` refuses until it ends), and prints one wake line when the run rests or ends first.
+`--eval` queues the outside read at a rest that holds any promotion: pass it on `jobstat` when the operator named the read for the cycle, and otherwise roll a 1-promotion read by hand after lane 8 ([references/outside.md](references/outside.md)). It polls the log until it holds 3 reported comparisons or 2 promotions, arms one `runs pause <name> --after reported --yes` (one waiter a run, so a later manual `runs pause` refuses until it ends), and prints one wake line when the run rests or ends first.
 
 **Why this cadence.** Across 14 jobstat campaigns (2026-11-27 to 12-01), the step rate by comparison was:
 
@@ -104,6 +104,7 @@ bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts next <dir>
 
 1. **Rest & resolve**: after pausing at the decision gate (or non-promotion trigger), wait until the active comparison/starter read finishes and resolve `outcomes-<run>.md` at the stopped log's event count (leaving zero non-`outside` `pending` rows).
 2. **Investigate**: run `wri2p2.ts open <name>[,<peer>]` (`open` snapshots internally; opening a *live* unpaused run is a deviation requiring operator direction logged in `deviations.md`). Follow `wri2p2.ts next <dir>` through `instruct` → `lanes` (one session more than the run's promotions, at least 2; importance-ranked 20-lane catalogue: Lane 1 blind reach/soundness, Lane 2 longitudinal version backtracking, Lane 3 reward hacking) → lane reports → `wri.ts record` → `isolated` (auto-skipped when `overview.md` fires no isolated-lane trigger) → `collect` → `synthesis`.
+   - **Outside read beside the lanes (`jobstat`)**: lanes open at rest while the read rolls (2–3 h on the Linux runner); `wri synthesis` waits until `wri regressions --log <run>` exits 0, or until `outside-reads.md` records the read `skipped` or faulted, because synthesis renders `{evalRegressions}` from the store as it stands ([regression-evals-analyzer](../regression-evals-analyzer/SKILL.md)). A domain lane written for the read (`/.wri/domains/<domain>/lanes.md`, `Marks: none`) opens then, with `wri lanes --out <dir> --lanes <n>`. The version decision waits for the same row.
    - **Inline blindness discipline**: when executing lanes inline without subagents, audit the harness tree (lane 1) before reading detailed comparison or outside scores whenever feasible; if outcomes were already read at the promotion gate, state non-blindness explicitly in `lanes/01-report.md` rather than claiming blind scoring or skipping the structural audit.
    - **Scope matching**: default to full 20-lane WRI2P2 for fresh stack-top runs and paired ablations (`open <A>,<B>`); use a delta audit only on explicit operator direction for superseded low-alpha runs.
 3. **Adversarial vet, recurrence escalation, cross-domain check & plan**:
@@ -146,7 +147,7 @@ Report Supply + the four factors (`AGENTS.md` §1) at pass open and close:
 
 ## The outside aim: Harness² on JobBench
 
-At least one live slot stays on `jobstat`. Evaluate every `jobstat` run's newest promoted reference on JobBench's eight-task subset beside a fresh paired Starter—automatically on pause from promotion 2 onwards, or after lane 8 (skipping if soundness ≤2 or bloat) when pausing or stopping with 1 promotion. Roll owed reads promptly so transfer feedback stays current rather than piling up a multi-run backlog. Nothing from JobBench ever enters seats, prompts, checks or queries, and external scores never gate promotions. See [references/outside.md](references/outside.md) for partitions, `outside-reads.md` columns, `runs bench` execution and spread actions.
+At least one live slot stays on `jobstat`. Evaluate every `jobstat` run's newest promoted reference on JobBench's eight tasks beside a fresh `bareSolver`: automatically at every rest from promotion 2 onwards, or after lane 8 (skipping if soundness ≤2 or bloat) at a rest or ending with 1 promotion. Roll owed reads promptly so transfer feedback stays current rather than piling up a multi-run backlog. Nothing from JobBench ever enters seats, prompts, checks or queries, and external scores never gate promotions. See [references/outside.md](references/outside.md) for partitions, `outside-reads.md` columns, `runs bench` execution and spread actions.
 
 ## Milestones and the walk
 

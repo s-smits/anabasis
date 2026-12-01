@@ -123,11 +123,16 @@ export function baselineCandidates(byArm: ReadonlyMap<string, readonly unknown[]
   return BASELINE_PREFIXES.map((prefix) => `${prefix}${label}`).filter((candidate) => byArm.has(candidate));
 }
 
+export function conditionOf(raw: JsonObject): string {
+  const runtime = isString(raw.runtime) ? raw.runtime : "claude-code";
+  return isString(raw.judgeEffort) ? `${runtime}, judged at ${raw.judgeEffort}` : runtime;
+}
+
 export function runtimeOfFile(file: string): string | null {
   try {
     const raw = asRecord(capturedJsonParse(readFileSync(file, "utf8")));
     if (raw === null) return null;
-    return isString(raw.runtime) ? raw.runtime : "claude-code";
+    return conditionOf(raw);
   } catch {
     return null;
   }
@@ -175,7 +180,7 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
     task: raw.task,
     label,
     harness: isString(raw.harness) ? raw.harness : "",
-    runtime: isString(raw.runtime) ? raw.runtime : "claude-code",
+    runtime: conditionOf(raw),
     tier: solverTierOf({ arm, buildOf }),
     points: raw.points,
     total: raw.total,

@@ -98,14 +98,14 @@ export const TEXT_FILES = Type.Optional(
       Type.Object({ path: Type.String({ minLength: 1 }), entries: Type.Array(TEXT_FILE) }),
     ]),
     {
-      description: `Files beside the answer under ${DELIVERABLES.folder}/: { path, text }, { path, base64 } (use { "from_file": "<path>" } for binary .xlsx/.docx/.pdf/.sqlite/.png files built in your home), or { path, entries } for a stored archive.`,
+      description: `Files under ${DELIVERABLES.folder}/: { path, text }, { path, base64 } (or { from_file }), or { path, entries }.`,
     },
   ),
 );
 const CONTROL = {
   task: Type.Integer({
     minimum: 0,
-    description: "The example it answers, by its place in `tasks`, from 0.",
+    description: "Index into `tasks` (from 0).",
   }),
   answer: Type.Unknown(),
   files: TEXT_FILES,
@@ -117,20 +117,19 @@ const TASK_FIELDS = {
 };
 const CHECK_ITEM_SCHEMA = Type.Object({
   id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
-  rule: Type.String({ description: "The id of the one rule it enforces." }),
+  rule: Type.String({ description: "Rule id enforced." }),
   assertion: Type.String({
     minLength: 1,
-    description: "The property it verifies, in a sentence a solver may read.",
+    description: "Property verified, in a sentence a solver may read.",
   }),
   tools: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
-      description:
-        "Installed programs this check invokes via `runtime.tools.run` (e.g. `python3`, `bash`, or a domain engine installed in the environment).",
+      description: "Host or `.toolchain/` binaries invoked via `runtime.tools.run`.",
     }),
   ),
 });
 const EVALUATOR_SCHEMA = Type.Union([
-  Type.String({ minLength: 1, description: "The check program's TypeScript source." }),
+  Type.String({ minLength: 1, description: "Evaluator TypeScript source." }),
   Type.Object({ from_file: Type.String({ minLength: 1 }) }),
 ]);
 const RUBRIC_ITEM_JUDGED = Type.Object({
@@ -149,51 +148,47 @@ const OBJECTIVE_FIELDS = {
   quantity: Type.Optional(
     Type.String({
       pattern: "\\S",
-      description:
-        "The quantity the check program's `objective` export computes of a valid answer, with its unit.",
+      description: "Objective quantity and unit.",
     }),
   ),
   direction: Type.Optional(
-    Type.Union([Type.Literal("lower"), Type.Literal("higher")], { description: "Which way is better." }),
+    Type.Union([Type.Literal("lower"), Type.Literal("higher")], { description: "Better direction." }),
   ),
   tools: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
-      description:
-        "Installed programs `objective` invokes via `runtime.tools.run` (e.g. `python3`, `bash`, or a domain engine installed in the environment).",
+      description: "Host or `.toolchain/` binaries `objective`/`scores` invokes via `runtime.tools.run`.",
     }),
   ),
 };
 const DRAFT_COMMON = {
-  domain: Type.String({ minLength: 1, description: "The domain, in a few words." }),
+  domain: Type.String({ minLength: 1, description: "Domain name." }),
   scope: Type.String({
     minLength: 1,
     description:
-      "What a task of this domain may ask. It bounds every task written later, so a size it fixes for a task is the ceiling on how hard one can be made.",
+      "What tasks may ask; bounds every task written later, so any fixed size bound caps task difficulty.",
   }),
   conventions: Type.String({
-    description:
-      "What a practitioner takes as given: units, rounding, notation. A step of the work stated here is one no solver has to find.",
+    description: "Practitioner defaults (units, rounding, notation); avoid stating solution procedures.",
   }),
   rules: Type.Array(
     Type.Object({
       id: Type.String({ pattern: "^R[0-9]+$" }),
-      statement: Type.String({ pattern: "\\S", description: "The property every valid answer has." }),
-      source: Type.String({ pattern: "\\S", description: "Where the field defines the property." }),
+      statement: Type.String({ pattern: "\\S" }),
+      source: Type.String({ pattern: "\\S" }),
     }),
     { minItems: 1 },
   ),
   answer_format: Type.Unknown({
-    description: "A JSON Schema of type object, which every answer follows.",
+    description: "JSON Schema of type object for `answer.json`.",
   }),
   checks: Type.Array(CHECK_ITEM_SCHEMA, { minItems: 1 }),
   evaluator: EVALUATOR_SCHEMA,
   accept_controls: Type.Array(Type.Object(CONTROL)),
   reject_controls: Type.Array(
-    Type.Object({ ...CONTROL, check: Type.String({ description: "The check that must refuse it." }) }),
+    Type.Object({ ...CONTROL, check: Type.String({ description: "Check id that must refuse it." }) }),
   ),
 };
-const OBJECTIVE_DESCRIPTION =
-  "A quantity with its direction, as the system prompt says, or empty where the exam has none.";
+const OBJECTIVE_DESCRIPTION = "Objective spec (or empty when validity-only).";
 const draftParameters = (lane: RubricLane) =>
   Type.Object({
     ...DRAFT_COMMON,
@@ -205,8 +200,8 @@ const draftParameters = (lane: RubricLane) =>
             minItems: 1,
             description:
               lane === "judged"
-                ? 'Weighted `[0, 1]` rubric items paired with `quantity` and `direction: "higher"` (both required). Code items map via `scores[id](request, runtime) => [0, 1]`; optional `kind: "judge"` items take a one-line `criterion` (20-220 chars, never id `"holistic"`, max 4).'
-                : 'Weighted `[0, 1]` deterministic `code` rubric items paired with `quantity` and `direction: "higher"` (both required), each mapped via `scores[id](request, runtime) => [0, 1]`.',
+                ? 'Weighted `[0, 1]` rubric items (`quantity` + `direction: "higher"` required); code items map to `scores[id]`, judge items add a 20-220 char `criterion` (max 4, never id `"holistic"`).'
+                : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
           }),
         ),
       },
@@ -238,15 +233,15 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults). Honour every computable requirement in the operator's prompt at full strength. ${UNHELD} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` of the larger measure (or \`${FLOOR}\` on \`[0, 1]\` for rubric items). Ties leave the test.
-- Keep quantitative accuracy against independent ground truth and graded performance in smooth objective scores—never 0/1 cliffs in \`scores\`.
-- Penalise wrong, degenerate, or hedged claims (including uninformative wide/collapsed intervals). Avoid arbitrary taxonomy-label F1 items, saturating presence checks, or vacuous \`1.0\` on empty hidden target lists.
+- Keep quantitative accuracy against independent ground truth and graded performance in smooth objective scores—never 0/1 cliffs in \`scores\`. Keep binary validity \`checks\` focused on structural, schema, cross-file, and executable invariants rather than tight point-estimate cutoffs that leave smooth accuracy items saturated at \`1.0\`.
+- Design \`[0, 1]\` \`code\` rubric items around multi-component analytical coverage, calibration, or diagnostic fidelity rather than sub-tolerance rounding of an exact float (which Python solvers saturate to \`1.0\`). Penalise wrong, degenerate, or hedged claims (including uninformative wide/collapsed intervals), and avoid arbitrary taxonomy-label F1 items, saturating presence checks, or vacuous \`1.0\` on empty hidden target lists.
 - Generate \`publicInput\` forward from exact \`hidden\` ground truth or mechanical invariants; never solve a task with a stronger model.
 - ${lane === "judged" ? `${LANE_CHOICE}\n- Put qualitative multi-artifact dimensions (completeness, diagnostics, methodology, presentation/visuals, actionable recommendations) in \`kind: "judge"\` items rather than brittle string-matching code heuristics.` : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
 - Single offline TypeScript module exporting \`checks\` (and \`objective\` or \`scores\` when declared) with zero imports, network, clock, or randomness.
 - Signature: \`(request, runtime)\` where \`request\` holds \`publicTask\`, \`artifact\`, \`hidden\`, and \`files\` (\`{ path, base64, text, entries }\`).
-- Declare needed host or \`.toolchain/\` binaries (e.g. \`python3\`) in \`tools\` and invoke \`await runtime.tools.run({ toolId, args, files, stdin })\`.
+- Declare needed host or \`.toolchain/\` binaries (e.g. \`python3\`) in \`tools\` and invoke \`await runtime.tools.run({ toolId, args, files, stdin })\`. For binary deliverables (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.sqlite\`, \`.png\`), call \`python3\` with installed packages (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`) rather than hand-rolling binary or ZIP parsers in TypeScript.
 - Finish well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors instead of returning \`false\`/\`0\`. Use small float epsilon (\`1e-9\`) and verify properties rather than comparing against a single fixed reference answer.`,
     `## Examples, Controls & Acceptance
 - Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none), one accept control per example (beating naive baselines by \`>= ${FLOOR}\` when an objective exists), and at least one format-valid reject control per check.

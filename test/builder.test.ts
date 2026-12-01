@@ -2005,7 +2005,7 @@ describe.concurrent("what a practice solve used", () => {
     await session(s.request, s, s.walled);
     const practised = s.of(BUILD_CALL).filter(({ tool: name }) => name === "practice");
     expect(practised[0]?.text).not.toContain("to this campaign");
-    expect(practised[1]?.text).toContain("harness/ ties the guide to this campaign");
+    expect(practised[1]?.text).toContain("harness/ ties the guide (public/task.json) to this campaign");
   });
 
   it("persists the read_opening cue after Builder compaction until read_opening runs and preserves reusability facts in systemPrompt", async () => {
@@ -2140,7 +2140,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toContain(
-      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines.\nYour files under .toolchain/: 6 files, 9 lines.\nFiles in harness/ carry 1 reference to campaign files (practice and comparisons refuse them: take each file as an argument) (lib/inspect.py).\nThe guide names 1 answer field (answer); exported harnesses carry it whole, and practice refuses campaign files in it.`,
+      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines.\nYour files under .toolchain/: 6 files, 9 lines.\nThe guide names 1 answer field (answer); campaign solves and exported harnesses read it alike.\nPractice and comparisons refuse it: it ties .toolchain/lib/inspect.py to this campaign.`,
     );
     expect(calls[8]).not.toContain("Matches a practice task:");
     expect(calls[9]).toContain(String.raw`42\n`);
@@ -2260,7 +2260,7 @@ describe("harness file checks and practice task mentions", () => {
         hostShebangs: 0,
         plainBins: 0,
         brokenLinks: 0,
-        campaignRefs: 0,
+        campaignRefFiles: [],
         filesWithKeys: 0,
       });
       expect(namedTasks(cleanInfo.written, tasks)).toEqual([]);
@@ -2313,7 +2313,6 @@ describe("harness file checks and practice task mentions", () => {
         hostShebangs: 1,
         plainBins: 1,
         brokenLinks: 1,
-        campaignRefs: 3,
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
         filesWithKeys: 2,
       });

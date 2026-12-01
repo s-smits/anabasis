@@ -39,9 +39,9 @@ export const EXAMPLE = {
   guide: `# Operating Guide
 
 ## Programs and tools
-- ${CHECKER} <rota.json> <limits.json>: tests a rota file against each person's hour limit and prints
-  one line a person. Exit 0 when every limit is met, 1 when one is not, 2 when it could not run. It
-  tests the hour limits and no other rule.
+- Before submitting, run \`${CHECKER} <rota.json> <limits.json>\`: tests a rota file against each
+  person's hour limit and prints one line a person (exit 0 met, 1 not met, 2 could not run). It tests
+  the hour limits and no other rule.
 
 ## Working with them
 A rota that ${CHECKER} passes has still to meet the rules it does not test.
@@ -66,7 +66,7 @@ Home contains \`public/task.json\`, \`public/files/\`, \`public/resources/\`, an
 
 ## Designing tools that transfer (.toolchain/)
 
-A practitioner's workbench holds many small programs, each doing one job a solve would otherwise redo by hand: inspecting native inputs, running the domain's standard computations end to end, bounded search, writing deliverables, independently reopening every produced file, diagnostics and sensitivity checks. Build each as a general, verb-first CLI in \`.toolchain/bin/\` (relative file paths, \`--help\`, results on stdout, diagnostics on stderr, exit 0/1/2) that works on ordinary workspaces outside this host, taking as arguments the input files and documents and the deliverables it checks, since exported workspaces state the request in prose and carry no task or answer JSON, as \`${CHECKER}\` does in the worked guide below. Practice and comparisons refuse a harness whose programs or guide name this campaign's task or answer files (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`): exported harnesses meet workspaces without them. Where the domain's practitioners already have established open-source tooling, install it under \`.toolchain/\` and wrap it rather than writing around it. The guide gives each program one line and leaves the rest to \`--help\`. Sketches from other domains, as illustrations rather than plans:
+A practitioner's workbench holds many small programs, each doing one job a solve would otherwise redo by hand: inspecting native inputs, running the domain's standard computations end to end, bounded search, writing deliverables, independently reopening every produced file, diagnostics and sensitivity checks. Build each as a general, verb-first CLI in \`.toolchain/bin/\` (relative file paths, \`--help\`, results on stdout, diagnostics on stderr, exit 0/1/2) that works on ordinary workspaces outside this host, taking as arguments the input files and documents and the deliverables it checks, since exported workspaces state the request in prose and carry no task or answer JSON, as \`${CHECKER}\` does in the worked guide below. Practice and comparisons refuse a harness whose programs or guide name this campaign's task or answer files (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`): exported harnesses meet workspaces without them. Where the domain's practitioners already have established open-source tooling, install it under \`.toolchain/\` and wrap it rather than writing around it. The guide gives each program one line and leaves the rest to \`--help\`. Sketches from other domains, as illustrations rather than plans:
 - Sizing low-voltage feeders: a catalogue lookup, a load-flow run on an installed open-source solver, per-line ampacity and voltage-drop margins, a bounded conductor sizer, a cost tally, a one-line diagram, a report checker.
 - Routing delivery vans: address and time-window extraction, a distance matrix, a routing solver wrapped from an installed library, per-route capacity and shift checks, a map, a schedule export.
 - Analysing lab spectra: instrument-file readers, baseline correction and peak fitting on an installed scientific library, a calibration fit with residuals, unit conversion, plots, a check of the results table.

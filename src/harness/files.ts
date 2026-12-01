@@ -221,7 +221,7 @@ export function readHarnessFiles(
 ) {
   const { written, brokenLinks, treeFiles, size } = writtenFiles(stateDir);
   const examKeys = answerKeys.filter((key) => !hasWholeToken(STARTER_PORTABLE, key));
-  let [hostPaths, hostShebangs, plainBins, filesWithKeys, campaignRefs] = [0, 0, 0, 0, 0];
+  let [hostPaths, hostShebangs, plainBins, filesWithKeys] = [0, 0, 0, 0];
   const matchedKeys = new Set<string>();
   const campaignRefFiles: string[] = [];
   for (const { path, text, executable } of written) {
@@ -229,11 +229,7 @@ export function readHarnessFiles(
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
     plainBins += Number((path.startsWith("bin/") || hostOnly) && !executable);
-    if (path !== "guide" && !hostOnly) {
-      const refs = (text.match(CAMPAIGN_FILE_RE) ?? []).length;
-      campaignRefs += refs;
-      if (refs > 0) campaignRefFiles.push(path);
-    }
+    if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (!hostOnly) {
       const matched = examKeys.filter((key) => hasWholeToken(text, key));
       for (const key of matched) matchedKeys.add(key);
@@ -262,7 +258,6 @@ export function readHarnessFiles(
     hostPaths,
     hostShebangs,
     plainBins,
-    campaignRefs,
     campaignRefFiles: campaignRefFiles.toSorted(),
     matchedKeys,
     filesWithKeys,

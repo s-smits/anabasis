@@ -5,8 +5,7 @@ import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { INSTALLER_TOLD, type NetworkReach } from "../tools/command.ts";
-import { CONTEXT_OUTPUT_LIMIT } from "../../vendor/claude-mem/ContextBudget.ts";
-import { MEMORY_FILE } from "./memory.ts";
+import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 
 interface TaskPractice {
   readonly solves: readonly string[];
@@ -81,7 +80,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
 };
 
-const HANDOVER = `The next session starts in a fresh home reading only ${MEMORY_FILE} (plain file, newest-first up to ${String(CONTEXT_OUTPUT_LIMIT)} characters). Update it before calling finish.`;
+const HANDOVER = `The next session starts in a fresh home reading only ${MEMORY_FILE} (plain file, newest-first up to ${String(MEMORY_LIMIT)} characters). Update it before calling finish.`;
 
 export interface Used {
   readonly turns: number;

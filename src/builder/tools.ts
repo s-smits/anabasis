@@ -40,7 +40,7 @@ import type { Harness } from "../harness/open.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { clockText } from "../solver/run.ts";
 import { budgetLeft } from "../campaign/opening.ts";
-import { type Freezing, frozen, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
+import { campaignTies, type Freezing, frozen, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
 import { type Listed, measuredClause, type ModePrompts, shellWalls } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
@@ -696,13 +696,8 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
     [info.hostShebangs, "host-specific shebang"],
     [info.plainBins, "non-executable file", " in bin/"],
     [info.brokenLinks, "broken link"],
-    [
-      info.campaignRefs,
-      "reference",
-      " to campaign files (practice and comparisons refuse them: take each file as an argument)",
-      info.campaignRefFiles,
-    ],
   ]);
+  const ties = campaignTies(dir, info);
   const guideIssues = countPhrases([
     [info.keptHostRefs, "host reference", "", info.keptHostRefNames],
     [info.keptRuleIds, "rule id", "", info.keptRuleIdNames],
@@ -733,9 +728,10 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
       : []),
     ...(fileIssues.length > 0 ? [`Files in harness/ carry ${listText(fileIssues)}.`] : []),
     ...(guideIssues.length > 0
-      ? [
-          `The guide names ${listText(guideIssues)}; exported harnesses carry it whole, and practice refuses campaign files in it.`,
-        ]
+      ? [`The guide names ${listText(guideIssues)}; campaign solves and exported harnesses read it alike.`]
+      : []),
+    ...(ties.length > 0
+      ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
       : []),
     ...(mentions.length > 0 ? [`Matches a practice task: ${mentions.join("; ")}.`] : []),
   ].join("\n");

@@ -156,7 +156,7 @@ describe("the Starter and its worked harness", () => {
         };
         const within = "ann: 8 of 12 hours, ok\nbo: 6 of 8 hours, ok\n";
         // The program reads only the workspace files it is named.
-        expect(readHarnessFiles(example, [], []).campaignRefs).toBe(0);
+        expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
         expect(said(await run("check-rota rota.json limits.json"))).toContain(within);
         // It opens no file it was not named: without the limits it does not run.
         expect(said(await run("check-rota rota.json"))).toEndWith("Command exited with code 2");

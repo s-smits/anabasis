@@ -322,7 +322,12 @@ async function probeReading(
     notes: [
       ...(verdicts.some(({ kind }) => kind === "pass")
         ? flatRubricNotes(brief, [...accepted.map(({ verdicts: [first] }) => first), ...verdicts])
-        : []),
+        : accepted.length === 0
+          ? []
+          : (codeObjective(brief.objective)?.items ?? []).map(({ id }) => ({
+              key: `unprobed:${id}`,
+              text: `No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Probe realistic within-tolerance variations before freezing.`,
+            }))),
       ...when(judged && hiddenBlind, {
         key: "hidden",
         text: "Swapping hidden values did not move offline checks or code objective; verify hidden values are actually used by judged criteria.",

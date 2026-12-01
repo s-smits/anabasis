@@ -622,7 +622,7 @@ describe("what the probes find each input does (probeReading)", () => {
 });
 
 describe("flat and binary rubric items", () => {
-  it("notes an item flat or binary across controls and probes, and nothing before a probe has passed", async () => {
+  it("notes an item flat or binary across controls and probes, and unprobed when no probe passes", async () => {
     const objective = {
       quantity: "weighted score",
       direction: "higher" as const,
@@ -681,7 +681,10 @@ describe("flat and binary rubric items", () => {
     for (const [span, kinds] of rows) {
       expect([span, kindsOf(await rubricRead(hiddens, span))]).toEqual([span, kinds]);
     }
-    expect(kindsOf(await rubricRead([null, null, null], [0.2, 0.9]))).toEqual([]);
+    expect(kindsOf(await rubricRead([null, null, null], [0.2, 0.9]))).toEqual([
+      "note unprobed accuracy",
+      "note unprobed flat-item",
+    ]);
   });
 });
 

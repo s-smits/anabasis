@@ -55,7 +55,7 @@ Live in `.ana/wri/<YYYY-MM-DD>-cycle-<release>/` on the central archive host, ne
 
 ### Comparison cadence (the default pause point)
 
-Pause for investigation after the 4th comparison, or after the comparison that follows the 2nd promotion (its owed starter read), whichever comes first. Arm the hook at launch, detached:
+Pause for investigation after the 4th comparison, or after the comparison that follows the 2nd promotion (its owed starter read), whichever comes first. A promotion at the 4th comparison moves the rest to the 5th, its starter read, because `runs pause --after reported` holds while a starter read is owed (`heldBy`). A starter read cannot promote, so 2 promotions are the most a run can reach by the 4th comparison. Arm the hook at launch, detached:
 
 ```sh
 nohup bun .claude/skills/run-improvement-campaign/scripts/pause-at.ts <name> [--eval] [--comparisons 4] [--promotions 2]

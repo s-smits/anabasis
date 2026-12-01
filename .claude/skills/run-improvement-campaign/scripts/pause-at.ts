@@ -17,7 +17,9 @@ function armedBy(
   bar: { readonly comparisons: number; readonly promotions: number },
 ): string | null {
   const compared = events.filter(({ kind }) => kind === REPORTED).length;
-  const promoted = events.filter(({ kind }) => kind === PROMOTED).length;
+  const promoted =
+    events.filter(({ kind }) => kind === PROMOTED).length -
+    events.filter(({ kind }) => kind === "harness.reverted").length;
   if (promoted >= bar.promotions) return `${String(promoted)} promoted in ${String(compared)} compared`;
   if (compared >= bar.comparisons - 1) return `${String(compared)} compared, ${String(promoted)} promoted`;
   return null;

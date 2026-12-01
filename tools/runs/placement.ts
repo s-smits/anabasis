@@ -143,7 +143,7 @@ export async function placeFresh(
 }
 
 export async function freshFleet(): Promise<Live[]> {
-  const { live, unasked } = await liveEverywhere("configured");
+  const { live, unasked } = await liveEverywhere();
   if (unasked.length > 0) {
     throw new Error(`cannot place a campaign without its live count: ${unasked.join(", ")}`);
   }

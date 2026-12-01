@@ -376,7 +376,7 @@ async function planOf(
   }
   const { logins, why } =
     values.login === undefined
-      ? await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere("configured")))
+      ? await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()))
       : { logins: [values.login], why: "" };
   const [login] = logins;
   if (login === undefined) {

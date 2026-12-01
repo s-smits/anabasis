@@ -21,7 +21,7 @@ import { hasText, textOr } from "#src/meta/text.ts";
 import { recordedSetting } from "../campaign/setting.ts";
 import { asked } from "./hosts.ts";
 import { shellOn, shellPath } from "./host-command.ts";
-import { type Bench, benchesOf, hostsOf, isLocalOnly } from "./host-config.ts";
+import { type Bench, benchesOf, isLocalOnly } from "./host-config.ts";
 import { CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./live.ts";
 import { closedOnStatus } from "./pulse.ts";
 import { remember } from "./pulse-readers.ts";
@@ -209,7 +209,7 @@ export async function roomToStart(
   stands = "nothing was stopped or started",
 ): Promise<void> {
   if (payer === undefined) return;
-  const counted = asGathered(await liveEverywhere("configured"));
+  const counted = asGathered(await liveEverywhere());
   const refused = startRefusal(runtimeProcess.env, payer, host, counted, name);
   if (refused !== null) throw new Error(`${name}: ${refused}; ${stands}`);
 }
@@ -456,10 +456,8 @@ function carried(on: number, cap: string | null, fit: number | null): string {
   return `${String(on)}${of} active${week}${fits !== null && on > fits ? " · oversubscribed" : ""}`;
 }
 
-export async function liveEverywhere(
-  mode: "prepared" | "configured" = "prepared",
-): Promise<{ live: Live[]; unasked: string[] }> {
-  const answers = (await asked(["active", "--here"], hostsOf(), mode)).map(({ host, lines }) => ({
+export async function liveEverywhere(): Promise<{ live: Live[]; unasked: string[] }> {
+  const answers = (await asked(["active", "--here"])).map(({ host, lines }) => ({
     host: host.name,
     live: liveOf(host.name, lines),
   }));

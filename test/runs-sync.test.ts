@@ -10,7 +10,6 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitText } from "../src/meta/git.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { join } from "../src/meta/path.ts";
 import { pinnedPythonDir } from "../src/sandbox/policy.ts";
@@ -77,8 +76,6 @@ function script(path: string, text: string): void {
 function fixture() {
   const fake = fakeHosts();
   fixtures.push(fake);
-  rmSync(join(fake.root, "bin", "git"));
-  gitText(fake.main, "init", "-q");
   const peerHome = join(fake.root, "peer-home");
   const hereHome = join(fake.root, "here-home");
   const tree = join(fake.root, "peer-tree");
@@ -96,7 +93,7 @@ function fixture() {
     ANA_HOSTS: capturedJsonStringify([{ ...entry, ...host }]) ?? "",
     FAKE_FLEET:
       capturedJsonStringify({
-        "fake-runner": { execute: true, env: { HOME: peerHome }, active: "[]", ...fleet },
+        "fake-runner": { execute: true, controller: true, env: { HOME: peerHome }, active: "[]", ...fleet },
       }) ?? "",
     ...env,
   });

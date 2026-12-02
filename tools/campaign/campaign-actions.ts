@@ -220,7 +220,7 @@ async function runAction(
             `The provider's limit ended the ${label} action, and the host has waited it out: call ${move} again.`,
           );
         }
-        // The admission's own words name no task, so the Builder can tell a want of tasks from a stop;
+        // A `Refused` names no task, so the Builder can tell a want of tasks from a stop;
         // any other refusal may name a held-out task and keeps the fixed sentence.
         if (begun === null || read(context.log).length <= begun) {
           return text(

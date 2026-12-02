@@ -43,7 +43,7 @@ import { type Condition, recordCondition, settingId } from "../src/kernel/condit
 import { draw, informative, pairsOf } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
-import { stopRule } from "../src/campaign/admission.ts";
+import { Refused, stopRule } from "../src/campaign/admission.ts";
 import { lastReports, latestBuilt, pairsReported, poolOf } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { passed, ranUnder } from "../src/kernel/solves.ts";
@@ -1444,6 +1444,8 @@ describe("a round", () => {
     ] as const) {
       await expect(checkpoint(s.compare("g0", more))).rejects.toThrow(refused);
     }
+    await expect(checkpoint(s.compare("g0", { tasks: [] }))).rejects.toBeInstanceOf(Refused);
+    await expect(checkpoint(s.compare("g0", { tasks: ["s5"] }))).rejects.not.toBeInstanceOf(Refused);
     expect(s.of(COMPARISON_STARTED)).toEqual([]);
     append(s.log, TASK_STATE, { version: "s2", state: "disputed" });
     expect(() => refuseTerms(s.request, { log: s.log, id: "b-9" })).not.toThrow();

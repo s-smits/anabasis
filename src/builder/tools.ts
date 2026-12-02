@@ -674,8 +674,7 @@ function practiceProgramUsage(
   const summary = tallies.map(({ name, total, used }) =>
     total === 0 ? `${name} (unpractised)` : `${name} ${String(used)}/${String(total)}`,
   );
-  const unused = tallies.flatMap(({ name, total, used }) => (total > 0 && used === 0 ? [name] : []));
-  return `Practice use: ${summary.join(", ")}.${unused.length === 0 ? "" : ` Unused: ${unused.join(", ")}.`}`;
+  return `Practice use: ${summary.join(", ")}.`;
 }
 
 function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | null = null): string {

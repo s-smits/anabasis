@@ -137,11 +137,11 @@ Home contains \`public/task.json\`, \`public/files/\`, \`public/resources/\`, an
 
 ## Designing tools that transfer (.toolchain/)
 
-Build small, general, verb-first CLIs in \`.toolchain/bin/\` (accepting relative file paths, \`--help\`, stdout results, stderr diagnostics, exit 0/1/2) that work on ordinary workspaces outside this host:
-- Workspace inspection and extraction across the domain's native input formats.
-- Deliverable verification: reopen every produced file with an independent reader to check format integrity, computed values, visual clarity, and requirement completeness across every requested item.
-- Independent domain diagnostics, assumption tests and sensitivity checks.
-Place campaign-only adapters in \`.toolchain/${TOOL_HOST_DIR}/\` so they are stripped on export, and prune tools that practice traces show sit unused.
+A practitioner's workbench holds many small programs, each doing one job a solve would otherwise redo by hand: inspecting native inputs, running the domain's standard computations end to end, bounded search, writing deliverables, independently reopening every produced file, diagnostics and sensitivity checks. Build each as a general, verb-first CLI in \`.toolchain/bin/\` (relative file paths, \`--help\`, results on stdout, diagnostics on stderr, exit 0/1/2) that works on ordinary workspaces outside this host; where the domain's practitioners already have established open-source tooling, install it under \`.toolchain/\` and wrap it rather than writing around it. The guide gives each program one line and leaves the rest to \`--help\`. Sketches from other domains, as illustrations rather than plans:
+- Sizing low-voltage feeders: a catalogue lookup, a load-flow run on an installed open-source solver, per-line ampacity and voltage-drop margins, a bounded conductor sizer, a cost tally, a one-line diagram, a report checker.
+- Routing delivery vans: address and time-window extraction, a distance matrix, a routing solver wrapped from an installed library, per-route capacity and shift checks, a map, a schedule export.
+- Analysing lab spectra: instrument-file readers, baseline correction and peak fitting on an installed scientific library, a calibration fit with residuals, unit conversion, plots, a check of the results table.
+- Drafting a regulatory filing: source and citation extraction, a requirements-to-section map, a term-consistency check, a document builder from structured notes, a reader that reopens the built file against the requirements.
 
 Worked portable program at \`.toolchain/bin/${CHECKER}\` (executable):
 
@@ -164,7 +164,6 @@ ${STARTER.guide.trimEnd()}
 \`\`\`
 
 - **Portable boundary**: external exports keep ONLY text above \`${HOST_ONLY}\` and strip everything below it, along with \`.toolchain/${TOOL_HOST_DIR}/\`. Keep the portable section ultra-lean (concise tool usage and high-leverage domain verification habits, never a multi-page checklist—put detailed reference notes in \`.toolchain/\` to read on demand). Put all campaign paths, answer fields, rule IDs, scoring notes and campaign wrappers strictly below \`${HOST_ONLY}\`.
-- **Protect solver depth**: give the solver room to use its budget for thorough workspace discovery, standard diagnostics and independently reopening every deliverable.
 
 Worked guide:
 

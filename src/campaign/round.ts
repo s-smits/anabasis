@@ -13,7 +13,7 @@ import { sameJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import type { Asked } from "../audit/judge.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
-import { JUDGED_TASK_DOLLARS } from "./admission.ts";
+import { JUDGED_TASK_DOLLARS, Refused } from "./admission.ts";
 import { tasksByEpoch } from "./climb.ts";
 import { budgetLeft } from "./opening.ts";
 import {
@@ -185,7 +185,7 @@ function counts(value: number, least: number): boolean {
 
 function refuseUnscorable({ tasks }: Terms, log: string): void {
   if (tasks.length === 0) {
-    throw new Error(
+    throw new Refused(
       "no task to score: a comparison is asked for with at least one held-out task (tools/campaign/prepare.ts)",
     );
   }

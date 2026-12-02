@@ -172,7 +172,7 @@ function scriptedBuilder() {
         message.role === "system" &&
         message.toolsAdded?.some(({ name: tool }) => tool === "compare") === true,
     );
-    if (compared && last.includes("Call examine") && !examined) {
+    if (compared && (last.includes("Call examine") || last.includes("refused the compare")) && !examined) {
       [changed, compared, examined] = [true, false, true];
       return fauxAssistantMessage(fauxToolCall("examine", {}), TOOL_USE);
     }

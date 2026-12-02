@@ -15,7 +15,7 @@ import { budgetLine, FAIR, type SolveBudget, TASK, UNHELD } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
@@ -516,6 +516,29 @@ function draftedFrom(args: DraftArgs): Draft {
       check,
     })),
   };
+}
+
+const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\//u;
+
+export function draftDeliverableInfo(events: readonly LogEvent[]): {
+  readonly evaluatorUsesFiles: boolean;
+  readonly acceptWithFiles: number;
+  readonly rejectWithFiles: number;
+} {
+  const draft = asRecord(events.findLast(({ kind }) => kind === "exam.drafted")?.data.draft);
+  const itemsOf = (value: unknown) => (Array.isArray(value) ? value : []);
+  const countFiles = (list: readonly ReturnType<typeof asRecord>[]) =>
+    list.filter((entry) => itemsOf(entry?.files).length > 0).length;
+  return {
+    evaluatorUsesFiles: DELIVERABLE_CODE_RE.test(isString(draft?.evaluator) ? draft.evaluator : ""),
+    acceptWithFiles: countFiles(itemsOf(draft?.accept).map(asRecord)),
+    rejectWithFiles: countFiles(itemsOf(draft?.reject).map(asRecord)),
+  };
+}
+
+export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
+  const info = draftDeliverableInfo(events);
+  return info.evaluatorUsesFiles || info.acceptWithFiles > 0 || info.rejectWithFiles > 0;
 }
 
 export function draftOf(events: readonly LogEvent[]): Draft | null {

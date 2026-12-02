@@ -13,10 +13,10 @@
  * a field older code did not write reads `not recorded`.
  */
 import { epochsOf, tasksByEpoch } from "#src/campaign/climb.ts";
-import { GAP_FLOOR, gainOver, gapAgainst, type Paired } from "#src/kernel/compare.ts";
+import { gainOver, gapAgainst, type Paired } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { poolOf } from "#src/kernel/reports.ts";
+import { firstComparisonDoa, isSaturatedOnReference, poolOf } from "#src/kernel/reports.ts";
 import { type Call, callsOf } from "#src/kernel/trace.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
@@ -312,24 +312,10 @@ function tableLines(rows: readonly Measured[], order: readonly string[]): string
   ];
 }
 
-function isSaturatedOnReference(pair: Paired, best: number | null): boolean {
-  if (pair.old.length === 0 || !pair.old.every(Boolean)) return false;
-  const rule = pair.objective;
-  if (rule === undefined) return true;
-  const values = rule.old.filter(isNumber);
-  if (values.length !== pair.old.length) return false;
-  if (rule.scale === "unit") {
-    return rule.direction === "higher"
-      ? values.every((value) => value >= 1 - GAP_FLOOR)
-      : values.every((value) => value <= GAP_FLOOR);
-  }
-  return best !== null && !gapAgainst(pair, "old", [best]);
-}
-
 function saturationLines(log: Index, reported: readonly PairedReport[], order: readonly string[]): string[] {
   if (reported.length === 0) return [];
-  const writers = writersOf(log.events);
   const bests = poolOf(log.events).bests;
+  const doa = firstComparisonDoa(log.events, reported, bests);
   const solveById = new Map(log.solves.map((solve) => [solve.id, solve]));
   const taskIdByVersion = new Map(
     log
@@ -344,16 +330,12 @@ function saturationLines(log: Index, reported: readonly PairedReport[], order: r
     const key = `${data.comparison}:${data.task}`;
     judgeByCompTask.set(key, (judgeByCompTask.get(key) ?? 0) + data.billed);
   }
-  const firstByTask = new Map<string, { readonly writer: string; readonly doa: boolean }>();
   const previouslySaturated = new Set<string>();
   let [totalDraws, satRedraws, redrawSolveBilled, redrawJudgeBilled] = [0, 0, 0, 0];
   const draws = reported.flatMap(({ session, pairs }) => pairs.map((pair) => ({ session, pair })));
   for (const { session, pair } of draws) {
     totalDraws += 1;
     const saturated = isSaturatedOnReference(pair, bests.get(pair.task) ?? null);
-    if (!firstByTask.has(pair.task)) {
-      firstByTask.set(pair.task, { writer: writers.get(pair.task) ?? OPENING, doa: saturated });
-    }
     if (previouslySaturated.has(pair.task)) {
       satRedraws += 1;
       const ids = [...(pair.solves?.old ?? []), ...(pair.solves?.fresh ?? [])];
@@ -364,18 +346,12 @@ function saturationLines(log: Index, reported: readonly PairedReport[], order: r
     if (saturated) previouslySaturated.add(pair.task);
   }
   const rank = (writer: string) => (writer === OPENING ? -1 : order.indexOf(writer));
-  const byWriter = [...Map.groupBy([...firstByTask.values()], ({ writer }) => writer)]
+  const byWriter = [...doa.byWriter]
     .toSorted(([left], [right]) => rank(left) - rank(right))
-    .map(
-      ([writer, rows]) => `${writer} ${String(rows.filter(({ doa }) => doa).length)}/${String(rows.length)}`,
-    );
-  const [totalFirst, totalDoa] = [
-    firstByTask.size,
-    [...firstByTask.values()].filter(({ doa }) => doa).length,
-  ];
+    .map(([writer, { doa: dead, total }]) => `${writer} ${String(dead)}/${String(total)}`);
   const pctOf = (num: number, den: number) => (den === 0 ? "0%" : `${((100 * num) / den).toFixed(1)}%`);
   return [
-    `first-comparison DOA (reference valid on all solves, no code headroom): ${String(totalDoa)}/${String(totalFirst)} (${pctOf(totalDoa, totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
+    `first-comparison DOA (reference valid on all solves, no code headroom): ${String(doa.totalDoa)}/${String(doa.totalFirst)} (${pctOf(doa.totalDoa, doa.totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
     `saturated redraws: ${String(satRedraws)}/${String(totalDraws)} draws (${pctOf(satRedraws, totalDraws)}), billed $${(redrawSolveBilled + redrawJudgeBilled).toFixed(2)} (solves $${redrawSolveBilled.toFixed(2)}, judge $${redrawJudgeBilled.toFixed(2)})`,
   ];
 }

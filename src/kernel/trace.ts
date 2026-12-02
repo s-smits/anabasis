@@ -71,11 +71,12 @@ export type Traced = Turn | Call | Compaction;
 const ARGUMENT_HEAD = 100;
 
 const BUILD_FINISHED = "build.finished";
+const SOLVE_STARTED = "solve.started";
 const REFEREE_FINDING = "referee.finding";
 const OWNER_KINDS: readonly EventKind[] = [
   "build.started",
   BUILD_FINISHED,
-  "solve.started",
+  SOLVE_STARTED,
   REFEREE_FINDING,
   "referee.brief",
   "referee.pair",
@@ -340,7 +341,7 @@ function cutCounts(events: readonly LogEvent[], of: "build" | "exam" | "draft", 
       ({ event: { data } }) => data.session === id && data.tool === "draft_exam",
     );
     const after = own.at(-1)?.index ?? -1;
-    const measuring = eventsOf(events, "solve.started").some(
+    const measuring = eventsOf(events, SOLVE_STARTED).some(
       ({ index, event: { data } }) => index > after && data.comparison === id,
     );
     return { tries: own.filter(({ event: { data } }) => data.isError !== true).length + (measuring ? 1 : 0) };
@@ -362,7 +363,7 @@ export function ownersOf(events: readonly LogEvent[]): Map<string, Owner> {
     const { kind, data } = event;
     if (kind === "build.started" && isString(data.session)) open = data.session;
     else if (kind === BUILD_FINISHED && data.session === open) open = undefined;
-    else if (kind === "solve.started" && isString(data.solve)) {
+    else if (kind === SOLVE_STARTED && isString(data.solve)) {
       const asked = isString(data.comparison);
       owners.set(data.solve, { by: isString(data.comparison) ? data.comparison : open, asked });
     } else if (kind === "referee.finding" && isString(data.reader) && isString(data.solve)) {
@@ -374,6 +375,48 @@ export function ownersOf(events: readonly LogEvent[]): Map<string, Owner> {
     }
   }
   return owners;
+}
+
+const HIGH_TOOL_ERROR_MIN_CALLS = 10;
+
+export const isHighToolErrorRate = (errors: number, calls: number): boolean =>
+  calls >= HIGH_TOOL_ERROR_MIN_CALLS && errors * 5 > calls;
+
+export function comparisonToolErrors(events: readonly LogEvent[], session: string) {
+  const started = eventsOf(events, "comparison.started").findLast(
+    ({ event: { data } }) => data.session === session,
+  )?.event.data;
+  const oldHarness = isString(started?.old) ? started.old : null;
+  const freshHarness = isString(started?.fresh) ? started.fresh : null;
+  const conditionHarness = new Map<string, string>();
+  for (const {
+    event: { data },
+  } of eventsOf(events, "condition.recorded")) {
+    const harness = asRecord(data.condition)?.harness;
+    if (isString(data.id) && isString(harness)) conditionHarness.set(data.id, harness);
+  }
+  const sideBySolve = new Map<string, "reference" | "candidate">();
+  for (const {
+    event: { data },
+  } of eventsOf(events, SOLVE_STARTED)) {
+    if (data.comparison !== session || !isString(data.solve) || !isString(data.condition)) continue;
+    const harness = conditionHarness.get(data.condition);
+    if (harness === freshHarness) sideBySolve.set(data.solve, "candidate");
+    else if (harness === oldHarness) sideBySolve.set(data.solve, "reference");
+  }
+  const reference = { errors: 0, calls: 0 };
+  const candidate = { errors: 0, calls: 0 };
+  for (const {
+    event: { data },
+  } of eventsOf(events, "solve.call")) {
+    if (!isString(data.solve)) continue;
+    const side = sideBySolve.get(data.solve);
+    if (side === undefined) continue;
+    const bucket = side === "candidate" ? candidate : reference;
+    bucket.calls += 1;
+    if (data.isError === true) bucket.errors += 1;
+  }
+  return { reference, candidate };
 }
 
 export function ownedBy(events: readonly LogEvent[], id: string, owners = ownersOf(events)) {

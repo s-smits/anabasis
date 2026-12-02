@@ -7,6 +7,7 @@
  * (`DELIVERABLES`), pass and fail splits with and without files, and Referee probes of `file:*`
  * paths. It prints counts, sizes and identifiers, never file paths or contents.
  */
+import { draftDeliverableInfo } from "#src/examiner/draft.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -14,9 +15,6 @@ import { median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { indexOf, items, text } from "./folds.ts";
 import { type Asked, askedOf, sideOf } from "./rejections.ts";
-
-/** Matches evaluator code that reads deliverable files rather than merely declaring a `files?` type. */
-const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\//u;
 
 interface Bucket {
   verdicts: number;
@@ -37,22 +35,6 @@ const emptyBucket = (): Bucket => ({
   passWithout: 0,
   bytes: [],
 });
-
-/** Whether the standing draft references deliverable files in its evaluator or control fixtures. */
-export function draftDeliverableInfo(events: readonly LogEvent[]): {
-  readonly evaluatorUsesFiles: boolean;
-  readonly acceptWithFiles: number;
-  readonly rejectWithFiles: number;
-} {
-  const draft = asRecord(events.findLast(({ kind }) => kind === "exam.drafted")?.data.draft);
-  const countFiles = (list: readonly ReturnType<typeof asRecord>[]) =>
-    list.filter((entry) => items(entry?.files).length > 0).length;
-  return {
-    evaluatorUsesFiles: DELIVERABLE_CODE_RE.test(text(draft?.evaluator)),
-    acceptWithFiles: countFiles(items(draft?.accept).map(asRecord)),
-    rejectWithFiles: countFiles(items(draft?.reject).map(asRecord)),
-  };
-}
 
 function recordVerdict(bucket: Bucket, data: JsonObject): void {
   bucket.verdicts += 1;

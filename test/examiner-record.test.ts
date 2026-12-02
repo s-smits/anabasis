@@ -749,6 +749,31 @@ describe("a task the reference passed every attempt on", () => {
     const told = taskHistory(log.events, [fixture("t-sat"), fixture("t-open")]);
     expect(block(told, "Passed every")["t-sat"]).toContain("no code headroom (saturated)");
     expect(block(told, "Passed every")["t-open"]).not.toContain("no code headroom (saturated)");
+    expect(told.reviews).toContain("Saturated held tasks ready to retire (1): t-sat.");
+
+    const concLog = logged();
+    for (let i = 1; i <= 6; i += 1) {
+      concLog.add(PROPOSED, {
+        session: "x-2",
+        version: `v-c-${String(i)}`,
+        taskId: `c-${String(i)}`,
+        task: { taskId: `c-${String(i)}`, family: "alpha", publicInput: {}, hidden: null },
+      });
+      concLog.add(TASK_ADMISSION, { version: `v-c-${String(i)}`, gate: 1, outcome: "passed" });
+    }
+    concLog.hold(["b-1", "b-2"], "beta");
+    concLog.solved("g-2", "c-1", "h1", [true, true]);
+    concLog.solved("g-2", "c-1", "h2", [true, true]);
+    concLog.reported("g-2", ["h1", "h2"], ["c-1"]);
+    const concTold = taskHistory(concLog.events, [
+      ...Array.from({ length: 6 }, (_, idx) => ({ taskId: `c-${String(idx + 1)}`, family: "alpha" })),
+      { taskId: "b-1", family: "beta" },
+      { taskId: "b-2", family: "beta" },
+    ]);
+    expect(concTold.reviews).toContain("First-comparison DOA on reference: x-2: 1/1 DOA.");
+    expect(concTold.reviews).toContain(
+      "Held-pool family concentration: alpha holds 6/8 held tasks across 2 families.",
+    );
   });
 
   it("surfaces reference-harness flagged reasons to Examiner while hiding candidate-harness flags", () => {

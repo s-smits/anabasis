@@ -48,6 +48,7 @@ import {
 } from "./folds.ts";
 import { safeguardTriggers } from "./climb.ts";
 import { componentTriggers } from "./components.ts";
+import { continuityTriggers } from "./continuity.ts";
 import { gamingTriggers } from "./gaming.ts";
 import { promotionTriggers, testedOf } from "./promotion.ts";
 import { runTriggers } from "./run.ts";
@@ -662,6 +663,7 @@ export function overview(events: readonly LogEvent[], launches: readonly Receipt
       ...promotionTriggers(log),
       ...safeguardTriggers(log),
       ...runTriggers(log, launches),
+      ...continuityTriggers(log),
       ...signalTriggers(log),
       ...componentTriggers(log),
       ...gamingTriggers(log),

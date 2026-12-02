@@ -1,8 +1,11 @@
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { countBy } from "../meta/tally.ts";
 import {
   carriedBy,
   draw,
+  GAP_FLOOR,
+  gapAgainst,
   type Carrier,
   judgeIn,
   objectiveRuleIn,
@@ -10,7 +13,7 @@ import {
   pairsOf,
   differenceOf,
 } from "./compare.ts";
-import { failWrongPasses, proposalsOf, wrongPasses, wrongPassesIn } from "./history.ts";
+import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { passed, ranUnder, rejected, standsOf } from "./solves.ts";
 import { howOftenValid } from "./size.ts";
@@ -438,4 +441,58 @@ function lastReading({ tallied, excludedAt }: TaskRecord): TaskReading | "aside"
   const last = tallied.at(-1);
   if (last === undefined) return excludedAt === -1 ? null : "aside";
   return excludedAt > last.index ? "aside" : last;
+}
+
+export function isSaturatedOnReference(pair: Paired, best: number | null): boolean {
+  if (pair.old.length === 0 || !pair.old.every(Boolean)) return false;
+  const rule = pair.objective;
+  if (rule === undefined) return true;
+  const values = rule.old.filter(isNumber);
+  if (values.length !== pair.old.length) return false;
+  if (rule.scale === "unit") {
+    return rule.direction === "higher"
+      ? values.every((value) => value >= 1 - GAP_FLOOR)
+      : values.every((value) => value <= GAP_FLOOR);
+  }
+  return best !== null && !gapAgainst(pair, "old", [best]);
+}
+
+export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 8) {
+  const valid = families.filter((family): family is string => isString(family) && family !== "");
+  const ranked = Object.entries(countBy(valid, (family) => family)).toSorted(([, a], [, b]) => b - a);
+  const [topFamily = null, top = 0] = ranked[0] ?? [];
+  return {
+    total: families.length,
+    distinct: ranked.length,
+    top,
+    topFamily,
+    concentrated: families.length >= minPool && top * 2 > families.length,
+  };
+}
+
+export function firstComparisonDoa(
+  events: readonly LogEvent[],
+  reported: readonly { readonly pairs: readonly Paired[] }[],
+  bests: ReadonlyMap<string, number> = poolOf(events).bests,
+) {
+  const writers = writersOf(events);
+  const firstByTask = new Map<string, { readonly writer: string; readonly doa: boolean }>();
+  for (const { pairs } of reported) {
+    for (const pair of pairs) {
+      if (firstByTask.has(pair.task)) continue;
+      firstByTask.set(pair.task, {
+        writer: writers.get(pair.task) ?? OPENING,
+        doa: isSaturatedOnReference(pair, bests.get(pair.task) ?? null),
+      });
+    }
+  }
+  const byWriter = new Map<string, { readonly doa: number; readonly total: number }>();
+  for (const [writer, rows] of Map.groupBy([...firstByTask.values()], ({ writer: who }) => who)) {
+    byWriter.set(writer, { doa: rows.filter(({ doa }) => doa).length, total: rows.length });
+  }
+  return {
+    totalFirst: firstByTask.size,
+    totalDoa: [...firstByTask.values()].filter(({ doa }) => doa).length,
+    byWriter,
+  };
 }

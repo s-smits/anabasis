@@ -10,7 +10,17 @@
  *   bun tools/campaign/close.ts --name queues --to ~/handover/queues [--harness <letter|digest>]
  *     [--solve <task id>[,<task id>...] [--solver <model> --solver-effort <level> ...]]
  */
-import { barLines, promotionCosts, riskLines, starterIn } from "#src/campaign/climb.ts";
+import {
+  aloneOf,
+  climbReportData,
+  type ControlReading,
+  type Epoch,
+  epochsOf,
+  type FalsePromotion,
+  ORIGINS,
+  starterIn,
+  type StarterRead,
+} from "#src/campaign/climb.ts";
 import { UNSETTLED } from "#src/campaign/comparison.ts";
 import { campaignOf, type Handover } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
@@ -19,18 +29,19 @@ import { copyHarness } from "#src/builder/store.ts";
 import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
+import { gapAgainst, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { endedOf, lastReports, promoted } from "#src/kernel/reports.ts";
-import { billedAll, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
+import { endedOf, lastReports, pairsReported, promoted, type Reported } from "#src/kernel/reports.ts";
+import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { plural } from "#src/meta/text.ts";
+import { plural, tallyText } from "#src/meta/text.ts";
 import { openHarness } from "#src/harness/open.ts";
 import {
   campaignLog,
@@ -53,6 +64,146 @@ const OPTIONS = {
   solve: { type: "string" },
   ...SETTING_OPTIONS,
 } as const;
+
+const ATTEMPT = "promotion attempt";
+const MILESTONE = { promotions: 6 } as const;
+
+function starterClause({ reference, starter_tally: tally, confirmed }: Epoch, starter?: StarterRead): string {
+  if (reference === "starter") return "";
+  if (tally === null) return ", waiting for Starter Pack check";
+  const step = confirmed === true ? "confirmed against Starter Pack" : "no step";
+  const afterWriters = new Set(
+    starter?.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ writer }) => writer),
+  ).size;
+  const pooled = `, vs Starter Pack ${tallyText(tally)} (${step})`;
+  if (starter === undefined) return pooled;
+  const unchosenClause = `, on unseen tasks ${tallyText(starter.unchosen.tally)} (${starter.unchosen.read})`;
+  if (afterWriters === 0) return `${pooled}${unchosenClause}`;
+  const { whole, validity, rest } = starter.origins[ORIGINS[2]];
+  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${starter.after})${unchosenClause}`;
+}
+
+function percent(chance: number): string {
+  if (chance === 0) return "0%";
+  if (chance < 0.001) return "under 0.1%";
+  return chance < 0.1 ? `${(100 * chance).toFixed(1)}%` : `${String(Math.round(100 * chance))}%`;
+}
+
+function controlsClause(risk: FalsePromotion): string {
+  const comparisons =
+    risk.controls === 0
+      ? "no powered A/A control"
+      : `${String(risk.errors)} of ${plural(risk.controls, "powered A/A control")} triggered a false positive (${String(risk.either)} two-sided)`;
+  const tied =
+    risk.tied === 0 ? "" : `, ${String(risk.tied)} of them tied on every task (zero reference variance)`;
+  const incapable =
+    risk.incapable === 0 ? "" : `, plus ${String(risk.incapable)} underpowered at alpha${tied}`;
+  return `${comparisons}${incapable}`;
+}
+
+export function epochLine(epoch: Epoch, called: Called = short, reads: readonly StarterRead[] = []): string {
+  const reference = epoch.reference === "starter" ? "starter" : called(epoch.reference);
+  const readings = epoch.comparisons.map(({ id, reading }) => `${id} ${reading}`).join(", ") || "none";
+  const rung = epoch.nth === 1 ? "as setup (epoch 0)" : `as rung ${String(epoch.nth - 1)} of the climb`;
+  const end = epoch.promoted === null ? "open" : `promoted ${called(epoch.promoted)} ${rung}`;
+  const risk = epoch.falsePromotion;
+  return `epoch ${String(epoch.nth)}: reference ${reference}; ${String(epoch.tasks.length)} tasks admitted; ${plural(epoch.sessions, "Builder session")}; comparisons ${readings}${starterClause(
+    epoch,
+    reads.find(({ session }) => session === epoch.starter_read),
+  )}; ${plural(risk.attempts, ATTEMPT)} under this reference, estimated false-promotion risk ${percent(risk.union)}; ${controlsClause(risk)}; ${end}`;
+}
+
+export function riskLines(events: readonly LogEvent[]): string[] {
+  const epochs = epochsOf(events);
+  const total = Math.min(
+    1,
+    epochs.reduce((sum, { falsePromotion }) => sum + falsePromotion.union, 0),
+  );
+  return [
+    ...epochs.map(({ nth, falsePromotion: risk }) => {
+      const attempts = plural(risk.attempts, ATTEMPT);
+      return `- Epoch ${String(nth)}: ${attempts}, estimated false-promotion risk ${percent(risk.union)}; ${controlsClause(risk)}.`;
+    }),
+    `Campaign-wide estimated false-promotion risk across all epochs: ${percent(total)} (sum of per-epoch estimates capped at 100%, assuming no independence between attempts; an estimate rather than a formal bound).`,
+    "The permutation test assumes each untied task is equally likely to favour either arm under the null; solver drift can violate exchangeability. A/A controls provide an empirical check: each false positive signals noise, although a single event does not establish miscalibration. With 0 false positives in n independent comparisons sharing a common rate, the approximate 95% upper confidence limit is 3/n (the log does not establish those assumptions). These estimates cover recorded attempts only; additional attempts increase cumulative risk.",
+  ];
+}
+
+export function promotionCosts(events: readonly LogEvent[]): ReadonlyMap<string, string> {
+  return new Map(
+    epochsOf(events).flatMap((epoch) => {
+      if (epoch.promoted === null || epoch.to === null) return [];
+      const dollars = billedBetween(events, epoch.from, epoch.to);
+      return [
+        [
+          epoch.promoted,
+          `cost: ${plural(epoch.falsePromotion.attempts, ATTEMPT)} this epoch, across ${plural(epoch.sessions, "Builder session")} and $${dollars.toFixed(2)} billed`,
+        ] as const,
+      ];
+    }),
+  );
+}
+
+function controlCounts(controls: readonly ControlReading[]): string {
+  const able = controls.filter((control) => control.able).length;
+  const steps = controls.filter(({ step }) => step).length;
+  const either = controls.filter((control) => control.either).length;
+  return `${plural(able, "powered A/A control")}: ${String(steps)} one-sided (95% bound ${percent(upperBound(steps, able))}), ${String(either)} two-sided false positives`;
+}
+
+function starterNoiseLine(splitsRead: readonly ControlReading[], judgedCount: number): string {
+  const head = "- Baseline A/A control:";
+  const judgedNote =
+    judgedCount === 0
+      ? ""
+      : `${plural(judgedCount, "judged starter comparison")} excluded (no starter split-arm judge votes)`;
+  if (splitsRead.length === 0) {
+    return `${head} ${judgedNote || "no split-arm starter comparison recorded yet"}. Observational only.`;
+  }
+  const tied = splitsRead.filter((control) => control.tied).length;
+  return `${head} ${plural(splitsRead.length, "split-arm starter comparison")}, ${controlCounts(splitsRead)}, ${String(tied)} tied every task${judgedNote === "" ? "" : `; ${judgedNote}`}. Used by honesty where the reference A/A is unpowered; observational otherwise.`;
+}
+
+function repeatLine(events: readonly LogEvent[], reports: readonly Reported[]): string {
+  const allSame = (values: readonly boolean[]) => new Set(values).size <= 1;
+  const uniform = reports.flatMap((report) => {
+    const pairs = pairsReported(events, report);
+    if (pairs.length === 0 || !pairs.every((pair) => allSame(pair.old) && allSame(pair.fresh))) return [];
+    const measured = pairs.every((pair) => !gapAgainst(pair, "old", []) && !gapAgainst(pair, "fresh", []));
+    return [{ session: report.session, measured }];
+  });
+  const fullyRepeated = uniform.filter(({ measured }) => measured).map(({ session }) => session);
+  const named =
+    fullyRepeated.length === 0 ? "" : ` (${fullyRepeated.join(", ")}, zero split-arm variance on either arm)`;
+  return `- Rollout consistency: in ${plural(uniform.length, "comparison")} both arms had uniform validity across all rollouts per task, and in ${String(fullyRepeated.length)} uniform objective scores as well${named}. Observational only.`;
+}
+
+export function barLines(events: readonly LogEvent[]): string[] {
+  const { reports, splits, controls, epochs, reads } = climbReportData(events);
+  const climbed = epochs.filter(({ nth, reverted }) => nth > 1 && reverted !== true);
+  const reverts = epochs.filter(({ reverted }) => reverted === true).length;
+  const confirmed = climbed.filter((epoch) => epoch.confirmed === true);
+  const unread = climbed.filter(({ starter_tally: tally }) => tally === null).length;
+  const confirmedSessions = new Set(confirmed.map((epoch) => epoch.starter_read));
+  const confirmedReads = reads.filter(({ session }) => confirmedSessions.has(session));
+  const tied = controls.filter((control) => control.tied).length;
+  const fallbacks = new Set(splits.bySession.values());
+  const substituted = controls.filter((control) => fallbacks.has(control)).length;
+  const fallbackNote =
+    substituted === 0
+      ? ""
+      : ` (${plural(substituted, "starter split-arm fallback")} where reference was unpowered)`;
+  const tiedNote =
+    tied === 0
+      ? ""
+      : ` ${String(tied)} of them tied every task (identical reference outcomes across rollouts, unpowered).`;
+  return [
+    `- Climb: ${plural(climbed.length, "promotion")}${reverts === 0 ? "" : ` (${plural(reverts, "revert")})`}, ${String(confirmed.length)} confirmed (milestone: ${String(MILESTONE.promotions)})${confirmedReads.length === 0 ? "" : ` (${aloneOf(confirmedReads)})`}; ${String(climbed.length - confirmed.length - unread)} failed Starter Pack check, ${String(unread)} awaiting Starter Pack check.`,
+    `- Honesty: ${plural(controls.length, "A/A control")}; ${controlCounts(controls)}${fallbackNote}.${tiedNote} Observational; the bar pools a release's.`,
+    starterNoiseLine([...splits.bySession.values()], splits.judgedCount),
+    repeatLine(events, reports),
+  ];
+}
 
 const row = (cells: readonly string[]): string => `| ${cells.join(" | ")} |`;
 

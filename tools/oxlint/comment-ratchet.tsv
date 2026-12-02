@@ -428,7 +428,7 @@ tools/wri/clearance.ts	6
 tools/wri/climb.ts	10
 tools/wri/components.ts	2
 tools/wri/continuity.ts	3
-tools/wri/deliverables.ts	4
+tools/wri/deliverables.ts	2
 tools/wri/derive.ts	22
 tools/wri/drafted.ts	3
 tools/wri/embed.ts	8
@@ -459,7 +459,7 @@ tools/wri/read.ts	6
 tools/wri/record.ts	2
 tools/wri/rejections.ts	2
 tools/wri/restated.ts	2
-tools/wri/run.ts	7
+tools/wri/run.ts	6
 tools/wri/scores.ts	3
 tools/wri/signals.ts	6
 tools/wri/table-timeline.ts	4

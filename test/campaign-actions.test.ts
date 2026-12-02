@@ -1,12 +1,16 @@
 import { describe, expect, it } from "bun:test";
+import { ORIGINS, originSplitSummary } from "../src/campaign/climb.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import type { Plan } from "../src/campaign/state.ts";
+import { type Condition, conditionId } from "../src/kernel/condition.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
+import { comparisonToolErrors } from "../src/kernel/trace.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { solved } from "../tools/campaign/round.ts";
 import { formatCampaignStatus } from "../tools/campaign/campaign-status.ts";
 import {
@@ -361,6 +365,103 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(twoStatus).toContain(
       "2 comparisons with a tally; the last:\n- Harness 22222222 against harness 00000000",
     );
+  });
+
+  it("warns in campaign_status on thin frontier pools and zero-deliverable practice verdicts", () => {
+    const cond: Condition = {
+      contract: "c1",
+      harness: STARTER,
+      task: "t-1",
+      model: "faux/solver",
+      effort: "medium",
+      prices: { "faux/solver": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
+      runtime: {},
+      compaction: "off",
+      solverTools: STARTER,
+      verifierTools: "t1",
+      sandbox: "p1",
+      limits: {
+        wallSeconds: 600,
+        turns: 12,
+        shellDefaultSeconds: 30,
+        shellMaxSeconds: 60,
+        concurrency: 1,
+      },
+      host: "h",
+      side: "test",
+    };
+    const cid = conditionId(cond);
+    const events: LogEvent[] = [
+      ev("exam.drafted", { session: "d-1", draft: { evaluator: "return req.files.length > 0;" } }),
+      ...manyHeld("t", 2),
+      ev("task.state", { version: "t-1", state: "released" }),
+      ev("condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
+      ev("solve.started", { solve: "s-prac", condition: cid }),
+      ev("verdict", { solve: "s-prac", task: "t-1", kind: "fail" }),
+      ev("solve.finished", { solve: "s-prac", ending: { outcome: "fail", kind: "rejected" } }),
+    ];
+    const status = formatCampaignStatus({ events, plan: PLAN }, undefined, AT);
+    expect(status).toContain("Scorable frontier pool is thin (1 <= 10 tasks)");
+    expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
+  });
+
+  it("summarises aggregate starter origin splits and per-arm comparison tool-error rates", () => {
+    const zero = { wins: 0, losses: 0, ties: 0 };
+    const split = (wins: number, losses: number, ties: number) => ({
+      whole: { wins, losses, ties },
+      validity: zero,
+      rest: zero,
+    });
+    expect(
+      originSplitSummary({
+        origins: {
+          [ORIGINS[0]]: split(6, 1, 0),
+          [ORIGINS[1]]: split(0, 0, 0),
+          [ORIGINS[2]]: split(1, 5, 2),
+        },
+      }),
+    ).toBe("chosen 6-1-0, unseen written-after 1-5-2");
+
+    const baseCond = (harness: string): Condition => ({
+      contract: "c1",
+      harness,
+      task: "t-0",
+      model: "faux/solver",
+      effort: "medium",
+      prices: { "faux/solver": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
+      runtime: {},
+      compaction: "off",
+      solverTools: harness,
+      verifierTools: "t1",
+      sandbox: "p1",
+      limits: {
+        wallSeconds: 600,
+        turns: 12,
+        shellDefaultSeconds: 30,
+        shellMaxSeconds: 60,
+        concurrency: 1,
+      },
+      host: "h",
+      side: "test",
+    });
+    const oldCond = baseCond(STARTER);
+    const freshCond = baseCond(H1);
+    const oldId = conditionId(oldCond);
+    const freshId = conditionId(freshCond);
+    const events: LogEvent[] = [
+      ev("condition.recorded", { id: oldId, condition: requireJsonValue(oldCond) }),
+      ev("condition.recorded", { id: freshId, condition: requireJsonValue(freshCond) }),
+      ev("comparison.started", { session: "g-1", old: STARTER, fresh: H1, starter: STARTER }),
+      ev("solve.started", { solve: "s-old", comparison: "g-1", condition: oldId }),
+      ev("solve.started", { solve: "s-fresh", comparison: "g-1", condition: freshId }),
+      ev("solve.call", { solve: "s-old", tool: "bash", isError: false }),
+      ...Array.from({ length: 10 }, (_, i) =>
+        ev("solve.call", { solve: "s-fresh", tool: "bash", isError: i < 3 }),
+      ),
+    ];
+    const rates = comparisonToolErrors(events, "g-1");
+    expect(rates.reference).toEqual({ calls: 1, errors: 0 });
+    expect(rates.candidate).toEqual({ calls: 10, errors: 3 });
   });
 
   it("pins campaign-terms opened, idleOf, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {

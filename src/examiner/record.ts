@@ -1,7 +1,9 @@
 import { carriedBy, GAP_FLOOR, gainOver, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
-import { familySizes, proposalsOf } from "../kernel/history.ts";
+import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
+  familyConcentration,
+  firstComparisonDoa,
   lastReports,
   objectiveCeiling,
   type Outcome,
@@ -473,6 +475,39 @@ function shouldSkipTask(
   );
 }
 
+function supplyHealthLines(given: {
+  readonly events: readonly LogEvent[];
+  readonly reports: readonly Reported[];
+  readonly pairsOf: (report: Reported) => Paired[];
+  readonly bests: ReadonlyMap<string, number>;
+  readonly saturatedHeld: readonly string[];
+  readonly heldFamilies: readonly string[];
+}): string[] {
+  const { events, reports, pairsOf, bests, saturatedHeld, heldFamilies } = given;
+  const doa = firstComparisonDoa(
+    events,
+    reports.map((report) => ({ pairs: pairsOf(report) })),
+    bests,
+  );
+  const byWriter = [...doa.byWriter]
+    .filter(([writer, { total }]) => writer !== OPENING && total > 0)
+    .map(([writer, { doa: dead, total }]) => `${writer}: ${String(dead)}/${String(total)} DOA`);
+  const conc = familyConcentration(heldFamilies);
+  return [
+    ...(byWriter.length > 0 ? [`First-comparison DOA on reference: ${byWriter.join(", ")}.`] : []),
+    ...(saturatedHeld.length > 0
+      ? [
+          `Saturated held tasks ready to retire (${String(saturatedHeld.length)}): ${saturatedHeld.join(", ")}.`,
+        ]
+      : []),
+    ...(conc.concentrated && conc.topFamily !== null
+      ? [
+          `Held-pool family concentration: ${conc.topFamily} holds ${String(conc.top)}/${String(conc.total)} held tasks across ${String(conc.distinct)} ${conc.distinct === 1 ? "family" : "families"}.`,
+        ]
+      : []),
+  ];
+}
+
 export function taskHistory(
   events: readonly LogEvent[],
   tasks: readonly Pick<Task, "taskId" | "family">[],
@@ -515,21 +550,30 @@ export function taskHistory(
   const lines = new Map<string, string[]>();
   const listed: string[] = [];
   const metricRows: JsonObject[] = [];
+  const saturatedHeld: string[] = [];
+  const heldFamilies: string[] = [];
   for (const task of tasks) {
     const version = proposals.get(task.taskId)?.version ?? "";
     const state = states.get(version);
     if (shouldSkipTask(state, task.taskId, version, calibrated, compared)) continue;
+    const ans = answered.get(version);
     const row = formatTaskEntry({
       task,
       version,
       state,
       pool,
-      ans: answered.get(version),
+      ans,
       fault: faulted.get(task.taskId),
       flaggedReason: flagged.get(version),
       starterTrace: starterTraces.get(version),
       budget,
     });
+    if (state === "held") {
+      heldFamilies.push(task.family);
+      if (row.block === "reference-every" && ans?.codeRoom !== null && (ans?.codeRoom ?? 1) < GAP_FLOOR) {
+        saturatedHeld.push(task.taskId);
+      }
+    }
     if (row.block !== "practice") listed.push(version);
     lines.set(row.heading, [...(lines.get(row.heading) ?? []), row.line]);
     metricRows.push(row.metric);
@@ -540,10 +584,22 @@ export function taskHistory(
     answered,
     budget,
   });
+  const health =
+    after === undefined || stood !== null
+      ? supplyHealthLines({
+          events,
+          reports: currentReports,
+          pairsOf,
+          bests: pool.bests,
+          saturatedHeld,
+          heldFamilies,
+        })
+      : [];
   const reviews =
     [
       after === undefined && stood === null ? calibrationLine(ran, verdicts) : null,
       after === undefined || stood !== null ? reviewInventoryLine(events) : null,
+      ...health,
     ]
       .filter(isString)
       .join("\n") || null;

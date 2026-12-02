@@ -21,7 +21,7 @@
  *   bun tools/wri/wri.ts grade --log .ana/d2/truss/log.jsonl --task <taskId> --answer <file> [--set <path>=<json>]...
  *   bun tools/wri/wri.ts grade --log <log> --solve <id> [--set <path>=<json>]...
  *   bun tools/wri/wri.ts grade --log <log> --answers <dir>
- *   bun tools/wri/wri.ts derive (--log <log>[,<log>...] | --all) [--verbose] [--force] [--no-embed]
+ *   bun tools/wri/wri.ts derive (--log <log>[,<log>...] | --all) [--verbose] [--force]
  *   bun tools/wri/wri.ts reader <name> --log <log>
  *   bun tools/wri/wri.ts index [--root <dir>] [--out <file>]
  */
@@ -52,7 +52,6 @@ import {
   overviewText,
   READERS,
   readerOutput,
-  readersOf,
   sourceOf,
 } from "./derive.ts";
 import { logAcross } from "../runs/snapshots.ts";
@@ -91,7 +90,7 @@ import {
 import { INVESTIGATION, investigationIndex, LAUNCH, OVERVIEW, REPORTS, SHARED } from "./index.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { overview } from "./read.ts";
-import { buildPackets, joinPackets, grade } from "./packets.ts";
+import { grade } from "./drafted.ts";
 
 interface Investigation {
   readonly out: string;
@@ -102,7 +101,7 @@ interface Investigation {
 const REPO = resolve(import.meta.dir, "..", "..");
 const REGRESSIONS = "regressions.txt";
 const USAGE =
-  "usage: bun run wri check | regressions | read | climb | trajectory | backtrack | start | lanes | collect | report | record | synthesis | findings | grade | derive | reader | index | packets";
+  "usage: bun run wri check | regressions | read | climb | trajectory | backtrack | start | lanes | collect | report | record | synthesis | findings | grade | derive | reader | index";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -127,11 +126,8 @@ const { values, positionals } = parseArgs({
     all: { type: "boolean" },
     verbose: { type: "boolean" },
     force: { type: "boolean" },
-    "no-embed": { type: "boolean" },
     snapshot: { type: "boolean" },
     grades: { type: "string" },
-    graders: { type: "string" },
-    join: { type: "boolean" },
     hours: { type: "string" },
     window: { type: "string" },
     until: { type: "string" },
@@ -164,7 +160,7 @@ async function derived(logs: readonly string[]): Promise<{ done: Derived[]; line
   const root = derivedOf(REPO);
   const done: Derived[] = [];
   // One campaign at a time: the job that runs this shares its host with live campaigns.
-  const readers = readersOf(values);
+  const readers = READERS;
   for (const log of logs) {
     done.push(await derive(log, { root, repo: REPO, force: values.force === true, readers }));
   }
@@ -660,20 +656,6 @@ async function main(): Promise<number> {
               .join("\n"),
           );
     console.log(trajectoryText(campaigns, { grades, hours: values.hours?.split(",").map(Number) ?? HOURS }));
-    return 0;
-  }
-  if (verb === "packets") {
-    needed("out");
-    const out = values.out ?? "";
-    const lines =
-      values.join === true
-        ? joinPackets(out, read)
-        : buildPackets(
-            resolvedLogs.map((log) => ({ name: nameOf(log), log, events: read(log) })),
-            out,
-            Number(values.graders ?? 2),
-          );
-    console.log(lines.join("\n"));
     return 0;
   }
   const steps = { start, lanes, collect, report: reportCheck, record, synthesis };

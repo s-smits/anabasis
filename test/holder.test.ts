@@ -19,7 +19,8 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { dropCutWrites, held, hold, release } from "../src/meta/holder.ts";
-import { CUT_PART } from "../tools/wri/embed.ts";
+
+const CUT_PART = /\.tmp\.(\d+)\.[^.]+$/u;
 
 const scratches: string[] = [];
 const scratch = (): string => {

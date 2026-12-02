@@ -8,11 +8,9 @@ import { campaignName } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/print.ts";
 import { conditionLines } from "#skills/campaign-mechanics/scripts/conditions.ts";
 import { campaignEnding, endingLines } from "#skills/campaign-mechanics/scripts/ending.ts";
-import { drawLines } from "#skills/comparison-reading/scripts/draw.ts";
-import { readingLines, ZONE_HEADER, zoneRows } from "#skills/comparison-reading/scripts/reading.ts";
+import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
-import { formatBuilderView } from "#skills/design-and-seats/scripts/builder-view.ts";
-import { examinerCounts, examinerEach } from "#skills/design-and-seats/scripts/examiner-view.ts";
+import { examinerEach } from "#skills/design-and-seats/scripts/examiner-view.ts";
 import { ambitionLines } from "#skills/examiner-complexity/scripts/ambition.ts";
 import { csvLines, draftRows as examRows, EXAMS_HEADER } from "#skills/examiner-complexity/scripts/exams.ts";
 import { lastHost } from "#src/kernel/condition.ts";
@@ -35,23 +33,22 @@ import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
-import { atCommit, CLI, logEvents, readNamed } from "#tools/runs/registry.ts";
 import { degradationLines } from "#tools/runs/alerts.ts";
-import { receipts } from "#tools/runs/receipt.ts";
 import { hostOf } from "#tools/runs/manage.ts";
-import { aimRows, practiceRows, tasksLines } from "./tasks.ts";
-import { callRows, sequenceRows } from "./calls.ts";
-import { climbText, transferRows, epochSpendLines, executionRows } from "./climb.ts";
+import { receipts } from "#tools/runs/receipt.ts";
+import { atCommit, CLI, logEvents, readNamed } from "#tools/runs/registry.ts";
+import { callRows } from "./calls.ts";
+import { climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
-import { continuityRows } from "./signals.ts";
 import { draftRows } from "./drafted.ts";
 import { indexOf } from "./folds.ts";
-import { gamingRows, nameRows, portabilityRows } from "./names.ts";
 import { WRI } from "./index.ts";
+import { gamingRows, nameRows, portabilityRows } from "./names.ts";
 import { pairRows, scoreRows } from "./pairs.ts";
 import { overview, rendered } from "./read.ts";
 import { checkRows, deliverableRows, programOnDisk, rejectionRows } from "./rejections.ts";
-import { launchLines } from "./table-timeline.ts";
+import { continuityRows } from "./signals.ts";
+import { aimRows, nearnessRows, practiceRows, tasksLines } from "./tasks.ts";
 
 interface Parsed {
   readonly log: string;
@@ -73,7 +70,6 @@ interface About {
   readonly name: string;
   /** What its file holds, in a line a lane's prompt prints beside the file's name (`derivedMap`). */
   readonly answers: string;
-  readonly embeds?: boolean;
   /** Whether it finds its campaign by name, reading whichever log the registry gives that name
    *  (`readerOutput`). */
   readonly named?: boolean;
@@ -249,26 +245,6 @@ export const READERS: readonly Reader[] = [
   ),
   at(
     namedReader(
-      "view",
-      "`runs view`: each session and comparison, the epochs, the five factors' lines, the table's move",
-      CLI,
-      ["view"],
-    ),
-    [ENDED],
-    /^(?!reader )\S+ /,
-  ),
-  at(
-    namedReader(
-      "loop",
-      "the WRI2P2 step this run stands at and what it owes next",
-      `${SKILLS}/run-improvement-campaign/scripts/wri2p2.ts`,
-      [],
-    ),
-    [PROMOTED, ENDED],
-    /^\S+ · /,
-  ),
-  at(
-    namedReader(
       "source",
       "each launch's commit, whether clean, load, Python, and the flags that differ between launches",
       CLI,
@@ -276,28 +252,6 @@ export const READERS: readonly Reader[] = [
     ),
     ["campaign.opened"],
     /^run-\d+ /,
-  ),
-  at(
-    namedReader(
-      "cost",
-      "dollars recorded and repriced, a promotion and a confirmed promotion, on one meter",
-      `${TUNER}/table.ts`,
-      ["--name"],
-      ["--rows", "cost", "--format", "tsv"],
-    ),
-    [PROMOTED, ENDED],
-    /^\S+\t\d{4}-\d\d-\d\d\t/,
-  ),
-  at(
-    namedReader(
-      "table",
-      "this run's row of the release table: setting, promotions, hours, dollars",
-      `${TUNER}/table.ts`,
-      ["--name"],
-      ["--rows", "runs", "--format", "tsv"],
-    ),
-    [PROMOTED, ENDED],
-    /^(?!run\t)\S+\t/,
   ),
   at(
     {
@@ -330,26 +284,6 @@ export const READERS: readonly Reader[] = [
   },
   at(
     {
-      name: "draw",
-      answers:
-        "the held-out pool, the next comparison's draw, admission's floor, the smallest tallies that step",
-      read: ({ events }) => drawLines(events),
-    },
-    [STARTED, EXAMINED],
-    /^(held-out pool|next comparison|admission)/,
-  ),
-  {
-    name: "builder-view",
-    answers: "what the Builder's next opening would be told",
-    read: ({ events }) => formatBuilderView(events),
-  },
-  {
-    name: "examiner-view",
-    answers: "what the Examiner's next opening would be told",
-    read: ({ events }) => examinerCounts(events),
-  },
-  at(
-    {
       name: "ambition",
       answers:
         "hours, solves and dollars to the first comparison and promotion; each Examiner session's yield",
@@ -362,18 +296,6 @@ export const READERS: readonly Reader[] = [
     answers: "one row a session and task family: drafts, held, refused, no room, proved",
     read: ({ log, events }) => [EXAMS_HEADER, ...csvLines(campaignName(log), examRows(events, "grouped"))],
   },
-  at(
-    {
-      name: "zone",
-      answers:
-        "per comparison, tasks the reference answers never, in some solves or always, and untied by what",
-      read: ({ log, events }) => [
-        ZONE_HEADER,
-        ...zoneRows(campaignName(log), events).map((row) => row.join("\t")),
-      ],
-    },
-    [REPORTED],
-  ),
   at(
     {
       name: "deliverables",
@@ -427,11 +349,6 @@ export const READERS: readonly Reader[] = [
     },
     [BUILT, EXAMINED, REPORTED],
   ),
-  {
-    name: "launches",
-    answers: "each launch beside its stretch of the log: last event, steps left open, killed endings, gap",
-    read: ({ log, events }) => launchLines(log, events),
-  },
   {
     name: "aim",
     answers:
@@ -513,11 +430,6 @@ export const READERS: readonly Reader[] = [
     answers: "per harness, side and program: calling solves, calls, errors and non-zero exits",
     read: ({ events }) => callRows(events, EVERY_CALL),
   },
-  {
-    name: "sequences",
-    answers: "test-side passes by family and harness: distinct program sequences and the commonest's share",
-    read: ({ events }) => sequenceRows(events, EVERY_CALL),
-  },
   at(
     {
       name: "epoch-spend",
@@ -529,16 +441,9 @@ export const READERS: readonly Reader[] = [
     /^economy summary:/,
   ),
   {
-    name: "restated",
-    answers: "which Referee reasons say the same thing",
-    args: (log) => ["tools/wri/embed.ts", "restated", log],
-    embeds: true,
-  },
-  {
     name: "nearness",
-    answers: "how alike each session's tasks read to earlier ones: wording, never dependence",
-    args: (log) => ["tools/wri/embed.ts", "nearness", log],
-    embeds: true,
+    answers: "word 3-gram Jaccard overlap between each task and earlier ones",
+    read: ({ events }) => nearnessRows(events),
   },
   at(
     {
@@ -563,20 +468,12 @@ export const READERS: readonly Reader[] = [
     args: (log) => [`${SKILLS}/harness-audit/scripts/harness-versions.ts`, log],
   },
   {
-    name: "chain",
-    answers: "the harness lineage with outcomes withheld, for a blind review",
-    args: (log) => [`${SKILLS}/harness-audit/scripts/harness-versions.ts`, log, "--blind"],
-  },
-  {
     name: "history",
     answers:
       "same-domain version-over-version backtracking weighted by release gap (direct/near runs with stored syntheses & outside reads, mid cohort rollups, distant background)",
     args: (log) => [WRI, "backtrack", "--log", log],
   },
 ];
-
-export const readersOf = (flags: { readonly "no-embed"?: boolean | undefined }): readonly Reader[] =>
-  flags["no-embed"] === true ? READERS.filter(({ embeds }) => embeds !== true) : READERS;
 
 /** The log at `log`, parsed at the first reader that asks and kept for the rest. */
 export function sourceOf(log: string, repo: string): Source {

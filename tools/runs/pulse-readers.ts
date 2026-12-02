@@ -99,7 +99,7 @@ interface Found {
 const TRIGGER_LINE = /^([A-Z][A-Z0-9 -]*[A-Z0-9]) \(lane (\d+)\): (.*)$/;
 
 export const storeOf = (cwd: string): string => join(mainTree(cwd), ".ana", "pulse", "moments");
-export const folderOf = (store: string, log: string) => join(store, sha256(log).slice(0, 16));
+const folderOf = (store: string, log: string) => join(store, sha256(log).slice(0, 16));
 const short = (line: string) => line.replaceAll(/\s+/g, " ").trim().slice(0, 200);
 const loadNow = () => loadavg()[0] ?? 0;
 const jsonIn = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "null");

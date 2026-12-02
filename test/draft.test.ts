@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { ANSWERS, type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import { type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults } from "../src/kernel/acceptance.ts";
@@ -557,7 +557,7 @@ describe.concurrent("staging and offline reading", () => {
     expect(partialRead.read?.reading.notes).toEqual([]);
   });
 
-  it("excuses a raised note by a keyed, reasoned row of the drafting home's answers, from a home without a toolchain", async () => {
+  it("surfaces flat rubric notes cleanly without an answers.tsv excuse channel", async () => {
     const noted: Draft = {
       ...SOUND,
       objective: {
@@ -578,16 +578,9 @@ describe.concurrent("staging and offline reading", () => {
         "};",
       ].join("\n"),
     };
-    const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-answers-")));
-    const why = "constant-item is measured against a separate quality invariant";
-    writeFileSync(join(home, ANSWERS), `flat:constant-item\t${why}\n \tno key\nflat:accuracy\t \n`);
-    const { faults, read: answered } = await draftReading(join(root, "answered"), noted, 2, home);
-    rmSync(home, { recursive: true, force: true });
+    const { faults, read: notedRead } = await draftReading(join(root, "noted-flat"), noted, 2);
     expect(faults).toEqual([]);
-    expect(answered?.reading.notes).toEqual([]);
-    expect(answered?.reading.answered.map(({ finding, why: reason }) => [finding, reason])).toEqual([
-      ["flat:constant-item", why],
-    ]);
+    expect(notedRead?.reading.notes.some((note) => note.startsWith("[flat:constant-item]"))).toBe(true);
   });
 
   it("dispatches declared host tools via host-tools.json manifest, keeps drafted checks author-decided, pins real binaries, and refuses missing/undeclared tools", async () => {
@@ -1351,7 +1344,8 @@ describe.concurrent("campaign draft lifecycle", () => {
         ],
       },
     };
-    expect(draftFaults(mixedDraft)[0]).toContain("cannot mix code and judge items");
+    expect(draftFaults(mixedDraft)).toEqual([]);
+    expect(draftFaults(mixedDraft, "code-only")[0]).toContain("first-party judging reviewer");
     const judgedDraft: Draft = {
       ...SILENT,
       objective: {

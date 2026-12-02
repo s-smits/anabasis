@@ -480,7 +480,7 @@ describe("what the probes find each input does (probeReading)", () => {
         ? { kind: "pass", objective, scores: { acc: objective } }
         : { kind: "pass", objective };
     };
-  const readWorld = (world: World, answers?: ReadonlyMap<string, string>) => {
+  const readWorld = (world: World) => {
     const table = world.files === "one line" ? "x" : TABLE;
     const files =
       world.files === "none"
@@ -517,7 +517,6 @@ describe("what the probes find each input does (probeReading)", () => {
       controls: [...IDS.map((id) => control(id, `ex-00${String(id)}`)), control(1, "")],
       found: () => true,
       width: 2,
-      ...keyIfDefined("answers", answers),
     });
   };
   const expected = (world: World): string[] => {
@@ -540,7 +539,6 @@ describe("what the probes find each input does (probeReading)", () => {
   };
 
   it("names exactly the planted blindness in every world of task, hidden, files and judge", async () => {
-    const rng = prng(20_261_130);
     const worlds = DIMS.task.flatMap((task) =>
       DIMS.hidden.flatMap((hidden) =>
         DIMS.files.flatMap((files) => DIMS.judge.map((judge): World => ({ task, hidden, files, judge }))),
@@ -560,29 +558,6 @@ describe("what the probes find each input does (probeReading)", () => {
       "note hidden",
       "note unprobed",
     ]);
-    const keyOf = (kind: string) => kind.split(" ").slice(1).join(":");
-    const answering = await Promise.all(
-      seen
-        .filter((_, at) => at % 3 === 0)
-        .map(async ([world, kinds]) => {
-          const told = kinds.filter(() => rng.int(2) === 0);
-          const answers = new Map(
-            [...told, "fault stale"].map((kind) => [keyOf(kind), "the exam is sound here"] as const),
-          );
-          const read = await readWorld(world, answers);
-          const answered = read.answered.map(({ finding, why }) => `${finding} ${why}`).toSorted();
-          const excused = told.filter((kind) => kind.startsWith("note "));
-          const owed: [string[], string[]] = [
-            [
-              ...kinds.filter((kind) => !excused.includes(kind)),
-              ...(told.some((kind) => kind.startsWith("fault ")) ? ["note answers"] : []),
-            ].toSorted(),
-            excused.map((kind) => `${keyOf(kind)} the exam is sound here`).toSorted(),
-          ];
-          return [world, [kindsOf(read), answered], owed] as const;
-        }),
-    );
-    for (const [world, got, owed] of answering) expect([world, got]).toEqual([world, owed]);
   });
 });
 

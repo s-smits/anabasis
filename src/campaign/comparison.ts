@@ -16,6 +16,7 @@ import {
   judgedPairs,
   judgeIn,
   type JudgeWeights,
+  needsTieBreak,
   wholePoints,
 } from "../kernel/compare.ts";
 import { settingId } from "../kernel/condition.ts";
@@ -305,8 +306,10 @@ export function judgingLeft(all: readonly LogEvent[], fixed: Fixed) {
       pairs.map(({ task }) => task),
     ),
   ];
-  return asked.flatMap(({ task, fresh, old, solves, judged }) => {
+  return asked.flatMap((pair) => {
+    const { task, fresh, old, solves, judged } = pair;
     if (solves === undefined || judged === undefined) return [];
+    if (judged.weights.tieBreak === true && !needsTieBreak(pair)) return [];
     const cast = new Set(judged.votes.map((vote) => `${String(vote.fresh)}:${String(vote.old)}`));
     return judgedPairs(`${fixed.id}:${task}`, solves, { fresh, old }).flatMap(([f, o]) =>
       cast.has(`${String(f)}:${String(o)}`)

@@ -13,6 +13,7 @@ import type { Reader } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
   JUDGE_STEP,
+  type JudgeWeights,
   type ObjectiveRule,
   objectiveRuleOf,
   scoresIn,
@@ -484,9 +485,7 @@ export async function comparedOn(
   const packageOf = packaged(campaign);
   const events = read(campaign.log, TRACE_KINDS);
   const judges = reviewers ?? (seats.judge === undefined ? null : campaign.reviewers(seats.judge));
-  const pureJudged =
-    hasJudge(campaign.contract.objective) && codeObjective(campaign.contract.objective) === undefined;
-  if (seats.paid && pureJudged) {
+  if (seats.paid && hasJudge(campaign.contract.objective)) {
     if (judges === null) {
       throw new Error("name --reviewer: a paid judged comparison needs a first-party judging reviewer");
     }
@@ -517,9 +516,13 @@ function judgingOf(
   reviewers: Reviewers,
   packageOf: (version: string) => TaskPackage,
 ): Judging | undefined {
-  if (!hasJudge(contract.objective) || codeObjective(contract.objective) !== undefined) return undefined;
+  if (!hasJudge(contract.objective)) return undefined;
+  const weights: JudgeWeights =
+    codeObjective(contract.objective) === undefined
+      ? { code: 0, judge: 1, step: JUDGE_STEP }
+      : { code: 1, judge: 1, step: JUDGE_STEP, tieBreak: true };
   return {
-    weights: { code: 0, judge: 1, step: JUDGE_STEP },
+    weights,
     reviewer: reviewers.reviewer,
     pair: (version, asked, kill) => reviewers.pair(packageOf(version), asked, kill),
   };

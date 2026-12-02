@@ -74,7 +74,6 @@ interface DraftingTerms {
   ) => Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }>;
 }
 
-export const ANSWERS = "answers.tsv";
 const EXAMPLES = 3;
 const EVALUATOR_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
 const OUTSIDE = [
@@ -201,7 +200,7 @@ const draftParameters = (lane: RubricLane) =>
             minItems: 1,
             description:
               lane === "judged"
-                ? 'Weighted `[0, 1]` rubric items (`quantity` + `direction: "higher"` required): either `code` items mapped to `scores[id]`, or one `kind: "judge"` item (20-220 char `criterion`, never id `"holistic"`) when no mechanical code objective exists. Do not mix `code` and `judge` items.'
+                ? 'Weighted `[0, 1]` rubric items (`quantity` + `direction: "higher"` required): `code` items mapped to `scores[id]`, plus at most one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`). Code items decide whenever arms differ by `>= 1%`; the judge runs only on valid code ties (or alone when no code items exist).'
                 : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
           }),
         ),
@@ -219,7 +218,7 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
 const LANE_CHOICE =
-  'Scoring lane: express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` deterministic (`kind: "code"`) items in `scores` (or a single deterministic `objective` export); use a single `kind: "judge"` item (one-line `criterion`, 20-220 chars, never id `"holistic"`) strictly for purely qualitative prose domains where no deterministic objective exists. Never mix `code` and `judge` items in one contract.';
+  'Scoring lane: express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` deterministic (`kind: "code"`) items in `scores` (or a single deterministic `objective` export). Add at most one `kind: "judge"` focus item (one-line `criterion`, 20-220 chars, never id `"holistic"`) either alone for purely qualitative domains, or alongside `code` items in mixed domains where deterministic checks can saturate while substantive analytical quality still separates answers: code items decide whenever arms differ by `>= 1%`, and the pairwise judge breaks valid code ties.';
 const LANE_CODE =
   'Scoring lane: this campaign has no judging reviewer—express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` deterministic (`kind: "code"`) items in `scores` (or a single deterministic `objective` export).';
 
@@ -571,11 +570,7 @@ export function drafting(
             `The ${kind} does not stand. ${plural(faults.length, "fault")}:`,
             ...faults.map((fault) => `- ${fault}`),
             ...(notes.length > 0
-              ? [
-                  "Notes, which refuse nothing alone:",
-                  ...notes.map((note) => `- ${note}`),
-                  `Where a note misreads a sound exam, add the line \`<key><tab><why>\` to ${ANSWERS} in your home; the reviewer reads each answer with its reason.`,
-                ]
+              ? ["Notes, which refuse nothing alone:", ...notes.map((note) => `- ${note}`)]
               : []),
             left > 0
               ? `Mend them and put the whole ${kind} again. This session can put ${plural(left, `more ${kind}`)}.`

@@ -194,12 +194,7 @@ function draftAuditGate(given: {
         tasks: seen.tasks,
         controls: seen.controls,
         ...keyIfDefined("calibration", calibration),
-        notes: [
-          ...seen.reading.notes,
-          ...seen.reading.answered.map(
-            ({ finding, text, why }) => `the author answered [${finding}] ${text} — saying: ${why}`,
-          ),
-        ],
+        notes: [...seen.reading.notes],
         priorFindings: unverified,
         verifiedFixed,
         audited: seen.checker.checks,

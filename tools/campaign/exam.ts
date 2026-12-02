@@ -3,7 +3,7 @@
  * laid out as a stored one is, so every command reads it as it reads a v1 bundle.
  */
 import { refuseNamingHome } from "#src/builder/store.ts";
-import { ANSWERS, type Draft, draftOf } from "#src/examiner/draft.ts";
+import { type Draft, draftOf } from "#src/examiner/draft.ts";
 import { readChecker } from "#src/kernel/acceptance.ts";
 import { contractHash } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -15,15 +15,7 @@ import {
   readBrief,
 } from "#src/kernel/verify.ts";
 import { CHECK_BRIEF, EVALUATOR_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "#src/meta/filesystem.ts";
+import { cpSync, existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -180,18 +172,6 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
  * load or a missing wall is told as a fault too, since the draft's author is in the session and can
  * mend the first. The session reads the draft's shape first (`draftFaults`).
  */
-function answersIn(home: string | undefined): Map<string, string> {
-  const file = home === undefined ? "" : join(home, ANSWERS);
-  const rows = existsSync(file) ? readFileSync(file, "utf8").split("\n") : [];
-  return new Map(
-    rows.flatMap((row) => {
-      const [key = "", ...why] = row.split("\t");
-      const reason = why.join("\t").trim();
-      return key.trim() === "" || reason === "" ? [] : [[key.trim(), reason] as const];
-    }),
-  );
-}
-
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
     const { bundle, checks } = stageExam(dir, draft, sourceHome);
@@ -207,7 +187,6 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       controls,
       found: toolOnPath(bundle),
       width,
-      answers: answersIn(sourceHome),
     });
     // The checker as `openCampaign` opens it, so one frozen here is the one it runs.
     const checker = { contract: contractHash(contract), checks: hashJsonValue(checkProgramVersion(checks)) };

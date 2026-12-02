@@ -36,8 +36,7 @@ const CONTRACT: Contract = {
     direction: "higher",
     scale: "unit",
     items: [
-      { id: "cites", weight: 3, kind: "judge", criterion: "The memo cites the figures the request gives." },
-      { id: "plain", weight: 1, kind: "judge", criterion: "The memo is written in plain language." },
+      { id: "cites", weight: 1, kind: "judge", criterion: "The memo cites the figures the request gives." },
     ],
   },
 };
@@ -87,10 +86,6 @@ async function judged(said: Said, first = "s-strong", second = "s-weak") {
 
 const answerA = (shown: string) => shown.slice(shown.indexOf("Answer A:"), shown.indexOf("Answer B:"));
 const allSame = (better: "A" | "B" | "neither", reason = "r") => ({
-  cites: better,
-  cites_reason: reason,
-  plain: better,
-  plain_reason: reason,
   holistic: better,
   holistic_reason: reason,
 });
@@ -106,29 +101,22 @@ describe("the pairwise judge", () => {
       expect(pair).toMatchObject({ solve: first, old: second, judge: sign, holistic: sign, disagreed: [] });
     }
     const { pair } = await judged(() => allSame("A", "r".repeat(2000)));
-    expect(pair).toMatchObject({ judge: 0, holistic: 0, disagreed: ["cites", "plain", "holistic"] });
+    expect(pair).toMatchObject({ judge: 0, holistic: 0, disagreed: ["holistic"] });
   });
 
-  it("weights criteria as the contract does, counts a tie in both orders as agreement and a half-swap as disagreement", async () => {
-    const split: Said = (shown) => ({
-      cites: answerA(shown).includes(STRONG) ? "A" : "B",
-      cites_reason: "r",
-      plain: "neither",
-      plain_reason: "r",
-      holistic: "neither",
-      holistic_reason: "r",
-    });
-    const { pair } = await judged(split);
+  it("counts a holistic tie in both orders as agreement and a half-swap as disagreement", async () => {
+    const { pair } = await judged(() => allSame("neither"));
     expect(pair).toMatchObject({
-      judge: 3 / 4,
+      judge: 0,
       holistic: 0,
-      criteria: { cites: 1, plain: 0, holistic: 0 },
+      criteria: { holistic: 0 },
       disagreed: [],
     });
     const half: Said = (shown) => allSame(answerA(shown).includes(STRONG) ? "A" : "neither");
     expect((await judged(half)).pair).toMatchObject({
       judge: 0.5,
-      disagreed: ["cites", "plain", "holistic"],
+      holistic: 0.5,
+      disagreed: ["holistic"],
     });
   });
 

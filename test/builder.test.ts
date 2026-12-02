@@ -59,6 +59,7 @@ const BUILD_CALL = "build.call";
 const BUILD_FINISHED = "build.finished";
 const SOLVE_STARTED = "solve.started";
 const SOLVE_FINISHED = "solve.finished";
+const FEASIBLE = "task.feasible";
 const READ_TRACE = "read_trace";
 const READ_OPENING = "read_opening";
 const WRITE_FILE = "write";
@@ -594,7 +595,7 @@ describe.concurrent("a Builder session", () => {
     };
     const { log } = s.request;
     append(log, "verdict", { solve: "s-1", kind: "pass", answer: { answer: 6 }, objective: 2.5 });
-    append(log, "task.feasible", {
+    append(log, FEASIBLE, {
       version: "v1",
       session: "x-1",
       answer: { answer: 6 },
@@ -992,7 +993,7 @@ describe.concurrent("a Builder session", () => {
       ...CONTRACT,
       objective: { quantity: "cost", direction: "lower" },
     });
-    append(measured.request.log, "task.feasible", {
+    append(measured.request.log, FEASIBLE, {
       version: "v1",
       session: "x-1",
       answer: { answer: "1" },
@@ -1029,7 +1030,7 @@ describe.concurrent("a Builder session", () => {
       { ...CONTRACT, objective: { quantity: "cost", direction: "lower" } },
     );
     const { log } = s.request;
-    append(log, "task.feasible", {
+    append(log, FEASIBLE, {
       version: "v1",
       session: "x-1",
       answer: { answer: "1" },
@@ -1110,7 +1111,7 @@ describe.concurrent("a Builder session", () => {
       ...CONTRACT,
       objective: { quantity, direction: "lower" },
     });
-    append(s.request.log, "task.feasible", {
+    append(s.request.log, FEASIBLE, {
       version: "v1",
       session: "x-1",
       answer: { answer: "1" },
@@ -1126,7 +1127,7 @@ describe.concurrent("a Builder session", () => {
     expect(last.split(quantity)).toHaveLength(2);
   });
 
-  it("qualifies practice bands as code-scored when the contract mixes judged items, without leaking criteria", async () => {
+  it("hides judged criteria from Builder and omits code-scored bands on a pure-prose contract", async () => {
     const criterion = "SECRET-CRITERION-NEVER-SHOWN-TO-BUILDER";
     const contract: Contract = {
       ...CONTRACT,
@@ -1134,15 +1135,12 @@ describe.concurrent("a Builder session", () => {
         quantity: "quality",
         direction: "higher",
         scale: "unit",
-        items: [
-          { id: "accuracy", weight: 1 },
-          { id: "clarity", weight: 1, kind: "judge", criterion },
-        ],
+        items: [{ id: "clarity", weight: 1, kind: "judge", criterion }],
       },
     };
     const steps = [call("practice", { tasks: ["t-1", "t-1"] }), call(READ_OPENING, {}), finish];
     const s = await setup(steps, [], false, CHECK, contract);
-    append(s.request.log, "task.feasible", {
+    append(s.request.log, FEASIBLE, {
       version: "v1",
       session: "x-1",
       answer: { answer: "1" },
@@ -1152,22 +1150,100 @@ describe.concurrent("a Builder session", () => {
     const [practised] = s
       .of(BUILD_CALL)
       .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
-    expect(practised).toContain(
-      "Measured the code-scored part of the objective (quality) against the author's answer on record:",
-    );
-    expect(practised).toContain(
-      "Measured the code-scored part of the objective against the author's answer on record:",
-    );
-    expect(practised).toContain(
-      "passed 2 of 3, the code-scored part of the objective against the author's answer:",
-    );
+    expect(practised).not.toContain("Measured ");
     expect(s.sent.join("\n")).not.toContain(criterion);
     const [opening] = s
       .of(BUILD_CALL)
       .flatMap(({ tool: toolName, text: told }) =>
         toolName === READ_OPENING && isString(told) ? [told] : [],
       );
-    expect(opening).toContain("the code-scored part of the objective (quality) against the author's answer:");
+    expect(opening).not.toContain(criterion);
+  });
+
+  it("reports per-item coarse practice bands against author scores and falls back to 1.0 on unit scale without leaking raw numbers", async () => {
+    const rubric: Contract = {
+      ...CONTRACT,
+      objective: {
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "accuracy", weight: 2 },
+          { id: "coverage", weight: 1 },
+          { id: "diagnostics", weight: 1 },
+        ],
+      },
+    };
+    const withAuthor = await setup([call("practice", { tasks: ["t-1"] }), finish], [], false, CHECK, rubric);
+    append(withAuthor.request.log, FEASIBLE, {
+      version: "v1",
+      session: "x-1",
+      answer: { answer: "1" },
+      objective: {
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        measure: 0.95,
+        scores: { accuracy: 0.96, coverage: 0.92, diagnostics: 0.94 },
+      },
+    });
+    const scoresByTask = { accuracy: 0.955, coverage: 0.87, diagnostics: 0.64 };
+    await session(
+      {
+        ...withAuthor.request,
+        practise: async (task, dir, digest, kill) => {
+          const ran = await withAuthor.request.practise(task, dir, digest, kill);
+          append(withAuthor.request.log, "verdict", {
+            solve: ran.solve,
+            task: task.task.taskId,
+            kind: "pass",
+            objective: 0.856,
+            scores: scoresByTask,
+          });
+          return ran;
+        },
+      },
+      withAuthor,
+      withAuthor.walled,
+    );
+    const [authorReply] = withAuthor
+      .of(BUILD_CALL)
+      .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
+    expect(authorReply).toContain(
+      "Items (vs author): accuracy level, coverage 1 to 10% worse, diagnostics 10 to 50% worse.",
+    );
+    for (const raw of ["0.955", "0.87", "0.64", "0.96", "0.92", "0.94"]) {
+      expect(authorReply).not.toContain(raw);
+    }
+
+    const noAuthor = await setup([call("practice", { tasks: ["t-1"] }), finish], [], false, CHECK, rubric);
+    await session(
+      {
+        ...noAuthor.request,
+        practise: async (task, dir, digest, kill) => {
+          const ran = await noAuthor.request.practise(task, dir, digest, kill);
+          append(noAuthor.request.log, "verdict", {
+            solve: ran.solve,
+            task: task.task.taskId,
+            kind: "pass",
+            objective: 0.65,
+            scores: { accuracy: 0.995, coverage: 0.94, diagnostics: 0.35 },
+          });
+          return ran;
+        },
+      },
+      noAuthor,
+      noAuthor.walled,
+    );
+    const [ceilingReply] = noAuthor
+      .of(BUILD_CALL)
+      .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
+    expect(ceilingReply).toContain(
+      "Items (vs 1.0): accuracy level, coverage 1 to 10% worse, diagnostics 50 to 90% worse.",
+    );
+    for (const raw of ["0.995", "0.94", "0.35"]) {
+      expect(ceilingReply).not.toContain(raw);
+    }
   });
 
   it("names each valid answer's band by the gain a comparison reads, at every band and either way", async () => {
@@ -1187,7 +1263,7 @@ describe.concurrent("a Builder session", () => {
         objective: { quantity: "cost", direction },
       });
       const { log } = s.request;
-      append(log, "task.feasible", {
+      append(log, FEASIBLE, {
         version: "v1",
         session: "x-1",
         answer: { answer: "1" },
@@ -1232,7 +1308,7 @@ describe.concurrent("a Builder session", () => {
     const told = async (authored: readonly (readonly [string, number])[]) => {
       const s = await setup(steps, [], false, CHECK, objective);
       for (const [version, measure] of authored) {
-        append(s.request.log, "task.feasible", {
+        append(s.request.log, FEASIBLE, {
           version,
           session: "x-1",
           answer: { answer: "1" },
@@ -1638,14 +1714,14 @@ describe.concurrent("what crosses to the Builder", () => {
         claim: { grade: 3, stops: kept.claim },
       });
       append(log, "task.gate", { version, gate: 1, outcome: "passed" });
-      append(log, "task.feasible", {
+      append(log, FEASIBLE, {
         version,
         session: "x-1",
         answer: kept.hidden,
         objective: { ...OBJECTIVE, measure: kept.measure },
       });
     }
-    append(log, "task.feasible", {
+    append(log, FEASIBLE, {
       version: "v1",
       session: "x-1",
       answer: { answer: "1" },

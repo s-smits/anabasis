@@ -20,7 +20,7 @@ import {
   testOf,
 } from "#src/kernel/compare.ts";
 import type { Limits } from "#src/kernel/condition.ts";
-import { type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
+import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds } from "#src/kernel/reports.ts";
@@ -484,7 +484,9 @@ export async function comparedOn(
   const packageOf = packaged(campaign);
   const events = read(campaign.log, TRACE_KINDS);
   const judges = reviewers ?? (seats.judge === undefined ? null : campaign.reviewers(seats.judge));
-  if (seats.paid && hasJudge(campaign.contract.objective)) {
+  const pureJudged =
+    hasJudge(campaign.contract.objective) && codeObjective(campaign.contract.objective) === undefined;
+  if (seats.paid && pureJudged) {
     if (judges === null) {
       throw new Error("name --reviewer: a paid judged comparison needs a first-party judging reviewer");
     }
@@ -515,12 +517,9 @@ function judgingOf(
   reviewers: Reviewers,
   packageOf: (version: string) => TaskPackage,
 ): Judging | undefined {
-  const items = contract.objective?.items ?? [];
-  if (!hasJudge(contract.objective)) return undefined;
-  const all = items.reduce((sum, { weight }) => sum + weight, 0);
-  const judge = items.reduce((sum, { kind, weight }) => sum + (kind === "judge" ? weight : 0), 0);
+  if (!hasJudge(contract.objective) || codeObjective(contract.objective) !== undefined) return undefined;
   return {
-    weights: { code: all - judge, judge, step: JUDGE_STEP },
+    weights: { code: 0, judge: 1, step: JUDGE_STEP },
     reviewer: reviewers.reviewer,
     pair: (version, asked, kill) => reviewers.pair(packageOf(version), asked, kill),
   };

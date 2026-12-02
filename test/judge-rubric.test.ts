@@ -39,20 +39,28 @@ describe("the unified rubric", () => {
     expect(objectiveLine(unit([judge("j")]), "exam")).toContain(LINE);
   });
 
-  it("splits every mix of code and judged items into the objective code scores and whether a judge runs", () => {
-    const mixes: [readonly RubricItem[], boolean, readonly string[] | null][] = [
+  it("enforces clean lane separation between pure code and pure judge rubrics while preserving historical splits", () => {
+    const valid: [readonly RubricItem[], boolean, readonly string[] | null][] = [
       [[code("a")], false, ["a"]],
       [[code("a"), code("b")], false, ["a", "b"]],
-      [[code("a"), judge("j")], true, ["a"]],
-      [[judge("j"), code("a"), judge("k")], true, ["a"]],
       [[judge("j")], true, null],
-      [[judge("j"), judge("k")], true, null],
     ];
-    for (const [items, judged, scored] of mixes) {
+    for (const [items, judged, scored] of valid) {
       expect(hasJudge(unit(items))).toBe(judged);
       expect(codeObjective(unit(items))?.items?.map(({ id }) => id) ?? null).toEqual(scored && [...scored]);
       expect(rubricFaults(unit(items))).toEqual([]);
     }
+    for (const mixed of [
+      [code("a"), judge("j")],
+      [judge("j"), code("a")],
+    ]) {
+      expect(hasJudge(unit(mixed))).toBe(true);
+      expect(codeObjective(unit(mixed))?.items?.map(({ id }) => id)).toEqual(["a"]);
+      expect(rubricFaults(unit(mixed))[0]).toContain("cannot mix code and judge items");
+    }
+    expect(rubricFaults(unit([judge("j"), judge("k")]))).toEqual([
+      `objective.items holds at most ${String(CRITERION.perContract)} judged items`,
+    ]);
     const scalar: Objective = { quantity: "mass", direction: "lower" };
     expect([hasJudge(scalar), codeObjective(scalar), hasJudge(undefined), codeObjective(undefined)]).toEqual([
       false,

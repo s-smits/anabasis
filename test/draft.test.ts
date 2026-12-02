@@ -1344,7 +1344,7 @@ describe.concurrent("campaign draft lifecycle", () => {
         objective: { ...rubricObjective, items: [{ id: "constructor", weight: 1 }] },
       })[0],
     ).toContain("invalid item constructor");
-    const judgedDraft: Draft = {
+    const mixedDraft: Draft = {
       ...rubricDraft,
       objective: {
         ...rubricObjective,
@@ -1353,6 +1353,18 @@ describe.concurrent("campaign draft lifecycle", () => {
           { id: "clarity", weight: 1, kind: "judge", criterion: "The rationale explains each step plainly." },
         ],
       },
+    };
+    expect(draftFaults(mixedDraft)[0]).toContain("cannot mix code and judge items");
+    const judgedDraft: Draft = {
+      ...SILENT,
+      objective: {
+        ...rubricObjective,
+        items: [
+          { id: "clarity", weight: 1, kind: "judge", criterion: "The rationale explains each step plainly." },
+        ],
+      },
+      evaluator:
+        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
     };
     expect(draftFaults(judgedDraft)).toEqual([]);
     expect(draftFaults(judgedDraft, "code-only")[0]).toContain("first-party judging reviewer");

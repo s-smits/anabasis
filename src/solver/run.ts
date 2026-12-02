@@ -377,16 +377,17 @@ function solverTools(
   ];
 }
 
+const isAborted = (signal: AbortSignal | undefined): signal is AbortSignal => signal?.aborted === true;
+
+const cancelledEnding = (kill: AbortSignal): Ending => ({
+  outcome: "non-result",
+  kind: "killed",
+  reason: "the solve was cancelled",
+  cancelledBy: kill.reason instanceof Cancellation ? kill.reason.cancelledBy : "caller",
+});
+
 export async function judge(request: SolveRequest, id: string, played: Played): Promise<Ending> {
-  if (request.kill?.aborted === true) {
-    const reason: unknown = request.kill.reason;
-    return {
-      outcome: "non-result",
-      kind: "killed",
-      reason: "the solve was cancelled",
-      cancelledBy: reason instanceof Cancellation ? reason.cancelledBy : "caller",
-    };
-  }
+  if (isAborted(request.kill)) return cancelledEnding(request.kill);
   if (played.moved) {
     return {
       outcome: "non-result",
@@ -397,7 +398,10 @@ export async function judge(request: SolveRequest, id: string, played: Played): 
   if (played.submitted !== undefined) {
     const fault = answerFormatFault(request.contract.answerFormat, played.submitted);
     const verdict =
-      fault === null ? await request.verify(request.task, played.submitted, undefined, played.files) : null;
+      fault === null
+        ? await request.verify(request.task, played.submitted, request.kill, played.files)
+        : null;
+    if (verdict?.kind === "non-result" && isAborted(request.kill)) return cancelledEnding(request.kill);
     append(request.log, "verdict", {
       solve: id,
       task: request.task.taskId,

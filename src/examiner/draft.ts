@@ -219,9 +219,9 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
 const LANE_CHOICE =
-  'Scoring lane: express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` `code` items in `scores` (or a single `objective` export); use a single `kind: "judge"` item (one-line `criterion`, 20-220 chars, never id `"holistic"`) strictly for purely qualitative prose domains where no mechanical code objective exists. Never mix `code` and `judge` items in one contract.';
+  'Scoring lane: express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` deterministic (`kind: "code"`) items in `scores` (or a single deterministic `objective` export); use a single `kind: "judge"` item (one-line `criterion`, 20-220 chars, never id `"holistic"`) strictly for purely qualitative prose domains where no deterministic objective exists. Never mix `code` and `judge` items in one contract.';
 const LANE_CODE =
-  "Scoring lane: this campaign has no judging reviewer—express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` `code` items in `scores` (or a single `objective` export).";
+  'Scoring lane: this campaign has no judging reviewer—express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` deterministic (`kind: "code"`) items in `scores` (or a single deterministic `objective` export).';
 
 const systemPromptOf = (lane: RubricLane): string =>
   [

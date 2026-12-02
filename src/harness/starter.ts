@@ -57,7 +57,7 @@ export const HARNESS_ACCOUNT = `# The Built Harness
 A solver is pi's coding agent behind a command wall. The host reads three paths under harness/:
 
 - **agent/tools-spec.json**: \`${capturedJsonStringify(EXAMPLE.spec)}\` (selects from ${CODING_TOOLS.join(", ")}; keep \`tools: []\`).
-- **.toolchain/**: executables in \`.toolchain/bin\` (or nested bin/shims/sbin) run by name first on PATH; campaign solves and exported harnesses carry the same files. If \`.toolchain/env.sh\` exists, BASH_ENV sources it before every command; derive all paths relative to \`\${BASH_SOURCE%/*}\` (never hardcoded home paths) so exports stay self-contained.
+- **.toolchain/**: executables in \`.toolchain/bin\` (or nested bin/shims/sbin) run by name first on PATH; campaign solves and exported harnesses carry the same files. Keep installed programs portable (scripts or Python packages, not host-compiled native binaries) so exports run on Linux. If \`.toolchain/env.sh\` exists, BASH_ENV sources it before every command; derive all paths relative to \`\${BASH_SOURCE%/*}\` (never hardcoded home paths) so exports stay self-contained.
 - **agent/BUILT_AGENTS.md**: operating guide loaded into every solve's system prompt (cannot override task, tools, limits or submission).
 
 ## What every solver receives in campaign tasks

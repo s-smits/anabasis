@@ -750,4 +750,30 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Passed every")["t-sat"]).toContain("no code headroom (saturated)");
     expect(block(told, "Passed every")["t-open"]).not.toContain("no code headroom (saturated)");
   });
+
+  it("surfaces reference-harness flagged reasons to Examiner while hiding candidate-harness flags", () => {
+    const log = logged();
+    log.hold(["t-ref-flag", "t-cand-flag"]);
+    log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h2" });
+    const recordFlag = (task: string, harness: string, solve: string, reason: string) => {
+      const cond = condition(`v-${task}`, harness);
+      const id = conditionId(cond);
+      log.add("condition.recorded", { id, condition: requireJsonValue(cond) });
+      log.add("solve.started", { solve, condition: id, comparison: "g-1" });
+      log.add("solve.finished", { solve, ending: { outcome: "flagged", reason }, turns: 2 });
+    };
+    recordFlag("t-ref-flag", "h1", "s-ref", "Input CSV is missing required column");
+    recordFlag("t-cand-flag", "h2", "s-cand", "SECRET_CANDIDATE_FLAG_REASON");
+    const told = taskHistory(log.events, [fixture("t-ref-flag"), fixture("t-cand-flag")]);
+    expect(block(told, "Not yet compared")["t-ref-flag"]).toContain(
+      "flagged malformed by reference: Input CSV is missing required column",
+    );
+    expect(block(told, "Not yet compared")["t-cand-flag"]).not.toContain("flagged malformed");
+    expect(JSON.stringify(told)).not.toContain("SECRET_CANDIDATE_FLAG_REASON");
+    expect(told.metrics.tasks[0]).toMatchObject({
+      taskId: "t-ref-flag",
+      flaggedReason: "Input CSV is missing required column",
+    });
+    expect(told.metrics.tasks[1]).not.toHaveProperty("flaggedReason");
+  });
 });

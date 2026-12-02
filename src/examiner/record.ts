@@ -15,6 +15,7 @@ import { ranUnder, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
 import { starterIn, starterOwed, tasksByEpoch } from "../campaign/climb.ts";
@@ -362,6 +363,24 @@ function spanOf(values: readonly number[]): string {
   return lo === hi ? measured(lo) : `${measured(lo)}-${measured(hi)}`;
 }
 
+function flaggedOf(events: readonly LogEvent[]): Map<string, string> {
+  const reference = referenceOf(events) ?? starterIn(events);
+  const flagged = new Map<string, string>();
+  if (reference === null) return flagged;
+  for (const solve of ranUnder(events, solvesIn(events))) {
+    if (
+      solve.under.harness === reference &&
+      solve.under.side === "test" &&
+      solve.ending?.outcome === "flagged" &&
+      isString(solve.ending.reason)
+    ) {
+      const reason = solve.ending.reason.replaceAll(/\s+/gu, " ").trim().slice(0, 160);
+      if (reason !== "") flagged.set(solve.under.task, reason);
+    }
+  }
+  return flagged;
+}
+
 function calibrationLine(events: readonly LogEvent[]): string | null {
   const latest = new Map<string, ReturnType<typeof ranUnder>[number]>();
   for (const solve of ranUnder(events, solvesIn(events))) {
@@ -417,6 +436,7 @@ export function taskHistory(
   const answered = referenceAnswers(events, allReports, pairsOf, pool.bests);
   const starterTraces = starterTracesOf(events);
   const faulted = faultedOf(events);
+  const flagged = flaggedOf(events);
   const setting = events.findLast(({ kind }) => kind === "campaign.setting")?.data.modelTurns;
   const budget = isNumber(setting) ? setting : undefined;
   const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
@@ -443,10 +463,13 @@ export function taskHistory(
     const checks = faulted.get(taskId);
     const fault =
       checks === undefined ? [] : [`ruled at fault on an answer to it: ${[...checks].join(", ")}`];
+    const flaggedReason = flagged.get(version);
+    const flagNote =
+      plain || flaggedReason === undefined ? [] : [`flagged malformed by reference: ${flaggedReason}`];
     const heading = BLOCKS[block];
     lines.set(heading, [
       ...(lines.get(heading) ?? []),
-      [`${taskId} (${family})`, ...clauses, ...fault].join("; "),
+      [`${taskId} (${family})`, ...clauses, ...fault, ...flagNote].join("; "),
     ]);
     metricRows.push({
       taskId,
@@ -458,6 +481,7 @@ export function taskHistory(
       bestAuthor: pool.bests.get(version) ?? null,
       itemMeans: ans?.itemMeans ?? {},
       starterTrace: starterTraces.get(version) ?? null,
+      ...keyIfDefined("flaggedReason", flaggedReason),
     });
   }
   const stood = outcomeSummaryLines(events, currentReports, after, pairsOf, {

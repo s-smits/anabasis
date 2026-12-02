@@ -105,6 +105,31 @@ describe("the shape check", () => {
         { publicInput: { gapM: 4, files: [{ path: "in.csv" }, { path: "public/files/load.csv" }] } },
         /load\.csv repeats public\/files\//u,
       ],
+      [
+        { publicInput: { gapM: 4, files: [{ path: "in.csv", text: { from_file: "parts/in.csv" } }] } },
+        /unresolved from_file/u,
+      ],
+      [{ hidden: { ref: { from_file: "parts/ref.json" } } }, /unresolved from_file/u],
+      [
+        { publicInput: { gapM: 4, files: [{ path: "bad.bin", base64: "not-valid-base64!!!" }] } },
+        /invalid path or unreadable content/u,
+      ],
+      [
+        { publicInput: { gapM: 4, files: [{ path: "../escape.csv", text: "a,b\n" }] } },
+        /invalid path or unreadable content/u,
+      ],
+      [
+        {
+          publicInput: {
+            gapM: 4,
+            files: [
+              { path: "sub", text: "a" },
+              { path: "sub/nested.csv", text: "b" },
+            ],
+          },
+        },
+        /duplicates or overlaps/u,
+      ],
     ] satisfies [Partial<TaskPackage>, RegExp][]) {
       expect(packageGate(CONTRACT, pkg(changes))).toMatchObject({
         outcome: "refused",

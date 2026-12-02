@@ -4,7 +4,7 @@ import { asRecord, type JsonObject, type JsonValue, isString } from "../meta/jso
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
-import { TASK_FILES } from "./answer-files.ts";
+import { DELIVERABLES, fileRowBytes, TASK_FILES } from "./answer-files.ts";
 import type { Contract } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import {
@@ -87,6 +87,55 @@ export function packageGate(contract: Contract, task: TaskPackage): Passed | Ref
   return reason === null ? { outcome: "passed" } : { outcome: "refused", reason };
 }
 
+function unresolvedFromFile(root: JsonValue): string | null {
+  const stack: JsonValue[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (Array.isArray(node)) {
+      for (const item of node) stack.push(item);
+      continue;
+    }
+    const rec = asRecord(node);
+    if (rec === null) continue;
+    const keys = Object.keys(rec);
+    if (keys.length === 1 && keys[0] === "from_file" && isString(rec.from_file)) {
+      return `unresolved from_file reference "${rec.from_file}"`;
+    }
+    for (const value of Object.values(rec)) stack.push(value);
+  }
+  return null;
+}
+
+function publicFilesFault(publicInput: JsonValue): string | null {
+  const rows = asRecord(publicInput)?.files;
+  if (!Array.isArray(rows)) return null;
+  const seen: string[] = [];
+  let total = 0;
+  for (const each of rows) {
+    const row = asRecord(each);
+    const path = row?.path;
+    if (isString(path) && path.startsWith(`${TASK_FILES}/`)) {
+      return `file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`;
+    }
+    if (row === null || !("text" in row || "base64" in row || "entries" in row)) continue;
+    const bytes = fileRowBytes(row);
+    if (bytes === null || !isString(path)) {
+      return `publicInput.files entry ${isString(path) ? `"${path}"` : "(unnamed)"} has an invalid path or unreadable content`;
+    }
+    if (
+      seen.some((other) => other === path || other.startsWith(`${path}/`) || path.startsWith(`${other}/`))
+    ) {
+      return `publicInput.files path "${path}" duplicates or overlaps another file path`;
+    }
+    total += bytes.length;
+    if (total > DELIVERABLES.bytes) {
+      return `publicInput.files exceeds the ${String(DELIVERABLES.bytes)}-byte total limit`;
+    }
+    seen.push(path);
+  }
+  return null;
+}
+
 function packageFault(contract: Contract, task: TaskPackage): string | null {
   const absent = (
     [
@@ -98,14 +147,11 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
     ] as const
   ).find(([, missing]) => missing);
   if (absent !== undefined) return `no ${absent[0]}`;
-  const rows = asRecord(task.publicInput)?.files;
-  const nested = (Array.isArray(rows) ? rows : [])
-    .map((row) => asRecord(row)?.path)
-    .filter(isString)
-    .find((path) => path.startsWith(`${TASK_FILES}/`));
-  if (nested !== undefined) {
-    return `file ${nested} repeats ${TASK_FILES}/, the folder every task file is already written under`;
-  }
+  const fileFault =
+    unresolvedFromFile(task.publicInput) ??
+    unresolvedFromFile(task.hidden) ??
+    publicFilesFault(task.publicInput);
+  if (fileFault !== null) return fileFault;
   try {
     checkProgramFiles(task.checks);
   } catch (error) {

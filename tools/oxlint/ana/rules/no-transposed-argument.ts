@@ -6,8 +6,7 @@ import { bindingName, identifierName, propertyName } from "../shared/statements.
 /**
  * Flags calls to functions, methods, or constructors declared in the same file whose argument names
  * form a closed transposition cycle against the callee's parameter names (`crossings`,
- * `tools/oxlint/ana/shared/crossed.ts`; cross-file calls are checked by
- * `tree/no-transposed-argument` in `tools/oxlint/tree-crossed-argument.ts`). There is no fix.
+ * `tools/oxlint/ana/shared/crossed.ts`). There is no fix.
  */
 type Callable = ESTree.Function | ESTree.ArrowFunctionExpression;
 

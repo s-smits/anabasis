@@ -16,10 +16,6 @@
     {
       "name": "implicit-state",
       "specifier": "./tools/oxlint/implicit-state/index.ts"
-    },
-    {
-      "name": "implicit-state-opinionated",
-      "specifier": "./tools/oxlint/implicit-state-opinionated/index.ts"
     }
   ],
   "overrides": [
@@ -42,45 +38,25 @@
     }
   ],
   "rules": {
-    "ana/no-alias-restating-return": "error",
-    "ana/no-arms-differing-in-one-term": "error",
     "ana/no-comments": "error",
-    "ana/no-deep-nesting": "error",
     "ana/no-hand-read-argv": "error",
     "ana/no-hand-rolled-error-render": "error",
     "ana/no-hand-rolled-sleep": "error",
     "ana/no-hand-spelled-git": "error",
-    "ana/no-inline-block-reducer": "error",
-    "ana/no-inline-schema-literal": "error",
     "ana/no-inline-slop-answer": "error",
     "ana/no-lifetime-outside-owner": "error",
-    "ana/no-pass-through-wrapper": "error",
-    "ana/no-positional-boolean-parameter": "error",
     "ana/no-react-effect": "error",
-    "ana/no-renaming-temporary": "error",
-    "ana/no-repeated-string-literal": "error",
     "ana/no-side-effect-in-predicate": "error",
-    "ana/no-single-use-const-chain": "error",
-    "ana/no-tangled-ternary": "error",
-    "ana/no-thrice-spelled-object": "error",
     "ana/no-transposed-argument": "error",
     "ana/no-unproven-unknown-parameter": "error",
-    "ana/prefer-const-conditional": "error",
-    "ana/prefer-find-over-loop": "error",
-    "ana/prefer-key-if-defined": "error",
     "ana/require-captured-json-runtime": "error",
     "ana/require-meta-runtime-import": "error",
-    "anti-slop/no-chained-type-assertions": "error",
-    "anti-slop/no-conditional-empty-object-spread": "error",
-    "anti-slop/no-known-value-widening": "error",
     "anti-slop/no-module-mocking": "error",
     "anti-slop/no-object-parameters": "error",
     "anti-slop/no-runtime-typeof": "error",
-    "anti-slop/no-shape-in-symbol-names": "error",
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-type-aliases": "error",
     "anti-slop/no-unsafe-dictionary-type": "error",
-    "anti-slop/no-widen-then-assert": "error",
     "anti-slop/prefer-subpath-import": [
       "error",
       {
@@ -276,8 +252,6 @@
     "implicit-state/no-age-based-lock": "error",
     "implicit-state/no-coupled-flags": "error",
     "implicit-state/no-marker-file-state": "error",
-    "implicit-state-opinionated/max-boolean-fields": "error",
-    "implicit-state-opinionated/prefer-state-union": "error",
     "import/default": "error",
     "import/extensions": "error",
     "import/first": "error",

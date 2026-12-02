@@ -1,7 +1,6 @@
 /**
- * Which arguments of a call are each named for another position's parameter, read the same way by
- * the per-file rule `ana/no-transposed-argument` and the whole-tree scan
- * (`tools/oxlint/tree-crossed-argument.ts`).
+ * Which arguments of a call are each named for another position's parameter, used by
+ * `ana/no-transposed-argument`.
  */
 
 function wordsOf(name: string): string[] {

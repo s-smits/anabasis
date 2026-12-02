@@ -1,5 +1,6 @@
 import { asRecord, isString } from "../meta/json-shape.ts";
 import { capturedJsonParse, parseJsonAs } from "../meta/json-runtime.ts";
+import { keysIf } from "../meta/optional-key.ts";
 import { delimiter } from "../meta/path.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { zipMembers } from "../meta/zip.ts";
@@ -29,7 +30,10 @@ export interface Extracted {
   readonly text: string;
   readonly formulas: Formulas | null;
   readonly fault: string | null;
+  readonly hostFault?: boolean;
 }
+
+class HostExtractorError extends Error {}
 
 export const EXTRACT = { cellsPerSheet: 100_000, emptyRows: 500, pdfMs: 15_000 };
 const SQLITE_MAGIC = "SQLite format 3\0";
@@ -72,16 +76,14 @@ function pyExtract(
     { input: bytes, timeout: EXTRACT.pdfMs, maxBuffer: PY_MAX_BUFFER },
   );
   if (ran.cappedAt !== null) {
-    throw new Error(`python3 extractor exceeded ${String(ran.cappedAt)} bytes of output`);
+    throw new HostExtractorError(`python3 extractor exceeded ${String(ran.cappedAt)} bytes of output`);
   }
   if (ran.exitCode !== 0) {
-    const why =
-      ran.exitCode === null && ran.signal === null
-        ? "python3 is not installed on this host"
-        : ran.signal === null
-          ? lastLine(decodeOutput(ran.stderr)) || `python3 extractor exited ${String(ran.exitCode)}`
-          : `python3 extractor timed out (${ran.signal})`;
-    throw new Error(why);
+    if (ran.exitCode === null && ran.signal === null) {
+      throw new HostExtractorError("python3 is not installed on this host");
+    }
+    if (ran.signal !== null) throw new HostExtractorError(`python3 extractor timed out (${ran.signal})`);
+    throw new Error(lastLine(decodeOutput(ran.stderr)) || `python3 extractor exited ${String(ran.exitCode)}`);
   }
   return parseJsonAs<Pick<Extracted, "text" | "formulas">>(decodeOutput(ran.stdout));
 }
@@ -105,19 +107,17 @@ function notebookOf(text: string): string {
     .join("\n\n");
 }
 
-function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault"> {
+function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault" | "hostFault"> {
   const ran = runSync([toolBin("pdftotext"), "-q", "-layout", "fd://0", "-"], {
     input: bytes,
     timeout: EXTRACT.pdfMs,
   });
   if (ran.exitCode === 0) return { text: decodeOutput(ran.stdout), fault: null };
-  const why =
-    ran.exitCode === null && ran.signal === null
-      ? "pdftotext is not installed on this host"
-      : ran.signal === null
-        ? `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}`
-        : `pdftotext timed out (${ran.signal})`;
-  return { text: "", fault: why };
+  if (ran.exitCode === null && ran.signal === null) {
+    return { text: "", fault: "pdftotext is not installed on this host", hostFault: true };
+  }
+  if (ran.signal !== null) return { text: "", fault: `pdftotext timed out (${ran.signal})`, hostFault: true };
+  return { text: "", fault: `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}` };
 }
 
 export function extract(file: AnswerFile): Extracted {
@@ -163,6 +163,7 @@ export function extract(file: AnswerFile): Extracted {
       kind: "binary",
       text: file.text ?? "",
       fault: `could not read ${path}: ${String(error)}`,
+      ...keysIf(error instanceof HostExtractorError, () => ({ hostFault: true })),
     };
   }
 }

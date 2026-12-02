@@ -42,7 +42,7 @@ export interface CommandSandbox {
   readonly clock?: SolveClock | undefined;
 }
 
-export interface Walled {
+interface Walled {
   readonly repoRoot: string;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;

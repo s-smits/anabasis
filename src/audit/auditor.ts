@@ -31,6 +31,7 @@ import {
   inAuditWorkspace,
   inFile,
   type ProbeRow,
+  type ProbeSnapshot,
   reaches,
   verifyDirTool,
 } from "./probe.ts";
@@ -140,46 +141,68 @@ function hostRuling(verdict: LoggedVerdict, replay: Verdict | null): AuditFindin
       );
 }
 
+function priorReuseMatch(
+  data: LogEvent["data"],
+  ruled: string | null | undefined,
+  priorChecker: Verdict | null,
+  blocking: readonly string[],
+  blockingKey: string,
+): { readonly ruling: "check-defect" | "unclear"; readonly check: string | null } | null {
+  if (isString(data.reusedFrom) || data.walled === true || isString(data.error)) return null;
+  if (ruled === "check-defect" && isString(data.check) && blocking.includes(data.check)) {
+    return { ruling: "check-defect", check: data.check };
+  }
+  if (
+    ruled === "unclear" &&
+    priorChecker?.kind === "fail" &&
+    priorChecker.blocking.join("\n") === blockingKey
+  ) {
+    return { ruling: "unclear", check: null };
+  }
+  return null;
+}
+
 function reusedRuling(
   events: readonly LogEvent[],
   solve: string,
   taskId: string,
   blocking: readonly string[],
 ): { readonly finding: AuditFinding; readonly from: string } | null {
-  const solves = new Map(solvesIn(events).map((each) => [each.id, each] as const));
-  const comp = solves.get(solve)?.start.comparison;
-  if (!isString(comp)) return null;
-  const versionOf = new Map(ranUnder(events).map((each) => [each.id, each.under.task] as const));
-  const version = versionOf.get(solve);
-  if (version === undefined) return null;
-  const stands = standsOf(events);
-  const verdicts = verdictsOf(events);
-  const latestBySolve = new Map<string, (typeof events)[number]["data"]>();
-  for (const {
-    event: { data },
-  } of eventsOf(events, "referee.finding")) {
-    if (isString(data.solve)) latestBySolve.set(data.solve, data);
-  }
-  for (const [prior, data] of latestBySolve) {
-    if (prior === solve || data.task !== taskId) continue;
-    if (solves.get(prior)?.start.comparison !== comp) continue;
-    if (versionOf.get(prior) !== version) continue;
-    if (isString(data.reusedFrom) || data.walled === true || isString(data.error)) continue;
-    const ruled = stands.get(prior);
-    const check =
-      ruled === "check-defect" && isString(data.check) && blocking.includes(data.check) ? data.check : null;
-    const checker = verdicts.get(prior)?.checker;
-    const same =
-      ruled === "unclear" && checker?.kind === "fail" && checker.blocking.join("\n") === blocking.join("\n");
-    if (check === null && !same) continue;
+  const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
+  const current = ran.get(solve);
+  const comp = current?.start.comparison;
+  if (!isString(comp) || current === undefined) return null;
+  const [stands, verdicts, blockingKey] = [standsOf(events), verdictsOf(events), blocking.join("\n")];
+  const latest = new Map(
+    eventsOf(events, "referee.finding").flatMap(({ event: { data } }) =>
+      isString(data.solve) ? [[data.solve, data] as const] : [],
+    ),
+  );
+  for (const [prior, data] of latest) {
+    const match = ran.get(prior);
+    if (
+      prior === solve ||
+      data.task !== taskId ||
+      match?.start.comparison !== comp ||
+      match.under.task !== current.under.task
+    ) {
+      continue;
+    }
+    const found = priorReuseMatch(
+      data,
+      stands.get(prior),
+      verdicts.get(prior)?.checker ?? null,
+      blocking,
+      blockingKey,
+    );
+    if (found === null) continue;
     return {
       from: prior,
       finding: {
-        ruling: check === null ? "unclear" : "check-defect",
-        check,
+        ...found,
         rule: null,
         field: null,
-        reason: `reused ${check === null ? "unclear ruling" : `check-defect on ${check}`} from earlier solve ${prior} in comparison ${comp}`,
+        reason: `reused ${found.check === null ? "unclear ruling" : `check-defect on ${found.check}`} from earlier solve ${prior} in comparison ${comp}`,
         probes: [],
       },
     };
@@ -264,13 +287,13 @@ function refusal(
 }
 
 function rulingTool(given: {
+  readonly fail: RefereeCase;
   readonly refusing: ReadonlyMap<string, Refusing>;
   readonly answered: Pick<LoggedVerdict, "answer" | "files">;
   readonly rows: readonly ProbeRow[];
   readonly found: AuditFinding[];
-  readonly onRefused: (asked: Static<typeof RULING_PARAMETERS>, why: string) => void;
 }) {
-  const { refusing, answered, rows, found, onRefused } = given;
+  const { fail, refusing, answered, rows, found } = given;
   return tool({
     name: "record_ruling",
     description:
@@ -279,7 +302,19 @@ function rulingTool(given: {
     execute: async (args) => {
       const problem = refusal(refusing, answered, rows, args);
       if (problem !== null) {
-        onRefused(args, problem);
+        append(fail.log, "referee.refused", {
+          solve: fail.solve,
+          task: fail.task.taskId,
+          asked: {
+            ruling: args.ruling,
+            ...keyIfDefined("check", args.check),
+            ...keyIfDefined("rule", args.rule),
+            ...keyIfDefined("field", args.field),
+            reason: args.reason,
+            probes: args.probes,
+          },
+          why: problem,
+        });
         throw new Error(problem);
       }
       found.push({
@@ -344,89 +379,38 @@ export async function runAuditSession(given: {
   }
 }
 
-async function runRejectionAudit(given: {
-  readonly sessionId: string;
-  readonly reader: Reader;
-  readonly fail: RefereeCase;
-  readonly verdict: LoggedVerdict;
-  readonly replay: Verdict | null;
-  readonly accepted: ReturnType<typeof acceptedAnswers>[number] | undefined;
-  readonly refusing: ReadonlyMap<string, Refusing>;
-  readonly rows: ProbeRow[];
-  readonly found: AuditFinding[];
+export async function runWorkspaceAudit(given: {
+  readonly workspace: Parameters<typeof inAuditWorkspace>[0];
+  readonly verify: Verifier;
+  readonly probeBudget?: number;
+  readonly probeLog?: string;
+  readonly onRow: (task: Task, row: ProbeRow, snapshot?: ProbeSnapshot) => void;
+  readonly used: () => number;
+  readonly recordTool: AgentTool;
+  readonly session: Omit<Parameters<typeof runAuditSession>[0], "id" | "tools" | "cwd" | "env" | "home">;
 }) {
-  const { sessionId, reader, fail, verdict, replay, accepted, refusing, rows, found } = given;
-  const acceptedExtra =
-    accepted === undefined
-      ? undefined
-      : {
-          accepted: {
-            answer: accepted.answer,
-            ...keysIf(accepted.files.length > 0, () => ({
-              files: readAnswerFiles(fail.log, accepted.files),
-            })),
-          },
-        };
-  const target = { slot: fail.task.taskId, task: fail.task, answer: verdict.answer, files: verdict.files };
-  return inAuditWorkspace(
-    {
-      id: sessionId,
-      checks: fail.checks,
-      contract: fail.contract,
-      targets: [{ ...target, ...keyIfDefined("extras", acceptedExtra) }],
-      singleSlot: true,
-      wall: fail.wall,
-    },
-    (ws) =>
-      runAuditSession({
-        id: sessionId,
-        reader,
-        system: SYSTEM_PROMPT,
-        opening: packet({ fail, verdict, hasAccepted: accepted !== undefined, refusing }),
-        tools: [
-          ...ws.tools,
-          verifyDirTool({
-            cwd: ws.cwd,
-            verify: formedOnly(fail.contract, async (task, answer, signal, files) =>
-              replay !== null && answer === verdict.answer && files === verdict.files
-                ? replay
-                : fail.verify(task, answer, signal, files),
-            ),
-            targets: [target],
-            singleSlot: true,
-            onRow: (_task, row) => rows.push(row),
-            used: () => rows.length,
-          }),
-          rulingTool({
-            refusing,
-            answered: verdict,
-            rows,
-            found,
-            onRefused: (asked, why) =>
-              append(fail.log, "referee.refused", {
-                solve: fail.solve,
-                task: fail.task.taskId,
-                asked: {
-                  ruling: asked.ruling,
-                  ...keyIfDefined("check", asked.check),
-                  ...keyIfDefined("rule", asked.rule),
-                  ...keyIfDefined("field", asked.field),
-                  reason: asked.reason,
-                  probes: asked.probes,
-                },
-                why,
-              }),
-          }),
-        ],
-        log: fail.log,
-        over: () => found.length > 0,
-        most: MODEL_TURN_LIMIT,
-        defaultSeconds: DEADLINE_SECONDS,
-        next: "Nothing is recorded until you call the tool that records your answer.",
-        cwd: ws.cwd,
-        env: ws.env,
-        ...keyIfDefined("home", ws.home),
-      }),
+  return inAuditWorkspace(given.workspace, (ws) =>
+    runAuditSession({
+      ...given.session,
+      id: given.workspace.id,
+      tools: [
+        ...ws.tools,
+        verifyDirTool({
+          cwd: ws.cwd,
+          verify: formedOnly(given.workspace.contract, given.verify),
+          targets: given.workspace.targets,
+          singleSlot: given.workspace.singleSlot,
+          ...keyIfDefined("budget", given.probeBudget),
+          ...keyIfDefined("log", given.probeLog),
+          onRow: given.onRow,
+          used: given.used,
+        }),
+        given.recordTool,
+      ],
+      cwd: ws.cwd,
+      env: ws.env,
+      ...keyIfDefined("home", ws.home),
+    }),
   );
 }
 
@@ -454,18 +438,52 @@ export async function auditRejection(reader: Reader, fail: RefereeCase): Promise
         { fields: [...artifactPaths, ...filePaths.map((path) => `${FILE}${path}`)], rules },
       ]),
   );
+  const acceptedExtra =
+    accepted === undefined
+      ? undefined
+      : {
+          accepted: {
+            answer: accepted.answer,
+            ...keysIf(accepted.files.length > 0, () => ({
+              files: readAnswerFiles(fail.log, accepted.files),
+            })),
+          },
+        };
+  const target = {
+    slot: fail.task.taskId,
+    task: fail.task,
+    answer: verdict.answer,
+    files: verdict.files,
+    ...keyIfDefined("extras", acceptedExtra),
+  };
   const meter =
     host === null
-      ? await runRejectionAudit({
-          sessionId: `reader-${crypto.randomUUID()}`,
-          reader,
-          fail,
-          verdict,
-          replay,
-          accepted,
-          refusing,
-          rows,
-          found,
+      ? await runWorkspaceAudit({
+          workspace: {
+            id: `reader-${crypto.randomUUID()}`,
+            checks: fail.checks,
+            contract: fail.contract,
+            targets: [target],
+            singleSlot: true,
+            wall: fail.wall,
+          },
+          verify: async (task, answer, signal, files) =>
+            replay !== null && answer === verdict.answer && files === verdict.files
+              ? replay
+              : fail.verify(task, answer, signal, files),
+          onRow: (_task, row) => rows.push(row),
+          used: () => rows.length,
+          recordTool: rulingTool({ fail, refusing, answered: verdict, rows, found }),
+          session: {
+            reader,
+            system: SYSTEM_PROMPT,
+            opening: packet({ fail, verdict, hasAccepted: accepted !== undefined, refusing }),
+            log: fail.log,
+            over: () => found.length > 0,
+            most: MODEL_TURN_LIMIT,
+            defaultSeconds: DEADLINE_SECONDS,
+            next: "Nothing is recorded until you call the tool that records your answer.",
+          },
         })
       : null;
   const finding = host ??

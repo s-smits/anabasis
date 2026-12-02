@@ -5,7 +5,6 @@ import { short } from "../src/campaign/move.ts";
 import { pendingSignals } from "../src/campaign/signal.ts";
 import { examine } from "../src/examiner/session.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
-import { sizeLines } from "../src/kernel/size.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   cpSync,
@@ -392,7 +391,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(examinerCall).not.toContain("Suggested action");
     expect(examinerCall).not.toContain("check-product");
     expect(examinerCall).toContain(
-      `No comparison has a tally yet. Released for practice: 2 of the 2 tasks the campaign names. ${sizeLines(5, 0.125)[0] ?? ""}.`,
+      "No comparison has a tally yet. Released for practice: 2 of the 2 tasks the campaign names.",
     );
     expect(of(name, FINISHED).map(({ session }) => session)).toEqual(["b-1", "b-2", "b-3", "b-4"]);
   });
@@ -593,7 +592,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const shortFrontier = `${STEM}-on-hold-short`;
     await runHold(shortFrontier, 1);
     expect(said(shortFrontier, "wait")[0]).toContain(
-      `Released for practice: 3 of the 4 tasks the campaign names, and another only while more than 5 tasks stay held out. ${sizeLines(5, 0.125)[0] ?? ""}.`,
+      "Released for practice: 3 of the 4 tasks the campaign names, and another only while more than 5 tasks stay held out.",
     );
     expect(of(shortFrontier, MOVED, true).filter(({ code }) => code === "practice")).toEqual([]);
   });

@@ -616,7 +616,6 @@ export function drafting(
     nudge: `Put a ${kind} with ${put.name}`,
     finish:
       "End the session without an exam, only where none can be drafted for the prompt. Say in one or two sentences why.",
-    declined: null,
     done: (): "stands" | null => (desk.stands ? "stands" : null),
     counted: () => ({ ...desk }),
     result: () => ({ puts: desk.tries, held: [], refused: [] }),

@@ -624,7 +624,6 @@ interface PrintableMode {
   }[];
   readonly nudge: string;
   readonly finish: string;
-  readonly declined: string | null;
 }
 
 function printMode(mode: PrintableMode, log: string, before: number, name: string): never {
@@ -635,7 +634,7 @@ function printMode(mode: PrintableMode, log: string, before: number, name: strin
       console.log(`=== SCHEMA ${tool.name}\n${capturedJsonStringify(tool.parameters, null, 2)}`);
     }
   }
-  console.log(`\n=== NUDGE ${mode.nudge}\n=== FINISH ${mode.finish}\n=== DECLINED ${String(mode.declined)}`);
+  console.log(`\n=== NUDGE ${mode.nudge}\n=== FINISH ${mode.finish}`);
   if (read(log).length !== before) {
     console.error(`${name}: composing wrote ${String(read(log).length - before)} events`);
   }

@@ -7,6 +7,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Seat } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { read } from "#src/kernel/log.ts";
+import { EXAMINE_BATCH } from "#src/kernel/size.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -35,7 +36,7 @@ const EXAMINE_OPTIONS = {
   session: { type: "string" },
   examiner: { type: "string" },
   "examiner-effort": { type: "string", default: "high" },
-  tasks: { type: "string", default: "12" },
+  tasks: { type: "string", default: String(EXAMINE_BATCH) },
   proposals: { type: "string", default: "36" },
   minutes: { type: "string", default: "240" },
   turns: { type: "string", default: "200" },

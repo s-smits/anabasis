@@ -35,7 +35,6 @@ import { contractHash } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { billedParts } from "#src/kernel/meter.ts";
 import { patienceOf, poolOf, promoted as lastPromoted } from "#src/kernel/reports.ts";
-import { sizeLines } from "#src/kernel/size.ts";
 import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
@@ -136,7 +135,7 @@ function actionTool(context: CampaignContext, bench: Bench, move: ActionMove, ru
       examine:
         "Ask a separate Examiner to write tasks under the fixed exam. It returns at once and writes beside you while you edit and practise, growing a thin frontier pool without waiting; the campaign's facts say how many of its tasks the gate has admitted. A comparison is won on tasks the reference fails in some solve, or where the objective tells two valid answers apart.",
       compare:
-        "Freeze harness/ and compare it with the current reference on fresh held-out solves, also while an Examiner session writes: tasks it holds out later join the next comparison. Where a comparison began and has not reported, it goes on under its original terms. Where the host owes the starter comparison that follows a promotion, this call runs that instead and harness/ is compared at the next one. A comparison that reads a step against the reference promotes the harness it froze. After a promotion, it first waits for the Examiner session writing for the new reference to end.",
+        "Freeze harness/ and compare it with the current reference on fresh held-out solves, also while an Examiner session writes: tasks it holds out later join the next comparison. Where a comparison began and has not reported, it goes on under its original terms. Where the host owes the starter comparison that follows a promotion, this call runs that instead and harness/ is compared at the next one. A comparison that reads a step against the reference promotes the harness it froze. After a promotion or while the frontier pool is thin, it first waits for the Examiner session writing beside you to end.",
     }[move],
     parameters: Type.Object({}),
     execute: async (_args, _api, execution) => runAction(context, bench, move, run, execution.abortSignal),
@@ -167,8 +166,14 @@ async function runAction(
   }
   if (move === "compare") await bench.practising;
   if (bench.fatal !== null) return text(PRACTICE_FAULT);
-  if (move === "compare" && writing != null && promotedSince(read(context.log, TRACE_KINDS))) {
-    await bench.within(() => writing.done);
+  if (move === "compare" && writing != null) {
+    const events = read(context.log, TRACE_KINDS);
+    if (
+      promotedSince(events) ||
+      isUnderpoweredPool(poolOf(events).frontier.length, settingFor(context, events).target)
+    ) {
+      await bench.within(() => writing.done);
+    }
   }
   let unlock = () => {};
   if (move === "compare") {
@@ -380,9 +385,6 @@ const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
       (each) => each.step === "comparison" && each.id === session,
     );
     const tallied = formatComparisonHistory(step === undefined ? [] : [step]).length > 0;
-    const scored = events.findLast(
-      ({ kind, data }) => kind === "comparison.reported" && data.session === session,
-    )?.data.versions;
     const starterRead = starterReads(events).find((each) => each.session === session);
     const armErrors = comparisonToolErrors(events, session);
     const fmtArm = ({ errors, calls }: { readonly errors: number; readonly calls: number }) =>
@@ -394,9 +396,6 @@ const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
     return {
       said: [
         ...(tallied ? [] : ["The comparison has no tally yet."]),
-        ...(Array.isArray(scored)
-          ? [`Comparison size: ${sizeLines(scored.length, turn.plan.wanted.level)[0] ?? ""}.`]
-          : []),
         ...(starterRead === undefined
           ? []
           : [`Starter split (aggregate): ${originSplitSummary(starterRead)}.`]),
@@ -593,14 +592,13 @@ function spentLines({ events }: Pick<Turn, "events">): string[] {
   ];
 }
 
-function firstFacts({ practice, wanted }: Turn["plan"], held: number, released: number): string {
-  const [size = ""] = sizeLines(Math.min(wanted.target, held), wanted.level);
-  if (practice === null) return `${size}.`;
+function firstFacts({ practice, wanted }: Turn["plan"], released: number): string {
+  if (practice === null) return "";
   const more =
     released > 0 && released < practice
       ? `, and another only while more than ${String(comparisonFloor(wanted.level))} tasks stay held out`
       : "";
-  return `Released for practice: ${String(released)} of the ${plural(practice, "task")} the campaign names${more}. ${size}.`;
+  return ` Released for practice: ${String(released)} of the ${plural(practice, "task")} the campaign names${more}.`;
 }
 
 function deliverableNotice(events: readonly LogEvent[]): string | null {
@@ -620,9 +618,10 @@ export function formatCampaignStatus(
   const frontier = poolOf(turn.events).frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
   const idle = idleOf(turn.events) - 1;
-  const thinPool = isUnderpoweredPool(frontier)
-    ? `Scorable frontier pool is thin (${String(frontier)} <= ${String(UNDERPOWERED_MAX_TASKS)} tasks; well-powered comparisons score 15-25); examine writes in parallel before comparing.`
-    : null;
+  const thinPool =
+    writing === undefined && isUnderpoweredPool(frontier, turn.plan.wanted.target)
+      ? `Scorable frontier pool is thin (${String(frontier)} <= ${String(UNDERPOWERED_MAX_TASKS)} tasks; well-powered comparisons score 15-25); examine writes in parallel before comparing.`
+      : null;
   const missingFiles = deliverableNotice(turn.events);
   return [
     `Campaign facts: ${plural(sets.held.length, "held-out task")}, ${plural(sets.released.length, "practice task")}.`,
@@ -634,7 +633,7 @@ export function formatCampaignStatus(
           `Campaign budget: ${turn.plan.left.dollars.toFixed(2)} dollars left; ${String(turn.plan.left.reserve)} reserved for a solve.`,
         ]),
     tallies.length === 0
-      ? `No comparison has a tally yet. ${firstFacts(turn.plan, sets.held.length, sets.released.length)}`
+      ? `No comparison has a tally yet.${firstFacts(turn.plan, sets.released.length)}`
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
     ...examinedLines(turn.events, writing, now),
     ...spentLines(turn),

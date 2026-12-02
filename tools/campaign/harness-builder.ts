@@ -8,7 +8,7 @@
  *     --examiner claude/claude-opus-5-5 --reviewer claude/claude-opus-5-5 [--moves 1] [--dry-run] [--hitl]
  */
 import { backends } from "#src/agent/backends/models.ts";
-import { nextAction } from "#src/campaign/scheduler.ts";
+import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { sessionEnded } from "#src/campaign/state.ts";
 import { type ScheduledAction, decidedLine } from "#src/campaign/move.ts";
 import { type Opening, openingOf, SEATS } from "#src/campaign/opening.ts";
@@ -16,9 +16,9 @@ import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { comparisonFloor } from "#src/campaign/admission.ts";
+import { comparisonFloor, isUnderpoweredPool } from "#src/campaign/admission.ts";
 import { append, type LogEvent, read } from "#src/kernel/log.ts";
-import { endedData, endedOf } from "#src/kernel/reports.ts";
+import { endedData, endedOf, poolOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { sizeLines } from "#src/kernel/size.ts";
@@ -242,6 +242,12 @@ async function converse(
     { session },
   );
   try {
+    const startExaminer =
+      named.move === "examine" ||
+      (named.move === "build" &&
+        (seats.seated === solved || seats.examine !== undefined) &&
+        isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
+        supplyRun(turn.events, turn.plan) < turn.plan.patience);
     await runSession({
       campaign: context.campaign,
       setting: context.setting ?? settingAsked(values, recordedSetting(turn.events)),
@@ -254,7 +260,7 @@ async function converse(
       practiceSolves: Number(SESSION_OPTIONS["practice-solves"].default),
       pastStop,
       seated: context.held,
-      campaignTools: campaignTools(context, named.move === "examine" ? "starts-examiner" : "starts-nothing"),
+      campaignTools: campaignTools(context, startExaminer ? "starts-examiner" : "starts-nothing"),
     });
   } catch (error) {
     if (context.failed === null && (await goesOn(log, turn.events.length, asError(error), seats.host))) {

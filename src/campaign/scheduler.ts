@@ -3,11 +3,12 @@ import { sweepOf } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { evalHeadroom, INTERRUPTED, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
+import { EXAMINE_BATCH } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
-import { comparisonFloor } from "./admission.ts";
+import { comparisonFloor, UNDERPOWERED_MAX_TASKS } from "./admission.ts";
 import { epochsOf, starterOwed, tasksByEpoch } from "./climb.ts";
 import { crashedRun, cutShort, campaignState, heldOut, type Plan, sessionEnded } from "./state.ts";
 import { type ScheduledAction, type Ending, short } from "./move.ts";
@@ -69,7 +70,6 @@ const MAX_REPAIR_ATTEMPTS = 2;
 const SHORT_OF_TASKS = ["no-held", "held-short"] as const;
 const WANTS_TASKS = "need more evaluation tasks before comparing";
 const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
-const MOST_ASKED_AFTER_PROMOTION = 24;
 const wantsTasks = ({ refused }: Ground): boolean => SHORT_OF_TASKS.some((code) => refused.has(code));
 
 const end = (ending: Ending, why: string) => ({ move: "end" as const, ending, why });
@@ -103,11 +103,15 @@ function heldOutAfter(events: readonly LogEvent[], after: number): number {
     .filter((version) => held.has(version)).length;
 }
 
-function enoughWrittenSince(ground: Ground, reading: Reading): boolean {
-  const { events, plan } = ground;
+function enoughWrittenSince(
+  ground: Ground,
+  reading: Reading,
+  floor = sweepOf(ground.plan.wanted.level),
+): boolean {
+  const { events } = ground;
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   const since = heldOutAfter(events, Math.max(reading.at, promotedAt));
-  return since >= sweepOf(plan.wanted.level) && !wantsTasks(ground);
+  return since >= floor && !wantsTasks(ground);
 }
 
 function fruitlessRun({ events, reports, reference }: Ground) {
@@ -317,8 +321,10 @@ function tasks(ground: Ground): Move | null {
 }
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
-  const count = shortBy(campaignState(events, plan));
-  return count === 0 ? 0 : Math.max(count, sweepOf(plan.wanted.level) + (plan.practice ?? 0));
+  const owed = shortBy(campaignState(events, plan));
+  const batch =
+    owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level) + (plan.practice ?? 0));
+  return Math.min(batch, EXAMINE_BATCH);
 }
 
 function shortBy({ plan, supply, all, events }: Ground): number {
@@ -328,8 +334,7 @@ function shortBy({ plan, supply, all, events }: Ground): number {
     all.length === 0
       ? comparisonFloor(plan.wanted.level)
       : Math.max(plan.wanted.target, comparisonFloor(plan.wanted.level));
-  const owed = Math.max(0, practice + floor - supply.held);
-  return promoted === -1 ? owed : Math.min(owed, MOST_ASKED_AFTER_PROMOTION);
+  return Math.max(0, practice + floor - supply.held);
 }
 
 function unfinished({ all }: Ground): Move | null {
@@ -401,10 +406,19 @@ function pendingPromotion(ground: Ground): Move | null {
 function noRoom(ground: Ground): Move | null {
   const { reports, reference, events } = ground;
   const last = reports.findLast(({ old, fresh }) => old === reference || fresh === reference);
-  if (last === undefined || enoughWrittenSince(ground, last)) return null;
+  const owed = starterOwed(events);
+  const needed = Math.min(
+    ground.plan.wanted.target,
+    Math.max(comparisonFloor(ground.plan.wanted.level), UNDERPOWERED_MAX_TASKS + 1),
+  );
+  if (
+    last === undefined ||
+    enoughWrittenSince(ground, last, owed ? needed : sweepOf(ground.plan.wanted.level))
+  ) {
+    return null;
+  }
   const side = last.old === reference ? "old" : "fresh";
   const room = evalHeadroom(last.report, side);
-  const owed = starterOwed(events);
   if (room === "room") {
     const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
     if (promotedAt !== -1 && events[promotedAt]?.kind !== "harness.reverted") {
@@ -429,7 +443,6 @@ function noRoom(ground: Ground): Move | null {
           why: `harness ${short(reference ?? "")} was promoted: waking Examiner to write new, harder tasks before re-testing it against the Starter Pack`,
         };
       }
-      const needed = comparisonFloor(ground.plan.wanted.level);
       const writtenAfter = heldOutAfter(events, promotedAt);
       if (owed && writtenAfter < needed && examSessions.size < MAX_REPAIR_ATTEMPTS) {
         return {

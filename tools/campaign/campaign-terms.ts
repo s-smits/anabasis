@@ -33,6 +33,7 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { type Cap, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -242,7 +243,7 @@ const FLAG_SPECS = {
   ],
   "solve-minutes": [SETTING_OPTIONS["solve-minutes"], "a solve's deadline in minutes (setting)"],
   "solve-model-turns": [SETTING_OPTIONS["solve-model-turns"], "a solve's model turn limit (setting)"],
-  target: [COMPARISON_OPTIONS.target, "frontier tasks a comparison scores (setting; 24)"],
+  target: [COMPARISON_OPTIONS.target, `frontier tasks a comparison scores (setting; ${String(SIZE.tasks)})`],
   solves: [SETTING_OPTIONS.solves, "rollouts per arm on each scored task (setting; 2)"],
   level: [STR, "the step test's level: one reading at or under it promotes (0.02)"],
   minutes: [STR, "a Builder conversation's deadline in minutes of its own time (1440)"],
@@ -494,11 +495,10 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
   if (turn.seats.seated === solved && examiner === null) {
     throw new Error("name --examiner: the campaign needs an Examiner session");
   }
-  const wanting = kind === "draft" ? 0 : tasksToAskFor(turn.events, turn.plan);
   return {
     session,
     examiner: { model: examiner?.model ?? SCRIPTED, effort: examiner?.effort ?? DEFAULTS.effort },
-    tasks: wanting > 0 ? wanting : undefined,
+    tasks: kind === "draft" ? undefined : tasksToAskFor(turn.events, turn.plan),
   };
 }
 

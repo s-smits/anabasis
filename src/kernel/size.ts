@@ -1,12 +1,13 @@
 import { plural } from "../meta/text.ts";
-import { detectable, isSignificant, power, sweepOf } from "./compare.ts";
+import { isSignificant, sweepOf } from "./compare.ts";
 
 interface Result {
   readonly wins: number;
   readonly losses: number;
 }
 
-export const SIZE = { tasks: 24, solves: 2 } as const;
+export const SIZE = { tasks: 20, solves: 2 } as const;
+export const EXAMINE_BATCH = 12;
 
 const RESULTS_SHOWN = 3;
 
@@ -42,12 +43,7 @@ export function sizeLines(tasks: number, level: number): string[] {
     .slice(0, RESULTS_SHOWN)
     .map(({ wins, losses }) => `${String(wins)}-${String(losses)}`)
     .join(", ");
-  const share = detectable(equalMargins(tasks, 0), level) ?? 1;
-  const rate = power(equalMargins(tasks, 0), 0.5, level);
-  const rated = rate > 0 && rate < 0.0005 ? "under 0.1%" : `${String(Math.round(1000 * rate) / 10)}%`;
   return [
     `${scored}; at --level ${String(level)} the smallest results that read a step at equal margins are ${said}, each task won or lost by as many pairs`,
-    `were no task to tie, one reading at --level ${String(level)} would detect four times in five a harness that wins ${String(Math.round(100 * share))}% of the tasks, and fewer untied tasks need a larger share`,
-    `one reading at these margins reads a step between equal harnesses ${rated} of the time where no task ties: the level is a per-comparison level`,
   ];
 }

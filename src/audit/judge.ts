@@ -25,7 +25,6 @@ const PROMPT_BYTES = 4000;
 const CONVENTIONS_BYTES = 2000;
 const TASK_JSON_BYTES = 48_000;
 const TASK_FILES_PREVIEW_BUDGET_BYTES = 32_000;
-const HOST_EXTRACTOR_FAULT = /(?:is not installed on this host|timed out)/u;
 const PAIR_CONCURRENCY = 4;
 const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
 
@@ -67,16 +66,6 @@ function focusOf(contract: Contract): string {
   return focus.length === 0 ? HOLISTIC_LINE : `${HOLISTIC_LINE}\nDomain focus: ${focus.join(" ")}`;
 }
 
-type DecodedInput =
-  | { readonly kind: "raw"; readonly value: JsonValue }
-  | {
-      readonly kind: "preview";
-      readonly rest: Record<string, JsonValue>;
-      readonly bytes: number;
-      readonly content: string;
-      readonly whole?: JsonValue;
-    };
-
 function boundPublicInput(publicInput: JsonValue): {
   readonly value: JsonValue;
   readonly hostFaults: readonly string[];
@@ -84,42 +73,40 @@ function boundPublicInput(publicInput: JsonValue): {
   const record = asRecord(publicInput);
   if (record === null || !Array.isArray(record.files)) return { value: publicInput, hostFaults: [] };
   const hostFaults: string[] = [];
-  const decoded: DecodedInput[] = record.files.map((entry): DecodedInput => {
+  const rows = record.files.map((entry) => {
     const row = asRecord(entry);
-    if (row === null || !isString(row.path)) return { kind: "raw", value: entry };
+    if (row === null || !isString(row.path)) return { value: entry };
     if (isString(row.base64)) {
       const bytes = fileRowBytes(row);
       const { base64: _omitted, ...rest } = row;
-      if (bytes === null) {
-        return { kind: "raw", value: { ...rest, omittedBytes: row.base64.length, invalidBase64: true } };
-      }
+      if (bytes === null) return { value: { ...rest, omittedBytes: row.base64.length, invalidBase64: true } };
       const extracted = extract({ path: row.path, base64: row.base64 });
-      if (extracted.fault !== null && HOST_EXTRACTOR_FAULT.test(extracted.fault)) {
+      if (extracted.hostFault === true && extracted.fault !== null) {
         hostFaults.push(`${row.path}: ${extracted.fault}`);
       }
       return extracted.fault === null && extracted.text.trim() !== ""
-        ? { kind: "preview", rest, bytes: bytes.length, content: extracted.text }
-        : { kind: "raw", value: { ...rest, bytes: bytes.length, omittedBytes: bytes.length } };
+        ? { preview: { rest, bytes: bytes.length, content: extracted.text } }
+        : { value: { ...rest, bytes: bytes.length, omittedBytes: bytes.length } };
     }
     if (Array.isArray(row.entries)) {
       const { entries: _omitted, ...rest } = row;
-      return { kind: "raw", value: { ...rest, members: row.entries.length } };
+      return { value: { ...rest, members: row.entries.length } };
     }
-    if (!isString(row.text)) return { kind: "raw", value: entry };
+    if (!isString(row.text)) return { value: entry };
     const { text: _omitted, ...rest } = row;
-    return { kind: "preview", rest, bytes: Buffer.byteLength(row.text), content: row.text, whole: entry };
+    return { preview: { rest, bytes: Buffer.byteLength(row.text), content: row.text, whole: entry } };
   });
-  const previews = decoded.flatMap((item) => (item.kind === "preview" ? [item.content] : []));
+  const previews = rows.flatMap((item) => (item.preview === undefined ? [] : [item.preview.content]));
   const cap =
     previews.length === 0
       ? TASK_FILES_PREVIEW_BUDGET_BYTES
       : fairCap(previews, TASK_FILES_PREVIEW_BUDGET_BYTES);
-  const files: JsonValue[] = decoded.map((item): JsonValue => {
-    if (item.kind === "raw") return item.value;
-    const { shown, truncated } = boundText(item.content, cap);
-    return !truncated && item.whole !== undefined
-      ? item.whole
-      : { ...item.rest, bytes: item.bytes, text: shown };
+  const files: JsonValue[] = rows.map(({ value, preview }): JsonValue => {
+    if (preview === undefined) return value;
+    const { shown, truncated } = boundText(preview.content, cap);
+    return !truncated && preview.whole !== undefined
+      ? preview.whole
+      : { ...preview.rest, bytes: preview.bytes, text: shown };
   });
   return { value: { ...record, files }, hostFaults };
 }
@@ -213,7 +200,7 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
       truncated: bounded.slice(1).filter(({ truncated }) => truncated).length,
     },
     hostFaults: extracted.flatMap((file) =>
-      file.fault !== null && HOST_EXTRACTOR_FAULT.test(file.fault) ? [`${file.path}: ${file.fault}`] : [],
+      file.hostFault === true && file.fault !== null ? [`${file.path}: ${file.fault}`] : [],
     ),
   };
 }
@@ -283,20 +270,23 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
   const id = `judge-${crypto.randomUUID()}`;
   const { lines, hostFaults: inputFaults } = taskLines(given);
   const hostFaults = [...first.hostFaults, ...second.hostFaults, ...inputFaults];
+  const baseRecord = {
+    comparison: given.comparison,
+    task: given.task.taskId,
+    solve: given.first,
+    old: given.second,
+    reader: id,
+    extracts: {
+      files: first.extracts.files + second.extracts.files,
+      empty: first.extracts.empty + second.extracts.empty,
+      faults: first.extracts.faults + second.extracts.faults + inputFaults.length,
+      truncated: first.extracts.truncated + second.extracts.truncated,
+    },
+  };
   if (hostFaults.length > 0) {
     append(given.log, PAIRED, {
-      comparison: given.comparison,
-      task: given.task.taskId,
-      solve: given.first,
-      old: given.second,
-      reader: id,
+      ...baseRecord,
       readers: [],
-      extracts: {
-        files: first.extracts.files + second.extracts.files,
-        empty: first.extracts.empty + second.extracts.empty,
-        faults: first.extracts.faults + second.extracts.faults + inputFaults.length,
-        truncated: first.extracts.truncated + second.extracts.truncated,
-      },
       billed: 0,
       turns: 0,
       reportedCost: 0,
@@ -329,18 +319,8 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
   });
   const passes = settled.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []));
   const record = {
-    comparison: given.comparison,
-    task: given.task.taskId,
-    solve: given.first,
-    old: given.second,
-    reader: id,
+    ...baseRecord,
     readers: jobs.map(({ voteId }) => voteId),
-    extracts: {
-      files: first.extracts.files + second.extracts.files,
-      empty: first.extracts.empty + second.extracts.empty,
-      faults: first.extracts.faults + second.extracts.faults,
-      truncated: first.extracts.truncated + second.extracts.truncated,
-    },
     ...spendOf(passes.map(({ meter }) => meter)),
   };
   const complete = passes.filter((pass) => pass.sign !== null);

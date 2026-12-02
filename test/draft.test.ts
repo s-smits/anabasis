@@ -34,7 +34,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
+import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -83,17 +83,13 @@ const referee =
       summary: result.summary,
       probeRows: result.probes,
       ...keysIf((target.calibration?.length ?? 0) > 0, () => ({
-        calibration: (target.calibration ?? []).map(
-          ({ taskId, solve, cacheKey, outcome, verdict, turns, seconds }) => ({
-            taskId,
-            ...keyIfDefined("solve", solve),
-            ...keyIfDefined("cacheKey", cacheKey),
-            outcome,
-            ...keyIfNotNull("verdict", verdict),
-            turns,
-            seconds,
-          }),
-        ),
+        calibration: (target.calibration ?? []).map(({ taskId, solve, outcome, turns, seconds }) => ({
+          taskId,
+          ...keyIfDefined("solve", solve),
+          outcome,
+          turns,
+          seconds,
+        })),
       })),
       ...keyIfDefined("error", result.error),
     });
@@ -1412,7 +1408,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     ).toBe(true);
   });
 
-  it("caches baseStarter calibration across evaluator-only revisions, quarantines calibrated examples, and isolates calibrate solves from practice and billing", async () => {
+  it("caches baseStarter calibration in-session for unchanged (contract, checks, task), refreshes when checks change, quarantines calibrated examples, and isolates calibrate solves from practice and billing", async () => {
     const name = `${STEM}-cal-cache`;
     const holeOne: Draft = {
       ...SOUND,
@@ -1424,8 +1420,8 @@ describe.concurrent("campaign draft lifecycle", () => {
     const calibratedBatches: string[][] = [];
     const log = campaignLog(name);
     await draftCommand(
-      [...opened(name, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "3"],
-      putting(holeOne, SOUND),
+      [...opened(name, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "4"],
+      putting(holeOne, holeOne, SOUND),
       referee((target) => {
         seenCalVerdicts.push((target.calibration ?? []).map((cal) => cal.verdict?.kind));
         seenCalOutcomes.push((target.calibration ?? []).map((cal) => cal.outcome));
@@ -1434,6 +1430,14 @@ describe.concurrent("campaign draft lifecycle", () => {
             verdict: "defects",
             findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
             summary: "hole1 vacuous",
+            probes: [],
+          };
+        }
+        if (target.pass === 2) {
+          return {
+            verdict: "defects",
+            findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 still passed" }],
+            summary: "hole1 still vacuous",
             probes: [
               {
                 id: 1,
@@ -1473,27 +1477,21 @@ describe.concurrent("campaign draft lifecycle", () => {
         );
       },
     );
-    expect(calibratedBatches).toEqual([["ex-001", "ex-002", "ex-003"], ["ex-002"]]);
+    expect(calibratedBatches).toEqual([
+      ["ex-001", "ex-002", "ex-003"],
+      ["ex-002"],
+      ["ex-001", "ex-002", "ex-003"],
+    ]);
     expect(seenCalVerdicts).toEqual([
       ["pass", undefined, "pass"],
+      ["pass", "pass", "pass"],
       ["fail", "fail", "fail"],
     ]);
     expect(seenCalOutcomes).toEqual([
       ["pass", "non-result", "pass"],
+      ["pass", "pass", "pass"],
       ["fail", "fail", "fail"],
     ]);
-
-    let d2Calls = 0;
-    await draftCommand(
-      ["--name", name, "--examiner", SOLVER, "--reviewer", SOLVER, "--session", "d-2", "--tries", "1"],
-      putting(SOUND),
-      referee(() => SOUND_AUDIT),
-      async () => {
-        d2Calls += 1;
-        return [];
-      },
-    );
-    expect(d2Calls).toBe(0);
 
     const calCond = { ...conditionOf("v-cal", "h-starter"), side: "calibrate" as const };
     const calCid = conditionId(calCond);

@@ -12,10 +12,9 @@ import { openingOf } from "#src/campaign/opening.ts";
 import { type Examined, examine, type Session } from "#src/examiner/session.ts";
 import { readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { type Limits, recordCondition } from "#src/kernel/condition.ts";
-import { objectiveLine } from "#src/kernel/contract.ts";
-import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { checkerVerdict, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import { solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import {
   type CalibrationRun,
   type DraftAuditCase,
@@ -27,12 +26,11 @@ import {
 } from "#src/audit/draft-audit.ts";
 import { taskContentDigest } from "#src/audit/probe.ts";
 import type { Reader } from "#src/audit/auditor.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
 import {
   campaignLog,
   examinerSession,
@@ -72,84 +70,24 @@ const OPTIONS = {
 
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
-function loggedCalibration(log: string): Map<string, CalibrationRun> {
-  const events = read(log, TRACE_KINDS);
-  const verdicts = verdictsOf(events);
-  const out = new Map<string, CalibrationRun>();
-  for (const {
-    event: { data },
-  } of eventsOf(events, "referee.draft")) {
-    for (const raw of Array.isArray(data.calibration) ? data.calibration : []) {
-      const row = asRecord(raw);
-      if (row === null || !isString(row.cacheKey) || !isString(row.taskId) || !isString(row.outcome)) {
-        continue;
-      }
-      if (row.outcome === "non-result") continue;
-      const solve = isString(row.solve) ? row.solve : undefined;
-      const judged = solve === undefined ? undefined : verdicts.get(solve);
-      const recordedVerdict = asRecord(row.verdict);
-      out.set(row.cacheKey, {
-        taskId: row.taskId,
-        ...keyIfDefined("solve", solve),
-        cacheKey: row.cacheKey,
-        outcome: row.outcome,
-        verdict:
-          (recordedVerdict === null ? null : checkerVerdict(recordedVerdict)) ?? judged?.checker ?? null,
-        ...keyIfDefined("answer", judged?.answer),
-        ...keyIfDefined(
-          "files",
-          judged?.files === undefined ? undefined : readAnswerFiles(log, judged.files),
-        ),
-        turns: isNumber(row.turns) ? row.turns : 0,
-        seconds: isNumber(row.seconds) ? row.seconds : 0,
-      });
-    }
-  }
-  return out;
-}
-
-function cachedCalibrator(log: string, runOne: DraftCalibrator): DraftCalibrator {
-  const cache = loggedCalibration(log);
+function sessionCalibrator(runOne: DraftCalibrator): DraftCalibrator {
+  const cache = new Map<string, CalibrationRun>();
   return async (seen, signal) => {
-    const pub = hashJsonValue({
-      scope: seen.contract.scope,
-      conventions: seen.contract.conventions,
-      rules: seen.contract.rules,
-      answerFormat: seen.contract.answerFormat,
-      objective:
-        seen.contract.objective === undefined ? null : objectiveLine(seen.contract.objective, "build"),
-    });
-    const keyOf = (task: DraftSeen["tasks"][number]) => hashJsonValue([pub, taskContentDigest(task)]);
-    const hits = new Map<string, CalibrationRun>();
+    const keyOf = (task: DraftSeen["tasks"][number]) =>
+      `${seen.checker.contract}:${seen.checker.checks}:${taskContentDigest(task)}`;
     const missing = seen.tasks.filter((task) => !cache.has(keyOf(task)));
-    for (const task of seen.tasks) {
-      const prior = cache.get(keyOf(task));
-      if (prior === undefined) continue;
-      const verdict =
-        prior.answer === undefined
-          ? prior.verdict
-          : await seen.verify(task, prior.answer, signal, prior.files);
-      const outcome =
-        prior.answer === undefined || verdict === null
-          ? prior.outcome
-          : verdict.kind === "pass" || verdict.kind === "fail"
-            ? verdict.kind
-            : "non-result";
-      hits.set(task.taskId, { ...prior, taskId: task.taskId, outcome, verdict });
-    }
+    const ran = new Map<string, CalibrationRun>();
     if (missing.length > 0) {
       const byTask = new Map(missing.map((task) => [task.taskId, task]));
       for (const one of await runOne({ ...seen, tasks: missing }, signal)) {
         const task = byTask.get(one.taskId);
-        const cacheKey = task === undefined ? undefined : keyOf(task);
-        const tagged = { ...one, ...keyIfDefined("cacheKey", cacheKey) };
-        if (cacheKey !== undefined && one.outcome !== "non-result") cache.set(cacheKey, tagged);
-        hits.set(one.taskId, tagged);
+        if (task !== undefined && one.outcome !== "non-result") cache.set(keyOf(task), one);
+        ran.set(one.taskId, one);
       }
     }
     return seen.tasks.flatMap((task) => {
-      const hit = hits.get(task.taskId);
-      return hit === undefined ? [] : [hit];
+      const hit = ran.get(task.taskId) ?? cache.get(keyOf(task));
+      return hit === undefined ? [] : [{ ...hit, taskId: task.taskId }];
     });
   };
 }
@@ -298,6 +236,46 @@ function draftAuditReader(
   };
 }
 
+function resolveDraftDeps(given: {
+  readonly name: string;
+  readonly id: string;
+  readonly log: string;
+  readonly session: Session<"draft">;
+  readonly opening: ReturnType<typeof openingOf>;
+  readonly limits: Limits;
+  readonly audit?: DraftAuditor | null;
+  readonly calibrate?: DraftCalibrator | null;
+}) {
+  const defaultAuditor = given.session === examine ? reviewDraft : null;
+  const auditor = given.audit === undefined ? defaultAuditor : given.audit;
+  const defaultCal =
+    given.session === examine
+      ? liveCalibrator(given.name, given.id, given.log, given.opening?.solver ?? null, given.limits)
+      : null;
+  const rawCal = given.calibrate === undefined ? defaultCal : given.calibrate;
+  return { auditor, calibrator: rawCal === null ? null : sessionCalibrator(rawCal) };
+}
+
+function settleStandingDraft(log: string, id: string, last: DraftSeen | undefined): void {
+  const after = read(log);
+  const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
+  const error = stood ? unaudited(after) : null;
+  if (error !== null && !nonRetryableProvider(error)) {
+    throw new Error(
+      `the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`,
+    );
+  }
+  if (!stood || error !== null || last === undefined) return;
+  const unattended = openingOf(after)?.attended !== true;
+  keepReading(log, last.checker, last.reading, {
+    admitted: new Set(),
+    authored: unattended,
+    judge: openingOf(after)?.judged === true,
+    freeze: unattended,
+    despite: "",
+  });
+}
+
 export async function draftCommand(
   args: readonly string[],
   session: Session<"draft"> = examine,
@@ -318,17 +296,20 @@ export async function draftCommand(
       `campaign ${name} did not open from a prompt, so there is nothing to draft its exam from: open it with tools/campaign/harness-builder.ts --prompt`,
     );
   }
-  const defaultAuditor: DraftAuditor | null = session === examine ? reviewDraft : null;
-  const auditor: DraftAuditor | null = audit === undefined ? defaultAuditor : audit;
   const auditReader = draftAuditReader(values, opening);
   const lane = rubricLaneOf(values.reviewer ?? opening?.seats.reviewer?.model);
   const setting = settingAsked(values, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;
-  const defaultCalibrator: DraftCalibrator | null =
-    session === examine ? liveCalibrator(name, id, log, opening?.solver ?? null, setting.named.limits) : null;
-  const rawCalibrator: DraftCalibrator | null = calibrate === undefined ? defaultCalibrator : calibrate;
-  const calibrator: DraftCalibrator | null =
-    rawCalibrator === null ? null : cachedCalibrator(log, rawCalibrator);
+  const { auditor, calibrator } = resolveDraftDeps({
+    name,
+    id,
+    log,
+    session,
+    opening,
+    limits: setting.named.limits,
+    ...keyIfDefined("audit", audit),
+    ...keyIfDefined("calibrate", calibrate),
+  });
   const readings: (DraftSeen | undefined)[] = [];
   const auditClean = draftAuditGate({ session: id, prompt, log, auditor, calibrator, reader: auditReader });
   const model = modelNamed(examiner);
@@ -369,25 +350,7 @@ export async function draftCommand(
     },
     { repoRoot: REPO, otherTrees: worktreesOf(REPO), keep: join(dirname(log), "examiner-home") },
   );
-  const after = read(log);
-  const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
-  const error = stood ? unaudited(after) : null;
-  if (error !== null && !nonRetryableProvider(error)) {
-    throw new Error(
-      `the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`,
-    );
-  }
-  const last = readings.at(-1);
-  if (stood && error === null && last !== undefined) {
-    const unattended = openingOf(after)?.attended !== true;
-    keepReading(log, last.checker, last.reading, {
-      admitted: new Set(),
-      authored: unattended,
-      judge: openingOf(after)?.judged === true,
-      freeze: unattended,
-      despite: "",
-    });
-  }
+  settleStandingDraft(log, id, readings.at(-1));
   console.log(JSON.stringify(drafted, null, 2));
   return drafted;
 }

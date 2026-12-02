@@ -48,12 +48,18 @@ import {
 } from "./folds.ts";
 import { safeguardTriggers } from "./climb.ts";
 import { componentTriggers } from "./components.ts";
-import { continuityTriggers, runTriggers, signalTriggers } from "./signals.ts";
+import {
+  continuityTriggers,
+  costTriggers,
+  deadlineTriggers,
+  hoursLine,
+  runTriggers,
+  signalTriggers,
+} from "./signals.ts";
 import { gamingTriggers } from "./names.ts";
 import { promotionTriggers, testedOf } from "./promotion.ts";
 import { degradationLines } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
-import { costTriggers, hoursLine, deadlineTriggers } from "./table-timeline.ts";
 
 interface Row {
   readonly id: string;
@@ -158,7 +164,7 @@ function practiceTriggers(
   ];
 }
 
-export function wonOf(log: Index) {
+function wonOf(log: Index) {
   return log.compared.map(({ session, last, pairs: settled }) => {
     const pairs = settled();
     const tested = testedOf(last);

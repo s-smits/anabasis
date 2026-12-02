@@ -68,7 +68,7 @@ const LIFE = new Set([
   "fetch",
   "on",
 ]);
-const PRIMARY = new Set(["start", "lanes", "collect", "record", "synthesis", "derive", "packets", "index"]);
+const PRIMARY = new Set(["start", "lanes", "collect", "record", "synthesis", "derive", "index"]);
 
 const GIT =
   /^(?:commit|push|pull|checkout|switch|reset|rebase|merge|cherry-pick|revert|am|apply|add|rm|mv|restore|clean|stash|worktree)$/u;

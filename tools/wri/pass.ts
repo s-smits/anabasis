@@ -12,7 +12,7 @@ import { closeSync, openSync, readSync, statSync } from "#src/meta/filesystem.ts
 import { resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { endPass, keepReaders, keepResult, resultOf, room, underLock } from "#tools/runs/pulse-readers.ts";
-import { READERS, type Reader, readerOutput, type Source, sourceOf } from "./derive.ts";
+import { READERS, type Reader, readerOutput, readersFor, type Source, sourceOf } from "./derive.ts";
 
 type Ended = Parameters<typeof endPass>[1];
 
@@ -69,7 +69,7 @@ async function runQueue(
     const spent = ways.now() - started;
     if (spent >= ways.budgetMs) return "budget";
     const left = ways.budgetMs - spent;
-    if (due.ms > left) {
+    if (due.ms > left && due.reader.embeds !== true) {
       ended = "budget";
       continue;
     }
@@ -123,11 +123,18 @@ async function main(): Promise<void> {
   const { values, positionals: logs } = parseArgs({
     args: runtimeProcess.argv.slice(2),
     allowPositionals: true,
-    options: { store: { type: "string" }, budget: { type: "string" } },
+    options: {
+      store: { type: "string" },
+      budget: { type: "string" },
+      "no-embed": { type: "boolean", default: false },
+    },
   });
   const store = values.store ?? "";
   if (store === "" || values.budget === undefined) throw new Error("name --store and --budget");
-  await passOver(store, logs, { budgetMs: Number(values.budget) });
+  await passOver(store, logs, {
+    budgetMs: Number(values.budget),
+    readers: readersFor(values["no-embed"]),
+  });
 }
 
 if (import.meta.main) await main();

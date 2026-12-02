@@ -3,30 +3,24 @@
  *
  *   bun tools/wri/calls.ts --log <log> [--harness <prefix>] [--program <name>] [--command <re>] [--output <re>]
  *   bun tools/wri/calls.ts --log <log> --list (--command <re> | --output <re>) [--harness <prefix>]
- *   bun tools/wri/calls.ts --log <log> --sequences [--harness <prefix>]
  *
  * A built harness's programs are reached through `bash`, so tool names say little. The table counts,
  * per harness, side and program, the calling solves, the calls, host-marked errors, non-zero exits
  * and how the solves ended; a wrapped program counts once under its own name (`callPrograms`), and
- * imports are not traced. `--list` prints one row a matching call, never its text; `--sequences`
- * prints each family's program sequences. The output names outcomes, so the blind grading lane
- * reads it only after grading.
+ * imports are not traced. `--list` prints one row a matching call, never its text.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { familiesOf } from "#src/kernel/history.ts";
+import { type CallPrograms, callPrograms } from "#src/kernel/call-programs.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import type { Call } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { median } from "#src/meta/tally.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Index, indexOf, type Solve, TEST } from "./folds.ts";
-import { type CallPrograms, callPrograms } from "#src/kernel/call-programs.ts";
 
 const USAGE = `usage:
   bun tools/wri/calls.ts --log <log> [--harness <prefix>] [--program <name>] [--command <re>] [--output <re>]
-  bun tools/wri/calls.ts --log <log> --list (--command <re> | --output <re>) [--harness <prefix>]
-  bun tools/wri/calls.ts --log <log> --sequences [--harness <prefix>]`;
+  bun tools/wri/calls.ts --log <log> --list (--command <re> | --output <re>) [--harness <prefix>]`;
 
 const OPTIONS = {
   log: "text",
@@ -35,7 +29,6 @@ const OPTIONS = {
   command: "text",
   output: "text",
   list: "flag",
-  sequences: "flag",
 } as const;
 
 /** The result text the shell tool ends a failed command's output with. */
@@ -207,54 +200,6 @@ function listRows(events: readonly LogEvent[], filters: Filters): string[] {
   ];
 }
 
-function sequenceOf(calls: readonly { readonly ran: CallPrograms }[]): string {
-  const names = calls.flatMap(({ ran }) => ran.programs);
-  const runs: { name: string; times: number }[] = [];
-  for (const name of names) {
-    const last = runs.at(-1);
-    if (last?.name === name) last.times += 1;
-    else runs.push({ name, times: 1 });
-  }
-  return runs.map(({ name, times }) => (times === 1 ? name : `${name}*${String(times)}`)).join(" > ");
-}
-
-/** Lane 7's recipes: the test-side passes of each family and harness, their distinct sequences of
- *  programs, the commonest one's share and their median seconds. */
-export function sequenceRows(events: readonly LogEvent[], filters: Filters): string[] {
-  const index = indexOf(events);
-  const families = familiesOf(events);
-  const sideOf = sidesOf(events);
-  const { solves, kept } = callsBySolve(index, filters);
-  const passes = [...solves.values()].filter(
-    (solve) =>
-      !["examiner", "other"].includes(sideOf(solve)) && solve.outcome === "pass" && kept.has(solve.id),
-  );
-  const groups = Map.groupBy(
-    passes,
-    (solve) =>
-      `${families.has(solve.version) ? (families.get(solve.version) ?? "none") : "not recorded"}\t${solve.harness.slice(0, 8)}`,
-  );
-  const rows = [...groups].map(([key, group]) => {
-    const sequences = Map.groupBy(group, (solve) => sequenceOf(kept.get(solve.id) ?? []));
-    const [commonest = "", most = []] =
-      [...sequences].toSorted(([, a], [, b]) => b.length - a.length)[0] ?? [];
-    const middle = median(group.map(({ seconds }) => seconds));
-    return [
-      key,
-      String(group.length),
-      String(sequences.size),
-      `${String(Math.round((100 * most.length) / group.length))}%`,
-      middle === null ? "-" : middle.toFixed(0),
-      commonest,
-    ].join("\t");
-  });
-  return [
-    "sequences: the passes of practice and comparison solves (no Examiner session's) of each family and harness, their distinct sequences of programs, the commonest one's share and the passes' median seconds",
-    "family\tharness\tpasses\tsequences\tcommonest\tmedian s\tcommonest sequence",
-    ...(rows.length === 0 ? ["no test-side pass on record"] : rows),
-  ];
-}
-
 const regex = (value: string | null) => (value === null ? null : new RegExp(value, "u"));
 
 async function main(args: CommandArgs): Promise<number> {
@@ -269,11 +214,7 @@ async function main(args: CommandArgs): Promise<number> {
   if (args.flag("list") && filters.command === null && filters.output === null) {
     args.die("--list prints a row a call; name --command or --output to choose which");
   }
-  const rows = args.flag("list")
-    ? listRows(events, filters)
-    : args.flag("sequences")
-      ? sequenceRows(events, filters)
-      : callRows(events, filters);
+  const rows = args.flag("list") ? listRows(events, filters) : callRows(events, filters);
   console.log(rows.join("\n"));
   return 0;
 }

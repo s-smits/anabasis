@@ -203,7 +203,7 @@ const SUMMARY_READERS = new Set([
   "starter-reads",
   "climb",
   "pairs",
-  "restated",
+  "semantics",
 ]);
 
 const textOf = (value: JsonValue | undefined): string => (isString(value) ? value : "");

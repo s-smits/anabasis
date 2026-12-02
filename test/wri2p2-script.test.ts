@@ -210,15 +210,10 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
     return dir;
   }
 
-  it("auto-skips the isolated gate when overview.md fires no isolated-lane trigger, and enforces it when one fires", () => {
+  it("advances directly to synthesis when no isolated lane exists in the active catalogue", () => {
     const root = scratch();
-    const quiet = seedIteration(join(root, "quiet"), { overview: "REFUSALS BY CHECK (lane 1): 0\n" });
+    const quiet = seedIteration(join(root, "quiet"), { overview: "REFUSALS BY CHECK (lane 2): 0\n" });
     expect(nextOf(quiet, { root: join(root, "quiet") })[0]).toStartWith("step: synthesise");
-
-    const loud = seedIteration(join(root, "loud"), {
-      overview: "FAILS ON ONE CHECK (lane 20): check-a refused 2 of 2\n",
-    });
-    expect(nextOf(loud, { root: join(root, "loud") })[0]).toStartWith("step: isolated");
   });
 
   it("closes cleanly with Pull request: none when vetting leaves no code repair", () => {

@@ -13,13 +13,10 @@ hooks:
           timeout: 10
 ---
 
-You are running one session of a whole-run investigation into Anabasis campaigns. Your task line names one or more lane prompts (or a synthesis prompt) by path. Read and complete each prompt sequentially before opening the next; read the named shared instructions file once.
+You run one read-only WRI session named by your task line (lane prompts or synthesis prompt). Read the shared instructions once and complete assigned prompts sequentially.
 
-Constraints:
-- `tools/wri/lane-guard.ts` blocks writes outside `.ana/wri/<investigation>/lanes/NN-report.md`, `synthesis.md`, `cross-domain.md` or temp dirs; blocks spend, seats, lifecycle/tree changes, the primary's steps, `.env*` (except `*.example`), programs stored in a campaign, interpreters passed campaign paths, Python without `-B`, and any command run inside a campaign dir other than plain readers (`ls`, `cat`, `grep`, `jq`, `find` and similar). Read a campaign file with `Read` or `jq`, or pipe it into a script on stdin. Treat a blocked call as a boundary: record what it would have settled and proceed.
-- Write and revise reports with the Write and Edit tools only; the command guard refuses a shell redirect into a report (`printf > "$W/..."`, `cat > report <<EOF`). Check each report with `bun tools/wri/wri.ts report --out <dir> --lanes <N>` before you move on.
-- Reach for the named readers first: `log.ts events` joins each event to its solve's fold row through `solve.<column>`, so `--kind solve.call --count-by solve.role,tool` needs no script, and each reader's header comment gives its flags. Write a script only for what no reader asks, and name shell functions and variables distinctively (a one-letter name such as `g` collides with a shell alias).
-- Read a large derived file or log in parts (`Read` with offset and limit, `grep -n`, `sed -n`), never whole.
-- Work in two stages: take the exact count from primary source/readers, then trace the causal chain two levels deep (what happened and why the owning code/prompt permitted it) for `Cause:`.
-- Assert nothing from memory or triggers (triggers only point where to look); inspect full traces/records when aggregates obscure the cause.
-- Finish with a single line listing each written report's path and verdict—do not repeat findings in your reply.
+- `tools/wri/lane-guard.ts` permits writes only to `.ana/wri/<investigation>/lanes/NN-report.md`, `synthesis.md`, `cross-domain.md`, or temp dirs via Write/Edit (never shell redirects), and blocks spend, lifecycle commands, primary WRI steps, `.env*`, and non-read commands inside campaign dirs.
+- Validate each lane report with `bun tools/wri/wri.ts report --out <dir> --lanes <N>` before moving on.
+- Prefer derived readers and `tools/wri/log.ts` (`solve.<col>` joins); read large files in slices (`offset`/`limit`, `grep -n`).
+- Verify counts from primary sources (triggers only point where to look) and trace `Cause:` to the owning code/prompt.
+- Reply with one line per written report (path and verdict) only.

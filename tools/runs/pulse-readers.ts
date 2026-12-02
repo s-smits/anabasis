@@ -30,8 +30,12 @@ import { dropCutWrites, held, hold, release } from "#src/meta/holder.ts";
 const WAIT_MS = 20_000;
 /** A reader's collector takes about 1.5 cores, so at most 0.6 is added to the one-minute load. */
 const PASS_MS = 30_000;
-/** Below the wake's 290 s, so one observer has a pass at every look. */
-const GAP_MS = 240_000;
+/** Below both 3-minute (180 s) and 5-minute (290 s) pulse rates minus pass and wait limits, so every
+ *  changed pulse window gets a pass without overlapping a running one. */
+const GAP_MS = 130_000;
+
+export const passGapMs = (everySec: number | null): number =>
+  everySec === null ? GAP_MS : Math.max(PASS_MS, everySec * 1000 - PASS_MS - WAIT_MS);
 const STALE_MS = 7 * 24 * 60 * 60_000;
 const CUT_OBSERVER = /\.json(?:\.pending)?\.(\d+)\.tmp$/;
 const POLL_MS = 200;
@@ -229,7 +233,19 @@ function unread(store: string, ask: Ask, listed: readonly Listed[]): boolean {
 export async function startPass(
   store: string,
   asks: readonly Ask[],
-  { tree, waitMs = WAIT_MS, roomNow = room }: { tree: string; waitMs?: number; roomNow?: () => boolean },
+  {
+    tree,
+    waitMs = WAIT_MS,
+    gapMs = GAP_MS,
+    noEmbed = false,
+    roomNow = room,
+  }: {
+    tree: string;
+    waitMs?: number;
+    gapMs?: number;
+    noEmbed?: boolean;
+    roomNow?: () => boolean;
+  },
 ): Promise<void> {
   const listed = readersIn(store);
   const logs = asks.flatMap((ask) => (unread(store, ask, listed) ? [ask.log] : []));
@@ -237,9 +253,9 @@ export async function startPass(
   const deadline = performance.now() + waitMs;
   mkdirSync(store, { recursive: true });
   const last = lastPass(store);
-  const rested = last === null || Date.now() - last.at >= GAP_MS;
+  const rested = last === null || Date.now() - last.at >= gapMs;
   if (rested && roomNow() && !held(join(store, LOCK))) {
-    const { PATH, HOME } = runtimeProcess.env;
+    const { PATH, HOME, ANA_EMBED_HOME } = runtimeProcess.env;
     const pass = capturedSpawn(
       [
         "/usr/bin/nice",
@@ -251,6 +267,7 @@ export async function startPass(
         store,
         "--budget",
         String(PASS_MS),
+        ...(noEmbed ? ["--no-embed"] : []),
         ...logs,
       ],
       {
@@ -259,7 +276,14 @@ export async function startPass(
         stdin: "ignore",
         stdout: "ignore",
         stderr: Bun.file(join(store, ERRORS)),
-        env: { ...keyIfDefined("PATH", PATH), ...keyIfDefined("HOME", HOME), ANA_HOP: "1" },
+        env: {
+          ...keyIfDefined("PATH", PATH),
+          ...keyIfDefined("HOME", HOME),
+          ...keyIfDefined("ANA_EMBED_HOME", ANA_EMBED_HOME),
+          ANA_HOP: "1",
+          ANA_SEMANTICS_NO_INSTALL: "1",
+          ANA_SEMANTICS_THREADS: "2",
+        },
       },
     );
     pass.unref();
@@ -280,7 +304,7 @@ function whyNot(store: string): string {
   const at = new Date(last.at).toISOString().slice(11, 16);
   if (last.ended === "load") return `the pass of ${at}Z stopped for the load`;
   if (last.ended === "budget") return `the pass of ${at}Z ended at its limit of ${String(PASS_MS / 1000)} s`;
-  return `the last pass ended at ${at}Z, and passes rest ${String(GAP_MS / 60_000)} minutes`;
+  return `the last pass ended at ${at}Z, and passes rest ${String(Math.round(GAP_MS / 1000))} s`;
 }
 
 const labelOf = ({ kind, session, harness }: Moment) => [kind, session, harness].filter(Boolean).join(" ");

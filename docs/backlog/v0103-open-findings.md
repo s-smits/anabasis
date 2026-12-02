@@ -46,7 +46,7 @@ logs. These five differ from their owner on some log, so replacing them changes 
    `src/campaign/round.ts`). A rejection whose Referee call was cut stays unruled for good.
 8. **A pending budget word on a dry run.** `tools/campaign/harness-builder.ts` skips applying it, so the
    printed next move is decided on the old total; `campaign-actions.ts` has no such guard.
-9. **The starter's digest on a log from before 9 October.** `climb.ts`, `tools/wri/packets.ts` and
+9. **The starter's digest on a log from before 9 October.** `climb.ts` and
    `trajectory.ts` take the first `comparison.started`; the page falls back to the first report's
    `starter`, as `compared` documents. Give the fallback one owner.
 10. **Solves a side for a set-aside task.** The move detail passes the handover's count and the
@@ -109,7 +109,7 @@ here; "reported" means only its reader has seen it.
     controls at two solves a side the later solve lost 446 tasks and won 363 (jobstat 189 and 126,
     esp32 31 and 16, buffer 181 and 168). The control no longer reads it as a difference, and its
     cause is unread: load when the solve started, the task's place in the queue, or the provider.
-    `tools/wri/table-timeline.ts` holds the slots and the load to read it from.
+    `tools/wri/signals.ts` holds the slots and the load to read it from.
 
 ### Found by the review of the stack above the release
 

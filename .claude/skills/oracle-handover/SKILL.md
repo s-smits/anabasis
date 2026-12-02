@@ -72,7 +72,7 @@ Flags:
 `grab-traces.ts` alone does not redact; put its output through `document.ts` before it leaves the machine.
 
 **Handing over a past run.** A run's summary (a cycle entry, a WRI report, a deviation row, a prior Oracle answer) is an account: give it as a `file` part and cite it as one, never as the reading. Give the reading beside it from the log, with one `run-summary <run>` part in the parts file. It holds:
-- the `ending`, `readings`, `scores`, `starter-reads`, `climb`, `pairs` and `restated` readers;
+- the `ending`, `readings`, `scores`, `starter-reads`, `climb`, `pairs` and `semantics` readers;
 - every `comparison.reported`, whole;
 - the whole Builder and Examiner traces under `--minimal`;
 - four Solver traces a comparison under `--minimal`. They are both arms' two solves of one task, preferring a task whose four outcomes differ, about 4 kB each.

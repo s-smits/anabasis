@@ -17,6 +17,7 @@ import { firstComparisonDoa, isSaturatedOnReference, poolOf } from "#src/kernel/
 import { practiceRan } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { type Call, callsOf } from "#src/kernel/trace.ts";
+import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
@@ -48,7 +49,7 @@ export function proposedTasks(events: readonly LogEvent[]) {
   }));
 }
 
-export function scoredTasks(events: readonly LogEvent[]) {
+function scoredTasks(events: readonly LogEvent[]) {
   const scoredIn = new Map<string, string[]>();
   for (const { kind, data } of events) {
     if (kind !== "comparison.started" || !isString(data.session) || !Array.isArray(data.tasks)) continue;
@@ -652,5 +653,66 @@ export function aimRows(events: readonly LogEvent[]): string[] {
     ...sessions.flatMap((each) => sessionLines(each, starter)),
     ...tableLines(measuredOf(events, reported), order),
     ...saturationLines(log, reported, order),
+  ];
+}
+
+const SHINGLE = 3;
+const NEAR_FLOOR = 0.55;
+
+function shinglesOf(value: string): Set<string> {
+  const words = value.toLowerCase().match(/[a-z0-9]+/gu) ?? [];
+  const out = new Set<string>();
+  if (words.length < SHINGLE) {
+    if (words.length > 0) out.add(words.join(" "));
+    return out;
+  }
+  for (let i = 0; i <= words.length - SHINGLE; i += 1) {
+    out.add(words.slice(i, i + SHINGLE).join(" "));
+  }
+  return out;
+}
+
+function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let shared = 0;
+  for (const gram of a) if (b.has(gram)) shared += 1;
+  return shared / (a.size + b.size - shared);
+}
+
+export function nearnessRows(events: readonly LogEvent[]): string[] {
+  const tasks = [...proposedTasks(events).values()].map((task) => ({
+    id: task.taskId ?? task.version,
+    session: task.session ?? "none",
+    grams: shinglesOf(capturedJsonStringify(task.input?.publicInput ?? null)),
+  }));
+  if (tasks.length < 2) return ["nearness: fewer than two proposed tasks on record"];
+  const pairs: { session: string; id: string; nearest: string; score: number }[] = [];
+  for (let i = 1; i < tasks.length; i += 1) {
+    const current = tasks[i];
+    if (current === undefined) continue;
+    let bestScore = 0;
+    let bestId = "";
+    for (let j = 0; j < i; j += 1) {
+      const earlier = tasks[j];
+      if (earlier === undefined) continue;
+      const score = jaccard(current.grams, earlier.grams);
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = earlier.id;
+      }
+    }
+    if (bestScore >= NEAR_FLOOR) {
+      pairs.push({ session: current.session, id: current.id, nearest: bestId, score: bestScore });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+  return [
+    `nearness: ${String(pairs.length)} of ${String(tasks.length)} proposed tasks reach >= ${NEAR_FLOOR.toFixed(2)} 3-gram Jaccard wording overlap with an earlier task`,
+    ...(pairs.length === 0
+      ? ["none"]
+      : [
+          "session\ttask\tnearest\tjaccard",
+          ...pairs.slice(0, 40).map((p) => `${p.session}\t${p.id}\t${p.nearest}\t${p.score.toFixed(2)}`),
+        ]),
   ];
 }

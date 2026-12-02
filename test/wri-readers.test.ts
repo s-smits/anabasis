@@ -46,7 +46,6 @@ import { epochSpendLines, executionRows, transferRows } from "../tools/wri/climb
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { gamingRows, portabilityRows } from "../tools/wri/names.ts";
 import { reportIndex, reportOf, ROWS, sessionsOf } from "../tools/wri/investigation.ts";
-import { buildPackets } from "../tools/wri/packets.ts";
 import { pairRows, sideGap, scoreRows } from "../tools/wri/pairs.ts";
 import { spentTo } from "../tools/wri/promotion.ts";
 import { overview } from "../tools/wri/read.ts";
@@ -157,11 +156,11 @@ describe("each trigger, on its lane with its count", () => {
   });
 
   it("numbers active canonical lanes in descending importance order and packs them cleanly", () => {
-    expect(lanes.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 16, 17, 20]);
+    expect(lanes.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 6]);
     for (let index = 1; index < lanes.length; index += 1) {
       expect(lanes[index]?.importance ?? 0).toBeLessThanOrEqual(lanes[index - 1]?.importance ?? 1);
     }
-    for (const count of [1, 4, 7]) {
+    for (const count of [1, 3, 6]) {
       expect(
         sessionsOf(lanes, count)
           .flat()
@@ -191,8 +190,8 @@ describe("a lane's report, as the synthesis collects it", () => {
     ],
     [
       "could not read",
-      14,
-      "# Lane 14: x\nVerdict: could not read, the receipts are gone.\n",
+      6,
+      "# Lane 6: x\nVerdict: could not read, the receipts are gone.\n",
       one,
       "ok",
       "could not read",
@@ -273,18 +272,9 @@ describe("a lane's report, as the synthesis collects it", () => {
       ["the verdict is no finding and the report writes 1 finding"],
     ],
     [
-      "an omitted isolated lane",
-      20,
-      "# Lane 20: x\nVerdict: omitted, covered.\n",
-      one,
-      "invalid",
-      "omitted",
-      ["an isolated lane may not be omitted"],
-    ],
-    [
       "a pending verdict",
-      14,
-      "# Lane 14: x\nVerdict: pending\n",
+      6,
+      "# Lane 6: x\nVerdict: pending\n",
       one,
       "invalid",
       null,
@@ -292,8 +282,8 @@ describe("a lane's report, as the synthesis collects it", () => {
     ],
     [
       "a provisional verdict",
-      14,
-      "# Lane 14: x\nVerdict: could not read, provisional\n",
+      6,
+      "# Lane 6: x\nVerdict: could not read, provisional\n",
       one,
       "invalid",
       "could not read",
@@ -376,11 +366,11 @@ describe("a lane's report, as the synthesis collects it", () => {
     const questions = section(readFileSync(join(REFERENCES, "questions.md"), "utf8"), "Questions");
     const prediction = "| id | lanes | prediction |\n| --- | --- | --- |\n| p1 | 4 | the tolerance holds |";
     const decoy = "| id | lanes | question |\n| --- | --- | --- |\n| Q999 | 4 | decoy outside section |";
-    const sharedQuestion = "| Q99 | 4, 7 | synthetic shared check | none |";
-    const incompleteQuestion = "| Q98 | 4, 14 | synthetic incomplete check | none |";
-    const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n${sharedQuestion}\n${incompleteQuestion}\n| Q0 | 1, 20 | asked of lanes that may see no framing | none |\n\n## The moved variable\n\n${prediction}`;
+    const sharedQuestion = "| Q99 | 4, 5 | synthetic shared check | none |";
+    const incompleteQuestion = "| Q98 | 4, 6 | synthetic incomplete check | none |";
+    const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n${sharedQuestion}\n${incompleteQuestion}\n\n## The moved variable\n\n${prediction}`;
     const ids = [...questions.matchAll(/^\| (Q\d+) \|/gmu)].map(([, id = ""]) => id);
-    expect(ids).toHaveLength(20);
+    expect(ids).toHaveLength(8);
     const owedBy = new Map(
       lanes.map((each) => {
         const fault =
@@ -396,9 +386,6 @@ describe("a lane's report, as the synthesis collects it", () => {
     );
     const open = lanes.filter((each) => !each.blind && !each.isolated);
     expect(open.filter((each) => (owedBy.get(each) ?? []).length === 0).map(({ number }) => number)).toEqual(
-      [],
-    );
-    expect(lanes.filter((each) => !open.includes(each)).flatMap((each) => owedBy.get(each) ?? [])).toEqual(
       [],
     );
     expect(new Set([...owedBy.values()].flat())).toEqual(new Set([...ids, "Q99", "Q98"]));
@@ -418,22 +405,22 @@ describe("a lane's report, as the synthesis collects it", () => {
       state: "ok",
       resolved: { p1: "confirmed" },
     });
-    const owed7 = owedBy.get(lane(7)) ?? [];
-    const written7 = `# Lane 7: supply\nVerdict: no finding.\n## Questions\n${owed7.map((id) => `Question ${id}: no, 0 of 12 valid room, \`ambition.txt\``).join("\n")}\n`;
-    const answered7 = reportOf(lane(7), written7, owners, one, text);
-    expect(answered7.state).toBe("ok");
-    const invalid14 = reportOf(
-      lane(14),
-      `# Lane 14: economy\nVerdict: finding.\n## Questions\n${(owedBy.get(lane(14)) ?? []).map((id) => `Question ${id}: yes, 1/1, \`epoch-spend.txt\``).join("\n")}\n`,
+    const owed5 = owedBy.get(lane(5)) ?? [];
+    const written5 = `# Lane 5: harness\nVerdict: no finding.\n## Questions\n${owed5.map((id) => `Question ${id}: no, 0 of 12 valid room, \`ambition.txt\``).join("\n")}\n`;
+    const answered5 = reportOf(lane(5), written5, owners, one, text);
+    expect(answered5.state).toBe("ok");
+    const invalid6 = reportOf(
+      lane(6),
+      `# Lane 6: runs\nVerdict: finding.\n## Questions\n${(owedBy.get(lane(6)) ?? []).map((id) => `Question ${id}: yes, 1/1, \`execution.txt\``).join("\n")}\n`,
       owners,
       one,
       text,
     );
-    expect(invalid14.state).toBe("invalid");
+    expect(invalid6.state).toBe("invalid");
 
     const unframed = new Set(lanes.filter((each) => each.blind || each.isolated).map(({ number }) => number));
     const index = reportIndex(
-      [answered4, answered7, invalid14],
+      [answered4, answered5, invalid6],
       (number) => `/r/${String(number)}.md`,
       [],
       text,
@@ -446,12 +433,11 @@ describe("a lane's report, as the synthesis collects it", () => {
     const bucketSum = [
       ...scorecardLine.matchAll(/(\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
     ].reduce((sum, [, n]) => sum + Number(n), 0);
-    expect(bucketSum).toBe(22);
-    expect(index).toMatch(/- Q99: [^\n]*\(conflict: lane 4 yes vs lane 7 no\)/u);
-    expect(index).toMatch(/- Q98: [^\n]*no line from lane 14/u);
-    expect(index).not.toContain("- Q0:");
+    expect(bucketSum).toBe(10);
+    expect(index).toMatch(/- Q99: [^\n]*\(conflict: lane 4 yes vs lane 5 no\)/u);
+    expect(index).toMatch(/- Q98: [^\n]*no line from lane 6/u);
     expect(index).not.toContain("- Q999:");
-    expect(index).toMatch(/- Q1: [^\n]* \(lane 6 not opened\)/u);
+    expect(index).toMatch(/- Q1: [^\n]* \(lane 1 not opened\)/u);
   });
 
   it("excludes ladder comparisons from scoreRows just like lastReports does", () => {
@@ -680,23 +666,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(trigger).toMatchObject({ lane: TRIGGERS["BILLING RESIDUAL"] });
     expect(trigger?.detail).toContain("2 open compactions with 0 locally priced usage");
     expect(epochSpendLines(withOpen).at(-1)).toContain("2 unpriced compactions");
-  });
-
-  it("renders blind grading packets directly from the rewritten blind lane", () => {
-    const lines = buildPackets(
-      [
-        { name: "camp-a", log: join(dir, "a", "log.jsonl"), events },
-        { name: "camp-b", log: join(dir, "b", "log.jsonl"), events },
-      ],
-      dir,
-      2,
-    );
-    expect(lines).toHaveLength(2);
-    const prompt = readFileSync(join(dir, "grader-a.md"), "utf8");
-    expect(prompt).toContain("# Blind grades for lane 1");
-    expect(prompt).toContain("**Reach** measures how difficult");
-    expect(prompt).toContain("**Soundness** measures whether");
-    expect(prompt).toContain("01a-report.md");
   });
 
   it("maps every ROWS entry to an existing derived reader", () => {

@@ -55,5 +55,5 @@ additional commentary are omitted.
   it interrupted (`waitOut`, `src/solver/run.ts`). A provider crash without a named reset increments
   the crash counter (`crashedRun`) and ends the campaign on `environment`, which is an operational
   pause rather than an evaluation outcome. Classify affected runs from their log events and resume
-  from the log (`repository-practice`, section 10). `hoursLine` (`tools/wri/table-timeline.ts`) reports run
+  from the log (`repository-practice`, section 10). `hoursLine` (`tools/wri/signals.ts`) reports run
   duration both including and excluding recorded waits.

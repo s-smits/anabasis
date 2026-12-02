@@ -62,6 +62,7 @@ import {
   alarmsMoved,
   formatReaderLines,
   type Moment,
+  passGapMs,
   PER_LOOK,
   pruneObservers,
   remember,
@@ -476,7 +477,11 @@ async function look(
   state: string,
   names: readonly string[],
   memory: Memory,
-  { store }: { readonly store: string | null },
+  {
+    store,
+    gapMs,
+    noEmbed = false,
+  }: { readonly store: string | null; readonly gapMs?: number; readonly noEmbed?: boolean },
 ): Promise<{ lines: string[]; memory: Memory }> {
   const running = processes();
   const all = runs().map((run) => ({ run, life: lifeOf(run, running), before: memory.logs[run.path] }));
@@ -499,7 +504,7 @@ async function look(
       fresh: events.slice(freshFrom(events, before)),
       owed: before?.moments,
     }));
-    await startPass(store, asks, { tree });
+    await startPass(store, asks, { tree, noEmbed, ...keyIfDefined("gapMs", gapMs) });
   }
   const now = Date.now();
   const disk = statfsSync(".");
@@ -580,6 +585,7 @@ export async function watch(args: readonly string[]): Promise<void> {
       here: { type: "boolean", default: false },
       ack: { type: "string" },
       "no-readers": { type: "boolean", default: false },
+      "no-embed": { type: "boolean", default: false },
     },
   });
   // A wait that is not a number above 0 is none, or the loop would look as fast as it could.
@@ -589,6 +595,8 @@ export async function watch(args: readonly string[]): Promise<void> {
   }
   const cwd = runtimeProcess.cwd();
   const readers = !values["no-readers"];
+  const noEmbed = values["no-embed"];
+  const gapMs = passGapMs(every);
   const store = readers ? storeOf(cwd) : null;
   const state = values.here ? resolve(mainTree(cwd), values.state) : values.state;
   // Each observer has its own cursor on each host; a local `--state` is never a remote path.
@@ -612,11 +620,12 @@ export async function watch(args: readonly string[]): Promise<void> {
           "--ack",
           memory.acks?.[host.name] ?? "none",
           ...(readers ? [] : ["--no-readers"]),
+          ...(noEmbed ? ["--no-embed"] : []),
         ],
         [host],
       ),
     }));
-    const here = await look(state, names, memory, { store });
+    const here = await look(state, names, memory, { store, gapMs, noEmbed });
     if (values.ack !== undefined && here.lines.length > 0) {
       const token = sha256(`${String(Date.now())}\n${String(runtimeProcess.pid)}`).slice(0, 16);
       remember(`${state}.pending`, capturedJsonStringify({ token, memory: here.memory }));

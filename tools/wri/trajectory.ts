@@ -274,7 +274,7 @@ export function madeOf(events: readonly LogEvent[], digest: string, starter: str
   };
 }
 
-export function weightOf(state: string): HarnessSize | null {
+function weightOf(state: string): HarnessSize | null {
   if (!existsSync(state)) return null;
   const guideFile = join(state, GUIDE_PATH);
   const { root, paths } = ownFiles(state);

@@ -12,7 +12,6 @@ import {
   CALL_KINDS,
   type EventKind,
   eventsOf,
-  isReferenceChange,
   type LogEvent,
   read,
   TRACE_KINDS,
@@ -61,7 +60,6 @@ interface Desk {
   readonly planted: Set<string>;
   held: string[];
   refused: string[];
-  replaced: number;
   readonly rest: (ended: "supplied") => Promise<string | null>;
   readonly home: string | undefined;
 }
@@ -85,8 +83,6 @@ const GIVEN = Type.Union([Type.Object(SPELLED), Type.Object({ reference: NAMED }
 const PLANTED =
   "it carries, whole, an answer that passed try_answer in this session: a planted answer is for try_answer alone, and no task holds one, in its public input or its hidden values";
 const SUPPLIED = "The host has the tasks it needs. The session ends here.";
-const MORE =
-  "Noted. The host would take more tasks from this session. A second finish with nothing proposed since ends it.";
 
 function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   if (planted.has(hashJsonValue(value))) return true;
@@ -196,7 +192,7 @@ async function admitDraft(desk: Desk, instance: Task): Promise<string> {
   return held;
 }
 
-const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted + desk.replaced;
+const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted;
 
 function spent(desk: Desk): boolean {
   return desk.proposed >= desk.request.limits.puts;
@@ -281,12 +277,6 @@ function retireTool(desk: Desk): AgentTool {
     execute: async (args) => {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
-      const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
-      const proposedAt = new Map(
-        eventsOf(events, "task.proposed").flatMap(({ index, event: { data } }) =>
-          isString(data.version) ? [[data.version, index] as const] : [],
-        ),
-      );
       const running = comparisonsOf(events).filter(({ report }) => report === null);
       const drawn = new Set(running.flatMap(({ id }) => fixedIn(events, id)?.tasks ?? []));
       const byId = new Map(
@@ -309,15 +299,7 @@ function retireTool(desk: Desk): AgentTool {
             by: "examiner",
             reason: args.reason,
           });
-          const own = desk.held.includes(version);
           desk.held = desk.held.filter((kept) => kept !== version);
-          if (
-            !own &&
-            (proposedAt.get(version) ?? -1) > promotedAt &&
-            desk.request.wanted + desk.replaced < desk.request.limits.puts
-          ) {
-            desk.replaced += 1;
-          }
           retired.push(taskId);
         } else {
           skipped.push(`${taskId}: not an active held-out task`);
@@ -480,7 +462,6 @@ export function writing(
     planted: new Set(),
     held: [],
     refused: [],
-    replaced: 0,
   };
   return {
     kind: "exam" as const,
@@ -512,14 +493,11 @@ export function writing(
     enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
     nudge: "Propose further tasks",
     finish: "End the session, with a sentence or two for the log on what you wrote.",
-    get declined() {
-      return spent(desk) ? null : MORE;
-    },
     done: (): "supplied" | null => (supplied(desk) ? "supplied" : null),
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
-      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [], replaced: 0 });
+      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [] });
       const events = read(next.log, OPENING_KINDS);
       told = openedOn(next, events);
       return wakeOn(events, next.tasks, next.limits);

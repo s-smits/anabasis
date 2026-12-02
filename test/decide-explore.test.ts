@@ -548,7 +548,7 @@ describe("the decision table, searched", () => {
       const decided = nextAction(events, plan);
       return decided.move === "examine" ? decided.why.split(":")[0] : decided.move;
     };
-    const written = ["n-1", "n-2", "n-3", "n-4", "n-5", "n-6", "n-7", "n-8"].flatMap(heldOut);
+    const written = Array.from({ length: 12 }, (_, i) => `n-${String(i + 1)}`).flatMap(heldOut);
     expect([
       woke(promoted),
       woke([
@@ -565,9 +565,9 @@ describe("the decision table, searched", () => {
       "harness h1 was promoted",
       "harness h1 was promoted",
       "harness h1 was promoted",
-      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
-      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
-      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
       "end",
       "compare",
     ]);

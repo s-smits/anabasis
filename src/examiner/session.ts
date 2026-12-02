@@ -9,7 +9,6 @@ import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
@@ -69,7 +68,6 @@ interface Mode {
   readonly enters: string;
   readonly nudge: string;
   readonly finish: string;
-  readonly declined: string | null;
   readonly done: () => "stands" | "supplied" | null;
   readonly counted: () => JsonObject;
   readonly result: () => Omit<Examined, "ended">;
@@ -78,7 +76,6 @@ interface Mode {
 
 interface Said {
   note: string | null;
-  declined: string | null;
 }
 
 const REREAD =
@@ -109,11 +106,6 @@ function finishTool(mode: Mode, said: Said, rest: Rest): AgentTool {
     description: mode.finish,
     parameters: Type.Object({ note: Type.String({ minLength: 1 }) }),
     execute: async (args) => {
-      const counted = capturedJsonStringify(mode.counted());
-      if (mode.declined !== null && said.declined !== counted && mode.done() === null) {
-        said.declined = counted;
-        return text(mode.declined);
-      }
       said.note = boundText(args.note, 700).shown;
       const woken = mode.result().held.length === 0 ? null : await rest("finished");
       return woken === null ? ending(text("Finished.")) : text(woken);
@@ -161,7 +153,7 @@ async function examining(
   const env = walls === undefined ? undefined : walledEnv(walls.shell);
   try {
     const stops = [timed.signal, spent.signal, caller.signal];
-    const said: Said = { note: null, declined: null };
+    const said: Said = { note: null };
     const turns: AssistantMessage[] = [];
     const closeAsk = (ended: Examined["ended"], spend: JsonObject): Examined => {
       append(log, `${mode.kind}.finished`, {
@@ -213,7 +205,7 @@ async function examining(
       askEpoch += 1;
       compacted = false;
       watchKill(next.kill);
-      Object.assign(said, { note: null, declined: null });
+      said.note = null;
       clock = clocked();
       const woken = asking(next);
       start();

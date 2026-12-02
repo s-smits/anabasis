@@ -301,14 +301,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   });
 
   it("carries a session's home into the next, whole, a drafting session's too", async () => {
-    const s = seat("write", [
-      bash("rm kept.txt; echo half > half.txt"),
-      finish,
-      finish,
-      bash("ls"),
-      finish,
-      finish,
-    ]);
+    const s = seat("write", [bash("rm kept.txt; echo half > half.txt"), finish, bash("ls"), finish]);
     const keep = join(dirname(s.log), "examiner-home");
     mkdirSync(keep);
     writeFileSync(join(keep, "kept.txt"), "kept\n");
@@ -573,7 +566,7 @@ describe("a session that writes tasks", () => {
 
   // An Examiner session can be cut at its wall while still proposing, even in a command, when its
   // limits are told at its opening alone.
-  it("ends when the host has its tasks, and declines each finish that follows a proposal while it has not", async () => {
+  it("ends when the host has its tasks or when finish is called", async () => {
     const both = fauxAssistantMessage(
       [
         fauxToolCall(PROPOSE, { tasks: [instance(2), instance(3)] }),
@@ -588,20 +581,9 @@ describe("a session that writes tasks", () => {
     expect(JSON.stringify(s.of(CALLED).at(-1))).toContain("The host has the tasks it needs");
     expect(s.of("exam.turn")).toHaveLength(1);
 
-    // A live session may propose one batch and finish with most of its tasks and turns left; asked
-    // again, it may propose more and end at its second finish.
-    const short = seat("write", [propose(1), finish, propose(2), finish, finish]);
-    expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 2 });
-    for (const at of [1, 3]) expect(short.of(CALLED)[at]?.text).not.toMatch(/\d/);
-    expect(short.of("exam.turn")).toHaveLength(5);
-
-    // A session with no proposal left is not asked for more, since a continuation after the
-    // allowance is spent could propose nothing.
-    const spent = seat("write", [propose(1), finish]);
-    const limits = { ...spent.request.limits, puts: 1 };
-    expect(await examine({ ...spent.request, limits })).toMatchObject({ ended: "finished", puts: 1 });
-    expect(spent.of(CALLED)[1]?.text).not.toContain("Propose further tasks");
-    expect(spent.of("exam.turn")).toHaveLength(2);
+    const short = seat("write", [propose(1), finish]);
+    expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 1 });
+    expect(short.of("exam.turn")).toHaveLength(2);
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
@@ -936,7 +918,7 @@ describe("a session that writes tasks", () => {
     expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
   });
 
-  it("credits same-epoch prior-session retirements toward replacement supply without inflating pre-promotion asks", async () => {
+  it("keeps wanted as a fixed per-session ceiling even when prior-session tasks are retired", async () => {
     const seedTask = (log: string, version: string, taskId: string) => {
       append(log, "task.proposed", { version, taskId, task: { taskId, family: "fixture", publicInput: {} } });
       append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
@@ -951,25 +933,13 @@ describe("a session that writes tasks", () => {
     seedTask(sameEpoch.log, "v-prev", "t-prev");
     const replaced = await examine({ ...sameEpoch.request, wanted: 1 });
     expect(replaced.ended).toBe("supplied");
-    expect(replaced.held).toHaveLength(2);
-
-    const priorEpoch = seat("write", [
-      call("retire_tasks", { tasks: ["t-old"], reason: "no headroom" }),
-      propose(1),
-      propose(2),
-      finish,
-    ]);
-    seedTask(priorEpoch.log, "v-old", "t-old");
-    append(priorEpoch.log, "harness.promoted", { harness: "h2", from: "h1", rests: [] });
-    const postPromo = await examine({ ...priorEpoch.request, wanted: 1 });
-    expect(postPromo.ended).toBe("supplied");
-    expect(postPromo.held).toHaveLength(1);
+    expect(replaced.held).toHaveLength(1);
   });
 });
 
 describe("one Examiner conversation across the host's asks", () => {
   it("wakes the same conversation at the next ask, told only the readings since, and ends at the host's close", async () => {
-    const s = seat("write", [propose(2), propose(3), finish, finish]);
+    const s = seat("write", [propose(2), propose(3), finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 17 }];
     const rested: string[] = [];
     const examined = await examine({
@@ -992,14 +962,14 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(s.of("exam.started")[1]).toMatchObject({ limits: { tasks: 17 } });
     expect(s.of("exam.finished").map(({ session, ended, turns }) => [session, ended, turns])).toEqual([
       ["x-1", "supplied", 1],
-      ["x-2", "finished", 3],
+      ["x-2", "finished", 2],
     ]);
     // An ask closed at a rest still writes `reportedCost`, null where the backend reports none, so the
     // cost check does not read past it.
     expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
-    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([true, false, false, false]);
+    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([true, false, false]);
     expect(s.of("task.proposed").map(({ taskId }) => taskId)).toEqual(["x-1-001", "x-2-001"]);
     const [opening = "", woken = ""] = s.sent;
     const called = s.of(CALLED)[0]?.text;

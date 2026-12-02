@@ -285,10 +285,10 @@ describe("scheduler decision boundaries", () => {
     expect(spent.why).toStartWith("2 Examiner sessions in a row added no evaluation tasks");
   });
 
-  it("caps tasksToAskFor at 24 after promotion, pins enoughWrittenSince and interrupted post-promotion examine, and checks practiceDue bounds", () => {
+  it("caps tasksToAskFor at EXAMINE_BATCH (12), pins post-promotion needed floor and interrupted examine, and checks practiceDue bounds", () => {
     const noTasks = [CHECKED];
     expect(
-      tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 24, level: 0.02, solves: 2 }, practice: 4 }),
+      tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 }),
     ).toBe(12);
     expect(
       tasksToAskFor([CHECKED, ...manyHeld("t", 5)], {
@@ -299,7 +299,7 @@ describe("scheduler decision boundaries", () => {
     ).toBe(4);
     expect(tasksToAskFor([CHECKED, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(5);
     expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(6);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(0);
+    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(12);
     const comparedUnpromoted = [
       CHECKED,
       ...manyHeld("t", 8),
@@ -309,7 +309,7 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(comparedUnpromoted, { ...PLAN, wanted: { target: 40, level: 0.1, solves: 2 } }),
-    ).toBe(34);
+    ).toBe(12);
     const afterPromo = [
       CHECKED,
       ...manyHeld("t", 8),
@@ -321,7 +321,7 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 40, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(24);
+    ).toBe(12);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 8, level: 0.1, solves: 2 }, practice: 2 }),
     ).toBe(9);
@@ -335,18 +335,30 @@ describe("scheduler decision boundaries", () => {
       ...manyHeld("fresh", 3),
       examFin("x-1", ["fresh-0", "fresh-1", "fresh-2"]),
     ];
-    const level02 = { ...PLAN, wanted: { target: 24, level: 0.02, solves: 2 }, practice: 4 };
+    const level02 = { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 };
     expect(nextAction(underSuppliedPromo, level02)).toMatchObject({ move: "examine", code: "no-room" });
     expect(
       nextAction(
         [
           ...underSuppliedPromo,
-          ...manyHeld("more", 5),
-          examFin("x-2", ["more-0", "more-1", "more-2", "more-3", "more-4"]),
+          ...manyHeld("more", 11),
+          examFin(
+            "x-2",
+            Array.from({ length: 11 }, (_, i) => `more-${String(i)}`),
+          ),
         ],
         level02,
       ),
     ).toMatchObject({ move: "compare", fresh: "starter", code: "unread" });
+    expect(nextAction([...underSuppliedPromo, ...manyHeld("more", 11)], level02)).toMatchObject({
+      move: "examine",
+      code: "no-room",
+    });
+    expect(nextAction([...underSuppliedPromo, ...manyHeld("more", 12)], level02)).toMatchObject({
+      move: "compare",
+      fresh: "starter",
+      code: "unread",
+    });
     expect(nextAction([...underSuppliedPromo, examFin("x-2", [])], level02)).toMatchObject({
       move: "build",
       code: "build",
@@ -420,8 +432,11 @@ describe("scheduler decision boundaries", () => {
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
       promotedH1(),
-      ...manyHeld("n", 6),
-      examFin("x-1", ["n-0", "n-1", "n-2", "n-3", "n-4", "n-5"]),
+      ...manyHeld("n", 8),
+      examFin(
+        "x-1",
+        Array.from({ length: 8 }, (_, i) => `n-${String(i)}`),
+      ),
       ...compared("g-2", "h-1", STARTER, "not-scored", { versions: ["n-0"], valid: roomBoth() }),
     ];
     expect(nextAction(notScoredStarter, PLAN)).toMatchObject({ move: "compare", fresh: "starter" });

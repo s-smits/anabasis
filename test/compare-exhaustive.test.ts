@@ -30,7 +30,7 @@ import {
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { PATIENCE, patienceOf, evalHeadroom } from "../src/kernel/reports.ts";
-import { howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
+import { EXAMINE_BATCH, howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
@@ -595,16 +595,6 @@ describe("a comparison's size, said before it runs", () => {
     tails.set(key, p);
     return p;
   };
-  /** The chance that `tasks` untied tasks, each won with chance `share`, read a step at `level`. */
-  const powerAt = (tasks: number, share: number, level: number) => {
-    let total = 0;
-    let ways = 1;
-    for (let wins = tasks; wins >= 0; wins -= 1) {
-      if (tailOf(wins, tasks - wins) <= level) total += ways * share ** wins * (1 - share) ** (tasks - wins);
-      ways = (ways * wins) / (tasks - wins + 1);
-    }
-    return total;
-  };
   const SIZE_LEVELS = [0.0001, 0.02, 1 / 32, 0.05, 0.1, 0.2, 0.5];
 
   it("names, for each count of losses, the fewest wins that read a step within the tasks", () => {
@@ -627,33 +617,21 @@ describe("a comparison's size, said before it runs", () => {
     ]);
   });
 
-  it("prints the smallest results, the share one reading detects four times in five and its rate between equal harnesses", () => {
+  it("prints the smallest equal-margin steps, or says the comparison cannot read a step", () => {
     for (const level of SIZE_LEVELS) {
       for (let tasks = 0; tasks <= 30; tasks += 3) {
         const lines = sizeLines(tasks, level);
         const steps = smallestSteps(tasks, level);
+        expect(lines).toHaveLength(1);
         if (steps.length === 0) {
-          expect(lines).toHaveLength(1);
           expect(lines[0]).toContain(
             `a step takes ${String(sweepOf(level))}, all won: this comparison cannot read a step`,
           );
           continue;
         }
-        const [said, share, rate] = lines;
         const results = steps.slice(0, 3).map(({ wins, losses }) => `${String(wins)}-${String(losses)}`);
-        expect(said).toContain(`${String(tasks)} held-out task${tasks === 1 ? "" : "s"} can be scored`);
-        expect(said).toContain(`are ${results.join(", ")}, each task`);
-        const detected =
-          Array.from({ length: 51 }, (_, at) => (50 + at) / 100).find(
-            (one) => powerAt(tasks, one, level) >= 0.8,
-          ) ?? 1;
-        expect(share).toContain(`wins ${String(Math.round(100 * detected))}% of the tasks`);
-        const chance = powerAt(tasks, 0.5, level);
-        expect(rate).toContain(
-          chance > 0 && chance < 0.0005
-            ? "under 0.1%"
-            : `${String(Math.round(1000 * chance) / 10)}% of the time`,
-        );
+        expect(lines[0]).toContain(`${String(tasks)} held-out task${tasks === 1 ? "" : "s"} can be scored`);
+        expect(lines[0]).toContain(`are ${results.join(", ")}, each task`);
       }
     }
   });
@@ -668,9 +646,10 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ GAP_FLOOR, SIZE, PATIENCE }).toEqual({
+    expect({ GAP_FLOOR, SIZE, EXAMINE_BATCH, PATIENCE }).toEqual({
       GAP_FLOOR: 0.01,
-      SIZE: { tasks: 24, solves: 2 },
+      SIZE: { tasks: 20, solves: 2 },
+      EXAMINE_BATCH: 12,
       PATIENCE: 6,
     });
     // A campaign opened without `--patience` reads the default; one opened with it reads its own.

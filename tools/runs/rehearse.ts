@@ -380,15 +380,10 @@ function scriptedExaminer(
           : [["try_answer", { ...instance, answer: answer.answer }]];
       }),
       ...(batch.length === 0 ? [] : [["propose_tasks", { tasks: batch }] as const]),
-      // Twice, since a first finish before the host has the tasks it needs is declined once.
-      ...Array.from(
-        { length: 2 },
-        () =>
-          [
-            "finish",
-            { note: batch.length === 0 ? "The source holds no further task." : "The source's next tasks." },
-          ] as const,
-      ),
+      [
+        "finish",
+        { note: batch.length === 0 ? "The source holds no further task." : "The source's next tasks." },
+      ] as const,
     ];
   };
   return (request, wall) => {

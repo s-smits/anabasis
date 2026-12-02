@@ -139,7 +139,7 @@ test/climb.test.ts	30
 test/coding-tools.test.ts	5
 test/command.test.ts	25
 test/commit-r-mutate.test.ts	8
-test/compare-exhaustive.test.ts	23
+test/compare-exhaustive.test.ts	22
 test/comparison-reading-script.test.ts	5
 test/comparison-review-script.test.ts	5
 test/condition.test.ts	1
@@ -152,7 +152,7 @@ test/examiner-complexity-script.test.ts	4
 test/examiner-ladder.test.ts	2
 test/examiner-record.test.ts	8
 test/examiner-try.test.ts	5
-test/examiner.test.ts	24
+test/examiner.test.ts	20
 test/fixtures/fake-claude-cli.ts	9
 test/gate.test.ts	14
 test/gpt-sessions.test.ts	5
@@ -353,7 +353,7 @@ tools/runs/pulse-readers.ts	10
 tools/runs/pulse.ts	16
 tools/runs/receipt.ts	22
 tools/runs/registry.ts	13
-tools/runs/rehearse.ts	9
+tools/runs/rehearse.ts	8
 tools/runs/retire.ts	22
 tools/runs/snapshots.ts	10
 tools/runs/summary.ts	13

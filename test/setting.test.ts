@@ -17,12 +17,12 @@ import {
   settingNamed,
 } from "../tools/campaign/campaign.ts";
 /** The setting of a campaign no command has named anything for: the one budget every solver is held
- *  to (`LIMITS`), and 24 tasks to score (`SIZE`). */
+ *  to (`LIMITS`), and 20 tasks to score (`SIZE`). */
 const UNNAMED: Recorded = {
   solver: null,
   minutes: 30,
   modelTurns: 50,
-  target: 24,
+  target: 20,
   solves: 2,
 };
 /** The same, as an older campaign recorded it: 120 minutes, the model's turns unlimited. */
@@ -78,7 +78,7 @@ describe("a campaign's setting, recorded once", () => {
         SHORT,
         /--solver claude\/claude-opus-5-5 --solver-effort low.*--solver claude\/claude-sonnet-5-5 --solver-effort low/u,
       ],
-      [{ target: "8" }, UNLIMITED, /--target 8.*--target 24/u],
+      [{ target: "8" }, UNLIMITED, /--target 8.*--target 20/u],
       [{ solves: "2" }, SHORT, /--solves 2.*--solves 4/u],
       [{ "solve-model-turns": "40" }, UNLIMITED, /--solve-model-turns 40.*no --solve-model-turns/u],
     ] as const) {
@@ -114,7 +114,7 @@ describe("a campaign's setting, recorded once", () => {
     for (const tasks of [null, ["t-1", "t-2", "t-3"]]) {
       const old = recordedSetting([{ ...torn, data: { ...UNNAMED, tasks } }]);
       expect(old).toEqual(UNNAMED);
-      expect(settingAsked({}, old)).toMatchObject({ target: 24, record: null });
+      expect(settingAsked({}, old)).toMatchObject({ target: 20, record: null });
     }
   });
 

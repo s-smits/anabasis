@@ -39,8 +39,8 @@ export function systemPrompt(objective?: ObjectiveRule): string {
 - Prove feasibility with \`try_answer\` or forward construction from exact hidden ground truth.
 - Before proposing, confirm no input file leaks hints or verdicts, no task reduces to a textbook gimmick, and every referenced file/table is present and consistent.
 - ${UNHELD} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWrite above the highest grade the reference answers cleanly on validity and code items (or on judged criteria where an exam has no code items), relying on reproducible domain difficulty rather than single-draw noise. Use \`retire_tasks\` to remove broken or ceiling-saturated tasks and replace them with harder tasks in the same session.`,
-    "## Session Flow\nPropose tasks in small verified rounds via `propose_tasks`, read gate feedback, and call `finish` when done. Prioritise structural depth and verification over volume: finish cleanly once remaining turns would force rushed, templated, or unverified drafts.",
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore drafting new tasks, inspect \`metrics.json\` (\`itemMeans\`, \`turns\`, \`starterTrace\`) and any DOA, saturation, or family-concentration lines in \`## Review Observations\` to see which rubric items saturated and where the reference took shortcuts, then write above the highest grade the reference answers cleanly on validity and code items (or on judged criteria where an exam has no code items), relying on reproducible domain difficulty rather than single-draw noise. Use \`retire_tasks\` to remove broken or ceiling-saturated tasks and replace them with structurally harder tasks.`,
+    "## Session Flow\nPropose tasks in small verified rounds via `propose_tasks`, read gate feedback, and call `finish` when done. Use your session turns to build rich, realistic multi-file inputs and verify each task with `try_answer`; prioritise structural depth and verification over volume, and call `finish` cleanly once remaining turns would force rushed, templated, or unverified drafts.",
   ].join("\n\n");
 }
 

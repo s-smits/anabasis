@@ -268,7 +268,7 @@ function retireTool(desk: Desk): AgentTool {
   return tool({
     name: "retire_tasks",
     description:
-      "Retire held-out tasks that are broken or no longer leave useful headroom on validity, rubric scores, or turn budget so comparisons focus on harder tasks. Retired tasks stay in the log for past comparisons; replace them via propose_tasks.",
+      "Retire held-out tasks that are broken or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder tasks. Retired tasks stay in the log for past comparisons; replace them via propose_tasks.",
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1 }), {
         minItems: 1,

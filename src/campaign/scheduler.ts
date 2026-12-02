@@ -1,7 +1,7 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { sweepOf } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
-import { evalHeadroom, INTERRUPTED, poolOf, supplySaturation } from "../kernel/reports.ts";
+import { evalHeadroom, INTERRUPTED, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
@@ -431,18 +431,7 @@ function noRoom(ground: Ground): Move | null {
         };
       }
     }
-    if (owed) return null;
-    const saturated = supplySaturation(
-      events,
-      { index: last.reported, session: last.id, data: last.report },
-      side,
-    );
-    if (saturated === null) return null;
-    return examine(
-      ground,
-      "room",
-      `comparison ${last.id} showed no improvement with the reference passing every attempt on ${String(saturated.validEvery)}/${String(saturated.scored)} tasks and mean objective headroom ${saturated.meanRoom.toFixed(3)}: waking Examiner to write harder tasks or revise the exam`,
-    );
+    return null;
   }
   const why =
     room === "too-hard"

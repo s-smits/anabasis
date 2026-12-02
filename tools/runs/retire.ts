@@ -24,10 +24,10 @@ import { claimed, releaseLeft } from "#src/sandbox/sandbox-root.ts";
 import { controllersOf } from "./code.ts";
 import { benchesOf, hostsOf, RUNNER_SLOTS } from "./host-config.ts";
 import { takeRetired, syncRuns } from "./snapshots.ts";
-import { stillRunning } from "./diagnosis.ts";
+import { stillRunning } from "./state.ts";
 import { unlaunchedSeed } from "./receipt.ts";
 import { archived, archiveOf, HERE, Misused, processes, runs } from "./registry.ts";
-import { release, unreleasedSandboxes } from "./stop.ts";
+import { release, unreleasedSandboxes } from "./manage.ts";
 
 export interface Sweep {
   readonly main: string;

@@ -41,7 +41,7 @@ import { treeAt } from "../runs/code.ts";
 import { lastHost } from "#src/kernel/condition.ts";
 import { receipts } from "../runs/receipt.ts";
 import { isCampaign, processes, readable, type Running } from "../runs/registry.ts";
-import { stillRunning } from "../runs/diagnosis.ts";
+import { stillRunning } from "../runs/state.ts";
 import { hostOf, snapshotCampaign } from "../runs/seed.ts";
 import {
   type Derived,
@@ -58,7 +58,19 @@ import {
   sourceOf,
 } from "./derive.ts";
 import { logAcross } from "../runs/snapshots.ts";
-import { catalogueText, type Lane, lanesOf, ownersOf, REFERENCES, section } from "./catalogue.ts";
+import {
+  catalogueText,
+  findingsLedger,
+  type Lane,
+  lanesOf,
+  ownersOf,
+  RECORD,
+  RECORD_VERB,
+  recordWith,
+  REFERENCES,
+  section,
+  standingLines,
+} from "./findings.ts";
 import { climbText } from "./climb.ts";
 import { domainReadinessOf, formatDomainCheck } from "./domains.ts";
 import { analyzeRegressions, formatRegressionReport } from "./regressions.ts";
@@ -79,10 +91,8 @@ import {
   weightOf,
 } from "./investigation.ts";
 import { INVESTIGATION, investigationIndex, LAUNCH, OVERVIEW, REPORTS, SHARED } from "./index.ts";
-import { findingsLedger, standingLines } from "./findings.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { overview } from "./read.ts";
-import { RECORD, RECORD_VERB, recordWith } from "./record.ts";
 import { buildPackets, joinPackets } from "./packets.ts";
 import { gradesIn, HOURS, trajectoryText } from "./trajectory.ts";
 import { grade } from "./grade.ts";

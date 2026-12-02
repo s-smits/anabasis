@@ -30,9 +30,8 @@ import {
   releasePendingPractice,
 } from "../tools/campaign/campaign-actions.ts";
 import { openCampaign, packNamed, starter } from "../tools/campaign/campaign.ts";
-import { flagsOf, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
+import { flagsOf, HOST, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
-import { HOST } from "../tools/campaign/host.ts";
 import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";

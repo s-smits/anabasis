@@ -1,7 +1,7 @@
 // The net watch reads each link's rate from two Tailscale reports in a row, and the intranet counts a
 // link seen from both ends once.
 import { expect, test } from "bun:test";
-import { linksBetween, pairsOf, reportOf } from "../tools/runs/netwatch.ts";
+import { linksBetween, pairsOf, reportOf } from "../tools/runs/watch.ts";
 
 const status = (rx: number, tx: number) =>
   JSON.stringify({

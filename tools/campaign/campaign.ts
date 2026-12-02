@@ -1,9 +1,9 @@
 /**
- * Shared campaign state: opens `.ana/d2/<name>` for every campaign command. `CODE_TREES` puts
- * `tools/campaign` and `tools/eval` in the code digest, so a comparison refuses to go on if
- * campaign code changes mid-round.
+ * Shared campaign state, backend options, seat-forking, and checkpoint resolution for every
+ * campaign command. `CODE_TREES` puts `tools/campaign` and `tools/eval` in the code digest.
  */
 import type { Api, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type Practised, practised } from "#src/builder/session.ts";
@@ -24,6 +24,7 @@ import { LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
+import { traceOf } from "#src/kernel/trace.ts";
 import {
   checkProgramVersion,
   HOST_TOOLS_FILE,
@@ -43,10 +44,10 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { tmpdir } from "#src/meta/os.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { homedir, tmpdir } from "#src/meta/os.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { gitMaybe, worktrees } from "#src/meta/git.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
@@ -55,18 +56,11 @@ import { type Reader, auditRejection } from "#src/audit/auditor.ts";
 import { type Asked, judgePair } from "#src/audit/judge.ts";
 import { writeProgramsControl } from "#src/builder/store.ts";
 import { writeStarter } from "#src/harness/starter.ts";
-import { stageExam } from "./exam.ts";
-import type { NamedSolver } from "./setting.ts";
 import { openHarness, treeContent } from "#src/harness/open.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
-import {
-  contractOf,
-  packageOf,
-  readPack,
-  modelNamed,
-  sweepOptions,
-  sweepResources,
-} from "../m0/stored-sweep.ts";
+import { SEED_FILE } from "../runs/registry.ts";
+import { contractOf, packageOf, readPack, stageExam, sweepResources } from "./exam.ts";
+import type { NamedSolver } from "./setting.ts";
 
 interface CampaignArgs {
   readonly name: string;
@@ -101,8 +95,94 @@ export const LIMITS = {
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const FOLLOWED = "ana-followed";
 export const PACK_OPTIONS = { name: { type: "string" } } as const;
+export const FORK_OPTIONS = {
+  "fork-from": { type: "string" },
+  "at-turn": { type: "string" },
+  nudge: { type: "string" },
+} as const;
 const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
 export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
+
+export function sweepOptions(
+  home = homedir(),
+  window = SWEEP_COMPACT_WINDOW,
+  shutdown?: AbortSignal,
+  cwd?: string,
+): BackendOptions {
+  return {
+    claude: {
+      executable: claudeExecutable(),
+      compaction: { window },
+      home,
+      ...keyIfDefined("cwd", cwd),
+      cacheTtl: "5m",
+      shutdown,
+    },
+  };
+}
+
+export function modelNamed(name: string): Model<Api> {
+  const [provider = "", ...id] = name.split("/");
+  const model = backends(sweepOptions()).getModel(provider, id.join("/"));
+  if (model === undefined) throw new Error(`no backend serves ${name}`);
+  return model;
+}
+
+export function seatFork(
+  log: string,
+  seat: "exam" | "draft" | "build",
+  model: Model<Api>,
+  flags: {
+    readonly "fork-from"?: string | undefined;
+    readonly "at-turn"?: string | undefined;
+    readonly nudge?: string | undefined;
+  },
+) {
+  const { "fork-from": from, "at-turn": at, nudge } = flags;
+  if (from === undefined && at === undefined && nudge === undefined) return null;
+  const folder = dirname(log);
+  if (from === undefined || at === undefined || !basename(folder).startsWith("sim-")) {
+    throw new Error(
+      "--fork-from and --at-turn go together, with an optional --nudge, on a simulation seed (sim-<what>)",
+    );
+  }
+  if (!servedByClaude(model.provider)) {
+    throw new Error(`--fork-from needs a Claude seat, not ${model.provider}`);
+  }
+  const atTurn = Number(at);
+  if (!Number.isInteger(atTurn) || atTurn < 1) {
+    throw new Error(`--at-turn ${at}: expected a positive integer`);
+  }
+  const seed = parseJsonAs<{ readonly from: string }>(readFileSync(join(folder, SEED_FILE), "utf8"));
+  const dirs = [folder, seed.from];
+  let fork: ClaudeFork | null = null;
+  if (from.endsWith(".jsonl")) {
+    fork = { transcript: from, atTurn };
+  } else {
+    if (!isSafePathSegment(from)) throw new Error(`--fork-from ${from}: name a session or a .jsonl path`);
+    for (const dir of dirs) {
+      const events = read(join(dir, LOG_FILE));
+      const started = events.find(({ kind, data }) => kind === `${seat}.started` && data.session === from);
+      const root = isString(started?.data.conversation) ? started.data.conversation : from;
+      const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
+      if (!existsSync(transcript)) continue;
+      const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;
+      if (turn === null || turn === undefined) {
+        throw new Error(`--at-turn ${String(atTurn)}: session ${from} recorded fewer ${seat} turns`);
+      }
+      fork = { transcript, atTurn: turn };
+      break;
+    }
+    if (fork === null) {
+      throw new Error(`--fork-from ${from}: no ${CLAUDE_SESSIONS_DIR}/ transcript in ${dirs.join(" or ")}`);
+    }
+  }
+  const text = nudge?.trim() ?? "";
+  return {
+    seat: { persistDir: join(folder, CLAUDE_SESSIONS_DIR), fork },
+    resumeWith: text === "" ? "Continue from where you left off." : text,
+  };
+}
 
 export const worktreesOf = (repo: string): string[] => {
   const own = resolve(repo);

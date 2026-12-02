@@ -29,9 +29,8 @@ import { solvesIn, type Judged, verdictsOf } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { spareOf } from "./clearance.ts";
 import { indexOf } from "./folds.ts";
-import { formatPValue, formatTestSummary, testedOf } from "./promotion.ts";
+import { formatPValue, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
 
 const LEVEL = 0.02;
 const STARTED = "comparison.started";

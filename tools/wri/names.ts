@@ -5,12 +5,23 @@
  *
  *   bun tools/wri/wri.ts reader names --log <log>
  */
-import { QUOTE_WORDS, quotedSpans, spansOf, stringsIn } from "#src/harness/files.ts";
+import { starterIn } from "#src/campaign/climb.ts";
+import { draftOf } from "#src/examiner/draft.ts";
+import {
+  formatKeys,
+  harnessPortabilitySummary,
+  QUOTE_WORDS,
+  quotedSpans,
+  readHarnessFiles,
+  spansOf,
+  stringsIn,
+} from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { lstatSync, readFileSync } from "#src/meta/filesystem.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
+import { plural } from "#src/meta/text.ts";
 import { proposedTasks } from "./tasks.ts";
 import { keptStates, writtenIn } from "./trajectory.ts";
 
@@ -201,5 +212,47 @@ export function nameRows(events: readonly LogEvent[], states: string, only: stri
         return `  ${hit.path}:${String(hit.line)}  ${hit.kind}${phrase || hit.kind === "public" ? "" : ` ${hit.text}`}  ${String(length)}  ${String(holders.get(hit.text) ?? 0)}  ${String(inputs)}  ${hit.tasks.map(marked).join(", ")}`;
       }),
     ]),
+  ];
+}
+
+export function portabilityRows(events: readonly LogEvent[], statesDir: string): string[] {
+  const kept = keptStates(statesDir);
+  if (kept.length === 0) return [`portability: no kept harness under ${statesDir}`];
+  const draft = draftOf(events);
+  const answerKeys = [...new Set(formatKeys(draft?.answerFormat))];
+  const ruleIds = [
+    ...new Set(
+      (Array.isArray(draft?.rules) ? draft.rules : []).map(({ id }) => id).filter((id) => id !== ""),
+    ),
+  ];
+  const starter = starterIn(events);
+  const promotedOrder = new Map<string, number>();
+  const compared = new Set<string>();
+  for (const [at, { kind, data }] of events.entries()) {
+    if (kind === "harness.promoted" && isString(data.harness)) {
+      promotedOrder.set(data.harness, at);
+    } else if (kind === "comparison.started") {
+      if (isString(data.fresh)) compared.add(data.fresh);
+      if (isString(data.old)) compared.add(data.old);
+    }
+  }
+  const roleOf = (digest: string): string => {
+    if (digest === starter) return "starter";
+    if (promotedOrder.has(digest)) return "promoted";
+    return compared.has(digest) ? "compared" : "other";
+  };
+  const ordered = kept.toSorted(
+    (one, other) =>
+      (promotedOrder.get(other) ?? -1) - (promotedOrder.get(one) ?? -1) || one.localeCompare(other),
+  );
+  return [
+    `portability: ${plural(kept.length, "kept harness")} audited for host paths, shebangs, bin modes, broken links, exam answer-format key coupling (${String(answerKeys.length)} keys) and guide/tool weight`,
+    ...ordered.map((digest) => {
+      const info = readHarnessFiles(join(statesDir, digest), answerKeys, ruleIds);
+      const { guide, toolFiles, toolLines, ratio, hazards, coupledBins } = harnessPortabilitySummary(info);
+      const examPart =
+        answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(coupledBins.length)}`;
+      return `${digest.slice(0, 8)} (${roleOf(digest)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${examPart}`;
+    }),
   ];
 }

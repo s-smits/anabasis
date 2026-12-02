@@ -26,7 +26,7 @@ import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { CODE_TREES } from "#tools/campaign/campaign.ts";
-import { stillRunning } from "#tools/runs/diagnosis.ts";
+import { stillRunning } from "#tools/runs/state.ts";
 import { envRunsFile } from "#tools/runs/host-config.ts";
 import { lastLaunch } from "#tools/runs/receipt.ts";
 import {
@@ -50,8 +50,15 @@ import {
   TRIGGER_AT,
   triggerOf,
 } from "#tools/runs/summary.ts";
-import { catalogueText, lanesOf } from "#tools/wri/catalogue.ts";
-import { confirmedIn, vettingFaults } from "#tools/wri/findings.ts";
+import {
+  catalogueText,
+  confirmedIn,
+  lanesOf,
+  missingRecordSections,
+  RECORD,
+  recordStep,
+  vettingFaults,
+} from "#tools/wri/findings.ts";
 import { INVESTIGATION, OVERVIEW, REPORTS, SHARED, SYNTHESIS, VETTING, WRI } from "#tools/wri/index.ts";
 import { blankSections, reportPath } from "#tools/wri/investigation.ts";
 import {
@@ -75,7 +82,6 @@ import {
   stillMissingOf,
   unresolvedOf,
 } from "#tools/wri/ledger.ts";
-import { missingRecordSections, RECORD, recordStep } from "#tools/wri/record.ts";
 
 const ACROSS = "cross-domain.md";
 const MARKER = "iteration.json";

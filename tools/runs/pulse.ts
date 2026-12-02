@@ -28,7 +28,6 @@ import { sha256 } from "#src/meta/digest.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { plural } from "#src/meta/text.ts";
 import { firstComparisonDelay } from "./view.ts";
-import { type Life, lifeOf } from "./diagnosis.ts";
 import { asked, hosts } from "./hosts.ts";
 import { hostsOf } from "./host-config.ts";
 import { lastLaunch, unlaunchedSeed } from "./receipt.ts";
@@ -49,7 +48,7 @@ import {
   triggerOf,
   word,
 } from "./summary.ts";
-import { launchedIn, runReason, type RunState, runState, stateOf } from "./state.ts";
+import { launchedIn, type Life, lifeOf, runReason, type RunState, runState, stateOf } from "./state.ts";
 import {
   alarmsMoved,
   formatReaderLines,

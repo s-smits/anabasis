@@ -58,8 +58,9 @@ import {
   type Turn,
   turnOf,
   type Values,
+  waitCrashed,
+  waitPaused,
 } from "./campaign-terms.ts";
-import { waitCrashed, waitPaused } from "./host.ts";
 import { type Campaign, runCheckpoint, type Seated, solved } from "./round.ts";
 import { type AskedSetting, recordedSetting, settingAsked } from "./setting.ts";
 

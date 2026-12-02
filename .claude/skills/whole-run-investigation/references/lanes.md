@@ -1,6 +1,6 @@
 # Whole-run investigation lanes
 
-Six deterministic rows settled by the primary reviewer and 13 active investigative lanes (canonical ids `1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 16, 17, 20`; retired ids `10, 11, 12, 13, 15, 18, 19` stay unused so historical `vetting.md` ledgers never shift) parsed by `tools/wri/catalogue.ts` (verified against `TRIGGERS` in `tools/wri/folds.ts` by `test/wri-readers.test.ts`).
+Six deterministic rows settled by the primary reviewer and 13 active investigative lanes (canonical ids `1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 16, 17, 20`; retired ids `10, 11, 12, 13, 15, 18, 19` stay unused so historical `vetting.md` ledgers never shift) parsed by `tools/wri/findings.ts` (verified against `TRIGGERS` in `tools/wri/folds.ts` by `test/wri-readers.test.ts`).
 
 ## Who holds which pen
 

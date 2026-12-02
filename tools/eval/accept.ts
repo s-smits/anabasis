@@ -23,8 +23,8 @@ import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "../campaign/campaign.ts";
+import { packControls, toolOnPath } from "../campaign/exam.ts";
 import { assertKnownReviewer, type Campaign } from "../campaign/round.ts";
-import { packControls, toolOnPath } from "../m0/stored-sweep.ts";
 
 const OPTIONS = {
   ...PACK_OPTIONS,

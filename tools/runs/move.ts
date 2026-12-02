@@ -44,15 +44,14 @@ import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { type Host, hostNamed, hostsOf, ownName } from "./host-config.ts";
 import { quoted, rsync, shellOn, shellPath, sideOf } from "./host-command.ts";
 import { verbOn } from "./hosts.ts";
-import { stillRunning } from "./diagnosis.ts";
+import { payerOf, stillRunning } from "./state.ts";
 import { CAMPAIGNS, HERE, Misused, processes, readNamed } from "./registry.ts";
 import { fetchBenches, syncRuns } from "./snapshots.ts";
 import { recordDegradations } from "./degradations.ts";
 import { continueRun, pause, said } from "./manage.ts";
-import { payerOf } from "./live.ts";
 import { roomToStart } from "./logins.ts";
 import { outOfStep } from "./sync.ts";
-import { loginPresent } from "./placement.ts";
+import { loginPresent } from "./fresh.ts";
 import { preparedHost, publishedAt } from "./code.ts";
 import { lastLaunch } from "./receipt.ts";
 

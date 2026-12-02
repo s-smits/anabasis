@@ -1,22 +1,168 @@
 /**
- * The vetted findings of the investigations: each `vetting.md` findings table (one with a `verdict`
- * column, whatever its other headers), a row a finding. `wri2p2.ts` reads which rows are confirmed
- * and what the fixed columns still owe; `wri.ts findings` folds every investigation under one root
- * into one ledger.
+ * WRI lane catalogue parser (`lanesOf`, `ownersOf`), cross-run record runner (`recordWith`,
+ * `missingRecordSections`), and vetted findings ledger (`vettingFaults`, `findingsLedger`).
  */
 import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { join } from "#src/meta/path.ts";
-import { REFERENCES } from "./catalogue.ts";
+import { join, resolve } from "#src/meta/path.ts";
+import { domainOf, packOf } from "../runs/registry.ts";
 import { idsOf, rowsOf, tablesOf } from "./ledger.ts";
+
+export interface Lane {
+  readonly number: number;
+  readonly title: string;
+  readonly startsFrom: string;
+  readonly triggers: readonly string[];
+  readonly standing: boolean;
+  readonly isolated: boolean;
+  readonly blind: boolean;
+  readonly sideBySide: boolean;
+  readonly label: string;
+  readonly importance: number;
+  readonly body: string;
+}
+
+interface Ran {
+  readonly exitCode: number | null;
+  readonly text: string;
+}
+
+const SKILL = resolve(import.meta.dir, "..", "..", ".claude", "skills", "whole-run-investigation");
+export const REFERENCES = join(SKILL, "references");
+export const LANES_FILE = "lanes.md";
+export const RECORD = "record.md";
+export const WRI = "tools/wri/wri.ts";
+export const RECORD_VERB = `${WRI} record`;
+
+const TUNER = ".claude/skills/promotion-tuner/scripts";
+const READING = ".claude/skills/comparison-reading/scripts";
+const HEADING = /^\*\*(\d+)\. (.+)\.\*\*$/;
+const TRIGGER = /`([A-Z][A-Z0-9 ,'-]+) \(lane (\d+)\)`/g;
+const OWNER_ROW = /^\| (`[^|]+) \|/;
+const LABEL = /^Label: `([a-z]+)`\.$/;
+const IMPORTANCE_LINE = /^Importance: (0(?:\.\d+)?|1)\.$/;
+const MARKS = /^Marks: (none|`[a-z-]+`(?:, `[a-z-]+`)*)\.$/;
+const MARK_NAMES = new Set(["standing", "alone", "blind", "side-by-side"]);
+
+function marksOf(number: string, line: string): Set<string> {
+  const marks = new Set([...line.matchAll(/`([a-z-]+)`/g)].map(([, mark = ""]) => mark));
+  const unknown = [...marks].filter((mark) => !MARK_NAMES.has(mark));
+  if (unknown.length > 0) throw new Error(`lane ${number} carries unknown marks: ${unknown.join(", ")}`);
+  return marks;
+}
+
+export const catalogueText = (): string => readFileSync(join(REFERENCES, LANES_FILE), "utf8");
+
+export function section(markdown: string, heading: string): string {
+  const lines = markdown.split("\n");
+  const from = lines.indexOf(`## ${heading}`);
+  if (from === -1) return "";
+  const rest = lines.slice(from + 1);
+  const end = rest.findIndex((line) => line.startsWith("## "));
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
+}
+
+export function lanesOf(markdown: string): Lane[] {
+  const blocks: string[][] = [];
+  for (const line of markdown.split("\n")) {
+    if (HEADING.test(line)) blocks.push([line]);
+    else if (line.startsWith("#")) blocks.push([]);
+    else blocks.at(-1)?.push(line);
+  }
+  return blocks.flatMap(([heading = "", ...rest]) => {
+    if (!HEADING.test(heading)) return [];
+    const [, number = "", title = ""] = HEADING.exec(heading) ?? [];
+    const [, label] = rest.map((line) => LABEL.exec(line)).find((match) => match !== null) ?? [];
+    const [, weight] = rest.map((line) => IMPORTANCE_LINE.exec(line)).find((match) => match !== null) ?? [];
+    if (label === undefined || weight === undefined) {
+      throw new Error(`lane ${number} has no label or no importance line`);
+    }
+    const [, marked] = rest.map((line) => MARKS.exec(line)).find((match) => match !== null) ?? [];
+    if (marked === undefined) throw new Error(`lane ${number} has no marks line`);
+    const marks = marksOf(number, marked);
+    const body = rest
+      .filter((line) => !IMPORTANCE_LINE.test(line) && !LABEL.test(line) && !MARKS.test(line))
+      .join("\n")
+      .trim();
+    const paragraph = body.split("\n\n").find((each) => each.startsWith("Starts from"));
+    if (paragraph === undefined) throw new Error(`lane ${number} has no paragraph beginning "Starts from"`);
+    const startsFrom = paragraph.replaceAll("\n", " ");
+    const named = [...startsFrom.matchAll(TRIGGER)];
+    return {
+      number: Number(number),
+      title,
+      startsFrom,
+      triggers: named.flatMap(([, name = "", lane]) => (lane === number ? [name] : [])),
+      standing: marks.has("standing"),
+      isolated: marks.has("alone"),
+      blind: marks.has("blind"),
+      sideBySide: marks.has("side-by-side"),
+      label,
+      importance: Number(weight),
+      body,
+    };
+  });
+}
+
+export function ownersOf(markdown: string): string[] {
+  return markdown.split("\n").flatMap((line) => {
+    const [, cell] = OWNER_ROW.exec(line) ?? [];
+    return cell === undefined ? [] : [...cell.matchAll(/`([^`]+)`/g)].flatMap(([, owner]) => owner ?? []);
+  });
+}
+
+export function checkedStepsOf(names: readonly string[]): string[][] {
+  const packs = [...new Set(names.map((name) => packOf(name)))];
+  const domains = [...new Set(names.map((name) => domainOf(name)))];
+  return [
+    ...domains.map((domain) => [WRI, "backtrack", "--domain", domain]),
+    ...packs.flatMap((pack) => [
+      [`${TUNER}/trend.ts`, "--pack", pack],
+      [`${TUNER}/table.ts`, "--name", pack, "--rows", "promotions"],
+      [`${READING}/starter-reads.ts`, "--all", "--name", pack],
+    ]),
+    ...names.map((name) => [`${TUNER}/replay.ts`, "--name", name, "--totals"]),
+    [WRI, "findings"],
+  ];
+}
+
+export function missingRecordSections(record: string, names: readonly string[]): string[][] {
+  const sections = record.split(/^## /mu).slice(1);
+  return checkedStepsOf(names).filter((words) => {
+    const made = sections.filter((each) => (each.split("\n")[0] ?? "").includes(words.join(" ")));
+    return !made.some((each) => /^read at .*, exit 0$/mu.test(each));
+  });
+}
+
+export const recordStep = (owed: number, dir: string): string[] =>
+  owed === 0
+    ? []
+    : [
+        `${String(owed)} read(s) of the record across runs are owed, which the primary makes while the lane sessions work: bun ${RECORD_VERB} --out ${dir}`,
+      ];
+
+export function recordWith(
+  record: string,
+  names: readonly string[],
+  stand: () => string,
+  run: (words: readonly string[]) => Ran,
+): { text: string; failed: string[] } {
+  const sections = missingRecordSections(record, names).map((words) => {
+    const { exitCode, text } = run(words);
+    const head = `read at ${stand()}, exit ${exitCode === null ? "none" : String(exitCode)}`;
+    const body = ["```text", text.trimEnd(), "```"].join("\n");
+    return { words, failed: exitCode !== 0, text: `## \`bun ${words.join(" ")}\`\n\n${head}\n\n${body}` };
+  });
+  const start = record.trim() === "" ? "# The record across runs" : record.trimEnd();
+  return {
+    text: `${[start, ...sections.map(({ text }) => text)].join("\n\n")}\n`,
+    failed: sections.filter(({ failed }) => failed).map(({ words }) => words.join(" ")),
+  };
+}
 
 export const VERDICTS = ["confirmed", "plausible", "refuted"] as const;
 type Verdict = (typeof VERDICTS)[number];
-
-/** What becomes of a confirmed finding: a row of this plan, a row owed to a later plan, an operator
- *  decision, or nothing. */
 const FATES = ["repair", "carry", "operator", "none"] as const;
-/** The columns a vetting's findings table has, in any order, beside any other. */
 const COLUMNS = ["id", "finding", "lanes", "standing", "owner", "importance", "verdict", "fate"] as const;
 const IMPORTANCE = /^I[0-3]$/u;
 const NEW = "new";
@@ -26,7 +172,6 @@ const REGISTER = join(REFERENCES, "standing-findings.md");
 const DATED = /^(\d{4}-\d{2}-\d{2})-/u;
 
 interface Finding {
-  /** `vet-<n>`, however the row wrote it (`3`, `vet-3`, in bold or in backticks). */
   readonly id: string;
   readonly verdict: Verdict;
   readonly lanes: readonly string[];
@@ -54,8 +199,6 @@ export const confirmedIn = (vetting: string): string[] =>
     .filter(({ verdict }) => verdict === "confirmed")
     .map(({ id }) => id);
 
-/** The findings of `vetting`: each row of each table with a `verdict` column whose verdict begins
- *  with one of `VERDICTS`. A prediction's row, resolved as confirmed, refuted, or not-observed, is not a finding. */
 function findingsIn(vetting: string): Finding[] {
   return tablesOf(vetting).flatMap(({ header, rows }) => {
     const columns = header.map((cell) => plain(cell));
@@ -81,7 +224,6 @@ function findingsIn(vetting: string): Finding[] {
   });
 }
 
-/** A lane is given none of the register, since a lane told what to find finds it. */
 export const standingLines = (register = readFileSync(REGISTER, "utf8")): string =>
   rowsOf(register, "key")
     .map(([key = "", finding = ""]) => `- \`${key}\`: ${finding}`)
@@ -155,11 +297,6 @@ function vettedUnder(root: string): Vetted[] {
   });
 }
 
-/**
- * The ledger of the vetted findings under `root`: the `days` up to `until` beside the `days`
- * before, every count over its own denominator. A difference between the windows says where to look,
- * never that the system improved.
- */
 export function findingsLedger(root: string, until: number, days: number): string[] {
   const all = vettedUnder(root);
   const windows = [0, 1].map((back) =>

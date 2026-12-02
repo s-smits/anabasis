@@ -19,8 +19,7 @@ import { isString } from "#src/meta/json-shape.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { envRunsFile } from "./host-config.ts";
-import { GOES_ON, type RunState, runState } from "./state.ts";
-import { type Live, payerOf } from "./live.ts";
+import { GOES_ON, type Live, payerOf, type RunState, runState } from "./state.ts";
 import {
   allowedLogins,
   atCap,
@@ -36,9 +35,18 @@ import {
   seatModels,
   startRefusal,
 } from "./logins.ts";
-import { checkStart, lastRun, leaveKeeper, rerun, said, type Started, start, WAIT_HOURS } from "./manage.ts";
+import {
+  checkStart,
+  lastRun,
+  leaveKeeper,
+  rerun,
+  said,
+  type Started,
+  start,
+  stop,
+  WAIT_HOURS,
+} from "./manage.ts";
 import { keepers, logEvents, Misused, processes, type Run, runNamed } from "./registry.ts";
-import { stop } from "./stop.ts";
 
 export type Turn = "watch" | "move" | "continue" | "done";
 

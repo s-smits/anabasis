@@ -7,8 +7,18 @@ import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
 import { epochsOf as epochsRead, ORIGINS, type Origin, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
-import { differenceOf, flipP, gainOver, GAP_FLOOR, pointsOf, scoresIn, testOf } from "#src/kernel/compare.ts";
+import {
+  differenceOf,
+  flipP,
+  gainOver,
+  GAP_FLOOR,
+  isSignificant,
+  pointsOf,
+  scoresIn,
+  testOf,
+} from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { smallestSteps } from "#src/kernel/size.ts";
 import type { Call, Seat } from "#src/kernel/trace.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
@@ -31,7 +41,43 @@ import {
   text,
   type Trigger,
 } from "./folds.ts";
-import { spareOf } from "./clearance.ts";
+
+const MOST_TASKS = 4096;
+
+function largestOf(scores: readonly number[], sign: 1 | -1): number[] {
+  return scores
+    .filter((one) => Math.sign(one) === sign)
+    .toSorted((one, other) => Math.abs(other) - Math.abs(one));
+}
+
+export function spareOf(scores: readonly number[], level: number): number {
+  const wins = largestOf(scores, 1);
+  const rest = scores.filter((one) => one <= 0);
+  const lost = wins.findIndex((_, index) => !isSignificant([...rest, ...wins.slice(index + 1)], level));
+  return lost === -1 ? wins.length : lost;
+}
+
+export function shortOf(scores: readonly number[], level: number): number | null {
+  const losses = largestOf(scores, -1);
+  const rest = scores.filter((one) => one >= 0);
+  for (let turned = 0; turned <= losses.length; turned += 1) {
+    const flipped = losses.map((one, at) => (at < turned ? -one : one));
+    if (isSignificant([...rest, ...flipped], level)) return turned;
+  }
+  return null;
+}
+
+export function equalNeed(losses: number, level: number): number | null {
+  for (let tasks = losses + 8; tasks <= MOST_TASKS; tasks *= 2) {
+    const found = smallestSteps(tasks, level).find((result) => result.losses === losses);
+    if (found !== undefined) return found.wins;
+  }
+  return null;
+}
+
+export function equalMost(countUntied: number, level: number): { wins: number; losses: number } | null {
+  return smallestSteps(countUntied, level).at(-1) ?? null;
+}
 
 interface Epoch {
   readonly at: number;

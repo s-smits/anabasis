@@ -31,12 +31,20 @@ import { runtimeProcess } from "#src/meta/process.ts";
 import { asError, errorMessage } from "#src/meta/runtime-values.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
-import { modelNamed, sweepOptions } from "../m0/stored-sweep.ts";
-import { draftCommand } from "../eval/draft.ts";
+import { runDraft } from "../eval/draft.ts";
 import { runExamine } from "../eval/examine.ts";
 import { hostPython, nextRun, writeReceipt } from "../runs/receipt.ts";
 import { standing } from "../runs/registry.ts";
-import { campaignLog, LIMITS, openCampaign, packNamed, REPO, treeFault } from "./campaign.ts";
+import {
+  campaignLog,
+  LIMITS,
+  modelNamed,
+  openCampaign,
+  packNamed,
+  REPO,
+  sweepOptions,
+  treeFault,
+} from "./campaign.ts";
 import { type CampaignContext, campaignTools, releasePendingPractice } from "./campaign-actions.ts";
 import {
   awaitsOperator,
@@ -57,9 +65,12 @@ import {
   turnOf,
   type Values,
   flagsHelp,
+  gated as queued,
+  HOST,
+  waitCrashed,
+  waitPaused,
 } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
-import { gated as queued, HOST, waitCrashed, waitPaused } from "./host.ts";
 import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
 import { type AskedSetting, firstRecord, keepSetting, recordedSetting, settingAsked } from "./setting.ts";
 
@@ -83,7 +94,6 @@ async function goesOn(log: string, from: number, error: Error, host: Seats["host
 
 async function make(decided: Made, turn: Turn, log: string, setting: AskedSetting): Promise<void> {
   const { events, opening, values, seats } = turn;
-  const pack = values.name === undefined ? [] : ["--name", values.name];
   const begin = (named: JsonObject) => moved(log, decided, named);
   const open = () =>
     turn.campaign === null
@@ -121,18 +131,15 @@ async function make(decided: Made, turn: Turn, log: string, setting: AskedSettin
     const run = examinerRun(turn, session, isDraft ? "draft" : "write");
     begin({ session });
     if (isDraft) {
-      await draftCommand(
-        [
-          ...pack,
-          "--session",
-          session,
-          "--examiner",
-          run.examiner.model,
-          "--examiner-effort",
-          run.examiner.effort,
-        ],
-        seats.draft,
-      );
+      if (values.name === undefined) throw new Error("name --name, the campaign");
+      await runDraft({
+        name: values.name,
+        id: session,
+        examiner: run.examiner,
+        setting,
+        session: seats.draft,
+        audit: seats.audit,
+      });
       return;
     }
     await runExamine({

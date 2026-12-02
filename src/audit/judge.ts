@@ -1,19 +1,19 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { Contract } from "../kernel/contract.ts";
-import { DELIVERABLES } from "../kernel/answer-files.ts";
+import { DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
 import { answerImages, extract, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { isNumber, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { prepareImage } from "../tools/coding.ts";
-import { boundPublicInput, loggedVerdict, type Reader, runAuditSession } from "./auditor.ts";
+import { loggedVerdict, type Reader, runAuditSession } from "./auditor.ts";
 
 const PAIRED = "referee.pair";
 const HOLISTIC = "holistic";
@@ -24,6 +24,8 @@ const ANSWER_BYTES = 96_000;
 const PROMPT_BYTES = 4000;
 const CONVENTIONS_BYTES = 2000;
 const TASK_JSON_BYTES = 32_000;
+const TASK_FILE_PREVIEW_BYTES = 2000;
+const TASK_FILES_PREVIEW_BUDGET_BYTES = 16_000;
 const PAIR_CONCURRENCY = 4;
 const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
 
@@ -71,6 +73,42 @@ const voteParameters = (criteria: readonly Criterion[]) =>
     ...Object.fromEntries(criteria.map(({ id }) => [`${id}_reason`, Type.String({ minLength: 1 })])),
     ...Object.fromEntries(criteria.map(({ id }) => [id, CHOICE])),
   });
+
+function boundPublicInput(publicInput: JsonValue): JsonValue {
+  const record = asRecord(publicInput);
+  if (record === null || !Array.isArray(record.files)) return publicInput;
+  let remaining = TASK_FILES_PREVIEW_BUDGET_BYTES;
+  const files = record.files.map((entry) => {
+    const row = asRecord(entry);
+    if (row === null || !isString(row.path)) return entry;
+    if (isString(row.base64)) {
+      const bytes = fileRowBytes(row)?.length;
+      const { base64: _omitted, ...rest } = row;
+      return bytes === undefined
+        ? { ...rest, omittedBytes: row.base64.length, invalidBase64: true }
+        : { ...rest, bytes, omittedBytes: bytes };
+    }
+    if (Array.isArray(row.entries)) {
+      const { entries: _omitted, ...rest } = row;
+      return { ...rest, members: row.entries.length };
+    }
+    if (!isString(row.text)) return entry;
+    const bytes = Buffer.byteLength(row.text);
+    const budget = Math.min(TASK_FILE_PREVIEW_BYTES, Math.max(0, remaining));
+    if (bytes <= budget) {
+      remaining -= bytes;
+      return entry;
+    }
+    if (budget === 0) {
+      const { text: _omitted, ...rest } = row;
+      return { ...rest, bytes, omittedBytes: bytes };
+    }
+    const { shown } = boundText(row.text, budget);
+    remaining -= Buffer.byteLength(shown);
+    return { ...row, bytes, text: shown };
+  });
+  return { ...record, files };
+}
 
 function taskLines({ task, contract, prompt }: JudgeCase): string[] {
   const clip = (value: string, bytes: number) => boundText(value, bytes).shown;

@@ -2,17 +2,9 @@ import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import type { TSchema } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
+import type { Engine } from "../kernel/verify.ts";
 import { read } from "../kernel/log.ts";
-import {
-  chmodSync,
-  cpSync,
-  existsSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-} from "../meta/filesystem.ts";
+import { cpSync, existsSync, readFileSync, realpathSync, rmSync, statSync } from "../meta/filesystem.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
@@ -22,25 +14,22 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { EXAMINER_HOMES, snapshotHome } from "./home-store.ts";
 import {
   type CommandSandbox,
-  INSTALLER_TOLD,
+  type ExamWall,
+  inExamSandbox,
   networkReach,
+  networkSentence,
   type SolveDirs,
   solveDirs,
-  type Walled,
-  sandboxBase,
 } from "../tools/command.ts";
 import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { claimRoot } from "../sandbox/sandbox-root.ts";
-import { shellQuote } from "../sandbox/isolation.ts";
 
 const FILE_BYTES = 4_000_000;
 
 const FROM_FILE =
   'Any JSON value may be given as { "from_file": "<path>" } relative to your home: .json loads as JSON, a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), and any other file loads as UTF-8 text.';
 
-export interface Wall extends Walled {
-  readonly engines?: VerifierTree | undefined;
+export interface Wall extends ExamWall {
   readonly keep?: string | undefined;
 }
 
@@ -58,7 +47,7 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   if (shell === undefined) return [];
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
-  const walls = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${network === "unreached" ? "It has no network access: a package index could not be reached from inside the wall when this process started, so nothing can be installed." : `It has network access: a package index was reached from inside the wall when this process started.${INSTALLER_TOLD[network]}`}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`} Nothing a command starts runs on after it returns. ${enters}.`;
+  const walls = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${walls}` } : each,
   );
@@ -71,55 +60,31 @@ export async function inExaminerSandbox<T>(
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { engines, keep } = wall;
-  const pinned = engines === undefined ? [] : pinnedEngines(engines);
-  const reopened =
-    engines === undefined || pinned.length === 0
-      ? []
-      : [
-          engines.tools,
-          ...engineReadRoots(
-            engines.tools,
-            pinned.map(({ path }) => path),
-          ),
-        ];
-  const tree = join(dirs.kept, "engines");
-  const release = await claimRoot(dirs.root);
-  try {
-    const base = await sandboxBase(dirs, { ...wall, readAllowRoots: reopened }, "an Examiner");
-    for (const { name, path } of pinned) {
-      const runs = join(tree, "bin", name);
-      await Bun.write(runs, `#!/bin/sh\nexec ${shellQuote(path)} "$@"\n`);
-      chmodSync(runs, 0o755);
-    }
-    const shell = {
-      base,
-      dirs,
-      toolTree: pinned.length === 0 ? null : tree,
-      limits: { shellDefaultSeconds: 120, shellMaxSeconds: 600 },
-    };
-    const { home } = dirs;
-    const carry = { recursive: true, verbatimSymlinks: true } as const;
-    if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
-    const kept = (sessionId: string) => {
-      if (keep === undefined) return;
-      rmSync(keep, { recursive: true, force: true });
-      cpSync(home, keep, carry);
-      try {
-        snapshotHome(home, join(dirname(keep), EXAMINER_HOMES), sessionId);
-      } catch (error) {
-        warn(`examiner home snapshot skipped for ${sessionId}: ${errorMessage(error)}`);
+  const { keep } = wall;
+  return inExamSandbox(
+    { dirs, wall, who: "an Examiner", limits: { shellDefaultSeconds: 120, shellMaxSeconds: 600 } },
+    async ({ shell, pinned }) => {
+      const { home } = dirs;
+      const carry = { recursive: true, verbatimSymlinks: true } as const;
+      if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
+      const kept = (sessionId: string) => {
+        if (keep === undefined) return;
+        rmSync(keep, { recursive: true, force: true });
+        cpSync(home, keep, carry);
+        try {
+          snapshotHome(home, join(dirname(keep), EXAMINER_HOMES), sessionId);
+        } catch (error) {
+          warn(`examiner home snapshot skipped for ${sessionId}: ${errorMessage(error)}`);
+        }
+      };
+      const result = await run({ shell, pinned, began, keep: kept });
+      const ended = read(log, (kind) => kind !== "exam.finished" && kind !== "draft.finished").at(-1)?.data;
+      if (!(ended?.ended === "crashed" && Number(ended.running) > 0)) {
+        kept(isString(ended?.session) ? ended.session : id);
       }
-    };
-    const result = await run({ shell, pinned, began, keep: kept });
-    const ended = read(log, (kind) => kind !== "exam.finished" && kind !== "draft.finished").at(-1)?.data;
-    if (!(ended?.ended === "crashed" && Number(ended.running) > 0)) {
-      kept(isString(ended?.session) ? ended.session : id);
-    }
-    return result;
-  } finally {
-    await release();
-  }
+      return result;
+    },
+  );
 }
 
 export function fromHome<Parameters extends TSchema>(

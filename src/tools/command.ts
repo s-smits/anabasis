@@ -1,7 +1,9 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Limits } from "../kernel/condition.ts";
+import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,7 +13,7 @@ import {
 } from "../meta/filesystem.ts";
 import { join, resolve } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { endHolders, hostFolder } from "../sandbox/sandbox-root.ts";
+import { claimRoot, endHolders, hostFolder } from "../sandbox/sandbox-root.ts";
 import {
   commandIsolationPolicy,
   shellQuote,
@@ -47,6 +49,10 @@ export interface Walled {
   readonly readAllowRoots?: readonly string[] | undefined;
 }
 
+export interface ExamWall extends Walled {
+  readonly engines?: VerifierTree | undefined;
+}
+
 const WALL_TESTS = new Map<string, Promise<string | null>>();
 const WALL_TEST_MARK = "ANA-WALL-PROBE";
 const WALL_TEST_LIMITS = { shellDefaultSeconds: 20, shellMaxSeconds: 20 };
@@ -56,6 +62,11 @@ export const INSTALLER_TOLD: Readonly<Record<Exclude<NetworkReach, "unreached">,
   uv: " uv is installed, so use it for Python packages (`uv init`, `uv add`, `uv remove`, `uv run`, `uv tree`) rather than pip.",
   pip: " uv is not installed, so use pip for Python packages.",
 };
+export function networkSentence(network: NetworkReach): string {
+  return network === "unreached"
+    ? "It has no network access: a package index could not be reached from inside the wall when this process started, so nothing can be installed."
+    : `It has network access: a package index was reached from inside the wall when this process started.${INSTALLER_TOLD[network]}`;
+}
 export const UNREACHED_MS = 10 * 60_000;
 const REACH = new Map<string, { readonly at: number; readonly probe: Promise<NetworkReach> }>();
 const COMPARISON_REACH = new Map<string, Promise<NetworkReach>>();
@@ -137,6 +148,45 @@ export async function sandboxBase(dirs: SolveDirs, wall: Walled, who: string): P
     throw new Error(`the wall does not hold on this host, so ${who} is not started:\n${said}`);
   }
   return base;
+}
+
+export async function inExamSandbox<T>(
+  given: {
+    readonly dirs: SolveDirs;
+    readonly wall: ExamWall;
+    readonly who: string;
+    readonly limits: ShellLimits;
+  },
+  run: (seat: { readonly shell: CommandSandbox; readonly pinned: readonly Engine[] }) => Promise<T>,
+): Promise<T> {
+  const { dirs, wall, who, limits } = given;
+  const { engines } = wall;
+  const pinned = engines === undefined ? [] : pinnedEngines(engines);
+  const reopened =
+    engines === undefined || pinned.length === 0
+      ? (wall.readAllowRoots ?? [])
+      : [
+          ...(wall.readAllowRoots ?? []),
+          engines.tools,
+          ...engineReadRoots(
+            engines.tools,
+            pinned.map(({ path }) => path),
+          ),
+        ];
+  const tree = join(dirs.kept, "engines");
+  const release = await claimRoot(dirs.root);
+  try {
+    const base = await sandboxBase(dirs, { ...wall, readAllowRoots: reopened }, who);
+    for (const { name, path } of pinned) {
+      const runs = join(tree, "bin", name);
+      await Bun.write(runs, `#!/bin/sh\nexec ${shellQuote(path)} "$@"\n`);
+      chmodSync(runs, 0o755);
+    }
+    const shell: CommandSandbox = { base, dirs, toolTree: pinned.length === 0 ? null : tree, limits };
+    return await run({ shell, pinned });
+  } finally {
+    await release();
+  }
 }
 
 export async function probeSandbox(

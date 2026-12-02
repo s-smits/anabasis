@@ -79,6 +79,7 @@ function draftAuditGate(given: {
         verify: seen.verify,
         tasks: seen.tasks,
         controls: seen.controls,
+        log: given.log,
       });
       if (replay.stillBroken.length > 0) return replay.stillBroken;
       verifiedFixed.push(...replay.verifiedFixed);
@@ -104,6 +105,11 @@ function draftAuditGate(given: {
       verifiedFixed,
       audited: seen.checker.checks,
       log: given.log,
+      wall: {
+        repoRoot: REPO,
+        otherTrees: worktreesOf(REPO),
+        engines: { checks: seen.checks, tools: join(seen.bundle, ".toolchain") },
+      },
     });
     if (review.verdict === "skipped") {
       return review.error === undefined

@@ -41,7 +41,7 @@ export const ANSWER_FORMAT_FILE = "public/answer-format.json";
 const ANSWER_MAX_BYTES = 1024 * 1024;
 const MISSING = 44;
 const CAPTURED = "ana-capture:";
-export const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
+const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
 const SUBMIT_PARAMETERS = Type.Object({
   malformed: Type.Optional(
     Type.String({

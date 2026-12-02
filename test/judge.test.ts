@@ -445,4 +445,42 @@ describe("the pairwise judge", () => {
     );
     expect(singleSaw).toEqual([true, true]);
   });
+
+  it("bounds base64, invalid base64, archive entries, and non-text rows in public task input", async () => {
+    const at = seated(onSubstance);
+    const raw = Buffer.from("hello").toString("base64");
+    await judgePair(at.reader, {
+      log: at.log,
+      comparison: "g-bound",
+      task: {
+        ...TASK,
+        publicInput: {
+          files: [
+            { path: "ok.bin", base64: raw },
+            { path: "bad.bin", base64: "not-valid-base64!" },
+            {
+              path: "pack.zip",
+              entries: [
+                { path: "a.txt", text: "1" },
+                { path: "b.txt", text: "2" },
+              ],
+            },
+            { path: "empty.txt" },
+            { text: "missing-path" },
+            "raw-entry",
+          ],
+        },
+      },
+      contract: CONTRACT,
+      first: "s-strong",
+      second: "s-weak",
+    });
+    const opening = at.sent[0] ?? "";
+    expect(opening).toContain(String.raw`\"path\":\"ok.bin\",\"bytes\":5,\"omittedBytes\":5`);
+    expect(opening).toContain(String.raw`\"path\":\"bad.bin\",\"omittedBytes\":17,\"invalidBase64\":true`);
+    expect(opening).toContain(String.raw`\"path\":\"pack.zip\",\"members\":2`);
+    expect(opening).toContain(String.raw`\"path\":\"empty.txt\"`);
+    expect(opening).toContain(String.raw`\"text\":\"missing-path\"`);
+    expect(opening).toContain(String.raw`\"raw-entry\"`);
+  });
 });

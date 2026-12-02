@@ -1,9 +1,20 @@
 import { Type } from "typebox";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentTool } from "../agent/session.ts";
-import { type AnswerFile, DELIVERABLES, textFiles } from "../kernel/answer-files.ts";
+import {
+  type AnswerFile,
+  capturedFiles,
+  DELIVERABLES,
+  fileRowBytes,
+  keepAnswerFiles,
+  readAnswerFiles,
+} from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
+import { extract, headOf } from "../kernel/extract.ts";
 import {
   blockingOf,
+  checkProgramFiles,
   decides,
   faultyOf,
   formatScores,
@@ -11,28 +22,39 @@ import {
   type Verdict,
   type Verifier,
 } from "../kernel/verify.ts";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../meta/filesystem.ts";
 import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
-import { capturedJsonParse } from "../meta/json-runtime.ts";
-import { isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { dirname, join } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
-import { storedZip, zipMembers } from "../meta/zip.ts";
+import { installedPrograms } from "../harness/programs.ts";
+import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
 import { text, tool } from "../tools/answer.ts";
+import { CODING_TOOLS, codingTools, directCodingTools } from "../tools/coding.ts";
+import { type ExamWall, inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
+import { walledEnv } from "../tools/env.ts";
 
 // oxlint-disable-next-line typescript/consistent-type-definitions -- type alias stays assignable to `JsonObject`
-type ProbeEdit = {
-  readonly find: string;
-  readonly replace: string;
+export type ProbeSnapshot = {
+  readonly answer: JsonValue;
+  readonly files: readonly { readonly path: string; readonly bytes: number; readonly sha256: string }[];
 };
 
 // oxlint-disable-next-line typescript/consistent-type-definitions -- type alias stays assignable to `JsonObject`
 export type ProbeRow = {
   readonly id: number;
-  readonly changes: readonly {
-    readonly path: string;
-    readonly value: string | null;
-    readonly edit: ProbeEdit | null;
-  }[];
+  readonly changes: readonly { readonly path: string; readonly value: string | null }[];
   readonly texts: readonly {
     readonly path: string;
     readonly was: { readonly lines: number; readonly bytes: number } | null;
@@ -43,45 +65,51 @@ export type ProbeRow = {
   readonly moved: readonly string[];
 };
 
-export type DraftProbeRow = ProbeRow & { readonly task: string; readonly taskDigest?: string };
+export type DraftProbeRow = ProbeRow & {
+  readonly task: string;
+  readonly taskDigest?: string;
+  readonly snapshot?: ProbeSnapshot;
+};
 
-interface RawChange {
-  readonly path: string;
-  readonly value?: string | undefined;
-  readonly find?: string | undefined;
-  readonly replace?: string | undefined;
+interface AuditCaseTarget {
+  readonly slot: string;
+  readonly task: Task;
+  readonly answer: JsonValue;
+  readonly files: readonly AnswerFile[];
+  readonly extras?: Readonly<
+    Record<
+      string,
+      {
+        readonly answer?: JsonValue;
+        readonly files?: readonly AnswerFile[];
+        readonly meta?: JsonValue;
+      }
+    >
+  >;
+}
+
+interface AuditWorkspace {
+  readonly cwd: string;
+  readonly home?: string;
+  readonly env: ExecutionEnv;
+  readonly tools: readonly AgentTool[];
 }
 
 type TextSize = NonNullable<ProbeRow["texts"][number]["now"]>;
-
 export const FILE = "file:";
+const ANSWER_FILE = "answer.json";
 const PROBE_BUDGET = 16;
 
-const CHANGE_SCHEMA = Type.Object({
-  path: Type.String({
-    description:
-      'Target path: `$` replaces the entire answer JSON; `$.field` or `$.arr[0]` targets an existing field; `file:<path>` (or `file:<archive>/<member>`) edits, adds, or removes (`value: "null"`) a deliverable file.',
-  }),
-  value: Type.Optional(
-    Type.String({
-      description: 'Replacement value as JSON text (e.g. `0.0001`, `"high"`, `null`, or a full JSON object).',
-    }),
-  ),
-  find: Type.Optional(
-    Type.String({ description: "Exact substring inside the string at `path`, occurring once." }),
-  ),
-  replace: Type.Optional(
-    Type.String({ description: "Replacement text for `find`; empty string deletes it." }),
-  ),
-});
+export const conclusive = (row: ProbeRow): boolean => decides(row.original) && decides(row.changed);
 
-export function conclusive(row: ProbeRow): boolean {
-  return decides(row.original) && decides(row.changed);
-}
+export const throwsIn = (row: ProbeRow): string | null =>
+  decides(row.original) ? (faultyOf(row.changed)?.check ?? null) : null;
 
-export function throwsIn(row: ProbeRow): string | null {
-  return decides(row.original) ? (faultyOf(row.changed)?.check ?? null) : null;
-}
+export const inFile = (path: string, file: string): boolean =>
+  path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
+
+export const taskContentDigest = (task: Task): string =>
+  hashJsonValue({ family: task.family, publicInput: task.publicInput, hidden: task.hidden });
 
 export function reaches(path: string, declared: readonly string[]): boolean {
   if (path.startsWith(FILE)) {
@@ -93,16 +121,12 @@ export function reaches(path: string, declared: readonly string[]): boolean {
     declared.some((field) => {
       const tokens = jsonPathTokens(field);
       return (
-        tokens !== null && probed.slice(0, tokens.length).every((token, index) => token === tokens[index])
+        tokens !== null &&
+        probed.length >= tokens.length &&
+        tokens.every((token, index) => token === probed[index])
       );
     })
   );
-}
-
-function movedChecks(original: Verdict, changed: Verdict): string[] {
-  const before = new Set(blockingOf(original));
-  const after = new Set(blockingOf(changed));
-  return [...before.symmetricDifference(after)].toSorted();
 }
 
 export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
@@ -121,12 +145,20 @@ export function withReplacedField(answer: JsonValue, path: string, value: JsonVa
   return copy;
 }
 
-function editedPassage(field: JsonValue | undefined, edit: ProbeEdit): string | null {
-  if (!isString(field)) return null;
-  const at = field.indexOf(edit.find);
-  return edit.find === "" || at === -1 || at !== field.lastIndexOf(edit.find)
-    ? null
-    : `${field.slice(0, at)}${edit.replace}${field.slice(at + edit.find.length)}`;
+export function formedOnly(contract: Contract, verify: Verifier): Verifier {
+  return async (task, answer, signal, files) =>
+    answer !== undefined && answerFormatFault(contract.answerFormat, answer) !== null
+      ? { kind: "non-result", reason: "the changed answer violates the contract answerFormat" }
+      : verify(task, answer, signal, files);
+}
+
+function movedChecks(original: Verdict, changed: Verdict): string[] {
+  return [...new Set(blockingOf(original)).symmetricDifference(new Set(blockingOf(changed)))].toSorted();
+}
+
+function sizeOf(content: string): TextSize {
+  const lines = content === "" ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
+  return { lines, bytes: Buffer.byteLength(content) };
 }
 
 function sideText(label: string, verdict: Verdict): string {
@@ -137,32 +169,29 @@ function sideText(label: string, verdict: Verdict): string {
     return `  ${label}: pass${measured}`;
   }
   if (verdict.kind === "fail") {
-    const blocked = verdict.blocking.length === 0 ? "" : `, blocked by ${verdict.blocking.join(", ")}`;
-    return `  ${label}: fail${blocked}`;
+    return `  ${label}: fail${verdict.blocking.length === 0 ? "" : `, blocked by ${verdict.blocking.join(", ")}`}`;
   }
   const fault = faultyOf(verdict);
-  const detail = fault === null ? verdict.reason : `${fault.check} ${fault.reason}`;
-  return `  ${label}: ${verdict.kind}: ${detail}`;
+  return `  ${label}: ${verdict.kind}: ${fault === null ? verdict.reason : `${fault.check} ${fault.reason}`}`;
+}
+
+function formatChange(path: string, value: string | null): string {
+  if (!path.startsWith(FILE)) return `  ${path} -> ${String(value)}`;
+  return value?.trim() === "null" ? `  ${path} removed` : `  ${path} changed`;
 }
 
 function rowText(row: ProbeRow): string {
   const size = ({ lines, bytes }: TextSize) => `${plural(lines, "line")}, ${plural(bytes, "byte")}`;
   return [
     `probe ${String(row.id)}:`,
-    ...row.changes.map(({ path, value, edit }) => {
-      if (edit !== null) {
-        return `  ${path} edited (${String(edit.find.length)} chars -> ${String(edit.replace.length)} chars)`;
-      }
-      if (path.startsWith(FILE)) {
-        return value?.trim() === "null" ? `  ${path} removed` : `  ${path} replaced`;
-      }
-      return `  ${path} replaced with ${String(value)}`;
-    }),
-    ...row.texts.map(({ path, was, now }) => {
-      if (was === null) return `  ${path} added (${size(now ?? { lines: 0, bytes: 0 })})`;
-      if (now === null) return `  ${path} removed (was ${size(was)})`;
-      return `  ${path} changed (${size(was)} -> ${size(now)})`;
-    }),
+    ...row.changes.map(({ path, value }) => formatChange(path, value)),
+    ...row.texts.map(({ path, was, now }) =>
+      was === null
+        ? `  ${path} added (${size(now ?? { lines: 0, bytes: 0 })})`
+        : now === null
+          ? `  ${path} removed (was ${size(was)})`
+          : `  ${path} changed (${size(was)} -> ${size(now)})`,
+    ),
     sideText("original", row.original),
     sideText("changed", row.changed),
     row.moved.length === 0
@@ -176,281 +205,330 @@ function rowText(row: ProbeRow): string {
   ].join("\n");
 }
 
-function budgetLine(used: number, budget = PROBE_BUDGET): string {
-  const left = budget - used;
-  return left === 0
-    ? `  probe ${String(used)} of ${String(budget)}: none left`
-    : `  probe ${String(used)} of ${String(budget)}: ${plural(left, "probe")} left`;
-}
-
-function parseChangeValue(
-  current: JsonValue | undefined,
-  change: ProbeRow["changes"][number],
-  target: "file" | "field",
-): JsonValue {
-  const { edit } = change;
-  if ((change.value === null) === (edit === null)) {
-    throw new Error("send either `value`, or `find` with `replace`");
-  }
-  if (edit === null) {
-    try {
-      return capturedJsonParse(change.value ?? "");
-    } catch {
-      throw new Error(
-        target === "file"
-          ? `${change.path} requires a JSON string value`
-          : "value must be valid JSON text (quote strings)",
+function writeDeliverables(
+  root: string,
+  files: readonly AnswerFile[],
+  extractMode: "with-binary-extract" | "raw-only",
+): void {
+  const folder = join(root, DELIVERABLES.folder);
+  mkdirSync(folder, { recursive: true });
+  for (const file of files) {
+    const dest = join(folder, file.path);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, Buffer.from(file.base64, "base64"));
+    if (extractMode === "with-binary-extract" && file.text === undefined) {
+      const ext = extract(file);
+      writeFileSync(
+        join(root, `${file.path.replaceAll("/", "__")}.extracted.txt`),
+        [...headOf(ext), ext.text].join("\n"),
       );
     }
   }
-  const edited = editedPassage(current, edit);
-  if (edited === null) {
-    throw new Error(`${change.path} is not a text ${target} containing \`find\` exactly once`);
+}
+
+function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue {
+  const record = asRecord(publicInput);
+  if (record === null || !Array.isArray(record.files)) return publicInput;
+  mkdirSync(inputDir, { recursive: true });
+  const listed = record.files.map((entry) => {
+    const row = asRecord(entry);
+    const bytes = row === null ? null : fileRowBytes(row);
+    if (row === null || !isString(row.path) || bytes === null) return entry;
+    const dest = join(inputDir, row.path);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+    return { path: row.path, bytes: bytes.length, unpacked: `input/${row.path}` };
+  });
+  return { ...record, files: listed };
+}
+
+function resetWorkSlot(workSlot: string, answer: JsonValue, files: readonly AnswerFile[]): void {
+  rmSync(workSlot, { recursive: true, force: true });
+  mkdirSync(workSlot, { recursive: true });
+  writeFileSync(join(workSlot, ANSWER_FILE), `${capturedJsonStringify(answer)}\n`);
+  writeDeliverables(workSlot, files, "raw-only");
+}
+
+function writeSlot(
+  dir: string,
+  slot: { readonly answer?: JsonValue; readonly files?: readonly AnswerFile[]; readonly meta?: JsonValue },
+): void {
+  mkdirSync(dir, { recursive: true });
+  if (slot.answer !== undefined) {
+    writeFileSync(join(dir, ANSWER_FILE), `${capturedJsonStringify(slot.answer)}\n`);
   }
-  return edited;
-}
-
-function changedAnswer(answer: JsonValue, change: ProbeRow["changes"][number]): JsonValue {
-  const value = parseChangeValue(resolveJsonPath(answer, change.path).value, change, "field");
-  const changed = withReplacedField(answer, change.path, value);
-  if (hashJsonValue(changed) === hashJsonValue(answer)) {
-    throw new Error(`the answer already carries that value at ${change.path}`);
+  if (slot.files !== undefined) writeDeliverables(dir, slot.files, "with-binary-extract");
+  if (slot.meta !== undefined) {
+    writeFileSync(join(dir, "meta.json"), `${capturedJsonStringify(slot.meta)}\n`);
   }
-  return changed;
 }
 
-export function formedOnly(contract: Contract, verify: Verifier): Verifier {
-  return async (task, answer, signal, files) =>
-    answer !== undefined && answerFormatFault(contract.answerFormat, answer) !== null
-      ? {
-          kind: "non-result",
-          reason: "the changed answer violates the contract answerFormat",
-        }
-      : verify(task, answer, signal, files);
-}
-
-function probeAnswer(answer: JsonValue, changes: ProbeRow["changes"]): JsonValue {
-  const changed = changes.reduce((at, change) => changedAnswer(at, change), answer);
-  if (hashJsonValue(changed) === hashJsonValue(answer)) {
-    throw new Error("the changes leave the answer unchanged");
+function stageTargets(
+  cwd: string,
+  checks: string,
+  contract: Contract,
+  targets: readonly AuditCaseTarget[],
+  singleSlot: boolean,
+): void {
+  const checksDir = join(cwd, "case", "checks");
+  mkdirSync(checksDir, { recursive: true });
+  for (const rel of checkProgramFiles(checks)) {
+    const dest = join(checksDir, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(join(checks, rel), dest);
   }
-  return changed;
-}
-
-export const inFile = (path: string, file: string): boolean =>
-  path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
-
-export function fileTexts(files: readonly AnswerFile[]): Map<string, string> {
-  return new Map(
-    files.flatMap(({ path, text: whole, entries = [] }) => [
-      ...(whole === undefined ? [] : [[`${FILE}${path}`, whole] as const]),
-      ...entries.map((member) => [`${FILE}${path}/${member.path}`, member.text] as const),
-    ]),
-  );
-}
-
-function changedFile(files: readonly AnswerFile[], change: ProbeRow["changes"][number]): AnswerFile[] {
-  const at = files.findIndex(({ path }) => inFile(change.path, path));
-  const file = files[at];
-  const wholeFile = file !== undefined && change.path === `${FILE}${file.path}`;
-  if (change.edit === null && change.value?.trim() === "null") {
-    if (!wholeFile) {
-      throw new Error(`${change.path} cannot be removed: \`value: "null"\` removes an existing file:<path>`);
-    }
-    return files.toSpliced(at, 1);
-  }
-  const was = fileTexts(files).get(change.path);
-  const folder = files.some(({ path }) => `${FILE}${path}`.startsWith(`${change.path}/`));
-  if (was === undefined && (file !== undefined || change.edit !== null || folder)) {
-    throw new Error(
-      `${change.path} is neither a submitted text file nor an archive member; add a new text file with \`value\` alone`,
+  writeFileSync(join(cwd, "case", "contract.json"), `${capturedJsonStringify(contract)}\n`);
+  for (const target of targets) {
+    const caseSlot = singleSlot ? join(cwd, "case") : join(cwd, "case", target.slot);
+    mkdirSync(caseSlot, { recursive: true });
+    writeFileSync(
+      join(caseSlot, "task.json"),
+      `${capturedJsonStringify({
+        taskId: target.task.taskId,
+        family: target.task.family,
+        publicInput: unpackPublicInput(target.task.publicInput, join(caseSlot, "input")),
+        hidden: target.task.hidden,
+      })}\n`,
+    );
+    writeSlot(join(caseSlot, "original"), { answer: target.answer, files: target.files });
+    for (const [name, extra] of Object.entries(target.extras ?? {})) writeSlot(join(caseSlot, name), extra);
+    resetWorkSlot(
+      singleSlot ? join(cwd, "work") : join(cwd, "work", target.slot),
+      target.answer,
+      target.files,
     );
   }
-  const parsed = parseChangeValue(was, change, "file");
-  if (!isString(parsed) || parsed === was) {
-    throw new Error(`${change.path} requires a JSON string value or edit that changes the file`);
-  }
-  if (file === undefined || wholeFile) {
-    try {
-      const whole = textFiles([{ path: change.path.slice(FILE.length), text: parsed }]);
-      return files.toSpliced(file === undefined ? files.length : at, 1, ...whole);
-    } catch {
-      throw new Error(`${change.path} is not a valid deliverable file path`);
-    }
-  }
-  const inside = change.path.slice(`${FILE}${file.path}/`.length);
-  const updatedEntries = (file.entries ?? []).map((each) =>
-    each.path === inside ? { path: inside, text: parsed } : each,
-  );
-  const rawMembers = zipMembers(Buffer.from(file.base64, "base64"), DELIVERABLES.bytes).members;
-  const rebuiltZip = storedZip(
-    rawMembers.map(({ path, data }) => ({ path, text: path === inside ? parsed : data })),
-  ).toString("base64");
-  const { text: _staleText, ...rest } = file;
-  return files.with(at, { ...rest, base64: rebuiltZip, entries: updatedEntries });
 }
 
-function sizeOf(content: string): TextSize {
-  const lines = content === "" ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
-  return { lines, bytes: Buffer.byteLength(content) };
+function collectDeliverables(dir: string, prefix = ""): { readonly path: string; readonly base64: string }[] {
+  if (!existsSync(dir)) return [];
+  const out: { readonly path: string; readonly base64: string }[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).toSorted((a, b) =>
+    a.name.localeCompare(b.name),
+  )) {
+    const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectDeliverables(full, rel));
+    else if (entry.isFile()) out.push({ path: rel, base64: readFileSync(full).toString("base64") });
+  }
+  return out;
 }
 
-export async function executeProbe(given: {
-  readonly used: number;
+function diffJson(before: JsonValue, after: JsonValue, path = "$"): ProbeRow["changes"][number][] {
+  if (hashJsonValue(before) === hashJsonValue(after)) return [];
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
+    return before.flatMap((one, index) => diffJson(one, after[index] ?? null, `${path}[${String(index)}]`));
+  }
+  const [left, right] = [asRecord(before), asRecord(after)];
+  if (left !== null && right !== null) {
+    const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].toSorted();
+    return keys.flatMap((key) => {
+      const at = /^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(key)
+        ? `${path}.${key}`
+        : `${path}[${capturedJsonStringify(key)}]`;
+      if (!Object.hasOwn(left, key)) return [{ path: at, value: capturedJsonStringify(right[key] ?? null) }];
+      if (!Object.hasOwn(right, key)) return [{ path: at, value: "null" }];
+      return diffJson(left[key] ?? null, right[key] ?? null, at);
+    });
+  }
+  return [{ path, value: capturedJsonStringify(after) }];
+}
+
+function diffFiles(
+  before: readonly AnswerFile[],
+  after: readonly AnswerFile[],
+): { readonly changes: ProbeRow["changes"][number][]; readonly texts: ProbeRow["texts"][number][] } {
+  const prev = new Map(before.map((file) => [file.path, file]));
+  const next = new Map(after.map((file) => [file.path, file]));
+  const changes: ProbeRow["changes"][number][] = [];
+  const texts: ProbeRow["texts"][number][] = [];
+  for (const path of [...new Set([...prev.keys(), ...next.keys()])].toSorted()) {
+    const [was, now] = [prev.get(path), next.get(path)];
+    if (was?.base64 === now?.base64) continue;
+    const key = `${FILE}${path}`;
+    changes.push({ path: key, value: now === undefined ? "null" : "<file>" });
+    const wasText = was === undefined ? undefined : (was.text ?? extract(was).text);
+    const nowText = now === undefined ? undefined : (now.text ?? extract(now).text);
+    texts.push({
+      path: key,
+      was: wasText === undefined ? null : sizeOf(wasText),
+      now: nowText === undefined ? null : sizeOf(nowText),
+    });
+  }
+  return { changes, texts };
+}
+
+export function verifyDirTool(given: {
+  readonly cwd: string;
+  readonly verify: Verifier;
+  readonly targets: readonly AuditCaseTarget[];
+  readonly singleSlot: boolean;
   readonly budget?: number;
+  readonly log?: string;
+  readonly onRow: (task: Task, row: ProbeRow, snapshot?: ProbeSnapshot) => void;
+  readonly used: () => number;
+}): AgentTool {
+  const { cwd, verify, targets, singleSlot, budget = PROBE_BUDGET, log, onRow, used } = given;
+  const bySlot = new Map(targets.map((target) => [target.slot, target]));
+  const originals = new Map<string, Promise<Verdict>>();
+  const slotPath = singleSlot ? "work/" : "work/<task>/";
+  const keepField = Type.Optional(
+    Type.Boolean({
+      description: `Keep edits in ${slotPath} after verifying; default false resets to original.`,
+    }),
+  );
+  const parameters = singleSlot
+    ? Type.Object({ keep: keepField })
+    : Type.Object({
+        task: Type.String({
+          description: `Case id to verify (${targets.map(({ slot }) => slot).join(", ")}).`,
+        }),
+        keep: keepField,
+      });
+  return tool({
+    name: "verify_dir",
+    description: `Run the host's check program on your edited ${slotPath}${ANSWER_FILE} and ${slotPath}${DELIVERABLES.folder}/, diff against the immutable original, and record a probe (up to ${String(budget)}). Resets ${slotPath} afterward unless keep: true.`,
+    parameters,
+    execute: async (args, _api, context) => {
+      if (used() >= budget) throw new Error(`at most ${String(budget)} probes per review`);
+      const parsed = asRecord(args);
+      const slot = singleSlot ? (targets[0]?.slot ?? "") : isString(parsed?.task) ? parsed.task : "";
+      const target = bySlot.get(slot);
+      if (target === undefined) {
+        throw new Error(`unknown task ${slot}; choose one of ${[...bySlot.keys()].join(", ")}`);
+      }
+      const workSlot = singleSlot ? join(cwd, "work") : join(cwd, "work", slot);
+      const answerPath = join(workSlot, ANSWER_FILE);
+      if (!existsSync(answerPath)) throw new Error(`${answerPath} is missing`);
+      let mutatedAnswer: JsonValue;
+      try {
+        mutatedAnswer = capturedJsonParse(readFileSync(answerPath, "utf8"));
+      } catch {
+        throw new Error("work/answer.json is not valid JSON");
+      }
+      const mutatedFiles = capturedFiles(collectDeliverables(join(workSlot, DELIVERABLES.folder)));
+      const answerChanges = diffJson(target.answer, mutatedAnswer);
+      const fileDiff = diffFiles(target.files, mutatedFiles);
+      const changes = [...answerChanges, ...fileDiff.changes];
+      if (changes.length === 0) throw new Error("work/ matches the original answer and deliverables");
+      const before = await (originals.get(slot) ??
+        (() => {
+          const pending = verify(target.task, target.answer, context.abortSignal, target.files);
+          originals.set(slot, pending);
+          return pending;
+        })());
+      const after = await verify(target.task, mutatedAnswer, context.abortSignal, mutatedFiles);
+      const row: ProbeRow = {
+        id: used() + 1,
+        changes,
+        texts: fileDiff.texts,
+        original: before,
+        changed: after,
+        moved: movedChecks(before, after),
+      };
+      const snapshot: ProbeSnapshot | undefined =
+        log === undefined ? undefined : { answer: mutatedAnswer, files: keepAnswerFiles(log, mutatedFiles) };
+      onRow(target.task, row, snapshot);
+      const kept = parsed?.keep === true;
+      if (!kept) resetWorkSlot(workSlot, target.answer, target.files);
+      const left = budget - used();
+      const budgetNote =
+        left === 0
+          ? `  probe ${String(used())} of ${String(budget)}: none left`
+          : `  probe ${String(used())} of ${String(budget)}: ${plural(left, "probe")} left`;
+      return text(
+        `${singleSlot ? "" : `task ${slot}\n`}${rowText(row)}\n${budgetNote}${kept ? "" : "\n  work/ reset to original"}`,
+      );
+    },
+  });
+}
+
+export async function replayProbeRow(given: {
+  readonly row: DraftProbeRow;
   readonly verify: Verifier;
   readonly task: Task;
   readonly answer: JsonValue;
   readonly files: readonly AnswerFile[];
-  readonly rawChanges: readonly RawChange[];
-  readonly signal: AbortSignal | undefined;
   readonly original: () => Promise<Verdict>;
-  readonly accepted?: JsonValue | undefined;
-  readonly readTogether?: readonly (readonly string[])[] | undefined;
+  readonly log?: string;
 }): Promise<ProbeRow> {
-  const {
-    used,
-    budget = PROBE_BUDGET,
-    verify,
-    task,
-    answer,
-    files,
-    rawChanges,
-    signal,
-    original,
-    readTogether,
-  } = given;
-  if (used >= budget) throw new Error(`at most ${String(budget)} probes per review`);
-  const changes = rawChanges.map(({ path, value, find, replace }) => ({
-    path,
-    value: value ?? null,
-    edit: find === undefined || replace === undefined ? null : { find, replace },
-  }));
-  const onFiles = changes.filter(({ path }) => path.startsWith(FILE));
-  const onAnswer = changes.filter((change) => !onFiles.includes(change));
-  const changed = onFiles.length > 0 && onAnswer.length === 0 ? answer : probeAnswer(answer, onAnswer);
-  const changedFiles = onFiles.reduce((at, change) => changedFile(at, change), files);
-  if (onFiles.length > 0 && onAnswer.length === 0 && hashJsonValue(changedFiles) === hashJsonValue(files)) {
-    throw new Error("the changes leave the files unchanged");
-  }
-  if (
-    readTogether !== undefined &&
-    readTogether.length > 0 &&
-    changes.length > 1 &&
-    !readTogether.some((fields) => changes.every(({ path }) => reaches(path, fields)))
-  ) {
-    throw new Error("coupled changes must target fields read together by one refusing check");
+  const { row, verify, task, answer, files, original, log } = given;
+  let mutatedAnswer: JsonValue = answer;
+  let mutatedFiles: readonly AnswerFile[] = files;
+  if (row.snapshot === undefined) {
+    if (row.changes.some(({ path }) => path.startsWith(FILE))) {
+      throw new Error("legacy file probe without snapshot cannot be replayed");
+    }
+    for (const change of row.changes) {
+      if (change.value === null) {
+        throw new Error("legacy text-edit probe without snapshot cannot be replayed");
+      }
+      mutatedAnswer = withReplacedField(mutatedAnswer, change.path, capturedJsonParse(change.value));
+    }
+  } else {
+    mutatedAnswer = row.snapshot.answer;
+    if (row.snapshot.files.length === 0) {
+      mutatedFiles = [];
+    } else if (log === undefined) {
+      throw new Error("snapshot file replay requires log path");
+    } else {
+      mutatedFiles = readAnswerFiles(log, row.snapshot.files);
+    }
   }
   const before = await original();
-  const after = await verify(task, changed, signal, changedFiles);
-  const submitted = fileTexts(files);
-  const updated = fileTexts(changedFiles);
-  const filePaths = [...new Set(onFiles.map(({ path }) => path))];
+  const after = await verify(task, mutatedAnswer, undefined, mutatedFiles);
   return {
-    id: used + 1,
-    changes,
-    texts: filePaths.flatMap((path) => {
-      const was = submitted.get(path);
-      const now = updated.get(path);
-      if (was === undefined && now === undefined) return [];
-      return [
-        {
-          path,
-          was: was === undefined ? null : sizeOf(was),
-          now: now === undefined ? null : sizeOf(now),
-        },
-      ];
-    }),
+    id: 1,
+    changes: row.changes,
+    texts: row.texts,
     original: before,
     changed: after,
     moved: movedChecks(before, after),
   };
 }
 
-export function probeTool(
-  verify: Verifier,
-  task: Task,
-  answer: JsonValue,
-  rows: ProbeRow[],
-  around: {
-    readonly readTogether?: readonly (readonly string[])[];
-    readonly accepted?: JsonValue | undefined;
-    readonly files?: readonly AnswerFile[];
-  } = {},
-): AgentTool {
-  const { readTogether = [], files = [] } = around;
-  let original: Promise<Verdict> | null = null;
-  return tool({
-    name: "probe_check",
-    description: `Run the task's checks on the answer and a modified copy (whole answer via \`$\`, field paths, or \`file:<path>\` deliverables) and report which checks moved. Up to ${String(PROBE_BUDGET)} probes.`,
-    parameters: Type.Object({ changes: Type.Array(CHANGE_SCHEMA, { minItems: 1 }) }),
-    execute: async (args, _api, context) => {
-      const row = await executeProbe({
-        used: rows.length,
-        verify,
-        task,
-        answer,
-        files,
-        rawChanges: args.changes,
-        signal: context.abortSignal,
-        original: () => (original ??= verify(task, answer, context.abortSignal, files)),
-        readTogether,
-      });
-      rows.push(row);
-      return text(`${rowText(row)}\n${budgetLine(rows.length)}`);
-    },
-  });
-}
-
-export function taskContentDigest(task: Task): string {
-  return hashJsonValue({ family: task.family, publicInput: task.publicInput, hidden: task.hidden });
-}
-
-export function probeExamplesTool(
-  verify: Verifier,
-  examples: readonly {
-    readonly task: Task;
-    readonly answer: JsonValue;
-    readonly files?: readonly AnswerFile[];
-  }[],
-  rows: DraftProbeRow[],
-  budget = PROBE_BUDGET,
-): AgentTool {
-  const byId = new Map(examples.map((example) => [example.task.taskId, example]));
-  const originals = new Map<string, Promise<Verdict>>();
-  return tool({
-    name: "probe_check",
-    description: `Run an example's checks on its accept control and a modified copy (whole answer via \`$\`, field paths, or \`file:<path>\` deliverables) to test for vacuous passes, over-strict checks, or gameable objectives. Up to ${String(budget)} probes.`,
-    parameters: Type.Object({
-      task: Type.String({
-        description: `Example task id to probe (${examples.map(({ task }) => task.taskId).join(", ")}).`,
-      }),
-      changes: Type.Array(CHANGE_SCHEMA, { minItems: 1 }),
-    }),
-    execute: async (args, _api, context) => {
-      const example = byId.get(args.task);
-      if (example === undefined) {
-        throw new Error(`unknown example task ${args.task}; choose one of ${[...byId.keys()].join(", ")}`);
-      }
-      const files = example.files ?? [];
-      const row = await executeProbe({
-        used: rows.length,
-        budget,
-        verify,
-        task: example.task,
-        answer: example.answer,
-        files,
-        rawChanges: args.changes,
-        signal: context.abortSignal,
-        original: () => {
-          const cached =
-            originals.get(args.task) ?? verify(example.task, example.answer, context.abortSignal, files);
-          originals.set(args.task, cached);
-          return cached;
-        },
-      });
-      rows.push({ task: args.task, taskDigest: taskContentDigest(example.task), ...row });
-      return text(`task ${args.task}\n${rowText(row)}\n${budgetLine(rows.length, budget)}`);
-    },
-  });
+export async function inAuditWorkspace<T>(
+  given: {
+    readonly id: string;
+    readonly checks: string;
+    readonly contract: Contract;
+    readonly targets: readonly AuditCaseTarget[];
+    readonly singleSlot: boolean;
+    readonly wall?: ExamWall | undefined;
+  },
+  run: (workspace: AuditWorkspace) => Promise<T>,
+): Promise<T> {
+  const { id, checks, contract, targets, singleSlot, wall } = given;
+  if (wall !== undefined) {
+    const dirs = solveDirs(`audit-${id}`);
+    return inExamSandbox(
+      { dirs, wall, who: "an Auditor", limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 } },
+      async ({ shell }) => {
+        stageTargets(dirs.home, checks, contract, targets, singleSlot);
+        const network = await networkReach(shell);
+        const engines = installedPrograms(shell.toolTree);
+        const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` The exam's declared engines are installed and run by name: ${engines.join(", ")}.`} Use bash freely to inspect, transform, or edit files under work/ (and install packages into your workspace if needed); verify_dir runs the host's immutable checker.`;
+        return await run({
+          cwd: dirs.home,
+          home: join(dirs.host, "model"),
+          env: walledEnv(shell),
+          tools: codingTools(shell, CODING_TOOLS).map((each) =>
+            each.name === "bash" ? { ...each, description: `${each.description}${note}` } : each,
+          ),
+        });
+      },
+    );
+  }
+  mkdirSync(BUILT_COMMAND_SCRATCH_ROOT, { recursive: true });
+  const root = mkdtempSync(join(BUILT_COMMAND_SCRATCH_ROOT, `audit-${id}-`));
+  try {
+    stageTargets(root, checks, contract, targets, singleSlot);
+    return await run({
+      cwd: root,
+      env: new NodeExecutionEnv({ cwd: root }),
+      tools: directCodingTools(["read", "edit", "write"]),
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }

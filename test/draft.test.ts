@@ -932,7 +932,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     const probeRow = (value: string) => ({
       id: 1,
       task: "ex-001",
-      changes: [{ path: "$.answer", value: JSON.stringify(value), edit: null }],
+      changes: [{ path: "$.answer", value: JSON.stringify(value) }],
       texts: [],
       original: { kind: "pass" as const },
       changed: { kind: "pass" as const },

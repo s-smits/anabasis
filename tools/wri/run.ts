@@ -33,22 +33,6 @@ function moveTriggers(log: Index): Trigger[] {
   ];
 }
 
-/** Each Builder session's compactions beside its turns and its `read_opening` calls. */
-function conversationTriggers(log: Index): Trigger[] {
-  const per = (kind: LogEvent["kind"]) => countBy(log.of(kind), (data) => text(data.session));
-  const [compacted, turns] = [per("build.compacted"), per("build.turn")];
-  const lines = log.builds.flatMap(({ session, calls }) => {
-    const times = compacted[session] ?? 0;
-    const opened = calls.filter((call) => call.tool === "read_opening").length;
-    return times === 0
-      ? []
-      : [
-          `${session}: ${plural(times, "compaction")} in ${plural(turns[session] ?? 0, "turn")}, read_opening ${String(opened)}`,
-        ];
-  });
-  return emitIf(lines.length > 0, "BUILDER COMPACTED", lines.join("; "));
-}
-
 /** The drafts an exam took, how each drafting session ended, and the measurement it recorded. */
 function draftTriggers(log: Index): Trigger[] {
   const drafted = log.of("exam.drafted");
@@ -122,7 +106,6 @@ export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[]
   return [
     ...refusalTriggers(log),
     ...moveTriggers(log),
-    ...conversationTriggers(log),
     ...draftTriggers(log),
     ...launchTriggers(log, launches),
     ...orderTriggers(log),

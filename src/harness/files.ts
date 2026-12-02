@@ -268,6 +268,13 @@ export function readHarnessFiles(
   };
 }
 
+export function harnessPortabilitySummary(info: ReturnType<typeof readHarnessFiles>) {
+  const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
+  const ratio = toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`;
+  const hazards = info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks;
+  return { guide, toolFiles, toolLines, ratio, hazards, coupledBins: info.coupledBins };
+}
+
 export function stripHostOnly(harnessDir: string): { readonly removed: readonly string[] } {
   const removed: string[] = [];
   const guideFile = join(harnessDir, GUIDE_PATH);

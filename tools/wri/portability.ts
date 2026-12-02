@@ -10,7 +10,7 @@
  */
 import { starterIn } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { formatKeys, readHarnessFiles } from "#src/harness/files.ts";
+import { formatKeys, harnessPortabilitySummary, readHarnessFiles } from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
@@ -25,11 +25,9 @@ function summaryRow(
   ruleIds: readonly string[],
 ): string {
   const info = readHarnessFiles(stateDir, answerKeys, ruleIds);
-  const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
-  const ratio = toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`;
-  const hazards = info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks;
+  const { guide, toolFiles, toolLines, ratio, hazards, coupledBins } = harnessPortabilitySummary(info);
   const examPart =
-    answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(info.coupledBins.length)}`;
+    answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(coupledBins.length)}`;
   return `${digest.slice(0, 8)} (${role}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${examPart}`;
 }
 

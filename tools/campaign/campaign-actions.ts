@@ -5,6 +5,7 @@
 import { Type } from "typebox";
 import { type AgentTool, textsOf } from "#src/agent/session.ts";
 import { Refused } from "#src/campaign/admission.ts";
+import { originSplitSummary, starterReads } from "#src/campaign/climb.ts";
 import { nextAction, practiceDue } from "#src/campaign/scheduler.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
@@ -27,6 +28,7 @@ import { append, CALL_KINDS, type LogEvent, read, TRACE_KINDS } from "#src/kerne
 import { promoted as lastPromoted } from "#src/kernel/reports.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { taskSets } from "#src/kernel/task.ts";
+import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -381,12 +383,29 @@ const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
     const size = Array.isArray(scored)
       ? [`Comparison size: ${sizeLines(scored.length, turn.plan.wanted.level)[0] ?? ""}.`]
       : [];
+    const starterRead = starterReads(events).find((each) => each.session === session);
+    const splitLine =
+      starterRead === undefined ? [] : [`Starter split (aggregate): ${originSplitSummary(starterRead)}.`];
+    const armErrors = comparisonToolErrors(events, session);
+    const fmtArm = ({ errors, calls }: { readonly errors: number; readonly calls: number }) =>
+      calls === 0
+        ? "0/0"
+        : `${String(errors)}/${String(calls)} (${String(Math.round((100 * errors) / calls))}%)`;
+    const errLine =
+      isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||
+      isHighToolErrorRate(armErrors.candidate.errors, armErrors.candidate.calls)
+        ? [
+            `Solver tool-call errors (aggregate): reference ${fmtArm(armErrors.reference)}, candidate ${fmtArm(armErrors.candidate)}.`,
+          ]
+        : [];
     const promoted = await applyPendingPromotions(context, bench);
     if (promoted.length === 0) await releasePendingPractice(context, `comparison ${session} reported`, bench);
     return {
       said: [
         ...(tallied ? [] : ["The comparison has no tally yet."]),
         ...size,
+        ...splitLine,
+        ...errLine,
         ...(note === "" ? [] : [note]),
         ...promoted,
       ].join("\n"),

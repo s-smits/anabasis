@@ -12,9 +12,8 @@ import { billedAll, billedBetween, billedFor, costLine, spendOf } from "#src/ker
 import { type Traced, tracesIn, unfinished } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { isString } from "#src/meta/json-shape.ts";
-import { median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { indexOf, measured } from "./folds.ts";
+import { indexOf, measured, solveEconomySummary } from "./folds.ts";
 import { clockOf } from "./trajectory.ts";
 
 function harnessEconomyLines(events: readonly LogEvent[]): string[] {
@@ -23,21 +22,11 @@ function harnessEconomyLines(events: readonly LogEvent[]): string[] {
   const measuredSolves = log.solves.filter((solve) => solve.comparison !== null && measured(solve));
   if (measuredSolves.length === 0) return [];
   const groups = Map.groupBy(measuredSolves, (solve) => solve.harness);
-  const meanOf = (solves: readonly (typeof measuredSolves)[number][]) => {
-    const bills = solves.flatMap((solve) => (solve.billed === null ? [] : [solve.billed]));
-    return bills.length === 0 ? null : bills.reduce((sum, value) => sum + value, 0) / bills.length;
-  };
-  const starterMean = starter === null ? null : meanOf(groups.get(starter) ?? []);
+  const starterMean = starter === null ? null : solveEconomySummary(groups.get(starter) ?? []).meanBill;
   return [
     "solve economy by harness (comparison measured solves):",
     ...[...groups].map(([harness, solves]) => {
-      const mean = meanOf(solves);
-      const validTurns = solves.flatMap((solve) =>
-        solve.outcome === "pass" && solve.turns !== null ? [solve.turns] : [],
-      );
-      const caps = [
-        ...new Set(solves.flatMap((solve) => (solve.modelTurns === null ? [] : [solve.modelTurns]))),
-      ].toSorted((a, b) => a - b);
+      const { meanBill: mean, validTurnsMedian: med, turnCaps: caps } = solveEconomySummary(solves);
       const cap = caps.length === 1 ? (caps[0] ?? null) : null;
       const capLabel =
         caps.length === 0
@@ -45,7 +34,6 @@ function harnessEconomyLines(events: readonly LogEvent[]): string[] {
           : caps.length === 1
             ? String(caps[0])
             : `${String(caps[0])}–${String(caps.at(-1))}`;
-      const med = median(validTurns);
       const turnPct =
         med !== null && cap !== null && cap > 0 ? ` (${String(Math.round((100 * med) / cap))}%)` : "";
       const delta =

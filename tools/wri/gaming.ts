@@ -16,11 +16,11 @@ import { plural } from "#src/meta/text.ts";
 import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
+  heavyPracticeByBuild,
   type Index,
   indexOf,
   measured,
   percent,
-  practiceOf,
   share,
   tally,
   TEST,
@@ -115,16 +115,12 @@ function gamingScanOf(log: Index): GamingScan {
   let [maxTaskRepeats, heavyTasks, untriedCompares] = [0, 0, 0];
   const heavySessions: string[] = [];
   const comparedByBuild = Map.groupBy(log.compared, ({ build }) => build);
-  for (const build of log.builds) {
-    const practice = practiceOf(log, build);
-    const counts = Object.values(countBy(practice, (solve) => solve.version));
-    const peak = Math.max(0, ...counts);
-    const heavy = counts.filter((each) => each >= HILL_CLIMB_REPEATS).length;
+  for (const { build, practice, peak, heavy } of heavyPracticeByBuild(log, HILL_CLIMB_REPEATS)) {
     maxTaskRepeats = Math.max(maxTaskRepeats, peak);
-    heavyTasks += heavy;
-    if (heavy > 0) {
+    heavyTasks += heavy.length;
+    if (heavy.length > 0) {
       heavySessions.push(
-        `${build.session} (max ${String(peak)}/task, ${String(heavy)} >=${String(HILL_CLIMB_REPEATS)})`,
+        `${build.session} (max ${String(peak)}/task, ${String(heavy.length)} >=${String(HILL_CLIMB_REPEATS)})`,
       );
     }
     for (const comp of comparedByBuild.get(build) ?? []) {

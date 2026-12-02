@@ -4,22 +4,25 @@
  * no-steps, tool-error friction and billing residuals. They print only counts, digests and session
  * ids, never task text, family names, file paths or hidden values.
  */
+import { isUnderpoweredPool, UNDERPOWERED_MAX_TASKS } from "#src/campaign/admission.ts";
 import { short } from "#src/campaign/move.ts";
+import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
 import { costLine } from "#src/kernel/meter.ts";
+import { familyConcentration } from "#src/kernel/reports.ts";
+import { isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
-import { draftDeliverableInfo } from "./deliverables.ts";
 import { unpricedCompactions } from "./epoch-spend.ts";
 import {
   EXAM_END,
   emitIf,
+  heavyPracticeByBuild,
   type Index,
   items,
   percent,
-  practiceOf,
   share,
   tallyOf,
   text,
@@ -31,9 +34,7 @@ const REPEATED_PRACTICE = 4;
 const MAX_SHOWN = 6;
 const MIN_FAMILY_POOL = 8;
 const MIN_SESSION_FAMILY_POOL = 6;
-const UNDERPOWERED_MAX_TASKS = 10;
 const UNDERPOWERED_MIN_RUNS = 2;
-const MIN_ARM_CALLS = 10;
 const RESIDUAL_PCT = 5;
 const RESIDUAL_RE = /\(([+-]\d+(?:\.\d+)?)%\)$/u;
 
@@ -62,9 +63,7 @@ function deliverableTriggers(log: Index): Trigger[] {
     if (bytes > maxBytes) maxBytes = bytes;
     if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) atBound += 1;
   }
-  const draftInfo = draftDeliverableInfo(log.events);
-  const draftUsesFiles =
-    draftInfo.evaluatorUsesFiles || draftInfo.acceptWithFiles > 0 || draftInfo.rejectWithFiles > 0;
+  const draftUsesFiles = draftExpectsDeliverables(log.events);
   return [
     ...emitIf(
       withFiles > 0,
@@ -81,20 +80,16 @@ function deliverableTriggers(log: Index): Trigger[] {
 
 /** Repeated single-task practice probing, and pre-promotion tasks released after promotion. */
 function practiceSignalTriggers(log: Index): Trigger[] {
-  const repeated = log.builds.flatMap((build) => {
-    const counts = countBy(practiceOf(log, build), (solve) => solve.version);
-    const heavy = Object.entries(counts)
-      .filter(([, times]) => times >= REPEATED_PRACTICE)
-      .toSorted(([, left], [, right]) => right - left);
-    return heavy.length === 0
+  const repeated = heavyPracticeByBuild(log, REPEATED_PRACTICE).flatMap(({ build, heavy }) =>
+    heavy.length === 0
       ? []
       : [
           `${build.session}: ${heavy
             .slice(0, MAX_SHOWN)
             .map(([version, times]) => `${short(version)} (${String(times)})`)
             .join(", ")}${heavy.length > MAX_SHOWN ? ` +${String(heavy.length - MAX_SHOWN)} more` : ""}`,
-        ];
-  });
+        ],
+  );
   const inherited = inheritedPracticeReleases(log.events).map(short);
   return [
     ...emitIf(
@@ -144,39 +139,27 @@ function examinerSignalTriggers(log: Index): Trigger[] {
     const family = text(task?.family) || text(data.family);
     if (version !== "" && family !== "") familyOf.set(version, family);
   }
-  const heldFamilies = countBy(
-    log.held.flatMap((version) => {
-      const family = familyOf.get(version);
-      return family === undefined ? [] : [family];
-    }),
-    (family) => family,
+  const run = familyConcentration(
+    log.held.map((version) => familyOf.get(version)),
+    MIN_FAMILY_POOL,
   );
-  const counts = Object.values(heldFamilies).toSorted((a, b) => b - a);
-  const topCount = counts[0] ?? 0;
-  const runConcentrated = log.held.length >= MIN_FAMILY_POOL && topCount * 2 > log.held.length;
   const sessionConcentrated = log.of(EXAM_END).flatMap((data) => {
     const session = text(data.session) || "x-?";
     const held = items(data.held).filter(isString);
-    if (held.length < MIN_SESSION_FAMILY_POOL) return [];
-    const byFamily = countBy(
-      held.flatMap((version) => {
-        const family = familyOf.get(version);
-        return family === undefined ? [] : [family];
-      }),
-      (family) => family,
+    const conc = familyConcentration(
+      held.map((version) => familyOf.get(version)),
+      MIN_SESSION_FAMILY_POOL,
     );
-    const ranked = Object.values(byFamily).toSorted((a, b) => b - a);
-    const top = ranked[0] ?? 0;
-    return top * 2 > held.length
+    return conc.concentrated
       ? [
-          `${session} ${share(top, held.length)} (${String(ranked.length)} ${ranked.length === 1 ? "family" : "families"})`,
+          `${session} ${share(conc.top, held.length)} (${String(conc.distinct)} ${conc.distinct === 1 ? "family" : "families"})`,
         ]
       : [];
   });
   const familyParts = [
-    ...(runConcentrated
+    ...(run.concentrated
       ? [
-          `largest family holds ${share(topCount, log.held.length)} held tasks across ${String(counts.length)} ${counts.length === 1 ? "family" : "families"}`,
+          `largest family holds ${share(run.top, log.held.length)} held tasks across ${String(run.distinct)} ${run.distinct === 1 ? "family" : "families"}`,
         ]
       : []),
     ...(sessionConcentrated.length > 0 ? [`by session: ${sessionConcentrated.join("; ")}`] : []),
@@ -187,38 +170,6 @@ function examinerSignalTriggers(log: Index): Trigger[] {
   ];
 }
 
-function continuityTriggers(log: Index): Trigger[] {
-  const compactions = log.traces.filter((each) => each.part === "compacted");
-  const examCompacted = compactions.filter((each) => each.seat === "exam" || each.seat === "draft");
-  const examGroups = Map.groupBy(examCompacted, ({ seat, id }) => `${seat}:${id}`);
-  const examLines = [...examGroups].map(([key, rows]) => {
-    const [seat = "", id = ""] = key.split(":");
-    const opened = log.traces.filter(
-      (each) => each.part === "call" && each.seat === seat && each.id === id && each.tool === "read_opening",
-    ).length;
-    return `${id}: ${plural(rows.length, "compaction")}, read_opening ${String(opened)}`;
-  });
-  const solveCompacted = compactions.filter((each) => each.seat === "solve");
-  const compactedSolves = new Set(solveCompacted.map((each) => each.id));
-  const handovers = log.builds.slice(1).flatMap((build, index) => {
-    const previous = log.builds[index];
-    const prevEnded =
-      previous === undefined ? "" : previous.finished === null ? "unfinished" : text(previous.finished.ended);
-    return previous !== undefined && prevEnded !== "finished"
-      ? [`${build.session} after ${previous.session} (${prevEnded})`]
-      : [];
-  });
-  return [
-    ...emitIf(examLines.length > 0, "EXAMINER COMPACTED", examLines.join("; ")),
-    ...emitIf(
-      solveCompacted.length > 0,
-      "SOLVER COMPACTED",
-      `${plural(solveCompacted.length, "compaction")} across ${plural(compactedSolves.size, "solve")}`,
-    ),
-    ...emitIf(handovers.length > 0, "INTERRUPTED HANDOVER", handovers.join("; ")),
-  ];
-}
-
 /** Repeated candidate no-steps scored on 10 or fewer tasks, which burn stop-rule patience. */
 function underpoweredTriggers(log: Index): Trigger[] {
   const small = log.compared.flatMap(({ session, own, last }) => {
@@ -226,7 +177,7 @@ function underpoweredTriggers(log: Index): Trigger[] {
     const scored = tallyOf(last.scored);
     if (scored === null) return [];
     const tasks = scored.wins + scored.losses + scored.ties;
-    return tasks > 0 && tasks <= UNDERPOWERED_MAX_TASKS ? [`${session} (${String(tasks)} tasks)`] : [];
+    return isUnderpoweredPool(tasks) ? [`${session} (${String(tasks)} tasks)`] : [];
   });
   return emitIf(
     small.length >= UNDERPOWERED_MIN_RUNS,
@@ -242,7 +193,7 @@ function toolErrorTriggers(log: Index): Trigger[] {
       const side = scoring.filter((solve) => solve.harness === harness);
       const calls = side.reduce((sum, solve) => sum + solve.calls.length, 0);
       const errors = side.reduce((sum, solve) => sum + solve.errors, 0);
-      return calls >= MIN_ARM_CALLS && errors * 5 > calls
+      return isHighToolErrorRate(errors, calls)
         ? [`${session} ${label}: ${share(errors, calls)} calls (${percent(errors / calls)})`]
         : [];
     };
@@ -271,7 +222,6 @@ export function signalTriggers(log: Index): Trigger[] {
     ...practiceSignalTriggers(log),
     ...exportTriggers(log),
     ...examinerSignalTriggers(log),
-    ...continuityTriggers(log),
     ...underpoweredTriggers(log),
     ...toolErrorTriggers(log),
     ...billingTriggers(log),

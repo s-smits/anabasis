@@ -8,8 +8,9 @@ import { COMPACTED_OPENING_CUE } from "#src/examiner/session.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { Call, Traced } from "#src/kernel/trace.ts";
 import { isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { indexOf } from "./folds.ts";
+import { emitIf, type Index, indexOf, text, type Trigger } from "./folds.ts";
 
 const NOT_RECORDED = "not recorded";
 const REREAD_WINDOW = 3;
@@ -143,6 +144,55 @@ function handoverSection(events: readonly LogEvent[]): string[] {
     ];
   });
   return handovers.length === 0 ? ["handovers: every Builder predecessor finished cleanly"] : handovers;
+}
+
+export function continuityTriggers(log: Index): Trigger[] {
+  const compactions = log.traces.filter((each) => each.part === "compacted");
+  const buildCompacted = countBy(
+    compactions.filter((each) => each.seat === "build"),
+    (each) => each.id,
+  );
+  const buildTurns = countBy(log.of("build.turn"), (data) => text(data.session));
+  const buildLines = log.builds.flatMap(({ session, calls }) => {
+    const times = buildCompacted[session] ?? 0;
+    const opened = calls.filter((call) => call.tool === "read_opening").length;
+    return times === 0
+      ? []
+      : [
+          `${session}: ${plural(times, "compaction")} in ${plural(buildTurns[session] ?? 0, "turn")}, read_opening ${String(opened)}`,
+        ];
+  });
+  const examGroups = Map.groupBy(
+    compactions.filter((each) => each.seat === "exam" || each.seat === "draft"),
+    ({ seat, id }) => `${seat}:${id}`,
+  );
+  const examLines = [...examGroups].map(([key, rows]) => {
+    const [seat = "", id = ""] = key.split(":");
+    const opened = log.traces.filter(
+      (each) => each.part === "call" && each.seat === seat && each.id === id && each.tool === "read_opening",
+    ).length;
+    return `${id}: ${plural(rows.length, "compaction")}, read_opening ${String(opened)}`;
+  });
+  const solveCompacted = compactions.filter((each) => each.seat === "solve");
+  const compactedSolves = new Set(solveCompacted.map((each) => each.id));
+  const handovers = log.builds.slice(1).flatMap((build, index) => {
+    const previous = log.builds[index];
+    const prevEnded =
+      previous === undefined ? "" : previous.finished === null ? "unfinished" : text(previous.finished.ended);
+    return previous !== undefined && prevEnded !== "finished"
+      ? [`${build.session} after ${previous.session} (${prevEnded})`]
+      : [];
+  });
+  return [
+    ...emitIf(buildLines.length > 0, "BUILDER COMPACTED", buildLines.join("; ")),
+    ...emitIf(examLines.length > 0, "EXAMINER COMPACTED", examLines.join("; ")),
+    ...emitIf(
+      solveCompacted.length > 0,
+      "SOLVER COMPACTED",
+      `${plural(solveCompacted.length, "compaction")} across ${plural(compactedSolves.size, "solve")}`,
+    ),
+    ...emitIf(handovers.length > 0, "INTERRUPTED HANDOVER", handovers.join("; ")),
+  ];
 }
 
 /** Compaction recovery, resting Examiner continuity, and interrupted Builder handovers. */

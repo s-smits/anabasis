@@ -56,6 +56,8 @@ interface Admission {
 }
 
 export const EXAMINE = "tools/eval/examine.ts";
+export const UNDERPOWERED_MAX_TASKS = 10;
+export const isUnderpoweredPool = (tasks: number): boolean => tasks > 0 && tasks <= UNDERPOWERED_MAX_TASKS;
 const MARGIN = 2;
 const STARTED = "comparison.started";
 const UNREAD =

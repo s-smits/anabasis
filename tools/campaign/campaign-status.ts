@@ -1,14 +1,20 @@
 import { formatComparisonHistory } from "#src/builder/past.ts";
-import { comparisonFloor, stopRule } from "#src/campaign/admission.ts";
+import {
+  comparisonFloor,
+  isUnderpoweredPool,
+  stopRule,
+  UNDERPOWERED_MAX_TASKS,
+} from "#src/campaign/admission.ts";
 import { CRASHES_IN_A_ROW } from "#src/campaign/scheduler.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
+import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
 import type { Examined } from "#src/examiner/session.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { billedParts } from "#src/kernel/meter.ts";
-import { patienceOf } from "#src/kernel/reports.ts";
+import { patienceOf, poolOf } from "#src/kernel/reports.ts";
 import { sizeLines } from "#src/kernel/size.ts";
-import { solvesIn } from "#src/kernel/solves.ts";
+import { practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { plural } from "#src/meta/text.ts";
@@ -91,16 +97,36 @@ function firstFacts({ practice, wanted }: Turn["plan"], held: number, released: 
   return `Released for practice: ${String(released)} of the ${plural(practice, "task")} the campaign names${more}. ${size}.`;
 }
 
+function deliverableNotice(events: readonly LogEvent[]): string | null {
+  if (!draftExpectsDeliverables(events)) return null;
+  const verdicts = verdictsOf(events);
+  const practiceVerdicts = practiceRan(events).flatMap(({ id }) => {
+    const verdict = verdicts.get(id);
+    return verdict === undefined ? [] : [verdict];
+  });
+  if (practiceVerdicts.length === 0) return null;
+  const withFiles = practiceVerdicts.filter(({ files }) => files !== undefined && files.length > 0);
+  if (withFiles.length > 0) return null;
+  return `Deliverables: drafted exam expects files, but 0 of ${plural(practiceVerdicts.length, "practice verdict")} captured deliverables.`;
+}
+
 export function formatCampaignStatus(
   turn: Pick<Turn, "events" | "plan">,
   writing: string | undefined,
   now?: string,
 ): string {
   const sets = taskSets(turn.events);
+  const frontier = poolOf(turn.events).frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
   const idle = idleOf(turn.events) - 1;
+  const thinPool = isUnderpoweredPool(frontier)
+    ? `Scorable frontier pool is thin (${String(frontier)} <= ${String(UNDERPOWERED_MAX_TASKS)} tasks); examine adds held-out tasks before spending a comparison.`
+    : null;
+  const missingFiles = deliverableNotice(turn.events);
   return [
     `Campaign facts: ${plural(sets.held.length, "held-out task")}, ${plural(sets.released.length, "practice task")}.`,
+    ...(thinPool === null ? [] : [thinPool]),
+    ...(missingFiles === null ? [] : [missingFiles]),
     ...(turn.plan.left == null
       ? []
       : [

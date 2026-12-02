@@ -5,7 +5,7 @@
  * (`src/campaign/opening.ts`) to defaults, so it matches `tools/campaign/harness-builder.ts` on the same
  * log.
  */
-import { barLines, epochLine, epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { comparisonFloor, refusals, supplyOf } from "#src/campaign/admission.ts";
 import { askedOf, type Plan } from "#src/campaign/state.ts";
@@ -21,6 +21,7 @@ import { parseArgs } from "#src/meta/process.ts";
 import { gitText } from "#src/meta/git.ts";
 import { resolve } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
+import { barLines, epochLine } from "../campaign/close.ts";
 import { PRACTICE } from "../campaign/prepare.ts";
 import { COMPARISON_OPTIONS } from "../campaign/round.ts";
 import { Misused, processes } from "./registry.ts";

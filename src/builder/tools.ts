@@ -5,7 +5,7 @@ import { callPrograms } from "../kernel/call-programs.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
 import { codeObjective, type Contract } from "../kernel/contract.ts";
-import { callList, callText, closingOf, traceOf } from "../kernel/trace.ts";
+import { callList, callText, closingOf, isHighToolErrorRate, traceOf } from "../kernel/trace.ts";
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
 import { answerImages, type Extracted, extract, headOf } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
@@ -35,7 +35,7 @@ import { toolTreeEnv } from "../sandbox/isolation.ts";
 import { ending as endSession, text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, codingTools, prepareImage, selectedCodingTools } from "../tools/coding.ts";
 import { type CommandSandbox, type NetworkReach, runSandboxed } from "../tools/command.ts";
-import { formatKeys, namedTasks, readHarnessFiles } from "../harness/files.ts";
+import { formatKeys, harnessPortabilitySummary, namedTasks, readHarnessFiles } from "../harness/files.ts";
 import type { Harness } from "../harness/open.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { clockText } from "../solver/run.ts";
@@ -215,7 +215,10 @@ function callsText(events: readonly LogEvent[], solve: string, programs: readonl
       : used.length === 0
         ? ` Harness programs run: none of ${String(programs.length)}.`
         : ` Harness programs run: ${used.join(", ")}.`;
-  return ` It made ${plural(calls.length, "tool call")}; failed: ${failed.join(", ") || "none"}.${shown}`;
+  const errRate = isHighToolErrorRate(failed.length, calls.length)
+    ? ` (${String(Math.round((100 * failed.length) / calls.length))}% error rate)`
+    : "";
+  return ` It made ${plural(calls.length, "tool call")}; failed: ${failed.join(", ") || "none"}${errRate}.${shown}`;
 }
 
 async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot, kill: AbortSignal) {
@@ -716,11 +719,11 @@ function opens(bench: Bench, harness: Harness, dir: string, envIssue: string | n
   const programs = installedPrograms(harness.toolTree);
   const ruleIds = [...new Set(contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
   const info = readHarnessFiles(dir, [...new Set(formatKeys(contract.answerFormat))], ruleIds);
-  const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
+  const { guide, toolFiles, toolLines, ratio } = harnessPortabilitySummary(info);
   const guideLine =
     harness.guide === null
       ? "Guide: none."
-      : `Guide: ${plural(guide, "line")}${info.hasSplit ? `, of which solvers read the ${String(info.keptLines)} before its "Validity and score" heading` : ""}.`;
+      : `Guide: ${plural(guide, "line")}${info.hasSplit ? `, of which solvers read the ${String(info.keptLines)} before its "Validity and score" heading` : ""} (${ratio}).`;
   const fileIssues = countPhrases([
     [info.hostPaths, "path", " to this machine"],
     [info.hostShebangs, "host-specific shebang"],

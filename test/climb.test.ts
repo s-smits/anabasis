@@ -7,16 +7,7 @@
 
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
-import {
-  barLines,
-  type Epoch,
-  epochLine,
-  epochsOf,
-  promotionCosts,
-  riskLines,
-  starterOwed,
-  unselectedOf,
-} from "../src/campaign/climb.ts";
+import { type Epoch, epochsOf, starterOwed, unselectedOf } from "../src/campaign/climb.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import { taskHistory } from "../src/examiner/record.ts";
@@ -40,7 +31,7 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { ANSWER_FILE } from "../src/tools/answer.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
-import { validityOf } from "../tools/campaign/close.ts";
+import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { fixtureTasks, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";

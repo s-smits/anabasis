@@ -11,12 +11,12 @@ Repository invariants and map; read the owning skill before editing or answering
 
 Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`; v1: `docs/v1.md`, `docs/transfer.md`, `studies/`; nudges: `tools/runtime/moments.ts`.
 
-**Approach.** How Anabasis evaluates harnesses is how we engineer it—commit before anchoring, fix structure not symptoms, check the whole, and close every loop on its predictions:
+**Approach.** Carry work as far as authority permits, through checks, draft PR and delivery. Engineer Anabasis as it evaluates harnesses—commit before anchoring, fix structure not symptoms, check the whole, close every loop on its predictions:
 1. **Commit to a hypothesis and falsifier first.** Reason inline from primary sources (`.ana/wri/` + folds, §9) before summaries or reviewers; name the overturning count, brief reviews unanchored, and drop priors the archive refutes.
 2. **Fix owners structurally upstream.** Refactor the owning boundary with fail-closed contracts and native or proven upstream primitives (`pi`)—not shims, mode switches or regex heuristics; weigh deep-stack rebase cost, patching locally only when structural work awaits §3.
 3. **Subtract, reuse and check the whole.** Add no new seat or agentic component; exhaust existing owners (rule 12) before adding tools, flags or guards. Prefer ~80% of the gain at a third of the code; keep a stack's prod lines net-zero or falling (`git complexity`), and judge edits by whole-system transfer over local proxies.
 4. **Sweep archives, simulate and predict before spending.** Replay rule edits over `data/runs/` (`promotion-tuner`) proving real triggers (not `0/N`) and near-zero false positives; prove separable slices model-free (`system-path-simulation`) against the strongest objection with a before/after test or mutant; pre-register count predictions before solve 1 and backtrack honestly.
-5. **Finish active work first.** Checkpoint it; new requests queue unless told to drop or switch. Resolve routine forks with the strongest option and falsifier; pause only for missing permissions or §3 decisions, with recommendation. Audits, reviews and plans stay read-only. Report evidence rung (§9) and open items. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
+5. **Finish active work, then ship what it proved.** Checkpoint it; new requests queue unless told to drop or switch. Resolve routine forks yourself (strongest option and falsifier) and open a draft PR per proved improvement without asking; a search that changes nothing ships its evidence at the owner and its next lead, not an offer. Pause only for missing permissions or §3 decisions, with recommendation. Audits, reviews and plans stay read-only unless asked to change things. Report evidence rung (§9) and open items. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
 
 ## 1. What Anabasis does
 
@@ -121,13 +121,13 @@ Comparisons pre-register terms, solve both arms afresh on tasks written since th
 
 ## 9. Status, evidence and claims
 
-Read `attribution-and-proof` before claiming gain. Rungs (not "built"/"done"): `planned` < `present in source` (commit + live reader) < `proved without a model` (bounded check/property, replay, rehearsal) < `exercised live` (live log event) < `shown in an outcome` (replicated on fresh solves), or `withdrawn`.
+Rungs (not "built"/"done"): `planned` < `present in source` (commit + live reader) < `proved without a model` (bounded check/property, replay, rehearsal) < `exercised live` (live log event) < `shown in an outcome` (replicated on fresh solves), or `withdrawn`.
 
 ```text
 log events > log fold > source & tests > printed line > PR text > agent's account
 ```
 
-Own conclusions and subagent reports sit lowest until grounded higher. Compute counts via owning folds; state causal claims as falsifiable hypotheses. Tests prove paths, not model gain; one OS proves nothing about another's wall; a run speaks only for its commit (`runs source --has <text>`). Verify reviewer counts and `file:symbol` at source; check symbol and callers before claiming absence.
+Own conclusions and subagent reports sit lowest until grounded higher. State causal claims as falsifiable hypotheses. Tests prove paths, not model gain; one OS proves nothing about another's wall; a run speaks only for its commit (`runs source --has <text>`). Verify reviewer counts and `file:symbol` at source; check symbol and callers before claiming absence.
 
 | Claim | Required evidence |
 | --- | --- |
@@ -141,11 +141,11 @@ Give every rate its denominator and binomial interval (0/n: ≤3/n), count looks
 
 Live runs spend budget and need approval per named run; seats run in Seatbelt/Bubblewrap (unavailable wall = typed non-result):
 1. **Worktree is the condition**: clean worktree at a published commit (`runs fresh`), `src/` untouched; paid seats refuse main checkout or `ana-followed` (`treeFault`).
-2. **Simulate & predict before spending** (Approach 4: `--dry-run`, `runs replay`, seeded `runs rehearse`, wall probes); backtrack at promotions and resolve before forking.
+2. **Simulate & predict before spending** (Approach 4, `--dry-run`); backtrack at promotions and resolve before forking.
 3. **1–2 concurrent rounds/host** (`leastOccupied`); verify reviewer auth on the target host for judged runs; **never open, print or copy `--env-file`**.
 4. **Never stop a live run to patch it** (stack fixes for fresh runs); **read logs before prose**; **report every attempt**; **measured runs open fresh projects at one commit** (inherited promotions never count).
 
-Track primary + verifiable control domains and external transfer (`docs/plan.md`), checking conditions before blaming a harness. React to `runs alerts`/`runs pulse`, not polling.
+Check conditions before blaming a harness; react to `runs alerts`/`runs pulse`, not polling.
 
 ## 11. Working in the repository
 
@@ -164,7 +164,7 @@ Label PRs by category (`CATEGORIES`, `land.ts`) and highest importance: `I0` inv
 **Dependency upgrades** (`pi-*`, Bun, `oxlint`, `vendor/`): read the changelog and exports for code to delete—a copied helper now public, a primitive replacing a hand-rolled fence or timer, a fix or option retiring a workaround; migrate renames in the same PR and list adopted and declined candidates.
 ## 12. Code that passes the first time
 
-Read `tools/oxlint/HABITS.md` first. Zero strict-lint findings, never disable rules (`bun run not-slop` for single-site false positives; fix systematic ones in rule source), import `node:` only via `src/meta`, files ≤800 nonblank lines, functions ≤115 lines, export only imported symbols.
+Zero strict-lint findings, never disable rules (`bun run not-slop` for single-site false positives; fix systematic ones in rule source), import `node:` only via `src/meta`, files ≤800 nonblank lines, functions ≤115 lines, export only imported symbols.
 
 **Comments** (`ana/no-comments`, `delete-comment`): prose comments mark what code should say. Delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, encode constraints as types/checks/tests/lint, keep only provable `SAFETY:` or external invariants.
 

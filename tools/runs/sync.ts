@@ -23,7 +23,7 @@ import { asRecord, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runCaptured, runSync } from "#src/meta/subprocess.ts";
-import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS } from "#src/sandbox/policy.ts";
+import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS, toolchainBins } from "#src/sandbox/policy.ts";
 import { RUNNER_SOURCE } from "../runtime/router/install.ts";
 import { scanText } from "../secrets/rules.ts";
 import { quoted, shellOn } from "./host-command.ts";
@@ -85,7 +85,7 @@ const DEVELOPER = "$(xcode-select -p 2>/dev/null || :)";
 /** `toolchainPathDirs` as a shell word for any machine, each missing folder left to the shell;
  *  `test/runs-sync.test.ts` holds it to the real one. */
 const WALL_PATH = `"${pinnedPythonDir("$HOME")}:${USERS.map((user) => `${user}/bin`).join(":")}:$(sh -c 'ls -d ${BREWED}' 2>/dev/null | LC_ALL=C sort -r | tr '\\n' ':')${[
-  ...TOOLCHAIN_HOME_ROOTS.flatMap((root) => [`$HOME/${root}/bin`, `$HOME/${root}/shims`]),
+  ...TOOLCHAIN_HOME_ROOTS.flatMap((root) => toolchainBins(`$HOME/${root}`)),
   "/usr/local/shims",
   `${DEVELOPER}/usr/bin`,
   `${DEVELOPER}/Toolchains/XcodeDefault.xctoolchain/usr/bin`,

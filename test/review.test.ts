@@ -888,10 +888,8 @@ describe("adversarial draft audit", () => {
     expect(crashedReplay.unverified).toHaveLength(3);
   });
 
-  it("folds each revision's audits since its last sound verdict, over every log of up to three audits", () => {
-    const drafts = ["sound", "defects", "skipped"].flatMap((verdict) =>
-      [undefined, "r1", "r2"].map((revision) => ({ verdict, revision })),
-    );
+  it("folds the audits since the last sound verdict, over every log of up to three audits", () => {
+    const drafts = ["sound", "defects", "skipped"].map((verdict) => ({ verdict }));
     const logsUpTo = (length: number): (typeof drafts)[] =>
       length === 0
         ? [[]]
@@ -899,12 +897,11 @@ describe("adversarial draft audit", () => {
     const wrong: string[] = [];
     let checked = 0;
     for (const audits of logsUpTo(3)) {
-      const events: LogEvent[] = audits.map(({ verdict, revision }, index) => ({
+      const events: LogEvent[] = audits.map(({ verdict }, index) => ({
         at: "",
         kind: "referee.draft",
         data: {
           session: "d-1",
-          ...keyIfDefined("revision", revision),
           verdict,
           findings:
             verdict === "defects"
@@ -914,24 +911,20 @@ describe("adversarial draft audit", () => {
           probeRows: [],
         },
       }));
-      for (const revision of [undefined, "r1"]) {
-        const counted = audits.flatMap((audit, index) =>
-          audit.revision === revision && audit.verdict !== "skipped" ? [{ ...audit, index }] : [],
-        );
-        const open = counted.slice(counted.findLastIndex(({ verdict }) => verdict === "sound") + 1);
-        const want = { audits: open.length, prior: open.map(({ index }) => [String(index)]) };
-        const folded = persistedDraftDefects(events, revision);
-        const got = {
-          audits: folded.audits,
-          prior: folded.prior.map(({ findings }) => findings.map(({ reason }) => reason)),
-        };
-        checked += 1;
-        if (JSON.stringify(got) !== JSON.stringify(want)) {
-          wrong.push(JSON.stringify({ audits, revision, got, want }));
-        }
-      }
+      const counted = audits.flatMap((audit, index) =>
+        audit.verdict === "skipped" ? [] : [{ ...audit, index }],
+      );
+      const open = counted.slice(counted.findLastIndex(({ verdict }) => verdict === "sound") + 1);
+      const want = { audits: open.length, prior: open.map(({ index }) => [String(index)]) };
+      const folded = persistedDraftDefects(events);
+      const got = {
+        audits: folded.audits,
+        prior: folded.prior.map(({ findings }) => findings.map(({ reason }) => reason)),
+      };
+      checked += 1;
+      if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(JSON.stringify({ audits, got, want }));
     }
-    expect(checked).toBe(2 * (1 + 9 + 81 + 729));
+    expect(checked).toBe(1 + 3 + 9 + 27);
     expect(wrong).toEqual([]);
   });
 });

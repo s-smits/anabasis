@@ -79,6 +79,25 @@ describe("a value given from a file in the Examiner's home", () => {
     expect(withBase64).toMatchObject({
       files: [{ path: "chart.png", base64: rawBin.toString("base64") }],
     });
+    writeFileSync(join(home, "data.csv"), "a,b\n1,2\n");
+    writeFileSync(
+      join(home, "public.json"),
+      JSON.stringify({ files: [{ path: "data.csv", text: { from_file: "data.csv" } }] }),
+    );
+    expect(prepared({ ...large, public_input: { from_file: "public.json" }, answer: ANSWER })).toMatchObject({
+      public_input: { files: [{ path: "data.csv", text: "a,b\n1,2\n" }] },
+    });
+    writeFileSync(
+      join(home, "chart-input.json"),
+      JSON.stringify({ files: [{ path: "chart.png", base64: { from_file: "chart.png" } }] }),
+    );
+    expect(
+      prepared({ ...large, public_input: { from_file: "chart-input.json" }, answer: ANSWER }),
+    ).toMatchObject({
+      public_input: { files: [{ path: "chart.png", base64: rawBin.toString("base64") }] },
+    });
+    writeFileSync(join(home, "loop.json"), JSON.stringify({ from_file: "loop.json" }));
+    expect(() => prepared({ ...large, answer: { from_file: "loop.json" } })).toThrow("4 files deep");
     expect(prepared({ ...large, answer: { from_file: "task.json", extra: 1 } })).toMatchObject({
       answer: { from_file: "task.json", extra: 1 },
     });

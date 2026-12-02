@@ -3,7 +3,6 @@ import { nextAction, practiceDue, supplyRun, tasksToAskFor, unaudited } from "..
 import type { Plan } from "../src/campaign/state.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
 const STARTER = "starter-h";
@@ -623,7 +622,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(revertedAfterWrittenEpoch, 3, 0.1)).toBeNull();
   });
 
-  it("repairs a check-defects reading through the Examiner only while the plan may revise and fewer than two whole exam sessions followed it, over every tail of up to four sessions", () => {
+  it("ends on the exam after a check-defects reading, over every tail of up to four Examiner sessions", () => {
     const defectLog = [CHECKED, ...manyHeld("t", 8), released("t-0"), checkpoint("b-1", "h-1")];
     const reading = compared("g-1", STARTER, "h-1", "check-defects");
     const endings = ["finished", "killed"] as const;
@@ -632,23 +631,20 @@ describe("scheduler decision boundaries", () => {
     let checked = 0;
     for (const before of [[], ["finished"]]) {
       for (const tail of [0, 1, 2, 3, 4].flatMap(tailsOf)) {
-        for (const canRevise of [true, false, undefined]) {
-          const log = [
-            ...defectLog,
-            ...before.map((ended, at) => examFin(`x-before-${String(at)}`, [], ended)),
-            ...reading,
-            ...tail.map((ended, at) => examFin(`x-${String(at)}`, [], ended)),
-          ];
-          const repairs = canRevise === true && tail.filter((ended) => ended === "finished").length < 2;
-          expect(
-            nextAction(log, { ...PLAN, patience: 9, ...keyIfDefined("canRevise", canRevise) }),
-          ).toMatchObject(
-            repairs ? { code: "bound", move: "examine" } : { code: "bound", move: "end", ending: "exam" },
-          );
-          checked += 1;
-        }
+        const log = [
+          ...defectLog,
+          ...before.map((ended, at) => examFin(`x-before-${String(at)}`, [], ended)),
+          ...reading,
+          ...tail.map((ended, at) => examFin(`x-${String(at)}`, [], ended)),
+        ];
+        expect(nextAction(log, { ...PLAN, patience: 9 })).toMatchObject({
+          code: "bound",
+          move: "end",
+          ending: "exam",
+        });
+        checked += 1;
       }
     }
-    expect(checked).toBe(2 * (1 + 2 + 4 + 8 + 16) * 3);
+    expect(checked).toBe(2 * (1 + 2 + 4 + 8 + 16));
   });
 });

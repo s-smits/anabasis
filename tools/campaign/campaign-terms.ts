@@ -4,7 +4,6 @@
  * and the flags of each move's command. Nothing here knows who makes a move. A paid campaign needs
  * a Referee before it opens, so no rejection it counts goes unruled.
  */
-import { starterOwed } from "#src/campaign/climb.ts";
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
@@ -17,10 +16,9 @@ import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import { latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
@@ -100,7 +98,6 @@ const OPTIONS = {
   loaded: { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
   hitl: { type: "boolean" },
-  revise: { type: "boolean" },
   "past-stop": COMPARISON_OPTIONS["past-stop"],
 } as const;
 const DEFAULTS = { reserve: COMPARISON_OPTIONS.reserve.default, effort: "high" } as const;
@@ -142,7 +139,6 @@ const EXPLAINED: Readonly<Record<keyof typeof OPTIONS, string>> = {
   loaded: "start solves without waiting for the host's load",
   "dry-run": "print the table's advice and make no move",
   hitl: "the operator in the loop: freezing, admitting and promoting wait for the operator's word; kept until --no-hitl",
-  revise: "allow mid-campaign exam revisions via revise_exam (default on; --no-revise disables)",
   "past-stop": "the operator's reason to go on past the stop rule, logged",
 };
 
@@ -301,11 +297,6 @@ function persistOpening(
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
-    ...keyIfDefined("revise", opening.revise ? undefined : false),
-    ...keyIfDefined(
-      "parent",
-      opening.parent === null ? undefined : parseJsonAs<JsonObject>(capturedJsonStringify(opening.parent)),
-    ),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
     terms: { ...opening.terms },
@@ -353,7 +344,6 @@ export function opened(
     reviewer: seatOf(values.reviewer, values["reviewer-effort"], was?.seats.reviewer),
   };
   const attended = values.hitl ?? was?.attended ?? false;
-  const revise = values.revise ?? was?.revise ?? true;
   const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
   const opening: Opening = {
     project: projectOf(log, values.project, was),
@@ -362,8 +352,6 @@ export function opened(
     seats: resolvedSeats,
     attended,
     judged,
-    revise,
-    parent: was?.parent ?? null,
     prompt,
     solver,
     terms: resolveTerms(events, was, values),
@@ -437,17 +425,8 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
   ];
   const wanting = tasksToAskFor(turn.events, turn.plan);
   const tasks = wanting > 0 ? String(wanting) : undefined;
-  const reviewer = kind === "write" ? sharedOf(turn).reviewer : [];
-  const repairing = lastReports(turn.events).at(-1)?.data.reading === "check-defects";
-  const fixed = !opening.revise || (starterOwed(turn.events) && !repairing);
   return {
-    args: [
-      ...packOf(values),
-      ...seat,
-      ...reviewer,
-      ...(kind === "write" && fixed ? ["--no-revise"] : []),
-      ...(kind === "draft" ? [] : flag("tasks", tasks)),
-    ],
+    args: [...packOf(values), ...seat, ...(kind === "draft" ? [] : flag("tasks", tasks))],
     tasks,
   };
 }

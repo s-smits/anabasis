@@ -10,7 +10,6 @@
  *   bun tools/eval/examine.ts --name truss --session x-1 --examiner claude/claude-opus-5-5
  */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import { openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { read } from "#src/kernel/log.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
@@ -27,9 +26,6 @@ import {
   REPO,
   stayAwake,
 } from "../campaign/campaign.ts";
-import { revisionRunner } from "../campaign/revise.ts";
-import { type DraftAuditor, draftAuditReader } from "./draft.ts";
-import { rubricLaneOf } from "../campaign/round.ts";
 import { FORK_OPTIONS, seatFork } from "../campaign/seat-fork.ts";
 import { recordedSetting, SETTING_OPTIONS, settingAsked } from "../campaign/setting.ts";
 import { modelNamed } from "../m0/stored-sweep.ts";
@@ -39,9 +35,6 @@ const EXAMINE_OPTIONS = {
   session: { type: "string" },
   examiner: { type: "string" },
   "examiner-effort": { type: "string", default: "high" },
-  reviewer: { type: "string" },
-  "reviewer-effort": { type: "string" },
-  revise: { type: "boolean" },
   tasks: { type: "string", default: "12" },
   proposals: { type: "string", default: "36" },
   minutes: { type: "string", default: "240" },
@@ -58,7 +51,6 @@ export async function examineCommand(
   args: readonly string[],
   session: Session<"write"> = examine,
   kill?: AbortSignal,
-  audit?: DraftAuditor | null,
 ): Promise<void> {
   const { values } = parseArgs({ args: [...args], options: EXAMINE_OPTIONS, allowNegative: true });
   const { session: id, examiner } = values;
@@ -70,24 +62,11 @@ export async function examineCommand(
   // Verifier brief rows and pack brief rows share one order.
   const declared = readBrief(campaign.checks).truthChecks;
   const sofar = read(campaign.log);
-  const opening = openingOf(sofar);
   const before = taskStates(sofar);
   const model = modelNamed(examiner);
   const forked = seatFork(campaign.log, "exam", model, values);
   const models =
     forked === null ? campaign.examiner : hostSession({ webSearch: false, cacheTtl: "1h", ...forked.seat });
-  const canRevise = values.revise ?? opening?.revise ?? true;
-  const lane = rubricLaneOf(values.reviewer ?? opening?.seats.reviewer?.model);
-  const revise = canRevise
-    ? revisionRunner({
-        log: campaign.log,
-        parentBundle: campaign.bundle,
-        packages: campaign.packages,
-        reader: draftAuditReader(values, opening),
-        auditor: audit,
-        kill,
-      })
-    : undefined;
   stayAwake();
   const examined = await session(
     {
@@ -122,8 +101,6 @@ export async function examineCommand(
       wanted: Number(values.tasks),
       models,
       log: campaign.log,
-      lane,
-      ...keyIfDefined("revise", revise),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
       ...keyIfDefined("kill", kill),
     },

@@ -22,6 +22,8 @@ import type { JsonObject, JsonValue } from "../../../src/meta/json-shape.ts";
 import type { Ruling } from "../../../src/audit/auditor.ts";
 import { hasText } from "../../../src/meta/text.ts";
 
+export type ShownEnding = CampaignEnding | "revise";
+
 export type Tone = "good" | "bad" | "warn" | "info" | "neutral";
 
 export interface Share {
@@ -59,7 +61,7 @@ export interface CampaignRow {
   readonly status: "running" | "open" | "ended";
   /** The last `campaign.ended`. An environment ending's reason is an error that may quote anything
    *  the failing step saw, so the default tier is sent its kind alone. */
-  readonly ending: { readonly ending: CampaignEnding; readonly why?: string } | null;
+  readonly ending: { readonly ending: ShownEnding; readonly why?: string } | null;
   /** Null for an empty log. An open campaign that last wrote long ago is probably a process stopped
    *  with no ending, which the log cannot say. */
   readonly lastEventAt: string | null;

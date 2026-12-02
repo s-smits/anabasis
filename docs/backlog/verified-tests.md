@@ -27,7 +27,7 @@ compartments below are still example-based.
    lane-report parsing into one declarative fixture builder and invariant table cuts boilerplate
    cleanly without losing kills (`tools/wri/` as oracle).
 5. **Auditor and Examiner sessions.** `test/review.test.ts`, `test/draft.test.ts`,
-   `test/examiner.test.ts`, and `test/revise-exam.test.ts` enumerate individual probe, ruling, and
+   and `test/examiner.test.ts` enumerate individual probe, ruling, and
    drafting scenarios. Collapsing probe/ruling cases and `draftReading`/`from_file`/review-filter
    checks into tables and perturbation checks leaves only process/provider boundary smokes
    (`src/audit/` and `src/examiner/` as oracle).

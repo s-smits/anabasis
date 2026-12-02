@@ -20,7 +20,7 @@ const OPTIONS = {
   note: { type: "string" },
 } as const;
 
-export async function importHarness(
+async function importHarness(
   log: string,
   harness: string,
   note?: string,

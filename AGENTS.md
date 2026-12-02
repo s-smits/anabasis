@@ -106,7 +106,7 @@ Comparisons pre-register terms, solve both arms afresh on tasks written since th
 1. **Only held-out comparisons decide**—never practice outcomes, prose, reviews or unit tests.
 2. **Only Examiner authors the exam; nobody coaches it.** Never patch domain rules, checks, tasks, packs, kept harnesses or logs; fix cross-domain host/prompt/contract defects.
 3. **Nothing crosses the wall except §1's five items.** Perturbing hidden values, checks, `judge` criteria or held-out winners leaves Builder/solver messages byte-identical except budget; seat wording stays editable as a §2.1 experiment (tests `builder`, `builder-led`, `wall-practice`, `judge-rubric`); document wall checks on PRs touching those surfaces.
-4. **Pre-register a comparison's terms before solving; never alter them post hoc.** Examiner revises its rubric and tasks between comparisons.
+4. **Pre-register a comparison's terms before solving; never alter them post hoc.** Examiner writes and retires tasks between comparisons.
 5. **Solve both arms afresh under identical conditions** (no cached solves).
 6. **Single rollouts are weak evidence**; label any single solve shown to an agent.
 7. **Non-results are neither passes nor fails**; retry and exclude from denominators.

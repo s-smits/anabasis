@@ -1,4 +1,4 @@
-import { type ScheduledAction, decidedLine, type Ending } from "../../../../src/campaign/move.ts";
+import { type ScheduledAction, decidedLine } from "../../../../src/campaign/move.ts";
 import { openSteps } from "../../../../src/campaign/summary.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
@@ -19,6 +19,7 @@ import {
   type NextMove,
   NO_PROJECT,
   type Query,
+  type ShownEnding,
   type Tier,
 } from "../models.ts";
 import type { Reading } from "./context.ts";
@@ -48,8 +49,8 @@ const ENDINGS = [
   "control",
   "finished",
   "revise",
-] as const satisfies readonly Ending[];
-const WORDED: ReadonlySet<Ending> = new Set([
+] as const satisfies readonly ShownEnding[];
+const WORDED: ReadonlySet<ShownEnding> = new Set([
   "budget",
   "stop",
   "exam",
@@ -59,11 +60,10 @@ const WORDED: ReadonlySet<Ending> = new Set([
   "finished",
 ]);
 const ENVIRONMENT_WITHHELD = "withheld in the default tier: it quotes the error that ended a session";
-const REVISE_WITHHELD = "withheld in the default tier: exam revision detail is on the exam side";
 
-const reasonSaid = (ending: Ending, tier: Tier): boolean => examTier(tier) || WORDED.has(ending);
+const reasonSaid = (ending: ShownEnding, tier: Tier): boolean => examTier(tier) || WORDED.has(ending);
 
-function endingOf(log: Log): { readonly ending: Ending; readonly why: string } | null {
+function endingOf(log: Log): { readonly ending: ShownEnding; readonly why: string } | null {
   const ended = endedOf(log.events);
   const ending = ENDINGS.find((each) => each === ended?.ending);
   return ended === null || ending === undefined ? null : { ending, why: ended.why };
@@ -124,7 +124,7 @@ const nextIn = once((log) => {
 function nextShown(decided: ScheduledAction, tier: Tier): NextMove {
   const shown =
     decided.move === "end" && !reasonSaid(decided.ending, tier)
-      ? { ...decided, why: decided.ending === "revise" ? REVISE_WITHHELD : ENVIRONMENT_WITHHELD }
+      ? { ...decided, why: ENVIRONMENT_WITHHELD }
       : decided;
   return { ...shown, line: decidedLine(shown) };
 }

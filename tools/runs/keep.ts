@@ -37,7 +37,7 @@ import {
   startRefusal,
 } from "./logins.ts";
 import { checkStart, lastRun, leaveKeeper, rerun, said, type Started, start, WAIT_HOURS } from "./manage.ts";
-import { flagOf, keepers, logEvents, Misused, processes, type Run, runNamed } from "./registry.ts";
+import { keepers, logEvents, Misused, processes, type Run, runNamed } from "./registry.ts";
 import { stop } from "./stop.ts";
 
 export type Turn = "watch" | "move" | "continue" | "done";
@@ -51,7 +51,6 @@ interface Hands {
   readonly checkStart: (login: string | undefined, flags: readonly string[]) => Promise<void>;
   readonly stop: () => Promise<void>;
   readonly start: (login: string | undefined) => Promise<Started>;
-  readonly handoff?: (successor: string) => void;
   readonly say: (line: string) => void;
   readonly env: Env;
 }
@@ -154,8 +153,6 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
     const state = hands.stands(events, now);
     const turn = turnOf(state, now, waitMs);
     if (turn === "done") {
-      const successor = events.at(-1)?.data.successor;
-      if (state.kind === "ended" && isString(successor)) hands.handoff?.(successor);
       hands.say(
         state.kind === "ended"
           ? `${name} ended on ${state.ending}: kept no longer`
@@ -263,13 +260,7 @@ function poolOf(file: string, env: Env): () => Promise<readonly string[]> {
   };
 }
 
-async function keepGoing(
-  run: Run,
-  pool: () => Promise<readonly string[]>,
-  waitMs: number,
-  named: readonly string[] | undefined,
-  waitHours: string,
-): Promise<void> {
+async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitMs: number): Promise<void> {
   const look = keeperOf(run.name, pool, waitMs, {
     events: () => logEvents(run.path),
     stands: (events, now) => runState(run, events, processes(), now),
@@ -279,12 +270,6 @@ async function keepGoing(
     checkStart: (login, flags) => checkStart(run, rerun(flags, undefined), { login }),
     stop: () => stop([run.name, "--yes"]),
     start: (login) => start(run, rerun(lastRun(run).flags, undefined), login, undefined),
-    handoff: (successor) => {
-      const next = runNamed(successor);
-      if (flagOf(lastRun(next).flags, "--moves") !== "0" && keepers(next.name, processes()).length === 0) {
-        leaveKeeper(next, named, waitHours);
-      }
-    },
     say: (line) => console.log(line),
     env: runtimeProcess.env,
   });
@@ -319,7 +304,7 @@ export async function keep(args: readonly string[]): Promise<void> {
   }
   if (values.here) {
     const pool = named === undefined ? poolOf(envRunsFile(run.tree), runtimeProcess.env) : async () => named;
-    return keepGoing(run, pool, Number(values["wait-hours"]) * HOUR_MS, named, values["wait-hours"]);
+    return keepGoing(run, pool, Number(values["wait-hours"]) * HOUR_MS);
   }
   if (keepers(name).length > 0) throw new Error(`${name} is kept already`);
   if (!values.yes) return said(run, `would be kept going on logins ${logins.join(", ")}`);

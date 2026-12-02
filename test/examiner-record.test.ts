@@ -2,7 +2,6 @@
 // stood in, from its side, then every task under the reference's outcome on it, with its turns,
 // measures and checks ruled at fault, then the promotion; at a wake, only what came since.
 import { beforeAll, describe, expect, it } from "bun:test";
-import { firstMessage, wakeMessage } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
@@ -11,7 +10,7 @@ import type { Ending } from "../src/kernel/solve.ts";
 import { isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { CONTRACT, condition, finish, propose, seat } from "./helpers/examiner-seat.ts";
+import { condition, finish, propose, seat } from "./helpers/examiner-seat.ts";
 
 const TASK_ADMISSION = "task.gate";
 const PROPOSED = "task.proposed";
@@ -504,7 +503,6 @@ describe("a wake", () => {
     const quiet = taskHistory(log.events, tasks, log.events.length);
     expect(quiet).toMatchObject({
       stood: null,
-      revisionCue: null,
       reviews: null,
       groups: [],
       promoted: null,
@@ -524,7 +522,6 @@ describe("a resumed comparison at a wake", () => {
     log.reported("b-1", ["h1", "h2"], ["run"]);
     expect(taskHistory(log.events, [fixture("run")], since)).toMatchObject({
       stood: null,
-      revisionCue: null,
       reviews: null,
       groups: [],
       promoted: null,
@@ -678,58 +675,6 @@ describe("a task the reference passed every attempt on", () => {
       "ruled at fault on an answer to it: objective (calibration), objective (accuracy)",
     );
     expect(told.stood).toContain("Reference item means: accuracy=0.9, calibration=0.4.");
-  });
-
-  it("surfaces revisionCue on check-defect clusters, excludes checker-only faulty verdicts, and tells it only to a session that may revise", async () => {
-    const log = logged();
-    log.hold(["a", "b", "c"]);
-    log.add("referee.finding", { solve: "s-a", task: "a", ruling: "check-defect", check: "check-a" });
-    log.add("verdict", { solve: "s-c", task: "c", kind: "faulty", check: "objective", reason: "score bad" });
-    expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).revisionCue).toBeNull();
-    log.add("referee.finding", { solve: "s-b", task: "b", ruling: "check-defect", check: "check-b" });
-    const told = taskHistory(log.events, ["a", "b", "c"].map(fixture));
-    expect(told.revisionCue).toContain("2 tasks hold Referee-ruled check defects (check-a, check-b)");
-    expect(told.revisionCue).toContain('revise_exam (kind "repair")');
-    log.solved("g-1", "a", "h1", [true]);
-    log.reported("g-1", ["h1", "h2"], ["a"]);
-    const woke = (after: number) => taskHistory(log.events, ["a", "b", "c"].map(fixture), after).revisionCue;
-    expect([woke(log.events.length), woke(log.events.length - 1)]).toEqual([null, told.revisionCue]);
-    const limits = { wallSeconds: 60, turns: 10, puts: 2 };
-    const heard = (revision: "fixed" | "revisable") => [
-      firstMessage(CONTRACT, [], told, limits, {
-        brief: null,
-        budget: null,
-        revision,
-      }),
-      wakeMessage(told, limits, revision),
-    ];
-    expect(
-      [heard("fixed"), heard("revisable")].map((both) =>
-        both.map((text) => text.includes(told.revisionCue ?? "")),
-      ),
-    ).toEqual([
-      [false, false],
-      [true, true],
-    ]);
-    const opened = await Promise.all(
-      [undefined, async () => await Promise.resolve({ accepted: false, message: "unused" })].map(
-        async (revise) => {
-          const s = seat("write", [finish]);
-          for (const event of log.events) append(s.log, event.kind, event.data);
-          await examine({
-            ...s.request,
-            tasks: ["a", "b", "c"].map((id) => ({
-              ...fixture(id),
-              publicInput: {},
-              hidden: null,
-            })),
-            revise,
-          });
-          return (s.sent[0] ?? "").includes(JSON.stringify(told.revisionCue).slice(1, -1));
-        },
-      ),
-    );
-    expect(opened).toEqual([false, true]);
   });
 
   it("shows one baseStarter solve as starterTrace, a valid one where any passed, and no Builder harness solve", () => {

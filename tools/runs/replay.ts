@@ -4,7 +4,6 @@
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { eachEvent, eventsOf, type LogEvent, TRACE_KINDS } from "#src/kernel/log.ts";
-import { openingOf } from "#src/campaign/opening.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -13,15 +12,6 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { askedIn, ranWith } from "./receipt.ts";
 import { isCampaign } from "./registry.ts";
 import { readableAcross } from "./snapshots.ts";
-
-function lineageTags(events: readonly LogEvent[]): string[] {
-  const parent = openingOf(events)?.parent;
-  const kind = eventsOf(events, "exam.revised").at(-1)?.event.data.kind;
-  return [
-    ...(parent == null ? [] : [`from ${parent.campaign} (${parent.kind})`]),
-    ...(isString(kind) ? [`revised (${kind})`] : []),
-  ];
-}
 
 /** What this tree's readers make of the log at `path`, in a line. */
 function replayed(path: string): string {
@@ -32,13 +22,14 @@ function replayed(path: string): string {
     if (!TRACE_KINDS.has(event.kind)) events.push(event);
   });
   const sets = taskSets(events);
+  const revised = eventsOf(events, "exam.revised").at(-1)?.event.data.kind;
   return [
     `${String(total)} events`,
     `${String(conditionsOf(events).size)} conditions`,
     `${String(sets.held.length)} held out, ${String(sets.released.length)} released`,
     `${String(writtenTasks(events).length)} written by a session`,
     `${String(lastReports(events).length)} compared`,
-    ...lineageTags(events),
+    ...(isString(revised) ? [`revised (${revised})`] : []),
   ].join(" · ");
 }
 

@@ -3,6 +3,7 @@ import { newsOf, readingOf, told } from "#skills/system-path-simulation/scripts/
 import { append, read, type LogEvent } from "../src/kernel/log.ts";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -11,7 +12,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
-import { execTextSync } from "./helpers/bun-spawn-sync.ts";
+import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "ana-live-seat-"));
@@ -205,6 +206,28 @@ describe("live-seat draft visibility", () => {
     expect(out).toContain("=== TOOL draft_exam");
     expect(out).toContain("=== SCHEMA draft_exam");
     expect(out).toContain('"criterion"');
+    expect(read(log)).toHaveLength(1);
+    const seat = join(tmp, "seat");
+    const refused = spawnTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "start",
+      "--tree",
+      tree,
+      "--name",
+      "sim-draft-prompt",
+      "--out",
+      seat,
+      "--cap",
+      "1",
+      "--minutes",
+      "1",
+      "--model",
+      "claude/claude-opus-5-5",
+      "--",
+      "tools/eval/draft.ts",
+    ]);
+    expect(refused.stderr).toContain("seat a stretch alone");
+    expect(existsSync(`${seat}.stopped`)).toBe(false);
     expect(read(log)).toHaveLength(1);
   });
 });

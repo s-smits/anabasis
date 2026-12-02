@@ -451,14 +451,11 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
 
 function draftedFrom(args: DraftArgs): Draft {
   const { quantity, direction, items, tools } = args.objective;
-  const rubric: readonly RubricItem[] | undefined =
-    items !== undefined && items.length > 0
-      ? items.map((item) =>
-          item.kind === "judge"
-            ? { id: item.id, weight: item.weight, kind: item.kind, criterion: item.criterion ?? "" }
-            : { id: item.id, weight: item.weight, ...keyIfDefined("kind", item.kind) },
-        )
-      : undefined;
+  const rubric: readonly RubricItem[] | undefined = items?.map((item) =>
+    item.kind === "judge"
+      ? { id: item.id, weight: item.weight, kind: item.kind, criterion: item.criterion ?? "" }
+      : { id: item.id, weight: item.weight, ...keyIfDefined("kind", item.kind) },
+  );
   const objective: Objective | undefined =
     quantity !== undefined && direction !== undefined
       ? {
@@ -532,12 +529,12 @@ export function drafting(
         if (desk.tries >= limits.puts) throw new Error(none);
         const draft = draftedFrom(args);
         const seen = capturedJsonStringify(draft);
-        const { quantity, direction } = args.objective;
+        const { quantity, direction, items } = args.objective;
         const unformed = [
-          ...((quantity === undefined) === (direction === undefined)
+          ...(draft.objective !== undefined || (quantity ?? direction ?? items) === undefined
             ? []
             : [
-                "the objective is a quantity with its direction, or neither: this draft gives one of the two",
+                "the objective is a quantity with its direction (and any items), or nothing: this draft gives part of one",
               ]),
           ...draftFaults(draft, lane),
         ];

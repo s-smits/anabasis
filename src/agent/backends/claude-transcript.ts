@@ -6,7 +6,7 @@ import {
   renameSync,
   writeFileSync,
 } from "../../meta/filesystem.ts";
-import { capturedJsonParse } from "../../meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
 import { asRecord, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { join } from "../../meta/path.ts";
 import { isSafePathSegment } from "../../meta/path-segment.ts";
@@ -103,8 +103,14 @@ function forkPoint(jsonl: string, atTurn: number): { readonly resume: string; re
   return { resume, at: turn.end };
 }
 
+function unpinned(line: string): string {
+  const entry = entriesOf(line)[0];
+  const { systemPrompt: _pinned, ...attachment } = asRecord(entry?.attachment) ?? {};
+  return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;
+}
+
 export function stageFork(configDir: string, fork: ClaudeFork) {
-  const raw = readFileSync(fork.transcript, "utf8");
+  const raw = readFileSync(fork.transcript, "utf8").split("\n").map(unpinned).join("\n");
   const { resume, at } = forkPoint(raw, fork.atTurn);
   const projectDir = join(configDir, "projects", CLAUDE_PROJECT_DIR);
   mkdirSync(projectDir, { recursive: true });

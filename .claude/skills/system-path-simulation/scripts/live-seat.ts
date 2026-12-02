@@ -282,7 +282,11 @@ async function releaseSeed(tree: string, name: string, log: string): Promise<voi
 
 function resolveStartSeats(args: CommandArgs, command: readonly string[]): readonly string[] {
   const stretch = command[0]?.endsWith(BUILDER) === true;
-  if (!stretch) return [];
+  if (!stretch) {
+    return (args.value("model") ?? args.value("effort") ?? undefined) === undefined
+      ? []
+      : args.die("--model and --effort seat a stretch alone: name this command's own seat flags after --");
+  }
   if (command.some((one) => /^--(?:builder|examiner|reviewer|solver)(?:-effort)?(?:=|$)/u.test(one))) {
     args.die("a stretch names its seats with --model and --effort alone, as runs fresh does");
   }

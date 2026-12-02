@@ -76,7 +76,7 @@ const CODEX_STATES: readonly CodexAuthState[] = ["ready", "expired", "missing", 
 const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
-  gpt: { id: "openai-codex/gpt-6.1-sol", effort: "hhhh" },
+  gpt: { id: "openai-codex/gpt-6.2-sol", effort: "xxhh" },
 } as const;
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
 const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;
@@ -143,18 +143,33 @@ export async function freshHosts(): Promise<FreshHost[]> {
   ];
 }
 
+function runHostPool(value: string | undefined, known: readonly Host[]): ReadonlySet<string> | null {
+  const trimmed = value?.trim();
+  if (trimmed === undefined || trimmed === "" || trimmed === "all") return null;
+  const valid = new Set([HERE, ...known.map((host) => host.name)]);
+  const chosen = trimmed.split(",").map((name) => name.trim());
+  if (chosen.some((name) => name === "" || !valid.has(name))) {
+    throw new Error(`ANA_RUN_HOSTS takes "all" or configured host names (${[...valid].join(", ")})`);
+  }
+  return new Set(chosen);
+}
+
 export async function placeFresh(
   pack: string,
   counted?: readonly Live[],
   choices?: readonly FreshHost[],
   login?: string,
 ): Promise<Host | undefined> {
+  const allowed = runHostPool(runtimeProcess.env.ANA_RUN_HOSTS, hostsOf());
   const fleet = counted ?? (await freshFleet());
   return leastOccupied(
     (choices ?? (await freshHosts())).map((choice) => {
-      const name = choice.host?.name ?? "here";
+      const name = choice.host?.name ?? HERE;
       const there = fleet.filter((run) => run.host === name);
-      const open = takes(choice.host, pack) && fullOn(runtimeProcess.env, login, name, fleet) === null;
+      const open =
+        (allowed === null || allowed.has(name)) &&
+        takes(choice.host, pack) &&
+        fullOn(runtimeProcess.env, login, name, fleet) === null;
       return {
         host: choice.host,
         capacity: open ? choice.capacity : 0,

@@ -46,7 +46,7 @@ export function checkCouldNotRun(ending: Ending): boolean {
 function windowEnded(last: LastTurn): boolean {
   const { stopReason, errorMessage } = last;
   if (stopReason === "length") return true;
-  if (stopReason !== "error" || !isString(errorMessage)) return false;
+  if (!isString(errorMessage)) return false;
   // SAFETY: without a context window `isContextOverflow` reads only `stopReason`, `errorMessage`, and `provider`.
   return isContextOverflow({ stopReason, errorMessage } as AssistantMessage);
 }

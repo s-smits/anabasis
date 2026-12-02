@@ -196,9 +196,13 @@ describe("scheduler decision boundaries", () => {
     ).toMatchObject({ move: "draft" });
 
     const draftPlan: Plan = { ...PLAN, prompted: true };
-    expect(
-      nextAction([ev("draft.finished", { session: "d-0", ended: "finished", tries: 2 })], draftPlan),
-    ).toMatchObject({ move: "draft" });
+    expect(nextAction([], draftPlan).why).toContain("no exam yet");
+    const retryDraft = nextAction(
+      [ev("draft.finished", { session: "d-0", ended: "finished", tries: 2 })],
+      draftPlan,
+    );
+    expect(retryDraft.move).toBe("draft");
+    expect(retryDraft.why).toContain("2 drafts failed validation");
     expect(
       nextAction([ev("draft.finished", { session: "d-0", ended: "finished", tries: 3 })], draftPlan),
     ).toMatchObject({ move: "end", ending: "exam" });
@@ -646,5 +650,37 @@ describe("scheduler decision boundaries", () => {
       }
     }
     expect(checked).toBe(2 * (1 + 2 + 4 + 8 + 16));
+    const roomValid = { old: [2, 2, 4], fresh: [2, 2, 4], informative: { old: 2, fresh: 2 } };
+    const noRoomValid = { old: [0, 0, 8], fresh: [0, 0, 8], informative: { old: 0, fresh: 0 } };
+    expect(
+      nextAction(
+        [...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: noRoomValid }), examFin("x-1")],
+        { ...PLAN, patience: 1 },
+      ).why,
+    ).toContain("1 Examiner session");
+    expect(
+      nextAction([...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomValid })], PLAN)
+        .why,
+    ).toContain("showed no significant step");
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 4)], {
+        ...PLAN,
+        wanted: { ...PLAN.wanted, target: 20, level: 0.1 },
+      }),
+    ).toBe(6);
+    expect(practiceDue(defectLog, null, 0.1)).toBeNull();
+    expect(
+      practiceDue(
+        [
+          CHECKED,
+          ...manyHeld("t", 12),
+          ...compared("g-1", STARTER, "h-1", "no-step"),
+          released("t-0"),
+          ...manyHeld("n", 4),
+        ],
+        3,
+        0.1,
+      )?.to,
+    ).toBe(3);
   });
 });

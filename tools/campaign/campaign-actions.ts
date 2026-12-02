@@ -89,7 +89,7 @@ export interface CampaignContext {
   readonly began: number;
   failed: { readonly move: string; readonly why: string } | null;
   examining?: { readonly session: string; readonly done: Promise<void> } | null;
-  releasing?: Promise<boolean>;
+  releasing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
 }
 
@@ -172,10 +172,10 @@ async function runAction(
   // release takes a task between checkpoint, draw and start.
   let unlock = () => {};
   if (move === "compare") {
-    const done = Promise.withResolvers<boolean>();
+    const done = Promise.withResolvers<void>();
     const previous = context.releasing;
     context.releasing = done.promise;
-    unlock = () => done.resolve(false);
+    unlock = () => done.resolve();
     if (previous !== undefined) await bench.within(() => previous);
   }
   try {
@@ -292,7 +292,10 @@ export function releasePendingPractice(
   bench?: Bench,
 ): Promise<boolean> {
   const release = Promise.resolve(context.releasing).then(() => releaseOnce(context, cause, bench));
-  context.releasing = release.catch(() => false);
+  context.releasing = release.then(
+    () => {},
+    () => {},
+  );
   return release;
 }
 
@@ -395,19 +398,17 @@ const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
  * tool; `--hitl` leaves it to the operator.
  */
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
+  const canSettle = (m: ScheduledAction): m is Extract<ScheduledAction, { move: "promote" | "revert" }> =>
+    (m.move === "promote" || m.move === "revert") && context.used < context.maxMoves;
   const { decided } = actionTurn(context);
-  if ((decided.move !== "promote" && decided.move !== "revert") || context.used >= context.maxMoves) {
-    return [];
-  }
+  if (!canSettle(decided)) return [];
   if (decided.move === "promote" && context.opening.attended) {
     console.log(awaitsOperator(context.values.name ?? "", decided.harness));
     return [];
   }
-  // A session writing as the step reports aims at the old reference, so the reference change waits for
-  // it.
   await context.examining?.done;
   const owed = actionTurn(context).decided;
-  if ((owed.move !== "promote" && owed.move !== "revert") || context.used >= context.maxMoves) return [];
+  if (!canSettle(owed)) return [];
   context.used += 1;
   if (owed.move === "revert") {
     revertMade(context.log, owed);

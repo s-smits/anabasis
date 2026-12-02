@@ -1306,7 +1306,7 @@ describe("hand-label agreement", () => {
       return unclearReport(agreement(evs, lbls));
     };
     expect(unclearOf(1, 3)).toBeNull();
-    expect(unclearOf(2, 5)).toMatch(/\b2\b.*\b7\b/u);
+    expect(unclearOf(2, 5)).toContain("2 of the Auditor's 7 unclear");
   });
 
   it("parses settled pass labels and clears at 20 decided labels with at most 10% wrong", () => {

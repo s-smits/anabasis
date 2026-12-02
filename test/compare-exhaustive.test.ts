@@ -262,6 +262,18 @@ describe("the test's power", () => {
         expect(share === 0.5 || power(scores, below, level) < 0.8).toBe(true);
       }
     }
+    expect(
+      detectable(
+        Array.from({ length: 25 }, () => 1),
+        0.5 ** 25,
+      ),
+    ).toBe(1);
+    expect(
+      detectable(
+        Array.from({ length: 3 }, () => 1),
+        0.05,
+      ),
+    ).toBeNull();
   });
 });
 

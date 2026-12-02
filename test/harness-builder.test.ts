@@ -916,6 +916,53 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     expect(ended.move).not.toBe("end");
     expect(of(name, "campaign.ended")).toEqual([]);
   });
+
+  it("pins harness-builder dry-run on ended log, duplicate ending dedup, budget word signal, and empty-move refusal", async () => {
+    const name = `${STEM}-hb-guards`;
+    const flags = [...seeded(name, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
+    const log = join(REPO, ".ana", "d2", name, LOG_FILE);
+    const seated = answering([], GRADED_SMALL);
+    append(log, "campaign.word", { word: "stop", why: "done" });
+    expect(await harnessBuilder([...flags, "--dry-run"], { seated })).toMatchObject({
+      move: "end",
+      ending: "operator",
+    });
+    expect(of(name, "campaign.ended")).toEqual([]);
+    const capFlags = [...flags, "--budget", "0.5", "--reserve", "1"];
+    expect(await harnessBuilder(capFlags, { seated })).toMatchObject({ move: "end", ending: "operator" });
+    expect(await harnessBuilder(capFlags, { seated })).toMatchObject({ move: "end", ending: "budget" });
+    expect(of(name, "campaign.ended")).toHaveLength(2);
+    await harnessBuilder(capFlags, { seated });
+    expect(of(name, "campaign.ended")).toHaveLength(2);
+    await expect(
+      harnessBuilder(
+        [
+          ...seeded(`${STEM}-hb-noop`, SMALL),
+          "--practice",
+          "2",
+          "--target",
+          "5",
+          "--level",
+          "0.125",
+          "--moves",
+          "2",
+        ],
+        {
+          seated,
+          prepare: async () => 0,
+        },
+      ),
+    ).rejects.toThrow("the move changed nothing");
+    const budName = `${STEM}-hb-budget`;
+    const budFlags = [...seeded(budName, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
+    append(join(REPO, ".ana", "d2", budName, LOG_FILE), "campaign.word", {
+      word: "budget",
+      dollars: 42,
+      why: "raise",
+    });
+    await harnessBuilder([...budFlags, "--moves", "0"], { seated });
+    expect(of(budName, OPENED).at(-1)?.budget).toEqual({ dollars: 42, reserve: 3 });
+  });
 });
 
 describe("a comparison's packet for a person", () => {

@@ -379,7 +379,7 @@ export function nextId(events: readonly LogEvent[], prefix: string): string {
   const taken = events.flatMap(({ data }) => {
     const id = isString(data.session) && data.session.startsWith(`${prefix}-`) ? data.session : "";
     const nth = Number(id.slice(prefix.length + 1));
-    return id !== "" && Number.isInteger(nth) ? [nth] : [];
+    return Number.isInteger(nth) ? [nth] : [];
   });
   return `${prefix}-${String(Math.max(0, ...taken) + 1)}`;
 }

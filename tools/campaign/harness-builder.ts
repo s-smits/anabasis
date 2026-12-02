@@ -97,8 +97,7 @@ async function make(decided: Made, turn: Turn, log: string): Promise<void> {
   const pack = packOf(values);
   const begin = (named: JsonObject) => moved(log, decided, named);
   if (decided.move === "accept") {
-    const admits = turn.plan.admits.length === 0 ? undefined : turn.plan.admits;
-    begin(keyIfDefined("admitted", admits && [...admits]));
+    begin(keyIfDefined("admitted", turn.plan.admits.length > 0 ? [...turn.plan.admits] : undefined));
     await acceptCommand([
       ...pack,
       ...flag("admit", values.admit),
@@ -120,22 +119,17 @@ async function make(decided: Made, turn: Turn, log: string): Promise<void> {
     revertMade(log, decided);
     return;
   }
-  if (decided.move === "draft") {
-    if (seats.seated !== solved && seats.draft === undefined) {
+  if (decided.move === "draft" || decided.move === "examine") {
+    const isDraft = decided.move === "draft";
+    const seat = isDraft ? seats.draft : seats.examine;
+    if (seats.seated !== solved && seat === undefined) {
       throw new Error(`a rehearsal seats no Examiner, and the campaign needs one: ${decided.why}`);
     }
-    const session = nextId(events, "d");
+    const session = nextId(events, isDraft ? "d" : "x");
     begin({ session });
-    await draftCommand(examinerRun(turn, session, "draft").args, seats.draft);
-    return;
-  }
-  if (decided.move === "examine") {
-    if (seats.seated !== solved && seats.examine === undefined) {
-      throw new Error(`a rehearsal seats no Examiner, and the campaign needs one: ${decided.why}`);
-    }
-    const session = nextId(events, "x");
-    begin({ session });
-    await examineCommand(examinerRun(turn, session, "write").args, seats.examine);
+    await (isDraft
+      ? draftCommand(examinerRun(turn, session, "draft").args, seats.draft)
+      : examineCommand(examinerRun(turn, session, "write").args, seats.examine));
     return;
   }
   const { session, args } = comparisonOf(decided, turn);
@@ -424,7 +418,7 @@ export async function harnessBuilder(
       }
       if (!values["dry-run"]) keepSetting(log, setting);
     }
-    const from = made === 0 && !values["dry-run"] ? read(log).length : events.length;
+    const from = read(log).length;
     const decided = nextAction(events, plan);
     console.log(
       `\n${made < most && !values["dry-run"] ? `move ${String(made + 1)}` : "next"} · ${decidedLine(decided)}`,

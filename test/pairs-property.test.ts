@@ -443,5 +443,62 @@ describe("report folds over ladder reports, checkpoints, references and release 
     expect(all[0]).toBe("f1");
     expect(all).not.toContain("f2");
     expect(all).not.toContain("f3");
+
+    const famTask = (version: string, family?: string): LogEvent[] => [
+      { at: "t", kind: "task.proposed", data: family === undefined ? { version } : { version, family } },
+      { at: "t", kind: "task.state", data: { version, state: "held" } },
+    ];
+    const singleFamLog: LogEvent[] = [
+      ...["sf1", "sf2", "sf3"].flatMap((v) => famTask(v, "only")),
+      ...run("g-1", "sf1", "old", "fail"),
+      ...run("g-1", "sf1", "new", "pass"),
+      ...run("g-1", "sf2", "old", "fail"),
+      ...run("g-1", "sf2", "new", "pass"),
+      {
+        at: "t",
+        kind: "comparison.reported",
+        data: {
+          session: "g-1",
+          old: "old",
+          fresh: "new",
+          reading: "no-step",
+          versions: ["sf1", "sf2"],
+          aside: ["sf3"],
+        },
+      },
+    ];
+    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 1, "seed").map(([v]) => v)).toEqual(["sf1"]);
+    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 3, "seed").find(([v]) => v === "sf3")?.[1]).toBe(
+      ":",
+    );
+
+    const feas = (objective: JsonObject): LogEvent => ({
+      at: "t",
+      kind: "task.feasible",
+      data: { version: "m", objective },
+    });
+    const folded = poolOf([
+      ...famTask("z"),
+      { at: "t", kind: "task.gate", data: { version: "z", outcome: "admitted", reference: { valid: 0 } } },
+      ...famTask("m"),
+      feas({ measure: "bad", direction: "higher" }),
+      feas({ measure: 10, direction: "higher" }),
+      feas({ measure: 10, direction: "higher", scores: { a: 0.5 } }),
+      feas({ measure: 5, direction: "higher", scores: { a: 0.9 } }),
+      ...famTask("d"),
+      ...run("g-d", "d", "old", "fail"),
+      {
+        at: "t",
+        kind: "comparison.reported",
+        data: { session: "g-d", old: "old", fresh: "new", reading: "no-step", versions: [], aside: ["d"] },
+      },
+      ...famTask("d").slice(1),
+    ]);
+    expect([
+      folded.feasible.has("z"),
+      folded.bests.get("m"),
+      folded.bestScores.get("m"),
+      folded.doubted,
+    ]).toEqual([false, 10, { a: 0.5 }, []]);
   });
 });

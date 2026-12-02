@@ -1280,9 +1280,9 @@ describe.concurrent("a campaign's endings", () => {
     ).toBe(3);
   });
 
-  it("waits for background practice before compare, and refuses compare on a background host fault", async () => {
-    const runCompareCase = async (fault: boolean) => {
-      const name = `${STEM}-bg-compare-${fault ? "fault" : "ok"}`;
+  it("waits for background practice before compare, refuses on a background host fault, and enforces campaign-actions guards", async () => {
+    const runCompareCase = async (mode: "ok" | "fault" | "guards") => {
+      const name = `${STEM}-bg-compare-${mode}`;
       const flags = [...(await prepared(name)), ...FLAGS];
       const log = join(REPO, ".ana", "d2", name, LOG_FILE);
       const values = flagsOf(flags);
@@ -1301,6 +1301,20 @@ describe.concurrent("a campaign's endings", () => {
         began: 0,
         failed: null,
       };
+      if (mode === "guards") {
+        append(log, COMPARED, { session: "g-open", old: "s", fresh: "h", starter: "s" });
+        expect(await releasePendingPractice(context, "while comparing")).toBe(false);
+        append(log, REPORTED, {
+          session: "g-open",
+          old: "s",
+          fresh: "h",
+          starter: "s",
+          reading: "not-scored",
+          versions: [],
+        });
+        append(log, "campaign.word", { word: "tasks", why: "need more" });
+        append(log, "campaign.word", { word: "budget", dollars: 25, why: "top up" });
+      }
       const base = await starter(campaign);
       const packages = campaign.packages();
       const tasks = taskSets(read(log)).released.flatMap((version) => {
@@ -1310,21 +1324,13 @@ describe.concurrent("a campaign's endings", () => {
       const firstId = tasks[0]?.task.taskId ?? "";
       const gate = Promise.withResolvers<void>();
       let practiceDone = false;
-      const dir = mkdtempSync(join(root, `bg-cmp-${fault ? "f" : "o"}-`));
+      const dir = mkdtempSync(join(root, `bg-cmp-${mode}-`));
       const home = join(dir, "home");
       const host = join(dir, "host");
-      const run = () =>
-        runBuilderSession(
-          {
-            id: "b-bg",
-            parent: base.dir,
-            reference: base.dir,
-            states: campaign.states,
-            memory: campaign.memory,
-            tasks,
-            contract: campaign.contract,
-            resources: campaign.resources,
-            ...scripted([
+      const steps: readonly Step[] =
+        mode === "guards"
+          ? [["wait", {}], ["compare", {}], ["examine", {}], FINISH_IDLE]
+          : [
               ["practice", { tasks: [firstId] }],
               {
                 wait: async () => {
@@ -1333,7 +1339,19 @@ describe.concurrent("a campaign's endings", () => {
                 },
               },
               FINISH_IDLE,
-            ]),
+            ];
+      const run = () =>
+        runBuilderSession(
+          {
+            id: `b-${mode}`,
+            parent: base.dir,
+            reference: base.dir,
+            states: campaign.states,
+            memory: campaign.memory,
+            tasks: mode === "guards" ? [] : tasks,
+            contract: campaign.contract,
+            resources: campaign.resources,
+            ...scripted(steps),
             effort: "medium",
             limits: { ...campaign.limits, practiceSolves: 2 },
             solve: campaign.limits,
@@ -1343,7 +1361,7 @@ describe.concurrent("a campaign's endings", () => {
             practiceWaitSeconds: 0.02,
             practise: async (task, harnessDir, digest, kill) => {
               await gate.promise;
-              if (fault) throw new Error("host sandbox broke");
+              if (mode === "fault") throw new Error("host sandbox broke");
               const pkg = packages.get(task.version);
               if (pkg === undefined) throw new Error("missing task");
               const res = await seats
@@ -1357,10 +1375,16 @@ describe.concurrent("a campaign's endings", () => {
           { home, host },
           () => [],
         );
-      if (fault) {
+      if (mode === "fault") {
         await expect(run()).rejects.toThrow("host sandbox broke");
         expect(said(name, "compare")[0]).toContain(PRACTICE_FAULT);
         expect(of(name, COMPARED)).toHaveLength(0);
+      } else if (mode === "guards") {
+        await run();
+        expect(said(name, "wait")[0]).toContain("Campaign facts:");
+        expect(said(name, "compare")[0]).toContain("Other tasks are to be written before another action");
+        expect(said(name, "examine")[0]).toContain("no Examiner seat");
+        expect(context.opening.budget?.dollars).toBe(25);
       } else {
         await run();
         expect(practiceDone).toBe(true);
@@ -1369,7 +1393,8 @@ describe.concurrent("a campaign's endings", () => {
         expect(said(name, "practice")[0]).toStartWith("Practice is still running after 0.02 s.");
       }
     };
-    await runCompareCase(false);
-    await runCompareCase(true);
+    await runCompareCase("ok");
+    await runCompareCase("fault");
+    await runCompareCase("guards");
   });
 });

@@ -1,11 +1,27 @@
 import { describe, expect, it } from "bun:test";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import type { Plan } from "../src/campaign/state.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
+import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join } from "../src/meta/path.ts";
+import { solved } from "../tools/campaign/round.ts";
 import { formatCampaignStatus } from "../tools/campaign/campaign-status.ts";
-import { CHOSE, LED, MOVED, readAgainst, selectComparison } from "../tools/campaign/campaign-terms.ts";
+import {
+  CHOSE,
+  comparisonOf,
+  examinerRun,
+  idleOf,
+  LED,
+  MOVED,
+  opened,
+  readAgainst,
+  selectComparison,
+  sharedOf,
+  turnOf,
+} from "../tools/campaign/campaign-terms.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
 const AT_ONE = "2026-11-26T00:01:00.000Z";
@@ -263,7 +279,22 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       undefined,
     );
     expect(noPractice).toContain("No comparison has a tally yet.");
-    expect(noPractice).not.toContain("Released for practice:");
+    expect(noPractice).not.toMatch(/Released for practice:|Examiner session/u);
+    const zeroReleased = formatCampaignStatus(
+      turnWith(manyHeld("t", 6), { ...PLAN, practice: 3 }),
+      undefined,
+    );
+    expect(zeroReleased).toContain("Released for practice: 0 of the 3 tasks");
+    expect(zeroReleased).not.toContain("and another only while");
+    expect(
+      formatCampaignStatus(
+        turnWith([
+          ...manyHeld("t", 5),
+          ev("build.finished", { session: "b-1", ended: "crashed", changed: false, crash: "rate limit" }),
+        ]),
+        undefined,
+      ),
+    ).toContain("Sessions the provider failed in a row: 1 of the 3");
 
     const partialPractice = [...manyHeld("t", 6), ev("task.state", { version: "t-0", state: "released" })];
     const partialStatus = formatCampaignStatus(
@@ -330,5 +361,104 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(twoStatus).toContain(
       "2 comparisons with a tally; the last:\n- Harness 22222222 against harness 00000000",
     );
+  });
+
+  it("pins campaign-terms opened, idleOf, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ana-terms-test-"));
+    const vals = (extra: Record<string, string>) => ({ loaded: false, "dry-run": false, ...extra });
+    try {
+      const log = join(dir, "log.jsonl");
+      expect(() =>
+        opened(log, vals({ prompt: "p", solver: "claude-opus-4-6", reviewer: "claude-opus-4-6" }), "paid"),
+      ).toThrow("name --budget");
+      expect(() => opened(log, vals({ prompt: "p" }), "scripted")).toThrow("name --solver");
+      const first = opened(
+        log,
+        vals({ project: "proj", prompt: "p1", solver: "claude-opus-4-6", "solver-effort": "low" }),
+        "scripted",
+      );
+      expect(first.budget).toBeNull();
+      expect(opened(log, vals({ budget: "20" }), "scripted").budget).toEqual({ dollars: 20, reserve: 3 });
+      expect(opened(log, vals({ "solver-effort": "high" }), "scripted").solver?.effort).toBe("low");
+      append(log, "exam.drafted", { session: "d-1", draft: { scope: "s" } });
+      expect(() => opened(log, vals({ prompt: "p2" }), "scripted")).toThrow("drafted from another prompt");
+      append(log, "comparison.reported", { session: "g-0", level: 0.99 });
+      expect(opened(log, vals({ level: "0.1" }), "scripted").terms.level).toBe("0.1");
+      append(log, "comparison.started", {
+        session: "g-1",
+        old: STARTER,
+        fresh: H1,
+        starter: STARTER,
+        level: 0.05,
+      });
+      expect(() => opened(log, vals({ level: "0.1" }), "scripted")).toThrow("began at level 0.05");
+      expect(
+        idleOf([
+          ev(MOVED, { move: "build", session: "b-0" }),
+          ev("build.finished", { session: "b-0", ended: "finished", changed: false }),
+          ev("campaign.ended", { ending: "operator", why: "pause" }),
+          ev(MOVED, { move: "build", session: "b-2" }),
+          ev("build.finished", { session: "b-2", ended: "finished", changed: false }),
+          ev(MOVED, { move: "examine", session: "x-cut" }),
+        ]),
+      ).toBe(1);
+      const turn: Parameters<typeof sharedOf>[0] = {
+        events: [
+          ...manyHeld("t", 12),
+          ev("comparison.started", {
+            session: "g-9",
+            old: STARTER,
+            fresh: H1,
+            starter: STARTER,
+            prediction: "wins",
+          }),
+        ],
+        opening: {
+          ...first,
+          seats: { builder: null, examiner: null, reviewer: { model: "claude-opus-4-6", effort: "low" } },
+        },
+        values: vals({ name: "c", admit: "a, , b" }),
+        seats: { seated: solved, unreviewed: true },
+        held: solved,
+        plan: { ...PLAN, left: { dollars: 12.5, reserve: 3 } },
+      };
+      expect(sharedOf(turn)).toMatchObject({ reviewer: [], cap: ["--cap", "12.50", "--reserve", "3"] });
+      expect(
+        comparisonOf(
+          { move: "compare", code: "open", id: "g-9", fresh: H1, reference: STARTER, why: "resume" },
+          turn,
+        ).args,
+      ).toContain("wins");
+      expect(() => examinerRun(turn, "x-1", "write")).toThrow("name --examiner");
+      expect(
+        examinerRun(
+          {
+            ...turn,
+            seats: {
+              seated: () => {
+                throw new Error("unused");
+              },
+            },
+          },
+          "x-1",
+          "write",
+        ).tasks,
+      ).toBeUndefined();
+      expect(
+        turnOf({
+          log,
+          values: vals({ name: "c", admit: "a, , b" }),
+          opening: first,
+          seats: { seated: solved },
+          held: solved,
+          campaign: null,
+        }).plan,
+      ).toMatchObject({
+        admits: ["a", "b"],
+        unprepared: false,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

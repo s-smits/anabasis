@@ -135,7 +135,7 @@ describe("admission invariants", () => {
     expect(exactNotes.some((n) => n.includes("no task is released"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("wait for a person's label"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("only as retained tasks"))).toBe(false);
-    expect(exactNotes.some((n) => n.includes("going on past the plan's stop rule"))).toBe(false);
+    expect(exactNotes.some((n) => n.includes("continuing past the patience stop rule"))).toBe(false);
 
     const shortJudgedNotes = admitComparison(baseLog, {
       id: "g-short",

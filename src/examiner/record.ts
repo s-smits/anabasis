@@ -1,4 +1,4 @@
-import { carriedBy, gainOver, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
+import { carriedBy, GAP_FLOOR, gainOver, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
 import { familySizes, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
@@ -17,12 +17,13 @@ import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../ke
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { starterIn, starterOwed, tasksByEpoch } from "../campaign/climb.ts";
-import { reviewInventoryLine, reviewSummariesByTask } from "./reviews.ts";
+import { reviewInventoryLine } from "./reviews.ts";
 
 interface Answered {
   readonly turns: readonly number[];
   readonly measures: readonly number[];
   readonly itemMeans: Readonly<Record<string, number>>;
+  readonly codeRoom: number | null;
 }
 
 const BLOCKS = {
@@ -55,7 +56,12 @@ function clausesOf(
   block: keyof typeof BLOCKS,
   pool: ReturnType<typeof poolOf>,
   version: string,
-  { turns, measures, itemMeans }: Answered = { turns: [], measures: [], itemMeans: {} },
+  { turns, measures, itemMeans, codeRoom }: Answered = {
+    turns: [],
+    measures: [],
+    itemMeans: {},
+    codeRoom: null,
+  },
   budget?: number,
 ): string[] {
   const answered = block === "reference-every" || block === "reference-some";
@@ -69,6 +75,7 @@ function clausesOf(
       : `${id}=${measured(value)} (author ${measured(authorVal)})`;
   });
   const standing: Standing | undefined = pool.standings.get(version);
+  const saturated = block === "reference-every" && codeRoom !== null && codeRoom < GAP_FLOOR;
   return [
     ...(answered && turns.length > 0
       ? [`in ${sorted(turns).join(", ")}${budget === undefined ? "" : ` of ${String(budget)}`} turns`]
@@ -78,6 +85,7 @@ function clausesOf(
     ...(answered && measures.length > 0 && best !== undefined
       ? [`the author's answer measured ${measured(best)}`]
       : []),
+    ...(saturated ? ["no code headroom (saturated)"] : []),
     ...(answered
       ? []
       : [pool.feasible.has(version) ? "a valid answer on record" : "no valid answer on record"]),
@@ -122,10 +130,24 @@ function faultedOf(events: readonly LogEvent[]): Map<string, Set<string>> {
   return faulted;
 }
 
+function codeRoomOf(
+  pair: Paired,
+  side: "old" | "fresh" | null,
+  best: number | undefined,
+): { readonly mean: number; readonly room: number | null } | null {
+  const obj = pair.objective;
+  const vals = side === null ? [] : (obj?.[side].filter(isNumber) ?? []);
+  if (obj === undefined || vals.length === 0) return null;
+  const mean = vals.reduce((sum, val) => sum + val, 0) / vals.length;
+  const ceiling = objectiveCeiling(obj, best);
+  return { mean, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, mean)) };
+}
+
 function referenceAnswers(
   events: readonly LogEvent[],
   reports: readonly Reported[],
   pairsOf: (report: Reported) => Paired[],
+  bests: ReadonlyMap<string, number>,
 ): Map<string, Answered> {
   const reference = referenceOf(events);
   const took = new Map(
@@ -149,6 +171,7 @@ function referenceAnswers(
         turns: valid.flatMap((solve) => took.get(solve) ?? []),
         measures: valid.flatMap((solve) => objectiveOf(verdicts.get(solve)?.checker) ?? []),
         itemMeans: Object.fromEntries([...sums].map(([id, { total, count }]) => [id, total / count])),
+        codeRoom: codeRoomOf(pair, side, bests.get(pair.task))?.room ?? null,
       });
     }
   }
@@ -192,13 +215,10 @@ function objectiveSummary(
   const means: number[] = [];
   const rooms: number[] = [];
   for (const pair of pairs) {
-    const obj = pair.objective;
-    const vals = obj?.[side].filter(isNumber) ?? [];
-    if (obj === undefined || vals.length === 0) continue;
-    const mean = vals.reduce((sum, val) => sum + val, 0) / vals.length;
-    means.push(mean);
-    const ceiling = objectiveCeiling(obj, bests.get(pair.task));
-    if (ceiling !== null) rooms.push(Math.max(0, gainOver(obj, ceiling, mean)));
+    const read = codeRoomOf(pair, side, bests.get(pair.task));
+    if (read === null) continue;
+    means.push(read.mean);
+    if (read.room !== null) rooms.push(read.room);
   }
   const items = new Map<string, { total: number; count: number }>();
   for (const [id, value] of pairs.flatMap((pair) =>
@@ -389,10 +409,9 @@ export function taskHistory(
   };
   const allReports = lastReports(events, "all");
   const currentReports = lastReports(events);
-  const answered = referenceAnswers(events, allReports, pairsOf);
+  const answered = referenceAnswers(events, allReports, pairsOf, pool.bests);
   const starterTraces = starterTracesOf(events);
   const faulted = faultedOf(events);
-  const reviewed = reviewSummariesByTask(events);
   const setting = events.findLast(({ kind }) => kind === "campaign.setting")?.data.modelTurns;
   const budget = isNumber(setting) ? setting : undefined;
   const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
@@ -416,14 +435,13 @@ export function taskHistory(
     const plain = block === "practice" || block === "earlier-reference" || block === "faulted";
     const ans = answered.get(version);
     const clauses = plain ? [] : clausesOf(block, pool, version, ans, budget);
-    const reviewNote = block === "practice" ? [] : [reviewed.get(taskId)].filter(isString);
     const checks = faulted.get(taskId);
     const fault =
       checks === undefined ? [] : [`ruled at fault on an answer to it: ${[...checks].join(", ")}`];
     const heading = BLOCKS[block];
     lines.set(heading, [
       ...(lines.get(heading) ?? []),
-      [`${taskId} (${family})`, ...clauses, ...reviewNote, ...fault].join("; "),
+      [`${taskId} (${family})`, ...clauses, ...fault].join("; "),
     ]);
     metricRows.push({
       taskId,

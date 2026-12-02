@@ -183,13 +183,10 @@ export function power(differences: readonly number[], share: number, level: numb
 export function detectable(differences: readonly number[], level: number): number | null {
   const { scaled } = scaledMargins(signedRanks(differences));
   const threshold = stepThreshold(scaled, level);
-  let [lo, hi] = [50, 101];
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (chanceOfAtLeast(plusTotalChances(scaled, mid / 100), threshold) >= DETECTION_CHANCE) hi = mid;
-    else lo = mid + 1;
+  for (let pct = 50; pct <= 100; pct += 1) {
+    if (chanceOfAtLeast(plusTotalChances(scaled, pct / 100), threshold) >= DETECTION_CHANCE) return pct / 100;
   }
-  return lo <= 100 ? lo / 100 : null;
+  return null;
 }
 
 export function sweepOf(level: number): number {

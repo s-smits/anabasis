@@ -193,8 +193,7 @@ function exam(ground: Ground): Move | null {
       why: "checker has not been audited yet: running all control answers and the empty answer before spending on solves",
     };
   }
-  const faults = supply.faults ?? 0;
-  if (faults === 0 || supply.frozen) return null;
+  if (supply.faults === null || supply.faults === 0 || supply.frozen) return null;
   const admittedBefore = events.findLast(({ kind }) => kind === "checker.read")?.data.admitted;
   const newlyAdmitted = plan.admits.filter(
     (id) => !(Array.isArray(admittedBefore) && admittedBefore.includes(id)),
@@ -205,7 +204,7 @@ function exam(ground: Ground): Move | null {
   const undecided = unadmitted(events);
   return end(
     "exam",
-    `checker audit found ${plural(faults, "fault")} and the exam is not frozen: fix the checker or admit each check by name and freeze (tools/eval/accept.ts)${undecided.length === 0 ? "" : `. No installed engine checks ${undecided.join(", ")}, so operator approval is required: --admit ${undecided.join(",")}`}`,
+    `checker audit found ${plural(supply.faults, "fault")} and the exam is not frozen: fix the checker or admit each check by name and freeze (tools/eval/accept.ts)${undecided.length === 0 ? "" : `. No installed engine checks ${undecided.join(", ")}, so operator approval is required: --admit ${undecided.join(",")}`}`,
   );
 }
 
@@ -325,8 +324,10 @@ export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
 function shortBy({ plan, supply, all, events }: Ground): number {
   const promoted = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   const practice = Math.max(0, (plan.practice ?? 0) - releasedSince(events, promoted).length);
-  const target = all.length === 0 ? 0 : plan.wanted.target;
-  const floor = Math.max(target, comparisonFloor(plan.wanted.level));
+  const floor =
+    all.length === 0
+      ? comparisonFloor(plan.wanted.level)
+      : Math.max(plan.wanted.target, comparisonFloor(plan.wanted.level));
   const owed = Math.max(0, practice + floor - supply.held);
   return promoted === -1 ? owed : Math.min(owed, MOST_ASKED_AFTER_PROMOTION);
 }
@@ -357,10 +358,16 @@ function readStep({ events, reports, reference, starter }: Ground, harness: stri
 }
 
 function unconfirmedRevert({ events, reference, starter }: Ground): Move | null {
-  if (reference === null || starter === null || reference === starter) return null;
   const epochs = epochsOf(events);
   const current = epochs.at(-1);
-  if (current?.starter_tally == null || current.confirmed !== false) return null;
+  if (
+    current?.starter_tally == null ||
+    current.confirmed !== false ||
+    reference === null ||
+    starter === null
+  ) {
+    return null;
+  }
   const target =
     epochs.findLast((epoch) => epoch.confirmed === true && epoch.reference !== reference)?.reference ??
     starter;
@@ -443,16 +450,12 @@ function noRoom(ground: Ground): Move | null {
 }
 
 function uncomparedTasks(ground: Ground): Move | null {
-  const { events, read, reports, waiting, reference, starter } = ground;
+  const { events, read, waiting, reference } = ground;
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
-  const lastStarter = reports.findLast(
-    ({ old, fresh, report }) => (old === starter || fresh === starter) && report.reading !== "not-scored",
-  );
-  const since = heldOutAfter(events, Math.max(lastStarter?.at ?? -1, promotedAt));
-  const pending = reference !== null && starter !== null && reference !== starter && since > 0;
-  if (pending && starterOwed(events)) {
+  const since = starterOwed(events) ? heldOutAfter(events, promotedAt) : 0;
+  if (since > 0) {
     return compare(
-      `Examiner set up ${plural(since, "new task")} for promoted harness ${short(reference)}: running the Starter Pack against it (prioritising the new tasks) to verify the gain holds on unseen tasks`,
+      `Examiner set up ${plural(since, "new task")} for promoted harness ${short(reference ?? "")}: running the Starter Pack against it (prioritising the new tasks) to verify the gain holds on unseen tasks`,
       "starter",
     );
   }

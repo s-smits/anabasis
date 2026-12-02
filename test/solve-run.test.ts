@@ -391,6 +391,7 @@ describe.concurrent("a solve's ending precedence", () => {
     ] satisfies [Partial<Played>, Ending][]) {
       expect(await attemptEnding(played)).toEqual(expected);
     }
+    expect(SILENT_SECONDS).toBe(600);
     const silent = await attemptEnding({ wallEnded: true, silentSeconds: SILENT_SECONDS });
     expect(silent).toMatchObject({ outcome: "non-result", kind: "provider" });
     expect("reason" in silent && /\d+/.exec(silent.reason)?.[0]).toBe("10");

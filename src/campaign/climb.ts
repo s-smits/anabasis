@@ -116,10 +116,15 @@ function epochSlices(events: readonly LogEvent[]) {
       sessions.at(-1)?.add(data.session);
     }
   }
-  return { bounds, tasks, sessions };
+  return bounds.map((bound, nth) => ({
+    ...bound,
+    tasks: tasks[nth] ?? [],
+    sessions: sessions[nth]?.size ?? 0,
+  }));
 }
 
-export const tasksByEpoch = (events: readonly LogEvent[]): string[][] => epochSlices(events).tasks;
+export const tasksByEpoch = (events: readonly LogEvent[]): string[][] =>
+  epochSlices(events).map(({ tasks }) => tasks);
 
 export function starterIn(events: readonly LogEvent[]): string | null {
   const named = events.find(({ kind }) => kind === "comparison.started")?.data.starter;
@@ -144,10 +149,10 @@ function epochsFrom(
   controls = controlsIn(reports, starterSplits(events, reports).bySession),
 ): Epoch[] {
   const starter = starterIn(events);
-  const { bounds, tasks, sessions } = epochSlices(events);
+  const slices = epochSlices(events);
   const confirmedDigests = new Set<string>();
-  return bounds.map(({ index: from, harness: reference, reverted }, nth) => {
-    const next = bounds[nth + 1];
+  return slices.map(({ index: from, harness: reference, reverted, tasks, sessions }, nth) => {
+    const next = slices[nth + 1];
     const to = next?.index ?? null;
     const own = reports.filter(({ index }) => index >= from && (to === null || index < to));
     const comparisons = own.map(({ session, data }) => ({
@@ -167,8 +172,8 @@ function epochsFrom(
       from,
       to,
       promoted: next === undefined || next.reverted ? null : next.harness,
-      tasks: tasks[nth] ?? [],
-      sessions: sessions[nth]?.size ?? 0,
+      tasks,
+      sessions,
       comparisons,
       ...starterCheck,
       ...keysIf(reverted, () => ({ reverted: true })),
@@ -471,8 +476,8 @@ export function riskLines(events: readonly LogEvent[]): string[] {
 export function promotionCosts(events: readonly LogEvent[]): ReadonlyMap<string, string> {
   return new Map(
     epochsOf(events).flatMap((epoch) => {
-      if (epoch.promoted === null) return [];
-      const dollars = billedBetween(events, epoch.from, epoch.to ?? undefined);
+      if (epoch.promoted === null || epoch.to === null) return [];
+      const dollars = billedBetween(events, epoch.from, epoch.to);
       return [
         [
           epoch.promoted,

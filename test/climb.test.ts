@@ -12,6 +12,7 @@ import {
   type Epoch,
   epochLine,
   epochsOf,
+  promotionCosts,
   riskLines,
   starterOwed,
   unselectedOf,
@@ -292,6 +293,16 @@ describe("the chance of a false promotion among an epoch's attempts", () => {
     expect(total).toContain("formal bound");
     const small = { ...rated, data: { ...rated.data, frontier: { differences: [0], falseRate: 0.018 } } };
     expect(riskLines([started, small])[0]).toContain("false-promotion risk 1.8%;");
+    const edge = { ...rated, data: { ...rated.data, frontier: { differences: [0], falseRate: 0.001 } } };
+    expect(riskLines([started, edge])[0]).toContain(" 0.1%;");
+    expect(riskLines([started, edge])[0]).not.toContain("under 0.1%");
+    const capped: LogEvent[] = [
+      started,
+      { ...rated, data: { ...rated.data, frontier: { differences: [0], falseRate: 0.6 } } },
+      event("harness.promoted", { harness: "h2" }),
+      event(REPORTED, { ...attempt("g-4", "h2", "h3").data, frontier: { differences: [0], falseRate: 0.6 } }),
+    ];
+    expect(riskLines(capped).at(-2)).toContain(" 100%");
   });
 
   it("counts the A/A controls that could read a step and those that read one, one-sided at the level, beside the design's rate, and lets them set none of it", () => {
@@ -521,20 +532,34 @@ describe("a campaign against its bars", () => {
   const allWon = [1, 1, 1, 1, 1, 1];
 
   it("counts promotions confirmed, read short of a step, and never read against the starter", () => {
-    const [climb] = barLines([
+    const log = [
       opened,
+      event("solve.finished", { session: "g-1", billed: 12.5 }),
       reported("g-1", "S", "h1"),
       promotedTo("h1", "S"),
+      event("solve.finished", { session: "g-2", billed: 99 }),
       againstStarter("g-2", "h1", 6),
       reported("g-3", "h1", "h2"),
       promotedTo("h2", "h1"),
       againstStarter("g-4", "h2", 5),
       againstStarter("g-5", "h2", 6),
       promotedTo("h3", "h2"),
-    ]);
+    ];
+    const [climb] = barLines(log);
     expect(climb).toBe(
       "- Climb: 3 promotions, 1 confirmed (milestone: 6) (fresh post-promotion tasks alone: a step 0, a step for the starter 0, no step 0, too few 1); 1 failed Starter Pack check, 1 awaiting Starter Pack check.",
     );
+    const [e0, e1] = epochsOf(log);
+    if (e0 && e1) {
+      expect(epochLine(e0)).toContain("as setup (epoch 0)");
+      expect(epochLine(e1)).toContain("as rung 1 of the climb");
+    }
+    expect(promotionCosts(log).get("h1")).toContain("$12.50 billed");
+    expect([...promotionCosts(log).keys()]).toEqual(["h1", "h2", "h3"]);
+    expect(
+      epochsOf([opened, event(REPORTED, { ...reported("g-x", "S", "h1").data, reading: 42 })])[0]
+        ?.comparisons[0]?.reading,
+    ).toBe("");
     expect(barLines([opened])[0]).toContain("0 promotions, 0 confirmed");
     const [withReverts] = barLines([
       opened,

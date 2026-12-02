@@ -89,10 +89,8 @@ SOFTWARE.
 ## claude-mem
 
 - Source: https://github.com/thedotmack/claude-mem, at commit 82d3602e, Apache-2.0.
-- Copies: `vendor/claude-mem/`: `src/services/context/ContextBudget.ts`,
-  `src/services/context/types.ts` and `src/shared/text-truncation.ts`, each verbatim but for the
-  head comment that names it, beside upstream's `LICENSE` and `NOTICE`, which the folder keeps as
-  they are. The licence's text is that folder's `LICENSE`, the same Apache License 2.0 as under
+- Copies: `vendor/claude-mem/`: `src/shared/text-truncation.ts`, verbatim but for the head comment
+  that names it, beside upstream's `LICENSE` and `NOTICE`, which the folder keeps as they are. The licence's text is that folder's `LICENSE`, the same Apache License 2.0 as under
   sandbox-runtime below. Upstream's `NOTICE`:
 
 ```text

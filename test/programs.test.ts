@@ -52,7 +52,7 @@ describe("the programs a harness installed", () => {
     expect([installedPrograms(null), accounts(null)]).toEqual([[], []]);
   });
 
-  it("leave the top-level host folder, and every folder under it, out of the portable scope alone", () => {
+  it("leave the top-level host folder, and every folder under it, off the search path", () => {
     const tree = folder();
     for (const [path, name] of [
       ["bin", "a"],
@@ -63,10 +63,7 @@ describe("the programs a harness installed", () => {
     ] as const) {
       program(join(tree, path, name), "#!/bin/sh\n");
     }
-    expect([installedPrograms(tree), installedPrograms(tree, "portable")]).toEqual([
-      ["a", "x", "y", "z"],
-      ["a", "z"],
-    ]);
+    expect(installedPrograms(tree)).toEqual(["a", "z"]);
   });
 
   it("carry the comment at a program's head past its shebang, and none for a binary or a bare one", () => {

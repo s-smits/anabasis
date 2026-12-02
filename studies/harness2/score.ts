@@ -36,6 +36,7 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { LIMITS } from "#tools/campaign/campaign.ts";
 import {
+  conditionOf,
   criteriaFromRubrics,
   criteriaOfDetails,
   formatCriteria,
@@ -49,21 +50,32 @@ import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import { inGroup, REFUSED, type Agent, type Claude } from "./h2/claude.ts";
 import { NAMESPACE } from "./h2/recursion.ts";
-import { cutOf, envOf, jobBench, MAX_CHARS_PER_FILE, ownInstaller, pilotClaude, SCRUB } from "./jobbench.ts";
+import {
+  cutOf,
+  envOf,
+  jobBench,
+  MAX_CHARS_PER_FILE,
+  NO_INLINE_IMAGES,
+  ownInstaller,
+  pilotClaude,
+  SCRUB,
+} from "./jobbench.ts";
 
 /** The judge as the pilot ran it (`h2l1.sh`, `judge-arm.sh`, `_run_judge`). */
 const JUDGE = { model: "anthropic/claude-opus-5-5", effort: "medium", timeoutS: 1800 } as const;
+const JUDGE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 /**
- * judge.py loaded as a module, as `EXTRACT_DRIVER` loads it, with `MAX_CHARS_PER_FILE` set before
- * `main()` runs; `extract_all_file_contents` reads that global at each call.
+ * judge.py loaded as a module, as `EXTRACT_DRIVER` loads it, reading images as `NO_INLINE_IMAGES`
+ * does and with `MAX_CHARS_PER_FILE` set before `main()` runs; `extract_all_file_contents` reads
+ * that global at each call.
  */
-const WIDER = `import importlib.util, sys
+const JUDGE_DRIVER = `import importlib.util, sys
 
 judge_py, cap = sys.argv[1], int(sys.argv[2])
 spec = importlib.util.spec_from_file_location("_jb_judge_wider", judge_py)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-mod.MAX_CHARS_PER_FILE = cap
+${NO_INLINE_IMAGES}mod.MAX_CHARS_PER_FILE = cap
 sys.argv = [judge_py, *sys.argv[3:]]
 mod.main()
 `;
@@ -117,6 +129,7 @@ export interface Values {
   readonly jb?: string;
   readonly "api-base"?: string;
   readonly "judge-log"?: string;
+  readonly "judge-effort"?: string;
   readonly rubrics?: string;
   readonly "solve-only"?: boolean;
   readonly cap?: string;
@@ -128,6 +141,7 @@ export interface Values {
 
 interface Judging {
   readonly apiBase: string;
+  readonly effort: string;
   readonly shimLog: string | undefined;
   readonly rubrics: string | undefined;
   readonly cap: number | undefined;
@@ -153,6 +167,7 @@ const OPTIONS = {
   jb: { type: "string" },
   "api-base": { type: "string" },
   "judge-log": { type: "string" },
+  "judge-effort": { type: "string" },
   rubrics: { type: "string" },
   "solve-only": { type: "boolean" },
   cap: { type: "string" },
@@ -565,7 +580,10 @@ async function judge(
     const code = await inGroup(
       [
         join(jb, ".venv", "bin", "python"),
-        ...(cap === undefined ? [judgePy] : ["-c", WIDER, judgePy, String(cap)]),
+        "-c",
+        JUDGE_DRIVER,
+        judgePy,
+        String(cap ?? MAX_CHARS_PER_FILE),
         ...Object.entries(flags).flatMap(([k, v]) => [`--${k}`, v]),
       ],
       {
@@ -573,7 +591,7 @@ async function judge(
         env: {
           ...envOf(SCRUB),
           JUDGE_API_KEY: runtimeProcess.env.JUDGE_API_KEY ?? "local-shim",
-          JUDGE_REASONING_EFFORT: JUDGE.effort,
+          JUDGE_REASONING_EFFORT: how.effort,
         },
         stdout: `${details}.log`,
         stderr: `${details}.stderr`,
@@ -666,6 +684,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     cut: cutOf(jb, output, how.cap),
     ...keyIfDefined("cap", how.cap),
     ...keysIf(pi, () => ({ runtime: "pi-durable" })),
+    ...keysIf(how.effort !== JUDGE.effort, () => ({ judgeEffort: how.effort })),
   };
   mkdirSync(judged, { recursive: true });
   writeFileSync(join(judged, `${keyOf(task)}.json`), `${capturedJsonStringify(record, null, 2)}\n`);
@@ -707,11 +726,15 @@ function validatedScoreFlags(values: Values) {
   if (cap !== undefined && !(values.arm ?? "").startsWith("again:")) {
     throw new Error("--cap judges only an again: arm, so no official record is made under another cut");
   }
-  return { jb: resolve(values.jb), out: resolve(values.out), apiBase: values["api-base"], cap };
+  const effort = values["judge-effort"] ?? JUDGE.effort;
+  if (!JUDGE_EFFORTS.has(effort)) {
+    throw new Error(`--judge-effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
+  }
+  return { jb: resolve(values.jb), out: resolve(values.out), apiBase: values["api-base"], cap, effort };
 }
 
 export async function score(values: Values): Promise<void> {
-  const { jb, out, apiBase, cap } = validatedScoreFlags(values);
+  const { jb, out, apiBase, cap, effort } = validatedScoreFlags(values);
   const [store, claude, pi] = [join(out, "dataset"), pilotClaude(jb), (values.arm ?? "").startsWith(PI)];
   const bench = jobBench(jb, store, claude, pi ? piAgent(claude) : undefined);
   const arm = await armOf(values, out, bench.baseHarness);
@@ -724,7 +747,7 @@ export async function score(values: Values): Promise<void> {
   );
   if (pi) console.log(piDry(claude, arm.tree(tasks[0] ?? "") ?? ""));
   console.log(
-    `  judge: ${JUDGE.model} at ${JUDGE.effort} through ${apiBase}, one at a time, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters`,
+    `  judge: ${JUDGE.model} at ${effort} through ${apiBase}, one at a time, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters`,
   );
   for (const task of tasks) {
     console.log(`  ${task}: ${arm.label(task)} under ${arm.tree(task) ?? "the sweep's rollout"}`);
@@ -751,7 +774,7 @@ export async function score(values: Values): Promise<void> {
     "google-research/harness2",
     "workbuddy",
   ];
-  const how: Judging = { apiBase, shimLog: values["judge-log"], rubrics: values.rubrics, cap };
+  const how: Judging = { apiBase, effort, shimLog: values["judge-log"], rubrics: values.rubrics, cap };
   const solveOnly = values["solve-only"] === true;
   await runScoreLoop(tasks, bench, { jb, store, judged, arm, pi, how, needles, solveOnly });
 }
@@ -779,9 +802,7 @@ const indexRecords = (records: readonly JsonObject[]) =>
   new Map(records.toReversed().map((r) => [`${text(r.arm)}\0${text(r.task)}`, r] as const));
 
 const armTag = (arm: string, held: readonly JsonObject[]): string => {
-  const runtimes = [
-    ...new Set(held.map((row) => (isString(row.runtime) ? row.runtime : "claude-code"))),
-  ].toSorted();
+  const runtimes = [...new Set(held.map(conditionOf))].toSorted();
   const buildOfValue = field(held[0]?.build, "of");
   const tier = solverTierOf({ arm, buildOf: isString(buildOfValue) ? buildOfValue : null });
   const cutTasks = held.filter((row) => row.cut === null || cuts(row) > 0).length;

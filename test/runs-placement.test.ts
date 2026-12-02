@@ -20,7 +20,7 @@ function fixture() {
 }
 
 describe.concurrent("placing a fresh campaign", () => {
-  it("refuses a fleet-full login before any source preparation, even with an explicit host", async () => {
+  it("refuses a fleet-full login before any fetch or launch, even with an explicit host", async () => {
     const made = fixture();
     const result = await made.runAsync(FRESH, {
       FAKE_LOGIN: LOGIN,
@@ -30,7 +30,6 @@ describe.concurrent("placing a fresh campaign", () => {
     expect(result.code).toBe(1);
     expect(result.err).toContain("live-run cap across the fleet");
     expect(made.recorded().some((call) => call.args.includes("fetch"))).toBe(false);
-    expect(made.recorded().some((call) => call.args.at(-1)?.includes("ana-code") === true)).toBe(false);
     expect(
       made.recorded().some((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),
     ).toBe(false);

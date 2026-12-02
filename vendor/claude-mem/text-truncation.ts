@@ -1,6 +1,6 @@
 // Copied from claude-mem at main (github.com/thedotmack/claude-mem, 82d3602e, Apache-2.0, see LICENSE
-// and NOTICE): src/shared/text-truncation.ts, verbatim but for these three lines. Only this file and
-// its two siblings come over.
+// and NOTICE): src/shared/text-truncation.ts, verbatim but for these three lines. Only this file
+// comes over.
 /** Keep bounded UTF-16 head/tail excerpts without cutting a surrogate pair. */
 export function retainTextHeadTail(text: string, headChars: number, tailChars: number): { head: string; tail: string } {
   let headEnd = Math.min(text.length, Math.max(0, Math.floor(headChars)));

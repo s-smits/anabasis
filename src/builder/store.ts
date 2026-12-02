@@ -1,5 +1,5 @@
 import type { LogEvent } from "../kernel/log.ts";
-import { CORRECTNESS_MODEL_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import {
   cpSync,
   existsSync,
@@ -18,6 +18,7 @@ import {
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
+import { readHarnessFiles } from "../harness/files.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault } from "../harness/place.ts";
 import { writeStarter } from "../harness/starter.ts";
@@ -205,8 +206,27 @@ export async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) =>
   }
 }
 
+export function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): string[] {
+  const guideRefs = files.keptHostRefNames.filter((name) => name !== "submit");
+  return [
+    ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
+    ...files.campaignRefFiles.map((file) => `.toolchain/${file}`),
+    ...(guideRefs.length > 0 ? [`the guide (${guideRefs.join(", ")})`] : []),
+  ];
+}
+
+function refuseCampaignFiles(dir: string): void {
+  const coupled = campaignTies(dir);
+  if (coupled.length > 0) {
+    throw new Error(
+      `harness/ ties ${coupled.join(", ")} to this campaign, which exported harnesses cannot follow: they meet workspaces without this campaign's task and answer files, so each program takes the files it reads as arguments and the guide names none of them`,
+    );
+  }
+}
+
 export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
   return await frozen(bench, ({ dir, harness }) => {
+    refuseCampaignFiles(dir);
     const kept = join(dirname(dir), harness.digest);
     try {
       renameSync(dir, kept);
@@ -222,5 +242,8 @@ export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
 }
 
 export async function harnessNow(bench: Freezing): Promise<string | Error> {
-  return await frozen(bench, ({ harness }) => harness.digest).catch(asError);
+  return await frozen(bench, ({ dir, harness }) => {
+    refuseCampaignFiles(dir);
+    return harness.digest;
+  }).catch(asError);
 }

@@ -1991,6 +1991,23 @@ describe.concurrent("what a practice solve used", () => {
     expect(calls[2]).not.toContain("Mend it");
   });
 
+  it("refuses practice on a guide whose read part names a campaign file, and not on one that says submit", async () => {
+    const s = await setup(
+      [
+        call(WRITE_FILE, { path: GUIDE_PATH, content: "Check your work, then submit.\n" }),
+        call("practice", { tasks: ["t-1"] }),
+        call(WRITE_FILE, { path: GUIDE_PATH, content: "Read public/task.json first.\n" }),
+        call("practice", { tasks: ["t-1"] }),
+      ],
+      [],
+      true,
+    );
+    await session(s.request, s, s.walled);
+    const practised = s.of(BUILD_CALL).filter(({ tool: name }) => name === "practice");
+    expect(practised[0]?.text).not.toContain("to this campaign");
+    expect(practised[1]?.text).toContain("harness/ ties the guide (public/task.json) to this campaign");
+  });
+
   it("persists the read_opening cue after Builder compaction until read_opening runs and preserves reusability facts in systemPrompt", async () => {
     const s = await setup(
       [
@@ -2050,7 +2067,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("General, composable programs under .toolchain/");
-    expect(s.sent[0]).toContain("## Validity and score");
+    expect(s.sent[0]).toContain("never a campaign task or answer file");
   });
 });
 
@@ -2086,7 +2103,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }),
         call("check_harness", {}),
         call("bash", {
-          command: "python3 -c 'import helper; print(helper.VALUE)'; pwd -P; head -1 HARNESS.md",
+          command:
+            "rm harness/.toolchain/lib/inspect.py; python3 -c 'import helper; print(helper.VALUE)'; pwd -P; head -1 HARNESS.md",
         }),
         call("edit", {
           path: GUIDE_PATH,
@@ -2122,7 +2140,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toContain(
-      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines (47 characters; no \"## Validity and score\" heading).\nYour files under .toolchain/: 6 files, 9 lines.\nFiles in harness/ carry 1 reference to campaign files (move adapters to .toolchain/host/; stripped on export) (lib/inspect.py).\nThe guide names 1 answer field (answer), with no`,
+      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines.\nYour files under .toolchain/: 6 files, 9 lines.\nThe guide names 1 answer field (answer); campaign solves and exported harnesses read it alike.\nPractice and comparisons refuse it: it ties .toolchain/lib/inspect.py to this campaign.`,
     );
     expect(calls[8]).not.toContain("Matches a practice task:");
     expect(calls[9]).toContain(String.raw`42\n`);
@@ -2169,7 +2187,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     await build({ ...s.request, id: `b-use-${s.scratch.slice(-6)}` });
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
-    expect(checked?.text).toContain("Practice use: hello 0/1, late (unpractised), run 1/1.\n");
+    expect(checked?.text).toContain(
+      "Practice use: run 1/1. Unused in practice: hello 0/1, late (unpractised).\n",
+    );
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).not.toContain("Practice use");
   }, 120_000);
@@ -2240,7 +2260,7 @@ describe("harness file checks and practice task mentions", () => {
         hostShebangs: 0,
         plainBins: 0,
         brokenLinks: 0,
-        campaignRefs: 0,
+        campaignRefFiles: [],
         filesWithKeys: 0,
       });
       expect(namedTasks(cleanInfo.written, tasks)).toEqual([]);
@@ -2293,7 +2313,6 @@ describe("harness file checks and practice task mentions", () => {
         hostShebangs: 1,
         plainBins: 1,
         brokenLinks: 1,
-        campaignRefs: 3,
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
         filesWithKeys: 2,
       });

@@ -1,13 +1,11 @@
 import { GAP_FLOOR, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
 import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
-import { HOST_ONLY } from "../harness/starter.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { INSTALLER_TOLD, type NetworkReach } from "../tools/command.ts";
-import { CONTEXT_OUTPUT_LIMIT } from "../../vendor/claude-mem/ContextBudget.ts";
-import { MEMORY_FILE } from "./memory.ts";
+import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 
 interface TaskPractice {
   readonly solves: readonly string[];
@@ -82,7 +80,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
 };
 
-const HANDOVER = `The next session starts in a fresh home reading only ${MEMORY_FILE} (plain file, newest-first up to ${String(CONTEXT_OUTPUT_LIMIT)} characters). Update it before calling finish.`;
+const HANDOVER = `The next session starts in a fresh home reading only ${MEMORY_FILE} (plain file, newest-first up to ${String(MEMORY_LIMIT)} characters). Update it before calling finish.`;
 
 export interface Used {
   readonly turns: number;
@@ -110,7 +108,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     `${GOAL} Measured tasks include unseen families; never name a task, copy its text or embed its answer in harness/.`,
     [
       'Use practice tasks to diagnose general gaps in method, tooling and deliverable verification: run `practice` (including `under: "reference"`) and inspect both tool calls AND delivered files side-by-side via `read_trace(solve, file=...)` (checking deliverable integrity, diagnostics, clarity and omitted requirements—especially when the objective includes judged criteria). Single solves are noisy; narrow practice-fitted recipes fail to transfer.',
-      `General, composable programs under .toolchain/ transfer across unseen tasks and external workspaces, and each spares every solve the turns of writing it afresh; prune stale prose. Keep \`agent/BUILT_AGENTS.md\` lean above \`${HOST_ONLY}\` (concise portable tool invocation and high-leverage verification habits, storing longer reference docs under \`.toolchain/\` for on-demand reading) and put all campaign paths (\`public/task.json\`, \`answer.json\`, \`submit\`), rule IDs and campaign wrappers strictly under \`${HOST_ONLY}\`, which export strips.`,
+      `General, composable programs under .toolchain/ transfer across unseen tasks and external workspaces, and each spares every solve the turns of writing it afresh; keep the programs practice solves run, and prune unused ones with stale prose. Keep \`agent/BUILT_AGENTS.md\` lean (concise portable tool invocation and high-leverage verification habits, storing longer reference docs under \`.toolchain/\` for on-demand reading). Campaign solves and exported harnesses run the same harness/, so each program takes as arguments the workspace files and deliverables it reads, never a campaign task or answer file.`,
       "",
       "The solver is pi's coding agent; harness/ (see HARNESS.md) holds `agent/tools-spec.json`, `.toolchain/` (relative paths/symlinks only, never your home path) and `agent/BUILT_AGENTS.md`. You may revise or rewrite from scratch, kept/ or starter; the solver always decides what it writes and submits.",
     ].join("\n"),

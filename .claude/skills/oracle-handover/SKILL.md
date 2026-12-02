@@ -67,7 +67,7 @@ Selectors:
 
 Flags:
 - `--whole` lifts the 6,000-character middle truncation.
-- `--minimal` prints each turn's words and one line a call (its tool and the first 200 characters of its arguments), with no results. A whole seat trace then fits a paste: on a 6-hour `jobstat` run, about 20–110 kB a seat, against 0.25–1.15 MB with results.
+- `--minimal` prints each turn's words, one line a call (its tool and the first 200 characters of its arguments), and the first 1,000 characters of each host tool's result (`check_harness`, `practice`, `compare`, `propose_tasks` and the like), since that is what the host told the seat; coding tools and `read_trace` keep no result. A whole seat trace then fits a paste: on a 6-hour `jobstat` run, about 30–170 kB a seat, against 0.25–1.15 MB with every result whole.
 
 `grab-traces.ts` alone does not redact; put its output through `document.ts` before it leaves the machine.
 

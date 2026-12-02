@@ -17,6 +17,7 @@ import {
   sidesOf,
   splitRubrics,
 } from "../studies/harness2/compare.ts";
+import { MAX_CHARS_PER_FILE } from "../studies/harness2/jobbench.ts";
 import {
   existsSync,
   mkdirSync,
@@ -472,9 +473,11 @@ const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
 // The scorer's question before its first rollout, python -m pip --version: this interpreter has one.
 if (args[0] === "-m") process.exit(0);
-// A wider cut's launch is python -c <driver> <judge.py> <cap> <judge.py's flags>; judgeExtract's has no cap.
-const capped = args[0] === "-c" && /^\\d+$/.test(args[3] ?? "");
-if (args[0] === "-c" && !capped) process.exit(1);
+// A judge's launch is python -c <driver> <judge.py> <cap> <judge.py's flags>, a wider cut's cap above
+// the default; judgeExtract's has no cap.
+const judging = args[0] === "-c" && /^\\d+$/.test(args[3] ?? "");
+const capped = judging && Number(args[3]) > ${String(MAX_CHARS_PER_FILE)};
+if (args[0] === "-c" && !judging) process.exit(1);
 if (capped) appendFileSync(${JSON.stringify(join(place, "capped.jsonl"))}, JSON.stringify(args) + "\\n");
 appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ judge: flag("--evaluated-model") }) + "\\n");
 const handed = JSON.parse(readFileSync(flag("--rubrics-file"), "utf8")).rubrics;

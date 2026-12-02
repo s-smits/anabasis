@@ -598,7 +598,9 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(cc?.uncutTaskCount).toBe(1);
     expect(cc?.baselineUncutRange).toEqual([50, 60]);
     expect(cc?.bestByDelta?.arm).toBe("cc-old");
-    expect(cc?.targetVerdict).toContain("below baseStarter band");
+    expect(cc?.targetVerdict).toContain(
+      "regressed vs best (cc-old, gap -40 > 27) within baseStarter band 28.3–81.7",
+    );
   });
 
   it("blocks primary bun run wri steps in lane-guard while permitting check, regressions, and 2-digit custom reports", () => {

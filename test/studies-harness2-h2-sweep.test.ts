@@ -275,7 +275,9 @@ describe("one Harness² k=1 sweep on a stand-in claude", () => {
  */
 const JUDGE_STAND_IN = `import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-const args = process.argv.slice(2);
+const given = process.argv.slice(2);
+// The judge's launch, python -c <driver> <judge.py> <cap> <flags>: judge.py's argv, as the driver sets it.
+const args = given[0] === "-c" && given.length > 4 ? [given[2], ...given.slice(4)] : given;
 const flag = (name) => args[args.indexOf(name) + 1];
 // The scorer's question before its first rollout, python -m pip --version, and its repair, python
 // -m ensurepip: this interpreter has no pip until ensurepip ran once.

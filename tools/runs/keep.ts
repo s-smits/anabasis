@@ -265,7 +265,7 @@ async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitM
     events: () => logEvents(run.path),
     stands: (events, now) => runState(run, events, processes(), now),
     last: () => lastRun(run),
-    fleet: async () => asGathered(await liveEverywhere("configured")),
+    fleet: async () => asGathered(await liveEverywhere()),
     read: readNotClosed,
     checkStart: (login, flags) => checkStart(run, rerun(flags, undefined), { login }),
     stop: () => stop([run.name, "--yes"]),

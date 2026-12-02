@@ -360,7 +360,7 @@ async function planned(machines: readonly Machine[], options: Options): Promise<
     const runner = runnerFinding(machine, facts, options);
     return [...toolFindings(machine, facts, options.tools), python, runner].filter((one) => one !== null);
   });
-  const live = found.flat().some(({ seats }) => seats) ? await liveEverywhere("configured") : null;
+  const live = found.flat().some(({ seats }) => seats) ? await liveEverywhere() : null;
   return machines.map((machine, index) => {
     const facts = read[index] ?? null;
     return {

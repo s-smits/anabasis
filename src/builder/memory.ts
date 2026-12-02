@@ -1,4 +1,3 @@
-import { CONTEXT_OUTPUT_LIMIT } from "../../vendor/claude-mem/ContextBudget.ts";
 import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "../meta/filesystem.ts";
 import { join } from "../meta/path.ts";
@@ -9,10 +8,11 @@ interface Kept {
 }
 
 export const MEMORY_FILE = "MEMORY.md";
+export const MEMORY_LIMIT = 10_000;
 
 const HEADER = [
   `Historical notes, model-authored and possibly stale: what earlier sessions of this campaign left in ${MEMORY_FILE},`,
-  `newest first, each under its session's id, as many as fit in ${String(CONTEXT_OUTPUT_LIMIT)} characters.`,
+  `newest first, each under its session's id, as many as fit in ${String(MEMORY_LIMIT)} characters.`,
   "Nothing here is checked by the host. Everything below this block is current and overrides it.",
 ].join("\n");
 
@@ -45,7 +45,7 @@ export function builderMemoryBlock(root: string, sessions: readonly string[]): s
     if (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
     const text = noteAt(join(folder, MEMORY_FILE));
     if (text === "") continue;
-    if (render([...shown, { session, text }]).length > CONTEXT_OUTPUT_LIMIT) {
+    if (render([...shown, { session, text }]).length > MEMORY_LIMIT) {
       if (shown.length === 0) shown.push({ session, text: within(text, roomFor(session)) });
       break;
     }
@@ -54,7 +54,7 @@ export function builderMemoryBlock(root: string, sessions: readonly string[]): s
   return shown.length === 0 ? "" : render(shown);
 }
 
-const roomFor = (session: string) => CONTEXT_OUTPUT_LIMIT - render([{ session, text: "" }]).length;
+const roomFor = (session: string) => MEMORY_LIMIT - render([{ session, text: "" }]).length;
 
 export function keepMemory(home: string, root: string, session: string): void {
   try {

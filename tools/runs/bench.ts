@@ -1,5 +1,5 @@
 /**
- * `bun run runs bench <run> [--bench <name>] [--as <label>] [--harness <kept>] [--baseline base|starter] [--login N] [--wait] [--yes]`
+ * `bun run runs bench <run> [--bench <name>] [--as <label>] [--harness <kept>] [--baseline base|starter] [--judge-effort <level>] [--login N] [--wait] [--yes]`
  * `bun run runs bench [--bench <name>] [--store <dir>] [--host <name>]`
  */
 import { UNAME_PLACES } from "#src/harness/place.ts";
@@ -42,6 +42,7 @@ export interface Plan {
   readonly held: string | null;
   readonly wait: boolean;
   readonly baseline: "base" | "starter";
+  readonly judged: string;
 }
 
 interface HeldAsOptions {
@@ -171,8 +172,8 @@ export function stepsOf(plan: Plan): Step[] {
   const stage = `"\${TMPDIR:-/tmp}"/${quoted(`ana-outside-read-${label}`)}`;
   const on = (says: string, script: string): Step => ({ says, command: shellOn(runner, script) });
   const piped = (host: Host | undefined, script: string) => shellOn(host, script).map(quoted).join(" ");
-  const reference = `${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}`;
-  const bare = `${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}`;
+  const reference = `${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${plan.judged}`;
+  const bare = `${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${plan.judged}`;
   const idle = `${sitting} status | head -n 1 | grep -qx idle`;
   const rolled = `${plan.store}/rolled-${label}.log`;
   const exported: Step[] = [
@@ -332,6 +333,7 @@ async function planOf(
     baseline?: string;
     bench?: string;
     harness?: string;
+    "judge-effort"?: string;
     login?: string;
     wait: boolean;
   },
@@ -376,7 +378,7 @@ async function planOf(
   }
   const { logins, why } =
     values.login === undefined
-      ? await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere("configured")))
+      ? await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()))
       : { logins: [values.login], why: "" };
   const [login] = logins;
   if (login === undefined) {
@@ -395,6 +397,7 @@ async function planOf(
     held,
     wait: values.wait,
     baseline,
+    judged: values["judge-effort"] === undefined ? "" : ` --judge-effort ${quoted(values["judge-effort"])}`,
   };
 }
 
@@ -409,6 +412,7 @@ export async function bench(args: readonly string[]): Promise<void> {
       host: { type: "string" },
       store: { type: "string" },
       harness: { type: "string" },
+      "judge-effort": { type: "string" },
       login: { type: "string" },
       wait: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },

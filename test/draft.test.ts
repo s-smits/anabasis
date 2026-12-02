@@ -57,6 +57,8 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-")));
 const STEM = `test-draft-${String(runtimeProcess.pid)}`;
 const campaigns: string[] = [];
 
+const SOUND_AUDIT: DraftAuditFinding = { verdict: "sound", findings: [], summary: "sound", probes: [] };
+
 const referee =
   (audit: (target: DraftAuditCase, reader: Reader) => DraftAuditFinding) =>
   async (reader: Reader, target: DraftAuditCase): Promise<DraftAuditFinding> => {
@@ -909,7 +911,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     }
   });
 
-  it("audits up to two passes using reviewer.effort, stops early on sound/skipped, and skips when no reviewer is configured", async () => {
+  it("audits every replay-clean draft using reviewer.effort, stops on sound/skipped, and skips when no reviewer is configured", async () => {
     const defectName = `${STEM}-audit-defect`;
     const seenPasses: {
       effort: string;
@@ -945,8 +947,8 @@ describe.concurrent("campaign draft lifecycle", () => {
       draftCommand(
         [...opened(replayName, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "5"],
         // Five puts: audit 1 flags the first hole, and its repeat is blocked by the free probe replay;
-        // the second hole passes replay and audit 2 flags it; its repeat is blocked by replay past
-        // `MAX_DRAFT_AUDITS`; SOUND stands.
+        // the second hole passes replay and audit 2 flags it; its repeat is blocked by replay; SOUND
+        // passes replay and stands only on audit 3, so no checker freezes unread.
         putting(holeOne, holeOne, holeTwo, holeTwo, SOUND),
         referee((target) => {
           replayCalls.push({
@@ -954,6 +956,7 @@ describe.concurrent("campaign draft lifecycle", () => {
             verifiedFixed: target.verifiedFixed,
             prior: target.priorFindings,
           });
+          if (target.pass === 3) return SOUND_AUDIT;
           const hole = target.pass === 1 ? "hole1" : "hole2";
           return {
             verdict: "defects",
@@ -990,7 +993,7 @@ describe.concurrent("campaign draft lifecycle", () => {
           putting(SOUND),
           referee(() => {
             calls += 1;
-            return { verdict: "sound", findings: [], summary: "sound", probes: [] };
+            return SOUND_AUDIT;
           }),
         );
         expect(calls).toBe(1);
@@ -1014,7 +1017,7 @@ describe.concurrent("campaign draft lifecycle", () => {
             putting(SOUND),
             referee((_, reader) => {
               readers.push(`${reader.model.provider}/${reader.model.id}@${reader.effort}`);
-              return { verdict: "sound", findings: [], summary: "sound", probes: [] };
+              return SOUND_AUDIT;
             }),
           );
         }
@@ -1030,7 +1033,7 @@ describe.concurrent("campaign draft lifecycle", () => {
             calls += 1;
             return calls === 1
               ? { verdict: "skipped", findings: [], summary: "draft audit recorded no verdict", probes: [] }
-              : { verdict: "sound", findings: [], summary: "sound", probes: [] };
+              : SOUND_AUDIT;
           },
         );
         expect(calls).toBe(2);
@@ -1059,18 +1062,22 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(3);
+    expect(seenPasses).toHaveLength(4);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses[2]?.pass).toBe(3);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3, 4]);
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
-    // Deterministic $0 probe replay blocks unfixed revisions without spending an LLM pass and gates post-cap drafts too.
+    // Deterministic $0 probe replay blocks unfixed revisions without spending an LLM pass.
     expect(replayed).toMatchObject({ ended: "stands", puts: 5 });
-    expect(replayCalls).toHaveLength(2);
+    expect(replayCalls).toHaveLength(3);
+    expect(replayCalls[2]?.verifiedFixed).toEqual([
+      expect.stringContaining("hole1 passed"),
+      expect.stringContaining("hole2 passed"),
+    ]);
     expect(replayCalls[0]).toEqual({ pass: 1, verifiedFixed: [], prior: [] });
     expect(replayCalls[1]?.pass).toBe(2);
     expect(replayCalls[1]?.prior).toEqual([]);
@@ -1102,10 +1109,10 @@ describe.concurrent("campaign draft lifecycle", () => {
       putting(holeTwo, SOUND),
       referee(() => {
         restartAudits += 1;
-        return { verdict: "sound", findings: [], summary: "should not run", probes: [] };
+        return SOUND_AUDIT;
       }),
     );
-    expect(restartAudits).toBe(0);
+    expect(restartAudits).toBe(1);
     expect(draftOf(read(restartLog))).toEqual(SOUND);
     const restartCalls = read(restartLog).filter(({ kind }) => kind === "draft.call");
     expect(
@@ -1127,12 +1134,19 @@ describe.concurrent("campaign draft lifecycle", () => {
         probeRows: [],
       });
     }
+    const unverifiedSeen: (readonly string[] | undefined)[] = [];
     await draftCommand(
       [...unverifiedArgs, "--session", "d-2", "--tries", "1"],
       putting(SOUND),
-      referee(() => ({ verdict: "sound", findings: [], summary: "should not run", probes: [] })),
+      referee((target) => {
+        unverifiedSeen.push(target.priorFindings);
+        return SOUND_AUDIT;
+      }),
     );
-    expect(draftOf(read(unverifiedLog))).toBeNull();
+    expect(
+      unverifiedSeen.map((prior) => prior?.filter((f) => f.includes("missing probe row")).length),
+    ).toEqual([3]);
+    expect(draftOf(read(unverifiedLog))).toEqual(SOUND);
 
     const rewriteName = `${STEM}-audit-unverified-pass`;
     const rewriteLog = campaignLog(rewriteName);

@@ -6,7 +6,7 @@ Two mechanisms stay on a clock: each is cut unless the next two fresh campaigns 
 
 - **Decision it must move:** a real check defect fixed before the freeze because a draft audit found it: a `defects` finding (`referee.draft`) whose cited probe or check, re-run by hand on the admitted controls of the draft that stands, shows a wrong answer passing or a right one refused in the refused draft and not in the frozen one.
 - **Reader:** `referee.draft` events by verdict; the refused draft in the Examiner's `draft.call` trace (its `draft_exam` arguments and refusal text) beside the `exam.drafted` that stands. A `defects` audit refuses the put, so a later `exam.drafted` alone proves nothing. `replayDraftProbes` outcomes reach the log only as that refusal text; no event carries `stillBroken` or `verifiedFixed`.
-- **Cut when:** the two runs together hold 0 such vetted fixes. The draft audit, its prompt section, `replayDraftProbes` and `MAX_DRAFT_AUDITS` then go as one strand.
+- **Cut when:** the two runs together hold 0 such vetted fixes. The draft audit, its prompt section and `replayDraftProbes` then go as one strand.
 - **Keep when:** at least one vetted fix.
 - **Archive baseline:** 8 `referee.draft` events across 304 archived logs: 5 `defects`, 2 `sound`, 1 `skipped`.
 

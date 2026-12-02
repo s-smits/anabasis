@@ -451,6 +451,7 @@ describe("the provider's named reset", () => {
       ["Rate limit reached. Please try again in 1h2m3.5s.", 3_723_500],
       ["Rate limit reached. Please try again in 120ms.", 120],
       ["You've hit your usage limit. Try again in 2 days 3 hours.", 183_600_000],
+      ["You have hit your ChatGPT usage limit (plus plan). Try again in ~285 min.", 17_100_000],
       ["usage limit: try again in 4 minutes and 30 seconds", 270_000],
       ['{"type":"usage_limit_reached","resets_in_seconds":5400}', 5_400_000],
       ["429 rate limit exceeded; Retry-After: 30", 30_000],

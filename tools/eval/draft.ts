@@ -15,7 +15,7 @@ import { type Limits, recordCondition } from "#src/kernel/condition.ts";
 import { objectiveLine } from "#src/kernel/contract.ts";
 import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import { checkerVerdict, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import {
   type CalibrationRun,
   type DraftAuditCase,
@@ -87,12 +87,14 @@ function loggedCalibration(log: string): Map<string, CalibrationRun> {
       if (row.outcome === "non-result") continue;
       const solve = isString(row.solve) ? row.solve : undefined;
       const judged = solve === undefined ? undefined : verdicts.get(solve);
+      const recordedVerdict = asRecord(row.verdict);
       out.set(row.cacheKey, {
         taskId: row.taskId,
         ...keyIfDefined("solve", solve),
         cacheKey: row.cacheKey,
         outcome: row.outcome,
-        verdict: judged?.checker ?? null,
+        verdict:
+          (recordedVerdict === null ? null : checkerVerdict(recordedVerdict)) ?? judged?.checker ?? null,
         ...keyIfDefined("answer", judged?.answer),
         ...keyIfDefined(
           "files",
@@ -127,7 +129,13 @@ function cachedCalibrator(log: string, runOne: DraftCalibrator): DraftCalibrator
         prior.answer === undefined
           ? prior.verdict
           : await seen.verify(task, prior.answer, signal, prior.files);
-      hits.set(task.taskId, { ...prior, taskId: task.taskId, verdict });
+      const outcome =
+        prior.answer === undefined || verdict === null
+          ? prior.outcome
+          : verdict.kind === "pass" || verdict.kind === "fail"
+            ? verdict.kind
+            : "non-result";
+      hits.set(task.taskId, { ...prior, taskId: task.taskId, outcome, verdict });
     }
     if (missing.length > 0) {
       const byTask = new Map(missing.map((task) => [task.taskId, task]));

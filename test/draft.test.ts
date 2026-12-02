@@ -34,7 +34,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
+import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -84,11 +84,12 @@ const referee =
       probeRows: result.probes,
       ...keysIf((target.calibration?.length ?? 0) > 0, () => ({
         calibration: (target.calibration ?? []).map(
-          ({ taskId, solve, cacheKey, outcome, turns, seconds }) => ({
+          ({ taskId, solve, cacheKey, outcome, verdict, turns, seconds }) => ({
             taskId,
             ...keyIfDefined("solve", solve),
             ...keyIfDefined("cacheKey", cacheKey),
             outcome,
+            ...keyIfNotNull("verdict", verdict),
             turns,
             seconds,
           }),
@@ -1419,6 +1420,7 @@ describe.concurrent("campaign draft lifecycle", () => {
         'export const checks = { "check-product": (req) => req.artifact.answer === "hole1" || req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
     };
     const seenCalVerdicts: (string | undefined)[][] = [];
+    const seenCalOutcomes: string[][] = [];
     const calibratedBatches: string[][] = [];
     const log = campaignLog(name);
     await draftCommand(
@@ -1426,6 +1428,7 @@ describe.concurrent("campaign draft lifecycle", () => {
       putting(holeOne, SOUND),
       referee((target) => {
         seenCalVerdicts.push((target.calibration ?? []).map((cal) => cal.verdict?.kind));
+        seenCalOutcomes.push((target.calibration ?? []).map((cal) => cal.outcome));
         if (target.pass === 1) {
           return {
             verdict: "defects",
@@ -1457,7 +1460,15 @@ describe.concurrent("campaign draft lifecycle", () => {
             const verdict = await seen.verify(task, answer);
             const solve = `cal-${task.taskId}`;
             append(log, "verdict", { solve, task: task.taskId, kind: verdict.kind, answer });
-            return { taskId: task.taskId, solve, outcome: "pass", verdict, answer, turns: 4, seconds: 12 };
+            return {
+              taskId: task.taskId,
+              solve,
+              outcome: verdict.kind === "pass" ? "pass" : "fail",
+              verdict,
+              answer,
+              turns: 4,
+              seconds: 12,
+            };
           }),
         );
       },
@@ -1465,6 +1476,10 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(calibratedBatches).toEqual([["ex-001", "ex-002", "ex-003"], ["ex-002"]]);
     expect(seenCalVerdicts).toEqual([
       ["pass", undefined, "pass"],
+      ["fail", "fail", "fail"],
+    ]);
+    expect(seenCalOutcomes).toEqual([
+      ["pass", "non-result", "pass"],
       ["fail", "fail", "fail"],
     ]);
 
@@ -1496,12 +1511,6 @@ describe.concurrent("campaign draft lifecycle", () => {
         turns: 4,
         billed: 99,
       });
-      append(log, "verdict", {
-        solve: solveId,
-        task: taskId,
-        kind: "pass",
-        answer: { answer: "12" },
-      });
     }
     const events = read(log);
     expect(calibratedTasks(events)).toEqual(new Set(["ex-001", "ex-002", "ex-003"]));
@@ -1509,10 +1518,16 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(practiceRan(events)).toEqual([]);
     expect(solverLast(events)).toBeNull();
     expect(supplyOf(events).billed).toBeNull();
-    expect(taskHistory(events, []).reviews).toContain(
-      "Draft calibration (baseStarter on 3 quarantined examples): 3/3 valid; turns 4.",
-    );
     const campaign = await openCampaign(packNamed({ name }));
     expect(ungated(campaign, events)).toEqual([]);
+    const history = taskHistory(
+      events,
+      [...campaign.packages()].map(([, task]) => task),
+    );
+    expect(history.groups).toEqual([]);
+    expect(history.metrics.tasks).toEqual([]);
+    expect(history.reviews).toContain(
+      "Draft calibration (baseStarter on 3 quarantined examples): 0/3 valid; turns 4.",
+    );
   });
 });

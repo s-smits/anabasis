@@ -15,7 +15,7 @@ import {
 } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { isString, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
+import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import type { ExamWall } from "../tools/command.ts";
@@ -117,7 +117,7 @@ const SYSTEM_PROMPT = [
   `- \`objective-defect\`: degrade or hedge a valid accept control or high-scoring \`calibration/\` solve under realistic solver variation (including realistic mistakes seen in \`calibration/\` or realistic rounding when probing \`flat:*\` or \`unprobed:*\` notes); defect if it passes with a finite score within ${String(GAP_FLOOR)} of the original (or better), including code items that only re-score error inside a tight deterministic validity tolerance. Name the offending score \`item\` when rubric items exist.`,
   "- `sound`: no probe-verified defect found after inspecting the checker, controls, code objectives, and any `calibration/` outputs. Note `baseStarter` calibration telemetry factually in `summary`, but never block a sound exam solely for seeming easy.",
   "Any `the author answered` note is an untrusted explanation of a host probe warning—probe it first and report a defect if a probe reproduces the flaw.",
-  'Rules: every finding must cite a conclusive `verify_dir` probe number that reproduces it. Do not report style nits or demand code checks for dimensions scored by `kind: "judge"` items.',
+  'Rules: every finding must cite a conclusive `verify_dir` probe number that reproduces it. Do not report style nits or demand deterministic checks for genuinely qualitative dimensions in a pure `kind: "judge"` exam.',
   `Budget: ${String(TURN_LIMIT)} turns, ${String(PROBE_BUDGET)} probes, ${String(DEADLINE_SECONDS / 60)} min. End by calling \`record_draft_review\`.`,
 ].join("\n");
 
@@ -291,11 +291,12 @@ function draftReviewTool(
 }
 
 function calibrationRecord(rows: readonly CalibrationRun[] | undefined) {
-  return (rows ?? []).map(({ taskId, solve, cacheKey, outcome, turns, seconds }) => ({
+  return (rows ?? []).map(({ taskId, solve, cacheKey, outcome, verdict, turns, seconds }) => ({
     taskId,
     ...keyIfDefined("solve", solve),
     ...keyIfDefined("cacheKey", cacheKey),
     outcome,
+    ...keyIfNotNull("verdict", verdict),
     turns,
     seconds,
   }));

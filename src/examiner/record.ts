@@ -11,9 +11,16 @@ import {
   type Reported,
   type Standing,
 } from "../kernel/reports.ts";
-import { ranUnder, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
+import {
+  calibratedTasks,
+  checkerVerdict,
+  ranUnder,
+  solvesIn,
+  standsOf,
+  verdictsOf,
+} from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
+import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task, type Verdict } from "../kernel/verify.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
@@ -390,15 +397,26 @@ function calibrationLine(events: readonly LogEvent[]): string | null {
   }
   if (latest.size === 0) return null;
   const verdicts = verdictsOf(events);
+  const reverified = new Map<string, Verdict>();
+  for (const {
+    event: { data },
+  } of eventsOf(events, "referee.draft")) {
+    for (const raw of Array.isArray(data.calibration) ? data.calibration : []) {
+      const row = asRecord(raw);
+      const parsed = row === null ? null : checkerVerdict(asRecord(row.verdict) ?? {});
+      if (row !== null && isString(row.solve) && parsed !== null) reverified.set(row.solve, parsed);
+    }
+  }
+  const checkerOf = (id: string) => reverified.get(id) ?? verdicts.get(id)?.checker ?? null;
   const rows = [...latest.values()];
-  const valid = rows.filter(({ id }) => verdicts.get(id)?.checker?.kind === "pass").length;
+  const valid = rows.filter(({ id }) => checkerOf(id)?.kind === "pass").length;
   const objs = rows.flatMap(({ id }) => {
-    const val = objectiveOf(verdicts.get(id)?.checker);
+    const val = objectiveOf(checkerOf(id));
     return val === null ? [] : [val];
   });
   const byItem = new Map<string, number[]>();
   for (const { id } of rows) {
-    for (const [item, val] of Object.entries(scoresOf(verdicts.get(id)?.checker) ?? {})) {
+    for (const [item, val] of Object.entries(scoresOf(checkerOf(id)) ?? {})) {
       byItem.set(item, [...(byItem.get(item) ?? []), val]);
     }
   }
@@ -437,6 +455,7 @@ export function taskHistory(
   const starterTraces = starterTracesOf(events);
   const faulted = faultedOf(events);
   const flagged = flaggedOf(events);
+  const calibrated = calibratedTasks(events);
   const setting = events.findLast(({ kind }) => kind === "campaign.setting")?.data.modelTurns;
   const budget = isNumber(setting) ? setting : undefined;
   const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
@@ -454,7 +473,13 @@ export function taskHistory(
   for (const { taskId, family } of tasks) {
     const version = proposals.get(taskId)?.version ?? "";
     const state = states.get(version);
-    if (state === "refused" || compared?.has(version) === false) continue;
+    if (
+      state === "refused" ||
+      (state === undefined && calibrated.has(taskId)) ||
+      compared?.has(version) === false
+    ) {
+      continue;
+    }
     const block = blockOf(state, pool.outcomes.get(version));
     if (block !== "practice") listed.push(version);
     const plain = block === "practice" || block === "earlier-reference" || block === "faulted";

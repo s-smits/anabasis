@@ -40,7 +40,7 @@ export function systemPrompt(objective?: ObjectiveRule): string {
 - Before proposing, confirm no input file leaks hints or verdicts, no task reduces to a textbook gimmick, and every referenced file/table is present and consistent.
 - ${UNHELD} ${FAIR}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWrite above the highest grade the reference answers cleanly on validity and code items (or on judged criteria where an exam has no code items), relying on reproducible domain difficulty rather than single-draw noise. Use \`retire_tasks\` to remove broken or ceiling-saturated tasks and replace them with harder tasks in the same session.`,
-    "## Session Flow\nPropose tasks in rounds via `propose_tasks`, read gate feedback, and call `finish` when done.",
+    "## Session Flow\nPropose tasks in small verified rounds via `propose_tasks`, read gate feedback, and call `finish` when done. Prioritise structural depth and verification over volume: finish cleanly once remaining turns would force rushed, templated, or unverified drafts.",
   ].join("\n\n");
 }
 

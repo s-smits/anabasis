@@ -12,15 +12,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { buildImportGraph, parsedSources } from "../tools/oxlint/tree-ast.ts";
-import { identitiesWithoutOwner } from "../tools/oxlint/tree-identity.ts";
-import {
-  constantParameters,
-  deadExports,
-  duplicateFunctions,
-  duplicateTypes,
-  unusedFields,
-  unusedReexports,
-} from "../tools/oxlint/tree-structure.ts";
+import { deadExports, unusedReexports } from "../tools/oxlint/tree-structure.ts";
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 
 function parsed(entries: Record<string, string>) {
@@ -74,97 +66,9 @@ describe("AST structural simplify scans", () => {
       "`b` is re-exported here and no file imports it from this module",
     ]);
   });
-
-  it("flags never-passed optional and always-constant literal parameters unless escaped or re-exported", () => {
-    const files = parsed({
-      "src/lib.ts": [
-        'export function opt(x: number, flag = "auto") { return `${String(x)}:${flag}`; }',
-        "export function fixed(x: number, tag: string) { return `${String(x)}:${tag}`; }",
-        "export function escaped(x: number, tag = 'a') { return `${String(x)}:${tag}`; }",
-        "export function forwarded(x: number, tag: string) { return `${String(x)}:${tag}`; }",
-      ].join("\n"),
-      "src/fwd.ts": 'export { forwarded } from "./lib.ts";\n',
-      "src/use.ts": [
-        'import { escaped, fixed, forwarded, opt } from "./lib.ts";',
-        'export const r = [opt(1), opt(2), fixed(1, "land"), fixed(2, "land"), fixed(3, "land")];',
-        'export const f = [forwarded(1, "land"), forwarded(2, "land"), forwarded(3, "land")];',
-        "export const cb = [1, 2].map((n) => escaped(n));",
-        "export const ref = escaped;",
-      ].join("\n"),
-    });
-    const findings = constantParameters(files, files, buildImportGraph(files));
-    expect(findings.map((one) => one.detail).toSorted()).toEqual([
-      '`fixed` parameter `tag` is always "land" across 3 calls; inline it',
-      "`opt` parameter `flag` is never passed across 2 calls; drop it",
-    ]);
-  });
-
-  it("detects identical types and functions while distinguishing types, regexes, unaries, and parameter patterns", () => {
-    const files = parsed({
-      "src/one.ts": [
-        "interface Alpha { ok: boolean; reason: string | null; path: string; digest: string | null; }",
-        "interface SameNamesA { a: string; b: number; c: boolean; d: string; }",
-        "const fmtA = ({ wins, losses, ties }: { wins: number; losses: number; ties: number }) =>",
-        "  `${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;",
-        "const fmtDiffDestructureA = ({ wins, losses, ties }: { wins: number; losses: number; ties: number }) =>",
-        "  `${String(wins)}-${String(losses)}-${String(ties)}`;",
-        "const regexA = (text: string) => text.split(/,/u).map((part) => part.trim()).filter(Boolean);",
-        "const unaryA = (values: number[]) => values.map((n) => -n).filter((n) => n !== 0);",
-        'const defaultA = (parts: string[], sep = ",") => parts.map((p) => p.trim()).join(sep);',
-      ].join("\n"),
-      "src/two.ts": [
-        "interface Beta { digest: string | null; path: string; ok: boolean; reason: string | null; }",
-        "interface SameNamesB { a: number; b?: string; c: boolean; d: string; }",
-        "const fmtB = ({ wins, losses, ties }: { wins: number; losses: number; ties: number }) =>",
-        "  `${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;",
-        "const fmtDiffDestructureB = ({ left, right, mid }: { left: number; right: number; mid: number }) =>",
-        "  `${String(left)}-${String(right)}-${String(mid)}`;",
-        "const regexB = (text: string) => text.split(/;+/u).map((part) => part.trim()).filter(Boolean);",
-        "const unaryB = (values: number[]) => values.map((n) => +n).filter((n) => n !== 0);",
-        'const defaultB = (parts: string[], sep = ";") => parts.map((p) => p.trim()).join(sep);',
-      ].join("\n"),
-    });
-    expect(duplicateTypes(files)).toHaveLength(1);
-    const dupFns = duplicateFunctions(files);
-    expect(dupFns).toHaveLength(1);
-    expect(dupFns[0]?.detail).toContain("`fmtA`");
-  });
-
-  it("finds unread AST fields of four or more characters and skips model IDs in identitiesWithoutOwner", () => {
-    const files = parsed({
-      "src/a.ts": [
-        "export interface Rec { readonly id: string; readonly live: number; readonly orphanField: boolean; }",
-        'export const model = "claude/claude-opus-5-5";',
-        'export const file = "bundle/verdicts.jsonl";',
-      ].join("\n"),
-      "src/b.ts": [
-        'export const other = "claude/claude-opus-5-5";',
-        'export const same = "bundle/verdicts.jsonl";',
-        "export const live = 1;",
-      ].join("\n"),
-    });
-    const counts = new Map<string, number>();
-    for (const file of files.values()) {
-      for (const word of file.text.match(/[A-Za-z_$][\w$]*/gu) ?? []) {
-        counts.set(word, (counts.get(word) ?? 0) + 1);
-      }
-    }
-    expect(unusedFields(files, counts).map((one) => one.detail)).toEqual([
-      "`orphanField` is declared and never spelled again",
-    ]);
-    expect(identitiesWithoutOwner(files).map((one) => one.detail)).toEqual([
-      "`bundle/verdicts.jsonl` is spelled in 2 files and `file` in src/a.ts already names it",
-    ]);
-  });
 });
 
 const STAGED_SLOP = join(import.meta.dir, "..", "tools/oxlint/staged-slop.ts");
-const BLOCK = [
-  "  const text = await Bun.file(path).text();",
-  String.raw`  const rows = text.split("\n").filter(Boolean);`,
-  "  const trimmed = rows.map((row) => row.trim());",
-  '  return trimmed.filter((row) => row !== "#");',
-];
 const SLOP_FILES = {
   "tools/a.ts": [
     'import { readRows } from "./b.ts";',
@@ -173,14 +77,7 @@ const SLOP_FILES = {
     "  return 2;",
     "}",
   ],
-  "tools/b.ts": ["export async function readRows(path: string): Promise<string[]> {", ...BLOCK, "}"],
-  "tools/c.ts": [
-    'import { readRows } from "./b.ts";',
-    "export async function other(path: string): Promise<string[]> {",
-    "  console.log(readRows);",
-    ...BLOCK,
-    "}",
-  ],
+  "tools/b.ts": ["export function readRows(): number {", "  return 1;", "}"],
 };
 const slopRoot = mkdtempSync(join(tmpdir(), "ana-staged-slop-"));
 const slopTemplate = join(slopRoot, "template");
@@ -229,7 +126,6 @@ const tallyOf = (elsewhere: number): string =>
   `1 sites touch the lines this commit changes; ${elsewhere} more sit elsewhere in the files it stages.`;
 const CLEAN = { status: 0, sites: [], tally: null };
 const EXPORT_LINE = { status: 1, sites: ["no-unused-export tools/a.ts:3"], tally: tallyOf(1) };
-const BLOCK_PLACE = { status: 1, sites: ["no-duplicate-block tools/b.ts:2"], tally: tallyOf(2) };
 
 describe("the pre-commit slop gate over a fixture repository's staged lines", () => {
   it.each([
@@ -242,10 +138,6 @@ describe("the pre-commit slop gate over a fixture repository's staged lines", ()
       { staged: [["tools/a.ts", 4]], unstaged: [["tools/a.ts", 3]] },
       EXPORT_LINE,
     ],
-    ["the line before a duplicate's second place", { staged: [["tools/c.ts", 3]] }, CLEAN],
-    ["that place's first line", { staged: [["tools/c.ts", 4]] }, BLOCK_PLACE],
-    ["that place's last line", { staged: [["tools/c.ts", 7]] }, BLOCK_PLACE],
-    ["the line after that place", { staged: [["tools/c.ts", 8]] }, CLEAN],
     [
       "a new file nothing imports",
       { added: "tools/d.ts" },

@@ -1,4 +1,3 @@
-import type { RuleExample } from "./rule-examples.ts";
 import { existsSync, readFileSync } from "../../src/meta/filesystem.ts";
 import { dirname, join } from "../../src/meta/path.ts";
 import { AUTHORED_ROOTS, corpus } from "../loc/source-policy.ts";
@@ -10,21 +9,10 @@ import {
   siteId,
   TREE_RULE_PREFIX,
 } from "./not-slop-ledger.ts";
+import type { RuleExample } from "./rule-examples.ts";
 import { buildImportGraph, isTestPath, parsedSources } from "./tree-ast.ts";
-import { copiedBlocks } from "./tree-copied-block.ts";
-import { crossedArguments } from "./tree-crossed-argument.ts";
-import { identitiesWithoutOwner } from "./tree-identity.ts";
-import { implicitStateFindings } from "./tree-implicit-state.ts";
-import { overwrittenKeys } from "./tree-overwritten-key.ts";
 import { envExamples, staleReferences } from "./tree-stale-reference.ts";
-import {
-  constantParameters,
-  deadExports,
-  duplicateFunctions,
-  duplicateTypes,
-  unusedFields,
-  unusedReexports,
-} from "./tree-structure.ts";
+import { deadExports, unusedReexports } from "./tree-structure.ts";
 
 type TreeFindingKind = keyof typeof TREE_FINDING_ARGUMENTS;
 
@@ -48,38 +36,14 @@ export const TREE_FINDING_ARGUMENTS = {
     "An exported function or class that its own module never uses and that only tests import. Nothing in production executes it, so its tests prove no live path. Delete both, or wire it into production.",
   "no-unused-reexport":
     'A re-export (`export { a } from "./owner.ts"`, or `export { a }` of an imported binding) that no other module imports from this forwarder. Delete the unused forward. Package `index` files and `node:` forwards are skipped.',
-  "no-unused-field":
-    "A field declared in an interface or object type (at least four characters) that no file in the repository spells again. Nothing reads or writes it: delete the dead field.",
-  "no-constant-parameter":
-    "An exported function whose optional parameter is never passed across all callers, or whose required parameter receives the exact same literal across three or more calls (and never escapes as a callback or spread). Remove the dead configurability and inline the invariant value.",
-  "no-duplicate-function":
-    "A top-level production helper function whose normalized AST body (at least 22 tokens) is identical across two or more files. Give the helper one owner and import it.",
-  "no-duplicate-type":
-    "A top-level interface or object type alias (at least four fields) with the exact same field set declared in two or more production files. Share one authoritative type.",
-  "no-duplicate-block":
-    "Two or more consecutive statements (at least four lines and 84 tokens) written out at two or more places once local names and literals are abstracted away. Extract one owner both places call.",
-  "no-unowned-identity":
-    "A repository path, artifact filename, or versioned schema tag spelled as a literal in two or more files without a shared constant owner. Import the owner constant or declare one. Type nodes, `satisfies` tables, and `as const` lists read with `typeof` are skipped.",
   "no-superseded-schema-tag":
     "A `name/vN` tag spelled in a production file while another production file spells a later version of it. Drop the obsolete reader branch.",
   "no-unused-module":
     "A module no file imports, spawns, or names in source, scripts, hooks, workflows, or docs. Delete it, or wire it where it runs.",
   "no-test-only-module":
     "A production module that only tests import or name. Delete it with its tests, or import it where production needs it.",
-  "no-overwritten-key":
-    "A key a caller passes in an object argument to a function that spreads that parameter and unconditionally overwrites the same key, so the caller's value is silently ignored. Remove the dead key or honour it in the callee.",
-  "no-transposed-argument":
-    "A cross-file call whose arguments are swapped or rotated relative to the callee's parameter names (`copyTree(destination, source)` against `copyTree(source, destination)`). Fix the argument order or binding name.",
   "no-stale-reference":
     "A backticked repository path in Markdown or a TypeScript comment that names no file or directory, or an `ANA_*` setting documented in `.env*.example`, AGENTS.md, or a SKILL.md that no code or script reads. Point live docs at the current path or cite `<sha>:path` for history.",
-  "no-scattered-state-literals":
-    "A declared exported state set (union of string literals, `as const`, string `enum`, `Set`, or discriminated union tags) whose values two or more other files hand-group into subsets. Name each grouping as a predicate or table in the owner and call it.",
-  "no-repeated-external-read":
-    "One function or module top level performs the same external command, file read, directory listing, or fetch twice on one call path. Read once where the paths join and pass the result down.",
-  "no-duplicate-derivation":
-    "A domain expression or array scan that re-derives by hand a fact an exported function in another file already computes and returns. Call the owning function instead.",
-  "require-exhaustive-mapping":
-    "A lookup `Map` read with a computed key that maps most or all of a declared set without a type holding it exhaustive. Build it from `Object.entries({ ... } satisfies Record<Union, Value>)` so the compiler checks every member.",
 } as const;
 
 export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly RuleExample[]>> = {
@@ -104,79 +68,23 @@ export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly Ru
       after: 'import { evalHeadroom } from "./room.ts";',
     },
   ],
-  "no-unused-field": [
-    {
-      before: "interface Slot {\n  readonly id: string;\n  readonly rankHint: number;\n}",
-      after: "interface Slot {\n  readonly id: string;\n}",
-    },
-  ],
-  "no-constant-parameter": [
-    {
-      before: 'export function hold(lock: string, owner = "land"): string {\n  return `${lock}:${owner}`;\n}',
-      after: "export function hold(lock: string): string {\n  return `${lock}:land`;\n}",
-    },
-  ],
-  "no-duplicate-function": [
-    {
-      before:
-        'const nonblank = (text: string): number => text.split("\\n").filter((line) => line.trim() !== "").length;',
-      after: 'import { countNonBlank } from "./nonblank-loc.ts";\nexport const lines = countNonBlank(text);',
-    },
-  ],
-  "no-duplicate-type": [
-    {
-      before:
-        "export interface LinuxSupport {\n  ok: boolean;\n  path: string;\n  digest: string;\n  reason: string;\n}",
-      after: 'import type { WallSupport } from "./support.ts";\nexport type LinuxSupport = WallSupport;',
-    },
-  ],
-  "no-duplicate-block": [
-    {
-      before:
-        'const text = await Bun.file(path).text();\nconst rows = text.split("\\n").filter(Boolean);\nreturn rows.map((row) => parseRow(row));',
-      after:
-        'export async function rowsAt(path: string): Promise<Row[]> {\n  const text = await Bun.file(path).text();\n  return text.split("\\n").filter(Boolean).map(parseRow);\n}',
-    },
-  ],
-  "no-unowned-identity": [
-    {
-      before: 'const verdicts = join(folder, "verdicts.jsonl");',
-      after:
-        'import { VERDICTS_FILE } from "../../src/kernel/log.ts";\nconst verdicts = join(folder, VERDICTS_FILE);',
-    },
-  ],
   "no-superseded-schema-tag": [
     {
-      before: 'const current = row.schema === "trace-row/v1" || row.schema === TRACE_ROW;',
-      after: "const current = row.schema === TRACE_ROW;",
+      before:
+        'if (record.schema === "receipt/\u00761" || record.schema === "receipt/\u00762") return record;',
+      after: 'if (record.schema === "receipt/\u00762") return record;',
     },
   ],
   "no-unused-module": [
     {
-      before: "export async function replay(): Promise<void> {\n  await run(REPLAY);\n}",
-      after: 'import { replay } from "./replay.ts";\nawait replay();',
+      before: "export function draftHelpers(): number {\n  return 1;\n}",
+      after: 'import { draftHelpers } from "./draft-helpers.ts";\nexport const ready = draftHelpers();',
     },
   ],
   "no-test-only-module": [
     {
-      before:
-        "export function degenerate(schema: Schema): boolean {\n  return schema.fields.length === 0;\n}",
-      after:
-        'import { degenerate } from "./degeneracy.ts";\nif (degenerate(schema)) throw new Error("empty schema");',
-    },
-  ],
-  "no-overwritten-key": [
-    {
-      before: 'export const listTool = tool({ name: "list", executionMode: "sequential", execute });',
-      after: 'export const listTool = tool({ name: "list", execute });',
-    },
-  ],
-  "no-transposed-argument": [
-    {
-      before:
-        'import { roundDir } from "./rounds.ts";\nexport const trail = (campaign: string, round: string) => join(roundDir(round, campaign), "trail.jsonl");',
-      after:
-        'import { roundDir } from "./rounds.ts";\nexport const trail = (campaign: string, round: string) => join(roundDir(campaign, round), "trail.jsonl");',
+      before: 'export function onlyTestReads(): string {\n  return "ok";\n}',
+      after: 'import { onlyTestReads } from "./helper.ts";\nexport const status = onlyTestReads();',
     },
   ],
   "no-stale-reference": [
@@ -187,33 +95,6 @@ export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly Ru
     {
       before: "// # \u0041NA_CENTRAL=here",
       after: 'export const SETTINGS = ["\u0041NA_HOSTS"];',
-    },
-  ],
-  "no-scattered-state-literals": [
-    {
-      before: 'const ended = job.state === "done" || job.state === "failed";',
-      after: 'import { ended } from "./job.ts";\nexport const finished = jobs.filter(ended);',
-    },
-  ],
-  "no-repeated-external-read": [
-    {
-      before: 'if (alive(pid) && holder(pid) !== "") release(pid);',
-      after:
-        'const table = processTable();\nif (alive(table, pid) && holder(table, pid) !== "") release(pid);',
-    },
-  ],
-  "no-duplicate-derivation": [
-    {
-      before: "if (writersOf(run, listProcs()).length > 0 || keepersOf(run.name).length > 0) return;",
-      after: "if (isRunning(run, listProcs())) return;",
-    },
-  ],
-  "require-exhaustive-mapping": [
-    {
-      before:
-        'const SAID = new Map([["queued", "waits"], ["running", "runs"], ["done", "ended"]]);\nexport const said = (job: Job) => SAID.get(job.state);',
-      after:
-        'const SAID = new Map(\n  Object.entries({ queued: "waits", running: "runs", done: "ended", failed: "failed" } satisfies Record<Job["state"], string>),\n);\nexport const said = (job: Job) => SAID.get(job.state);',
     },
   ],
 };
@@ -248,7 +129,6 @@ const ROOT_FILES = [
 ];
 const CODE_PATH = /\.(?:ts|tsx|mts|mjs|js|cjs)$/u;
 const DECLARATION_FILE = /\.d\.m?ts$/u;
-const IDENTIFIER = /[A-Za-z_$][\w$]*/gu;
 const SCHEMA_TAG = /["']([a-z][a-z0-9-]*)\/v(\d+)["']/gu;
 const RELATIVE = /["'](\.\.?\/[^"'\s]*)["']/gu;
 const SPELLED_PATH = /[\w./-]*[\w-]\.(?:ts|tsx|mts|mjs|js|cjs)(?!\w)/gu;
@@ -339,14 +219,6 @@ export function unreadModules(
   });
 }
 
-function identCountsOf(files: ReadonlyMap<string, string>): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const text of files.values()) {
-    for (const name of text.match(IDENTIFIER) ?? []) counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return counts;
-}
-
 function sitePlaces(finding: TreeFinding, files: ReadonlyMap<string, string>): Place[] {
   if (finding.line === 0) return [{ path: finding.path, text: "" }];
   const places = finding.places ?? [{ path: finding.path, line: finding.line, end: finding.line }];
@@ -386,22 +258,12 @@ export function treeSites(): TreeSite[] {
   const allPaths = new Set(parsedAll.keys());
   const code = new Map([...files].map(([path, text]) => [path, codeOf(path, text)]));
   const all = new Map([...files, ...prose]);
-  const counts = identCountsOf(files);
   return [
     ...deadExports(parsedAuthored, graph),
     ...unusedReexports(parsedOwned, graph, allPaths),
-    ...unusedFields(parsedOwned, counts),
-    ...constantParameters(parsedAuthored, parsedAll, graph),
-    ...duplicateFunctions(parsedAuthored),
-    ...duplicateTypes(parsedAuthored),
-    ...copiedBlocks(parsedOwned),
-    ...identitiesWithoutOwner(parsedOwned),
     ...supersededSchemaTags(code),
     ...unreadModules(code, prose),
-    ...overwrittenKeys(parsedOwned),
-    ...crossedArguments(parsedAll),
     ...staleReferences(all),
-    ...implicitStateFindings(parsedOwned),
   ]
     .filter((finding) => !UNREAD.some((root) => finding.path.startsWith(root)))
     .map((finding) => {

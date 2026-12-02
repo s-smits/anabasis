@@ -123,11 +123,11 @@ describe("the lint run", () => {
   it("prints a rule's examples once, after its findings, and nothing for a rule that keeps none", () => {
     const finding = (code: string) => ({ message: "", code, severity: "error", filename: "src/a.ts" });
     const lines = examplesFor([
-      finding("ana(no-deep-nesting)"),
-      finding("ana(no-deep-nesting)"),
+      finding("ana(no-hand-rolled-sleep)"),
+      finding("ana(no-hand-rolled-sleep)"),
       finding("eslint(no-console)"),
     ]);
-    expect(lines.filter((line) => line.includes("ana/no-deep-nesting, for example:"))).toHaveLength(1);
+    expect(lines.filter((line) => line.includes("ana/no-hand-rolled-sleep, for example:"))).toHaveLength(1);
     expect(lines.some((line) => line.includes("no-console"))).toBe(false);
     expect(examplesFor([finding("eslint(no-console)")])).toStrictEqual([]);
   });

@@ -88,9 +88,9 @@ export function complete(value: "ok" | "failed"): void {
 
 describe("optional lint findings", () => {
   const source = [
-    "// oxlint-disable-next-line anti-slop/no-chained-type-assertions -- why a/b",
-    "/* oxlint-disable ana/no-deep-nesting, typescript/no-explicit-any */",
-    "// eslint-disable-next-line anti-slop/no-chained-type-assertions, eslint/no-console",
+    "// oxlint-disable-next-line anti-slop/no-module-mocking -- why a/b",
+    "/* oxlint-disable ana/no-comments, typescript/no-explicit-any */",
+    "// eslint-disable-next-line anti-slop/no-module-mocking, eslint/no-console",
     "// oxlint-disable-next-line",
     "// oxlint-disable-next-line banana/no-peel",
   ].join("\n");
@@ -113,25 +113,21 @@ describe("optional lint findings", () => {
   });
 
   it("takes the repository plugins' findings and unused comments that name only their rules", () => {
-    expect(optionalFinding(coded("anti-slop(no-chained-type-assertions)"), bytes)).toBe(true);
-    expect(optionalFinding(coded("ana(no-deep-nesting)"), bytes)).toBe(true);
+    expect(optionalFinding(coded("anti-slop(no-module-mocking)"), bytes)).toBe(true);
+    expect(optionalFinding(coded("ana(no-comments)"), bytes)).toBe(true);
     expect(optionalFinding(coded("implicit-state(no-coupled-flags)"), bytes)).toBe(true);
-    expect(optionalFinding(coded("implicit-state-opinionated(prefer-state-union)"), bytes)).toBe(true);
     expect(
-      optionalFinding(
-        unused("// oxlint-disable-next-line anti-slop/no-chained-type-assertions -- why a/b"),
-        bytes,
-      ),
+      optionalFinding(unused("// oxlint-disable-next-line anti-slop/no-module-mocking -- why a/b"), bytes),
     ).toBe(true);
     const line = source.indexOf("// eslint-disable");
-    expect(optionalFinding(unused("anti-slop/no-chained-type-assertions", line), bytes)).toBe(true);
+    expect(optionalFinding(unused("anti-slop/no-module-mocking", line), bytes)).toBe(true);
   });
 
   it("keeps oxlint's own rules, and comments that also name one or name none, gating", () => {
     expect(optionalFinding(coded("typescript(no-floating-promises)"), bytes)).toBe(false);
     expect(optionalFinding(coded("eslint(no-console)"), bytes)).toBe(false);
     expect(
-      optionalFinding(unused("/* oxlint-disable ana/no-deep-nesting, typescript/no-explicit-any */"), bytes),
+      optionalFinding(unused("/* oxlint-disable ana/no-comments, typescript/no-explicit-any */"), bytes),
     ).toBe(false);
     expect(optionalFinding(unused("eslint/no-console"), bytes)).toBe(false);
     expect(optionalFinding(unused("// oxlint-disable-next-line\n"), bytes)).toBe(false);

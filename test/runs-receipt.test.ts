@@ -6,7 +6,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { runTextSyncOrThrow, terminateAndReapProcessGroupId } from "../src/meta/subprocess.ts";
-import { launchRun, ranWith, source, writeReceipt } from "../tools/runs/receipt.ts";
+import { launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import { source } from "../tools/runs/view.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-runs-receipt-")));
 const repo = join(root, "repo");

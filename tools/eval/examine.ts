@@ -14,17 +14,18 @@ import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
   campaignLog,
+  FORK_OPTIONS,
   hostSession,
+  modelNamed,
   openCampaign,
   PACK_OPTIONS,
   packNamed,
   REPO,
+  seatFork,
   stayAwake,
 } from "../campaign/campaign.ts";
 import type { Campaign } from "../campaign/round.ts";
-import { FORK_OPTIONS, seatFork } from "../campaign/seat-fork.ts";
 import { type AskedSetting, recordedSetting, SETTING_OPTIONS, settingAsked } from "../campaign/setting.ts";
-import { modelNamed } from "../m0/stored-sweep.ts";
 
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,

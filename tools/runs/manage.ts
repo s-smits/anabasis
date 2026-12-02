@@ -1,64 +1,226 @@
 /**
- * Start a campaign, go on with one, and pause one at a clean point. `continue` reruns on the flags the
- * last run kept, less its name and total. `pause` stops the run once the log gains one more of the
- * named event and nothing but the Builder's conversation is open; `next`, the default, also waits for
- * open solves, since a cut solve is paid again. A run on a numbered login gets a keeper where another
- * login is allowed (`ANA_KEEP=off` disables it). Without `--yes` a verb only says what it would do.
+ * Start, continue, pause, and stop campaigns and release sandboxes.
  *
  *   bun --env-file=<file> run runs launch <name> [--login N] [--yes]
  *     -- <the campaign command's flags but --name>
  *   bun --env-file=<file> run runs continue <name> [--at <commit>] [--login N] [--budget N]
  *     [--after <word>[|<word>...]] [--yes] [-- <flags>]
  *   bun run runs pause <name> [--after <word>[|<word>...]] [--eval] [--yes]
+ *   bun run runs stop <name> ... [--yes]
  */
-import { unfinished } from "#src/kernel/trace.ts";
-import { append, type LogEvent } from "#src/kernel/log.ts";
+import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
+import { EXAMINE } from "#src/campaign/admission.ts";
+import { starterOwed } from "#src/campaign/climb.ts";
 import {
   PAUSE,
   pauseCountOf,
   pauseKindsOf,
   pausePointReached,
+  pauseSince,
   pauseWaitMs,
   unpromotedStep,
 } from "#src/campaign/signal.ts";
-import { starterOwed } from "#src/campaign/climb.ts";
+import { examinerDirs } from "#src/examiner/shell.ts";
+import { append, type LogEvent } from "#src/kernel/log.ts";
+import { endedData, endingOf } from "#src/kernel/reports.ts";
+import { examinerSessions } from "#src/kernel/solves.ts";
+import { unfinished } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, openSync, statSync } from "#src/meta/filesystem.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { decodeOutput, processGroupExists, runSync } from "#src/meta/subprocess.ts";
-import { lastLaunch, launchRun } from "./receipt.ts";
-import { payerOf } from "./live.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import {
+  decodeOutput,
+  processGroupExists,
+  runSync,
+  runTextSyncOrThrow,
+  terminateAndReapProcessGroupId,
+} from "#src/meta/subprocess.ts";
+import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
+import { type SolveDirs, solveDirs } from "#src/tools/command.ts";
 import { LIMITS } from "../campaign/campaign.ts";
 import { recordedSetting } from "../campaign/setting.ts";
+import { installAt, publishedAt } from "./code.ts";
 import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
+import { lastLaunch, launchRun } from "./receipt.ts";
 import {
   BUILDER,
   campaignOf,
+  DRAFT,
   everyRun,
+  flagOf,
   isCampaign,
+  keeperLogPath,
+  keepers,
   KEEPING,
   logEvents,
-  keepers,
-  keeperLogPath,
   Misused,
   openComparisons,
   processes,
   type Run,
   runNamed,
+  type Running,
+  runsAs,
   standing,
   waiters,
   writers,
 } from "./registry.ts";
-import { stop } from "./stop.ts";
-import { GOES_ON, runState } from "./state.ts";
-import { installAt, publishedAt } from "./code.ts";
+import { seedCut } from "./seed.ts";
+import { GOES_ON, launchedIn, payerOf, runState } from "./state.ts";
 
 export const WAIT_HOURS = "0.25";
+export type Started = "writing" | "running" | "gone";
 
 const DROPPED = ["--name", "--budget"];
 const LOOK_MS = 5000;
 const STEP_MS = 1000;
+
+export function family(table: string, pid: number): number[] {
+  const started = new Map<number, number[]>();
+  for (const row of table.trim().split("\n")) {
+    const [child = 0, parent = 0] = row.trim().split(/\s+/).map(Number);
+    started.set(parent, [...(started.get(parent) ?? []), child]);
+  }
+  const found = [pid];
+  for (const next of found) found.push(...(started.get(next) ?? []));
+  return found;
+}
+
+export function unreleasedSandboxes(run: Pick<Run, "path" | "seed">): (SolveDirs & { build?: string })[] {
+  const events = logEvents(run.path).slice(run.seed === true ? seedCut(dirname(run.path)) : 0);
+  const seats = unfinished(events).flatMap(({ of, id }) => {
+    if (!isString(id)) return [];
+    if (of === "solve") return [solveDirs(id)];
+    return of === "build" ? [{ ...sessionDirs(run.path, id), build: id }] : [];
+  });
+  return [
+    ...seats,
+    ...[...examinerSessions(events)].filter(isString).map((id) => examinerDirs(run.path, id)),
+  ];
+}
+
+function afterStop(run: Run, ran: readonly string[]): string {
+  if (runsAs(ran, [EXAMINE, DRAFT])) {
+    return "An Examiner session's id names one session: the next takes another --session";
+  }
+  if (runsAs(ran, [BUILDER])) {
+    return "A campaign goes on from its log under the same name, and the session it was inside has spent its id";
+  }
+  const session = flagOf(ran, "--session");
+  return (
+    (session === undefined ? null : spent(logEvents(run.path), session)) ??
+    "A round or a standalone comparison goes on from it when started again under the same id"
+  );
+}
+
+export async function stopProcessTree(pid: number, table?: string): Promise<number> {
+  const rows = table ?? runTextSyncOrThrow(["ps", "-axo", "pid=,ppid="]);
+  let left = 0;
+  for (const each of family(rows, pid)) left += (await terminateAndReapProcessGroupId(each)) ? 0 : 1;
+  return left;
+}
+
+async function endWriters(
+  run: Run,
+  running: readonly Running[],
+  yes: boolean,
+): Promise<{ readonly count: number; readonly controller: boolean }> {
+  const table = runTextSyncOrThrow(["ps", "-axo", "pid=,ppid="]);
+  const found = writers(run, running);
+  let controller = false;
+  for (const { pid, args } of found) {
+    const pids = family(table, pid);
+    console.log(
+      `${run.name} in ${run.tree}: pid ${String(pid)} and the ${String(pids.length - 1)} it started`,
+    );
+    if (!yes) continue;
+    const left = await stopProcessTree(pid, table);
+    if (left > 0) console.log(`  ⚠ ${String(left)} of them would not end`);
+    console.log(`  stopped. ${afterStop(run, args)}`);
+    controller ||= runsAs(args, [BUILDER]);
+  }
+  return { count: found.length, controller };
+}
+
+export function recordStop(run: Run): boolean {
+  const events = logEvents(run.path);
+  if (
+    events.length === 0 ||
+    endingOf(events) !== null ||
+    pauseSince(events, launchedIn(run, events)) !== undefined
+  ) {
+    return false;
+  }
+  append(run.path, "campaign.ended", endedData(events, { ending: "stop", why: "runs stop" }));
+  return true;
+}
+
+export async function release(
+  run: Run,
+  running: readonly Running[],
+  act: "release" | "describe",
+  open = unreleasedSandboxes(run),
+): Promise<number> {
+  if (writers(run, running).length > 0) return 0;
+  const left = open.filter(({ root }) => existsSync(root));
+  if (left.length === 0) return 0;
+  console.log(
+    `${run.name} in ${run.tree}: ${String(left.length)} root(s) its solves and sessions left behind`,
+  );
+  if (act === "describe") return left.length;
+  let kept = 0;
+  for (const { root, build } of left) {
+    try {
+      if (build !== undefined) keepCutNotes(run.path, build);
+      await releaseRoot(root);
+    } catch (error) {
+      kept++;
+      console.log(`  ⚠ ${errorMessage(error)}`);
+    }
+  }
+  console.log(kept === 0 ? "  released" : `  released but ${String(kept)}`);
+  return left.length;
+}
+
+export async function stop(args: readonly string[], { record = false } = {}): Promise<void> {
+  const { values, positionals: names } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { yes: { type: "boolean", default: false } },
+  });
+  if (names.length === 0) throw new Misused();
+  const named = names.map((name) => runNamed(name));
+  const running = processes();
+  let acted = 0;
+  for (const run of named) {
+    for (const pid of keepers(run.name, running)) {
+      acted += 1;
+      if (values.yes) {
+        await terminateAndReapProcessGroupId(pid);
+        console.log(`  its keeper, pid ${String(pid)}, ended`);
+      } else {
+        console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+      }
+    }
+  }
+  const stoppedControllers = new Set<string>();
+  for (const run of named) {
+    const ended = await endWriters(run, running, values.yes);
+    acted += ended.count;
+    if (record && values.yes && ended.controller) stoppedControllers.add(run.name);
+  }
+  if (acted === 0) console.log("none of these is running");
+  const left = processes();
+  for (const run of named) {
+    if (stoppedControllers.has(run.name) && writers(run, left).length === 0 && recordStop(run)) {
+      console.log(`  ${run.name}: recorded campaign.ended (stop)`);
+    }
+    acted += await release(run, left, values.yes ? "release" : "describe");
+  }
+  if (acted > 0 && !values.yes) console.log("nothing is ended or released without --yes");
+}
 
 export function rerun(flags: readonly string[], budget: string | undefined): string[] {
   const kept = flags.filter(
@@ -105,7 +267,6 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
 
 async function pauseAt(run: Run, after: string, by: string, ready?: () => Promise<boolean>): Promise<void> {
   const kinds = pauseKindsOf(after);
-  // One waiter a run, or a `continue --after` would restart a run another's pause had stopped.
   const waiting = waiters(run.name);
   if (waiting.length > 0) {
     throw new Error(`${run.name} already waits to stop in process ${waiting.join(", ")}`);
@@ -137,7 +298,6 @@ async function pauseAt(run: Run, after: string, by: string, ready?: () => Promis
   };
   if (preArm) armLive();
   const patience = Date.now() + allowed;
-  // A log runs to tens of megabytes, and one that did not grow says what it said.
   let size = -1;
   const waits = () =>
     writers(run, processes()).length > 0 || (after !== "next" && keepers(run.name).length > 0);
@@ -158,7 +318,6 @@ async function pauseAt(run: Run, after: string, by: string, ready?: () => Promis
     size = grown;
     await Bun.sleep(after === "next" ? STEP_MS : LOOK_MS);
   }
-  // A keeper starts a run no process writes again, so it must not outlive the pause.
   if (keepers(run.name).length > 0) return stop([run.name, "--yes"]);
   console.log(`${run.name} is not running`);
 }
@@ -187,8 +346,6 @@ export async function checkStart(
   });
   if (target === commit) dryRun(run, flags, loginEnv(runtimeProcess.env, login), commit);
 }
-
-export type Started = "writing" | "running" | "gone";
 
 export async function start(
   run: Run,
@@ -293,16 +450,12 @@ export async function launch(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
-    options: {
-      login: { type: "string" },
-      yes: { type: "boolean", default: false },
-    },
+    options: { login: { type: "string" }, yes: { type: "boolean", default: false } },
   });
   const [name, ...flags] = positionals;
   if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name="))) {
     throw new Misused();
   }
-  // By case too: on macOS's file system names differing only by case are the same folder.
   const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase() && isCampaign(run));
   if (held !== undefined) {
     throw new Error(`${name} names a campaign in ${dirname(held.path)}: go on with it by runs continue`);
@@ -325,9 +478,7 @@ export async function continueRun(args: readonly string[]): Promise<void> {
     },
   });
   const [name, ...given] = positionals;
-  if (name === undefined) {
-    throw new Misused();
-  }
+  if (name === undefined) throw new Misused();
   if (values.after !== undefined) pauseKindsOf(values.after);
   const run = runNamed(name);
   const flags = rerun(given.length > 0 ? given : lastRun(run).flags, values.budget);
@@ -340,10 +491,8 @@ export async function continueRun(args: readonly string[]): Promise<void> {
       `would go on ${after}at ${values.at ?? "its commit"} on ${payer} with ${flags.join(" ")}`,
     );
   }
-  // A commit no remote holds is refused before the pause, which would leave the run stopped.
   const target = values.at === undefined ? undefined : publishedAt(run.tree, values.at);
   const { commit } = standing(run.tree);
-  // `next` may stop the run inside a comparison, which `start` then refuses at another commit.
   if (values.after === "next" && target !== undefined && target !== commit) {
     throw new Error(
       "--after next can stop the run inside a comparison, which --at another commit refuses: name reported or finished",
@@ -383,9 +532,7 @@ export async function pause(args: readonly string[]): Promise<void> {
     options: { after: { type: "string" }, yes: { type: "boolean", default: false } },
   });
   const [name] = positionals;
-  if (name === undefined) {
-    throw new Misused();
-  }
+  if (name === undefined) throw new Misused();
   const after = values.after ?? "next";
   pauseKindsOf(after);
   const run = runNamed(name);

@@ -42,27 +42,21 @@ import { CLI, logEvents, readNamed } from "#tools/runs/registry.ts";
 import { hostOf } from "#tools/runs/seed.ts";
 import { aimRows } from "./aim.ts";
 import { callRows, sequenceRows } from "./calls.ts";
-import { checkRows, programOnDisk } from "./checks.ts";
-import { climbText } from "./climb.ts";
+import { climbText, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
 import { continuityRows } from "./continuity.ts";
-import { deliverableRows } from "./deliverables.ts";
 import { draftRows } from "./drafted.ts";
-import { epochSpendLines } from "./epoch-spend.ts";
-import { executionRows } from "./execution.ts";
+import { epochSpendLines, executionRows } from "./execution.ts";
 import { indexOf } from "./folds.ts";
 import { gamingRows } from "./gaming.ts";
 import { WRI } from "./index.ts";
-import { launchLines } from "./launches.ts";
-import { nameRows } from "./names.ts";
+import { nameRows, portabilityRows } from "./names.ts";
 import { pairRows } from "./pairs.ts";
-import { portabilityRows } from "./portability.ts";
-import { practiceRows } from "./practice.ts";
 import { overview, rendered } from "./read.ts";
-import { rejectionRows } from "./rejections.ts";
+import { checkRows, deliverableRows, programOnDisk, rejectionRows } from "./rejections.ts";
 import { scoreRows } from "./scores.ts";
-import { tasksLines } from "./tasks.ts";
-import { transferRows } from "./transfer.ts";
+import { practiceRows, tasksLines } from "./tasks.ts";
+import { launchLines } from "./time.ts";
 
 interface Parsed {
   readonly log: string;
@@ -542,13 +536,13 @@ export const READERS: readonly Reader[] = [
   {
     name: "restated",
     answers: "which Referee reasons say the same thing",
-    args: (log) => ["tools/wri/restated.ts", log],
+    args: (log) => ["tools/wri/embed.ts", "restated", log],
     embeds: true,
   },
   {
     name: "nearness",
     answers: "how alike each session's tasks read to earlier ones: wording, never dependence",
-    args: (log) => ["tools/wri/nearness.ts", log],
+    args: (log) => ["tools/wri/embed.ts", "nearness", log],
     embeds: true,
   },
   at(

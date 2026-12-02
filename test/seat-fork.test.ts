@@ -5,8 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { seatFork } from "../tools/campaign/seat-fork.ts";
-import { modelNamed } from "../tools/m0/stored-sweep.ts";
+import { modelNamed, seatFork } from "../tools/campaign/campaign.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-seat-fork-test-"));

@@ -3,40 +3,187 @@
  * `harness-builder.ts` and `campaign-actions.ts`.
  */
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
-import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
-import { supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { comparisonsOf, cutShort, type Plan } from "#src/campaign/state.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
-import { type Opening, openingOf, planOf, SEATS, type Seat, TERMS } from "#src/campaign/opening.ts";
-import type { ControlSignal } from "#src/campaign/signal.ts";
+import {
+  affords,
+  flying,
+  inFlight,
+  type Opening,
+  openingOf,
+  planOf,
+  SEATS,
+  type Seat,
+  TERMS,
+} from "#src/campaign/opening.ts";
+import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
+import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
+import { type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
+import { comparisonsOf, crashedRun, cutShort, type Plan } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eachEvent,
+  eventsOf,
+  type LogEvent,
+  read,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { type Cap, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { dirname } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
+import { waiting, waitOut } from "#src/solver/run.ts";
+import type { DraftAuditor } from "../eval/draft.ts";
 import { openCampaign, PACK_OPTIONS, packNamed, projectOf } from "./campaign.ts";
-import type { Host } from "./host.ts";
 import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
-import type { DraftAuditor } from "../eval/draft.ts";
 import {
-  type Campaign,
-  COMPARISON_OPTIONS,
   assertKnownReviewer,
+  type Campaign,
   capRead,
+  COMPARISON_OPTIONS,
   knownReviewer,
-  SESSION_OPTIONS,
   type Seated,
+  SESSION_OPTIONS,
   solved,
 } from "./round.ts";
 import { SETTING_OPTIONS } from "./setting.ts";
+
+export interface Host {
+  readonly load: () => number;
+  readonly cores: number;
+  readonly waitMs: number;
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  readonly now?: (() => number) | undefined;
+}
+
+export const HOST: Host = {
+  load: () => loadavg()[0] ?? 0,
+  cores: availableParallelism(),
+  waitMs: 30_000,
+};
+
+const LOOKS = 60;
+const PAUSE_POLL_MS = 5000;
+const NETWORK_WAITS_MS = [60_000, 300_000];
+const NETWORK =
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/;
+const WAITED = "campaign.waited";
+const SCRIPTED_HOST: Host = { load: () => 0, cores: 1, waitMs: 1000 };
+
+function isPaused(log: string, began: number, now: number, wallSeconds: number): boolean {
+  let hasPause = false;
+  eachEvent(
+    log,
+    ({ data }, index) => {
+      if (index >= began && data.word === PAUSE) hasPause = true;
+    },
+    (kind) => kind !== "campaign.word",
+  );
+  return hasPause && paused(read(log), began, now, wallSeconds);
+}
+
+export function gated(
+  {
+    seated,
+    loaded,
+    host = seated === solved ? HOST : SCRIPTED_HOST,
+  }: { readonly seated: Seated; readonly host?: Host | undefined; readonly loaded: boolean },
+  log: string,
+  began = read(log).length,
+): Seated {
+  const clock = host.now ?? Date.now;
+  const pausing = (wallSeconds: number) => isPaused(log, began, clock(), wallSeconds);
+  return (campaign, given) => {
+    const seats = seated(campaign, given);
+    return {
+      ...seats,
+      solve: async (task, harness, kill, comparison) => {
+        kill?.throwIfAborted();
+        if (inFlight(log) > 0 && !affords(log, 1)) {
+          console.log(
+            `a solve of ${task.taskId} waits for the campaign's reserve while others are in flight`,
+          );
+        }
+        let [looks, load, ms] = [0, 0, 0];
+        for (;;) {
+          const [now, flown] = [loaded || looks >= LOOKS ? 0 : host.load(), inFlight(log)];
+          const full =
+            flown >= campaign.limits.concurrency ||
+            (flown > 0 && !affords(log, 1)) ||
+            pausing(campaign.limits.wallSeconds);
+          if (kill?.aborted === true || (now <= host.cores && !full)) break;
+          if (now > host.cores && (looks += 1) === 1) {
+            load = now;
+            console.log(
+              `the host's load is ${load.toFixed(1)} on ${String(host.cores)} cores: a solve of ${task.taskId} waits until it is at or under them, at most half an hour, or pass --loaded`,
+            );
+          }
+          const slept = clock();
+          await waiting(host.waitMs, kill, host.sleep);
+          if (now > host.cores) ms += clock() - slept;
+        }
+        if (looks > 0) {
+          append(log, WAITED, {
+            task: task.taskId,
+            harness: harness.digest,
+            ...keyIfDefined("comparison", comparison),
+            load,
+            cores: host.cores,
+            ms,
+          });
+        }
+        kill?.throwIfAborted();
+        return flying(log, () => seats.solve(task, harness, kill, comparison));
+      },
+    };
+  };
+}
+
+export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
+  const events = read(log, TRACE_KINDS);
+  const { count, crash } = crashedRun(events);
+  if ((await waitOut(log, crash, host.sleep)) || crash === null || !NETWORK.test(crash)) return;
+  if (count === 0 || count >= CRASHES_IN_A_ROW) return;
+  const ended = events.findLastIndex(({ kind }) => kind === "exam.finished" || kind === "build.finished");
+  if (events.slice(ended + 1).some(({ kind, data }) => kind === WAITED && data.for === "network")) return;
+  const ms = NETWORK_WAITS_MS[Math.min(count, NETWORK_WAITS_MS.length) - 1] ?? 0;
+  console.log(
+    `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
+  );
+  append(log, WAITED, { for: "network", ms });
+  await waiting(ms, undefined, host.sleep);
+}
+
+export async function waitPaused(
+  log: string,
+  began: number,
+  wallSeconds: number,
+  options: {
+    readonly host?: Host | undefined;
+    readonly signal?: AbortSignal | undefined;
+    readonly within?: (<T>(work: () => Promise<T>) => Promise<T>) | undefined;
+  } = {},
+): Promise<boolean> {
+  const { host = HOST, signal, within = (work) => work() } = options;
+  const waitMs = Math.min(host.waitMs, PAUSE_POLL_MS);
+  const clock = host.now ?? Date.now;
+  const shouldWait = () => signal?.aborted !== true && isPaused(log, began, clock(), wallSeconds);
+  let waited = false;
+  while (shouldWait()) {
+    waited = true;
+    await within(() => waiting(waitMs, signal, host.sleep));
+  }
+  return waited;
+}
 
 export interface Seats {
   readonly seated: Seated;

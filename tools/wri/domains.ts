@@ -10,7 +10,7 @@ import { pairedArmsOf, readJudgedStore, type SolverTier } from "../runs/bench-st
 import { type Bench, benchesForRoot } from "../runs/host-config.ts";
 import { domainOf, packOf } from "../runs/registry.ts";
 import { recordsHere } from "../runs/snapshots.ts";
-import { type Lane, LANES_FILE, lanesOf } from "./catalogue.ts";
+import { type Lane, LANES_FILE, lanesOf } from "./findings.ts";
 
 const DOMAIN_EXTENSIONS_DIR = ".wri/domains";
 export const DEFAULT_MIN_PROMO = 1;

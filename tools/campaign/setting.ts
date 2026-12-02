@@ -12,8 +12,7 @@ import type { solverLast } from "#src/kernel/solves.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
-import { modelNamed } from "../m0/stored-sweep.ts";
-import { LIMITS } from "./campaign.ts";
+import { LIMITS, modelNamed } from "./campaign.ts";
 
 export interface NamedSolver {
   readonly model: string;

@@ -38,11 +38,12 @@ import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
-import { modelNamed } from "../m0/stored-sweep.ts";
 import {
   campaignLog,
   hostSession,
+  modelNamed,
   PROMOTED,
+  seatFork,
   starter,
   stayAwake,
   type Kept,
@@ -50,7 +51,6 @@ import {
   openCampaign,
   PACK_OPTIONS,
 } from "./campaign.ts";
-import { seatFork } from "./seat-fork.ts";
 import {
   type AskedSetting,
   commandSeconds,

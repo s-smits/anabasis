@@ -1,34 +1,38 @@
 /**
- * Triggers for pass soundness, deliverable capture, practice probing and release, export readiness,
- * Examiner yield and family concentration, compaction and interrupted handover, underpowered
- * no-steps, tool-error friction and billing residuals. They print only counts, digests and session
- * ids, never task text, family names, file paths or hidden values.
+ * Campaign conduct and health triggers: endings, operator words, draft/launch/order integrity,
+ * pass soundness, deliverables, practice probing, Examiner yield/concentration, underpowered
+ * no-steps, tool errors, and billing residuals.
  */
+import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { isUnderpoweredPool, UNDERPOWERED_MAX_TASKS } from "#src/campaign/admission.ts";
 import { short } from "#src/campaign/move.ts";
+import { ANSWERED, PAUSE, pendingSignals } from "#src/campaign/signal.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { costLine } from "#src/kernel/meter.ts";
 import { familyConcentration } from "#src/kernel/reports.ts";
 import { isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
-import { unpricedCompactions } from "./epoch-spend.ts";
+import type { Receipt } from "../runs/receipt.ts";
+import { inheritedPracticeReleases } from "./climb.ts";
+import { unpricedCompactions } from "./execution.ts";
 import {
-  EXAM_END,
   emitIf,
+  EXAM_END,
+  fired,
   heavyPracticeByBuild,
   type Index,
   items,
   percent,
   share,
+  tally,
   tallyOf,
   text,
   type Trigger,
 } from "./folds.ts";
-import { inheritedPracticeReleases } from "./transfer.ts";
 
 const REPEATED_PRACTICE = 4;
 const MAX_SHOWN = 6;
@@ -38,7 +42,94 @@ const UNDERPOWERED_MIN_RUNS = 2;
 const RESIDUAL_PCT = 5;
 const RESIDUAL_RE = /\(([+-]\d+(?:\.\d+)?)%\)$/u;
 
-/** Human pass-soundness labels recorded on this log (`passAgreement`). */
+function moveTriggers(log: Index): Trigger[] {
+  const last = log.events.length - 1;
+  const endings = log.events.flatMap(({ kind, data }, index) =>
+    kind === "campaign.ended" && index < last ? [`${text(data.ending)} at event ${String(index)}`] : [],
+  );
+  const words = log.events.filter(({ kind }) => kind === "campaign.word");
+  const said = ({ data }: LogEvent): string =>
+    data.word === PAUSE && isString(data.why) ? `${PAUSE} (${data.why})` : text(data.word);
+  const owed = words.filter(({ data }) => ANSWERED.some((each) => each === data.word)).length;
+  return [
+    ...emitIf(endings.length > 0, "ENDED AND WENT ON", endings.join("; ")),
+    ...emitIf(
+      words.length > 0,
+      "OPERATOR WORDS",
+      `${tally(countBy(words, said))}; of the words a move answers, ${share(owed - pendingSignals(log.events).length, owed)} acted on`,
+    ),
+  ];
+}
+
+function draftTriggers(log: Index): Trigger[] {
+  const drafted = log.of("exam.drafted");
+  if (drafted.length === 0) return [];
+  const sessions = log.of("draft.finished").map((data) => {
+    const measured = asRecord(data.measurement)?.status;
+    return `${text(data.session)} ${text(data.ended)} after ${plural(isNumber(data.tries) ? data.tries : 0, "attempt")}${isString(measured) ? `, measurement ${measured}` : ""}`;
+  });
+  return [
+    fired(
+      "EXAM DRAFTED",
+      `${plural(drafted.length, "draft")} recorded; ${sessions.join("; ") || "no drafting session ended"}`,
+    ),
+  ];
+}
+
+function launchTriggers(log: Index, launches: readonly Receipt[]): Trigger[] {
+  if (launches.length === 0) {
+    return emitIf(
+      log.of("campaign.opened").length > 0,
+      "NO LAUNCH RECEIPT",
+      "a campaign command opened this log and no receipt lies beside it",
+    );
+  }
+  const commits = new Set(launches.map((launch) => launch.commit.slice(0, 8)));
+  const dirty = launches.filter((launch) => launch.dirty).length;
+  const logins = new Set(launches.map((launch) => launch.login ?? "unnamed"));
+  const buns = new Set(launches.map((launch) => launch.bun ?? "unrecorded"));
+  const pythons = new Set(
+    launches.flatMap(({ python }) => python ?? []).map((python) => JSON.stringify(python)),
+  );
+  return emitIf(
+    launches.length > 1 || dirty > 0,
+    "LAUNCHES",
+    `${String(launches.length)} launch${launches.length === 1 ? "" : "es"} at ${plural(commits.size, "commit")} (${[...commits].join(", ")}), ${String(dirty)} from a dirty tree, under ${plural(logins.size, "login")}, ${plural(buns.size, "Bun version")} and ${plural(pythons.size, "recorded Python")} for the solver`,
+  );
+}
+
+function orderTriggers(log: Index): Trigger[] {
+  const backwards = log.events.filter(
+    (event, index) => index > 0 && event.at < (log.events[index - 1]?.at ?? ""),
+  );
+  const started = new Set(log.of("solve.started").map((data) => text(data.solve)));
+  const orphans = log.of("solve.finished").filter((data) => !started.has(text(data.solve)));
+  const twice = Object.entries(countBy(log.of("comparison.started"), (data) => text(data.session))).filter(
+    ([, times]) => times > 1,
+  );
+  const said = [
+    ...(backwards.length > 0 ? [`${plural(backwards.length, "event")} stamped before the one above it`] : []),
+    ...(orphans.length > 0 ? [`${plural(orphans.length, "solve")} finished with no start`] : []),
+    ...(twice.length > 0 ? [`comparison started twice: ${twice.map(([id]) => id).join(", ")}`] : []),
+  ];
+  return emitIf(said.length > 0, "LOG OUT OF ORDER", said.join("; "));
+}
+
+export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[] {
+  const refused = log.of("referee.refused");
+  return [
+    ...emitIf(
+      refused.length > 0,
+      "RULINGS REFUSED",
+      tally(countBy(refused, (data) => text(asRecord(data.asked)?.ruling))),
+    ),
+    ...moveTriggers(log),
+    ...draftTriggers(log),
+    ...launchTriggers(log, launches),
+    ...orderTriggers(log),
+  ];
+}
+
 function passLabelTriggers(log: Index): Trigger[] {
   const summary = passAgreement(settledPassLabels(log.events));
   if (summary.total === 0) return [];
@@ -78,7 +169,6 @@ function deliverableTriggers(log: Index): Trigger[] {
   ];
 }
 
-/** Repeated single-task practice probing, and pre-promotion tasks released after promotion. */
 function practiceSignalTriggers(log: Index): Trigger[] {
   const repeated = heavyPracticeByBuild(log, REPEATED_PRACTICE).flatMap(({ build, heavy }) =>
     heavy.length === 0
@@ -170,7 +260,6 @@ function examinerSignalTriggers(log: Index): Trigger[] {
   ];
 }
 
-/** Repeated candidate no-steps scored on 10 or fewer tasks, which burn stop-rule patience. */
 function underpoweredTriggers(log: Index): Trigger[] {
   const small = log.compared.flatMap(({ session, own, last }) => {
     if (text(last.reading) !== "no-step" || own.fresh === own.starter || own.old === own.fresh) return [];
@@ -186,7 +275,6 @@ function underpoweredTriggers(log: Index): Trigger[] {
   );
 }
 
-/** Comparison arms whose solver tool calls exceed a 20% error rate. */
 function toolErrorTriggers(log: Index): Trigger[] {
   const high = log.compared.flatMap(({ session, own, scoring }) => {
     const checkSide = (label: string, harness: JsonValue | undefined) => {
@@ -202,7 +290,6 @@ function toolErrorTriggers(log: Index): Trigger[] {
   return emitIf(high.length > 0, "HIGH TOOL ERROR RATE", high.join("; "));
 }
 
-/** A billing residual over 5% between the local meter and backend totals, or open unpriced compactions. */
 function billingTriggers(log: Index): Trigger[] {
   const line = costLine(log.events);
   const match = RESIDUAL_RE.exec(line);

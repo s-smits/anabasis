@@ -7,12 +7,18 @@
 import { type Span, spansOf, unionMs, waitsOf } from "#skills/main/time.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { AT_A_LIMIT } from "#src/kernel/reports.ts";
+import { type Solve as KernelSolve, solvesIn } from "#src/kernel/solves.ts";
 import { degradations, type Turn, tracesIn } from "#src/kernel/trace.ts";
 import { roleOf, spendOf } from "#src/kernel/meter.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
-import { isNumber, type JsonValue } from "#src/meta/json-shape.ts";
+import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
+import { isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { dirname, join } from "#src/meta/path.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
+import { type Receipt, receipts } from "#tools/runs/receipt.ts";
+import { openComparisons } from "#tools/runs/registry.ts";
+import { firstComparisonDelay } from "#tools/runs/view.ts";
 import {
   type Compared,
   fired,
@@ -27,7 +33,6 @@ import {
   text,
   type Trigger,
 } from "./folds.ts";
-import { firstComparisonDelay } from "#tools/runs/view.ts";
 
 const DEADLINE_BOUND_SHARE = 0.95;
 const LOAD_MOVED = 2;
@@ -280,5 +285,109 @@ export function costTriggers(log: Index): Trigger[] {
       "SPEND LED BY A ROLE",
       `${leader}: ${percent(most / total)} of billed dollars`,
     ),
+  ];
+}
+
+type Launch = Receipt & { readonly session: string };
+
+const SESSION_ENDS = new Set(["build.finished", "exam.finished", "draft.finished"]);
+const STEP_STARTS: ReadonlySet<string> = new Set(["exam.started", "build.started"]);
+const STEP_ENDS: ReadonlySet<string> = new Set(["exam.finished", "build.finished"]);
+const KILLED = "killed";
+const OPENED_MS = 1000;
+
+function launchLogLines(log: string, launch: Launch, extension: "out" | "err"): string {
+  const file = join(dirname(log), `launch-${launch.session}.${extension}`);
+  if (!existsSync(file)) return `no .${extension}`;
+  const content = readFileSync(file, "utf8");
+  const count = content === "" ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
+  return `.${extension} ${plural(count, "line")}`;
+}
+
+function launchStartOf(events: readonly LogEvent[], at: string, from: number): number {
+  const time = Date.parse(at);
+  const found = events.findIndex((event, index) => index >= from && Date.parse(event.at) >= time);
+  const start = found === -1 ? events.length : found;
+  const before = events[start - 1];
+  return start - 1 >= from && before?.kind === "campaign.opened" && time - Date.parse(before.at) <= OPENED_MS
+    ? start - 1
+    : start;
+}
+
+export function openAt(events: readonly LogEvent[]): string[] {
+  const active = new Map<string, { id: string; at: number }>();
+  const unnamed: { id: string; at: number }[] = [];
+  for (const [at, { kind, data }] of events.entries()) {
+    if (kind === "campaign.ended") active.clear();
+    if (!isString(data.session)) continue;
+    const seat = kind.slice(0, 4);
+    if (STEP_STARTS.has(kind)) active.set(seat, { id: data.session, at });
+    const open = STEP_ENDS.has(kind) ? active.get(seat) : undefined;
+    if (open?.id !== data.session) continue;
+    active.delete(seat);
+    if (!isString(data.ended)) unnamed.push(open);
+  }
+  return [
+    ...[...active.values(), ...unnamed].toSorted((a, b) => a.at - b.at).map(({ id }) => id),
+    ...openComparisons(events),
+  ];
+}
+
+function stretchLines(
+  events: readonly LogEvent[],
+  every: readonly KernelSolve[],
+  from: number,
+  to: number,
+): string[] {
+  const stretch = events.slice(from, to);
+  const last = stretch.at(-1);
+  const named = (value: unknown) => (isString(value) ? value : "unnamed");
+  const endings = stretch.flatMap(({ kind, data }) =>
+    kind === "campaign.ended" ? [named(data.ending)] : [],
+  );
+  const killed = stretch.flatMap(({ kind, data }) =>
+    SESSION_ENDS.has(kind) && data.ended === KILLED ? [named(data.session)] : [],
+  );
+  const solves = every.filter(({ started }) => started >= from && started < to);
+  const solvesKilled = solves.filter(({ ending }) => ending?.kind === KILLED).length;
+  const unended = solves.filter(({ finished }) => finished === null || finished >= to).length;
+  const open = openAt(events.slice(0, to));
+  return [
+    last === undefined
+      ? "  no event in its stretch"
+      : `  ${plural(stretch.length, "event")}, lines ${String(from + 1)} to ${String(to)}; the last ${last.kind} at ${last.at}`,
+    `  campaign.ended: ${endings.length === 0 ? "none" : endings.join(", ")}`,
+    `  open where the stretch ends: ${open.length === 0 ? "nothing" : open.join(", ")}`,
+    `  ended killed: ${plural(killed.length, "session")}${killed.length === 0 ? "" : ` (${killed.join(", ")})`}, ${plural(solvesKilled, "solve")} of ${String(solves.length)} begun; ${String(unended)} begun with no end in it`,
+  ];
+}
+
+export function launchLines(log: string, events: readonly LogEvent[]): string[] {
+  const launches = receipts(log);
+  if (launches.length === 0) return ["launches: no launch receipt beside the log"];
+  const starts: number[] = [];
+  for (const launch of launches) starts.push(launchStartOf(events, launch.at, starts.at(-1) ?? 0));
+  const first = starts[0] ?? events.length;
+  const solves = solvesIn(events);
+  return [
+    `launches: ${plural(launches.length, "launch receipt")} beside the log, each beside the events from its time to the next one's`,
+    `before the first receipt: ${plural(first, "event")}`,
+    ...launches.flatMap((launch, index) => {
+      const [from, to] = [starts[index] ?? events.length, starts[index + 1] ?? events.length];
+      const next = launches[index + 1];
+      const lastAt = events[to - 1]?.at;
+      const quiet = to > from && lastAt !== undefined ? lastAt : launch.at;
+      const before = launches[index - 1];
+      const firstLogin = launch.login === undefined ? "login not named" : "login named";
+      const nextLogin = launch.login === before?.login ? "login same" : "login changed";
+      const login = before === undefined ? firstLogin : nextLogin;
+      return [
+        `${launch.session}  ${launch.at}  commit ${launch.commit.slice(0, 8)}${launch.dirty ? " with uncommitted changes" : ""}  ${login}  ${launchLogLines(log, launch, "out")}, ${launchLogLines(log, launch, "err")}`,
+        ...stretchLines(events, solves, from, to),
+        next === undefined
+          ? "  the last launch"
+          : `  from its last event to the next launch: ${((Date.parse(next.at) - Date.parse(quiet)) / HOUR_MS).toFixed(2)} h`,
+      ];
+    }),
   ];
 }

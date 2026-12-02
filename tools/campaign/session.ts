@@ -4,9 +4,8 @@
  *   bun tools/campaign/session.ts --name truss --session b-2 --builder claude/claude-opus-5-5 --cap 150
  */
 import { parseArgs } from "#src/meta/process.ts";
-import { packNamed } from "./campaign.ts";
+import { FORK_OPTIONS, packNamed } from "./campaign.ts";
 import { campaignFor, runSession, type Seated, SESSION_OPTIONS, solved } from "./round.ts";
-import { FORK_OPTIONS } from "./seat-fork.ts";
 
 const OPTIONS = { ...SESSION_OPTIONS, ...FORK_OPTIONS } as const;
 

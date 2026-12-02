@@ -1,11 +1,6 @@
 /**
- * Other machines that hold worktrees of this repository, reached over ssh: `on` runs any verb
- * there, `hosts` gives each host's `status`, and `holds` says which names a worktree here holds.
- * The hosts are `ANA_HOSTS`, a JSON list loaded by Bun's `--env-file` from a file git ignores, so
- * no machine is named in the repository. The remote command runs under a login shell with
- * `ANA_HOP=1`, under which `hostsOf` lists no host, so two machines that list each other never ask
- * each other in a loop. Every host is asked at once under a time limit, so a slow one holds up no
- * other.
+ * Remote host execution, routing, fan-out queries, and bounded per-machine health readings over
+ * `ANA_HOSTS`.
  *
  *   bun run runs on <host> <verb> [args ...]
  *   bun run runs hosts [--all] [--health [--here]]
@@ -17,18 +12,14 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import type { JsonValue } from "#src/meta/json-shape.ts";
 import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
-import { CARRIED, type Host, hostsOf, hostNamed, configuredRuntime, RUN_CAP } from "./host-config.ts";
-import { quoted, shellPath, sshScript, treeBun } from "./host-command.ts";
-import { readControllers } from "./code.ts";
-import { CLI, runs } from "./registry.ts";
 import { scanText } from "../secrets/rules.ts";
+import { readControllers } from "./code.ts";
+import { quoted, shellPath, sshScript, treeBun } from "./host-command.ts";
+import { CARRIED, configuredRuntime, type Host, hostNamed, hostsOf, RUN_CAP } from "./host-config.ts";
+import { CLI, runs } from "./registry.ts";
 
-/** How long `hosts` waits for one host's rows, and a verb for each host's `holds`. */
 const HOST_MS = 30_000;
-/** The verbs that act on the runs they name: every name `stop` is given, and the first word of the rest. */
 export const NAMING = new Set(["stop", "continue", "pause", "keep", "copy"]);
-/** The options of the verbs in `NAMING` that take no value; any other option not joined by `=`
- *  takes the next argument. */
 const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here"]);
 
 interface Routes {
@@ -36,12 +27,6 @@ interface Routes {
   readonly away: readonly (readonly [Host, readonly string[]])[];
 }
 
-/**
- * What a verb on `host` is told, whatever its own files say: this machine's shared settings, the
- * entry's own over them, an empty value sending none, and its capacity. It goes with the verb, so a
- * keeper the verb starts inherits it and no peer holds a copy to drift, which could leave every login
- * on a peer allowed and uncapped. A value that looks like a credential is refused, naming its key alone.
- */
 export function carriedTo(host: Host): Readonly<Record<string, string>> {
   const shared = CARRIED.map((key) => [key, runtimeProcess.env[key] ?? ""] as const);
   const merged = {
@@ -118,9 +103,6 @@ export async function hosts(args: readonly string[]): Promise<void> {
   );
 }
 
-/** Where in `args` the runs `verb` acts on are named: every word a stop is given, the first word of
- *  another verb in `NAMING`, and none for the rest. A word is an argument that is neither an option
- *  nor an option's value, before any `--`. */
 function namedAt(verb: string, args: readonly string[]): number[] {
   const words: number[] = [];
   for (let at = 0; at < args.length && args[at] !== "--"; at += 1) {
@@ -131,13 +113,10 @@ function namedAt(verb: string, args: readonly string[]): number[] {
   return verb === "stop" ? words : words.slice(0, NAMING.has(verb) ? 1 : 0);
 }
 
-/** The runs `verb args` names, by `namedAt`. */
 export function namedIn(verb: string, args: readonly string[]): string[] {
   return namedAt(verb, args).map((at) => args[at] ?? "");
 }
 
-/** The routes of `verb args`, given the hosts that claim names no worktree here holds. A name
- *  nobody claims stays here, where the verb refuses it in its own words. */
 function routesOf(verb: string, args: readonly string[], held: ReadonlyMap<string, Host>): Routes {
   const at = namedAt(verb, args);
   const names = at.map((index) => args[index] ?? "");
@@ -154,8 +133,6 @@ export function holds(names: readonly string[]): void {
   for (const name of names.filter((one) => here.has(one))) console.log(name);
 }
 
-/** The lines the verb `args` prints on each host `ANA_HOSTS` lists, all asked at once, and null
- *  from a host that fails or does not answer in time, which is said on stderr. */
 export async function asked(
   args: readonly string[],
   targets = hostsOf(),
@@ -164,8 +141,6 @@ export async function asked(
   return await askedScript(CLI, args, targets, mode);
 }
 
-/** What a peer's lines answer where they are JSON that `schema` holds, else null. Extra keys pass,
- *  so a newer tree's answer stays readable; an older tree's that lacks a part reads as null. */
 export function answerOf<S extends TSchema>(schema: S, lines: readonly string[] | null): Static<S> | null;
 export function answerOf(schema: TSchema, lines: readonly string[] | null): JsonValue | null {
   if (lines === null) return null;
@@ -216,7 +191,6 @@ export async function holders(
   const held = new Map<string, Host>();
   if (names.length === 0) return held;
   for (const { host, lines } of await asked(["holds", ...names])) {
-    // A run held here goes on while a peer is silent, rather than one down host refusing it.
     if (lines === null && names.every((name) => here.has(name))) {
       warn(`${host.name}: not checked for another original of ${names.join(", ")}`);
       continue;
@@ -233,11 +207,8 @@ export async function holders(
   return held;
 }
 
-/** Asks every host before a mutation, since a local match cannot hide a remote duplicate. */
 export async function routed(verb: string, args: readonly string[]): Promise<Routes> {
   const here = new Set(runs().map(({ name }) => name));
-  // `--here` names this machine, as the keeper `keep` starts does, so that a peer that does not
-  // answer cannot end the keeper at its start.
   const names = args.includes("--here") ? [] : namedIn(verb, args);
   const held = await holders(names, here);
   const duplicate = names.find((name) => here.has(name) && held.has(name));

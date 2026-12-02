@@ -9,13 +9,12 @@ import { tmpdir } from "#src/meta/os.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join } from "#src/meta/path.ts";
 import { append } from "#src/kernel/log.ts";
-import { type Live, liveHere, liveOf, payerOf, seatsIn } from "../tools/runs/live.ts";
+import { GOES_ON, type Live, liveHere, liveOf, payerOf, seatsIn } from "../tools/runs/state.ts";
 import { allowedLogins, asGathered, capOf, startRefusal } from "../tools/runs/logins.ts";
 import type { Host } from "../tools/runs/host-config.ts";
-import { leastOccupied } from "../tools/runs/placement.ts";
+import { leastOccupied } from "../tools/runs/fresh.ts";
 import { packOf, type Run, runNamed } from "../tools/runs/registry.ts";
 import { seed } from "../tools/runs/seed.ts";
-import { GOES_ON } from "../tools/runs/state.ts";
 import { decidedOn, planOn } from "../tools/runs/view.ts";
 import { EVENT_FORMATTERS } from "../tools/runs/summary.ts";
 

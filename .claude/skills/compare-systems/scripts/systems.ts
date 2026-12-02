@@ -35,7 +35,7 @@ import { pooled } from "#src/meta/pool.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { mean } from "#src/meta/tally.ts";
 import { type Kept, resolveCheckpoint, openCampaign, packNamed } from "#tools/campaign/campaign.ts";
-import { gated } from "#tools/campaign/host.ts";
+import { gated } from "#tools/campaign/campaign-terms.ts";
 import {
   type Campaign,
   objectiveNamed,

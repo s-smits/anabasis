@@ -13,7 +13,7 @@ import { processGroupExists, runTextSyncOrThrow } from "../src/meta/subprocess.t
 import type { Run } from "../tools/runs/registry.ts";
 import { seedCampaign } from "../tools/runs/seed.ts";
 import { stateOf } from "../tools/runs/state.ts";
-import { family, recordStop, stopProcessTree, unreleasedSandboxes } from "../tools/runs/stop.ts";
+import { family, recordStop, stopProcessTree, unreleasedSandboxes } from "../tools/runs/manage.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-runs-stop-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

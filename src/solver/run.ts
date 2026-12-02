@@ -22,7 +22,7 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
 import { type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
-import { codingTools, selectedCodingTools, wallExec } from "../tools/coding.ts";
+import { codingTools, selectedCodingTools } from "../tools/coding.ts";
 import { walledEnv } from "../tools/env.ts";
 import {
   type CommandSandbox,
@@ -35,7 +35,7 @@ import {
 } from "../tools/command.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { firstTurn, NUDGE, seedHome, systemPrompt } from "./prompt.ts";
+import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
   readonly id: string;
@@ -366,14 +366,14 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
 }
 
 function solverTools(
-  request: { readonly contract: Contract },
+  request: { readonly contract: Contract; readonly task: Task },
   harness: Harness,
   wall: CommandSandbox,
   desk: Desk,
 ): AgentTool[] {
   return [
     ...codingTools(wall, selectedCodingTools(harness.presets)),
-    submitTool(desk, request.contract, wall.dirs.home, wallExec(wall)),
+    submitTool(desk, request.contract, seededDigests(request.task.publicInput)),
   ];
 }
 

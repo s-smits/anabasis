@@ -1,7 +1,8 @@
 import type { AgentTool } from "../agent/session.ts";
-import { DELIVERABLES, fileRowBytes, TASK_FILES } from "../kernel/answer-files.ts";
+import { DELIVERABLES, TASK_FILES, fileRowBytes, isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { GUIDE_FILE } from "../meta/bundle-layout.ts";
+import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
@@ -69,7 +70,7 @@ function duty({ wallSeconds, limits, resources, files, guide }: Told): string {
     ...(files === 0
       ? []
       : [
-          `What the public input lists under files is in ${TASK_FILES}/ too, ${plural(files, "file")}, each at its path.`,
+          `What the public input lists under files is in your working directory, ${plural(files, "file")}, each at its path.`,
         ]),
     `Your answer is the file ${ANSWER_FILE} in the working directory, as JSON in the format ${ANSWER_FORMAT_FILE} gives; submit sends it, and no other file is read as your answer.`,
     given,
@@ -154,7 +155,12 @@ export function firstTurn(task: PublicTask): string {
   return `Task ${task.taskId} (family ${task.family}).\n\nPublic input:\n${capturedJsonStringify(opened(task.publicInput), null, 2)}`;
 }
 
-export function opened(publicInput: JsonValue, filesDir = TASK_FILES): JsonValue {
+function seededPath(path: string, filesDir = ""): string {
+  if (filesDir !== "") return `${filesDir}/${path}`;
+  return isReservedWorkspacePath(path) ? `${TASK_FILES}/${path}` : path;
+}
+
+export function opened(publicInput: JsonValue, filesDir = ""): JsonValue {
   const record = asRecord(publicInput);
   if (record === null || !Array.isArray(record.files)) return publicInput;
   const written = taskFiles(publicInput);
@@ -165,9 +171,16 @@ export function opened(publicInput: JsonValue, filesDir = TASK_FILES): JsonValue
     if (bytes === undefined || fileRowBytes(held)?.equals(bytes) !== true) return row;
     written.delete(held.path);
     const { text: _t, base64: _b, entries: _e, ...rest } = held;
-    return { ...rest, path: held.path, file: `${filesDir}/${held.path}`, bytes: bytes.length };
+    return { ...rest, path: held.path, file: seededPath(held.path, filesDir), bytes: bytes.length };
   });
   return { ...record, files };
+}
+
+export function seededDigests(publicInput: JsonValue): Readonly<Record<string, string>> {
+  const entries = [...taskFiles(publicInput)]
+    .filter(([path]) => !isReservedWorkspacePath(path))
+    .map(([path, bytes]) => [path, sha256(bytes)] as const);
+  return Object.fromEntries(entries);
 }
 
 export function taskFiles(publicInput: JsonValue): Map<string, Buffer> {
@@ -220,8 +233,9 @@ export function seedHome(
     );
   }
   for (const [path, bytes] of taskFiles(task.publicInput)) {
-    mkdirSync(dirname(join(home, TASK_FILES, path)), { recursive: true });
-    writeFileSync(join(home, TASK_FILES, path), bytes);
+    const target = join(home, seededPath(path));
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
   }
   return homeHolds(task, resources);
 }

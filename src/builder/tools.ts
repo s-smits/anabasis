@@ -4,7 +4,7 @@ import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "
 import { callPrograms } from "../kernel/call-programs.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
-import { type Contract, hasJudge } from "../kernel/contract.ts";
+import { codeObjective, type Contract } from "../kernel/contract.ts";
 import { callList, callText, closingOf, traceOf } from "../kernel/trace.ts";
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
 import { answerImages, type Extracted, extract, headOf } from "../kernel/extract.ts";
@@ -19,7 +19,7 @@ import {
   standsOf,
   verdictsOf,
 } from "../kernel/solves.ts";
-import { objectiveOf } from "../kernel/verify.ts";
+import { objectiveOf, scoresOf } from "../kernel/verify.ts";
 import { GAP_FLOOR, gainOver, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
@@ -67,7 +67,9 @@ type Unmeasured = (digest: string) => Promise<string | null>;
 
 interface Against {
   readonly rule: ObjectiveRule;
-  readonly author: number;
+  readonly author: number | null;
+  readonly itemAuthors: Readonly<Record<string, number>> | null;
+  readonly codeItems: readonly string[];
 }
 
 interface PracticeRecord {
@@ -81,6 +83,7 @@ interface FoldedPractice {
 }
 
 const BAND_EDGES = [GAP_FLOOR, 0.1, 0.5, 0.9] as const;
+const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
 const PRACTICE_SOLVE = "practice solve";
 const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
   solves: [],
@@ -88,7 +91,7 @@ const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: numbe
 };
 const percent = (share: number): string => String(Math.round(share * 100));
 
-function bandOf({ rule, author }: Against, measure: number): string {
+function bandOf(rule: ObjectiveRule, author: number, measure: number): string {
   const gain = gainOver(rule, measure, author);
   const at = BAND_EDGES.findLastIndex((edge) => Math.abs(gain) >= edge);
   return at === -1 ? "level" : `${bandSize(at)} ${gain > 0 ? "better" : "worse"}`;
@@ -100,12 +103,16 @@ function bandSize(at: number): string {
 }
 
 function againstOf(events: readonly LogEvent[], contract: Contract): (version: string) => Against | null {
-  const rule = contract.objective;
+  const rule = codeObjective(contract.objective);
   if (rule === undefined) return () => null;
-  const { bests } = poolOf(events);
+  const codeItems = (rule.items ?? []).map(({ id }) => id);
+  const { bests, bestScores } = poolOf(events);
   return (version) => {
-    const author = bests.get(version);
-    return author === undefined ? null : { rule, author };
+    const author = bests.get(version) ?? null;
+    const itemAuthors = bestScores.get(version) ?? null;
+    return author === null && !(codeItems.length > 0 && rule.scale === "unit")
+      ? null
+      : { rule, author, itemAuthors, codeItems };
   };
 }
 
@@ -118,16 +125,36 @@ function endingText(ending: Ending): string {
     : `fail (${ending.kind})`;
 }
 
+function itemBandsText(against: Against, scores: Readonly<Record<string, number>> | null): string {
+  if (against.codeItems.length === 0 || scores === null) return "";
+  const source = against.itemAuthors === null ? "vs 1.0" : "vs author";
+  const parts = against.codeItems.flatMap((id) => {
+    const score = Object.hasOwn(scores, id) ? scores[id] : undefined;
+    const ref =
+      against.itemAuthors !== null && Object.hasOwn(against.itemAuthors, id)
+        ? against.itemAuthors[id]
+        : against.rule.scale === "unit"
+          ? 1
+          : undefined;
+    return score === undefined || ref === undefined ? [] : [`${id} ${bandOf(UNIT_RULE, ref, score)}`];
+  });
+  return parts.length === 0 ? "" : ` Items (${source}): ${parts.join(", ")}.`;
+}
+
 function measuredText(
   verdicts: ReturnType<typeof verdictsOf>,
   solve: string,
   against: Against | null,
   name: () => string,
 ) {
-  const measure = objectiveOf(verdicts.get(solve)?.checker);
-  return against !== null && measure !== null
-    ? ` Measured ${name()} against the author's answer on record: ${bandOf(against, measure)}.`
-    : "";
+  if (against === null) return "";
+  const checker = verdicts.get(solve)?.checker;
+  const measure = objectiveOf(checker);
+  const overall =
+    against.author !== null && measure !== null
+      ? ` Measured ${name()} against the author's answer on record: ${bandOf(against.rule, against.author, measure)}.`
+      : "";
+  return `${overall}${itemBandsText(against, scoresOf(checker))}`;
 }
 
 export function recordsOf(events: readonly LogEvent[]) {
@@ -235,10 +262,13 @@ const measuresOf = (
   verdicts: ReturnType<typeof verdictsOf>,
   solves: readonly string[],
   against: Against | null,
-): string[] =>
-  against === null
-    ? []
-    : solves.flatMap((id) => objectiveOf(verdicts.get(id)?.checker) ?? []).map((m) => bandOf(against, m));
+): string[] => {
+  if (against?.author === undefined || against.author === null) return [];
+  const { rule, author } = against;
+  return solves
+    .flatMap((id) => objectiveOf(verdicts.get(id)?.checker) ?? [])
+    .map((m) => bandOf(rule, author, m));
+};
 
 export function listedPractice(
   events: readonly LogEvent[],
@@ -383,9 +413,7 @@ export function practiceTool(bench: Bench): AgentTool {
           ],
           [bench.parent, "the harness you started from"],
         ] as const;
-        const label = hasJudge(request.contract.objective)
-          ? "the code-scored part of the objective"
-          : "the objective";
+        const label = "the objective";
         const names = [`${label} (${request.contract.objective?.quantity ?? ""})`];
         const name = () => names.shift() ?? label;
         const againstFor = againstOf(events, request.contract);

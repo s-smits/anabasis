@@ -9,7 +9,7 @@ import {
   patienceOf,
   poolOf,
 } from "../kernel/reports.ts";
-import { ended, solvesIn } from "../kernel/solves.ts";
+import { countedSolves, ended } from "../kernel/solves.ts";
 import { sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber } from "../meta/json-shape.ts";
@@ -77,7 +77,7 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
     released: taskSets(events).released.length,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
-    billed: billedRate(ended(solvesIn(events))),
+    billed: billedRate(ended(countedSolves(events))),
     stop: stopRule(events),
   };
 }

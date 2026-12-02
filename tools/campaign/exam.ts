@@ -214,7 +214,7 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
     const faults: readonly string[] = reading.faults;
     return {
       faults,
-      read: { checker, reading, checks, contract, tasks: pack.tasks, controls, verify },
+      read: { bundle, checker, reading, checks, contract, tasks: pack.tasks, controls, verify },
     };
   } catch (error) {
     const faults: readonly string[] = [

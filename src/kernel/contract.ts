@@ -30,7 +30,7 @@ export interface Contract {
   readonly scope: string;
 }
 
-export const CRITERION = { least: 20, most: 220, perContract: 4 };
+export const CRITERION = { least: 20, most: 220, perContract: 1 };
 const RESERVED_RUBRIC_IDS = new Set(["holistic"]);
 
 export const hasJudge = (objective: Objective | undefined): boolean =>
@@ -84,7 +84,13 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
     const criterion = item.kind === "judge" ? criterionFault(item.criterion) : null;
     if (criterion !== null) faults.push(`objective.items.${item.id} ${criterion}`);
   }
-  if (items.filter(({ kind }) => kind === "judge").length > CRITERION.perContract) {
+  const judged = items.filter(({ kind }) => kind === "judge");
+  if (judged.length > 0 && judged.length < items.length) {
+    faults.push(
+      'objective.items cannot mix code and judge items: express measurable quality in smooth [0, 1] code items, or use kind: "judge" alone when no mechanical code objective exists',
+    );
+  }
+  if (judged.length > CRITERION.perContract) {
     faults.push(`objective.items holds at most ${String(CRITERION.perContract)} judged items`);
   }
   return faults;

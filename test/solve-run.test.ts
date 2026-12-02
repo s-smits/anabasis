@@ -832,4 +832,19 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "check" });
     expect(finished()).toHaveLength(1);
   }, 120_000);
+
+  it.concurrent("passes request.kill to verify and ends killed if cancelled during verification", async () => {
+    const halt = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    const { request } = setup(answer, {
+      kill: halt.signal,
+      verify: async (_task, _ans, signal) => {
+        seenSignal = signal;
+        halt.abort();
+        return { kind: "non-result", reason: "the verifier was cancelled" };
+      },
+    });
+    expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "killed" });
+    expect(seenSignal).toBe(halt.signal);
+  }, 120_000);
 });

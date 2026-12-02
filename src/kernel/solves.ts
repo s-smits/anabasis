@@ -82,6 +82,20 @@ export function countedSolves(events: readonly LogEvent[], upTo = events.length 
   return solvesIn(events, upTo).filter(({ start }) => !sessions.has(start.comparison));
 }
 
+export function calibratedTasks(events: readonly LogEvent[]): Set<string> {
+  const calibrated = new Set(
+    eventsOf(events, "condition.recorded").flatMap(({ event: { data } }) =>
+      isString(data.id) && asRecord(data.condition)?.side === "calibrate" ? [data.id] : [],
+    ),
+  );
+  if (calibrated.size === 0) return new Set();
+  return new Set(
+    eventsOf(events, "solve.started").flatMap(({ event: { data } }) =>
+      isString(data.condition) && calibrated.has(data.condition) && isString(data.task) ? [data.task] : [],
+    ),
+  );
+}
+
 export function ranUnder(
   events: readonly LogEvent[],
   solves = countedSolves(events),

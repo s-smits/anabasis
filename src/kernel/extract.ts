@@ -114,7 +114,9 @@ function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault"> {
   const why =
     ran.exitCode === null && ran.signal === null
       ? "pdftotext is not installed on this host"
-      : `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}`;
+      : ran.signal === null
+        ? `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}`
+        : `pdftotext timed out (${ran.signal})`;
   return { text: "", fault: why };
 }
 

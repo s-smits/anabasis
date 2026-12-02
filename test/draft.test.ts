@@ -1,13 +1,23 @@
 // Behavioural and boundary tests for drafted exams (`src/examiner/draft.ts`), staging and offline
 // acceptance (`tools/campaign/exam.ts`), and campaign drafting lifecycle (`tools/eval/draft.ts`).
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { ANSWERS, type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults } from "../src/kernel/acceptance.ts";
+import { conditionId } from "../src/kernel/condition.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
-import { examinerSessions, solvesIn } from "../src/kernel/solves.ts";
+import {
+  calibratedTasks,
+  countedSolves,
+  examinerSessions,
+  practiceRan,
+  solverLast,
+  solvesIn,
+} from "../src/kernel/solves.ts";
 import { HOST_TOOLS_FILE, pinnedEngines } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
@@ -24,7 +34,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -34,6 +44,7 @@ import type { Reader } from "../src/audit/auditor.ts";
 import { taskContentDigest } from "../src/audit/probe.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import { draftReading, stagedExamOf, stageExam } from "../tools/campaign/exam.ts";
+import { ungated } from "../tools/campaign/prepare.ts";
 import { packControls, readPack, sweepResources } from "../tools/m0/stored-sweep.ts";
 import {
   call,
@@ -49,6 +60,7 @@ import {
   WALL,
 } from "./helpers/examiner-seat.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 
 const FORMAT = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] };
 const OBJECTIVE = { quantity: "mass in kg", direction: "lower" } as const;
@@ -70,6 +82,19 @@ const referee =
       findings: result.findings,
       summary: result.summary,
       probeRows: result.probes,
+      ...keysIf((target.calibration?.length ?? 0) > 0, () => ({
+        calibration: (target.calibration ?? []).map(
+          ({ taskId, solve, cacheKey, outcome, verdict, turns, seconds }) => ({
+            taskId,
+            ...keyIfDefined("solve", solve),
+            ...keyIfDefined("cacheKey", cacheKey),
+            outcome,
+            ...keyIfNotNull("verdict", verdict),
+            turns,
+            seconds,
+          }),
+        ),
+      })),
       ...keyIfDefined("error", result.error),
     });
     return result;
@@ -537,27 +562,35 @@ describe.concurrent("staging and offline reading", () => {
   });
 
   it("excuses a raised note by a keyed, reasoned row of the drafting home's answers, from a home without a toolchain", async () => {
-    const remarked: Draft = {
+    const noted: Draft = {
       ...SOUND,
-      answerFormat: {
-        type: "object",
-        properties: { answer: { type: "string" }, remark: { type: "string" } },
-        required: ["answer"],
+      objective: {
+        quantity: "score",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "accuracy", weight: 3 },
+          { id: "constant-item", weight: 1 },
+        ],
       },
-      accept: SOUND.accept.map((control) => ({
-        ...control,
-        answer: { ...asRecord(control.answer), remark: "a" },
-      })),
+      tasks: SOUND.tasks.map((task, index) => ({ ...task, hidden: { expected: (index + 2) * 6 } })),
+      evaluator: [
+        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
+        "export const scores = {",
+        "  accuracy: (req) => (Number(req.artifact.answer) === req.hidden.expected ? 1 : 0.5),",
+        '  "constant-item": () => 1,',
+        "};",
+      ].join("\n"),
     };
     const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-answers-")));
-    const why = "the remark is free prose";
-    writeFileSync(join(home, ANSWERS), `fields:$.remark\t${why}\n \tno key\nfields:$.answer\t \n`);
-    const { faults, read: answered } = await draftReading(join(root, "answered"), remarked, 2, home);
+    const why = "constant-item is measured against a separate quality invariant";
+    writeFileSync(join(home, ANSWERS), `flat:constant-item\t${why}\n \tno key\nflat:accuracy\t \n`);
+    const { faults, read: answered } = await draftReading(join(root, "answered"), noted, 2, home);
     rmSync(home, { recursive: true, force: true });
     expect(faults).toEqual([]);
     expect(answered?.reading.notes).toEqual([]);
     expect(answered?.reading.answered.map(({ finding, why: reason }) => [finding, reason])).toEqual([
-      ["fields:$.remark", why],
+      ["flat:constant-item", why],
     ]);
   });
 
@@ -932,7 +965,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     const probeRow = (value: string) => ({
       id: 1,
       task: "ex-001",
-      changes: [{ path: "$.answer", value: JSON.stringify(value), edit: null }],
+      changes: [{ path: "$.answer", value: JSON.stringify(value) }],
       texts: [],
       original: { kind: "pass" as const },
       changed: { kind: "pass" as const },
@@ -1277,7 +1310,7 @@ describe.concurrent("campaign draft lifecycle", () => {
       evaluator: [
         'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
         "export const scores = {",
-        "  accuracy: (req) => (Number(req.artifact.answer) === req.hidden.expected ? 1 : 0),",
+        "  accuracy: (req) => (Number(req.artifact.answer) === req.hidden.expected ? 1 : 0.5),",
         '  "constant-item": () => 1,',
         "};",
       ].join("\n"),
@@ -1312,7 +1345,7 @@ describe.concurrent("campaign draft lifecycle", () => {
         objective: { ...rubricObjective, items: [{ id: "constructor", weight: 1 }] },
       })[0],
     ).toContain("invalid item constructor");
-    const judgedDraft: Draft = {
+    const mixedDraft: Draft = {
       ...rubricDraft,
       objective: {
         ...rubricObjective,
@@ -1321,6 +1354,18 @@ describe.concurrent("campaign draft lifecycle", () => {
           { id: "clarity", weight: 1, kind: "judge", criterion: "The rationale explains each step plainly." },
         ],
       },
+    };
+    expect(draftFaults(mixedDraft)[0]).toContain("cannot mix code and judge items");
+    const judgedDraft: Draft = {
+      ...SILENT,
+      objective: {
+        ...rubricObjective,
+        items: [
+          { id: "clarity", weight: 1, kind: "judge", criterion: "The rationale explains each step plainly." },
+        ],
+      },
+      evaluator:
+        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
     };
     expect(draftFaults(judgedDraft)).toEqual([]);
     expect(draftFaults(judgedDraft, "code-only")[0]).toContain("first-party judging reviewer");
@@ -1365,5 +1410,124 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(
       readRes.read?.reading.notes.some((n) => n.includes("Code rubric item constant-item varied by < 1%")),
     ).toBe(true);
+  });
+
+  it("caches baseStarter calibration across evaluator-only revisions, quarantines calibrated examples, and isolates calibrate solves from practice and billing", async () => {
+    const name = `${STEM}-cal-cache`;
+    const holeOne: Draft = {
+      ...SOUND,
+      evaluator:
+        'export const checks = { "check-product": (req) => req.artifact.answer === "hole1" || req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
+    };
+    const seenCalVerdicts: (string | undefined)[][] = [];
+    const seenCalOutcomes: string[][] = [];
+    const calibratedBatches: string[][] = [];
+    const log = campaignLog(name);
+    await draftCommand(
+      [...opened(name, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "3"],
+      putting(holeOne, SOUND),
+      referee((target) => {
+        seenCalVerdicts.push((target.calibration ?? []).map((cal) => cal.verdict?.kind));
+        seenCalOutcomes.push((target.calibration ?? []).map((cal) => cal.outcome));
+        if (target.pass === 1) {
+          return {
+            verdict: "defects",
+            findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
+            summary: "hole1 vacuous",
+            probes: [
+              {
+                id: 1,
+                task: "ex-001",
+                changes: [{ path: "$.answer", value: JSON.stringify("hole1") }],
+                texts: [],
+                original: { kind: "pass" },
+                changed: { kind: "pass" },
+                moved: [],
+              },
+            ],
+          };
+        }
+        return SOUND_AUDIT;
+      }),
+      async (seen) => {
+        calibratedBatches.push(seen.tasks.map((t) => t.taskId));
+        return Promise.all(
+          seen.tasks.map(async (task) => {
+            if (calibratedBatches.length === 1 && task.taskId === "ex-002") {
+              return { taskId: task.taskId, outcome: "non-result", verdict: null, turns: 0, seconds: 1 };
+            }
+            const answer = { answer: "hole1" };
+            const verdict = await seen.verify(task, answer);
+            const solve = `cal-${task.taskId}`;
+            append(log, "verdict", { solve, task: task.taskId, kind: verdict.kind, answer });
+            return {
+              taskId: task.taskId,
+              solve,
+              outcome: verdict.kind === "pass" ? "pass" : "fail",
+              verdict,
+              answer,
+              turns: 4,
+              seconds: 12,
+            };
+          }),
+        );
+      },
+    );
+    expect(calibratedBatches).toEqual([["ex-001", "ex-002", "ex-003"], ["ex-002"]]);
+    expect(seenCalVerdicts).toEqual([
+      ["pass", undefined, "pass"],
+      ["fail", "fail", "fail"],
+    ]);
+    expect(seenCalOutcomes).toEqual([
+      ["pass", "non-result", "pass"],
+      ["fail", "fail", "fail"],
+    ]);
+
+    let d2Calls = 0;
+    await draftCommand(
+      ["--name", name, "--examiner", SOLVER, "--reviewer", SOLVER, "--session", "d-2", "--tries", "1"],
+      putting(SOUND),
+      referee(() => SOUND_AUDIT),
+      async () => {
+        d2Calls += 1;
+        return [];
+      },
+    );
+    expect(d2Calls).toBe(0);
+
+    const calCond = { ...conditionOf("v-cal", "h-starter"), side: "calibrate" as const };
+    const calCid = conditionId(calCond);
+    append(log, "condition.recorded", {
+      id: calCid,
+      condition: parseJsonAs<JsonObject>(capturedJsonStringify(calCond)),
+    });
+    for (const taskId of ["ex-001", "ex-002", "ex-003"]) {
+      const solveId = `cal-${taskId}`;
+      append(log, "solve.started", { solve: solveId, condition: calCid, comparison: "d-1", task: taskId });
+      append(log, "solve.finished", {
+        solve: solveId,
+        condition: calCid,
+        ending: { outcome: "pass" },
+        turns: 4,
+        billed: 99,
+      });
+    }
+    const events = read(log);
+    expect(calibratedTasks(events)).toEqual(new Set(["ex-001", "ex-002", "ex-003"]));
+    expect(countedSolves(events)).toEqual([]);
+    expect(practiceRan(events)).toEqual([]);
+    expect(solverLast(events)).toBeNull();
+    expect(supplyOf(events).billed).toBeNull();
+    const campaign = await openCampaign(packNamed({ name }));
+    expect(ungated(campaign, events)).toEqual([]);
+    const history = taskHistory(
+      events,
+      [...campaign.packages()].map(([, task]) => task),
+    );
+    expect(history.groups).toEqual([]);
+    expect(history.metrics.tasks).toEqual([]);
+    expect(history.reviews).toContain(
+      "Draft calibration (baseStarter on 3 quarantined examples): 0/3 valid; turns 4.",
+    );
   });
 });

@@ -337,6 +337,18 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
     const badQuoted = stage("env-quoted-hash", 'export X="keep # /opt/homebrew/bin"\n');
     await expect(foreignPrograms(badQuoted, LINUX)).rejects.toThrow(/macOS host path/u);
 
+    const badUnrelatedGuard = stage(
+      "env-unrelated-guard",
+      'if [ -d "$DIR/lib" ]; then\n  export LIB="$DIR/lib"\nfi\nexport PATH="/opt/homebrew/bin:$PATH"\n',
+    );
+    await expect(foreignPrograms(badUnrelatedGuard, LINUX)).rejects.toThrow(/macOS host path/u);
+
+    const badDifferentRoot = stage(
+      "env-different-root",
+      'if [ -d /opt/homebrew/bin ]; then\n  export PATH="/opt/homebrew/bin:$PATH"\nfi\nexport X="/Users/host/local"\n',
+    );
+    await expect(foreignPrograms(badDifferentRoot, LINUX)).rejects.toThrow(/macOS host path/u);
+
     const badSyntax = stage("env-syntax", "if true; then\n");
     await expect(foreignPrograms(badSyntax, LINUX)).rejects.toThrow(/bash syntax error/u);
 

@@ -1,6 +1,3 @@
-// Behavioural and boundary tests for Referee probes (`src/audit/probe.ts`), rejection
-// adjudication (`src/audit/auditor.ts`), adversarial draft audits (`src/audit/draft-audit.ts`),
-// and hand-label agreement (`src/audit/agreement.ts`).
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -22,7 +19,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
+import { join, resolve } from "../src/meta/path.ts";
+import { storedZip } from "../src/meta/zip.ts";
+import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
 import {
   agreement,
   clears,
@@ -32,12 +31,17 @@ import {
   VERDICT_BAR,
 } from "../src/audit/agreement.ts";
 import { persistedDraftDefects, replayDraftProbes, reviewDraft } from "../src/audit/draft-audit.ts";
-import { type DraftProbeRow, type ProbeRow, probeExamplesTool, probeTool } from "../src/audit/probe.ts";
+import {
+  type DraftProbeRow,
+  inAuditWorkspace,
+  type ProbeRow,
+  reaches,
+  verifyDirTool,
+} from "../src/audit/probe.ts";
 import { type Reader, auditRejection } from "../src/audit/auditor.ts";
 import { containing, copies, matching, objectWith } from "./helpers/matchers.ts";
-import { zipOf } from "./helpers/zip.ts";
 
-// SAFETY: probe tools read only `context.abortSignal` and touch no execution API methods.
+// SAFETY: verify_dir reads only `context.abortSignal` and touches no execution API methods.
 const UNUSED_API = undefined as never;
 const CANARY = "hidden-canary-r7";
 const TASK: Task = { taskId: "t-1", family: "beam", publicInput: { load: 5 }, hidden: { limit: CANARY } };
@@ -54,7 +58,6 @@ const AREA = "$.members[0].area";
 const BOOK = "file:book.xlsx";
 const MEMBER = `${BOOK}/xl/sharedStrings.xml`;
 const FINDING: EventKind = "referee.finding";
-const PROBE = "probe_check";
 const UNSETTLED = { ruling: "unclear", reason: "Not settled.", probes: [] };
 const TOOL_USE = { stopReason: "toolUse" } as const;
 
@@ -62,7 +65,6 @@ const scratch = mkdtempSync(join(tmpdir(), "ana-review-"));
 const programs = new Map<string, string>();
 let readings = 0;
 
-/** Refuses spans > 10 where R1 allows 12. */
 const verify: Verifier = async (_task, answer) => {
   const span = asRecord(answer)?.span;
   return isNumber(span) && span > 10 ? { kind: "fail", blocking: ["span"] } : { kind: "pass" };
@@ -72,6 +74,13 @@ const callTool = (name: string, args: JsonObject) => fauxAssistantMessage(fauxTo
 const ruling = (args: JsonObject) => callTool("record_ruling", args);
 const reviewCall = (args: JsonObject) => callTool("record_draft_review", args);
 const invoke = (tool: AgentTool, args: JsonObject) => tool.execute(args, UNUSED_API, BACKGROUND_CONTEXT);
+const writeAnswer = (value: JsonObject, slot?: string) =>
+  callTool("write", {
+    path: slot === undefined ? "work/answer.json" : `work/${slot}/answer.json`,
+    content: `${JSON.stringify(value)}\n`,
+  });
+const verifySingle = () => callTool("verify_dir", {});
+const verifyTask = (task: string) => callTool("verify_dir", { task });
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -161,88 +170,71 @@ function setup(
   };
 }
 
-describe("answer and file probes", () => {
-  it("allows whole-answer replacement, multi-field changes, and large values while enforcing readTogether and the 16-probe budget", async () => {
-    const rootRows: ProbeRow[] = [];
-    const rootTool = probeTool(verify, TASK, ANSWER, rootRows);
-    await invoke(rootTool, {
-      changes: [{ path: "$", value: JSON.stringify({ span: 9, members: [{ area: 5 }] }) }],
-    });
-    expect(rootRows).toHaveLength(1);
-    expect(rootRows[0]?.moved).toEqual(["span"]);
-
-    const coupledRows: ProbeRow[] = [];
-    for (const readTogether of [[[SPAN]], [[SPAN], [AREA]]]) {
-      const coupled = probeTool(verify, TASK, ANSWER, coupledRows, { readTogether });
-      await expect(
-        invoke(coupled, {
-          changes: [
-            { path: SPAN, value: "9" },
-            { path: AREA, value: "4" },
-          ],
-        }),
-      ).rejects.toThrow("read together by one refusing check");
-    }
-    expect(coupledRows).toHaveLength(0);
-
+describe("verify_dir workspace probes", () => {
+  it("diffs edited JSON and files, enforces invalid/unchanged refusals, resets work/, and caps at 16 probes", async () => {
+    const checks = programs.get(JSON.stringify([SPAN]));
+    if (checks === undefined) throw new Error("missing check program");
     const rows: ProbeRow[] = [];
-    const tool = probeTool(verify, TASK, ANSWER, rows);
-    const probe = (path: string, value: string) => invoke(tool, { changes: [{ path, value }] });
-    const moved = await probe(SPAN, "10");
-    expect(moved.output).toEqual([objectWith({ text: containing("1 check moved: span") })]);
-    expect(JSON.stringify(moved.output)).toContain("$.span replaced with 10");
-    expect(JSON.stringify(moved.output)).toContain("probe 1 of 16: 15 probes left");
-    expect(tool.description).toContain("Up to 16 probes");
-    const fileRows: ProbeRow[] = [];
-    const fileTool = probeTool(verify, TASK, ANSWER, fileRows, {
-      files: [{ path: "report.txt", base64: "YmFk", text: "bad" }],
-    });
-    for (const value of ['"bad"', "5", "bad"]) {
-      await expect(invoke(fileTool, { changes: [{ path: "file:report.txt", value }] })).rejects.toThrow(
-        "report.txt requires a JSON string value",
-      );
-    }
-    await expect(invoke(tool, { changes: [{ path: SPAN, value: "bad" }] })).rejects.toThrow(
-      "value must be valid JSON text (quote strings)",
+    await inAuditWorkspace(
+      {
+        id: "verify-single",
+        checks,
+        contract: CONTRACT,
+        targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] }],
+        singleSlot: true,
+      },
+      async (ws) => {
+        const tool = verifyDirTool({
+          cwd: ws.cwd,
+          verify,
+          targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] }],
+          singleSlot: true,
+          onRow: (_task, row) => rows.push(row),
+          used: () => rows.length,
+        });
+        await expect(invoke(tool, {})).rejects.toThrow("matches the original");
+        writeFileSync(join(ws.cwd, "work/answer.json"), "not-json");
+        await expect(invoke(tool, {})).rejects.toThrow("not valid JSON");
+        rmSync(join(ws.cwd, "work/answer.json"));
+        await expect(invoke(tool, {})).rejects.toThrow("missing");
+
+        writeFileSync(join(ws.cwd, "work/answer.json"), JSON.stringify({ span: 10, members: [{ area: 3 }] }));
+        const moved = await invoke(tool, {});
+        expect(moved.output).toEqual([objectWith({ text: containing("1 check moved: span") })]);
+        expect(JSON.stringify(moved.output)).toContain("$.span -> 10");
+        expect(JSON.stringify(moved.output)).toContain("probe 1 of 16: 15 probes left");
+
+        writeFileSync(
+          join(ws.cwd, "work/answer.json"),
+          JSON.stringify({ span: 12, members: [{ area: 5 }], extra: true }),
+        );
+        await invoke(tool, {});
+        expect(rows.map((r) => r.moved)).toEqual([["span"], []]);
+        expect(rows[1]?.changes).toEqual([
+          { path: "$.extra", value: "true" },
+          { path: "$.members[0].area", value: "5" },
+        ]);
+        expect(reaches("$", [SPAN])).toBe(false);
+        expect(reaches(SPAN, ["$"])).toBe(true);
+
+        while (rows.length < 15) {
+          writeFileSync(
+            join(ws.cwd, "work/answer.json"),
+            JSON.stringify({ span: rows.length + 20, members: [{ area: 3 }] }),
+          );
+          await invoke(tool, {});
+        }
+        writeFileSync(join(ws.cwd, "work/answer.json"), JSON.stringify({ span: 99, members: [{ area: 3 }] }));
+        expect(JSON.stringify((await invoke(tool, {})).output)).toMatch(/probe 16 of 16.*none left/u);
+        writeFileSync(join(ws.cwd, "work/answer.json"), JSON.stringify({ span: 1, members: [{ area: 3 }] }));
+        await expect(invoke(tool, {})).rejects.toThrow("at most 16 probes");
+      },
     );
-    await probe(AREA, "5");
-    expect(rows.map((r) => r.moved)).toEqual([["span"], []]);
-
-    await invoke(tool, {
-      changes: ["9", "8", "7", "6"].map((value) => ({ path: SPAN, value })),
-    });
-    await probe(SPAN, JSON.stringify("x".repeat(5000)));
-    expect(rows).toHaveLength(4);
-
-    for (const [changes, fact] of [
-      [[{ path: SPAN, value: "ten" }], /JSON/u],
-      [[{ path: "$.depth", value: "1" }], /\$\.depth.*existing field/u],
-      [[{ path: SPAN, value: "12" }], /already.*value/u],
-      [[], /unchanged/u],
-      [
-        [
-          { path: SPAN, value: "10" },
-          { path: SPAN, value: "12" },
-        ],
-        /unchanged/u,
-      ],
-      [
-        [
-          { path: SPAN, value: "10" },
-          { path: "$.depth", value: "1" },
-        ],
-        /\$\.depth.*existing field/u,
-      ],
-    ] satisfies [JsonObject[], RegExp][]) {
-      await expect(invoke(tool, { changes })).rejects.toThrow(fact);
-    }
-    expect(rows).toHaveLength(4);
-    while (rows.length < 15) await probe(SPAN, String(rows.length + 20));
-    expect(JSON.stringify((await probe(SPAN, "99")).output)).toMatch(/probe 16 of 16.*none left/u);
-    await expect(probe(SPAN, "1")).rejects.toThrow("at most 16 probes");
   });
 
   it("supports multi-example draft probes with cached originals, objective output, and bounded archive previews", async () => {
+    const checks = programs.get(JSON.stringify([SPAN]));
+    if (checks === undefined) throw new Error("missing check program");
     let originalCalls = 0;
     const measured: Verifier = async (_task, answer) => {
       const span = asRecord(answer)?.span;
@@ -252,18 +244,42 @@ describe("answer and file probes", () => {
         : { kind: "fail", blocking: ["span"] };
     };
     const rows: DraftProbeRow[] = [];
-    const tool = probeExamplesTool(measured, [{ task: TASK, answer: ANSWER }], rows);
-    await expect(invoke(tool, { task: "missing", changes: [{ path: SPAN, value: "9" }] })).rejects.toThrow(
-      "unknown example task",
+    await inAuditWorkspace(
+      {
+        id: "verify-multi",
+        checks,
+        contract: CONTRACT,
+        targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] }],
+        singleSlot: false,
+      },
+      async (ws) => {
+        const tool = verifyDirTool({
+          cwd: ws.cwd,
+          verify: measured,
+          targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] }],
+          singleSlot: false,
+          onRow: (task, row) => rows.push({ task: task.taskId, ...row }),
+          used: () => rows.length,
+        });
+        await expect(invoke(tool, { task: "missing" })).rejects.toThrow("unknown task");
+        writeFileSync(
+          join(ws.cwd, "work/t-1/answer.json"),
+          JSON.stringify({ span: 9, members: [{ area: 3 }] }),
+        );
+        const first = await invoke(tool, { task: "t-1" });
+        expect(JSON.stringify(first.output)).toContain("objective 9");
+        writeFileSync(
+          join(ws.cwd, "work/t-1/answer.json"),
+          JSON.stringify({ span: 20, members: [{ area: 3 }] }),
+        );
+        await invoke(tool, { task: "t-1" });
+        expect(originalCalls).toBe(1);
+        expect(rows.map((r) => [r.task, r.changed.kind])).toEqual([
+          ["t-1", "pass"],
+          ["t-1", "fail"],
+        ]);
+      },
     );
-    const first = await invoke(tool, { task: "t-1", changes: [{ path: SPAN, value: "9" }] });
-    expect(JSON.stringify(first.output)).toContain("objective 9");
-    await invoke(tool, { task: "t-1", changes: [{ path: SPAN, value: "20" }] });
-    expect(originalCalls).toBe(1);
-    expect(rows.map((r) => [r.task, r.changed.kind])).toEqual([
-      ["t-1", "pass"],
-      ["t-1", "fail"],
-    ]);
 
     for (const [count, text, expectedShown] of [
       [70, "x".repeat(8192), 63],
@@ -324,10 +340,12 @@ describe("host replay shortcuts", () => {
 });
 
 describe("rejection adjudication and evidence gates", () => {
-  it("presents task context, check program, and same-task accepted answers, and settles check-defect rulings", async () => {
+  it("stages check program, hidden task JSON, and same-task accepted answers on disk, and settles check-defect rulings", async () => {
     const s = setup([
-      callTool("read_check_program", { path: "evaluator.ts" }),
-      callTool(PROBE, { changes: [{ path: SPAN, value: "10" }] }),
+      callTool("read", { path: "case/checks/evaluator.ts" }),
+      callTool("read", { path: "case/task.json" }),
+      writeAnswer({ span: 10, members: [{ area: 3 }] }),
+      verifySingle(),
       ruling({
         ruling: "check-defect",
         check: "span",
@@ -346,14 +364,15 @@ describe("rejection adjudication and evidence gates", () => {
     });
     expect(read(s.log).filter(({ kind }) => kind === "referee.refused")).toHaveLength(0);
     expect(s.sent[1]).toContain("// span <= 10");
-    for (const fact of [CANARY, "span", "R1", "A span is at most 12 m.", SPAN, "30 minutes"]) {
+    expect(s.sent[2]).toContain(CANARY);
+    for (const fact of ["span", "R1", "A span is at most 12 m.", SPAN, "30 minutes"]) {
       expect(s.sent[0]).toContain(fact);
     }
     expect(read(s.log).findLast((e) => e.kind === FINDING)?.data).toMatchObject({
       solve: "s-1",
       task: "t-1",
       ruling: "check-defect",
-      turns: 3,
+      turns: 5,
       probeRows: [objectWith({ id: 1, moved: ["span"] })],
       replay: { kind: "fail", blocking: ["span"] },
     });
@@ -375,19 +394,22 @@ describe("rejection adjudication and evidence gates", () => {
       probes: [],
     });
 
-    // Accepted answer shown only for the same task, never another task.
-    const peer = setup([ruling(UNSETTLED), ruling(UNSETTLED)]);
+    const peer = setup([
+      ruling(UNSETTLED),
+      callTool("read", { path: "case/accepted/answer.json" }),
+      ruling(UNSETTLED),
+    ]);
     await auditRejection(peer.reader, peer.fail());
-    expect(peer.sent[0]).not.toContain(String.raw`\"span\":9`);
+    expect(peer.sent[0]).not.toContain(", case/accepted/");
     peer.record("verdict", { solve: "s-0", task: "t-1", answer: { span: 9, members: [] }, kind: "pass" });
     peer.record("verdict", { solve: "s-9", task: "t-2", answer: { span: 1, members: [] }, kind: "pass" });
     await auditRejection(peer.reader, peer.fail());
-    expect(peer.sent[1]).toContain(String.raw`{\"span\":9,\"members\":[]}`);
-    expect(peer.sent[1]).not.toContain(String.raw`{\"span\":1,\"members\":[]}`);
+    expect(peer.sent[1]).toContain(", case/accepted/");
+    expect(peer.sent[2]).toContain(String.raw`\"span\":9`);
+    expect(peer.sent[2]).not.toContain(String.raw`\"span\":1`);
   });
 
   it("refuses ungrounded earned and check-defect rulings with logged reasons and accepts grounded coupled edits", async () => {
-    // Earned refusal matrix: missing rule, unknown rule, missing field, unread field.
     const earned = (rest: JsonObject) =>
       ruling({ ruling: "solver-fail", reason: "Over the limit.", probes: [], ...rest });
     const invalid: JsonObject[] = [
@@ -398,7 +420,8 @@ describe("rejection adjudication and evidence gates", () => {
     ];
     const s = setup([
       ...invalid.map(earned),
-      callTool(PROBE, { changes: [{ path: SPAN, value: "9" }] }),
+      writeAnswer({ span: 9, members: [{ area: 3 }] }),
+      verifySingle(),
       earned({ rule: "R1", field: SPAN, probes: [1] }),
     ]);
     expect(await auditRejection(s.reader, s.fail())).toMatchObject({
@@ -415,13 +438,15 @@ describe("rejection adjudication and evidence gates", () => {
       expect(s.sent[i + 1]).toContain(JSON.stringify(data.why).slice(1, -1));
     }
 
-    // Inconclusive / non-moving probes refused for earned & check-defect; prose turn tolerated before ruling.
     const threw: Verifier = async (task, answer) =>
       asRecord(answer)?.span === 11 ? { kind: "non-result", reason: "span: threw" } : verify(task, answer);
     const gate = setup([
-      callTool(PROBE, { changes: [{ path: SPAN, value: "11" }] }),
-      callTool(PROBE, { changes: [{ path: SPAN, value: "13" }] }),
-      callTool(PROBE, { changes: [{ path: SPAN, value: "10" }] }),
+      writeAnswer({ span: 11, members: [{ area: 3 }] }),
+      verifySingle(),
+      writeAnswer({ span: 13, members: [{ area: 3 }] }),
+      verifySingle(),
+      writeAnswer({ span: 10, members: [{ area: 3 }] }),
+      verifySingle(),
       ruling({ ruling: "solver-fail", rule: "R1", field: SPAN, reason: "Inconclusive.", probes: [1] }),
       ruling({ ruling: "check-defect", check: "depth", reason: "Wrong check.", probes: [3] }),
       ruling({ ruling: "check-defect", check: "span", reason: "Did not move.", probes: [1, 2] }),
@@ -443,14 +468,14 @@ describe("rejection adjudication and evidence gates", () => {
       matching(/probe that moved span off its refusal/u),
     ]);
 
-    // Coupled passage edits require moving the deciding check and never mutate the original answer.
     const coupledAnswer = { left: `${"x".repeat(4001)}bad`, right: `${"x".repeat(4001)}bad` };
-    const edit = (path: string) => ({ path, find: "bad", replace: "good" });
     const coupled = setup(
       [
-        callTool(PROBE, { changes: [edit("$.left")] }),
+        callTool("edit", { path: "work/answer.json", oldText: 'bad","right"', newText: 'good","right"' }),
+        verifySingle(),
         ruling({ ruling: "solver-fail", rule: "R1", field: "$", reason: "Both must match.", probes: [1] }),
-        callTool(PROBE, { changes: [edit("$.left"), edit("$.right")] }),
+        writeAnswer({ left: `${"x".repeat(4001)}good`, right: `${"x".repeat(4001)}good` }),
+        verifySingle(),
         ruling({ ruling: "solver-fail", rule: "R1", field: "$", reason: "Both must match.", probes: [2] }),
       ],
       JSON.stringify(["$.left", "$.right"]),
@@ -481,7 +506,8 @@ describe("rejection adjudication and evidence gates", () => {
   it("grounds no check-defect ruling on a probe whose change breaks the answer format", async () => {
     const typed = { ...CONTRACT, answerFormat: { type: "object", properties: { span: { type: "number" } } } };
     const s = setup([
-      callTool(PROBE, { changes: [{ path: SPAN, value: '"12"' }] }),
+      writeAnswer({ span: "12", members: [{ area: 3 }] }),
+      verifySingle(),
       ruling({ ruling: "check-defect", check: "span", reason: "A span of 12 passes as text.", probes: [1] }),
       ruling(UNSETTLED),
     ]);
@@ -490,13 +516,14 @@ describe("rejection adjudication and evidence gates", () => {
   });
 
   it("handles submitted text files and archive members across replay, probes, and rulings", async () => {
-    // Text file replay, packet preview without base64, and file-based earned ruling.
     const textFile = [{ path: "report.txt", base64: "YmFk", text: "bad" }];
     const s = setup(
       [
-        callTool(PROBE, { changes: [{ path: SPAN, value: "10" }] }),
+        writeAnswer({ span: 10, members: [{ area: 3 }] }),
+        verifySingle(),
         ruling({ ruling: "solver-fail", rule: "R1", field: SPAN, reason: "Wrong field.", probes: [1] }),
-        callTool(PROBE, { changes: [{ path: "file:report.txt", find: "bad", replace: "good" }] }),
+        callTool("edit", { path: "work/deliverables/report.txt", oldText: "bad", newText: "good" }),
+        verifySingle(),
         ruling({
           ruling: "solver-fail",
           rule: "R1",
@@ -528,44 +555,47 @@ describe("rejection adjudication and evidence gates", () => {
     expect(fileFinding).toMatchObject({ ruling: "solver-fail", field: "file:report.txt", probes: [2] });
     expect(seen.slice(0, 2)).toEqual([textFile, textFile]);
     expect(s.sent[0]).toContain("reads file:$");
-    expect(s.sent[0]).toContain(String.raw`\"text\":\"bad\"`);
     expect(s.sent[0]).not.toContain("YmFk");
 
-    // Archive member probes: whole-archive and missing-member rejected before verify; ruling stands on BOOK or MEMBER.
-    const book = zipOf([
-      ["xl/sharedStrings.xml", "<t>bad</t>", true],
-      ["xl/worksheets/sheet1.xml", "<v>bad</v>", false],
-    ]).toString("base64");
-    for (const field of [BOOK, MEMBER]) {
-      const z = setup(
-        [
-          callTool(PROBE, { changes: [{ path: BOOK, value: '"good"' }] }),
-          callTool(PROBE, { changes: [{ path: `${BOOK}/xl/none.xml`, find: "bad", replace: "good" }] }),
-          callTool(PROBE, { changes: [{ path: MEMBER, find: "bad", replace: "good" }] }),
-          ruling({
-            ruling: "solver-fail",
-            rule: "R1",
-            field: `${BOOK}/xl/none.xml`,
-            reason: "Missing.",
-            probes: [1],
-          }),
-          ruling({ ruling: "solver-fail", rule: "R1", field, reason: "The label.", probes: [1] }),
-        ],
-        "files",
-      );
-      z.record("verdict", {
-        solve: "s-1",
-        task: TASK.taskId,
-        answer: ANSWER,
-        files: keepAnswerFiles(z.log, [{ path: "book.xlsx", base64: book }]).map((f) => ({ ...f })),
-        kind: "fail",
-        blocking: ["span"],
-      });
-      const given: (readonly AnswerFile[] | undefined)[] = [];
-      expect(
-        await auditRejection(
+    if (osIsolationSupport().ok) {
+      const book = storedZip([
+        { path: "xl/sharedStrings.xml", text: "<t>bad</t>" },
+        { path: "xl/worksheets/sheet1.xml", text: "<v>bad</v>" },
+      ]).toString("base64");
+      const patchCmd =
+        "python3 -c \"import zipfile; src=zipfile.ZipFile('case/original/deliverables/book.xlsx'); " +
+        "dst=zipfile.ZipFile('work/deliverables/book.xlsx','w'); " +
+        "[dst.writestr(i.filename, src.read(i).replace(b'<t>bad</t>', b'<t>good</t>') if i.filename=='xl/sharedStrings.xml' else src.read(i)) for i in src.infolist()]; " +
+        'dst.close()"';
+      for (const field of [BOOK, MEMBER]) {
+        const z = setup(
+          [
+            callTool("bash", { command: patchCmd }),
+            verifySingle(),
+            ruling({
+              ruling: "solver-fail",
+              rule: "R1",
+              field: `${BOOK}/xl/none.xml`,
+              reason: "Missing.",
+              probes: [1],
+            }),
+            ruling({ ruling: "solver-fail", rule: "R1", field, reason: "The label.", probes: [1] }),
+          ],
+          "files",
+        );
+        z.record("verdict", {
+          solve: "s-1",
+          task: TASK.taskId,
+          answer: ANSWER,
+          files: keepAnswerFiles(z.log, [{ path: "book.xlsx", base64: book }]).map((f) => ({ ...f })),
+          kind: "fail",
+          blocking: ["span"],
+        });
+        const given: (readonly AnswerFile[] | undefined)[] = [];
+        const res = await auditRejection(
           z.reader,
           z.fail({
+            wall: { repoRoot: resolve(import.meta.dir, "..") },
             verify: async (_t, _a, _sig, files) => {
               given.push(files);
               return files?.[0]?.entries?.[0]?.text === "<t>good</t>"
@@ -573,27 +603,24 @@ describe("rejection adjudication and evidence gates", () => {
                 : { kind: "fail", blocking: ["span"] };
             },
           }),
-        ),
-      ).toMatchObject({ ruling: "solver-fail", field, probes: [1] });
-      expect(read(z.log).filter(({ kind }) => kind === "referee.refused")).toHaveLength(1);
-      expect(given).toHaveLength(2);
-      const probedZip = Buffer.from(given.at(-1)?.[0]?.base64 ?? "", "base64");
-      expect(given.at(-1)?.[0]?.base64).not.toBe(book);
-      expect(probedZip.toString("utf8")).toContain("<t>good</t>");
-      expect(probedZip.toString("utf8")).toContain("<v>bad</v>");
-      expect(given.at(-1)?.[0]?.entries?.[1]).toEqual({
-        path: "xl/worksheets/sheet1.xml",
-        text: "<v>bad</v>",
-      });
-      expect(z.sent[0]).toContain("<t>bad</t>");
-      expect(z.sent[0]).not.toContain(book);
+        );
+        expect(z.sent.at(-1)).toContain("1 check moved: span");
+        expect(res).toMatchObject({ ruling: "solver-fail", field, probes: [1] });
+        expect(read(z.log).filter(({ kind }) => kind === "referee.refused")).toHaveLength(1);
+        expect(given).toHaveLength(2);
+        expect(given.at(-1)?.[0]?.entries?.[1]).toEqual({
+          path: "xl/worksheets/sheet1.xml",
+          text: "<v>bad</v>",
+        });
+        expect(z.sent[0]).not.toContain(book);
+      }
     }
   });
 
   it("handles wall timeouts, provider errors, and kill cancellations cleanly", async () => {
-    // Wall timeout aborts verifier signal and records unclear with walled: true.
     const wall = setup([
-      callTool(PROBE, { changes: [{ path: SPAN, value: "10" }] }),
+      writeAnswer({ span: 10, members: [{ area: 3 }] }),
+      verifySingle(),
       ruling({ ruling: "solver-fail", rule: "R1", field: SPAN, reason: "Too late.", probes: [1] }),
     ]);
     let runs = 0;
@@ -624,7 +651,7 @@ describe("rejection adjudication and evidence gates", () => {
     });
 
     const kill = new AbortController();
-    const killed = setup([callTool(PROBE, { changes: [{ path: SPAN, value: "10" }] })]);
+    const killed = setup([writeAnswer({ span: 10, members: [{ area: 3 }] }), verifySingle()]);
     let killRuns = 0;
     expect(
       (
@@ -654,9 +681,8 @@ describe("adversarial draft audit", () => {
     const vacuousVerify: Verifier = async (_task, answer) =>
       asRecord(answer)?.span === -1 ? { kind: "fail", blocking: ["span"] } : { kind: "pass", objective: 10 };
 
-    // Refuses sound-with-findings, empty defects, unknown probe, mismatched task, wrong changed verdict, wrong check id, and objective-defect on fail; reads example deliverables; then accepts grounded defects across all three classes.
     const s = setup([
-      callTool("read_example_file", { path: "t-1/results.csv" }),
+      callTool("read", { path: "case/t-1/original/deliverables/results.csv" }),
       reviewCall({
         verdict: "sound",
         findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "contradiction" }],
@@ -668,17 +694,12 @@ describe("adversarial draft audit", () => {
         findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "no probe yet" }],
         summary: "missing probe",
       }),
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: "999" }] }),
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: "-1" }] }),
-      callTool(PROBE, { task: "t-1", changes: [{ path: "file:results.csv", value: "null" }] }),
-      callTool(PROBE, { task: "t-1", changes: [{ path: "file:missing.csv", value: "null" }] }),
-      callTool(PROBE, {
-        task: "t-1",
-        changes: [
-          { path: "file:results.csv", value: "null" },
-          { path: "file:results.csv", value: JSON.stringify("a,b\n1,2\n") },
-        ],
-      }),
+      writeAnswer({ span: 999, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
+      writeAnswer({ span: -1, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
+      callTool("write", { path: "work/t-1/deliverables/results.csv", content: "" }),
+      verifyTask("t-1"),
       reviewCall({
         verdict: "defects",
         findings: [{ kind: "vacuous-pass", task: "t-2", probe: 1, reason: "wrong task" }],
@@ -726,7 +747,7 @@ describe("adversarial draft audit", () => {
       reviewCall({
         verdict: "defects",
         findings: [
-          { kind: "vacuous-pass", task: "t-1", probe: 3, reason: "removing results.csv still passed" },
+          { kind: "vacuous-pass", task: "t-1", probe: 3, reason: "emptying results.csv still passed" },
           { kind: "check-defect", task: "t-1", check: "span", probe: 2, reason: "span=-1 blocked by span" },
           {
             kind: "objective-defect",
@@ -763,7 +784,7 @@ describe("adversarial draft audit", () => {
     expect(res.findings).toHaveLength(3);
     expect(res.probes).toHaveLength(3);
     expect(res.probes[2]?.texts).toEqual([
-      { path: "file:results.csv", was: { lines: 2, bytes: 8 }, now: null },
+      { path: "file:results.csv", was: { lines: 2, bytes: 8 }, now: { lines: 0, bytes: 0 } },
     ]);
     expect(read(s.log).filter(({ kind }) => kind === "referee.refused")).toHaveLength(0);
     const draftRefused = read(s.log).filter(({ kind }) => kind === "referee.draft.refused");
@@ -774,10 +795,9 @@ describe("adversarial draft audit", () => {
     expect(billedBetween(read(s.log), 0)).toBeGreaterThanOrEqual(0);
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
-    expect(s.sent[0]).toContain("file:results.csv");
+    expect(s.sent[0]).toContain("results.csv");
     expect(s.sent[1]).toContain(String.raw`a,b\n1,2\n`);
 
-    // Large example publicInput.files are bounded in the draft-audit opening and readable via read_task_file.
     const bigTail = "DRAFT_AUDIT_TAIL_999";
     const bigInputCsv = `id,x\n${"1,abcdefghij0123456789\n".repeat(1200)}999,${bigTail}\n`;
     let draftVerifiedLen = 0;
@@ -786,9 +806,9 @@ describe("adversarial draft audit", () => {
       publicInput: { files: [{ path: "inputs/big.csv", text: bigInputCsv }] },
     };
     const bigSetup = setup([
-      callTool("read_task_file", {}),
-      callTool("read_task_file", { path: "t-1/inputs/big.csv", from: bigInputCsv.length - 40 }),
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: "999" }] }),
+      callTool("read", { path: "case/t-1/input/inputs/big.csv", offset: 1200, limit: 10 }),
+      writeAnswer({ span: 999, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "checked input and probe" }),
     ]);
     const bigRes = await reviewDraft(bigSetup.reader, {
@@ -805,9 +825,8 @@ describe("adversarial draft audit", () => {
     });
     expect(bigRes.verdict).toBe("sound");
     expect(bigSetup.sent[0]).not.toContain(bigTail);
-    expect(bigSetup.sent[0]?.length ?? 0).toBeLessThan(15_000);
-    expect(bigSetup.sent[1]).toContain("t-1/inputs/big.csv");
-    expect(bigSetup.sent[2]).toContain(bigTail);
+    expect(bigSetup.sent[0]?.length ?? 0).toBeLessThan(8000);
+    expect(bigSetup.sent[1]).toContain(bigTail);
     expect(draftVerifiedLen).toBe(bigInputCsv.length);
 
     const noControls = setup([]);
@@ -816,7 +835,6 @@ describe("adversarial draft audit", () => {
     ).toBe("skipped");
     expect(noControls.calls()).toBe(0);
 
-    // Silence or provider error fails open as `skipped`.
     for (const response of [
       fauxAssistantMessage("No tool call."),
       fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" }),
@@ -825,7 +843,6 @@ describe("adversarial draft audit", () => {
       expect((await reviewDraft(open.reader, { ...target, log: open.log })).verdict).toBe("skipped");
     }
 
-    // Auditor can record `sound` freely on an objective-bearing exam without forced ceremony probes.
     const objectiveContract = { ...CONTRACT, objective: { quantity: "score", direction: "lower" as const } };
     const sensitiveVerify: Verifier = async (_task, answer, _signal, files) => {
       if (asRecord(answer)?.span === -1) return { kind: "fail", blocking: ["span"] };
@@ -833,7 +850,8 @@ describe("adversarial draft audit", () => {
       return { kind: "pass", objective: asRecord(answer)?.span === 999 ? 50 : 10 };
     };
     const gated = setup([
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: "-1" }] }),
+      writeAnswer({ span: -1, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "sound after inspecting checker" }),
     ]);
     const gatedRes = await reviewDraft(gated.reader, {
@@ -848,7 +866,6 @@ describe("adversarial draft audit", () => {
     expect(read(gated.log).filter(({ kind }) => kind === "referee.draft.refused")).toHaveLength(0);
     expect(gated.sent[0]).toContain("one replayed probe, not a fresh test");
 
-    // `replayDraftProbes` replays the audit as the log persisted it: flags persisting defects, verifies fixed ones at $0, and leaves inconclusive/missing probes unverified.
     const [persisted] = persistedDraftDefects(read(s.log)).prior;
     if (persisted === undefined) throw new Error("defects audit was not persisted");
     expect(persisted).toEqual({ findings: res.findings, probes: res.probes });
@@ -857,13 +874,16 @@ describe("adversarial draft audit", () => {
       verify: vacuousVerify,
       tasks: [TASK],
       controls: target.controls,
+      log: s.log,
     });
     expect(sameStill.stillBroken).toHaveLength(3);
     expect(sameStill.verifiedFixed).toEqual([]);
     expect(sameStill.unverified).toEqual([]);
 
     const fixedVerify: Verifier = async (_task, answer, _signal, files) => {
-      if ((files ?? []).length === 0) return { kind: "fail", blocking: ["files"] };
+      if ((files ?? []).find((f) => f.path === "results.csv")?.text === "") {
+        return { kind: "fail", blocking: ["files"] };
+      }
       return { kind: "pass", objective: asRecord(answer)?.span === 999 ? 50 : 10 };
     };
     const fixedReplay = await replayDraftProbes(persisted, {
@@ -871,6 +891,7 @@ describe("adversarial draft audit", () => {
       verify: fixedVerify,
       tasks: [TASK],
       controls: target.controls,
+      log: s.log,
     });
     expect(fixedReplay.stillBroken).toEqual([]);
     expect(fixedReplay.verifiedFixed).toHaveLength(3);
@@ -882,6 +903,7 @@ describe("adversarial draft audit", () => {
       verify: crashedVerify,
       tasks: [TASK],
       controls: target.controls,
+      log: s.log,
     });
     expect(crashedReplay.stillBroken).toEqual([]);
     expect(crashedReplay.verifiedFixed).toEqual([]);
@@ -938,7 +960,8 @@ describe("draft audit on a check that throws", () => {
         ? { kind: "faulty", check: "span", reason: "the check threw" }
         : { kind: "pass", objective: 10 };
     const s = setup([
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: "-2" }] }),
+      writeAnswer({ span: -2, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
       reviewCall({
         verdict: "defects",
         findings: [{ kind: "check-defect", task: "t-1", check: "other", probe: 1, reason: "wrong check" }],
@@ -1009,7 +1032,8 @@ describe("draft audit on a check that throws", () => {
     const checks = programs.get(JSON.stringify([SPAN]));
     if (checks === undefined) throw new Error("missing check program");
     const s = setup([
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: '"x"' }] }),
+      writeAnswer({ span: "x", members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
       reviewCall({
         verdict: "defects",
         findings: [
@@ -1061,7 +1085,7 @@ describe("draft audit replay of an objective defect", () => {
         {
           id: 1,
           task: "t-1",
-          changes: [{ path: SPAN, value: "13", edit: null }],
+          changes: [{ path: SPAN, value: "13" }],
           texts: [],
           original: { kind: "pass" as const, objective: 0.9, scores: both },
           changed: { kind: "pass" as const, objective: 0.9, scores: both },
@@ -1122,7 +1146,8 @@ describe("draft audit replay of an objective defect", () => {
       summary: item === undefined || item === "" ? "unnamed" : item,
     });
     const s = setup([
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: "13" }] }),
+      writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
       reviewCall(finding("report")),
       reviewCall(finding("missing")),
       reviewCall(finding("toString")),
@@ -1173,7 +1198,8 @@ describe("draft audit replay of an objective defect", () => {
       },
     };
     const s = setup([
-      callTool(PROBE, { task: "t-1", changes: [{ path: SPAN, value: "13" }] }),
+      writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "checked code and probed" }),
     ]);
     const res = await reviewDraft(s.reader, {
@@ -1190,6 +1216,48 @@ describe("draft audit replay of an objective defect", () => {
     });
     expect(res.verdict).toBe("sound");
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft.refused")).toHaveLength(0);
+  });
+
+  it("stages baseStarter calibration outputs and telemetry alongside accept controls, including failed calibration runs", async () => {
+    const checks = programs.get(JSON.stringify([SPAN]));
+    if (checks === undefined) throw new Error("missing check program");
+    const s = setup([
+      callTool("read", { path: "case/t-1/calibration/meta.json" }),
+      callTool("read", { path: "case/t-1/calibration/answer.json" }),
+      writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
+      reviewCall({
+        verdict: "sound",
+        findings: [],
+        summary: "baseStarter failed span check on t-1; accept control probed clean",
+      }),
+    ]);
+    const res = await reviewDraft(s.reader, {
+      session: "d-1",
+      pass: 1,
+      prompt: "Keep spans <= 12 m.",
+      contract: CONTRACT,
+      checks,
+      verify,
+      tasks: [TASK],
+      controls: [CONTROL],
+      calibration: [
+        {
+          taskId: "t-1",
+          outcome: "fail",
+          verdict: { kind: "fail", blocking: ["span"] },
+          answer: { span: 15, members: [{ area: 3 }] },
+          turns: 7,
+          seconds: 41.6,
+        },
+      ],
+      notes: [],
+      log: s.log,
+    });
+    expect(res.verdict).toBe("sound");
+    expect(s.sent[0]).toContain("baseStarter: fail (span), 7 turns, 42s -> case/t-1/calibration/");
+    expect(s.sent[1]).toContain(String.raw`\"turns\":7`);
+    expect(s.sent[2]).toContain(String.raw`\"span\":15`);
   });
 });
 

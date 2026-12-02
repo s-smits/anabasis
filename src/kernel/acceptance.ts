@@ -1,5 +1,5 @@
 import { Pointer } from "typebox/value";
-import { asRecord, isBoolean, isNumber, isRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
@@ -82,47 +82,6 @@ interface Probe {
   readonly run: ControlAnswerRun;
   readonly task: Task;
   readonly files: readonly AnswerFile[] | undefined;
-  readonly field?: Field;
-}
-
-interface Field {
-  readonly path: string;
-  readonly answer: JsonValue;
-}
-
-type Strings = "emptied" | "filled";
-
-function otherLeaf(value: JsonValue, strings: Strings): JsonValue | undefined {
-  if (isBoolean(value)) return !value;
-  if (isString(value) && value !== "" && strings === "emptied") return "";
-  if (isString(value)) return value === "x" ? "y" : "x";
-  if (!isNumber(value)) return undefined;
-  if (value === 0) return 1;
-  return Number.isInteger(value) ? Math.trunc(value / 2) : value / 2;
-}
-
-type Leaf = (value: JsonValue) => JsonValue | undefined;
-
-function fieldsOf(answer: JsonValue, path: string, leaf: Leaf): Field[] {
-  if (Array.isArray(answer)) {
-    const each = answer.map(
-      (item) => new Map(fieldsOf(item, `${path}[]`, leaf).map((field) => [field.path, field.answer])),
-    );
-    return [...new Set(each.flatMap((fields) => [...fields.keys()]))].map((at) => ({
-      path: at,
-      answer: answer.map((item, index) => each[index]?.get(at) ?? item),
-    }));
-  }
-  if (isRecord(answer)) {
-    return Object.entries(answer).flatMap(([key, value]) =>
-      fieldsOf(value, `${path}.${key}`, leaf).map((field) => ({
-        ...field,
-        answer: { ...answer, [key]: field.answer },
-      })),
-    );
-  }
-  const other = leaf(answer);
-  return other === undefined ? [] : [{ path, answer: other }];
 }
 
 type SchemaHandler = (
@@ -203,38 +162,8 @@ function flatRubricNotes(brief: Brief, verdicts: readonly Verdict[]): Finding[] 
   });
 }
 
-function fieldProbes(
-  given: Read,
-  accepted: readonly ControlAnswerRun[],
-  formed: (answer: JsonValue) => boolean,
-): Probe[] {
-  if (hasJudge(given.brief.objective) && codeObjective(given.brief.objective) === undefined) return [];
-  const props = Object.entries(asRecord(asRecord(given.contract.answerFormat)?.properties) ?? {});
-  return accepted.flatMap((run) => {
-    const filled = fieldsOf(run.answer, "$", (value) => otherLeaf(value, "filled"));
-    const record = asRecord(run.answer);
-    const absent =
-      record === null
-        ? []
-        : props.flatMap(([key, prop]) => {
-            if (Object.hasOwn(record, key)) return [];
-            const alt = otherLeaf(doNothingAnswer(prop, given.contract.answerFormat), "filled");
-            return alt === undefined ? [] : [{ path: `$.${key}`, answer: { ...record, [key]: alt } }];
-          });
-    return [
-      ...fieldsOf(run.answer, "$", (value) => otherLeaf(value, "emptied")).map((field, at) =>
-        formed(field.answer) ? field : filled[at],
-      ),
-      ...absent,
-    ]
-      .filter((field): field is Field => field !== undefined && formed(field.answer))
-      .map((field) => ({ run, task: run.task, files: run.files, field }));
-  });
-}
-
 interface Probed {
   readonly run: ControlAnswerRun;
-  readonly field: Field | undefined;
   readonly verdict: Verdict;
 }
 
@@ -248,15 +177,13 @@ async function probeReading(
   const accepted = runs.filter(
     ({ refusedBy, verdicts: [first] }) => refusedBy === null && first.kind === "pass",
   );
-  const formed = (answer: JsonValue) => answerFormatFault(given.contract.answerFormat, answer) === null;
   const ownOf = ({ verdicts: [own] }: ControlAnswerRun) => own;
   const gain = (run: ControlAnswerRun, verdict: Verdict) =>
     verdict.kind === "pass"
       ? gainOver(rule, objectiveOf(verdict), objectiveOf(ownOf(run)))
       : Number.NEGATIVE_INFINITY;
-  const within = (run: ControlAnswerRun, verdict: Verdict) => Math.abs(gain(run, verdict)) < GAP_FLOOR;
   const blind = (results: readonly Probed[]) =>
-    results.length > 0 && results.every(({ run, verdict }) => within(run, verdict));
+    results.length > 0 && results.every(({ run, verdict }) => Math.abs(gain(run, verdict)) < GAP_FLOOR);
   const probe = (run: ControlAnswerRun, over: Omit<Partial<Probe>, "run"> = {}): Probe => ({
     run,
     task: run.task,
@@ -265,10 +192,9 @@ async function probeReading(
   });
   const probed = async (probes: readonly Probe[]): Promise<Probed[]> =>
     (
-      await pooled(probes, width, async ({ run, task, files, field }) => ({
+      await pooled(probes, width, async ({ run, task, files }) => ({
         run,
-        field,
-        verdict: await given.verify(task, field?.answer ?? run.answer, undefined, files),
+        verdict: await given.verify(task, run.answer, undefined, files),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
   const others = (run: ControlAnswerRun, as: (other: Task) => Task | null): Probe[] =>
@@ -279,7 +205,7 @@ async function probeReading(
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
 
-  const [swaps, hidden, stripped, changed] = await Promise.all([
+  const [swaps, hidden, stripped] = await Promise.all([
     probed(accepted.flatMap((run) => others(run, (other) => other))),
     probed(
       tasks.every(({ hidden: one }) => one !== null)
@@ -291,16 +217,11 @@ async function probeReading(
         : [],
     ),
     probed(filed.map((run) => probe(run, { files: NO_FILES }))),
-    probed(fieldProbes(given, accepted, formed)),
   ]);
 
-  const unread = [...Map.groupBy(changed, ({ field }) => field?.path ?? "")].flatMap(([path, results]) =>
-    results.every(({ run, verdict }) => spelled(verdict) === spelled(ownOf(run))) ? [path] : [],
-  );
   const byRun = Map.groupBy(swaps, ({ run }) => run);
-  const verdicts = [swaps, hidden, stripped, changed].flat().map(({ verdict }) => verdict);
+  const verdicts = [swaps, hidden, stripped].flat().map(({ verdict }) => verdict);
   const hiddenBlind = blind(hidden);
-  const maybe = judged ? " (judged criteria may still read them)" : "";
   return {
     faults: [
       ...accepted.flatMap((run) => {
@@ -332,10 +253,6 @@ async function probeReading(
         key: "hidden",
         text: "Swapping hidden values did not move offline checks or code objective; verify hidden values are actually used by judged criteria.",
       }),
-      ...unread.map((path) => ({
-        key: `fields:${path}`,
-        text: `Changing ${path} (halved/emptied/flipped) left verdict and scores identical on every accept control that carries it${maybe}. Fix: read this field in checks/objective or drop it from answer_format.`,
-      })),
     ],
   };
 }

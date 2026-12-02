@@ -12,6 +12,7 @@ import { contractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
+import { calibratedTasks } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -36,7 +37,10 @@ const OPTIONS = {
 /** Tasks no gate has read, including one a killed command proposed and left before its gate. */
 export function ungated(campaign: Pick<Campaign, "tasks" | "pack">, events: readonly LogEvent[]) {
   const gated = admissionsOf(events);
-  return campaign.tasks.map(campaign.pack).filter((task) => !gated.has(taskVersion(task)));
+  const calibrated = calibratedTasks(events);
+  return campaign.tasks
+    .map(campaign.pack)
+    .filter((task) => !gated.has(taskVersion(task)) && !calibrated.has(task.taskId));
 }
 
 function proposeUngated(campaign: Campaign, events: readonly LogEvent[], record: Recorder): void {

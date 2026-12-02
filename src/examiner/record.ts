@@ -11,10 +11,19 @@ import {
   type Reported,
   type Standing,
 } from "../kernel/reports.ts";
-import { ranUnder, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
+import {
+  calibratedTasks,
+  checkerVerdict,
+  ranUnder,
+  solvesIn,
+  standsOf,
+  verdictsOf,
+} from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
+import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task, type Verdict } from "../kernel/verify.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
+import { mean, median } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
 import { starterIn, starterOwed, tasksByEpoch } from "../campaign/climb.ts";
 import { reviewInventoryLine } from "./reviews.ts";
@@ -99,35 +108,35 @@ function clausesOf(
   ];
 }
 
-function refereeFaultedOf(events: readonly LogEvent[]): Map<string, Set<string>> {
+function faultedOf(events: readonly LogEvent[]): Map<string, Set<string>> {
   const stands = standsOf(events);
   const faulted = new Map<string, Set<string>>();
+  const add = (task: string, label: string) =>
+    faulted.set(task, new Set([...(faulted.get(task) ?? []), label]));
   const last = new Map<string, { readonly task: string; readonly check: string }>();
   for (const { kind, data } of events) {
     if (kind === "referee.finding" && isString(data.solve) && isString(data.task) && isString(data.check)) {
       last.set(data.solve, { task: data.task, check: data.check });
-    }
-  }
-  for (const [solve, { task, check }] of last) {
-    if (stands.get(solve) === "check-defect") {
-      faulted.set(task, new Set([...(faulted.get(task) ?? []), check]));
-    }
-  }
-  return faulted;
-}
-
-function faultedOf(events: readonly LogEvent[]): Map<string, Set<string>> {
-  const faulted = refereeFaultedOf(events);
-  const add = (task: string, label: string) =>
-    faulted.set(task, new Set([...(faulted.get(task) ?? []), label]));
-  for (const { kind, data } of events) {
-    if (kind === "verdict" && data.kind === "faulty" && isString(data.task) && isString(data.check)) {
+    } else if (kind === "verdict" && data.kind === "faulty" && isString(data.task) && isString(data.check)) {
       const hit =
         data.check === OBJECTIVE.id && isString(data.reason) ? SCORE_FAULT.exec(data.reason)?.[1] : undefined;
       add(data.task, hit === undefined ? data.check : `${data.check} (${hit})`);
     }
   }
+  for (const [solve, { task, check }] of last) {
+    if (stands.get(solve) === "check-defect") add(task, check);
+  }
   return faulted;
+}
+
+function meanByItem(entries: readonly (readonly [string, number])[]): Record<string, number> {
+  const grouped = Map.groupBy(entries, ([id]) => id);
+  return Object.fromEntries(
+    [...grouped].flatMap(([id, rows]) => {
+      const avg = mean(rows.map(([, value]) => value));
+      return avg === null ? [] : [[id, avg] as const];
+    }),
+  );
 }
 
 function codeRoomOf(
@@ -136,11 +145,10 @@ function codeRoomOf(
   best: number | undefined,
 ): { readonly mean: number; readonly room: number | null } | null {
   const obj = pair.objective;
-  const vals = side === null ? [] : (obj?.[side].filter(isNumber) ?? []);
-  if (obj === undefined || vals.length === 0) return null;
-  const mean = vals.reduce((sum, val) => sum + val, 0) / vals.length;
+  const avg = mean(side === null ? [] : (obj?.[side].filter(isNumber) ?? []));
+  if (obj === undefined || avg === null) return null;
   const ceiling = objectiveCeiling(obj, best);
-  return { mean, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, mean)) };
+  return { mean: avg, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, avg)) };
 }
 
 function referenceAnswers(
@@ -160,17 +168,12 @@ function referenceAnswers(
     for (const pair of pairsOf(report)) {
       const solves = side === null ? [] : (pair.solves?.[side] ?? []);
       const valid = solves.filter((_, nth) => side !== null && pair[side][nth] === true);
-      const sums = new Map<string, { total: number; count: number }>();
-      for (const [id, value] of valid.flatMap((solve) =>
-        Object.entries(scoresOf(verdicts.get(solve)?.checker) ?? {}),
-      )) {
-        const prior = sums.get(id) ?? { total: 0, count: 0 };
-        sums.set(id, { total: prior.total + value, count: prior.count + 1 });
-      }
       answered.set(pair.task, {
         turns: valid.flatMap((solve) => took.get(solve) ?? []),
         measures: valid.flatMap((solve) => objectiveOf(verdicts.get(solve)?.checker) ?? []),
-        itemMeans: Object.fromEntries([...sums].map(([id, { total, count }]) => [id, total / count])),
+        itemMeans: meanByItem(
+          valid.flatMap((solve) => Object.entries(scoresOf(verdicts.get(solve)?.checker) ?? {})),
+        ),
         codeRoom: codeRoomOf(pair, side, bests.get(pair.task))?.room ?? null,
       });
     }
@@ -185,20 +188,13 @@ interface OutcomeContext {
   readonly budget?: number | undefined;
 }
 
-function medianOf(values: readonly number[]): number {
-  const sorted = values.toSorted((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
-}
-
 function pacingSummary(
   pairs: readonly Paired[],
   answered: ReadonlyMap<string, Answered>,
   budget: number | undefined,
 ): string | null {
-  const turns = pairs.flatMap((pair) => answered.get(pair.task)?.turns ?? []);
-  if (turns.length === 0) return null;
-  const med = medianOf(turns);
+  const med = median(pairs.flatMap((pair) => answered.get(pair.task)?.turns ?? []));
+  if (med === null) return null;
   if (budget === undefined) {
     return `Reference valid solves used median ${measured(med)} turns.`;
   }
@@ -212,32 +208,16 @@ function objectiveSummary(
   bests: ReadonlyMap<string, number>,
   answered: ReadonlyMap<string, Answered>,
 ): string | null {
-  const means: number[] = [];
-  const rooms: number[] = [];
-  for (const pair of pairs) {
-    const read = codeRoomOf(pair, side, bests.get(pair.task));
-    if (read === null) continue;
-    means.push(read.mean);
-    if (read.room !== null) rooms.push(read.room);
-  }
-  const items = new Map<string, { total: number; count: number }>();
-  for (const [id, value] of pairs.flatMap((pair) =>
-    Object.entries(answered.get(pair.task)?.itemMeans ?? {}),
-  )) {
-    const prior = items.get(id) ?? { total: 0, count: 0 };
-    items.set(id, { total: prior.total + value, count: prior.count + 1 });
-  }
+  const reads = pairs.flatMap((pair) => codeRoomOf(pair, side, bests.get(pair.task)) ?? []);
+  const avg = mean(reads.map((read) => read.mean));
+  const room = mean(reads.flatMap((read) => (read.room === null ? [] : [read.room])));
   const parts: string[] = [];
-  if (means.length > 0) {
-    const avg = means.reduce((sum, val) => sum + val, 0) / means.length;
-    const roomPart =
-      rooms.length === 0
-        ? ""
-        : ` (mean room ${measured(rooms.reduce((sum, val) => sum + val, 0) / rooms.length)})`;
+  if (avg !== null) {
+    const roomPart = room === null ? "" : ` (mean room ${measured(room)})`;
     parts.push(`Reference code-item mean ${measured(avg)}${roomPart}`);
   }
   const itemText = formatScores(
-    Object.fromEntries([...items].map(([id, { total, count }]) => [id, total / count])),
+    meanByItem(pairs.flatMap((pair) => Object.entries(answered.get(pair.task)?.itemMeans ?? {}))),
     (id, val) => `${id}=${measured(val)}`,
   );
   if (itemText !== "") {
@@ -385,6 +365,68 @@ function refusedLines(
   return [...why].map(([reason, named]) => `${reason}: ${named.join(", ")}`);
 }
 
+function spanOf(values: readonly number[]): string {
+  const [lo, hi] = [Math.min(...values), Math.max(...values)];
+  return lo === hi ? measured(lo) : `${measured(lo)}-${measured(hi)}`;
+}
+
+function flaggedOf(events: readonly LogEvent[]): Map<string, string> {
+  const reference = referenceOf(events) ?? starterIn(events);
+  const flagged = new Map<string, string>();
+  if (reference === null) return flagged;
+  for (const solve of ranUnder(events, solvesIn(events))) {
+    if (
+      solve.under.harness === reference &&
+      solve.under.side === "test" &&
+      solve.ending?.outcome === "flagged" &&
+      isString(solve.ending.reason)
+    ) {
+      const reason = solve.ending.reason.replaceAll(/\s+/gu, " ").trim().slice(0, 160);
+      if (reason !== "") flagged.set(solve.under.task, reason);
+    }
+  }
+  return flagged;
+}
+
+function calibrationLine(events: readonly LogEvent[]): string | null {
+  const latest = new Map<string, ReturnType<typeof ranUnder>[number]>();
+  for (const solve of ranUnder(events, solvesIn(events))) {
+    if (solve.under.side === "calibrate" && solve.end !== null && isString(solve.start.task)) {
+      latest.set(solve.start.task, solve);
+    }
+  }
+  if (latest.size === 0) return null;
+  const verdicts = verdictsOf(events);
+  const reverified = new Map<string, Verdict>();
+  for (const {
+    event: { data },
+  } of eventsOf(events, "referee.draft")) {
+    for (const raw of Array.isArray(data.calibration) ? data.calibration : []) {
+      const row = asRecord(raw);
+      const parsed = row === null ? null : checkerVerdict(asRecord(row.verdict) ?? {});
+      if (row !== null && isString(row.solve) && parsed !== null) reverified.set(row.solve, parsed);
+    }
+  }
+  const checkerOf = (id: string) => reverified.get(id) ?? verdicts.get(id)?.checker ?? null;
+  const rows = [...latest.values()];
+  const valid = rows.filter(({ id }) => checkerOf(id)?.kind === "pass").length;
+  const objs = rows.flatMap(({ id }) => {
+    const val = objectiveOf(checkerOf(id));
+    return val === null ? [] : [val];
+  });
+  const byItem = new Map<string, number[]>();
+  for (const { id } of rows) {
+    for (const [item, val] of Object.entries(scoresOf(checkerOf(id)) ?? {})) {
+      byItem.set(item, [...(byItem.get(item) ?? []), val]);
+    }
+  }
+  const items = [...byItem].map(([id, vals]) => `${id}=${spanOf(vals)}`).join(", ");
+  const turns = rows.flatMap(({ end }) => (isNumber(end?.turns) ? [end.turns] : []));
+  const objPart = objs.length === 0 ? "" : `; objective ${spanOf(objs)}${items === "" ? "" : ` (${items})`}`;
+  const turnPart = turns.length === 0 ? "" : `; turns ${spanOf(turns)}`;
+  return `Draft calibration (baseStarter on ${plural(rows.length, "quarantined example")}): ${String(valid)}/${String(rows.length)} valid${objPart}${turnPart}. Calibrate new tasks to leave informative headroom above this baseline.`;
+}
+
 export function taskHistory(
   events: readonly LogEvent[],
   tasks: readonly Pick<Task, "taskId" | "family">[],
@@ -412,6 +454,8 @@ export function taskHistory(
   const answered = referenceAnswers(events, allReports, pairsOf, pool.bests);
   const starterTraces = starterTracesOf(events);
   const faulted = faultedOf(events);
+  const flagged = flaggedOf(events);
+  const calibrated = calibratedTasks(events);
   const setting = events.findLast(({ kind }) => kind === "campaign.setting")?.data.modelTurns;
   const budget = isNumber(setting) ? setting : undefined;
   const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
@@ -429,7 +473,13 @@ export function taskHistory(
   for (const { taskId, family } of tasks) {
     const version = proposals.get(taskId)?.version ?? "";
     const state = states.get(version);
-    if (state === "refused" || compared?.has(version) === false) continue;
+    if (
+      state === "refused" ||
+      (state === undefined && calibrated.has(taskId)) ||
+      compared?.has(version) === false
+    ) {
+      continue;
+    }
     const block = blockOf(state, pool.outcomes.get(version));
     if (block !== "practice") listed.push(version);
     const plain = block === "practice" || block === "earlier-reference" || block === "faulted";
@@ -438,10 +488,13 @@ export function taskHistory(
     const checks = faulted.get(taskId);
     const fault =
       checks === undefined ? [] : [`ruled at fault on an answer to it: ${[...checks].join(", ")}`];
+    const flaggedReason = flagged.get(version);
+    const flagNote =
+      plain || flaggedReason === undefined ? [] : [`flagged malformed by reference: ${flaggedReason}`];
     const heading = BLOCKS[block];
     lines.set(heading, [
       ...(lines.get(heading) ?? []),
-      [`${taskId} (${family})`, ...clauses, ...fault].join("; "),
+      [`${taskId} (${family})`, ...clauses, ...fault, ...flagNote].join("; "),
     ]);
     metricRows.push({
       taskId,
@@ -453,6 +506,7 @@ export function taskHistory(
       bestAuthor: pool.bests.get(version) ?? null,
       itemMeans: ans?.itemMeans ?? {},
       starterTrace: starterTraces.get(version) ?? null,
+      ...keyIfDefined("flaggedReason", flaggedReason),
     });
   }
   const stood = outcomeSummaryLines(events, currentReports, after, pairsOf, {
@@ -460,9 +514,12 @@ export function taskHistory(
     answered,
     budget,
   });
+  const cal = after === undefined && stood === null ? calibrationLine(events) : null;
+  const inv = after === undefined || stood !== null ? reviewInventoryLine(events) : null;
+  const reviews = [cal, inv].filter(isString).join("\n") || null;
   return {
     stood,
-    reviews: after === undefined || stood !== null ? reviewInventoryLine(events) : null,
+    reviews,
     metrics: {
       activeFrontier: pool.frontier.length,
       turnBudget: budget ?? null,

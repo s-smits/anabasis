@@ -219,7 +219,7 @@ export function objectiveRuleIn(data: JsonObject): ObjectiveRule | undefined {
 }
 
 function judgedOpen(pair: Paired): boolean {
-  if (pair.judged === undefined) return false;
+  if (pair.judged === undefined || pair.objective !== undefined) return false;
   const expected = Math.min(pair.old.filter(Boolean).length, pair.fresh.filter(Boolean).length);
   return (
     pair.judged.votes.length < expected ||
@@ -274,7 +274,7 @@ function codeGain(pair: Paired, f: number, o: number): number {
 
 export function judgedGain(weights: JudgeWeights, code: number, vote: Vote): number {
   const meanVote = 0.5 * (vote.judge + vote.holistic);
-  if (weights.code === 0) return meanVote;
+  if (weights.code === 0) return Math.abs(meanVote) >= 1 ? Math.sign(meanVote) : 0;
   const step = weights.step ?? JUDGE_STEP;
   return (weights.code * code + weights.judge * step * meanVote) / (weights.code + weights.judge);
 }
@@ -311,7 +311,9 @@ export function pointsOf(pair: Paired): Measures {
     weights === undefined || votes.length === 0
       ? orderFreeSum(gains)
       : (orderFreeSum(
-          votes.map((vote) => judgedGain(weights, floored(codeGain(pair, vote.fresh, vote.old)), vote)),
+          votes.map((vote) =>
+            floored(judgedGain(weights, floored(codeGain(pair, vote.fresh, vote.old)), vote)),
+          ),
         ) *
           gains.length) /
         votes.length;

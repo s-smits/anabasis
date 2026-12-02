@@ -70,6 +70,7 @@ interface DraftingTerms {
   readonly reading: (
     draft: Draft,
     home?: string,
+    signal?: AbortSignal,
   ) => Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }>;
 }
 
@@ -200,7 +201,7 @@ const draftParameters = (lane: RubricLane) =>
             minItems: 1,
             description:
               lane === "judged"
-                ? 'Weighted `[0, 1]` rubric items (`quantity` + `direction: "higher"` required); code items map to `scores[id]`, judge items add a 20-220 char `criterion` (max 4, never id `"holistic"`).'
+                ? 'Weighted `[0, 1]` rubric items (`quantity` + `direction: "higher"` required): either `code` items mapped to `scores[id]`, or one `kind: "judge"` item (20-220 char `criterion`, never id `"holistic"`) when no mechanical code objective exists. Do not mix `code` and `judge` items.'
                 : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
           }),
         ),
@@ -218,9 +219,9 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
 const LANE_CHOICE =
-  'Scoring lane: use `code` items alone when quality is fully mechanical; use minimal binary validity plus `kind: "judge"` items (one-line `criterion`, 20-220 chars, never id `"holistic"`, max 4) for purely qualitative work; or combine smooth `[0, 1]` `code` items with non-overlapping `kind: "judge"` items carrying substantial weight when both quantitative accuracy and deliverable quality matter.';
+  'Scoring lane: express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` deterministic (`kind: "code"`) items in `scores` (or a single deterministic `objective` export); use a single `kind: "judge"` item (one-line `criterion`, 20-220 chars, never id `"holistic"`) strictly for purely qualitative prose domains where no deterministic objective exists. Never mix `code` and `judge` items in one contract.';
 const LANE_CODE =
-  "Scoring lane: this campaign has no judging reviewer—express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` `code` items in `scores` (or a single `objective` export).";
+  'Scoring lane: this campaign has no judging reviewer—express all measurable quality dimensions (accuracy, diagnostics, completeness, cross-file consistency) as smooth `[0, 1]` deterministic (`kind: "code"`) items in `scores` (or a single deterministic `objective` export).';
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
@@ -236,7 +237,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Keep quantitative accuracy against independent ground truth and graded performance in smooth objective scores—never 0/1 cliffs in \`scores\`. Keep binary validity \`checks\` focused on structural, schema, cross-file, and executable invariants rather than tight point-estimate cutoffs that leave smooth accuracy items saturated at \`1.0\`.
 - Design \`[0, 1]\` \`code\` rubric items around multi-component analytical coverage, calibration, or diagnostic fidelity rather than sub-tolerance rounding of an exact float (which Python solvers saturate to \`1.0\`). Penalise wrong, degenerate, or hedged claims (including uninformative wide/collapsed intervals), and avoid arbitrary taxonomy-label F1 items, saturating presence checks, or vacuous \`1.0\` on empty hidden target lists.
 - Generate \`publicInput\` forward from exact \`hidden\` ground truth or mechanical invariants; never solve a task with a stronger model.
-- ${lane === "judged" ? `${LANE_CHOICE}\n- Put qualitative multi-artifact dimensions (completeness, diagnostics, methodology, presentation/visuals, actionable recommendations) in \`kind: "judge"\` items rather than brittle string-matching code heuristics.` : LANE_CODE}`,
+- ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
 - Single offline TypeScript module exporting \`checks\` (and \`objective\` or \`scores\` when declared) with zero imports, network, clock, or randomness.
@@ -538,7 +539,7 @@ export function drafting(
       name: "draft_exam",
       description: `Put a whole draft of the exam to the host's reading, as the system prompt says.`,
       parameters: DRAFT_PARAMETERS[lane],
-      execute: async (args: DraftArgs) => {
+      execute: async (args: DraftArgs, _api, context) => {
         if (desk.tries >= limits.puts) throw new Error(none);
         const draft = draftedFrom(args);
         const seen = capturedJsonStringify(draft);
@@ -555,7 +556,7 @@ export function drafting(
         const { faults, notes } =
           unformed.length > 0
             ? { faults: unformed, notes: [] }
-            : await within(async () => await terms.reading(draft, home));
+            : await within(async () => await terms.reading(draft, home, context.abortSignal));
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", {
             session: terms.id,

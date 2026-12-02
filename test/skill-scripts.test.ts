@@ -237,18 +237,17 @@ describe("republishing a consolidated stack", () => {
       "gh 'stack' 'unstack' '7'",
       "gh 'pr' 'edit' '1' '--base' 'main'",
       "gh 'pr' 'edit' '2' '--base' 'main'",
-      "gh 'pr' 'edit' '3' '--base' 'main'",
+      `gh 'pr' 'close' '3' '--comment' 'Closed when the stack was consolidated: this change is now part of #2 at ${b1.slice(0, 9)}.'`,
       `git ${pushArgs(plan, "no-verify")
         .map((arg) => `'${arg}'`)
         .join(" ")}`,
       "gh 'pr' 'edit' '1' '--base' 'main'",
       "gh 'pr' 'edit' '2' '--base' 'a'",
-      `gh 'pr' 'close' '3' '--comment' 'Closed when the stack was consolidated: this change is now part of #2 at ${b1.slice(0, 9)}.'`,
       "gh 'stack' 'link' '1' '2'",
     ]);
   });
 
-  it("unstacks and retargets every survivor and absorbed pull request before pushing leased heads, then sets bases, closes and relinks", () => {
+  it("unstacks, retargets survivors and closes absorbed pull requests before pushing leased heads, then sets bases and relinks", () => {
     const plan = planConsolidation(co, pulls, heads, absorbed, "main");
     expect(plan.moves.map((move) => [move.pull.number, move.to, move.base])).toStrictEqual([
       [1, a1, "main"],
@@ -282,17 +281,16 @@ describe("republishing a consolidated stack", () => {
     expect([sha(up, "a"), sha(up, "b"), sha(up, "c")]).toStrictEqual([a1, b1, c0]);
     expect(
       asked,
-      "heads must be pushed only after unstacking and retargeting every pull request",
+      "heads must be pushed only after unstacking, retargeting survivors, and closing absorbed pull requests without retargeting them to main",
     ).toStrictEqual([
       "api repos/{owner}/{repo}/stacks",
       "stack unstack 7",
       "pr edit 1 --base main",
       "pr edit 2 --base main",
-      "pr edit 3 --base main",
+      `pr close 3 --comment Closed when the stack was consolidated: this change is now part of #2 at ${b1.slice(0, 9)}.`,
       "git push",
       "pr edit 1 --base main",
       "pr edit 2 --base a",
-      `pr close 3 --comment Closed when the stack was consolidated: this change is now part of #2 at ${b1.slice(0, 9)}.`,
       "stack link 1 2",
     ]);
   });

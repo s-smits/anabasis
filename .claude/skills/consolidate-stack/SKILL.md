@@ -56,14 +56,15 @@ Trial on `git worktree add --detach ../anabasis-regroup-trial origin/main`, then
    ```sh
    git rebase --exec 'bun run typecheck && bun tools/loc/source-policy.ts' origin/main
    ```
-3. Pick the most central survivor per group (highest importance, then widest scope), rewrite title, labels, absorbed PR links and `"Not done"`, and replay higher sibling branches onto the new tip.
+3. Pick the most central survivor per group (highest importance, then widest scope; in pure Mode A folds, prefer the group-top PR as survivor when importance and scope allow so `push.length === 0` and no closed PR's base branch moves), rewrite title, labels, absorbed PR links and `"Not done"`, and replay higher sibling branches onto the new tip.
 4. Dry-run first, then publish atomically with `republish.ts`:
    ```sh
    bun .claude/skills/stack-pr/scripts/republish.ts --head <bottom>=<sha> ... --absorb <src>=<dst> [--yes]
    ```
+   `republish.ts` closes absorbed PRs before `git push` without retargeting them to `main`, so closed PRs keep their original narrow incremental diffs rather than cumulative diffs against `main`.
    **Avoid operational traps**:
    - **List `--head` bottom-to-top through the highest moved PR**: `republish.ts` appends unnamed survivors *after* `--head` entries, breaking parent ordering and aborting (`holds`).
    - **Rebase mid-stack side PRs separately**: `pulls.ts:stackHolding` walks one `longest` chain only and aborts on forks.
-   - **Check recovery & stack health**: `.git/ana-republish.json` blocks retries after interruption until `--resume`; confirm zero closed PRs remain in `STACK_MEMBERS` before `gh stack link`.
+   - **Check recovery & native stack health**: `.git/ana-republish.json` blocks retries after interruption until `--resume`; after publishing, verify `gh api repos/{owner}/{repo}/stacks` shows one open native stack holding every surviving PR bottom-to-top with zero closed PRs (relink with `gh stack link <bottom> ... <top>` if needed).
    - **Operator-waived sweeps** commit `--no-verify` and prove once at the end (`land -- <top> --sanitize`, then `bun run gate` at the top); the release notes name what still ran and its duration. Fold a fix into the PR whose live run exposed it only when no live run is pinned to that PR's head; otherwise stack it and name the run's commit in the body.
    - **Re-prove cleanly**: run `bun run land -- <top> --sanitize` (reuses unchanged `contentKey` trees; reserve `--from` for operator request since it withholds `mergeable`), and dispatch `.github/workflows/ci.yml` (`linux` job) whenever `src/sandbox/linux-bwrap.ts` changed. Report PR reduction, net production lines across the stack against `origin/main` and against the pre-consolidation top, before/after complexity per group, bodies read, invalidated passes, and open operator decisions.

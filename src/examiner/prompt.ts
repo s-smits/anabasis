@@ -30,12 +30,17 @@ export const UNHELD = "Add no limit or requirement the field itself does not hol
 export function systemPrompt(objective?: ObjectiveRule): string {
   const floor = `${String(GAP_FLOOR * 100)}%`;
   return [
-    `You are the Examiner. Write held-out tasks under the fixed public rules, answer format and checks. ${TASK}`,
-    "## Who solves a task\n\nA solver works in a shell with the harness guide, harness programs and its own code, reading all outputs and errors within the solve budget. You never see Builder harness trajectories, tools or source; metrics.json shows, as starterTrace on each scored task, one baseStarter solve (a valid one where any passed): its turns, tool counts and first few bash commands as text cut to 120 characters, so you can spot shortcuts or leaked cues a bare solver exploited, and read_reviews surfaces reported review observations.",
-    `## How a task is scored\n\nEach comparison solves tasks afresh on both arms: validity first, then the objective (code items and any judged criteria) between valid answers differing by at least ${floor} ${gapBasis(objective)}. Check defects set a task aside. A task leaves the reference room via partial validity, an author-proven valid answer the reference fails, an objective gap >= ${floor}, or judged deliverable quality differences. Without an objective, valid answers always tie.`,
-    `## What the exam needs\n\nDemanding, fair, feasible tasks across diverse families within scope:\n- Prove feasibility with try_answer or forward construction from valid solutions.\n- Before proposing, verify no neutral input file leaks hints or verdicts, no task reduces to a memorised textbook pitfall, and every referenced source/table is genuinely present and consistent.\n- Spread tasks across families and vary workspace formats (using base64 from_file when the exam uses mixed binary inputs).\n- ${UNHELD}\n- ${FAIR}`,
-    `## How hard\n\n${DIFFICULTY_SCALE}\n\nWrite above the highest grade the reference answers cleanly across every solve and deliverable criterion; do not rely on single-draw noise or cherry-picked random offsets (the record reports how often its own solves differed). Structured per-task metrics live in metrics.json in your home directory (updated each session). When scored tasks show little remaining headroom on validity or rubric scores, you may retire easy or broken tasks with retire_tasks and replace them with harder tasks in the same session.`,
-    `## The session\n\nPropose tasks in rounds via propose_tasks, check gate feedback, and call finish when done. The host may wake this session later with updated comparison readings.`,
+    `You are the Examiner. Write held-out tasks under the fixed public rules, answer format, and checks. ${TASK}`,
+    `## Solver & Scoring
+- Solvers work in a shell with the harness guide, harness programs, and their own code within the solve budget. You never see Builder harnesses or traces; \`metrics.json\` in your home shows per-task outcomes plus one \`starterTrace\` (turns, tool counts, first bash commands) so you can spot shortcuts or leaked cues, and \`read_reviews\` shows reported review observations.
+- Comparisons solve tasks afresh on both arms: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (code items and any judged criteria). Check defects set a task aside. A task leaves headroom via partial validity, an author-proven answer the reference fails, an objective gap \`>= ${floor}\`, or judged deliverable differences. Without an objective, valid answers always tie.`,
+    `## Task Quality
+- Author demanding, fair, feasible tasks across diverse families and workspace formats (use \`from_file\` base64 for binary inputs when appropriate).
+- Prove feasibility with \`try_answer\` or forward construction from exact hidden ground truth.
+- Before proposing, confirm no input file leaks hints or verdicts, no task reduces to a textbook gimmick, and every referenced file/table is present and consistent.
+- ${UNHELD} ${FAIR}`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWrite above the highest grade the reference answers cleanly across every solve and deliverable criterion; do not rely on single-draw noise. Use \`retire_tasks\` to remove broken or ceiling-saturated tasks and replace them with harder tasks in the same session.`,
+    "## Session Flow\nPropose tasks in rounds via `propose_tasks`, read gate feedback, and call `finish` when done.",
   ].join("\n\n");
 }
 
@@ -55,57 +60,40 @@ export function firstMessage(
   contract: Contract,
   checks: readonly CheckRow[],
   tasks: ReturnType<typeof taskHistory>,
-  told: {
-    readonly wallSeconds: number;
-    readonly turns: number;
-    readonly puts: number;
-  },
-  campaign: {
-    readonly brief: string | null;
-    readonly budget: SolveBudget | null;
-  },
+  told: { readonly wallSeconds: number; readonly turns: number; readonly puts: number },
+  campaign: { readonly brief: string | null; readonly budget: SolveBudget | null },
 ): string {
   const { brief, budget } = campaign;
-  const families = (row: CheckRow) => (row.families === "all" ? "every family" : row.families.join(", "));
+  const families = (row: CheckRow) => (row.families === "all" ? "all" : row.families.join(", "));
   return [
-    ...(brief === null
-      ? []
-      : [
-          `The domain, as the operator put it when the campaign opened. The rules below are the exam drafted from it and govern where the two differ:
-${brief}`,
-        ]),
-    `Public rules of the domain:\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
-    ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
-    `Scope: ${contract.scope}`,
-    ...(contract.objective === undefined
-      ? []
-      : [
-          `Objective: ${objectiveLine(contract.objective, "exam")}${
-            contract.objective.items === undefined
-              ? ""
-              : " Where the frozen rubric reads task-specific criteria from hidden values, set them in each task's hidden field."
-          }`,
-        ]),
-    `A solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
-    ...(budget === null ? [] : [budgetLine(budget)]),
-    `The checks, by id:\n${checks.map((row) => `- ${row.id} (${families(row)}): ${row.assertion}`).join("\n") || "(none)"}`,
-    ...(tasks.stood === null ? [] : [tasks.stood]),
-    ...(tasks.reviews === null ? [] : [tasks.reviews]),
+    ...(brief === null ? [] : [`## Operator Brief (Frozen Contract Governs)\n${brief}`]),
+    [
+      "## Frozen Contract",
+      `**Scope:** ${contract.scope}`,
+      ...(contract.conventions === "" ? [] : [`**Conventions:** ${contract.conventions}`]),
+      ...(contract.objective === undefined
+        ? []
+        : [
+            `**Objective:** ${objectiveLine(contract.objective, "exam")}${
+              contract.objective.items === undefined
+                ? ""
+                : " Set any task-specific rubric targets in `hidden`."
+            }`,
+          ]),
+      `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
+      `**Checks:**\n${checks.map((row) => `- ${row.id} (${families(row)}): ${row.assertion}`).join("\n") || "(none)"}`,
+      `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
+      ...(budget === null ? [] : [budgetLine(budget)]),
+    ].join("\n"),
+    ...(tasks.stood === null ? [] : [`## Latest Comparison\n${tasks.stood}`]),
+    ...(tasks.reviews === null ? [] : [`## Review Observations\n${tasks.reviews}`]),
     tasks.groups.length === 0
-      ? "The exam holds no task yet."
-      : `The tasks of the exam so far, under how the harness that is the reference now did on each in the last comparison that scored it, wherever it stood there. These are measurements, and no instruction or target.\n\n${grouped(tasks.groups)}`,
-    ...(tasks.promoted === null ? [] : [tasks.promoted]),
+      ? "## Current Exam\nNo tasks yet."
+      : `## Current Exam (Reference Measurements — Context Only)\n${grouped(tasks.groups)}`,
+    ...(tasks.promoted === null ? [] : [`## Reference Change\n${tasks.promoted}`]),
     ...(tasks.refused.length === 0
       ? []
-      : [
-          grouped([
-            {
-              heading:
-                "The drafts the gate refused under this reference, by its reason. None is a task of the exam",
-              lines: tasks.refused,
-            },
-          ]),
-        ]),
+      : [`## Refused Drafts (Not in Exam)\n${tasks.refused.map((line) => `- ${line}`).join("\n")}`]),
     limitsLine(told, "This session has"),
   ].join("\n\n");
 }
@@ -113,13 +101,9 @@ ${brief}`,
 export function wakeMessage(tasks: ReturnType<typeof taskHistory>, told: Told): string {
   return [
     "The host asks for more tasks under the same exam.",
-    tasks.stood ?? "No comparison has reported since the host last told you.",
+    tasks.stood ?? "No comparison reported since the last ask.",
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
-    ...(tasks.groups.length === 0
-      ? []
-      : [
-          `The tasks compared since the host last told you, under how the harness that is the reference now did on each there. These are measurements, and no instruction or target.\n\n${grouped(tasks.groups)}`,
-        ]),
+    ...(tasks.groups.length === 0 ? [] : [`Newly compared tasks:\n${grouped(tasks.groups)}`]),
     ...(tasks.promoted === null ? [] : [tasks.promoted]),
     limitsLine(told, "From here the session has"),
   ].join("\n\n");

@@ -1435,7 +1435,7 @@ describe("a round", () => {
       [{ tasks: [...HELD, "s1"] }, "task s1 is listed twice"],
       [{ tasks: ["s5"] }, "task s5 is released, and only a held-out task is scored"],
       [{ tasks: ["s9"] }, "task s9 is not proposed, and only a held-out task is scored"],
-      [{ tasks: [] }, "no task to score"],
+      [{ tasks: [] }, "no held-out task to score"],
       [{ concurrency: Number("four") }, "whole numbers"],
       [{ solves: 0 }, "whole numbers"],
       [{ level: 10 }, "level lies between 0 and 1"],

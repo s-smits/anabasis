@@ -17,7 +17,7 @@ const DRAFTING = drafting(
     log: "/nowhere/log.jsonl",
     prompt: "a domain",
     budget: { modelTurns: null, minutes: 30, solves: 2 },
-    reading: async () => [],
+    reading: async () => ({ faults: [], notes: [] }),
   },
   async (action) => await action(),
 ).system;

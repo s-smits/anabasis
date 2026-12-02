@@ -2,7 +2,7 @@
 // acceptance (`tools/campaign/exam.ts`), and campaign drafting lifecycle (`tools/eval/draft.ts`).
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import { ANSWERS, type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults } from "../src/kernel/acceptance.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
@@ -204,7 +204,7 @@ describe("draft shape and session gate", () => {
       ...s.request,
       reading: async (draft: Draft) => {
         reached.push(draft);
-        return [];
+        return { faults: [], notes: [] };
       },
     });
     expect(examined).toMatchObject({ ended: "stands", puts: 1 });
@@ -221,7 +221,7 @@ describe("draft shape and session gate", () => {
     await examine({
       ...exhausted.request,
       limits: { ...exhausted.request.limits, puts: 1 },
-      reading: async () => ["check failed"],
+      reading: async () => ({ faults: ["check failed"], notes: [] }),
     });
     expect(exhausted.of("draft.call")[0]?.text).toContain("This session can put no further draft");
     const withToolsDraft: Draft = { ...MEASURED, scope: "x", objectiveTools: ["python3"] };
@@ -264,9 +264,9 @@ describe("draft shape and session gate", () => {
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 1 }]);
     expect(s.of("draft.finished")[0]).not.toHaveProperty("measurement");
     for (const phrase of [
-      "draft_exam validates the whole draft and returns any faults",
+      "returns actionable faults (which block freezing)",
       "never search for, fetch, or copy tasks from public benchmarks",
-      "penalising wrong or hedged claims",
+      "Penalise wrong, degenerate, or hedged claims",
       "runtime.tools.run",
       "coupled domain invariants",
     ]) {
@@ -284,7 +284,11 @@ describe("draft shape and session gate", () => {
       writeFileSync(join(home, "format.json"), JSON.stringify(SOUND.answerFormat));
       writeFileSync(join(home, "evaluator.ts"), SOUND.evaluator);
       const homeSeat = seat("draft", []);
-      const mode = drafting({ ...homeSeat.request, reading: async () => [] }, async (act) => act(), home);
+      const mode = drafting(
+        { ...homeSeat.request, reading: async () => ({ faults: [], notes: [] }) },
+        async (act) => act(),
+        home,
+      );
       expect(toolOf(mode).description).toContain("from_file");
       expect(JSON.stringify(toolOf(mode).parameters)).toContain('"from_file"');
       const args = {
@@ -353,6 +357,16 @@ describe.concurrent("staging and offline reading", () => {
     expect(stageExam(join(root, "staged"), SOUND)).toEqual(staged);
     expect(staged.bundle).toMatch(/\/exams\/[0-9a-f]{16}\/bundle$/u);
     expect(stagedExamOf(join(root, "staged", "empty.jsonl"))).toBeNull();
+    const unstaged = join(root, "unstaged");
+    mkdirSync(unstaged, { recursive: true });
+    const draftLog = join(unstaged, "log.jsonl");
+    append(draftLog, "exam.drafted", {
+      session: "d-1",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(SOUND)),
+    });
+    expect(() => stagedExamOf(draftLog)).toThrow("not staged");
+    const fresh = stageExam(unstaged, SOUND);
+    expect(stagedExamOf(draftLog)).toEqual(fresh);
     const { brief, tasks } = readPack(staged.bundle);
     expect(tasks.map(({ taskId }) => taskId)).toEqual(["ex-001", "ex-002", "ex-003"]);
     expect(brief.ruleDecisions).toMatchObject([
@@ -428,7 +442,7 @@ describe.concurrent("staging and offline reading", () => {
     for (const [index, facts] of [
       ["ex-001", "check-product", "reject control", "pass"],
       ["check-product", "refused nothing"],
-      ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "do-nothing", "pass"]),
+      ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "Minimal schema-valid", "pass"]),
       ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "passed every other example"]),
     ].entries()) {
       for (const fact of facts) expect(laxFaults[index]).toContain(fact);
@@ -510,7 +524,7 @@ describe.concurrent("staging and offline reading", () => {
     expect(bookOk.faults).toEqual([]);
     expect(bookFlat.faults.join("\n")).toContain("accept control");
     expect(unreadRes.faults).toEqual([
-      expect.stringContaining("hidden values had no effect on any accept control"),
+      expect.stringContaining("Swapping hidden values across examples left every accept control passing"),
     ]);
     expect(decidedRead.faults).toEqual([]);
     expect(decidedRead.read?.reading.notes).toEqual([]);
@@ -518,6 +532,31 @@ describe.concurrent("staging and offline reading", () => {
     expect(noteRead.read?.reading.notes).toEqual([]);
     expect(partialRead.faults).toEqual([]);
     expect(partialRead.read?.reading.notes).toEqual([]);
+  });
+
+  it("excuses a raised note by a keyed, reasoned row of the drafting home's answers, from a home without a toolchain", async () => {
+    const remarked: Draft = {
+      ...SOUND,
+      answerFormat: {
+        type: "object",
+        properties: { answer: { type: "string" }, remark: { type: "string" } },
+        required: ["answer"],
+      },
+      accept: SOUND.accept.map((control) => ({
+        ...control,
+        answer: { ...asRecord(control.answer), remark: "a" },
+      })),
+    };
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-answers-")));
+    const why = "the remark is free prose";
+    writeFileSync(join(home, ANSWERS), `fields:$.remark\t${why}\n \tno key\nfields:$.answer\t \n`);
+    const { faults, read: answered } = await draftReading(join(root, "answered"), remarked, 2, home);
+    rmSync(home, { recursive: true, force: true });
+    expect(faults).toEqual([]);
+    expect(answered?.reading.notes).toEqual([]);
+    expect(answered?.reading.answered.map(({ finding, why: reason }) => [finding, reason])).toEqual([
+      ["fields:$.remark", why],
+    ]);
   });
 
   it("dispatches declared host tools via host-tools.json manifest, keeps drafted checks author-decided, pins real binaries, and refuses missing/undeclared tools", async () => {
@@ -629,6 +668,7 @@ describe.concurrent("staging and offline reading", () => {
     mkdirSync(binDir, { recursive: true });
     mkdirSync(libDir, { recursive: true });
     writeFileSync(join(libDir, "factor.txt"), "5\n");
+    symlinkSync("factor.txt", join(libDir, "factor-link.txt"));
     const engineBin = join(binDir, "scale-engine");
     writeFileSync(
       engineBin,
@@ -683,13 +723,20 @@ describe.concurrent("staging and offline reading", () => {
     rmSync(join(badHome, TOOL_TREE_DIR, "bin", "scale-engine"));
     const nonExec = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
     writeFileSync(nonExec, "#!/bin/sh\necho OK\n");
-    chmodSync(nonExec, 0o644);
+    chmodSync(nonExec, 0o666);
     expect(() => stageExam(join(root, "non-exec"), customDraft, badHome)).toThrow("is not executable");
     rmSync(nonExec);
     const namedScript = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
     writeFileSync(namedScript, `#!/bin/sh\ncat "${badHome}/x"\n`);
     chmodSync(namedScript, 0o755);
     expect(() => stageExam(join(root, "named-home"), customDraft, badHome)).toThrow("name your home");
+    rmSync(namedScript);
+    rmSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
+    mkdirSync(join(badHome, TOOL_TREE_DIR, "real-bin"));
+    symlinkSync("real-bin", join(badHome, TOOL_TREE_DIR, "bin"));
+    expect(() => stageExam(join(root, "linked-bin"), customDraft, badHome)).toThrow(
+      "bin in your drafting home must be a directory",
+    );
     rmSync(join(badHome, TOOL_TREE_DIR), { recursive: true, force: true });
     symlinkSync(root, join(badHome, TOOL_TREE_DIR));
     expect(() => stageExam(join(root, "symlink-tree"), customDraft, badHome)).toThrow("must be a directory");
@@ -1276,12 +1323,12 @@ describe.concurrent("campaign draft lifecycle", () => {
         limits: { wallSeconds: 60, turns: 10, puts: 2 },
         reading: async () => {
           readings += 1;
-          return [];
+          return { faults: [], notes: [] };
         },
       },
       async (action) => await action(),
     );
-    expect(codeDesk.system).toContain("no first-party judging reviewer");
+    expect(codeDesk.system).toContain("no judging reviewer");
     expect(codeDesk.system).not.toContain("pairwise judging");
     expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-judge", draftArgs(judgedDraft))).toThrow(
       'expected "code"',
@@ -1302,7 +1349,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     const readRes = await draftReading(join(root, "rubric-read"), rubricDraft, 2);
     expect(readRes.faults).toEqual([]);
     expect(
-      readRes.read?.reading.notes.some((n) => n.includes("rubric item constant-item stayed within 1%")),
+      readRes.read?.reading.notes.some((n) => n.includes("Code rubric item constant-item varied by < 1%")),
     ).toBe(true);
   });
 });

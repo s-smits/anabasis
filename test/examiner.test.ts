@@ -132,7 +132,7 @@ describe("a session of any mode", () => {
               ...s.request,
               reading: async () => {
                 record();
-                return [];
+                return { faults: [], notes: [] };
               },
             }
           : {
@@ -168,7 +168,7 @@ describe("a session of any mode", () => {
       const { limits } = turned.request;
       const faulted = {
         ...turned.request,
-        reading: async () => ["a fault"],
+        reading: async () => ({ faults: ["a fault"], notes: [] }),
         limits: { ...limits, turns: 1 },
       };
       expect(await examine(faulted)).toMatchObject({ ended: "turns", puts: 1 });
@@ -403,12 +403,17 @@ describe("a session that drafts an exam", () => {
     let readings = 0;
     const reading = async () => {
       readings += 1;
-      return readings === 1 ? ["the accept control of t-1 did not pass: fail check-product"] : [];
+      return readings === 1
+        ? {
+            faults: ["the accept control of t-1 did not pass: fail check-product"],
+            notes: ["[flat:fit] a note"],
+          }
+        : { faults: [], notes: [] };
     };
     const examined = await examine({ ...s.request, reading });
     expect(examined).toEqual({ ended: "stands", puts: 2, held: [], refused: [] });
     expect(s.of("draft.call").map(({ text }) => text)).toEqual([
-      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nMend them and put the whole draft again. This session can put 3 more drafts.",
+      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nWhere a note misreads a sound exam, add the line `<key><tab><why>` to answers.tsv in your home; the reviewer reads each answer with its reason.\nMend them and put the whole draft again. This session can put 3 more drafts.",
       "The draft stands: it is the campaign's exam. The session ends here.",
     ]);
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 2 }]);
@@ -423,7 +428,7 @@ describe("a session that drafts an exam", () => {
     const s = seat("draft", [PUT.draft, finish]);
     const reading = async () => {
       await Bun.sleep(400);
-      return ["a fault"];
+      return { faults: ["a fault"], notes: [] };
     };
     const { limits } = s.request;
     const examined = await examine({ ...s.request, reading, limits: { ...limits, wallSeconds: 0.3 } });
@@ -510,7 +515,7 @@ describe("a session that writes tasks", () => {
     const opening = s.sent[0] ?? "";
     for (const said of [
       "R1: The answer is the base times six.",
-      "check-product (every family): The answer is six times the base.",
+      "check-product (all): The answer is six times the base.",
       "- e-1 (fixture); no valid answer on record",
       "This session has 10 minutes, 12 turns and 4 drafts to put to the gate.",
     ]) {
@@ -775,10 +780,7 @@ describe("a session that writes tasks", () => {
 
   it("is told where no objective leaves room, asked for no account of a draft, quotes no archive count, and finishes with a sentence for the log", () => {
     const mode = writing(seat("write", []).request, undefined);
-    for (const said of [
-      "Without an objective, valid answers always tie",
-      "reports how often its own solves differed",
-    ]) {
+    for (const said of ["Without an objective, valid answers always tie"]) {
       expect(mode.system).toContain(said);
     }
     for (const unsaid of ["314", "1,373", "you hear nothing more of it", "## What you put"]) {
@@ -979,10 +981,10 @@ describe("one Examiner conversation across the host's asks", () => {
     const told = isString(called) ? called : "";
     expect(told).toContain("The host asks for more tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
-    expect(opening).toContain("Public rules of the domain");
-    expect(woken).toContain("Public rules of the domain");
+    expect(opening).toContain("## Frozen Contract");
+    expect(woken).toContain("## Frozen Contract");
     expect(told).toContain("The reference harness was promoted on the step of comparison c-1");
-    expect(told).toContain("No comparison has reported since the host last told you.");
+    expect(told).toContain("No comparison reported since the last ask.");
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
   });
 
@@ -1020,7 +1022,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const promotion = "The reference harness was promoted on the step of comparison c-1";
     expect(first).toContain("12 turns");
     expect(first).not.toContain(promotion);
-    expect(second).toContain("Public rules of the domain");
+    expect(second).toContain("## Frozen Contract");
     expect(second).toContain("7 turns");
     expect(second).not.toContain("12 turns");
     expect(second).toContain(promotion);
@@ -1034,7 +1036,7 @@ describe("one Examiner conversation across the host's asks", () => {
       wanted: 1,
       rest: async () => asks.shift() ?? null,
     });
-    const refusal = "The drafts the gate refused";
+    const refusal = "## Refused Drafts (Not in Exam)";
     expect(s.of(TASK_ADMISSION).map(({ outcome }) => outcome)).toContain("refused");
     expect(s.sent[0]).not.toContain(refusal);
     const wake = s.of(CALLED).find(({ text }) => isString(text) && text.includes("The host asks for more"));

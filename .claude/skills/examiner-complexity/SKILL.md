@@ -1,6 +1,6 @@
 ---
 name: examiner-complexity
-description: "Use before editing src/examiner/{difficulty,draft,prompt}.ts or when calibrating Examiner task difficulty, supply, draft admission, or time to first comparison. Edits the reach scale and worked examples (`difficulty.ts`), drafting prompt (`draft.ts`), and writing prompt's \"How hard\" section (`prompt.ts`) to leave informative headroom above the reference harness. Scripts: `grades.ts`, `grades.ts rungs`, `exams.ts`, and `ambition.ts`; validated through paired live seats and fresh campaigns."
+description: "Use before editing src/examiner/{difficulty,draft,prompt}.ts or when calibrating Examiner task difficulty, supply, draft admission, or time to first comparison. Edits the reach scale and worked examples (`difficulty.ts`), drafting prompt (`draft.ts`), and writing prompt's \"How hard\" section (`prompt.ts`) to leave informative headroom above the reference harness. Scripts: `grades.ts`, `grades.ts rungs`, `exams.ts`, `answers.ts`, and `ambition.ts`; validated through paired live seats and fresh campaigns."
 ---
 
 # Examiner complexity
@@ -14,9 +14,10 @@ A blind grader seeing only each task's public input and rules writes `task<TAB>g
 ```sh
 bun .claude/skills/examiner-complexity/scripts/grades.ts <grades.tsv> <campaign folder>...
 bun .claude/skills/examiner-complexity/scripts/exams.ts [--every] <campaign folder>... > exams.csv
+bun .claude/skills/examiner-complexity/scripts/answers.ts [--why] <campaign folder>...
 ```
 
-`grades.ts` reports per-grade valid solves, tasks valid on every solve, and median turns (identifying the ceiling grade new tasks must surpass). Because a solver with shell access scripts routine calculations, difficulty climbs meaningfully only when local search converges to the wrong basin, when a convenient approximation diverges from the deciding engine near the specification, or when the specification sits near a theoretical bound. `exams.ts` emits one row per task family and session (`--every` per draft: held, refused, `noroom`, unanswered, proved, input length, title) to distinguish genuine structural movement above the ceiling from prompt verbosity or supply starvation.
+`grades.ts` reports per-grade valid solves, tasks valid on every solve, and median turns (identifying the ceiling grade new tasks must surpass). Because a solver with shell access scripts routine calculations, difficulty climbs meaningfully only when local search converges to the wrong basin, when a convenient approximation diverges from the deciding engine near the specification, or when the specification sits near a theoretical bound. `exams.ts` emits one row per task family and session (`--every` per draft: held, refused, `noroom`, unanswered, proved, input length, title) to distinguish genuine structural movement above the ceiling from prompt verbosity or supply starvation. `answers.ts` tallies acceptance findings by key kind (`unbound`, `hidden`, `files`, `contents`, `fields`, `plateau`, `rewarded`, `collapsed`, `widened`, `flat`, `binary`; `unkeyed` for runs older than keyed findings) across each run's `checker.read`: how often each fired and how often the Examiner answered it in `answers.tsv` (`--why` lists each answer). Each run starts with no answers. A kind answered in most runs is a probe misreading sound exams: narrow it at its owner in `src/kernel/acceptance.ts` or delete it, never by lowering the bar for one run. The reading logs the final draft only, so findings mended on refused drafts do not appear.
 
 ## 2. Edit the owner and blind-grade the rungs
 

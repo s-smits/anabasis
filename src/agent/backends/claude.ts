@@ -621,7 +621,9 @@ const UNIT_MS = new Map([
 function delayOf(said: string, now: Date): Date | null {
   const seconds = /\b(?:resets_in_seconds|retry-after)"?\s*[:=]\s*(\d+)/i.exec(said)?.[1];
   if (seconds !== undefined) return new Date(now.getTime() + Number(seconds) * 1000);
-  const phrase = /\btry again in\s+((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/i.exec(said)?.[1];
+  const phrase = /\btry again in\s+(?:~|about\s+)?((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/i.exec(
+    said,
+  )?.[1];
   if (phrase === undefined) return null;
   let ms = 0;
   for (const [, amount = "", word = ""] of phrase.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/gi)) {

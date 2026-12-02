@@ -15,12 +15,13 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { existsSync } from "../../meta/filesystem.ts";
-import { asRecord, isString } from "../../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import {
   CLAUDE_API_PROVIDER,
   type ClaudeOptions,
   claudeCompactionMode,
   claudeProvider,
+  resetOf,
   servedByClaude,
 } from "./claude.ts";
 import { CODEX_AUTH, codexAuthFile, codexCredential } from "./codex-auth.ts";
@@ -78,17 +79,9 @@ export function backends(options: BackendOptions): MutableModels {
   models.setProvider({
     ...codex,
     stream: (model, context, request) =>
-      codexStream(
-        model,
-        (onProviderStreamEvent) => codex.stream<Api>(model, context, { ...request, onProviderStreamEvent }),
-        request?.onProviderStreamEvent,
-      ),
+      codexStream(model, (hooks) => codex.stream<Api>(model, context, { ...request, ...hooks }), request),
     streamSimple: (model, context, request) =>
-      codexStream(
-        model,
-        (onProviderStreamEvent) => codex.streamSimple(model, context, { ...request, onProviderStreamEvent }),
-        request?.onProviderStreamEvent,
-      ),
+      codexStream(model, (hooks) => codex.streamSimple(model, context, { ...request, ...hooks }), request),
   });
   models.setProvider(openrouter());
   for (const each of ENDPOINTS) models.setProvider(endpoint(each));
@@ -97,23 +90,65 @@ export function backends(options: BackendOptions): MutableModels {
   return models;
 }
 
+function codexEventResetAt(data: JsonObject | null): number | undefined {
+  if (data === null) return undefined;
+  for (const source of [data, asRecord(data.error), asRecord(asRecord(data.response)?.error)]) {
+    if (source === null) continue;
+    if (isNumber(source.resets_at) && source.resets_at > 0) return Math.floor(source.resets_at);
+    if (isNumber(source.resets_in_seconds) && source.resets_in_seconds > 0) {
+      return Math.ceil(Date.now() / 1000 + source.resets_in_seconds);
+    }
+  }
+  return undefined;
+}
+
+function codexResponseResetAt(headers: Readonly<Record<string, string>>): number | undefined {
+  const lower = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
+  const secondary = Number(lower["x-codex-secondary-used-percent"]) >= 100;
+  const atKeys = secondary
+    ? ["x-codex-secondary-reset-at", "x-codex-primary-reset-at"]
+    : ["x-codex-primary-reset-at", "x-codex-secondary-reset-at"];
+  for (const key of atKeys) {
+    const value = Number(lower[key]);
+    if (Number.isFinite(value) && value > 0) return Math.floor(value);
+  }
+  const afterKeys = secondary
+    ? ["x-codex-secondary-reset-after-seconds", "x-codex-primary-reset-after-seconds", "retry-after"]
+    : ["x-codex-primary-reset-after-seconds", "x-codex-secondary-reset-after-seconds", "retry-after"];
+  for (const key of afterKeys) {
+    const value = Number(lower[key]);
+    if (Number.isFinite(value) && value > 0) return Math.ceil(Date.now() / 1000 + value);
+  }
+  return undefined;
+}
+
 function codexStream(
   model: Model<Api>,
-  start: (observe: NonNullable<StreamOptions["onProviderStreamEvent"]>) => AssistantMessageEventStream,
-  observe: StreamOptions["onProviderStreamEvent"],
+  start: (hooks: Pick<StreamOptions, "onProviderStreamEvent" | "onResponse">) => AssistantMessageEventStream,
+  request: StreamOptions | undefined,
 ): AssistantMessageEventStream {
   return lazyStream(model, async () => {
     let responseModel: string | undefined;
-    const stream = start(async (event, asked) => {
-      const data = asRecord(event);
-      if (
-        isString(data?.type) &&
-        ["response.done", "response.completed", "response.incomplete", "response.failed"].includes(data.type)
-      ) {
-        const served = asRecord(data.response)?.model;
-        responseModel = isString(served) ? served : undefined;
-      }
-      await observe?.(event, asked);
+    let resetsAt: number | undefined;
+    const stream = start({
+      onResponse: async (response, asked) => {
+        if (response.status === 429) resetsAt = codexResponseResetAt(response.headers) ?? resetsAt;
+        await request?.onResponse?.(response, asked);
+      },
+      onProviderStreamEvent: async (event, asked) => {
+        const data = asRecord(event);
+        if (
+          isString(data?.type) &&
+          ["response.done", "response.completed", "response.incomplete", "response.failed"].includes(
+            data.type,
+          )
+        ) {
+          const served = asRecord(data.response)?.model;
+          responseModel = isString(served) ? served : undefined;
+        }
+        resetsAt = codexEventResetAt(data) ?? resetsAt;
+        await request?.onProviderStreamEvent?.(event, asked);
+      },
     });
     return {
       async *[Symbol.asyncIterator]() {
@@ -121,6 +156,14 @@ function codexStream(
           const turn =
             event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
           if (turn !== undefined && responseModel !== undefined) turn.responseModel = responseModel;
+          if (
+            event.type === "error" &&
+            resetsAt !== undefined &&
+            turn?.errorMessage !== undefined &&
+            resetOf(turn.errorMessage, new Date()) === null
+          ) {
+            turn.errorMessage = `${turn.errorMessage} (limit reached|${String(resetsAt)})`;
+          }
           yield event;
         }
       },

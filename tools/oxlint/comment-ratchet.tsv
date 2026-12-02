@@ -292,7 +292,7 @@ tools/campaign/setting.ts	8
 tools/campaign/settle.ts	8
 tools/campaign/signal.ts	2
 tools/eval/accept.ts	6
-tools/eval/draft.ts	9
+tools/eval/draft.ts	1
 tools/eval/examine.ts	9
 tools/loc/nonblank-loc.ts	2
 tools/loc/source-policy.ts	16

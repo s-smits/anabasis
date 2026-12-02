@@ -239,7 +239,7 @@ export function codeOf(tree: string) {
 
 let here: ReturnType<typeof codeOf> | undefined;
 
-function recordedUnder({ contract, checks, tools, limits }: Standing) {
+export function recordedUnder({ contract, checks, tools, limits }: Standing) {
   const hostManifest = join(tools, HOST_TOOLS_FILE);
   const engines = pinnedEngines({ checks, tools });
   const verifierTools =

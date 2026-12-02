@@ -24,7 +24,6 @@ import {
   type Verifier,
 } from "../src/kernel/verify.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
-import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { matching } from "./helpers/matchers.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import type { AnswerFile } from "../src/kernel/answer-files.ts";
@@ -431,7 +430,6 @@ const fileText = (files: readonly AnswerFile[] | undefined) =>
   files?.[0] === undefined ? null : Buffer.from(files[0].base64, "base64").toString();
 
 describe("what the probes find each input does (probeReading)", () => {
-  const FIELDS = ["$.note", "$.flags[].ok", "$.flags[].why", "$.comment"] as const;
   const TABLE = "x\n1\n";
   const DIMS = {
     task: ["bound", "partial", "unbound"],
@@ -439,10 +437,7 @@ describe("what the probes find each input does (probeReading)", () => {
     files: ["none", "empty", "unread", "presence", "header", "rows", "one line"],
     judge: ["code", "mixed", "judged"],
   } as const;
-  type World = { [K in keyof typeof DIMS]: (typeof DIMS)[K][number] } & {
-    readonly reads: ReadonlySet<string>;
-    readonly note: "seen" | "empty" | "one letter" | "two letters";
-  };
+  type World = { [K in keyof typeof DIMS]: (typeof DIMS)[K][number] };
   const objectiveOf = (judge: World["judge"]): NonNullable<Brief["objective"]> => {
     const plain = {
       id: "plain",
@@ -458,8 +453,7 @@ describe("what the probes find each input does (probeReading)", () => {
     (world: World): Verifier =>
     async (task, answer, _scratch, files) => {
       const id = idOf(task);
-      const fields = asRecord(answer);
-      const v = fields?.v;
+      const v = asRecord(answer)?.v;
       const k = asRecord(task.hidden)?.k;
       const bound = {
         bound: v === task.taskId,
@@ -481,21 +475,12 @@ describe("what the probes find each input does (probeReading)", () => {
       }
       if (world.hidden === "non-result" && k !== id) return { kind: "non-result", reason: "wall timeout" };
       if (world.judge === "judged") return { kind: "pass" };
-      const last = asRecord(Array.isArray(fields?.flags) ? fields.flags.at(-1) : null);
-      const read = [fields?.note, last?.ok, last?.why, fields?.comment ?? null].filter((_, at) =>
-        world.reads.has(FIELDS[at] ?? ""),
-      );
-      const objective =
-        id / 10 +
-        (world.hidden === "objective" && k === id ? 0.3 : 0) +
-        0.02 * capturedJsonStringify(read).length;
+      const objective = id / 10 + (world.hidden === "objective" && k === id ? 0.3 : 0);
       return world.judge === "mixed"
         ? { kind: "pass", objective, scores: { acc: objective } }
         : { kind: "pass", objective };
     };
   const readWorld = (world: World, answers?: ReadonlyMap<string, string>) => {
-    const note = { seen: "seen", empty: "", "one letter": "seen", "two letters": "seen" }[world.note];
-    const minLength = { seen: 0, empty: 0, "one letter": 1, "two letters": 2 }[world.note];
     const table = world.files === "one line" ? "x" : TABLE;
     const files =
       world.files === "none"
@@ -505,14 +490,7 @@ describe("what the probes find each input does (probeReading)", () => {
           : [{ path: "table.csv", base64: btoa(table), text: table }];
     const control = (id: number, v: string): Control => ({
       taskId: `ex-00${String(id)}`,
-      answer: {
-        v,
-        note,
-        flags: [
-          { ok: true, why: "a" },
-          { ok: false, why: "bc" },
-        ],
-      },
+      answer: { v },
       ...keyIfDefined("files", files),
       refusedBy: v === "" ? "ok" : null,
     });
@@ -523,12 +501,7 @@ describe("what the probes find each input does (probeReading)", () => {
         answerFormat: {
           type: "object",
           required: ["v"],
-          properties: {
-            v: { type: "string" },
-            note: { type: "string", minLength },
-            flags: { type: "array" },
-            comment: { type: "string" },
-          },
+          properties: { v: { type: "string" } },
         },
         conventions: "",
         rules: [],
@@ -551,34 +524,26 @@ describe("what the probes find each input does (probeReading)", () => {
     const judged = world.judge !== "code";
     const coded = world.judge !== "judged";
     const hiddenBlind = world.hidden === "unread" || (world.hidden === "objective" && !coded);
-    const unread = FIELDS.filter(
-      (field) => !world.reads.has(field) && !(field === "$.note" && world.note === "two letters"),
-    );
+    const hasPassProbe =
+      world.task !== "bound" ||
+      world.files === "unread" ||
+      (world.hidden !== "none" &&
+        world.hidden !== "same" &&
+        world.hidden !== "valid" &&
+        world.hidden !== "non-result");
     return [
       ...(world.task === "unbound" ? IDS.map((id) => `fault unbound ex-00${String(id)}`) : []),
       ...(hiddenBlind ? [judged ? "note hidden" : "fault hidden"] : []),
       ...(world.files === "unread" ? ["fault files"] : []),
-      ...(coded ? unread.map((field) => `note fields ${field}`) : []),
+      ...(world.judge === "mixed" && !hasPassProbe ? ["note unprobed acc"] : []),
     ].toSorted();
   };
 
-  it("names exactly the planted blindness in every world of task, hidden, files and judge, each with sampled field reads", async () => {
+  it("names exactly the planted blindness in every world of task, hidden, files and judge", async () => {
     const rng = prng(20_261_130);
-    const notes = ["seen", "empty", "one letter", "two letters"] as const;
     const worlds = DIMS.task.flatMap((task) =>
       DIMS.hidden.flatMap((hidden) =>
-        DIMS.files.flatMap((files) =>
-          DIMS.judge.map(
-            (judge): World => ({
-              task,
-              hidden,
-              files,
-              judge,
-              reads: new Set(FIELDS.filter(() => rng.int(2) === 0)),
-              note: rng.pick(notes),
-            }),
-          ),
-        ),
+        DIMS.files.flatMap((files) => DIMS.judge.map((judge): World => ({ task, hidden, files, judge }))),
       ),
     );
     const seen = await Promise.all(
@@ -592,8 +557,8 @@ describe("what the probes find each input does (probeReading)", () => {
       "fault files",
       "fault hidden",
       "fault unbound",
-      "note fields",
       "note hidden",
+      "note unprobed",
     ]);
     const keyOf = (kind: string) => kind.split(" ").slice(1).join(":");
     const answering = await Promise.all(
@@ -691,139 +656,49 @@ describe("flat and binary rubric items", () => {
 describe("the edges each probe turns on", () => {
   const UNIT = { quantity: "score", direction: "higher", scale: "unit" } as const;
   const own = (task: Task, answer: JsonValue | undefined) => asRecord(answer)?.v === idOf(task);
-  const edgeRead = (
-    checker: Verifier,
-    answers: readonly JsonObject[],
-    properties: JsonObject = {},
-    objective: Brief["objective"] | null = UNIT,
-  ) =>
-    readChecker({
-      brief: {
-        correctnessContract: "check-program/v1",
-        ...keyIfDefined("objective", objective ?? undefined),
-        truthChecks: [OK_CHECK],
-      },
-      contract: {
-        answerFormat: {
-          type: "object",
-          required: ["v"],
-          properties: { v: { type: "number" }, ...properties },
-        },
-        conventions: "",
-        rules: [],
-        scope: "",
-      },
-      verify: checker,
-      tasks: answers.map((_, at) => ({
-        taskId: `ex-00${String(at + 1)}`,
-        family: "f",
-        publicInput: { id: at + 1 },
-        hidden: null,
-      })),
-      controls: answers.map((answer, at) => ({
-        taskId: `ex-00${String(at + 1)}`,
-        answer: { v: at + 1, ...answer },
-        refusedBy: null,
-      })),
-      found: () => true,
-      width: 2,
-    });
   const TAGGED = /^(fault|note) (?!unknown)/u;
-  const kindsLike = async (read: ReturnType<typeof readChecker>, pattern: RegExp) =>
-    kindsOf(await read).filter((kind) => pattern.test(kind));
-
-  it("changes each leaf within its format, and reads moved fields by the comparison's floor", async () => {
-    const leaves = { count: 3, zero: 0, tag: "x", gap: null };
-    const formats = {
-      count: { type: "integer" },
-      zero: { type: "number", maximum: 1 },
-      tag: { type: "string", minLength: 1 },
-    };
-    const kept = (answer: JsonValue | undefined) => {
-      const { count, zero, tag } = asRecord(answer) ?? {};
-      return { count, untouched: zero === 0 && tag === "x" };
-    };
-    const verifiers: readonly [string, Verifier, Brief["objective"] | null, string[]][] = [
-      [
-        "reads none",
-        async (task, answer) =>
-          own(task, answer) ? { kind: "pass", objective: 0.5 } : { kind: "fail", blocking: ["ok"] },
-        UNIT,
-        ["note fields $.count", "note fields $.tag", "note fields $.zero"],
-      ],
-      [
-        "reads all",
-        async (task, answer) => {
-          const { count, untouched } = kept(answer);
-          return own(task, answer) && untouched && count === 3
-            ? { kind: "pass", objective: 0.5 }
-            : { kind: "fail", blocking: ["ok"] };
-        },
-        UNIT,
-        [],
-      ],
-      [
-        "unmeasured",
-        async (task, answer) => {
-          const { count, untouched } = kept(answer);
-          return own(task, answer) && untouched && isNumber(count) && count >= 2
-            ? { kind: "pass" }
-            : { kind: "fail", blocking: ["ok"] };
-        },
-        null,
-        [],
-      ],
-    ];
-    for (const [world, checker, objective, kinds] of verifiers) {
-      const got = await kindsLike(edgeRead(checker, [leaves, leaves], formats, objective), /fields/u);
-      expect([world, got]).toEqual([world, kinds]);
-    }
-  });
-
-  it("reads a field as unread when its check holds only a bound that halving keeps, as the note says", async () => {
-    const halves: readonly [JsonObject, number][] = [
-      [{ n: { type: "integer" } }, 4],
-      [{ n: { type: "number" } }, 1.5],
-    ];
-    for (const [properties, n] of halves) {
-      const atLeastHalf: Verifier = async (task, answer) => {
-        const got = asRecord(answer)?.n;
-        return own(task, answer) && isNumber(got) && got >= n / 2
-          ? { kind: "pass", objective: 0.5 }
-          : { kind: "fail", blocking: ["ok"] };
-      };
-      const got = await kindsLike(edgeRead(atLeastHalf, [{ n }, { n }], properties), /fields/u);
-      expect([n, got]).toEqual([n, ["note fields $.n"]]);
-    }
-  });
 
   it("binds, blinds, flattens and binarises on the fewest probes that can show it", async () => {
     const items = { ...UNIT, items: [{ id: "acc", weight: 1 }] };
     const scoredBy =
-      (acc: (n: JsonValue | undefined) => number | undefined): Verifier =>
+      (acc: (matched: boolean) => number | undefined): Verifier =>
       async (task, answer) => {
-        const score = acc(asRecord(answer)?.n);
         if (!own(task, answer)) return { kind: "fail", blocking: ["ok"] };
+        const score = acc(asRecord(task.hidden)?.k === idOf(task));
         return score === undefined
           ? { kind: "pass", objective: 1 }
           : { kind: "pass", objective: score, scores: { acc: score } };
       };
-    const rows: readonly [string, (n: JsonValue | undefined) => number | undefined, number, string[]][] = [
-      ["constant", () => 1, 1, ["note fields $.n", "note flat acc"]],
-      ["all or nothing", (n) => (n === 4 ? 1 : 0), 2, ["note binary acc"]],
-      ["scored on the control alone", (n) => (n === 4 ? 1 : undefined), 1, []],
+    const rows: readonly [string, (matched: boolean) => number | undefined, number, string[]][] = [
+      ["constant", () => 1, 1, ["fault hidden", "note flat acc"]],
+      ["all or nothing", (matched) => (matched ? 1 : 0), 2, ["note binary acc"]],
+      ["scored on the control alone", (matched) => (matched ? 1 : undefined), 1, ["fault hidden"]],
     ];
     for (const [world, acc, controls, kinds] of rows) {
-      const got = await kindsLike(
-        edgeRead(
-          scoredBy(acc),
-          Array.from({ length: controls }, () => ({ n: 4 })),
-          { n: { type: "number" } },
-          items,
-        ),
-        TAGGED,
-      );
-      expect([world, got]).toEqual([world, kinds]);
+      const read = await readChecker({
+        brief: { correctnessContract: "check-program/v1", objective: items, truthChecks: [OK_CHECK] },
+        contract: {
+          answerFormat: { type: "object", required: ["v"], properties: { v: { type: "number" } } },
+          conventions: "",
+          rules: [],
+          scope: "",
+        },
+        verify: scoredBy(acc),
+        tasks: [1, 2].map((id) => ({
+          taskId: `ex-00${String(id)}`,
+          family: "f",
+          publicInput: { id },
+          hidden: { k: id },
+        })),
+        controls: Array.from({ length: controls }, (_, at) => ({
+          taskId: `ex-00${String(at + 1)}`,
+          answer: { v: at + 1 },
+          refusedBy: null,
+        })),
+        found: () => true,
+        width: 2,
+      });
+      expect([world, kindsOf(read).filter((kind) => TAGGED.test(kind))]).toEqual([world, kinds]);
     }
     const blind = await readChecker({
       brief: { correctnessContract: "check-program/v1", objective: UNIT, truthChecks: [OK_CHECK] },
@@ -847,7 +722,6 @@ describe("the edges each probe turns on", () => {
     expect(kindsOf(blind).filter((kind) => TAGGED.test(kind))).toEqual([
       "fault hidden",
       "fault unbound ex-001",
-      "note fields $.n",
     ]);
   });
 });

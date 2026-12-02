@@ -33,7 +33,7 @@ export interface Condition {
   readonly sandbox: string;
   readonly limits: Limits;
   readonly host: string;
-  readonly side: "test" | "strong";
+  readonly side: "test" | "strong" | "calibrate";
 }
 
 export type Setting = Omit<Condition, "task" | "harness" | "solverTools">;

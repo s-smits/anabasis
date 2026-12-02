@@ -70,6 +70,7 @@ interface DraftingTerms {
   readonly reading: (
     draft: Draft,
     home?: string,
+    signal?: AbortSignal,
   ) => Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }>;
 }
 
@@ -538,7 +539,7 @@ export function drafting(
       name: "draft_exam",
       description: `Put a whole draft of the exam to the host's reading, as the system prompt says.`,
       parameters: DRAFT_PARAMETERS[lane],
-      execute: async (args: DraftArgs) => {
+      execute: async (args: DraftArgs, _api, context) => {
         if (desk.tries >= limits.puts) throw new Error(none);
         const draft = draftedFrom(args);
         const seen = capturedJsonStringify(draft);
@@ -555,7 +556,7 @@ export function drafting(
         const { faults, notes } =
           unformed.length > 0
             ? { faults: unformed, notes: [] }
-            : await within(async () => await terms.reading(draft, home));
+            : await within(async () => await terms.reading(draft, home, context.abortSignal));
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", {
             session: terms.id,

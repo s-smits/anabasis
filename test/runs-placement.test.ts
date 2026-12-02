@@ -165,4 +165,59 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(removedFlag.code).toBe(1);
     expect(removedFlag.err).toContain("--admit-judge was removed");
   });
+
+  it("restricts automatic placement to ANA_RUN_HOSTS while defaulting to all and letting --host override", async () => {
+    const made = fixture();
+    const place =
+      'import { placeFresh } from "REPOSITORY/tools/runs/fresh.ts"; console.log((await placeFresh("sample"))?.name ?? "here");';
+    const explicit =
+      'import { freshHost } from "REPOSITORY/tools/runs/fresh.ts"; console.log(freshHost("sample", [], "here", undefined)?.name ?? "here");';
+    const full = JSON.stringify(["one", "two"].map((name) => ({ name, login: null, host: made.host.name })));
+    const [allPool, runnerOnly, hereOnly, runnerFull, override, unknown, empty] = await Promise.all([
+      made.runAsync(place, { ANA_RUN_HOSTS: "all" }),
+      made.runAsync(place, { ANA_RUN_HOSTS: made.host.name }),
+      made.runAsync(place, { ANA_RUN_HOSTS: "here" }),
+      made.runAsync(place, { ANA_RUN_HOSTS: made.host.name, FAKE_ACTIVE: full }),
+      made.runAsync(explicit, { ANA_RUN_HOSTS: made.host.name }),
+      made.runAsync(place, { ANA_RUN_HOSTS: "missing-host" }),
+      made.runAsync(place, { ANA_RUN_HOSTS: "here," }),
+    ]);
+    expect(allPool.code).toBe(0);
+    expect(["here", made.host.name]).toContain(allPool.out.trim());
+    expect(runnerOnly.out.trim()).toBe(made.host.name);
+    expect(hereOnly.out.trim()).toBe("here");
+    expect(runnerFull.code).toBe(1);
+    expect(runnerFull.err).toContain("no host has room");
+    expect(override.code).toBe(0);
+    expect(override.out.trim()).toBe("here");
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
+  });
+
+  it("seats the standard gpt alias on gpt-6.2-sol with xxhh effort", async () => {
+    const { seats } = await import("../tools/runs/fresh.ts");
+    expect(seats("gpt", undefined)).toEqual({
+      label: "gpt",
+      seated: [
+        "--builder",
+        "openai-codex/gpt-6.2-sol",
+        "--builder-effort",
+        "xhigh",
+        "--examiner",
+        "openai-codex/gpt-6.2-sol",
+        "--examiner-effort",
+        "xhigh",
+        "--reviewer",
+        "openai-codex/gpt-6.2-sol",
+        "--reviewer-effort",
+        "high",
+        "--solver",
+        "openai-codex/gpt-6.2-sol",
+        "--solver-effort",
+        "high",
+      ],
+    });
+  });
 });

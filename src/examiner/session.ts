@@ -82,6 +82,7 @@ interface Said {
 
 const REREAD =
   "The session's opening message as it read when the host last asked: the record of the campaign's tasks and the limits of that ask. Read it after your context was compacted.";
+export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
 
 const ENDINGS = ["stands", "finished", "supplied", "killed", "wall", "crashed", "turns"] as const;
 function withinBudget(log: string, spent: AbortController): boolean {
@@ -225,10 +226,9 @@ async function examining(
     const used = (call: string) => {
       if (call !== lastCall) return "";
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
-      const cue = compacted
-        ? " Context compacted; read_opening holds the ask's opening record and limits."
-        : "";
-      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used.${cue}`;
+      const opening = compacted ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.opening}` : "";
+      compacted = false;
+      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used.${opening}`;
     };
     const shell = await examinerShell(walls?.shell, mode.enters);
     const reread = openingTool(() => {

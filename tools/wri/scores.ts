@@ -9,6 +9,7 @@
  * solve by at least the floor (`gainOver`, `GAP_FLOOR`). For a step it adds p with each win removed
  * and the wins to spare (`spareOf`). A comparison cut short has no recorded scores and says so.
  */
+import { manifestOf } from "#src/kernel/answer-files.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import {
   differenceOf,
@@ -29,6 +30,7 @@ import { taskSets } from "#src/kernel/task.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { spareOf } from "./clearance.ts";
+import { indexOf } from "./folds.ts";
 import { formatPValue, formatTestSummary, testedOf } from "./promotion.ts";
 
 const LEVEL = 0.02;
@@ -229,6 +231,92 @@ function absentLines(solves: ReturnType<typeof solvesIn>, session: string): stri
   ];
 }
 
+interface BiasPair {
+  readonly comparison: string | null;
+  readonly solve: string;
+  readonly old: string;
+  readonly score: number;
+  readonly criteria: JsonObject;
+  readonly disagreed: number;
+}
+
+const biasPct = (num: number, den: number) =>
+  den === 0 ? "0/0" : `${String(num)}/${String(den)} (${((100 * num) / den).toFixed(1)}%)`;
+
+export interface JudgeBiasIndex {
+  readonly pairs: readonly BiasPair[];
+  readonly solveById: ReadonlyMap<string, ReturnType<typeof indexOf>["solves"][number]>;
+  readonly bytesBySolve: ReadonlyMap<string, number>;
+}
+
+export function judgeBiasIndex(events: readonly LogEvent[]): JudgeBiasIndex {
+  const log = indexOf(events);
+  const pairs = log.of("referee.pair").flatMap((data) =>
+    isNumber(data.judge) && isNumber(data.holistic) && isString(data.solve) && isString(data.old)
+      ? [
+          {
+            comparison: isString(data.comparison) ? data.comparison : null,
+            solve: data.solve,
+            old: data.old,
+            score: (data.judge + data.holistic) / 2,
+            criteria: asRecord(data.criteria) ?? {},
+            disagreed: Array.isArray(data.disagreed) ? data.disagreed.length : 0,
+          },
+        ]
+      : [],
+  );
+  const solveById = new Map(log.solves.map((solve) => [solve.id, solve]));
+  const bytesBySolve = new Map(
+    log
+      .of("verdict")
+      .flatMap((data) =>
+        isString(data.solve)
+          ? [[data.solve, manifestOf(data.files).reduce((sum, entry) => sum + entry.bytes, 0)] as const]
+          : [],
+      ),
+  );
+  return { pairs, solveById, bytesBySolve };
+}
+
+export function judgeBiasLines(
+  events: readonly LogEvent[],
+  session?: string,
+  pre?: JudgeBiasIndex,
+): string[] {
+  const { pairs: allPairs, solveById, bytesBySolve } = pre ?? judgeBiasIndex(events);
+  const pairs = session === undefined ? allPairs : allPairs.filter((data) => data.comparison === session);
+  if (pairs.length === 0) return [];
+  const [aa, cross] = [
+    { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
+    { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
+  ];
+  let [agreedCrit, totalCrit, fullAgree, unanPairs] = [0, 0, 0, 0];
+  for (const data of pairs) {
+    const [s1, s2] = [solveById.get(data.solve), solveById.get(data.old)];
+    const target = s1 !== undefined && s2 !== undefined && s1.harness === s2.harness ? aa : cross;
+    const keys = Object.keys(data.criteria);
+    totalCrit += keys.length;
+    agreedCrit += Math.max(0, keys.length - data.disagreed);
+    if (data.disagreed === 0) fullAgree += 1;
+    const signs = keys.map((key) => Math.sign(Number(data.criteria[key] ?? 0))).filter((sign) => sign !== 0);
+    if (signs.length > 0 && new Set(signs).size === 1) unanPairs += 1;
+    const [b1, b2] = [bytesBySolve.get(data.solve) ?? 0, bytesBySolve.get(data.old) ?? 0];
+    if (data.score === 0 || b1 === b2) continue;
+    const longerWon = (data.score > 0 && b1 > b2) || (data.score < 0 && b2 > b1);
+    target.decided += 1;
+    if (longerWon) target.longer += 1;
+    if (Math.abs(b1 - b2) / Math.max(b1, b2) > 0.1) {
+      target.gapDecided += 1;
+      if (longerWon) target.gapLonger += 1;
+    }
+  }
+  const prefix = session === undefined ? "" : `== ${session} `;
+  return [
+    `${prefix}judge bias (${String(pairs.length)} referee.pair votes): A/A longer-wins ${biasPct(aa.longer, aa.decided)} (>10% gap ${biasPct(aa.gapLonger, aa.gapDecided)}); cross-arm longer-wins ${biasPct(cross.longer, cross.decided)} (>10% gap ${biasPct(cross.gapLonger, cross.gapDecided)})`,
+    `  swap agreement: criteria ${biasPct(agreedCrit, totalCrit)}, full-pair ${biasPct(fullAgree, pairs.length)}, unanimous criteria ${biasPct(unanPairs, pairs.length)}`,
+  ];
+}
+
 export function scoreRows(events: readonly LogEvent[]): string[] {
   const allReports = lastReports(events);
   const reports = new Map(allReports.map((report) => [report.session, report]));
@@ -243,7 +331,7 @@ export function scoreRows(events: readonly LogEvent[]): string[] {
   };
   let solves: ReturnType<typeof solvesIn> | undefined;
   return [
-    "scores (lane 6): each comparison's task scores recounted by this tree's differenceOf, measure splits, A/A halves, answer/objective repetition, practised-family split, and step sensitivity.",
+    "scores (lane 5): each comparison's task scores recounted by this tree's differenceOf, measure splits, A/A halves, answer/objective repetition, practised-family split, judge length/swap bias, and step sensitivity.",
     ...sessions.flatMap((session) => {
       const report = reports.get(session);
       if (report === undefined || asRecord(report.data) === null) {
@@ -252,5 +340,6 @@ export function scoreRows(events: readonly LogEvent[]): string[] {
       }
       return reportedLines(events, report, ctx);
     }),
+    ...judgeBiasLines(events),
   ];
 }

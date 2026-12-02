@@ -1,0 +1,172 @@
+import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { join } from "#src/meta/path.ts";
+import { conditionOf, criteriaOfDetails, formatCriteria, solverTierOf } from "#tools/runs/bench-store.ts";
+
+export const hasOneBefore = (task: string): boolean => !task.endsWith("/task1");
+export const fair = (tasks: readonly string[]): string[] => tasks.filter(hasOneBefore);
+export const tasksOf = (named: string | undefined, otherwise: readonly string[]): string[] =>
+  named === undefined
+    ? [...otherwise]
+    : named
+        .split(",")
+        .map((task) => task.trim())
+        .filter((task) => task !== "");
+export const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined =>
+  keys.reduce<JsonValue | undefined>((at, key) => (isRecord(at) ? at[key] : undefined), value);
+export const readJson = (path: string): JsonValue =>
+  existsSync(path) ? capturedJsonParse(readFileSync(path, "utf8")) : null;
+export const text = (value: JsonValue | undefined): string =>
+  isString(value) ? value : value === undefined ? "" : capturedJsonStringify(value);
+
+function recordsOf(out: string, shown: readonly string[] | undefined): JsonObject[] {
+  const root = join(out, "judged");
+  return (shown ?? (existsSync(root) ? readdirSync(root) : [])).flatMap((arm) =>
+    readdirSync(join(root, arm)).flatMap((name) => {
+      const record = readJson(join(root, arm, name));
+      return isRecord(record) ? [record] : [];
+    }),
+  );
+}
+
+const cuts = (record: JsonObject | undefined): number => (Array.isArray(record?.cut) ? record.cut.length : 0);
+
+const uncutOf = (tasks: readonly string[], records: readonly JsonObject[]): string[] =>
+  fair(tasks).filter(
+    (task) => !records.some((record) => record.task === task && (record.cut === null || cuts(record) > 0)),
+  );
+
+const indexRecords = (records: readonly JsonObject[]) =>
+  new Map(records.toReversed().map((r) => [`${text(r.arm)}\0${text(r.task)}`, r] as const));
+
+const armTag = (arm: string, held: readonly JsonObject[]): string => {
+  const runtimes = [...new Set(held.map(conditionOf))].toSorted();
+  const buildOfValue = field(held[0]?.build, "of");
+  const tier = solverTierOf({ arm, buildOf: isString(buildOfValue) ? buildOfValue : null });
+  const cutTasks = held.filter((row) => row.cut === null || cuts(row) > 0).length;
+  const peekTasks = held.filter((row) => Array.isArray(row.peeked) && row.peeked.length > 0).length;
+  const undelivered = held.filter((row) => row.delivered === false).length;
+  return [
+    runtimes.join("+"),
+    tier,
+    ...(cutTasks > 0 ? [`cut ${String(cutTasks)}`] : []),
+    ...(peekTasks > 0 ? [`PEEKED ${String(peekTasks)}`] : []),
+    ...(undelivered > 0 ? [`undelivered ${String(undelivered)}`] : []),
+  ].join(", ");
+};
+
+export function spread(out: string, shown: readonly string[]): void {
+  const store = recordsOf(out, undefined);
+  const byKey = indexRecords(store);
+  const rowOf = (label: string, task: string) => byKey.get(`${label}\0${task}`);
+  const held = [...new Set(store.map((record) => text(record.task)))].toSorted();
+  const tasks = uncutOf(held, store).filter((task) =>
+    shown.every((label) => isNumber(rowOf(label, task)?.points)),
+  );
+  if (tasks.length === 0) throw new Error(`no fair uncut task that each of ${shown.join(", ")} scored`);
+  const pointsOf = (label: string, task: string) => Number(rowOf(label, task)?.points);
+  const totalOf = (task: string) => Number(rowOf(shown[0] ?? "", task)?.total);
+  const whole = tasks.reduce((all, task) => all + totalOf(task), 0);
+  const sums = shown.map((label) => tasks.reduce((all, task) => all + pointsOf(label, task), 0));
+  const [low, high] = [Math.min(...sums), Math.max(...sums)];
+  console.log(
+    `${String(shown.length)} rollouts over the ${String(tasks.length)} fair uncut tasks each scored`,
+  );
+  for (const [index, label] of shown.entries()) {
+    console.log(`  ${label} ${String(sums[index])}/${String(whole)}`);
+  }
+  console.log(`  range ${String(low)} to ${String(high)} (${String(high - low)} points)`);
+  const rows = tasks.map((task) => {
+    const points = shown.map((label) => pointsOf(label, task));
+    const mean = points.reduce((all, each) => all + each, 0) / points.length / totalOf(task);
+    return { task, low: Math.min(...points), high: Math.max(...points), mean };
+  });
+  for (const row of rows.toSorted((a, b) => a.mean - b.mean)) {
+    console.log(
+      `${row.task}: ${String(row.low)} to ${String(row.high)} of ${String(totalOf(row.task))}, mean ${(100 * row.mean).toFixed(1)}%`,
+    );
+  }
+}
+
+function summarizeArmRow(
+  arm: string,
+  held: readonly JsonObject[],
+  width: number,
+  criteria: (rows: readonly JsonObject[]) => string,
+): string {
+  const money = (value: number | null): string => (value === null ? "?" : value.toFixed(2));
+  const sum = (key: string): number | null =>
+    held.reduce<number | null>(
+      (all, row) => (all === null || !isNumber(row[key]) ? null : all + row[key]),
+      0,
+    );
+  const builds = new Map(
+    held.map((row) => [text(field(row.build, "of") ?? row.task), field(row.build, "usd")] as const),
+  );
+  const build = [...builds.values()].reduce<number | null>(
+    (all, usd) => (all === null || !isNumber(usd) ? null : all + usd),
+    0,
+  );
+  const [points, total, solve] = [sum("points"), sum("total"), sum("solveUsd")];
+  const [judgeUsd, seconds] = [sum("judgeUsd"), sum("seconds")];
+  const system = build === null || solve === null ? null : build + solve;
+  const share = points === null || total === null || total === 0 ? "?" : ((100 * points) / total).toFixed(1);
+  return `  ${arm.padEnd(width)} score ${String(points)}/${String(total)} (${share}%) criteria ${criteria(held)} system ${money(system)} (build ${money(build)}, solve ${money(solve)}) judge ${money(judgeUsd)} solve hours ${seconds === null ? "?" : (seconds / 3600).toFixed(2)} [${armTag(arm, held)}]`;
+}
+
+export function table(out: string, named: string | undefined, shown: readonly string[] | undefined): void {
+  const records = recordsOf(out, shown);
+  const byKey = indexRecords(records);
+  const arms = [...new Set(records.map((record) => text(record.arm)))].toSorted();
+  const tasks = tasksOf(named, [...new Set(records.map((record) => text(record.task)))].toSorted());
+  const width = Math.max(10, ...arms.map((arm) => arm.length));
+  const [uncut, dataset] = [uncutOf(tasks, records), join(out, "dataset")];
+  const detailTotals = new Map<string, readonly [number | null, number | null]>();
+  const rowCriteria = (row: JsonObject): readonly [number | null, number | null] => {
+    if (isNumber(row.criteriaPassed) && isNumber(row.criteriaTotal)) {
+      return [row.criteriaPassed, row.criteriaTotal];
+    }
+    const [task, label] = [text(row.task), text(row.label)];
+    const key = `${task}\0${label}`;
+    const cached = detailTotals.get(key);
+    if (cached !== undefined) return cached;
+    const totals = criteriaOfDetails(dataset, task, label);
+    detailTotals.set(key, totals);
+    return totals;
+  };
+  const criteria = (rows: readonly JsonObject[]): string =>
+    formatCriteria(
+      rows.map((row) => {
+        const [criteriaPassed, criteriaTotal] = rowCriteria(row);
+        return { criteriaPassed, criteriaTotal };
+      }),
+    );
+  for (const [title, set] of [
+    ["all", tasks],
+    ["fair", fair(tasks)],
+    ["fair uncut", uncut],
+  ] as const) {
+    console.log(`${title} ${set.length}`);
+    for (const arm of arms) {
+      const held = set.flatMap((task) => {
+        const row = byKey.get(`${arm}\0${task}`);
+        return row === undefined ? [] : [row];
+      });
+      if (held.length < set.length) {
+        console.log(`  ${arm.padEnd(width)} ${held.length} of ${set.length} tasks scored`);
+        continue;
+      }
+      console.log(summarizeArmRow(arm, held, width, criteria));
+    }
+  }
+  for (const task of tasks) {
+    const cells = arms.flatMap((arm) => {
+      const row = byKey.get(`${arm}\0${task}`);
+      const peeked = Array.isArray(row?.peeked) && row.peeked.length > 0 ? " PEEKED" : "";
+      const cut = cuts(row) > 0 ? ` CUT ${String(cuts(row))}` : "";
+      return row === undefined ? [] : [`${arm} ${text(row.points)}/${text(row.total)}${peeked}${cut}`];
+    });
+    if (cells.length > 0) console.log(`${task}: ${cells.join(", ")}`);
+  }
+}

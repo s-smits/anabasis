@@ -160,14 +160,14 @@ Input:  { submission, hiddenTask, frozenChecks, contract, (when hasJudge) blinde
 Owner:  src/kernel/{verify,check-child,extract,solve}.ts, src/audit/{auditor,judge}.ts
 Output: Verdict { kind: "pass", objective?, scores? } | { kind: "fail", blocking } | { kind: "faulty" | "non-result" }
         Adjudication { ruling: "earned" | "check-defect" | "unclear", probes[] }
-        PairVote (if hasJudge) { swappedCriterionMeans, holisticMean (no hidden values) }
+        PairVote (if hasJudge) { swappedCriterionMeans, holisticMean }
 Key events: verdict, referee.turn, referee.call, referee.compacted, referee.finding, referee.refused, referee.pair
 ```
 
 **What must all hold:**
 - The Verifier runs completely offline via `isolatedArgv` (`src/kernel/verify.ts`, bypassing `src/tools/command.ts` and never setting `BASH_ENV`), never executes harness code, and returns finite `[0, 1]` item scores (no NaN or silent `Number("") === 0` vacuous passes).
 - Reproducible rejections are adjudicated before entering failure denominators; `earned` rulings carry real `probe_check` evidence rather than restating the check or compacting into zero-probe `unclear`.
-- When `hasJudge(contract.objective)` holds, first-party `referee.pair` executes live (`> 0` events), runs both swapped orderings (`A/B` and `B/A`), scores one criterion per vote, and combines criterion votes with equal-weight rubric-free `holistic` judgement (which never sees hidden values).
+- When `hasJudge(contract.objective)` holds, first-party `referee.pair` executes live (`> 0` events), runs both swapped orderings (`A/B` and `B/A`), and records every criterion plus equal-weight `holistic` in one swapped `record_vote` call per ordering (`src/audit/judge.ts`).
 - Rejection and pass accuracy are calibrated against blind human labels (`settle.ts`, `agreement.ts`) rather than trusting self-consistent checks alone.
 
 **Verify with:** `wri.ts reader checks`, `reader rejections`, `reader scores`, `bun tools/campaign/settle.ts`, `bun run test -- test/review.test.ts test/judge-rubric.test.ts`.
@@ -231,7 +231,7 @@ Output: { overview, derivedReaders, regressions.txt, degradations, continuity, e
 - Every reader wraps the single production fold (`direction.ts`), parses structured data or real shell syntax instead of fragile substring regex, and honours wall rules (`test/wri-walls.test.ts`).
 - Every iteration backtracks pre-registered count predictions at promotion gates (1–5), escalates defects refuted across `>= 2` consecutive fresh runs to structural rewrites (`commit-r`) or ablations, proves each behavioural slice model-free (`system-path-simulation`) before spend, and reverts mechanisms whose keep-bars fail.
 
-**Verify with:** `bun tools/wri/wri.ts reader diagnostics --log <log>`, `bun tools/runs/degradations.ts <run>`, `wri.ts reader continuity`, `reader epoch-spend`, `bun .claude/skills/repository-practice/scripts/direction.ts`, `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due`, `bun run gate`.
+**Verify with:** `bun tools/wri/wri.ts reader wall-audit --log <log>`, `bun tools/runs/degradations.ts <run>`, `wri.ts reader continuity`, `reader epoch-spend`, `bun .claude/skills/repository-practice/scripts/direction.ts`, `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due`, `bun run gate`.
 
 ---
 

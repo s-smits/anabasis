@@ -39,12 +39,16 @@ interface TaskDelta {
   readonly builtCuts: number;
   readonly baselineCuts: number;
   readonly builtRubricMisses: readonly RubricMiss[];
+  readonly baselineRubricMisses: readonly RubricMiss[];
+  readonly builtToolsUsed: readonly string[];
 }
 
 interface ToolTransferRow {
   readonly tool: string;
   readonly campaignSolves: number;
   readonly externalTasks: number;
+  readonly externalWins: number;
+  readonly externalLosses: number;
 }
 
 interface CohortArmRow {
@@ -192,6 +196,7 @@ function externalToolCounts(
   toolNames: readonly string[],
 ) {
   const counts = new Map<string, number>(toolNames.map((name) => [name, 0]));
+  const byTask = new Map<string, readonly string[]>();
   let trajCount = 0;
   for (const task of tasks) {
     const [group = "", name = ""] = task.split("/");
@@ -208,11 +213,11 @@ function externalToolCounts(
     for (const cmd of readFileSync(join(trajDir, latest), "utf8").split("\n").flatMap(commandsInTrajLine)) {
       for (const bin of callPrograms({ tool: "bash", args: { command: cmd } }).programs) invoked.add(bin);
     }
-    for (const tool of toolNames) {
-      if (invoked.has(tool)) counts.set(tool, (counts.get(tool) ?? 0) + 1);
-    }
+    const used = toolNames.filter((tool) => invoked.has(tool));
+    byTask.set(task, used);
+    for (const tool of used) counts.set(tool, (counts.get(tool) ?? 0) + 1);
   }
-  return { counts, trajCount };
+  return { counts, byTask, trajCount };
 }
 
 function campaignToolCounts(events: readonly LogEvent[], harness: string, toolNames: readonly string[]) {
@@ -460,6 +465,9 @@ export function analyzeRegressions(
   if (pair === undefined) return emptyReport(readiness, cohorts, "no-bench");
 
   const { store } = readiness;
+  const { tools: toolNames, guideBytes } = harnessArtifacts(campaignDir, store, arm, harness);
+  const inside = campaignToolCounts(events, harness, toolNames);
+  const outside = externalToolCounts(store, arm, pair.sharedTasks, toolNames);
   const tasks: TaskDelta[] = pair.built
     .flatMap((built, idx) => {
       const base = pair.baseline[idx];
@@ -475,6 +483,8 @@ export function analyzeRegressions(
           builtCuts: built.cutCount,
           baselineCuts: base.cutCount,
           builtRubricMisses: delta < 0 ? rubricMissesFor(store, arm, built.task) : [],
+          baselineRubricMisses: delta > 0 ? rubricMissesFor(store, baselineArm, built.task) : [],
+          builtToolsUsed: outside.byTask.get(built.task) ?? [],
         },
       ];
     })
@@ -482,9 +492,8 @@ export function analyzeRegressions(
 
   const builtTotal = sumBy(pair.built, (rec) => rec.points);
   const baselineTotal = sumBy(pair.baseline, (rec) => rec.points);
-  const { tools: toolNames, guideBytes } = harnessArtifacts(campaignDir, store, arm, harness);
-  const inside = campaignToolCounts(events, harness, toolNames);
-  const outside = externalToolCounts(store, arm, pair.sharedTasks, toolNames);
+  const toolOutcomeCount = (tool: string, pred: (row: TaskDelta) => boolean) =>
+    tasks.filter((row) => pred(row) && row.builtToolsUsed.includes(tool)).length;
   return {
     readiness,
     status: "scored",
@@ -507,6 +516,8 @@ export function analyzeRegressions(
       tool,
       campaignSolves: inside.counts.get(tool) ?? 0,
       externalTasks: outside.counts.get(tool) ?? 0,
+      externalWins: toolOutcomeCount(tool, (row) => row.delta > 0),
+      externalLosses: toolOutcomeCount(tool, (row) => row.delta < 0),
     })),
     campaignSolveCount: inside.solveCount,
     externalTrajCount: outside.trajCount,
@@ -605,7 +616,6 @@ export function formatRegressionReport(report: RegressionReport): string {
       ...cohortLines,
     ].join("\n");
   }
-
   const pair = readiness.pairedArm;
   const pct = (points: number) =>
     report.maxTotal > 0 ? ((100 * points) / report.maxTotal).toFixed(1) : "0.0";
@@ -626,22 +636,31 @@ export function formatRegressionReport(report: RegressionReport): string {
     `spend: built $${(report.builtSolveUsd + report.builtJudgeUsd).toFixed(2)} (solve $${report.builtSolveUsd.toFixed(2)}, judge $${report.builtJudgeUsd.toFixed(2)}) | ${baseLabel} $${(report.baselineSolveUsd + report.baselineJudgeUsd).toFixed(2)} (solve $${report.baselineSolveUsd.toFixed(2)}, judge $${report.baselineJudgeUsd.toFixed(2)})`,
     `harness guide: ${report.guideBytes === null ? "unavailable locally" : `${String(report.guideBytes)} B`}`,
     "",
-    "## Per-task deltas (worst regressions first)",
+    "## Per-task deltas (regressions and improvements; equal tasks summarized)",
     ...report.tasks.map((row) => {
       const cuts =
         row.builtCuts > 0 || row.baselineCuts > 0
           ? ` | cuts built=${String(row.builtCuts)} ${baseLabel}=${String(row.baselineCuts)}`
           : "";
-      const misses = row.delta < 0 ? ` | built misses: ${formatMisses(row.builtRubricMisses)}` : "";
-      return `  ${row.task}: ${String(row.builtPoints)}/${String(row.total)} vs ${String(row.baselinePoints)}/${String(row.total)} (${signed(row.delta)})${cuts}${misses}`;
+      const misses =
+        row.delta < 0
+          ? ` | built misses: ${formatMisses(row.builtRubricMisses)}`
+          : row.delta > 0
+            ? ` | ${baseLabel} misses: ${formatMisses(row.baselineRubricMisses)}`
+            : " | tied";
+      const tools =
+        row.delta === 0 || report.tools.length === 0
+          ? ""
+          : ` | tools: ${row.builtToolsUsed.length > 0 ? row.builtToolsUsed.join(", ") : "none"}`;
+      return `  ${row.task}: ${String(row.builtPoints)}/${String(row.total)} vs ${String(row.baselinePoints)}/${String(row.total)} (${signed(row.delta)})${cuts}${misses}${tools}`;
     }),
     "",
-    `## Toolchain transfer (.toolchain/bin: campaign solves=${String(report.campaignSolveCount)}, external trajs=${String(report.externalTrajCount)})`,
+    `## Toolchain transfer (.toolchain/bin: campaign solves=${String(report.campaignSolveCount)}, external trajs=${String(report.externalTrajCount)}, wins=${String(report.wins)}, losses=${String(report.losses)})`,
     ...(report.tools.length === 0
       ? ["  no .toolchain/bin executables found in local campaign state"]
       : report.tools.map(
           (row) =>
-            `  ${row.tool}: campaign ${String(row.campaignSolves)}/${String(report.campaignSolveCount)} solves | external ${String(row.externalTasks)}/${String(report.externalTrajCount)} tasks`,
+            `  ${row.tool}: campaign ${String(row.campaignSolves)}/${String(report.campaignSolveCount)} solves | external ${String(row.externalTasks)}/${String(report.externalTrajCount)} tasks (wins ${String(row.externalWins)}/${String(report.wins)}, losses ${String(row.externalLosses)}/${String(report.losses)})`,
         )),
     ...cohortLines,
   ].join("\n");

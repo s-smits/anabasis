@@ -13,7 +13,7 @@
  * a field older code did not write reads `not recorded`.
  */
 import { epochsOf, tasksByEpoch } from "#src/campaign/climb.ts";
-import { gainOver, gapAgainst, type Paired } from "#src/kernel/compare.ts";
+import { GAP_FLOOR, gainOver, gapAgainst, type Paired } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
@@ -50,7 +50,6 @@ interface ExamSession {
   /** Whether its home held the reference's copy, which `exam.started` recorded under code that laid
    *  one; a log without the field was written by code that laid none. */
   readonly referenceHome: boolean;
-  readonly tryCalls: number | null;
   readonly tries: ReadonlyMap<string, number>;
   /** Its shell calls naming the reference's folder, of all its shell calls; null where no call is traced. */
   readonly referenceShell: { readonly naming: number; readonly of: number } | null;
@@ -77,7 +76,6 @@ interface Gathered {
   readonly starterReads: ReadonlySet<string>;
   readonly callsBy: ReadonlyMap<string, readonly Call[]>;
   readonly anyCall: boolean;
-  readonly anyTry: boolean;
   readonly tries: ReadonlyMap<string, readonly string[]>;
   readonly reported: readonly PairedReport[];
   readonly finishedBy: ReadonlyMap<string, readonly KeyedEvent[]>;
@@ -133,7 +131,6 @@ function readOnce(
       starterReads: new Set(epochs.flatMap(({ starter_read: found }) => (found === null ? [] : [found]))),
       callsBy: Map.groupBy(calls, ({ id }) => id),
       anyCall: calls.length > 0,
-      anyTry: calls.some(({ tool }) => tool === "try_reference"),
       tries: new Map(
         [...tries].map(([named, solves]) => [
           named,
@@ -182,7 +179,6 @@ function sessionAt(started: KeyedEvent, log: Gathered): ExamSession {
       .map(({ value }) => value),
     lastReport: log.reports.findLast((each) => each.index < index)?.value ?? null,
     referenceHome: data.referenceHome === true,
-    tryCalls: log.anyTry ? own.filter(({ tool }) => tool === "try_reference").length : null,
     tries,
     referenceShell: log.anyCall
       ? {
@@ -210,7 +206,7 @@ function sessionAt(started: KeyedEvent, log: Gathered): ExamSession {
 }
 
 function sessionLines(each: ExamSession, starter: string | null): string[] {
-  const { reference, referenceShell, tryCalls } = each;
+  const { reference, referenceShell } = each;
   const label = (digest: string) => labelOf(digest, starter);
   const finish = reference.finish === null ? "no end on record" : `${label(reference.finish)} at its end`;
   const promoted =
@@ -244,7 +240,7 @@ function sessionLines(each: ExamSession, starter: string | null): string[] {
       : `${String(each.familySpread.distinct)} families (largest ${String(each.familySpread.top)}/${String(each.admitted.length)})`;
   return [
     `${each.session}: ${each.conversation === null ? "opens a conversation" : `continues ${each.conversation}`}; lines ${String(each.started)} to ${span}; reference ${label(reference.start)} at its start, ${finish}; ${promoted}; last report before it: ${each.lastReport ?? "none"}`,
-    `  reference copy in its home: ${String(each.referenceHome)}; try_reference calls: ${tryCalls === null ? NOT_RECORDED : String(tryCalls)}; tries solved: ${tries}; shell calls naming ${REFERENCE_HOME}/: ${shell}; try_answer ${String(each.friction.tryAnswers)} (${String(each.friction.tryErrors)} err), bash err ${String(each.friction.bashErrors)}`,
+    `  reference copy in its home: ${String(each.referenceHome)}; tries solved: ${tries}; shell calls naming ${REFERENCE_HOME}/: ${shell}; try_answer ${String(each.friction.tryAnswers)} (${String(each.friction.tryErrors)} err), bash err ${String(each.friction.bashErrors)}`,
     `  admitted ${String(each.admitted.length)} of ${String(each.proposed.length)} proposed (${famPart}; ${costPart}); tallied later in: ${scored}`,
   ];
 }
@@ -316,6 +312,74 @@ function tableLines(rows: readonly Measured[], order: readonly string[]): string
   ];
 }
 
+function isSaturatedOnReference(pair: Paired, best: number | null): boolean {
+  if (pair.old.length === 0 || !pair.old.every(Boolean)) return false;
+  const rule = pair.objective;
+  if (rule === undefined) return true;
+  const values = rule.old.filter(isNumber);
+  if (values.length !== pair.old.length) return false;
+  if (rule.scale === "unit") {
+    return rule.direction === "higher"
+      ? values.every((value) => value >= 1 - GAP_FLOOR)
+      : values.every((value) => value <= GAP_FLOOR);
+  }
+  return best !== null && !gapAgainst(pair, "old", [best]);
+}
+
+function saturationLines(log: Index, reported: readonly PairedReport[], order: readonly string[]): string[] {
+  if (reported.length === 0) return [];
+  const writers = writersOf(log.events);
+  const bests = poolOf(log.events).bests;
+  const solveById = new Map(log.solves.map((solve) => [solve.id, solve]));
+  const taskIdByVersion = new Map(
+    log
+      .of("task.proposed")
+      .flatMap((data) =>
+        isString(data.version) && isString(data.taskId) ? [[data.version, data.taskId] as const] : [],
+      ),
+  );
+  const judgeByCompTask = new Map<string, number>();
+  for (const data of log.of("referee.pair")) {
+    if (!isString(data.comparison) || !isString(data.task) || !isNumber(data.billed)) continue;
+    const key = `${data.comparison}:${data.task}`;
+    judgeByCompTask.set(key, (judgeByCompTask.get(key) ?? 0) + data.billed);
+  }
+  const firstByTask = new Map<string, { readonly writer: string; readonly doa: boolean }>();
+  const previouslySaturated = new Set<string>();
+  let [totalDraws, satRedraws, redrawSolveBilled, redrawJudgeBilled] = [0, 0, 0, 0];
+  const draws = reported.flatMap(({ session, pairs }) => pairs.map((pair) => ({ session, pair })));
+  for (const { session, pair } of draws) {
+    totalDraws += 1;
+    const saturated = isSaturatedOnReference(pair, bests.get(pair.task) ?? null);
+    if (!firstByTask.has(pair.task)) {
+      firstByTask.set(pair.task, { writer: writers.get(pair.task) ?? OPENING, doa: saturated });
+    }
+    if (previouslySaturated.has(pair.task)) {
+      satRedraws += 1;
+      const ids = [...(pair.solves?.old ?? []), ...(pair.solves?.fresh ?? [])];
+      redrawSolveBilled += ids.reduce((sum, id) => sum + (solveById.get(id)?.billed ?? 0), 0);
+      const taskId = taskIdByVersion.get(pair.task);
+      if (taskId !== undefined) redrawJudgeBilled += judgeByCompTask.get(`${session}:${taskId}`) ?? 0;
+    }
+    if (saturated) previouslySaturated.add(pair.task);
+  }
+  const rank = (writer: string) => (writer === OPENING ? -1 : order.indexOf(writer));
+  const byWriter = [...Map.groupBy([...firstByTask.values()], ({ writer }) => writer)]
+    .toSorted(([left], [right]) => rank(left) - rank(right))
+    .map(
+      ([writer, rows]) => `${writer} ${String(rows.filter(({ doa }) => doa).length)}/${String(rows.length)}`,
+    );
+  const [totalFirst, totalDoa] = [
+    firstByTask.size,
+    [...firstByTask.values()].filter(({ doa }) => doa).length,
+  ];
+  const pctOf = (num: number, den: number) => (den === 0 ? "0%" : `${((100 * num) / den).toFixed(1)}%`);
+  return [
+    `first-comparison DOA (reference valid on all solves, no code headroom): ${String(totalDoa)}/${String(totalFirst)} (${pctOf(totalDoa, totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
+    `saturated redraws: ${String(satRedraws)}/${String(totalDraws)} draws (${pctOf(satRedraws, totalDraws)}), billed $${(redrawSolveBilled + redrawJudgeBilled).toFixed(2)} (solves $${redrawSolveBilled.toFixed(2)}, judge $${redrawJudgeBilled.toFixed(2)})`,
+  ];
+}
+
 export function aimRows(events: readonly LogEvent[]): string[] {
   const log = indexOf(events);
   const reported = log.compared.map((each) => ({
@@ -327,16 +391,13 @@ export function aimRows(events: readonly LogEvent[]): string[] {
   const sessions = starts.map((started) => sessionAt(started, gathered));
   if (sessions.length === 0) return ["aim: the log holds no Examiner writing session"];
   const starter = reported.map(({ data }) => data.starter).find(isString) ?? null;
-  const unrecorded = sessions.some(
-    ({ tryCalls, referenceShell }) => tryCalls === null || referenceShell === null,
-  );
+  const unrecorded = sessions.some(({ referenceShell }) => referenceShell === null);
+  const order = sessions.map(({ session }) => session);
   return [
-    "aim: each Examiner writing session as the log records it, then each side's measures on the tasks each session wrote, against the author's best on record; counts and digest prefixes only",
+    "aim: each Examiner writing session as the log records it, then each side's measures on the tasks each session wrote, against the author's best on record, plus DOA and saturated-redraw waste; counts and digest prefixes only",
     ...(unrecorded ? [`${NOT_RECORDED}: a field or call this log's code did not write`] : []),
     ...sessions.flatMap((each) => sessionLines(each, starter)),
-    ...tableLines(
-      measuredOf(events, reported),
-      sessions.map(({ session }) => session),
-    ),
+    ...tableLines(measuredOf(events, reported), order),
+    ...saturationLines(log, reported, order),
   ];
 }

@@ -2,6 +2,7 @@
  * Across campaigns: one row a campaign, in the columns the climb lanes compare, and the paths under
  * the host's `/tmp` that one campaign named before another campaign's solve ran them.
  */
+import { printed } from "#skills/main/print.ts";
 import { epochsOf as epochsRead } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import {
@@ -122,13 +123,11 @@ function rowOf({ name, events }: Campaign): string[] {
   ];
 }
 
-function climbTable(campaigns: readonly Campaign[]): string {
-  const line = (cells: readonly string[]) =>
-    `| ${cells.map((cell) => cell.replaceAll("|", "/")).join(" | ")} |`;
-  return [line(COLUMNS), line(COLUMNS.map(() => "---")), ...campaigns.map((each) => line(rowOf(each)))].join(
-    "\n",
+const climbTable = (campaigns: readonly Campaign[]): string =>
+  printed(
+    COLUMNS,
+    campaigns.map((each) => rowOf(each).map((cell) => cell.replaceAll("|", "/"))),
   );
-}
 
 /**
  * Safeguard 9, the one safeguard left (numbers are never reused): a promotion whose joined frontier

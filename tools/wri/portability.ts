@@ -1,5 +1,5 @@
 /**
- * Static portability audit of every kept harness (lane 10):
+ * Static portability audit of every kept harness (lane 8):
  *
  *   bun tools/wri/wri.ts reader portability --log <log>
  *

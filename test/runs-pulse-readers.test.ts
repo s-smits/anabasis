@@ -117,7 +117,6 @@ describe("what a pass costs a host", () => {
     const inProcess = READERS.filter((each) => !("args" in each) && each.at !== undefined);
     await passOver(store, [log], { budgetMs: 30_000, roomNow: () => true, readers: inProcess });
     for (const name of [
-      "diagnostics",
       "execution",
       "continuity",
       "scores",
@@ -143,8 +142,8 @@ describe("what a pass costs a host", () => {
     const surfaced = [...read.placed.flatMap(({ lines }) => lines), ...read.lines].join("\n");
     expect(surfaced).toContain("portability:");
     expect(surfaced).toContain("host-paths 1");
-    expect(surfaced).toContain("diagnostics:");
-    expect(surfaced).toContain("compaction amnesia");
+    expect(surfaced).toContain("epoch-spend:");
+    expect(surfaced).toContain("continuity");
 
     const run: Run = { name: "camp", path: log, tree: root, end: "comparison.reported" };
     const life = { writing: true, kept: false };
@@ -152,16 +151,16 @@ describe("what a pass costs a host", () => {
     const second = pulse(run, events, life, first.seen, {
       now: Date.parse(AT),
       alarms: [
-        { name: "EXAMINER ZERO YIELD", lane: 13, detail: "x-2 (finished, 0 proposed, 3 try_reference)" },
-        { name: "BILLING RESIDUAL", lane: 19, detail: "billed $10.00 (+12%)" },
+        { name: "EXAMINER ZERO YIELD", lane: 7, detail: "x-2 (finished, 0 proposed, 3 try_answer)" },
+        { name: "BILLING RESIDUAL", lane: 14, detail: "billed $10.00 (+12%)" },
       ],
     });
-    expect(second.said.join("\n")).toContain("⚠ supply: EXAMINER ZERO YIELD (lane 13)");
-    expect(second.said.join("\n")).toContain("⚠ economy: BILLING RESIDUAL (lane 19)");
+    expect(second.said.join("\n")).toContain("⚠ supply: EXAMINER ZERO YIELD (lane 7)");
+    expect(second.said.join("\n")).toContain("⚠ economy: BILLING RESIDUAL (lane 14)");
     // ONCE_TRIGGERS suppresses re-firing BILLING RESIDUAL when only the dollar figure moves.
     const third = pulse(run, events, life, second.seen, {
       now: Date.parse(AT),
-      alarms: [{ name: "BILLING RESIDUAL", lane: 19, detail: "billed $25.00 (+14%)" }],
+      alarms: [{ name: "BILLING RESIDUAL", lane: 14, detail: "billed $25.00 (+14%)" }],
     });
     expect(third.said.join("\n")).not.toContain("BILLING RESIDUAL");
 

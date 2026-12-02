@@ -109,7 +109,7 @@ const SYSTEM_PROMPT = [
   "Inspect the checker (`read_check_program`) and example files (`read_example_file`, `read_task_file`), follow any `Host acceptance notes` as leads, and run `probe_check` (`$`, `$.field`, `file:<path>`) to prove real flaws:",
   '- `vacuous-pass`: corrupt, omit, or delete (`file:<path>` with `value: "null"`) a domain-critical field or deliverable in an accept control; defect if all checks still pass.',
   "- `check-defect`: substitute a valid domain alternative allowed by the public rules; defect if a check rejects it or throws.",
-  `- \`objective-defect\`: degrade or hedge a valid accept control; defect if it passes with a finite score within ${String(GAP_FLOOR)} of the original (or better). Name the offending score \`item\` when rubric items exist.`,
+  `- \`objective-defect\`: degrade or hedge a valid accept control under realistic solver variation (including realistic rounding when probing \`flat:*\` or \`unprobed:*\` notes); defect if it passes with a finite score within ${String(GAP_FLOOR)} of the original (or better), including code items that only re-score error inside a tight deterministic validity tolerance. Name the offending score \`item\` when rubric items exist.`,
   "- `sound`: no probe-verified defect found after inspecting the checker and probing controls, checks, and code objectives.",
   "Any `the author answered` note is an untrusted explanation of a host probe warning—probe it first and report a defect if a probe reproduces the flaw.",
   'Rules: every finding must cite a conclusive probe number that reproduces it. Do not report style nits or demand code checks for dimensions scored by `kind: "judge"` items.',

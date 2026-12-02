@@ -8,6 +8,7 @@ import { plural } from "#src/meta/text.ts";
 import { type Lane, section } from "./catalogue.ts";
 import { firstWord, plain, VERDICTS as VETTED } from "./findings.ts";
 import { TRIGGERS, type Trigger } from "./folds.ts";
+import { tablesOf } from "./ledger.ts";
 import type { Overview } from "./read.ts";
 
 interface Selection {
@@ -98,79 +99,59 @@ interface Written {
   readonly seen: string;
   readonly decision: string;
 }
-export const ROWS = {
-  "REFUSALS BY CHECK": "checks",
-  "CONTROL COVERAGE": "checks",
-  "CHECKER READ WITH FAULTS": "checks",
-  "PASSES LABELLED": "checks",
-  "DELIVERABLES CAPTURED": "deliverables",
-  "NO DELIVERABLES CAPTURED": "deliverables",
-  "REFUSED UNREAD": "rejections",
-  "CHECK DEFECT RULED": "rejections",
-  "RULED UNCLEAR": "rejections",
-  "SET ASIDE AND UNSETTLED": "rejections",
-  "SETTLED BY HAND": "rejections",
-  "EARNED WITHOUT A PROBE": "rejections",
-  "EXAM DRAFTED": "drafted",
-  "SUPPLY THIN": "draw",
-  "GATE REFUSED": "exams",
-  "TIED TASKS": "pairs",
-  "TIES BETWEEN VALID ANSWERS": "pairs",
-  "MARGINS INSIDE THE NOISE": "pairs",
-  "REFERENCE AGAINST ITSELF": "pairs",
-  "OUTCOMES BY SESSION": "aim",
-  "HARNESS CHANGED": "versions",
-  "TOOLS EDITED": "versions",
-  "TOOLS CALLED": "calls",
-  "TOOL CALLS ERRED": "calls",
-  "NO PRACTICE": "practice",
-  "PRACTICE FAILS": "practice",
-  "FINAL BYTES NEVER PRACTISED": "practice",
-  "PRACTICE CONCENTRATION": "transfer",
-  "PRE-PROMOTION PRACTICE RELEASED": "transfer",
-  "BUILT HARNESS FOR EXPORT": "portability",
-  "STEP CARRIERS": "scores",
-  "NOTHING SCORED": "readings",
-  "CUT BY ITS CAP": "readings",
-  "SET SHORT": "readings",
-  "PROMOTION UNCONFIRMED": "starter-reads",
-  "CHAIN AGAINST THE STARTER": "transfer",
-  CHAIN: "climb",
-  "AFTER THE PROMOTION": "epoch-spend",
-  "SPEND LED BY A ROLE": "epoch-spend",
-  "BILLING RESIDUAL": "epoch-spend",
-  "MISSES AT A LIMIT": "execution",
-  "WALL SHARE": "execution",
-  "NON-RESULTS": "execution",
-  "HOST LOADED": "execution",
-  "LOAD MOVED": "execution",
-  "HIGH TOOL ERROR RATE": "execution",
-  "BUILDER COMPACTED": "continuity",
-  "EXAMINER COMPACTED": "continuity",
-  "SOLVER COMPACTED": "continuity",
-  "INTERRUPTED HANDOVER": "continuity",
-  "SESSION ENDED": "continuity",
-  "EXAMINER ZERO YIELD": "aim",
-  "FAMILY CONCENTRATION": "aim",
-  "UNDERPOWERED NO-STEPS": "readings",
-  "SERVED ANOTHER MODEL": "degradations",
-  "HOST CODE MOVED": "source",
-  LAUNCHES: "launches",
-  "ENDED AND WENT ON": "launches",
-  "DRAFT AUDITED": "draft-audit",
-  "DRAFT AUDIT DEFECTS": "draft-audit",
-  "DRAFT AUDIT REFUSED": "draft-audit",
-  "DRAFT AUDIT SKIPPED": "draft-audit",
-  "VERIFIER TOOL PROVENANCE": "grounding",
-  "VERIFIER FAULTS": "grounding",
-  "NETWORK PARITY MISMATCH": "wall-audit",
-  "WALL BOUNDARY SIGNAL": "wall-audit",
-  "SEAT BOUNDARY ANOMALY": "seats",
-  "ROLE YIELD SKEW": "seats",
-  "DRAFT RULE DROP": "gaming",
-  "PRACTICE HILL-CLIMBING": "gaming",
-  "SPECIFICATION GAMING LEAD": "gaming",
-} satisfies Partial<Record<keyof typeof TRIGGERS, string>>;
+const ROWS_BY_READER = {
+  checks: ["REFUSALS BY CHECK", "CONTROL COVERAGE", "CHECKER READ WITH FAULTS", "PASSES LABELLED"],
+  deliverables: ["DELIVERABLES CAPTURED", "NO DELIVERABLES CAPTURED"],
+  rejections: [
+    "REFUSED UNREAD",
+    "CHECK DEFECT RULED",
+    "RULED UNCLEAR",
+    "SET ASIDE AND UNSETTLED",
+    "SETTLED BY HAND",
+    "EARNED WITHOUT A PROBE",
+  ],
+  drafted: ["EXAM DRAFTED"],
+  draw: ["SUPPLY THIN"],
+  exams: ["GATE REFUSED"],
+  pairs: ["TIED TASKS", "TIES BETWEEN VALID ANSWERS", "MARGINS INSIDE THE NOISE", "REFERENCE AGAINST ITSELF"],
+  aim: ["OUTCOMES BY SESSION", "EXAMINER ZERO YIELD", "FAMILY CONCENTRATION"],
+  versions: ["HARNESS CHANGED", "TOOLS EDITED"],
+  calls: ["TOOLS CALLED", "TOOL CALLS ERRED"],
+  practice: ["NO PRACTICE", "PRACTICE FAILS", "FINAL BYTES NEVER PRACTISED"],
+  transfer: ["PRACTICE CONCENTRATION", "PRE-PROMOTION PRACTICE RELEASED", "CHAIN AGAINST THE STARTER"],
+  portability: ["BUILT HARNESS FOR EXPORT"],
+  scores: ["STEP CARRIERS"],
+  readings: ["NOTHING SCORED", "CUT BY ITS CAP", "SET SHORT", "UNDERPOWERED NO-STEPS"],
+  "starter-reads": ["PROMOTION UNCONFIRMED"],
+  climb: ["CHAIN"],
+  "epoch-spend": ["AFTER THE PROMOTION", "SPEND LED BY A ROLE", "BILLING RESIDUAL"],
+  execution: [
+    "MISSES AT A LIMIT",
+    "WALL SHARE",
+    "NON-RESULTS",
+    "HOST LOADED",
+    "LOAD MOVED",
+    "HIGH TOOL ERROR RATE",
+  ],
+  continuity: [
+    "BUILDER COMPACTED",
+    "EXAMINER COMPACTED",
+    "SOLVER COMPACTED",
+    "INTERRUPTED HANDOVER",
+    "SESSION ENDED",
+  ],
+  degradations: ["SERVED ANOTHER MODEL"],
+  source: ["HOST CODE MOVED"],
+  launches: ["LAUNCHES", "ENDED AND WENT ON"],
+  "draft-audit": ["DRAFT AUDITED", "DRAFT AUDIT DEFECTS", "DRAFT AUDIT REFUSED", "DRAFT AUDIT SKIPPED"],
+  grounding: ["VERIFIER TOOL PROVENANCE", "VERIFIER FAULTS"],
+  "wall-audit": ["NETWORK PARITY MISMATCH", "WALL BOUNDARY SIGNAL"],
+  seats: ["SEAT BOUNDARY ANOMALY", "ROLE YIELD SKEW"],
+  gaming: ["DRAFT RULE DROP", "PRACTICE HILL-CLIMBING", "SPECIFICATION GAMING LEAD"],
+} as const satisfies Record<string, readonly (keyof typeof TRIGGERS)[]>;
+export const ROWS: Partial<Record<keyof typeof TRIGGERS, string>> = Object.fromEntries(
+  Object.entries(ROWS_BY_READER).flatMap(([reader, names]) => names.map((name) => [name, reader])),
+);
 
 export function stem(lane: number): string {
   return String(lane).padStart(2, "0");
@@ -265,37 +246,35 @@ export function blankSections(shared: string): string[] {
 }
 
 function tablesIn(text: string, want: Assigned["kind"]): Assigned[] {
-  const cellsOf = (line: string) =>
-    line
-      .split("|")
-      .slice(1, -1)
-      .map((cell) => cell.trim());
-  const found: Assigned[] = [];
-  let head: { line: string; id: number; lanes: number; asked: number } | null = null;
-  for (const line of text.split("\n")) {
-    const cells = line.startsWith("|") ? cellsOf(line) : null;
-    if (cells === null || head === null) {
-      const [id = -1, lanes = -1, asked = -1] = ["id", "lanes", "question"].map(
-        (name) => cells?.indexOf(name) ?? -1,
-      );
-      head = id >= 0 && lanes >= 0 ? { line, id, lanes, asked } : null;
-      continue;
-    }
-    const kind = head.asked >= 0 ? QUESTION : PREDICTION;
-    if (kind !== want) continue;
-    const id = cells[head.id] ?? "";
-    if (id === "" || /^[-: ]+$/u.test(id)) continue;
-    const lanes = (cells[head.lanes] ?? "").split(",").map(Number);
-    found.push({
-      kind,
-      id,
-      lanes: lanes.filter((lane) => lane > 0),
-      question: cells[head.asked] ?? "",
-      head: head.line,
-      row: line,
+  return tablesOf(text).flatMap(({ header, rows }) => {
+    const [idAt, lanesAt, askedAt] = [
+      header.indexOf("id"),
+      header.indexOf("lanes"),
+      header.indexOf("question"),
+    ];
+    if (idAt < 0 || lanesAt < 0) return [];
+    const kind = askedAt >= 0 ? QUESTION : PREDICTION;
+    if (kind !== want) return [];
+    const head = `| ${header.join(" | ")} |`;
+    return rows.flatMap((cells) => {
+      const id = plain(cells[idAt] ?? "");
+      if (id === "") return [];
+      const lanes = (cells[lanesAt] ?? "")
+        .split(",")
+        .map(Number)
+        .filter((lane) => lane > 0);
+      return [
+        {
+          kind,
+          id,
+          lanes,
+          question: cells[askedAt] ?? "",
+          head,
+          row: `| ${cells.join(" | ")} |`,
+        },
+      ];
     });
-  }
-  return found;
+  });
 }
 
 function withoutSection(markdown: string, heading: string): string {
@@ -619,11 +598,12 @@ export function reportOf(
   for (const line of lines) {
     const [, kind, id = "", said = ""] = ASSIGNED_LINE.exec(line) ?? [];
     const how = said.trim();
-    const direct = RESOLUTIONS.find((each) => how.startsWith(each));
-    const synonym = [...RESOLUTION_SYNONYMS].find(([alias]) => how.startsWith(alias))?.[1];
-    const resolution = direct ?? synonym;
-    if (kind === PREDICTION && resolution !== undefined) resolved[id] = resolution;
-    if (kind === QUESTION) {
+    if (kind === PREDICTION) {
+      const resolution =
+        RESOLUTIONS.find((each) => how.startsWith(each)) ??
+        [...RESOLUTION_SYNONYMS].find(([alias]) => how.startsWith(alias))?.[1];
+      if (resolution !== undefined) resolved[id] = resolution;
+    } else if (kind === QUESTION) {
       const match = QUESTION_VERDICT_LEAD.exec(plain(how));
       const word = match?.[1]?.toLowerCase();
       const verdictWord = QUESTION_VERDICTS.find((each) => each === word);
@@ -643,8 +623,6 @@ export function reportOf(
   const [findings = 0] = counts;
   const named = lines.flatMap((line) => (line.startsWith(OWNER) ? [line.slice(OWNER.length)] : []));
   const unowned = named.filter((line) => !owners.some((owner) => line.includes(owner))).length;
-  // Each entry is a campaign's whole name and its triage: a name that holds another as a prefix must
-  // not pass for it.
   const seen = lines.flatMap((line) => (line.startsWith(SEEN) ? [line.slice(SEEN.length)] : []));
   const unseen = names.filter((name) =>
     seen.some((line) => !line.split(/[,;](?![^{]*\})/u).some((entry) => entry.trim().split(" ")[0] === name)),
@@ -663,8 +641,6 @@ export function reportOf(
         ]
       : []),
     ...(verdict === "finding" && findings === 0 ? ["the verdict is a finding and none is written"] : []),
-    // An isolated lane is a session of its own with one lane, so it has no other lane to weigh
-    // against and may not leave its lane unread.
     ...(verdict === "omitted" && lane.isolated ? ["an isolated lane may not be omitted"] : []),
     ...(unfinished === undefined ? [] : [`the verdict is ${unfinished}: the session is still writing`]),
     ...(unresolved.length > 0
@@ -677,7 +653,6 @@ export function reportOf(
           `no \`${QUESTION} <id>: <${QUESTION_VERDICTS.join(" | ")}>, <evidence>\` line for ${unanswered.join(", ")}, which the operator's questions hand this lane`,
         ]
       : []),
-    // A report can say no finding over findings it wrote, which is refused rather than accepted.
     ...((verdict === "no finding" || verdict === "omitted") && findings > 0
       ? [`the verdict is ${verdict} and the report writes ${plural(findings, "finding")}`]
       : []),
@@ -689,8 +664,15 @@ export function reportOf(
       ? [`a ${SEEN} line names ${bare.join(", ")} with no selector, absent or cannot show`]
       : []),
   ];
-  const state = faults.length === 0 ? "ok" : "invalid";
-  return { lane: lane.number, state, faults, verdict, written, resolved, answered };
+  return {
+    lane: lane.number,
+    state: faults.length === 0 ? "ok" : "invalid",
+    faults,
+    verdict,
+    written,
+    resolved,
+    answered,
+  };
 }
 
 function writtenIn(lines: readonly string[], lane: number): Written[] {

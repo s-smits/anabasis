@@ -935,6 +935,36 @@ describe("a session that writes tasks", () => {
     expect(told).toEqual(["9 active frontier tasks remain.", "41 active frontier tasks remain."]);
     expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
   });
+
+  it("credits same-epoch prior-session retirements toward replacement supply without inflating pre-promotion asks", async () => {
+    const seedTask = (log: string, version: string, taskId: string) => {
+      append(log, "task.proposed", { version, taskId, task: { taskId, family: "fixture", publicInput: {} } });
+      append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
+      append(log, "task.state", { version, state: "held" });
+    };
+    const sameEpoch = seat("write", [
+      call("retire_tasks", { tasks: ["t-prev"], reason: "no headroom" }),
+      propose(1),
+      propose(2),
+      finish,
+    ]);
+    seedTask(sameEpoch.log, "v-prev", "t-prev");
+    const replaced = await examine({ ...sameEpoch.request, wanted: 1 });
+    expect(replaced.ended).toBe("supplied");
+    expect(replaced.held).toHaveLength(2);
+
+    const priorEpoch = seat("write", [
+      call("retire_tasks", { tasks: ["t-old"], reason: "no headroom" }),
+      propose(1),
+      propose(2),
+      finish,
+    ]);
+    seedTask(priorEpoch.log, "v-old", "t-old");
+    append(priorEpoch.log, "harness.promoted", { harness: "h2", from: "h1", rests: [] });
+    const postPromo = await examine({ ...priorEpoch.request, wanted: 1 });
+    expect(postPromo.ended).toBe("supplied");
+    expect(postPromo.held).toHaveLength(1);
+  });
 });
 
 describe("one Examiner conversation across the host's asks", () => {
@@ -1081,7 +1111,7 @@ describe("one Examiner conversation across the host's asks", () => {
     ]);
   });
 
-  it("persists the read_opening cue after compaction until read_opening runs and skips trailing calls on a new ask", async () => {
+  it("delivers the ask opening record once on the first post-compaction turn and skips trailing calls on a new ask", async () => {
     const multiSupplyThenTrailing = fauxAssistantMessage(
       [fauxToolCall(PROPOSE, { tasks: [instance(3)] }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
       { stopReason: "toolUse" },
@@ -1126,10 +1156,13 @@ describe("one Examiner conversation across the host's asks", () => {
       rest: async () => asks.shift() ?? null,
     });
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
-    const cue = "Context compacted; read_opening holds the ask's opening record and limits.";
+    const cue = "Context compacted. Opening record and limits for this ask:";
+    const opening = texts[2]?.split("\nTurn ")[0] ?? "";
+    expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
-    // Cue persists on the second turn because read_opening has not run yet.
-    expect(texts[1]).toContain(cue);
+    expect(texts[0]).toContain(opening);
+    // Opening record is delivered once on the first post-compaction turn and not repeated afterwards.
+    expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");

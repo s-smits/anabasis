@@ -1,5 +1,5 @@
 /**
- * The drafted exam's structure and how it came to stand (lane 11):
+ * The drafted exam's structure and how it came to stand (lane 4):
  *
  *   bun tools/wri/drafted.ts <log> [--siblings]
  */

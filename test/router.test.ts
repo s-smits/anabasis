@@ -62,6 +62,8 @@ if [[ -e "$home/load" && "\${args[*]:1}" == *proc/loadavg* ]]; then
   cat "$home/load"
   exit 0
 fi
+if [[ -e "$home/no-chrome" && "\${args[*]:1}" == *google-chrome* ]]; then exit 1; fi
+if [[ -e "$home/has-chrome" && "\${args[*]:1}" == *google-chrome* ]]; then exit 0; fi
 if [[ -e "$home/flaky" ]]; then
   left="$(cat "$home/flaky")"
   if ((left <= 1)); then rm -f "$home/flaky"; said dropped; exit 255; fi
@@ -690,6 +692,43 @@ describe.concurrent("which host runs a task", () => {
         expect((await sb.run(["test"], { ANA_CHECK_HOST: "zbook", EVAL_RUNNER: "not a list" })).status).toBe(
           2,
         );
+      })(),
+    ]);
+  });
+
+  it("skips hosts without Chrome for gate and browser tests under auto, but not gate --static", async () => {
+    const setupChrome = () => {
+      const sb = makeCase();
+      sb.spreadLoads();
+      writeFileSync(join(sb.hostHome("fake-mac"), "no-chrome"), "");
+      writeFileSync(join(sb.hostHome("fake-linux"), "has-chrome"), "");
+      return sb;
+    };
+    await Promise.all([
+      (async () => {
+        const sb = setupChrome();
+        const gate = await sb.run(["run", "gate"], { ANA_CHECK_HOST: "auto" });
+        expect(gate.status, gate.stderr).toBe(0);
+        expect(gate.stderr).toMatch(/chrome: skipping [^\n]*m1[^\n]*\(no Chrome installed\)/u);
+        expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
+        expect(calls(sb.hostHome("fake-linux")).length > 0 || calls(sb.home).length > 0).toBe(true);
+      })(),
+      (async () => {
+        const sb = setupChrome();
+        const browser = await sb.run(["test", "packages/ui/test/browser-a.test.ts"], {
+          ANA_CHECK_HOST: "auto",
+        });
+        expect(browser.status, browser.stderr).toBe(0);
+        expect(browser.stderr).toMatch(/chrome: skipping [^\n]*m1[^\n]*\(no Chrome installed\)/u);
+        expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
+        expect(sb.ran("fake-linux") || calls(sb.home).length > 0).toBe(true);
+      })(),
+      (async () => {
+        const sb = setupChrome();
+        const staticGate = await sb.run(["run", "gate", "--", "--static"], { ANA_CHECK_HOST: "auto" });
+        expect(staticGate.status, staticGate.stderr).toBe(0);
+        expect(staticGate.stderr).not.toContain("chrome: skipping");
+        expect(lastCall(sb.hostHome("fake-mac"))?.args).toBe("run gate --static");
       })(),
     ]);
   });

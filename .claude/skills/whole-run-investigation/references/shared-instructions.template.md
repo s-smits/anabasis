@@ -33,7 +33,7 @@ interpreting it: lanes are free to investigate it. Write "nothing" if no checks 
 <!-- Copied from `references/questions.md` by `wri.ts start`. Each lane named in a row answers that
 question with a `Question <id>: <yes | partial | no | unmeasured>, <evidence>` line, and `collect`
 refuses a report missing one or its status word. Add a row to ask this investigation something more,
-naming open lanes (`2` to `19`); delete a row to drop a question here. Edit before `wri.ts lanes`: a
+naming open lanes (`2` to `20`); delete a row to drop a question here. Edit before `wri.ts lanes`: a
 prompt already built keeps its questions, while `collect` reads this table as it stands. -->
 
 {questions}

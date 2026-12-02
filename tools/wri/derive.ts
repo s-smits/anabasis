@@ -47,7 +47,6 @@ import { climbText } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
 import { continuityRows } from "./continuity.ts";
 import { deliverableRows } from "./deliverables.ts";
-import { diagnosticRows } from "./diagnostics.ts";
 import { draftRows } from "./drafted.ts";
 import { epochSpendLines } from "./epoch-spend.ts";
 import { executionRows } from "./execution.ts";
@@ -199,16 +198,6 @@ export const READERS: readonly Reader[] = [
       read: ({ log, events, repo }) => [overviewText(log, events, repo)],
     },
     [REPORTED, PROMOTED, EXAMINED, BUILT, ENDED],
-  ),
-  at(
-    {
-      name: "diagnostics",
-      answers:
-        "cross-cutting structural warnings: dead harness bins, compaction amnesia, patience burn, validity saturation, step SNR and fragility, Examiner efficiency, seat serving, draft freeze, judged lane, and write refusals",
-      read: ({ log, events }) => diagnosticRows(events, join(dirname(log), "states")),
-    },
-    [REPORTED, PROMOTED, EXAMINED, BUILT, "draft.finished", ENDED],
-    /^\[WARN\]/,
   ),
   at(
     {

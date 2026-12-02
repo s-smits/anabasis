@@ -112,6 +112,35 @@ function listed(choice: string): { hosts: readonly Host[]; benches: readonly Ben
   }
 }
 
+async function sshProbe(
+  ssh: string,
+  command: string,
+  timeoutMs: number,
+  capture: "pipe" | "ignore",
+): Promise<{ readonly ok: boolean; readonly stdout: string }> {
+  const child = capturedSpawn(["ssh", ...sshOptions(ssh), ssh, command], {
+    detached: true,
+    stdin: "ignore",
+    stdout: capture,
+    stderr: "ignore",
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killProcessGroup(child, "SIGKILL");
+  }, timeoutMs);
+  timer.unref();
+  try {
+    const [stdout, exitCode] = await Promise.all([
+      capture === "pipe" ? new Response(child.stdout).text() : Promise.resolve(""),
+      child.exited,
+    ]);
+    return { ok: !timedOut && exitCode === 0, stdout };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function armHolds(
   { name, ssh }: Host,
   benches: readonly Bench[],
@@ -121,24 +150,8 @@ async function armHolds(
   const asked = benches
     .filter((bench) => bench.host?.name === name)
     .map(async ({ sitting }) => {
-      const child = capturedSpawn(["ssh", ...sshOptions(ssh), ssh, `${shellPath(sitting)} status`], {
-        detached: true,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-      });
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        killProcessGroup(child, "SIGKILL");
-      }, timeoutMs);
-      timer.unref();
-      try {
-        const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-        return timedOut || exitCode !== 0 || stdout.split("\n")[0]?.trim() !== "idle";
-      } finally {
-        clearTimeout(timer);
-      }
+      const { ok, stdout } = await sshProbe(ssh, `${shellPath(sitting)} status`, timeoutMs, "pipe");
+      return !ok || stdout.split("\n")[0]?.trim() !== "idle";
     });
   const holds = (await Promise.all(asked)).some(Boolean);
   if (holds) say(`a benchmark's arm holds ${name}: ${then}`);
@@ -671,6 +684,46 @@ async function sharded(
   return exits.find((status) => status !== 0) ?? 0;
 }
 
+const CHROME_MAC = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME_PROBE = `[ -n "\${ANA_UI_CHROME:-}" ] && [ -x "$ANA_UI_CHROME" ] || [ -x "${CHROME_MAC}" ] || command -v google-chrome >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1`;
+
+function needsChrome(task: readonly string[]): boolean {
+  if (task[0] === "gate") return !task.includes("--static");
+  if (task[0] === "test") {
+    return task.slice(1).some((arg) => arg.includes("packages/ui") || /browser-[^/]*\.test\./u.test(arg));
+  }
+  return false;
+}
+
+async function hasChrome(place: Place, timeoutMs: number): Promise<boolean> {
+  if (place === undefined) {
+    const configured = runtimeProcess.env.ANA_UI_CHROME ?? "";
+    if (configured !== "") return existsSync(configured);
+    if (existsSync(CHROME_MAC)) return true;
+    return (await runCaptured(["/bin/sh", "-c", CHROME_PROBE])).exitCode === 0;
+  }
+  return (await sshProbe(place.ssh, CHROME_PROBE, timeoutMs, "ignore")).ok;
+}
+
+async function filterChromePlaces(places: readonly Place[]): Promise<readonly Place[]> {
+  const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
+  const checks = await Promise.all(
+    places.map(async (place) => ({ place, ok: await hasChrome(place, waitMs) })),
+  );
+  const capable = checks.filter(({ ok }) => ok).map(({ place }) => place);
+  if (capable.length === places.length) return places;
+  const skipped = checks.filter(({ ok }) => !ok).map(({ place }) => place?.name ?? ownName());
+  if (capable.length > 0) {
+    say(`chrome: skipping ${skipped.join(", ")} (no Chrome installed)`);
+    return capable;
+  }
+  if (await hasChrome(undefined, waitMs)) {
+    say(`chrome: no selected host has Chrome (${skipped.join(", ")}); running locally`);
+    return [undefined];
+  }
+  return places;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const [root = "", pin = "", ...task] = argv;
   if (!TASKS.includes(task[0] ?? "")) {
@@ -693,7 +746,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const isPath = (arg: string): boolean =>
     TEST_FILE.test(arg) || statSync(join(root, arg), { throwIfNoEntry: false })?.isDirectory() === true;
   const shards = all && task[0] === "test" && task.slice(1).every(isPath);
-  const { places, picked, linux } = await placesFor(shards);
+  const { places: rawPlaces, picked, linux } = await placesFor(shards);
+  const places = picked && needsChrome(task) ? await filterChromePlaces(rawPlaces) : rawPlaces;
   let commit: string | null = null;
   const commitOf = (): string => (commit ??= snapshot(root));
   if (shards) return await sharded(job, places, linux, commitOf);

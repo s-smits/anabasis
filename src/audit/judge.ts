@@ -72,7 +72,7 @@ const voteParameters = (criteria: readonly Criterion[]) =>
     ...Object.fromEntries(criteria.map(({ id }) => [id, CHOICE])),
   });
 
-function taskLines({ task, contract, prompt }: JudgeCase, hidden: boolean): string[] {
+function taskLines({ task, contract, prompt }: JudgeCase): string[] {
   const clip = (value: string, bytes: number) => boundText(value, bytes).shown;
   const json = (value: JsonValue) => clip(capturedJsonStringify(boundPublicInput(value)), TASK_JSON_BYTES);
   const rules = contract.rules.map(({ id, statement }) => `- ${id}: ${statement}`).join("\n");
@@ -85,7 +85,7 @@ function taskLines({ task, contract, prompt }: JudgeCase, hidden: boolean): stri
   return [
     ...sections.flatMap(([head, body, bytes]) => (body === "" ? [] : [`${head}${clip(body, bytes)}`])),
     `The task (${task.family}): ${json(task.publicInput)}`,
-    ...(hidden ? [`Its hidden values: ${json(task.hidden)}`] : []),
+    `Its hidden values: ${json(task.hidden)}`,
   ];
 }
 
@@ -219,7 +219,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
   const fence = `=== ${crypto.randomUUID()} ===`;
   const scored = criteriaOf(given.contract);
   const criteria = [...scored, { id: HOLISTIC, criterion: HOLISTIC_LINE, weight: 0 }];
-  const lines = taskLines(given, true);
+  const lines = taskLines(given);
   const jobs = [firstIsA, !firstIsA].map((aIsFirst) => ({
     aIsFirst,
     voteId: `${id}:${aIsFirst ? "ab" : "ba"}`,

@@ -1,6 +1,6 @@
 /**
  * Solver execution, tool friction, route diversity, wait share and resource limits, in one `Index`
- * pass (lane 19):
+ * pass (lane 9):
  *
  *   bun tools/wri/wri.ts reader execution --log <log>
  */
@@ -107,12 +107,18 @@ function sideLines(
     totalLong += stats.long.get(solve.id) ?? 0;
     totalCompact += stats.compacted.get(solve.id) ?? 0;
   }
+  const validTurns = passes.flatMap((solve) => (solve.turns === null ? [] : [solve.turns]));
+  const bills = done.flatMap((solve) => (solve.billed === null ? [] : [solve.billed]));
+  const meanBill =
+    bills.length === 0
+      ? "n/a"
+      : `$${(bills.reduce((sum, value) => sum + value, 0) / bills.length).toFixed(2)}/solve`;
   const passCalls = median(passes.map(({ calls }) => calls.length));
   const routes = new Set(passes.map(({ calls }) => calls.join(" "))).size;
   const errPct = totalCalls === 0 ? "0%" : percent(totalErrors / totalCalls);
   const compactPart = totalCompact === 0 ? "" : ` · ${String(totalCompact)} compactions`;
   return [
-    `${name}: ${String(solves.length)} solves (${String(done.length)} measured: ${[...endings].map(([ending, each]) => `${ending} ${String(each.length)}`).join(", ")}) · turns med ${said(median(turns))}/${[...bound].map((each) => said(each)).join("/")} · wall med ${percent(median(shares))} max ${percent(most(shares))} (${String(atLimit)} at limit) · err ${String(totalErrors)}/${String(totalCalls)} (${errPct}, ${String(totalNonzero)} non-zero)${compactPart}`,
+    `${name}: ${String(solves.length)} solves (${String(done.length)} measured: ${[...endings].map(([ending, each]) => `${ending} ${String(each.length)}`).join(", ")}) · turns med ${said(median(turns))} (valid ${said(median(validTurns))})/${[...bound].map((each) => said(each)).join("/")} · ${meanBill} · wall med ${percent(median(shares))} max ${percent(most(shares))} (${String(atLimit)} at limit) · err ${String(totalErrors)}/${String(totalCalls)} (${errPct}, ${String(totalNonzero)} non-zero)${compactPart}`,
     `  detail: turns max ${said(most(turns))} (${String(done.filter((solve) => solve.limit === "last turn").length)} last-turn) · sec med ${said(median(seconds))} max ${said(most(seconds))} · inside-calls pass ${waitShare(passes, stats.bySolve)} miss ${waitShare(misses, stats.bySolve)} · pass routes ${passCalls === null ? "none" : `${String(passCalls)} med calls, ${String(routes)} routes in ${String(passes.length)}`} · long calls ${String(totalLong)} · queued ${waitedHours.toFixed(1)} h · load/core med ${said(median(loads), 2)}`,
   ];
 }

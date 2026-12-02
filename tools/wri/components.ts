@@ -1,5 +1,5 @@
 /**
- * Component readers and their triggers: `draft-audit.txt` (the Adversarial Draft Auditor, lane 18),
+ * Component readers and their triggers: `draft-audit.txt` (the Adversarial Draft Auditor, lane 4),
  * `grounding.txt` (verifier tool provenance and faults, lane 4), `wall-audit.txt` (cross-seat wall
  * signals and network parity, lane 9) and `seats.txt` (the per-role ledger and pause overshoots).
  * They print only event kinds, counts, enums, session ids, 8-character digests, dollars and ratios.
@@ -58,6 +58,7 @@ interface RoleRow {
 const EXAM_HASH_PREFIX = 16;
 const CHECK_ID_RE = /^check-[a-z0-9-]+$/u;
 const INTERNAL_KIND_RE = /\b(?:referee\.finding|referee\.draft(?:\.refused)?|campaign\.word)\b/u;
+const WRITE_REFUSAL_RE = /\b(?:EPERM|EACCES)\b|operation not permitted|permission denied/iu;
 const BUILDER_PROGRAM_FILE_RE = /(?:^|\/)\.toolchain\/(?:bin|host)\/([a-z0-9][a-z0-9._-]*)$/u;
 const HARNESS_PATH_RE = /(?:^|\/)harness\//u;
 const BASH_HARNESS_TARGET_RE =
@@ -76,6 +77,13 @@ const CLEAN_EXAM_ENDS = new Set(["supplied", "finished"]);
 const VERIFIER_NON_RESULTS = new Set(["check", "verifier"]);
 const REFEREE_DRAFT = "referee.draft";
 const REFEREE_ADJUDICATE = "referee.adjudicate";
+const REFEREE_PAIR = "referee.pair";
+const REFEREE_ROLES: readonly (readonly [string, string])[] = [
+  ["draft-", REFEREE_DRAFT],
+  ["judge-", REFEREE_PAIR],
+];
+const refereeRole = (id: string) =>
+  REFEREE_ROLES.find(([prefix]) => id.startsWith(prefix))?.[1] ?? REFEREE_ADJUDICATE;
 const SOLVE_FINISHED = "solve.finished";
 const SEAT_ROLES = {
   draft: "draft",
@@ -395,9 +403,24 @@ export function wallAuditRows(events: readonly LogEvent[]): string[] {
     : scan.networkMismatches.length === 0 && !scan.mixedNetworkPresence
       ? "clean"
       : `mismatched (${scan.networkMismatches.join("; ") || "mixed present/absent"})`;
+  const solveTraces = tracesIn(events).filter((each) => each.seat === "solve");
+  const totalSolves = new Set(solveTraces.map((each) => each.id)).size;
+  const refusedSolves = new Set(
+    solveTraces.flatMap((each) =>
+      each.part === "call" &&
+      (each.tool === "write" || each.tool === "edit") &&
+      each.isError &&
+      WRITE_REFUSAL_RE.test(each.text)
+        ? [each.id]
+        : [],
+    ),
+  ).size;
   return [
     `wall-audit: ${plural(scan.wallHits, "boundary signal")} (build: check-ids ${String(scan.buildCheckIds)}, held-tasks ${String(scan.buildHeldTasks)}, internal-kinds ${String(scan.buildInternalKinds)}; exam: harness-digests ${String(scan.examHarnessDigests)}, internal-kinds ${String(scan.examInternalKinds)})`,
     `network-parity: ${netState}; solve.finished.network: ${tally(scan.networkCounts)}`,
+    ...(refusedSolves === 0
+      ? []
+      : [`write-refusals: ${String(refusedSolves)}/${String(totalSolves)} solves hit EPERM/EACCES`]),
   ];
 }
 
@@ -440,8 +463,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     return held;
   };
   for (const trace of traces) {
-    const role =
-      trace.seat === "referee" && trace.id.startsWith("draft-") ? REFEREE_DRAFT : SEAT_ROLES[trace.seat];
+    const role = trace.seat === "referee" ? refereeRole(trace.id) : SEAT_ROLES[trace.seat];
     const entry = rowOf(role);
     if (trace.part === "turn") entry.turns += 1;
     else if (trace.part === "call") {
@@ -451,6 +473,10 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   }
   const auditPasses = draftAuditPasses(events);
   const auditBilled = auditPasses.reduce((sum, row) => sum + row.billed, 0);
+  const pairBilled = eventsOf(events, REFEREE_PAIR).reduce(
+    (sum, { event: { data } }) => sum + (isNumber(data.billed) ? data.billed : 0),
+    0,
+  );
   const draftBilled = eventsOf(events, "draft.finished").reduce(
     (sum, { event: { data } }) => sum + (isNumber(data.billed) ? data.billed : 0),
     0,
@@ -476,6 +502,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
       "referee.finding",
       (d) => !isString(d.reusedFrom) && text(d.ruling) === "unclear" && items(d.probes).length === 0,
     ],
+    [REFEREE_PAIR, REFEREE_PAIR, REFEREE_PAIR, (d) => !isNumber(d.judge)],
   ];
   for (const [role, start, end, bad] of roleSpecs) {
     const entry = rowOf(role);
@@ -488,13 +515,17 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   auditRow.turns = auditPasses.reduce((sum, row) => sum + row.turns, 0);
   auditRow.anomalies = auditPasses.filter(({ verdict }) => verdict === "skipped").length;
   const spend = new Map(spendOf(events));
+  const pairRow = rowOf(REFEREE_PAIR);
   const billedBy: readonly (readonly [string, number])[] = [
     ["draft", draftBilled],
     [REFEREE_DRAFT, auditBilled],
     ["examiner", Math.max(0, (spend.get("examiner") ?? 0) - draftBilled)],
     ["builder", spend.get("builder") ?? 0],
     ["solver", spend.get("solver") ?? 0],
-    [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled)],
+    [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled - pairBilled)],
+    ...(pairRow.runs > 0 || pairRow.turns > 0 || pairBilled > 0
+      ? ([[REFEREE_PAIR, pairBilled]] as const)
+      : []),
   ];
   const rows: RoleRow[] = billedBy.map(([role, billed]) => ({ role, ...rowOf(role), billed }));
   const totalBilled = rows.reduce((sum, row) => sum + row.billed, 0);

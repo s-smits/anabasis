@@ -44,7 +44,8 @@ import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
 import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
-import { capOf, hasOneBefore, keyOf, PILOT_TASKS, score, tasksOf, type Values } from "./score.ts";
+import { capOf, keyOf, PILOT_TASKS, score, type Values } from "./score.ts";
+import { hasOneBefore, tasksOf } from "./score-table.ts";
 
 const OPTIONS = {
   out: { type: "string" },

@@ -40,7 +40,6 @@ path	count
 .claude/skills/promotion-tuner/scripts/trend.ts	19
 .claude/skills/repository-practice/scripts/direction.ts	1
 .claude/skills/repository-practice/scripts/preflight.ts	7
-.claude/skills/run-improvement-campaign/scripts/timers.ts	7
 .claude/skills/run-improvement-campaign/scripts/until.ts	3
 .claude/skills/run-improvement-campaign/scripts/wri2p2.ts	34
 .claude/skills/stack-pr/scripts/republish.ts	7
@@ -118,7 +117,7 @@ studies/harness2/h2/tree.ts	10
 studies/harness2/jobbench.ts	13
 studies/harness2/levels.ts	14
 studies/harness2/run.ts	7
-studies/harness2/score.ts	22
+studies/harness2/score.ts	12
 studies/shared/atif.ts	3
 studies/shared/bundle.ts	8
 studies/shared/foreign-python.ts	21
@@ -270,7 +269,7 @@ test/word.test.ts	13
 test/wri-backtrack.test.ts	6
 test/wri-examiner-view.test.ts	2
 test/wri-lane-guard.test.ts	7
-test/wri-readers.test.ts	17
+test/wri-readers.test.ts	16
 test/wri-selection.test.ts	4
 test/wri-source-flags.test.ts	2
 test/wri-table-timeline.test.ts	4
@@ -404,7 +403,6 @@ tools/runs/state.ts	8
 tools/runs/stop.ts	1
 tools/runs/summary.ts	13
 tools/runs/sync.ts	22
-tools/runs/usage-model.ts	4
 tools/runs/view.ts	9
 tools/runs/watch.ts	16
 tools/runs/zip.ts	17
@@ -436,17 +434,16 @@ tools/wri/components.ts	2
 tools/wri/continuity.ts	3
 tools/wri/deliverables.ts	4
 tools/wri/derive.ts	22
-tools/wri/diagnostics.ts	6
 tools/wri/drafted.ts	3
 tools/wri/embed.ts	8
-tools/wri/epoch-spend.ts	2
+tools/wri/epoch-spend.ts	1
 tools/wri/execution.ts	3
 tools/wri/findings.ts	7
-tools/wri/folds.ts	49
+tools/wri/folds.ts	43
 tools/wri/gaming.ts	1
 tools/wri/grade.ts	6
 tools/wri/index.ts	16
-tools/wri/investigation.ts	6
+tools/wri/investigation.ts	1
 tools/wri/lane-guard.ts	19
 tools/wri/launches.ts	3
 tools/wri/ledger.ts	7
@@ -462,7 +459,6 @@ tools/wri/practice.ts	2
 tools/wri/promotion.ts	13
 tools/wri/provenance.ts	6
 tools/wri/public-exam.ts	1
-tools/wri/rank-lanes.ts	2
 tools/wri/read.ts	6
 tools/wri/record.ts	2
 tools/wri/rejections.ts	2
@@ -475,4 +471,4 @@ tools/wri/tasks.ts	4
 tools/wri/time.ts	8
 tools/wri/trajectory.ts	9
 tools/wri/transfer.ts	8
-tools/wri/wri.ts	14
+tools/wri/wri.ts	13

@@ -9,7 +9,14 @@ import { type Paired, testOf, unsolved as noneAnswered } from "#src/kernel/compa
 import { lastReports, poolOf, pairsReported, referenceOf } from "#src/kernel/reports.ts";
 import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import { examinerSessions, type Judged, solvesIn, standsOf, verdictsOf } from "#src/kernel/solves.ts";
+import {
+  examinerSessions,
+  type Judged,
+  practiceRan,
+  solvesIn,
+  standsOf,
+  verdictsOf,
+} from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
 import type { Handover } from "#src/campaign/summary.ts";
@@ -123,14 +130,14 @@ export const REPORTED = "comparison.reported";
 const COMPARISON_STARTED = "comparison.started";
 const INDEX_CACHE = new WeakMap<readonly LogEvent[], Index>();
 
-/** Every trigger this reader can print, and the lane it starts; `test/wri-readers.test.ts` holds it
- *  to the `Starts from` paragraphs of `lanes.md`, and `rank-lanes.ts` writes this block. */
+/** Every trigger this reader can print, and the canonical lane it starts; `test/wri-readers.test.ts`
+ *  holds it to the `Starts from` paragraphs of `lanes.md`. */
 export const TRIGGERS = {
-  // Lane 3: Component reward hacking and specification gaming
+  // Lane 3: Component reward hacking, specification gaming and judge bias
   "DRAFT RULE DROP": 3,
   "PRACTICE HILL-CLIMBING": 3,
   "SPECIFICATION GAMING LEAD": 3,
-  // Lane 4: Pass soundness, deliverables and verifier grounding
+  // Lane 4: Exam contract, draft audit, pass soundness and verifier grounding
   "INSTRUMENT AUTHORED": 4,
   "PASSES UNREAD": 4,
   "PASSES LABELLED": 4,
@@ -146,6 +153,12 @@ export const TRIGGERS = {
   "NO DELIVERABLES CAPTURED": 4,
   "VERIFIER TOOL PROVENANCE": 4,
   "VERIFIER FAULTS": 4,
+  "EXAM DRAFTED": 4,
+  "PASSES AT A SMALL WALL SHARE": 4,
+  "DRAFT AUDITED": 4,
+  "DRAFT AUDIT DEFECTS": 4,
+  "DRAFT AUDIT REFUSED": 4,
+  "DRAFT AUDIT SKIPPED": 4,
   // Lane 5: Comparison power, signal and noise
   "NOTHING SCORED": 5,
   "CUT BY ITS CAP": 5,
@@ -165,13 +178,13 @@ export const TRIGGERS = {
   "VALID BY HARNESS": 6,
   "PROMOTION UNCONFIRMED": 6,
   "CHAIN AGAINST THE STARTER": 6,
-  // Lane 7: Examiner supply, authoring and targeting
+  // Lane 7: Examiner supply, DOA rate, saturation and targeting
   "OUTCOMES BY SESSION": 7,
   "SUPPLY THIN": 7,
   "GATE REFUSED": 7,
   "EXAMINER ZERO YIELD": 7,
   "FAMILY CONCENTRATION": 7,
-  // Lane 8: Harness delta, guide truth and memorisation
+  // Lane 8: Harness delta, portability, tool use and win attribution
   "HARNESS CHANGED": 8,
   "BROKEN AT END": 8,
   "MEASURED AN EARLIER STATE": 8,
@@ -179,7 +192,11 @@ export const TRIGGERS = {
   "NEVER CHECKED": 8,
   "TOOLS CALLED": 8,
   "TOOL CALLS ERRED": 8,
-  // Lane 9: Evaluation wall, sandbox isolation, network parity and provenance
+  "BUILT HARNESS FOR EXPORT": 8,
+  WINS: 8,
+  "WIN AT A SMALL WALL SHARE": 8,
+  "ANSWER FROM A PROGRAM": 8,
+  // Lane 9: Evaluation wall, sandbox isolation, network parity and solver execution
   "PRACTISED TASK MEASURED": 9,
   "SCORED AFTER RELEASE": 9,
   "SHARED TEMPORARY FOLDER": 9,
@@ -196,39 +213,36 @@ export const TRIGGERS = {
   "SESSION CRASHED": 9,
   "NETWORK PARITY MISMATCH": 9,
   "WALL BOUNDARY SIGNAL": 9,
-  // Lane 10: Harness portability and external-transfer readiness
-  "BUILT HARNESS FOR EXPORT": 10,
-  // Lane 11: Drafted exam against the prompt
-  "EXAM DRAFTED": 11,
-  "PASSES AT A SMALL WALL SHARE": 11,
-  // Lane 12: Practice feedback, band discipline and family transfer
-  "NO PRACTICE": 12,
-  "FINAL BYTES NEVER PRACTISED": 12,
-  "PRACTICE FAILS": 12,
-  "PRACTICE CONCENTRATION": 12,
-  "PRE-PROMOTION PRACTICE RELEASED": 12,
-  // Lane 13: Campaign control, decision-table adherence and continuity
-  CHAIN: 13,
-  "NO TASK HELD OUT": 13,
-  "ENDED AND WENT ON": 13,
-  "OPERATOR WORDS": 13,
-  "FIRST COMPARISON HELD OFF": 13,
-  "UNDERPOWERED NO-STEPS": 13,
-  "BUILDER COMPACTED": 13,
-  "EXAMINER COMPACTED": 13,
-  "SOLVER COMPACTED": 13,
-  "SESSION ENDED": 13,
-  "INTERRUPTED HANDOVER": 13,
-  // Lane 14: Agentic yield, pause boundaries and economy
+  "MISSES AT A LIMIT": 9,
+  "WALL SHARE": 9,
+  "NON-RESULTS": 9,
+  "MISSES WITHOUT A VERDICT": 9,
+  "SOLVE NEVER FINISHED": 9,
+  "TOOL MISSING": 9,
+  "HIGH TOOL ERROR RATE": 9,
+  // Lane 14: Campaign control, continuity, yield and economy
+  CHAIN: 14,
+  "NO TASK HELD OUT": 14,
+  "ENDED AND WENT ON": 14,
+  "OPERATOR WORDS": 14,
+  "FIRST COMPARISON HELD OFF": 14,
+  "UNDERPOWERED NO-STEPS": 14,
+  "BUILDER COMPACTED": 14,
+  "EXAMINER COMPACTED": 14,
+  "SOLVER COMPACTED": 14,
+  "SESSION ENDED": 14,
+  "INTERRUPTED HANDOVER": 14,
   "SEAT BOUNDARY ANOMALY": 14,
   "ROLE YIELD SKEW": 14,
   "LONG SILENCES": 14,
   "SPEND LED BY A ROLE": 14,
   "BILLING RESIDUAL": 14,
-  // Lane 15: Win attribution and answer provenance
-  WINS: 15,
-  "WIN AT A SMALL WALL SHARE": 15,
-  "ANSWER FROM A PROGRAM": 15,
+  // Lane 16: Practice discipline, Builder agency and seat prompts
+  "NO PRACTICE": 16,
+  "FINAL BYTES NEVER PRACTISED": 16,
+  "PRACTICE FAILS": 16,
+  "PRACTICE CONCENTRATION": 16,
+  "PRE-PROMOTION PRACTICE RELEASED": 16,
   // Lane 17: Rejection rulings and Auditor calibration
   "REFUSED UNREAD": 17,
   "CHECK DEFECT RULED": 17,
@@ -242,19 +256,6 @@ export const TRIGGERS = {
   "EARNED WITHOUT A PROBE": 17,
   "RULINGS REFUSED": 17,
   "SCORED SET MOVED": 17,
-  // Lane 18: Adversarial draft audit and pre-freeze gate
-  "DRAFT AUDITED": 18,
-  "DRAFT AUDIT DEFECTS": 18,
-  "DRAFT AUDIT REFUSED": 18,
-  "DRAFT AUDIT SKIPPED": 18,
-  // Lane 19: Solver execution, tool friction and resource limits
-  "MISSES AT A LIMIT": 19,
-  "WALL SHARE": 19,
-  "NON-RESULTS": 19,
-  "MISSES WITHOUT A VERDICT": 19,
-  "SOLVE NEVER FINISHED": 19,
-  "TOOL MISSING": 19,
-  "HIGH TOOL ERROR RATE": 19,
   // Lane 20: Constructive valid-alternative challenge (isolated)
   "FAILS ON ONE CHECK": 20,
   "DEFECT RULED BESIDE PASSES": 20,
@@ -406,9 +407,9 @@ export function indexOf(events: readonly LogEvent[]): Index {
   for (const { own, scoring } of compared) {
     for (const solve of scoring) solve.role ??= placeIn(own, solve.harness);
   }
-  const practice = new Set(released);
+  const practice = new Set(practiceRan(events).map(({ id }) => id));
   for (const solve of solves) {
-    if (solve.role === null && solve.comparison === null && practice.has(solve.version)) {
+    if (solve.role === null && practice.has(solve.id)) {
       solve.role = "practice";
     }
   }
@@ -506,14 +507,8 @@ export const unprobedEarned = (data: JsonObject): boolean =>
 /** Practice solves are read from the session's window, not from the tasks its start named, since a
  *  led conversation goes on while its campaign releases more. */
 export function practiceOf(log: Index, build: Build): Solve[] {
-  const released = new Set(log.released);
   return log.solves.filter(
-    (solve) =>
-      solve.index > build.from &&
-      solve.index < build.until &&
-      solve.side === TEST &&
-      solve.comparison === null &&
-      released.has(solve.version),
+    (solve) => solve.index > build.from && solve.index < build.until && solve.role === "practice",
   );
 }
 

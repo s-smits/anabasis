@@ -416,13 +416,11 @@ function lanes(): number {
   const heaviest = new Set(
     groups.toSorted((one, other) => weightOf(other) - weightOf(one)).slice(0, high ?? 0),
   );
-  const effortOf = (group: (typeof groups)[number]) =>
-    high === null ? {} : { effort: heaviest.has(group) ? "high" : "medium" };
   const sessions = groups.map((group) => {
     const labels = [...new Set(group.map((lane) => lane.label))];
-    // A label may be split across sessions, so a session's first lane keeps its name unique.
     const lead = stem(Math.min(...group.map((lane) => lane.number)));
     const prompts = group.map((lane) => `\`${promptPath(out, lane.number)}\``).join(", then ");
+    const effort = high === null ? {} : { effort: heaviest.has(group) ? "high" : "medium" };
     return {
       name: group.length === 1 ? `lane_${lead}` : `${labels.join("_").slice(0, 44)}_${lead}`,
       task:
@@ -430,7 +428,7 @@ function lanes(): number {
           ? `Read ${prompts} and do exactly what it says.`
           : `Read ${prompts}, one at a time, and do exactly what each says: read a lane's evidence and write its report before you open the next prompt.`,
       ownedPaths: group.map((lane) => reportPath(out, lane.number)),
-      ...effortOf(group),
+      ...effort,
     };
   });
   // A lane reads campaign logs, which hold hidden values, so its sessions search nothing. Each later
@@ -447,8 +445,9 @@ function lanes(): number {
   }
   console.log(`${plural(built.length, "lane")} built: ${built.map((lane) => lane.number).join(", ")}`);
   for (const [index, group] of groups.entries()) {
+    const session = sessions[index];
     console.log(
-      `session ${sessions[index]?.name ?? ""}: lanes ${group.map((lane) => lane.number).join(", ")}, weight ${weightOf(group).toFixed(1)}${high === null ? "" : `, ${effortOf(group).effort ?? ""} effort`}`,
+      `session ${session?.name ?? ""}: lanes ${group.map((lane) => lane.number).join(", ")}, weight ${weightOf(group).toFixed(1)}${session !== undefined && "effort" in session ? `, ${session.effort} effort` : ""}`,
     );
   }
   for (const lane of kept) console.log(`lane ${String(lane.number)}: built before, kept`);
@@ -600,7 +599,7 @@ async function main(): Promise<number> {
     console.log(overviewText(log, read(log), REPO));
     return 0;
   }
-  if (verb === "reader") return await oneReader(positionals[1]);
+  if (verb === "reader") return oneReader(positionals[1]);
   if (verb === "grade") {
     const { task, answer, solve, set = [], answers } = values;
     return grade({ log: oneLog(), task, answer, solve, set, answers });
@@ -645,19 +644,16 @@ async function main(): Promise<number> {
   if (verb === "trajectory") {
     needed("log");
     const campaigns = resolvedLogs.map((log) => ({ name: nameOf(log), log, events: read(log) }));
-    const text = trajectoryText(campaigns, {
-      grades:
-        values.grades === undefined
-          ? null
-          : gradesIn(
-              values.grades
-                .split(",")
-                .map((file) => readFileSync(file, "utf8"))
-                .join("\n"),
-            ),
-      hours: values.hours?.split(",").map(Number) ?? HOURS,
-    });
-    console.log(text);
+    const grades =
+      values.grades === undefined
+        ? null
+        : gradesIn(
+            values.grades
+              .split(",")
+              .map((file) => readFileSync(file, "utf8"))
+              .join("\n"),
+          );
+    console.log(trajectoryText(campaigns, { grades, hours: values.hours?.split(",").map(Number) ?? HOURS }));
     return 0;
   }
   if (verb === "packets") {

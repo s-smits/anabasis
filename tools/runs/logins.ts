@@ -22,32 +22,30 @@ import { recordedSetting } from "../campaign/setting.ts";
 import { asked } from "./hosts.ts";
 import { shellOn, shellPath } from "./host-command.ts";
 import { type Bench, benchesOf, isLocalOnly } from "./host-config.ts";
-import { CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./live.ts";
+import { CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./state.ts";
 import { closedOnStatus } from "./pulse.ts";
 import { remember } from "./pulse-readers.ts";
 import { archived, HERE, isCampaign } from "./registry.ts";
 import {
-  closures,
-  historyFile,
+  byTime,
   cachedUsageHistory,
+  clock,
+  closures,
+  forecastLine,
+  historyFile,
   listedBy,
   notClosed,
   noteReadings,
-  resetOf,
-  stateWords,
-  windowOpen,
-} from "./login-state.ts";
-import {
-  byTime,
-  clock,
-  forecastLine,
   poolLine,
+  resetOf,
   sameWindow,
   type Snapshot,
   spanOf,
+  stateWords,
   type Week,
   weekPace,
-} from "./usage-model.ts";
+  windowOpen,
+} from "./login-state.ts";
 
 export interface Window {
   readonly pct: number | null;

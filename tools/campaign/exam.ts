@@ -1,49 +1,192 @@
 /**
- * The exam of a campaign opened from a prompt, as files: the draft its log holds, staged as a pack
- * laid out as a stored one is, so every command reads it as it reads a v1 bundle.
+ * Staged exam files and pack helpers for a prompt-opened campaign: stages the drafted exam in the
+ * log into a bundle and offline check program, and reads its brief, tasks, controls, contract, and
+ * public resources.
  */
 import { refuseNamingHome } from "#src/builder/store.ts";
 import { type Draft, draftOf } from "#src/examiner/draft.ts";
-import { readChecker } from "#src/kernel/acceptance.ts";
-import { contractHash } from "#src/kernel/contract.ts";
+import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
+import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
+import { type Contract, contractHash, type Objective, objectiveLine } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { TaskPackage } from "#src/kernel/task.ts";
 import {
+  applicableTruthChecks,
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
   HOST_TOOLS_FILE,
   openVerifier,
   readBrief,
+  resolveVerifierTool,
+  type Task,
 } from "#src/kernel/verify.ts";
-import { CHECK_BRIEF, EVALUATOR_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { cpSync, existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import {
+  BRIEF_FILE,
+  CHECK_BRIEF,
+  CONTROLS_FILE,
+  EVALUATOR_FILE,
+  TASKS_FILE,
+  TOOL_TREE_DIR,
+} from "#src/meta/bundle-layout.ts";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
+import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { dirname, join } from "#src/meta/path.ts";
+import { basename, dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
-import { checkProgram, contractOf, packControls, readPack, toolOnPath } from "../m0/stored-sweep.ts";
+import { type PublicResource, publicResource } from "#src/tools/answer.ts";
 
 interface Staged {
   readonly bundle: string;
-  /** Its check program without the tasks and control answers, as a verifier opens it. */
   readonly checks: string;
 }
 
-/** How many characters of the draft's digest name its folder. */
+interface PackBrief {
+  readonly domain: string;
+  readonly scope?: string;
+  readonly conventions?: string;
+  readonly ruleDecisions: readonly (JsonObject & { id: string; statement: string; visibility: string })[];
+  readonly truthChecks: readonly { assertion: string; execution: { publicInputPaths: string[] } }[];
+  readonly objective?: Objective;
+}
+
+interface PackControls {
+  readonly accept: readonly { taskId: string; artifact: JsonValue; files?: ControlFile[] }[];
+  readonly reject: readonly {
+    taskId: string;
+    artifact: JsonValue;
+    files?: ControlFile[];
+    expectedCheckId: string;
+  }[];
+}
+
 const NAMED = 16;
+const BATTERY_FILES = new Set(["tasks.json", "controls.json"]);
+
+export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
+
+export function checkProgram(bundle: string, to: string): string {
+  const partial = `${to}.partial`;
+  rmSync(partial, { recursive: true, force: true });
+  cpSync(join(bundle, "correctness-model"), partial, {
+    recursive: true,
+    filter: (path) => !BATTERY_FILES.has(basename(path)),
+  });
+  renameSync(partial, to);
+  return to;
+}
+
+export function readPack(bundle: string) {
+  return {
+    brief: parseJsonAs<PackBrief>(readFileSync(join(bundle, BRIEF_FILE), "utf8")),
+    tasks: parseJsonAs<Task[]>(readFileSync(join(bundle, TASKS_FILE), "utf8")),
+  };
+}
+
+export function toolOnPath(bundle: string): (toolId: string) => ToolAvailability {
+  const tools = join(bundle, ".toolchain");
+  return (toolId) => resolveVerifierTool(tools, toolId)?.kind ?? false;
+}
+
+export function packControls(bundle: string): Control[] {
+  const { accept, reject } = parseJsonAs<PackControls>(readFileSync(join(bundle, CONTROLS_FILE), "utf8"));
+  return [
+    ...accept.map(({ taskId, artifact, files }) => ({
+      taskId,
+      answer: artifact,
+      refusedBy: null,
+      ...keyIfDefined("files", files && textFiles(files)),
+    })),
+    ...reject.map(({ taskId, artifact, files, expectedCheckId }) => ({
+      taskId,
+      answer: artifact,
+      refusedBy: expectedCheckId,
+      ...keyIfDefined("files", files && textFiles(files)),
+    })),
+  ];
+}
+
+export function contractOf(brief: PackBrief, answerFormat: JsonValue): Contract {
+  return {
+    answerFormat,
+    conventions: brief.conventions ?? "",
+    rules: brief.ruleDecisions.filter((rule) => rule.visibility === "public"),
+    scope: brief.scope ?? brief.domain,
+    ...keyIfDefined("objective", brief.objective),
+  };
+}
+
+export function packageOf(checks: string, task: Task): TaskPackage {
+  const cited = applicableTruthChecks(readBrief(checks), task).flatMap((check) => check.citedDecisionIds);
+  return { ...task, ruleIds: [...new Set(cited)], checks };
+}
+
+export function sweepResources(brief: PackBrief): PublicResource[] {
+  const rows = (list: readonly JsonObject[], keys: readonly string[]): JsonObject[] =>
+    list.map((row) =>
+      Object.fromEntries(keys.flatMap((key) => (row[key] === undefined ? [] : [[key, row[key]]]))),
+    );
+  const named: [string, JsonValue[]][] = [
+    [
+      "public-scope",
+      brief.scope === undefined && brief.conventions === undefined
+        ? []
+        : [{ domain: brief.domain, scope: brief.scope ?? "", conventions: brief.conventions ?? "" }],
+    ],
+    [
+      "public-objective",
+      brief.objective === undefined
+        ? []
+        : [
+            {
+              ...brief.objective,
+              ...keyIfDefined(
+                "items",
+                brief.objective.items?.map(({ id, weight, kind }) => ({
+                  id,
+                  weight,
+                  ...keyIfDefined("kind", kind),
+                })),
+              ),
+              statement: objectiveLine(brief.objective),
+            },
+          ],
+    ],
+    [
+      "public-validity-rules",
+      brief.truthChecks.map((check) => ({
+        assertion: check.assertion,
+        publicInputPaths: check.execution.publicInputPaths,
+      })),
+    ],
+    [
+      "public-rule-decisions",
+      rows(
+        brief.ruleDecisions.filter((decision) => decision.visibility === "public"),
+        ["id", "visibility", "statement", "source", "families", "publicInputPaths"],
+      ),
+    ],
+  ];
+  return named.flatMap(([name, content]) => (content.length > 0 ? [publicResource(name, content)] : []));
+}
 
 function examStaged(dir: string, draft: Draft): Staged {
   const root = join(dir, "exams", hashJsonValue(draft).slice(0, NAMED));
   return { bundle: join(root, "bundle"), checks: join(root, "checks") };
 }
 
-/**
- * For a reader that may write nothing under the campaign's folder (`tools/wri/wri.ts grade`): null
- * where the log drafted no exam, as an old campaign over a stored pack did, and refused where the
- * draft was never staged.
- */
 export function stagedExamOf(log: string): Staged | null {
   const draft = draftOf(read(log, TRACE_KINDS));
   if (draft === null) return null;
@@ -54,12 +197,6 @@ export function stagedExamOf(log: string): Staged | null {
   return staged;
 }
 
-export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
-
-/** Freezes any Examiner-installed `.toolchain/` from `sourceHome` (preserving symlinks) and writes
- *  `.toolchain/host-tools.json` with `origin: "draft"` and the remaining declared host executables,
- *  so `resolveVerifierTool` dispatches to them directly while drafted checks stay `author` under
- *  rule 10 until admitted. */
 function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
   const toolchain = join(bundle, TOOL_TREE_DIR);
   if (sourceHome !== undefined) {
@@ -117,9 +254,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
     conventions: draft.conventions,
     ruleDecisions: draft.rules.map((rule) => ({ ...rule, visibility: "public" })),
     truthChecks: draft.checks.map(({ id, rule, assertion, tools }) => {
-      const used = (tools ?? []).filter(isSafePathSegment);
-      const [first, ...more] = used;
-      const required: [string, ...string[]] | undefined = first === undefined ? undefined : [first, ...more];
+      const [first, ...more] = (tools ?? []).filter(isSafePathSegment);
       return {
         id,
         assertion,
@@ -130,7 +265,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
           filePaths: ["$"],
           publicInputPaths: ["$"],
           hidden,
-          ...keyIfDefined("requiredToolIds", required),
+          ...keyIfDefined("requiredToolIds", first === undefined ? undefined : [first, ...more]),
           evidence: { kind: "authored" },
         },
       };
@@ -153,10 +288,9 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
       expectedCheckId: check,
     })),
   };
-  const tasks = draft.tasks.map((task, index) => ({ taskId: exampleId(index), ...task }));
   for (const [file, value] of [
     [CHECK_BRIEF, brief],
-    ["tasks.json", tasks],
+    ["tasks.json", draft.tasks.map((task, index) => ({ taskId: exampleId(index), ...task }))],
     ["controls.json", controls],
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
@@ -166,12 +300,6 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   return { bundle, checks };
 }
 
-/**
- * The acceptance reading every checker is held to, less the faults the operator admits, with the
- * checker and the whole reading a standing draft keeps (`draft.ts`). A check program that does not
- * load or a missing wall is told as a fault too, since the draft's author is in the session and can
- * mend the first. The session reads the draft's shape first (`draftFaults`).
- */
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
     const { bundle, checks } = stageExam(dir, draft, sourceHome);
@@ -188,7 +316,6 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       found: toolOnPath(bundle),
       width,
     });
-    // The checker as `openCampaign` opens it, so one frozen here is the one it runs.
     const checker = { contract: contractHash(contract), checks: hashJsonValue(checkProgramVersion(checks)) };
     const faults: readonly string[] = reading.faults;
     return {
@@ -196,9 +323,6 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       read: { bundle, checker, reading, checks, contract, tasks: pack.tasks, controls, verify },
     };
   } catch (error) {
-    const faults: readonly string[] = [
-      `the check program could not be put to its controls: ${errorMessage(error)}`,
-    ];
-    return { faults };
+    return { faults: [`the check program could not be put to its controls: ${errorMessage(error)}`] };
   }
 }

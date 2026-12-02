@@ -24,8 +24,7 @@ import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
-import { isCampaign, Misused, type Run } from "./registry.ts";
-import { readAcross, readableAcross } from "./snapshots.ts";
+import type { Run } from "./registry.ts";
 
 interface Asked {
   readonly holds: readonly string[];
@@ -267,24 +266,4 @@ export function askedIn(args: readonly string[]): { asked: Asked; names: string[
     },
   });
   return { asked: values, names: positionals };
-}
-
-export async function source(args: readonly string[]): Promise<void> {
-  const { asked, names } = askedIn(args);
-  if (names.length > 1) throw new Error("source takes at most one run name");
-  const asks = asked.holds.length + asked.has.length > 0;
-  const [name] = names;
-  if (name !== undefined) {
-    const run = await readAcross(name);
-    if (!asks || ranWith(run.path, run.tree, asked)) {
-      console.log(sources(run.path, run.tree, asked.holds).join("\n"));
-    }
-    return;
-  }
-  if (!asks) throw new Misused();
-  for (const run of (await readableAcross()).filter(
-    (one) => isCampaign(one) && ranWith(one.path, one.tree, asked),
-  )) {
-    console.log(run.name);
-  }
 }

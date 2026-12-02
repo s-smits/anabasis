@@ -521,15 +521,16 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         values: vals({ name: "c", admit: "a, , b" }),
         seats: { seated: solved, unreviewed: true },
         held: solved,
+        campaign: null,
         plan: { ...PLAN, left: { dollars: 12.5, reserve: 3 } },
       };
-      expect(sharedOf(turn)).toMatchObject({ reviewer: [], cap: ["--cap", "12.50", "--reserve", "3"] });
+      expect(sharedOf(turn)).toMatchObject({ reviewer: null, cap: { dollars: 12.5, reserve: 3 } });
       expect(
         comparisonOf(
           { move: "compare", code: "open", id: "g-9", fresh: H1, reference: STARTER, why: "resume" },
           turn,
-        ).args,
-      ).toContain("wins");
+        ).predict,
+      ).toBe("wins");
       expect(() => examinerRun(turn, "x-1", "write")).toThrow("name --examiner");
       expect(
         examinerRun(

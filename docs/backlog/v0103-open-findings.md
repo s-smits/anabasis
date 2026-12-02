@@ -79,7 +79,7 @@ the rest wait. "Read" means the row was checked against the source again before 
 here; "reported" means only its reader has seen it.
 
 17. **Kept runs hold each other's slot at the cap**: mended. A kept run between two starts is
-    marked `unwritten` (`liveHere`, `tools/runs/live.ts`) and counts only against the runs
+    marked `unwritten` (`liveHere`, `tools/runs/state.ts`) and counts only against the runs
     `countedAgainst` gives it, so of three kept runs on a login capped at two the first two by
     name start; a fresh start still counts every kept run. Left: a keeper that moves its run to
     another login counts every kept run there, with no order (`roomFor`, `tools/runs/keep.ts`).
@@ -97,7 +97,7 @@ here; "reported" means only its reader has seen it.
 22. **A lock's holder is named by text the locale and time zone change**: mended. `src/meta/holder.ts`
     runs `/bin/ps -o lstart=` under `TZ=UTC` and `LC_ALL=C` so every process reads the same lock
     timestamp regardless of caller environment.
-23. **A stop can miss a writer its keeper starts meanwhile** (reported, `tools/runs/stop.ts`): the
+23. **A stop can miss a writer its keeper starts meanwhile** (reported, `tools/runs/manage.ts`): the
     process table is read once, before the keeper ends.
 24. **A killed move's stage is used again** (reported, `tools/runs/move.ts`), with what the earlier
     transfer left in it.

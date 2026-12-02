@@ -33,9 +33,8 @@ import { processGroupExists } from "#src/meta/subprocess.ts";
 import { BUILDER, DRAFT, ROUND, SEED_FILE, processes } from "#tools/runs/registry.ts";
 import { codeLine, seedCut } from "#tools/runs/seed.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
-import { loginEnv } from "#tools/runs/manage.ts";
+import { loginEnv, release, stopProcessTree } from "#tools/runs/manage.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { release, stopProcessTree } from "#tools/runs/stop.ts";
 
 const USAGE = `usage:
   live-seat.ts start --tree <worktree> --name sim-<what> --out <prefix> --cap <dollars> --minutes <n>

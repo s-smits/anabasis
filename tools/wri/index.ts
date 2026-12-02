@@ -29,7 +29,9 @@ import {
   sectionOf as linesUnder,
   tablesOf,
 } from "./ledger.ts";
-import { VERDICTS } from "./findings.ts";
+import { VERDICTS, WRI } from "./findings.ts";
+
+export { WRI };
 
 type Counts = Readonly<Record<string, number>>;
 
@@ -83,8 +85,6 @@ interface Beyond {
 }
 
 export const SYNTHESIS = "synthesis.md";
-/** The investigation command every verb and step names. */
-export const WRI = "tools/wri/wri.ts";
 /** What stands in for a synthesis in folders older than the template, best first. */
 const STAND_INS = [/^ab-synthesis\.md$/u, /^review.*\.md$/u];
 const LEDGERS: ReadonlySet<string> = new Set(["cycle.md", "predictions.md"]);

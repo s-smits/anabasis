@@ -39,7 +39,7 @@ import {
 } from "#src/meta/json-shape.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { percent } from "#tools/wri/execution.ts";
-import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/clearance.ts";
+import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 import { type SideGap, sideGap } from "#tools/wri/pairs.ts";
 
 const USAGE = `usage:
@@ -180,7 +180,7 @@ function capOf(start: Start | undefined, data: JsonObject): Cap {
   };
 }
 
-/** How the scores the test read stand from `level` (`tools/wri/clearance.ts`). */
+/** How the scores the test read stand from `level` (`tools/wri/promotion.ts`). */
 function nearOf(scores: readonly number[], level: number): Pick<Row, "reverse" | "margin" | "need"> {
   if (scores.length === 0) return { reverse: null, margin: null, need: null };
   const losses = scores.filter((one) => one < 0).length;

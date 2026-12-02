@@ -1,7 +1,6 @@
 /**
  * Set a campaign's tasks apart for its next comparison: hold the pack's tasks out, release practice
- * and report the scored draw's size. A person refuses a held-out task with no valid answer here:
- * `--infeasible <task id>` refuses it for good; it repeats and is logged with `--note`.
+ * and report the scored draw's size.
  *
  *   bun tools/campaign/prepare.ts --name <campaign> --practice 6
  */
@@ -22,7 +21,6 @@ import { type Campaign, COMPARISON_OPTIONS } from "./round.ts";
 import { recordedSetting, targetNamed } from "./setting.ts";
 
 type Recorder = (kind: EventKind, data: Parameters<typeof append>[2]) => void;
-type Packages = ReadonlyMap<string, ReturnType<Campaign["pack"]>>;
 
 export const PRACTICE = 6;
 const OPTIONS = {
@@ -34,40 +32,17 @@ const OPTIONS = {
   note: { type: "string" },
 } as const;
 
-/** Tasks no gate has read, including one a killed command proposed and left before its gate. */
 export function ungated(campaign: Pick<Campaign, "tasks" | "pack">, events: readonly LogEvent[]) {
-  const gated = admissionsOf(events);
-  const calibrated = calibratedTasks(events);
+  const [gated, calibrated] = [admissionsOf(events), calibratedTasks(events)];
   return campaign.tasks
     .map(campaign.pack)
     .filter((task) => !gated.has(taskVersion(task)) && !calibrated.has(task.taskId));
 }
 
-function proposeUngated(campaign: Campaign, events: readonly LogEvent[], record: Recorder): void {
-  const [known, fresh] = [taskStates(events), ungated(campaign, events)];
-  let refused = 0;
-  for (const task of fresh) {
-    const version = taskVersion(task);
-    if (!known.has(version)) record("task.proposed", { version, taskId: task.taskId, family: task.family });
-    const packaged = packageGate(campaign.contract, task);
-    record("task.gate", { version, gate: 1, ...packaged });
-    if (packaged.outcome === "refused") {
-      refused += 1;
-      record("task.state", { version, state: "refused" });
-      console.log(`${task.taskId}: refused: ${packaged.reason}`);
-    }
-  }
-  if (fresh.length > 0) {
-    console.log(
-      `${String(fresh.length)} of the pack's tasks proposed: ${String(fresh.length - refused)} held out, ${String(refused)} refused`,
-    );
-  }
-}
-
 async function verifyAccepted(
   campaign: Campaign,
   events: readonly LogEvent[],
-  packages: Packages,
+  packages: ReadonlyMap<string, ReturnType<Campaign["pack"]>>,
   record: Recorder,
 ): Promise<boolean> {
   const accepted = Map.groupBy(
@@ -97,53 +72,101 @@ async function verifyAccepted(
   });
   for (const passed of verified) {
     if (passed === null) continue;
-    const { version, task, verdict, answer, files } = passed;
     record("task.feasible", {
-      version,
-      ...feasibleOf(campaign.log, campaign.contract, verdict, answer, files),
+      version: passed.version,
+      ...feasibleOf(campaign.log, campaign.contract, passed.verdict, passed.answer, passed.files),
     });
     console.log(
-      `${task.taskId}: an accepted answer passes today's verifier, so a valid answer to it is on record`,
+      `${passed.task.taskId}: an accepted answer passes today's verifier, so a valid answer to it is on record`,
     );
   }
   return true;
 }
 
-function refuseInfeasible(
-  packages: Packages,
-  events: readonly LogEvent[],
-  input: {
-    readonly taskIds: readonly string[];
-    readonly note: string | undefined;
-    readonly record: Recorder;
-  },
-): void {
-  if (input.taskIds.length === 0) return;
-  const versionById = new Map<string, string>();
-  for (const [version, task] of packages) {
-    if (!versionById.has(task.taskId)) versionById.set(task.taskId, version);
+export async function runPrepare(input: {
+  readonly campaign: Campaign;
+  readonly practice: number;
+  readonly level: number;
+  readonly target?: string | undefined;
+  readonly infeasible?: readonly string[] | undefined;
+  readonly note?: string | undefined;
+  readonly heldBack?: ((events: readonly LogEvent[]) => boolean) | undefined;
+}): Promise<number> {
+  const { campaign, practice, level, infeasible = [], note, heldBack = () => false } = input;
+  if (!Number.isInteger(practice) || practice < 0) {
+    throw new Error(`--practice ${String(practice)}: the practice tasks are a whole number`);
   }
-  const held = new Set(taskSets(events).held);
-  for (const taskId of input.taskIds) {
-    const version = versionById.get(taskId);
-    if (version === undefined || !held.has(version)) {
-      throw new Error(`${taskId} is no held-out task of this campaign, and only one is labelled`);
+  const { log, contract } = campaign;
+  let events = read(log, TRACE_KINDS);
+  const record: Recorder = (kind, data) => {
+    events.push(append(log, kind, data));
+  };
+  const [known, fresh] = [taskStates(events), ungated(campaign, events)];
+  let refused = 0;
+  for (const task of fresh) {
+    const version = taskVersion(task);
+    if (!known.has(version)) record("task.proposed", { version, taskId: task.taskId, family: task.family });
+    const packaged = packageGate(contract, task);
+    record("task.gate", { version, gate: 1, ...packaged });
+    if (packaged.outcome === "refused") {
+      refused += 1;
+      record("task.state", { version, state: "refused" });
+      console.log(`${task.taskId}: refused: ${packaged.reason}`);
     }
-    input.record("task.state", {
-      version,
-      state: "refused",
-      reason: `a person read the task as infeasible${input.note === undefined ? "" : `: ${input.note}`}`,
-    });
-    held.delete(version);
-    console.log(`${taskId}: refused as infeasible`);
   }
+  if (fresh.length > 0) {
+    console.log(
+      `${String(fresh.length)} of the pack's tasks proposed: ${String(fresh.length - refused)} held out, ${String(refused)} refused`,
+    );
+  }
+  const packages = campaign.packages();
+  if (await verifyAccepted(campaign, events, packages, record)) events = read(log, TRACE_KINDS);
+  const [before, currentPool] = [taskSets(events), poolOf(events)];
+  const target = targetNamed(input.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
+  const pool = currentPool.frontier;
+  const missing =
+    infeasible.length > 0 || heldBack(events) ? 0 : Math.max(0, practice - before.released.length);
+  const picked = releaseOrder(
+    events,
+    pool,
+    Math.min(missing, Math.floor(pool.length / 2)),
+    `${contractHash(contract)}:practice`,
+  );
+  for (const [version, why] of picked) {
+    record("task.state", { version, state: "released" });
+    console.log(`${packages.get(version)?.taskId ?? version}${why} released for practice, and never scored`);
+  }
+  if (picked.length < missing) {
+    console.log(
+      `practice is ${String(missing - picked.length)} short of ${String(practice)}: a release takes whole families up to half of the ${String(pool.length)} held out, so that a comparison has tasks to score`,
+    );
+  }
+  if (infeasible.length > 0) {
+    const versionById = new Map<string, string>();
+    for (const [version, task] of packages) {
+      if (!versionById.has(task.taskId)) versionById.set(task.taskId, version);
+    }
+    const held = new Set(taskSets(events).held);
+    for (const taskId of infeasible) {
+      const version = versionById.get(taskId);
+      if (version === undefined || !held.has(version)) {
+        throw new Error(`${taskId} is no held-out task of this campaign, and only one is labelled`);
+      }
+      record("task.state", {
+        version,
+        state: "refused",
+        reason: `a person read the task as infeasible${note === undefined ? "" : `: ${note}`}`,
+      });
+      held.delete(version);
+      console.log(`${taskId}: refused as infeasible`);
+    }
+  }
+  const sets = taskSets(events);
+  console.log(`${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`);
+  for (const line of sizeLines(Math.min(target, poolOf(events).frontier.length), level)) console.log(line);
+  return 0;
 }
 
-/**
- * `heldBack`, from the host's own release (`releasePendingPractice`), is read on the events the
- * release takes its tasks from, with no wait before its appends, so a comparison started meanwhile
- * cannot lose a task it drew after its terms were fixed (rule 4).
- */
 export async function prepareCommand(
   args: readonly string[],
   heldBack: (events: readonly LogEvent[]) => boolean = () => false,
@@ -153,43 +176,15 @@ export async function prepareCommand(
   if (!Number.isInteger(practice) || practice < 0) {
     throw new Error(`--practice ${values.practice}: the practice tasks are a whole number`);
   }
-  const campaign = await openCampaign(packNamed(values));
-  const { log, contract } = campaign;
-  let events = read(log, TRACE_KINDS);
-  const record: Recorder = (kind, data) => {
-    events.push(append(log, kind, data));
-  };
-  proposeUngated(campaign, events, record);
-
-  const packages = campaign.packages();
-  if (await verifyAccepted(campaign, events, packages, record)) events = read(log, TRACE_KINDS);
-  const [before, currentPool] = [taskSets(events), poolOf(events)];
-
-  const infeasible = values.infeasible ?? [];
-  const target = targetNamed(values.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
-  const pool = currentPool.frontier;
-  const missing =
-    infeasible.length > 0 || heldBack(events) ? 0 : Math.max(0, practice - before.released.length);
-  const released = Math.min(missing, Math.floor(pool.length / 2));
-  const picked = releaseOrder(events, pool, released, `${contractHash(contract)}:practice`);
-  for (const [version, why] of picked) {
-    record("task.state", { version, state: "released" });
-    console.log(`${packages.get(version)?.taskId ?? version}${why} released for practice, and never scored`);
-  }
-  if (picked.length < missing) {
-    console.log(
-      `practice is ${String(missing - picked.length)} short of ${values.practice}: a release takes whole families up to half of the ${String(pool.length)} held out, so that a comparison has tasks to score`,
-    );
-  }
-
-  refuseInfeasible(packages, events, { taskIds: infeasible, note: values.note, record });
-  const sets = taskSets(events);
-  console.log(`${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`);
-  const scored = Math.min(target, poolOf(events).frontier.length);
-  for (const line of sizeLines(scored, Number(values.level))) {
-    console.log(line);
-  }
-  return 0;
+  return runPrepare({
+    campaign: await openCampaign(packNamed(values)),
+    practice,
+    level: Number(values.level),
+    target: values.target,
+    infeasible: values.infeasible,
+    note: values.note,
+    heldBack,
+  });
 }
 
 if (import.meta.main) runtimeProcess.exitCode = await prepareCommand(Bun.argv.slice(2));

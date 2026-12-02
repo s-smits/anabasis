@@ -1,14 +1,13 @@
 /**
- * One Examiner drafting session (`bun tools/eval/draft.ts`): each draft is read offline
- * (`draftReading`), mechanically clean drafts run cached `baseStarter` calibration and an
- * Adversarial Judge audit (`reviewDraft`) when a reviewer is named, and an accepted draft records
- * `checker.read` / `contract.frozen`.
+ * One Examiner drafting session (`bun tools/eval/draft.ts`): runs offline check reading, cached
+ * `baseStarter` calibration, and Adversarial Judge auditing, then records `checker.read` /
+ * `contract.frozen` on accepted drafts.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { CLAUDE_SESSIONS_DIR } from "#src/agent/backends/claude-transcript.ts";
 import { practised } from "#src/builder/session.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { openingOf, type Seat } from "#src/campaign/opening.ts";
 import { type Examined, examine, type Session } from "#src/examiner/session.ts";
 import { readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { type Limits, recordCondition } from "#src/kernel/condition.ts";
@@ -34,23 +33,26 @@ import { parseArgs } from "#src/meta/process.ts";
 import {
   campaignLog,
   examinerSession,
+  FORK_OPTIONS,
   hostSession,
+  modelNamed,
   recordedUnder,
   REPO,
   seatBackends,
+  seatFork,
   starter,
   stayAwake,
+  sweepOptions,
   worktreesOf,
 } from "../campaign/campaign.ts";
-import { FORK_OPTIONS, seatFork } from "../campaign/seat-fork.ts";
+import { draftReading, packageOf, readPack, sweepResources } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
-import { keepReading } from "../eval/accept.ts";
-import { draftReading } from "../campaign/exam.ts";
-import { recordedSetting, SETTING_OPTIONS, settingAsked } from "../campaign/setting.ts";
-import { modelNamed, packageOf, readPack, sweepOptions, sweepResources } from "../m0/stored-sweep.ts";
+import { type AskedSetting, recordedSetting, SETTING_OPTIONS, settingAsked } from "../campaign/setting.ts";
+import { keepReading } from "./accept.ts";
 
 export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftCalibrator = (seen: DraftSeen, signal?: AbortSignal) => Promise<readonly CalibrationRun[]>;
+type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -68,9 +70,7 @@ const OPTIONS = {
   target: { type: "string" },
 } as const;
 
-type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
-
-function sessionCalibrator(runOne: DraftCalibrator): DraftCalibrator {
+function cachedCalibrator(runOne: DraftCalibrator): DraftCalibrator {
   const cache = new Map<string, CalibrationRun>();
   return async (seen, signal) => {
     const keyOf = (task: DraftSeen["tasks"][number]) =>
@@ -96,7 +96,7 @@ function liveCalibrator(
   name: string,
   session: string,
   log: string,
-  solver: { readonly model: string; readonly effort: string } | null,
+  solver: Seat | null,
   limits: Limits,
 ): DraftCalibrator {
   let seq = 0;
@@ -216,42 +216,108 @@ function draftAuditGate(given: {
 }
 
 function draftAuditReader(
-  values: { readonly reviewer?: string | undefined; readonly "reviewer-effort"?: string | undefined },
-  opening: ReturnType<typeof openingOf>,
-): Reader | null {
-  const recorded = opening?.seats.reviewer ?? null;
-  const model = values.reviewer ?? recorded?.model;
-  if (model === undefined) return null;
-  const effort = values["reviewer-effort"] ?? recorded?.effort ?? "high";
+  reviewer: { readonly model?: string | undefined; readonly effort?: string | undefined } | undefined,
+  recorded: Seat | null,
+): { readonly model: string | undefined; readonly reader: Reader | null } {
+  const model = reviewer?.model ?? recorded?.model;
+  if (model === undefined) return { model: undefined, reader: null };
   return {
-    model: modelNamed(model),
-    // SAFETY: `effort` is a pi thinking level validated by the backend on call.
-    effort: effort as ThinkingLevel,
-    models: examinerSession,
+    model,
+    reader: {
+      model: modelNamed(model),
+      // SAFETY: `effort` is a pi thinking level validated by the backend on call.
+      effort: (reviewer?.effort ?? recorded?.effort ?? "high") as ThinkingLevel,
+      models: examinerSession,
+    },
   };
 }
 
-function resolveDraftDeps(given: {
+export async function runDraft(input: {
   readonly name: string;
   readonly id: string;
-  readonly log: string;
-  readonly session: Session<"draft">;
-  readonly opening: ReturnType<typeof openingOf>;
-  readonly limits: Limits;
-  readonly audit?: DraftAuditor | null;
-  readonly calibrate?: DraftCalibrator | null;
-}) {
-  const defaultAuditor = given.session === examine ? reviewDraft : null;
-  const auditor = given.audit === undefined ? defaultAuditor : given.audit;
+  readonly examiner: Seat;
+  readonly reviewer?:
+    | { readonly model?: string | undefined; readonly effort?: string | undefined }
+    | undefined;
+  readonly setting?: AskedSetting | undefined;
+  readonly tries?: number;
+  readonly minutes?: number;
+  readonly turns?: number;
+  readonly jobs?: number;
+  readonly fork?: Parameters<typeof seatFork>[3] | undefined;
+  readonly session?: Session<"draft"> | undefined;
+  readonly audit?: DraftAuditor | null | undefined;
+  readonly calibrate?: DraftCalibrator | null | undefined;
+}): Promise<Examined> {
+  const { name, id, examiner, session = examine } = input;
+  const [tries, minutes, turns, jobs] = [
+    input.tries ?? Number(OPTIONS.tries.default),
+    input.minutes ?? Number(OPTIONS.minutes.default),
+    input.turns ?? Number(OPTIONS.turns.default),
+    input.jobs ?? Number(OPTIONS.jobs.default),
+  ];
+  const log = campaignLog(name);
+  const events = read(log);
+  const opening = openingOf(events);
+  const prompt = opening?.prompt;
+  if (!isString(prompt)) {
+    throw new Error(
+      `campaign ${name} did not open from a prompt, so there is nothing to draft its exam from: open it with tools/campaign/harness-builder.ts --prompt`,
+    );
+  }
+  const { model: reviewerModel, reader: auditReader } = draftAuditReader(
+    input.reviewer,
+    opening?.seats.reviewer ?? null,
+  );
+  const setting = input.setting ?? settingAsked({}, recordedSetting(events));
+  const { wallSeconds, modelTurns } = setting.named.limits;
+  const defaultAuditor = session === examine ? reviewDraft : null;
+  const auditor = input.audit === undefined ? defaultAuditor : input.audit;
   const defaultCal =
-    given.session === examine
-      ? liveCalibrator(given.name, given.id, given.log, given.opening?.solver ?? null, given.limits)
-      : null;
-  const rawCal = given.calibrate === undefined ? defaultCal : given.calibrate;
-  return { auditor, calibrator: rawCal === null ? null : sessionCalibrator(rawCal) };
-}
-
-function settleStandingDraft(log: string, id: string, last: DraftSeen | undefined): void {
+    session === examine ? liveCalibrator(name, id, log, opening?.solver ?? null, setting.named.limits) : null;
+  const rawCal = input.calibrate === undefined ? defaultCal : input.calibrate;
+  const readings: (DraftSeen | undefined)[] = [];
+  const auditClean = draftAuditGate({
+    session: id,
+    prompt,
+    log,
+    auditor,
+    calibrator: rawCal === null ? null : cachedCalibrator(rawCal),
+    reader: auditReader,
+  });
+  const model = modelNamed(examiner.model);
+  const forked = input.fork === undefined ? null : seatFork(log, "draft", model, input.fork);
+  stayAwake();
+  const drafted = await session(
+    {
+      id,
+      mode: "draft",
+      prompt,
+      lane: rubricLaneOf(reviewerModel),
+      budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
+      reading: async (draft, home, signal) => {
+        const { faults, read: seen } = await draftReading(dirname(log), draft, jobs, home);
+        readings.push(seen);
+        return {
+          faults: faults.length > 0 || seen === undefined ? faults : await auditClean(seen, signal),
+          notes: seen?.reading.notes ?? [],
+        };
+      },
+      model,
+      // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.
+      effort: examiner.effort as ThinkingLevel,
+      limits: { wallSeconds: minutes * 60, turns, puts: tries },
+      models: hostSession({
+        webSearch: false,
+        cacheTtl: "1h",
+        persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
+        ...forked?.seat,
+      }),
+      log,
+      ...keyIfDefined("resumeWith", forked?.resumeWith),
+    },
+    { repoRoot: REPO, otherTrees: worktreesOf(REPO), keep: join(dirname(log), "examiner-home") },
+  );
   const after = read(log);
   const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
   const error = stood ? unaudited(after) : null;
@@ -260,15 +326,19 @@ function settleStandingDraft(log: string, id: string, last: DraftSeen | undefine
       `the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`,
     );
   }
-  if (!stood || error !== null || last === undefined) return;
-  const unattended = openingOf(after)?.attended !== true;
-  keepReading(log, last.checker, last.reading, {
-    admitted: new Set(),
-    authored: unattended,
-    judge: openingOf(after)?.judged === true,
-    freeze: unattended,
-    despite: "",
-  });
+  const last = readings.at(-1);
+  if (stood && error === null && last !== undefined) {
+    const unattended = openingOf(after)?.attended !== true;
+    keepReading(log, last.checker, last.reading, {
+      admitted: new Set(),
+      authored: unattended,
+      judge: openingOf(after)?.judged === true,
+      freeze: unattended,
+      despite: "",
+    });
+  }
+  console.log(JSON.stringify(drafted, null, 2));
+  return drafted;
 }
 
 export async function draftCommand(
@@ -283,71 +353,21 @@ export async function draftCommand(
     throw new Error("name --name, --session and --examiner");
   }
   const log = campaignLog(name);
-  const events = read(log);
-  const opening = openingOf(events);
-  const prompt = opening?.prompt;
-  if (!isString(prompt)) {
-    throw new Error(
-      `campaign ${name} did not open from a prompt, so there is nothing to draft its exam from: open it with tools/campaign/harness-builder.ts --prompt`,
-    );
-  }
-  const auditReader = draftAuditReader(values, opening);
-  const lane = rubricLaneOf(values.reviewer ?? opening?.seats.reviewer?.model);
-  const setting = settingAsked(values, recordedSetting(events));
-  const { wallSeconds, modelTurns } = setting.named.limits;
-  const { auditor, calibrator } = resolveDraftDeps({
+  return runDraft({
     name,
     id,
-    log,
+    examiner: { model: examiner, effort: values["examiner-effort"] },
+    reviewer: { model: values.reviewer, effort: values["reviewer-effort"] },
+    setting: settingAsked(values, recordedSetting(read(log))),
+    tries: Number(values.tries),
+    minutes: Number(values.minutes),
+    turns: Number(values.turns),
+    jobs: Number(values.jobs),
+    fork: values,
     session,
-    opening,
-    limits: setting.named.limits,
-    ...keyIfDefined("audit", audit),
-    ...keyIfDefined("calibrate", calibrate),
+    audit,
+    calibrate,
   });
-  const readings: (DraftSeen | undefined)[] = [];
-  const auditClean = draftAuditGate({ session: id, prompt, log, auditor, calibrator, reader: auditReader });
-  const model = modelNamed(examiner);
-  const forked = seatFork(log, "draft", model, values);
-  stayAwake();
-  const drafted = await session(
-    {
-      id,
-      mode: "draft",
-      prompt,
-      lane,
-      budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
-      reading: async (draft, home, signal) => {
-        const { faults, read: seen } = await draftReading(dirname(log), draft, Number(values.jobs), home);
-        readings.push(seen);
-        const notes = seen?.reading.notes ?? [];
-        return {
-          faults: faults.length > 0 || seen === undefined ? faults : await auditClean(seen, signal),
-          notes,
-        };
-      },
-      model,
-      // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.
-      effort: values["examiner-effort"] as ThinkingLevel,
-      limits: {
-        wallSeconds: Number(values.minutes) * 60,
-        turns: Number(values.turns),
-        puts: Number(values.tries),
-      },
-      models: hostSession({
-        webSearch: false,
-        cacheTtl: "1h",
-        persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
-        ...forked?.seat,
-      }),
-      log,
-      ...keyIfDefined("resumeWith", forked?.resumeWith),
-    },
-    { repoRoot: REPO, otherTrees: worktreesOf(REPO), keep: join(dirname(log), "examiner-home") },
-  );
-  settleStandingDraft(log, id, readings.at(-1));
-  console.log(JSON.stringify(drafted, null, 2));
-  return drafted;
 }
 
 if (import.meta.main) await draftCommand(Bun.argv.slice(2));

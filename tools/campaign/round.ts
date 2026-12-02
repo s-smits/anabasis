@@ -1,14 +1,21 @@
 /**
- * What a campaign's moves share (`session.ts`, `checkpoint.ts`, and the live Builder's tools through
- * `campaign-terms.ts`): the seats, the flags of a Builder session and of a comparison with their
- * defaults, the request each is made with, and the report a comparison prints.
+ * Shared campaign move machinery (`session.ts`, `checkpoint.ts`, `harness-builder.ts`,
+ * `campaign-actions.ts`): seats, CLI option tables, typed in-process `runCheckpoint` and
+ * `runSession`, and comparison report formatting.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
-import { stopRule, type Wanted } from "#src/campaign/admission.ts";
+import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
 import { predicted, type Report } from "#src/campaign/comparison.ts";
-import { type CheckpointRequest, type Judging, scoredSet } from "#src/campaign/round.ts";
-import type { BuildRequest, Practised } from "#src/builder/session.ts";
+import type { Seat } from "#src/campaign/opening.ts";
+import {
+  type CheckpointRequest,
+  checkpoint,
+  type Judging,
+  refuseTerms,
+  scoredSet,
+} from "#src/campaign/round.ts";
+import { sessionOnce, type BuildRequest, type Practised } from "#src/builder/session.ts";
 import type { Reader } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
@@ -20,7 +27,6 @@ import {
   testedSet,
   testOf,
 } from "#src/kernel/compare.ts";
-import type { Limits } from "#src/kernel/condition.ts";
 import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
@@ -29,13 +35,17 @@ import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { isString } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
-import { modelNamed } from "../m0/stored-sweep.ts";
 import {
   campaignLog,
+  hostSession,
+  modelNamed,
   PROMOTED,
+  seatFork,
   starter,
+  stayAwake,
   type Kept,
   resolveCheckpoint,
   openCampaign,
@@ -45,14 +55,16 @@ import {
   type AskedSetting,
   commandSeconds,
   firstRecord,
+  keepSetting,
   recordedSetting,
   SETTING_OPTIONS,
   settingAsked,
 } from "./setting.ts";
 
 export type Campaign = Awaited<ReturnType<typeof openCampaign>>;
+export type Reviewers = ReturnType<Campaign["reviewers"]>;
 
-interface SolverSeat {
+export interface Seats {
   readonly solve: (
     task: TaskPackage,
     harness: Kept,
@@ -60,14 +72,9 @@ interface SolverSeat {
     comparison?: string,
   ) => Promise<Practised>;
   readonly setting: string;
-}
-
-export interface Seats extends SolverSeat {
   readonly builder: Pick<BuildRequest, "model" | "models"> | null;
   readonly judge?: Reader;
-  /** Set by the paid seats and kept by whatever wraps them, as the solve queue does, since `seated
-   *  === solved` fails for every move through the solve queue and would read it as a rehearsal's
-   *  and skip its admission. */
+  /** Set by paid seats and kept by wrappers such as the solve queue. */
   readonly paid?: true;
 }
 
@@ -81,8 +88,6 @@ export const COMPARISON_OPTIONS = {
   reviewer: { type: "string" },
   "reviewer-effort": { type: "string", default: "high" },
   target: { type: "string" },
-  // One reading at or under `level` is a step (`stepOf`, `src/kernel/compare.ts`) and promotes; 0.02 is
-  // the operator's choice, a per-comparison level.
   level: { type: "string", default: "0.02" },
   defects: { type: "string", default: "3" },
   cap: { type: "string" },
@@ -109,20 +114,33 @@ export const SESSION_OPTIONS = {
   parent: { type: "string", default: "latest" },
 } as const;
 
-interface SessionFlags {
-  readonly session: string;
-  readonly parent: string;
-  readonly "builder-effort": string;
-  readonly minutes: string;
-  readonly turns: string;
-  readonly "practice-solves": string;
-}
-
-export type Reviewers = ReturnType<Campaign["reviewers"]>;
 type Apart = "versions" | "aside" | "short" | "disputed" | "withdrawn";
 
 // SAFETY: an effort is one of pi's levels, and a backend refuses one it does not serve.
 const effortNamed = (flag: string) => flag as ThinkingLevel;
+const trimmed = (flag: string | undefined): string | undefined => {
+  const said = flag?.trim() ?? "";
+  return said === "" ? undefined : said;
+};
+
+export const objectiveNamed = (campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined =>
+  objectiveRuleOf(readBrief(campaign.checks).objective);
+
+export function reviewersNamed(
+  campaign: Campaign,
+  given: Seat | null | { readonly reviewer?: string | undefined; readonly "reviewer-effort": string },
+): Reviewers | null {
+  if (given === null) return null;
+  const seat =
+    "model" in given
+      ? given
+      : given.reviewer === undefined
+        ? null
+        : { model: given.reviewer, effort: given["reviewer-effort"] };
+  return seat === null
+    ? null
+    : campaign.reviewers(campaign.reader(modelNamed(seat.model), effortNamed(seat.effort)));
+}
 
 export function packaged(campaign: Campaign): (version: string) => TaskPackage {
   let packages = campaign.packages();
@@ -135,117 +153,6 @@ export function packaged(campaign: Campaign): (version: string) => TaskPackage {
   };
 }
 
-export function reviewersNamed(
-  campaign: Campaign,
-  values: { readonly reviewer?: string | undefined; readonly "reviewer-effort": string },
-): Reviewers | null {
-  const { reviewer } = values;
-  if (reviewer === undefined) return null;
-  return campaign.reviewers(campaign.reader(modelNamed(reviewer), effortNamed(values["reviewer-effort"])));
-}
-
-export async function parentNamed(
-  campaign: Campaign,
-  values: Pick<SessionFlags, "session" | "parent">,
-): Promise<string> {
-  const began = read(campaign.log, TRACE_KINDS).find(
-    ({ kind, data }) => kind === "build.started" && data.session === values.session,
-  )?.data.parent;
-  return (await resolveCheckpoint(campaign, "--parent", isString(began) ? began : values.parent)).dir;
-}
-
-export function sessionNamed(
-  campaign: Campaign,
-  values: SessionFlags,
-  given: {
-    readonly parent: string;
-    readonly reference: string;
-    readonly limits: Limits;
-    readonly seats: Seats;
-    readonly reviewers: Reviewers | null;
-  },
-): BuildRequest {
-  const { limits, seats, reviewers } = given;
-  if (seats.builder === null) throw new Error("name --builder");
-  const packageOf = packaged(campaign);
-  const seconds = Number(values.minutes) * 60;
-  return {
-    id: values.session,
-    parent: given.parent,
-    reference: given.reference,
-    states: campaign.states,
-    memory: campaign.memory,
-    tasks: taskSets(read(campaign.log, TRACE_KINDS)).released.map((version) => ({
-      version,
-      task: packageOf(version),
-    })),
-    contract: campaign.contract,
-    resources: campaign.resources,
-    ...seats.builder,
-    effort: effortNamed(values["builder-effort"]),
-    limits: {
-      ...limits,
-      wallSeconds: seconds,
-      turns: Number(values.turns),
-      practiceSolves: Number(values["practice-solves"]),
-      ...commandSeconds(seconds),
-    },
-    solve: limits,
-    solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
-    log: campaign.log,
-    repoRoot: campaign.repo,
-    otherTrees: campaign.trees,
-    practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
-    referee:
-      reviewers === null
-        ? undefined
-        : (solve, task, kill) => reviewers.referee(solve, packageOf(task.version), kill),
-  };
-}
-
-export function wantedNamed(
-  values: {
-    readonly level: string;
-    readonly "past-stop"?: string | undefined;
-  },
-  given: {
-    readonly setting: AskedSetting;
-    readonly cap: Cap | undefined;
-    readonly builds: boolean;
-    readonly judged: boolean;
-  },
-): Wanted {
-  const { target, solves } = given.setting;
-  return {
-    target,
-    solves,
-    level: Number(values.level),
-    builds: given.builds,
-    cap: given.cap ?? null,
-    pastStop: predictionNamed(values["past-stop"]),
-    judged: given.judged,
-  };
-}
-
-function solvingAs(campaign: Campaign, { limits }: Pick<AskedSetting, "named">["named"]) {
-  const { model, effort } = campaign.test;
-  return { solver: { model: priceKey(model), effort }, limits };
-}
-
-export function objectiveNamed(campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined {
-  return objectiveRuleOf(readBrief(campaign.checks).objective);
-}
-
-export function predictionNamed(flag: string | undefined): string | undefined {
-  const said = flag?.trim() ?? "";
-  return said === "" ? undefined : said;
-}
-
-/**
- * The dollars `--cap` and `--reserve` name, read in one place for every command: each is a plain
- * number above nothing, so a cap typed as
- * "$40" is refused (`capHolds`).
- */
 export function capRead(cap: string, reserve: string): Cap {
   const named = { dollars: Number(cap), reserve: Number(reserve) };
   if (!capHolds(named)) {
@@ -260,19 +167,13 @@ export function capNamed(
   values: { readonly cap?: string | undefined; readonly reserve: string },
   seats: "paid" | "scripted",
 ): Cap | undefined {
-  if (values.cap === undefined) {
-    if (seats === "scripted") return undefined;
-    throw new Error(
-      "name --cap, the billed dollars this comparison may hold: no solve starts that would take it past them, and a comparison the cap cuts short reads not-scored",
-    );
-  }
-  return capRead(values.cap, values.reserve);
+  if (values.cap !== undefined) return capRead(values.cap, values.reserve);
+  if (seats === "scripted") return undefined;
+  throw new Error(
+    "name --cap, the billed dollars this comparison may hold: no solve starts that would take it past them, and a comparison the cap cuts short reads not-scored",
+  );
 }
 
-/**
- * A rejection nobody rules sets its task aside, so a paid run without a Referee would measure
- * nothing of its rejections.
- */
 export function refereeNamed(
   values: { readonly reviewer?: string | undefined },
   seats: "paid" | "scripted",
@@ -296,13 +197,101 @@ export async function campaignFor(
   const campaign = await openCampaign({ ...pack, ...setting.named });
   const unrecorded =
     seats === "paid"
-      ? firstRecord(setting, solvingAs(campaign, setting.named), solverLast(read(campaign.log, TRACE_KINDS)))
+      ? firstRecord(
+          setting,
+          {
+            solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
+            limits: setting.named.limits,
+          },
+          solverLast(read(campaign.log, TRACE_KINDS)),
+        )
       : undefined;
   if (unrecorded !== undefined) throw new Error(unrecorded);
   return { cap, setting, campaign };
 }
 
-export function printReport(campaign: Campaign, id: string, report: Report): void {
+export async function runCheckpoint(input: {
+  readonly campaign: Campaign;
+  readonly setting: AskedSetting;
+  readonly cap: Cap | undefined;
+  readonly id: string;
+  readonly reference: string;
+  readonly fresh: string;
+  readonly level: number;
+  readonly defects: number;
+  readonly reviewer: Seat | null;
+  readonly predict?: string | undefined;
+  readonly pastStop?: string | undefined;
+  readonly seated?: Seated;
+  readonly kill?: AbortSignal | undefined;
+  readonly admitted?: (() => void) | undefined;
+}): Promise<Report> {
+  const { campaign, setting, cap, id, reference, fresh, seated = solved, kill, admitted } = input;
+  if (kill?.aborted === true) throw new Error(`comparison ${id} was stopped before it began`);
+  const [old, candidate] = await Promise.all([
+    resolveCheckpoint(campaign, "--reference", reference),
+    resolveCheckpoint(campaign, "--new", fresh),
+  ]);
+  const reviewers = reviewersNamed(campaign, input.reviewer);
+  const seats = seated(campaign, { builder: undefined, reference: old.dir });
+  const packageOf = packaged(campaign);
+  const judges = reviewers ?? (seats.judge === undefined ? null : campaign.reviewers(seats.judge));
+  if (seats.paid && hasJudge(campaign.contract.objective)) {
+    if (judges === null) {
+      throw new Error("name --reviewer: a paid judged comparison needs a first-party judging reviewer");
+    }
+    assertKnownReviewer(judges.reviewer);
+  }
+  const request: CheckpointRequest = {
+    log: campaign.log,
+    id,
+    old,
+    fresh: candidate,
+    starter: await starter(campaign),
+    ...scoredSet(read(campaign.log, TRACE_KINDS), setting.target, contractHash(campaign.contract)),
+    solves: setting.solves,
+    level: input.level,
+    objective: objectiveNamed(campaign),
+    defects: input.defects,
+    cap,
+    prediction: trimmed(input.predict),
+    concurrency: setting.named.limits.concurrency,
+    solve: (version, harness, comparison, signal) =>
+      seats.solve(packageOf(version), harness, signal, comparison),
+    setting: seats.setting,
+    referee:
+      reviewers === null
+        ? undefined
+        : (solve, version, signal) => reviewers.referee(solve, packageOf(version), signal),
+    judge: judges === null ? undefined : judgingOf(campaign.contract, judges, packageOf),
+    ...keyIfDefined("kill", kill),
+  };
+  const notes = admitComparison(campaign.log, {
+    id,
+    wanted: {
+      target: setting.target,
+      solves: setting.solves,
+      level: input.level,
+      builds: false,
+      cap: cap ?? null,
+      pastStop: trimmed(input.pastStop),
+      judged: request.judge !== undefined,
+    },
+    seats: seats.paid ? "paid" : "scripted",
+    own: () => {
+      if (old.digest === candidate.digest) {
+        throw new Error(
+          `--reference ${reference} and --new ${fresh} name one harness, ${old.digest}: there is nothing to compare${fresh === "latest" ? " until a Builder session has left a harness" : ""}. A harness is read against itself beside every comparison`,
+        );
+      }
+      refuseTerms(request, { log: campaign.log, id });
+    },
+  });
+  for (const note of notes) console.log(`· ${note}`);
+  admitted?.();
+  keepSetting(campaign.log, setting);
+  stayAwake();
+  const report = await checkpoint(request);
   const events = read(campaign.log, TRACE_KINDS);
   const said = predicted(events, id);
   console.log(JSON.stringify(report, null, 2));
@@ -313,7 +302,102 @@ export function printReport(campaign: Campaign, id: string, report: Report): voi
   ]) {
     console.log(line);
   }
+  return report;
 }
+
+export async function runSession(input: {
+  readonly campaign: Campaign;
+  readonly setting: AskedSetting;
+  readonly cap: Cap | undefined;
+  readonly session: string;
+  readonly parent?: string;
+  readonly builder: Seat | null;
+  readonly reviewer: Seat | null;
+  readonly minutes: number;
+  readonly turns: number;
+  readonly practiceSolves: number;
+  readonly pastStop?: string | undefined;
+  readonly fork?: Parameters<typeof seatFork>[3] | undefined;
+  readonly seated?: Seated;
+  readonly campaignTools?: BuildRequest["campaign"] | undefined;
+}) {
+  const { campaign, setting, cap, session, seated = solved } = input;
+  const events = read(campaign.log, TRACE_KINDS);
+  const began = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data
+    .parent;
+  const [parent, reference] = await Promise.all([
+    resolveCheckpoint(campaign, "--parent", isString(began) ? began : (input.parent ?? "latest")),
+    resolveCheckpoint(campaign, "--reference", PROMOTED),
+  ]);
+  const seats = seated(campaign, { builder: input.builder?.model, reference: reference.dir });
+  if (seats.builder === null) throw new Error("name --builder");
+  const packageOf = packaged(campaign);
+  const reviewers = reviewersNamed(campaign, input.reviewer);
+  const seconds = input.minutes * 60;
+  const baseRequest: BuildRequest = {
+    id: session,
+    parent: parent.dir,
+    reference: reference.dir,
+    states: campaign.states,
+    memory: campaign.memory,
+    tasks: taskSets(events).released.map((version) => ({ version, task: packageOf(version) })),
+    contract: campaign.contract,
+    resources: campaign.resources,
+    ...seats.builder,
+    effort: effortNamed(input.builder?.effort ?? SESSION_OPTIONS["builder-effort"].default),
+    limits: {
+      ...setting.named.limits,
+      wallSeconds: seconds,
+      turns: input.turns,
+      practiceSolves: input.practiceSolves,
+      ...commandSeconds(seconds),
+    },
+    solve: setting.named.limits,
+    solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
+    log: campaign.log,
+    repoRoot: campaign.repo,
+    otherTrees: campaign.trees,
+    practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
+    referee:
+      reviewers === null
+        ? undefined
+        : (solve, task, kill) => reviewers.referee(solve, packageOf(task.version), kill),
+  };
+  const forked =
+    input.fork === undefined ? null : seatFork(campaign.log, "build", baseRequest.model, input.fork);
+  const request: BuildRequest =
+    forked === null
+      ? baseRequest
+      : {
+          ...baseRequest,
+          models: hostSession({ webSearch: true, cacheTtl: "1h", ...forked.seat }),
+          resumeWith: forked.resumeWith,
+        };
+  for (const note of admitSession(campaign.log, {
+    id: session,
+    wanted: { cap: cap ?? null, pastStop: trimmed(input.pastStop), practiceSolves: input.practiceSolves },
+    seats: seats.paid ? "paid" : "scripted",
+  })) {
+    console.log(`· ${note}`);
+  }
+  keepSetting(campaign.log, setting);
+  stayAwake();
+  const { kept, broken } = await sessionOnce({
+    ...request,
+    cap,
+    ...keyIfDefined("campaign", input.campaignTools),
+  });
+  console.log(JSON.stringify({ session, harness: kept?.digest ?? null, broken }, null, 2));
+  console.log(
+    kept === null
+      ? `session ${session} left the harness it started from: there is nothing of it to compare`
+      : `session ${session} left harness ${kept.digest}: tools/campaign/checkpoint.ts --new latest compares it`,
+  );
+  return kept;
+}
+
+const rounded = (share: number) => String(Math.round(1000 * share) / 1000);
+const percent = (share: number) => `${String(Math.round(100 * share))}%`;
 
 function stepTestLines(test: Report["scored"] | Report["frontier"]): string[] {
   if (test?.falseRate === undefined) return [];
@@ -321,7 +405,7 @@ function stepTestLines(test: Report["scored"] | Report["frontier"]): string[] {
   const stepped = testOf(scoresIn(test));
   const untied = stepped.wins + stepped.losses;
   return [
-    `paired sign-flip test over ${plural(untied + stepped.ties, "scored task")} (${String(untied)} untied): at 80% power this detects ${share === null ? "no share of them" : `a harness winning ${String(Math.round(100 * share))}% of them`}`,
+    `paired sign-flip test over ${plural(untied + stepped.ties, "scored task")} (${String(untied)} untied): at 80% power this detects ${share === null ? "no share of them" : `a harness winning ${percent(share)} of them`}`,
     `at these margins, equal harnesses trigger a false step ${String(Math.round(1000 * test.falseRate) / 10)}% of the time (capped by alpha)`,
     `p = ${rounded(stepped.p)}: each untied task is weighted by its score margin${stepped.losses === 0 && untied > 0 ? ` (when every untied task is won, p = 0.5^${String(untied)} = ${rounded(0.5 ** untied)})` : ""}`,
   ];
@@ -339,21 +423,29 @@ export function reportLines({
 }: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &
   Partial<Pick<Report, "scored" | "turns" | "points" | Apart>>): string[] {
   if (valid === null) return [];
-  // The turns of a valid answer, over the tasks both harnesses answered: reported, in no test.
   const both = Object.values(turns ?? {}).flatMap(({ old, fresh }) =>
     old === null || fresh === null ? [] : [{ old, fresh }],
   );
   const took = (side: "old" | "fresh") => String(median(both.map((each) => each[side])));
+  const aa =
+    noise === null
+      ? []
+      : [
+          `reference A/A control (mirrored halves of reference solves across ${plural(noise.wins + noise.losses + noise.ties, "scored task")}, ${String(noise.wins + noise.losses)} untied):`,
+          `  tie share ${noise.wins + noise.losses + noise.ties === 0 ? "none" : percent(noise.ties / (noise.wins + noise.losses + noise.ties))}: fraction of tasks tied at half the rollouts per side`,
+          `  flip rate ${noise.flips === null ? "none" : percent(noise.flips)}: how often two reference solves of the same task disagree on validity`,
+          `  80% detectable shift: ${(noise.detectable ?? null) === null ? "none (too few untied tasks to power the A/A check)" : `detects a half winning ${percent(noise.detectable ?? 0)} of untied tasks at alpha`}`,
+        ];
   return [
     ...stepTestLines(testedSet(scored, frontier)),
-    ...(noise === null ? [] : aaLines(noise)),
+    ...aa,
     ...accounted(apart),
     `each harness by itself, as how many tasks had ${valid.old.map((_, count) => String(count)).join(", ")} valid answers in ${String(valid.old.length - 1)} solves (a count of tasks a column, not a share):`,
     `  at its limits: reference ${valid.old.join("/")}, new ${valid.fresh.join("/")}`,
     ...(points === null
       ? []
       : [
-          `over the tallied tasks, the new harness scored ${signed(points.validity)} validity and ${signed(points.objective)} objective points, a task's score running from -1000 to 1000`,
+          `over the tallied tasks, the new harness scored ${points.validity > 0 ? `+${String(points.validity)}` : String(points.validity)} validity and ${points.objective > 0 ? `+${String(points.objective)}` : String(points.objective)} objective points, a task's score running from -1000 to 1000`,
         ]),
     ...(objective === null ? [] : [`the objective: ${objective.direction} is better`]),
     ...(both.length === 0
@@ -361,29 +453,6 @@ export function reportLines({
       : [
           `the median turns of a valid answer, over the ${plural(both.length, "task")} both answered: reference ${took("old")}, new ${took("fresh")} (reported, in no test)`,
         ]),
-  ];
-}
-
-function signed(points: number): string {
-  return points > 0 ? `+${String(points)}` : String(points);
-}
-
-function rounded(share: number): string {
-  return String(Math.round(1000 * share) / 1000);
-}
-
-function percent(share: number): string {
-  return `${String(Math.round(100 * share))}%`;
-}
-
-function aaLines(noise: NonNullable<Report["noise"]>): string[] {
-  const tasks = noise.wins + noise.losses + noise.ties;
-  const shift = noise.detectable ?? null;
-  return [
-    `reference A/A control (mirrored halves of reference solves across ${plural(tasks, "scored task")}, ${String(noise.wins + noise.losses)} untied):`,
-    `  tie share ${tasks === 0 ? "none" : percent(noise.ties / tasks)}: fraction of tasks tied at half the rollouts per side`,
-    `  flip rate ${noise.flips === null ? "none" : percent(noise.flips)}: how often two reference solves of the same task disagree on validity`,
-    `  80% detectable shift: ${shift === null ? "none (too few untied tasks to power the A/A check)" : `detects a half winning ${percent(shift)} of untied tasks at alpha`}`,
   ];
 }
 
@@ -416,47 +485,34 @@ export const solved: Seated = (campaign, { builder }) => ({
   paid: true,
 });
 
-const FIRST_PARTY_VENDORS = new Map([
-  ["alibaba", "alibaba"],
-  ["anthropic", "anthropic"],
-  ["claude", "anthropic"],
-  ["claude-code", "anthropic"],
-  ["codex", "openai"],
-  ["cohere", "cohere"],
-  ["deepseek", "deepseek"],
-  ["deepseek-ai", "deepseek"],
-  ["google", "google"],
-  ["google-gemini-cli", "google"],
-  ["kimi-coding", "moonshot"],
-  ["meta", "meta"],
-  ["meta-llama", "meta"],
-  ["minimax", "minimax"],
-  ["minimax-cn", "minimax"],
-  ["mistral", "mistral"],
-  ["mistralai", "mistral"],
-  ["moonshot", "moonshot"],
-  ["moonshotai", "moonshot"],
-  ["moonshotai-cn", "moonshot"],
-  ["openai", "openai"],
-  ["openai-codex", "openai"],
-  ["qwen", "alibaba"],
-  ["x-ai", "xai"],
-  ["xai", "xai"],
-  ["z-ai", "zai"],
-  ["zai", "zai"],
-]);
+const FIRST_PARTY_VENDORS = new Map<string, string>(
+  (
+    [
+      ["alibaba", ["qwen"]],
+      ["anthropic", ["claude", "claude-code"]],
+      ["cohere", []],
+      ["deepseek", ["deepseek-ai"]],
+      ["google", ["google-gemini-cli"]],
+      ["meta", ["meta-llama"]],
+      ["minimax", ["minimax-cn"]],
+      ["mistral", ["mistralai"]],
+      ["moonshot", ["kimi-coding", "moonshotai", "moonshotai-cn"]],
+      ["openai", ["codex", "openai-codex"]],
+      ["xai", ["x-ai"]],
+      ["zai", ["z-ai"]],
+    ] as const
+  ).flatMap(([vendor, aliases]) => [[vendor, vendor], ...aliases.map((alias) => [alias, vendor] as const)]),
+);
 
 export function modelVendor(name: string): string | null {
   const normalize = (raw: string): string | null => {
     const clean = raw.replace(/^~/u, "").toLowerCase();
-    if (servedByClaude(clean)) return "anthropic";
-    return FIRST_PARTY_VENDORS.get(clean) ?? null;
+    return servedByClaude(clean) ? "anthropic" : (FIRST_PARTY_VENDORS.get(clean) ?? null);
   };
   try {
     const model = modelNamed(name);
     if (servedByClaude(model.provider)) return "anthropic";
-    if (model.id.includes("/")) return normalize(model.id.split("/")[0] ?? "");
-    return normalize(model.provider);
+    return normalize(model.id.includes("/") ? (model.id.split("/")[0] ?? "") : model.provider);
   } catch {
     const parts = name.split("/");
     return normalize(parts[parts.length >= 3 ? 1 : 0] ?? "");
@@ -464,51 +520,14 @@ export function modelVendor(name: string): string | null {
 }
 
 export const knownReviewer = (reviewer: string): boolean => modelVendor(reviewer) !== null;
-
-export function rubricLaneOf(reviewer: string | undefined): RubricLane {
-  return reviewer !== undefined && knownReviewer(reviewer) ? "judged" : "code-only";
-}
+export const rubricLaneOf = (reviewer: string | undefined): RubricLane =>
+  reviewer !== undefined && knownReviewer(reviewer) ? "judged" : "code-only";
 
 export function assertKnownReviewer(reviewer: string, prefix = ""): void {
   if (knownReviewer(reviewer)) return;
   throw new Error(
     `${prefix}the reviewer ${reviewer} routes to an unknown vendor; name a first-party reviewer`,
   );
-}
-
-export async function comparedOn(
-  { campaign, setting, cap }: Awaited<ReturnType<typeof campaignFor>>,
-  values: { readonly level: string; readonly defects: string; readonly predict?: string | undefined },
-  seats: Seats,
-  reviewers: Reviewers | null,
-): Promise<Omit<CheckpointRequest, "log" | "id" | "old" | "fresh" | "kill">> {
-  const packageOf = packaged(campaign);
-  const events = read(campaign.log, TRACE_KINDS);
-  const judges = reviewers ?? (seats.judge === undefined ? null : campaign.reviewers(seats.judge));
-  if (seats.paid && hasJudge(campaign.contract.objective)) {
-    if (judges === null) {
-      throw new Error("name --reviewer: a paid judged comparison needs a first-party judging reviewer");
-    }
-    assertKnownReviewer(judges.reviewer);
-  }
-  return {
-    starter: await starter(campaign),
-    ...scoredSet(events, setting.target, contractHash(campaign.contract)),
-    solves: setting.solves,
-    level: Number(values.level),
-    objective: objectiveNamed(campaign),
-    defects: Number(values.defects),
-    cap,
-    prediction: predictionNamed(values.predict),
-    concurrency: setting.named.limits.concurrency,
-    solve: (version, harness, comparison, kill) => seats.solve(packageOf(version), harness, kill, comparison),
-    setting: seats.setting,
-    referee:
-      reviewers === null
-        ? undefined
-        : (solve, version, kill) => reviewers.referee(solve, packageOf(version), kill),
-    judge: judges === null ? undefined : judgingOf(campaign.contract, judges, packageOf),
-  };
 }
 
 function judgingOf(

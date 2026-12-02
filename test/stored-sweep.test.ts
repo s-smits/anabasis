@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../sr
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
-import { checkProgram } from "../tools/m0/stored-sweep.ts";
+import { checkProgram } from "../tools/campaign/exam.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-sweep-"));
 

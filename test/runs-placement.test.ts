@@ -62,7 +62,7 @@ describe.concurrent("placing a fresh campaign", () => {
 
   it("refuses a named login the provider refuses, and starts one whose reading failed otherwise", async () => {
     const made = fixture();
-    const code = `import { freshLogin } from "REPOSITORY/tools/runs/placement.ts";
+    const code = `import { freshLogin } from "REPOSITORY/tools/runs/fresh.ts";
 const said = (error: string) => async (logins: readonly string[]) => logins.map((login) => ({login, plain:false, error}));
 try { await freshLogin(process.env.FAKE_LOGIN, [], said("OAuth error: HTTP 403; messages HTTP 403, no rate-limit headers")); } catch (error) { console.log(String(error)); }
 console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));`;
@@ -77,7 +77,7 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
 
   it("puts a GPT run on no machine that carries one, chosen or named, unless codex:N allows more", async () => {
     const made = fixture();
-    const place = `import { placeFresh } from "REPOSITORY/tools/runs/placement.ts"; console.log((await placeFresh("sample", undefined, undefined, "codex"))?.name ?? "here", (await placeFresh("sample", undefined, undefined, "${
+    const place = `import { placeFresh } from "REPOSITORY/tools/runs/fresh.ts"; console.log((await placeFresh("sample", undefined, undefined, "codex"))?.name ?? "here", (await placeFresh("sample", undefined, undefined, "${
       LOGIN
     }"))?.name ?? "here");`;
     const gpt =
@@ -112,7 +112,7 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     const made = fixture();
     const hosts = JSON.stringify([{ ...made.host, packs: ["truss"] }]);
     const code =
-      'import { placeFresh, takes } from "REPOSITORY/tools/runs/placement.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const [runner] = hostsOf(); console.log((await placeFresh("truss"))?.name ?? "here", (await placeFresh("sample"))?.name ?? "here", takes(undefined, "truss"), takes(runner, "sample"), takes(undefined, "sample"));';
+      'import { placeFresh, takes } from "REPOSITORY/tools/runs/fresh.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const [runner] = hostsOf(); console.log((await placeFresh("truss"))?.name ?? "here", (await placeFresh("sample"))?.name ?? "here", takes(undefined, "truss"), takes(runner, "sample"), takes(undefined, "sample"));';
     const full = JSON.stringify(["one", "two"].map((name) => ({ name, login: null, host: made.host.name })));
     const [ok, blocked, bad] = await Promise.all([
       made.runAsync(code, { ANA_HOSTS: hosts }),

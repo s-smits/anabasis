@@ -37,13 +37,12 @@ import { selectedCodingTools } from "#src/tools/coding.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { campaignLog, starter } from "../campaign/campaign.ts";
-import { stagedExamOf } from "../campaign/exam.ts";
+import { packControls, stagedExamOf } from "../campaign/exam.ts";
 import { checkpointCommand } from "../campaign/checkpoint.ts";
 import { harnessBuilder } from "../campaign/harness-builder.ts";
 import type { Seated } from "../campaign/round.ts";
 import type { Reader } from "#src/audit/auditor.ts";
 import { sessionCommand } from "../campaign/session.ts";
-import { packControls } from "../m0/stored-sweep.ts";
 import { Misused, SEED_FILE } from "./registry.ts";
 import { codeLine } from "./seed.ts";
 

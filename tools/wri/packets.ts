@@ -11,7 +11,7 @@ import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { catalogueText, type Lane, lanesOf } from "./catalogue.ts";
+import { catalogueText, type Lane, lanesOf } from "./findings.ts";
 import { LAUNCH } from "./index.ts";
 import { stem } from "./investigation.ts";
 import { scoredTasks, VALUE_BYTES } from "./tasks.ts";

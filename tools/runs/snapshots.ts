@@ -23,7 +23,7 @@ import { pooled } from "#src/meta/pool.ts";
 import { runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
-import { keepObservation, observationAt, stderrTail } from "./diagnosis.ts";
+import { keepObservation, observationAt, stderrTail } from "./state.ts";
 import { quoted, rsync, sideOf, sshScript } from "./host-command.ts";
 import { type Bench, benchesOf, type Host, hostNamed, hostsOf } from "./host-config.ts";
 import { answerOf, asked } from "./hosts.ts";

@@ -22,14 +22,16 @@ const OPTIONS = {
   despite: { type: "string" },
 } as const;
 
-export async function promoteCommand(args: readonly string[]): Promise<number> {
-  const { values } = parseArgs({ args: [...args], options: OPTIONS });
-  const { log, harness } = harnessNamed(values);
+export async function runPromote(
+  log: string,
+  harness: string,
+  mode: "record" | "dry-run" = "dry-run",
+  rawDespite?: string,
+): Promise<number> {
   const campaign = { log, states: join(dirname(log), "states") };
   const events = read(log);
   const [kept, least] = [await resolveCheckpoint(campaign, "--harness", harness), await starter(campaign)];
   const now = promoted(events) ?? least.digest;
-  // A harness by its letter (`namesOf`) beside its whole digest, which `--harness` takes.
   const names = namesOf(events);
   const said = (digest: string) =>
     digest === least.digest ? "the starter" : `${names.get(digest) ?? "harness"} ${digest}`;
@@ -47,19 +49,17 @@ export async function promoteCommand(args: readonly string[]): Promise<number> {
   for (const { comparison, against, reading } of rests) {
     console.log(`  ${comparison}: against ${said(against)}, read ${reading}`);
   }
-  // The opening's level where it names one, the default otherwise.
-  const terms = openingOf(events)?.terms;
   const plan = planOf(events, {
     unprepared: false,
-    level: Number(terms?.level ?? COMPARISON_OPTIONS.level.default),
+    level: Number(openingOf(events)?.terms.level ?? COMPARISON_OPTIONS.level.default),
   });
   const why = kept.digest === least.digest ? null : unpromoted(events, plan, kept.digest);
   if (why !== null) console.log(`the plan would not promote it now: ${why}`);
-  if (!values.yes) {
+  if (mode !== "record") {
     console.log("nothing is recorded without --yes");
     return 0;
   }
-  const despite = values.despite?.trim() ?? "";
+  const despite = rawDespite?.trim() ?? "";
   if (why !== null && despite === "") {
     console.log(
       'not promoted: a harness is only promoted after beating the reference harness in a comparison. To override manually, pass --despite "<why>"',
@@ -76,6 +76,12 @@ export async function promoteCommand(args: readonly string[]): Promise<number> {
     `${said(kept.digest)} is the reference harness from here on: a comparison that names no --reference is made against it`,
   );
   return 0;
+}
+
+export async function promoteCommand(args: readonly string[]): Promise<number> {
+  const { values } = parseArgs({ args: [...args], options: OPTIONS });
+  const { log, harness } = harnessNamed(values);
+  return runPromote(log, harness, values.yes ? "record" : "dry-run", values.despite);
 }
 
 if (import.meta.main) runtimeProcess.exitCode = await promoteCommand(Bun.argv.slice(2));

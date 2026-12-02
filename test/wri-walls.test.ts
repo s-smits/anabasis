@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { catalogueText, lanesOf, ownersOf } from "../tools/wri/catalogue.ts";
+import { catalogueText, lanesOf, ownersOf } from "../tools/wri/findings.ts";
 import { READERS, readerOutput, sourceOf } from "../tools/wri/derive.ts";
 import type { Trigger } from "../tools/wri/folds.ts";
 import { type Campaign, lanePrompt, selected, sharedPrompt } from "../tools/wri/investigation.ts";

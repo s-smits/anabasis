@@ -27,26 +27,33 @@ import { hasWholeToken } from "../src/meta/text.ts";
 import { solvesIn } from "../src/kernel/solves.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import { aimRows } from "../tools/wri/aim.ts";
-import { catalogueText, type Lane, lanesOf, ownersOf, REFERENCES, section } from "../tools/wri/catalogue.ts";
+import {
+  catalogueText,
+  findingsLedger,
+  type Lane,
+  lanesOf,
+  ownersOf,
+  REFERENCES,
+  section,
+  vettingFaults,
+} from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/continuity.ts";
-import { deliverableRows } from "../tools/wri/deliverables.ts";
+import { deliverableRows } from "../tools/wri/rejections.ts";
 import { READERS } from "../tools/wri/derive.ts";
-import { findingsLedger, vettingFaults } from "../tools/wri/findings.ts";
 import { rowsOf } from "../tools/wri/ledger.ts";
-import { epochSpendLines } from "../tools/wri/epoch-spend.ts";
-import { executionRows } from "../tools/wri/execution.ts";
+import { epochSpendLines, executionRows } from "../tools/wri/execution.ts";
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { gamingRows } from "../tools/wri/gaming.ts";
 import { reportIndex, reportOf, ROWS, sessionsOf } from "../tools/wri/investigation.ts";
 import { buildPackets } from "../tools/wri/packets.ts";
 import { pairRows, sideGap } from "../tools/wri/pairs.ts";
-import { portabilityRows } from "../tools/wri/portability.ts";
+import { portabilityRows } from "../tools/wri/names.ts";
 import { spentTo } from "../tools/wri/promotion.ts";
 import { overview } from "../tools/wri/read.ts";
 import { scoreRows } from "../tools/wri/scores.ts";
 import { clockOf } from "../tools/wri/trajectory.ts";
-import { transferRows } from "../tools/wri/transfer.ts";
+import { transferRows } from "../tools/wri/climb.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 

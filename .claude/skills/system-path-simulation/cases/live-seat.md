@@ -21,7 +21,7 @@ bun .claude/skills/system-path-simulation/scripts/live-seat.ts read --seat <scra
   `rsync -aL`). It checks host 1-minute load (warning when overloaded), records the start event
   index, commit SHA, and command in `<out>.json`, executes the command under `nice` in its own
   process group on the named login, polls log growth every 5 s, stops the process tree and
-  releases any leftover sandboxes (`tools/runs/stop.ts:release`) upon reaching `--cap` dollars
+  releases any leftover sandboxes (`tools/runs/manage.ts:release`) upon reaching `--cap` dollars
   billed or `--minutes` elapsed (in-flight API calls may still bill slightly past `--cap`),
   streams each event (`newsOf`) as it lands, and prints the summary reading on exit. Launch as one
   background command, run one manual health check 3 minutes after launch (inspect `read` / log tail

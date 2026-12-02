@@ -34,11 +34,14 @@ const EVERY = [
 ] as const;
 
 const verbOf = (run: Verb["run"], file: string, says: string): Verb => ({ run, file, says });
+const MANAGE_FILE = "manage.ts";
 const manage = () => import("./manage.ts");
 const moveMod = () => import("./move.ts");
 const pulseMod = () => import("./pulse.ts");
 const loginsMod = () => import("./logins.ts");
 const benchMod = () => import("./bench.ts");
+const viewMod = () => import("./view.ts");
+const watchMod = () => import("./watch.ts");
 
 /** Every verb with its handler, usage-owning file and one-line description. Handlers load their
  *  module lazily, so one verb never parses another's. */
@@ -51,12 +54,12 @@ const GROUPS = {
     ),
     launch: verbOf(
       (a) => manage().then((m) => m.launch(a)),
-      "manage.ts",
+      MANAGE_FILE,
       "start the campaign command under a new name, in this worktree",
     ),
     continue: verbOf(
       (a) => manage().then((m) => m.continueRun(a)),
-      "manage.ts",
+      MANAGE_FILE,
       "run a stopped campaign again from its log, on its kept flags",
     ),
     keep: verbOf(
@@ -66,7 +69,7 @@ const GROUPS = {
     ),
     pause: verbOf(
       (a) => manage().then((m) => m.pause(a)),
-      "manage.ts",
+      MANAGE_FILE,
       "stop a campaign at the next clean point after an event",
     ),
     move: verbOf(
@@ -80,8 +83,8 @@ const GROUPS = {
       "copy a stopped campaign whole to another worktree",
     ),
     stop: verbOf(
-      (a) => import("./stop.ts").then((m) => m.stop(a, { record: true })),
-      "stop.ts",
+      (a) => manage().then((m) => m.stop(a, { record: true })),
+      MANAGE_FILE,
       "end the process writing each log, and its keeper",
     ),
     retire: verbOf(
@@ -107,18 +110,18 @@ const GROUPS = {
       "for cron: one line for each promotion, starter read, ending and stall new since the last look",
     ),
     view: verbOf(
-      (a) => import("./view.ts").then((m) => m.view(a)),
+      (a) => viewMod().then((m) => m.view(a)),
       "view.ts",
       "one campaign as its log reads, and the move the table names next",
     ),
     source: verbOf(
-      (a) => import("./receipt.ts").then((m) => m.source(a)),
+      (a) => viewMod().then((m) => m.source(a)),
       "receipt.ts",
       "the commit each run ran, where it is published, whether it holds a fix",
     ),
     replay: verbOf(
-      (a) => import("./replay.ts").then((m) => m.replay(a)),
-      "replay.ts",
+      (a) => viewMod().then((m) => m.replay(a)),
+      "view.ts",
       "put every campaign log through this tree's readers",
     ),
     search: verbOf(
@@ -139,7 +142,7 @@ const GROUPS = {
       "the runs and seats live on each login, by name, the campaigns closed in the last day and each benchmark sitting",
     ),
     hosts: verbOf(
-      (a) => import("./health.ts").then((m) => m.hostsHealth(a)),
+      (a) => viewMod().then((m) => m.hostsHealth(a)),
       "hosts.ts",
       "each other host's runs, or with `--health` each machine's load, disk and busiest processes",
     ),
@@ -161,13 +164,13 @@ const GROUPS = {
       "copy a campaign another machine holds into the archive, or the record of every one (--whole: the folders too)",
     ),
     loadwatch: verbOf(
-      (a) => import("./loadwatch.ts").then((m) => m.loadwatch(a)),
-      "loadwatch.ts",
+      (a) => watchMod().then((m) => m.loadwatch(a)),
+      "watch.ts",
       "each machine's CPU and load, live",
     ),
     netwatch: verbOf(
-      (a) => import("./netwatch.ts").then((m) => m.netwatch(a)),
-      "netwatch.ts",
+      (a) => watchMod().then((m) => m.netwatch(a)),
+      "watch.ts",
       "the traffic between the machines over Tailscale and its total, live",
     ),
   },

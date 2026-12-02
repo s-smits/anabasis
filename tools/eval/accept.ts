@@ -1,9 +1,7 @@
 /**
- * Reads a campaign's check program offline (Phase C). Every control of the drafted exam runs
- * through the checks twice, printing one row per check and the faults `src/kernel/acceptance.ts`
- * finds; author-computed checks stay faults until admitted (`--admit`, `--admit-authored`) and
- * judged objective items until `--admit-judge`. The reading lands as `checker.read`, and the
- * command exits 1 while a fault remains.
+ * Reads a campaign's check program offline (Phase C). Every control runs through the checks twice;
+ * author-computed checks stay faults until admitted (`--admit`, `--admit-authored`) and judged
+ * objective items until `--admit-judge`.
  *
  *   bun tools/eval/accept.ts --name <campaign> [--admit a,b | --admit-authored] [--admit-judge] [--freeze [--despite <why>]]
  */
@@ -25,8 +23,8 @@ import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "../campaign/campaign.ts";
-import { assertKnownReviewer } from "../campaign/round.ts";
-import { packControls, toolOnPath } from "../m0/stored-sweep.ts";
+import { packControls, toolOnPath } from "../campaign/exam.ts";
+import { assertKnownReviewer, type Campaign } from "../campaign/round.ts";
 
 const OPTIONS = {
   ...PACK_OPTIONS,
@@ -40,11 +38,6 @@ const OPTIONS = {
 
 type Reading = Awaited<ReturnType<typeof readChecker>>;
 
-/**
- * Appends `checker.read` and, when `freeze` holds and no fault remains or `despite` says why,
- * `contract.frozen`. This command and accepted drafts (`tools/eval/draft.ts`) share it, so every
- * reading has one schema.
- */
 export function keepReading(
   log: string,
   checker: Checker,
@@ -58,8 +51,6 @@ export function keepReading(
   },
 ): { readonly faults: readonly string[]; readonly frozen: boolean } {
   const { runs, checks, idle, unformed, rejected } = reading;
-  // The caller sets `authored` for unattended campaigns (without `--hitl`) and `judge` once judging is
-  // admitted, so those checks are admitted whatever the reading finds.
   const admitted = new Set([
     ...word.admitted,
     ...checks.flatMap(({ id, instrument }) =>
@@ -84,8 +75,6 @@ export function keepReading(
     ...keyIfDefined("notes", reading.notes.length > 0 ? [...reading.notes] : undefined),
   });
   const frozen = word.freeze && (faults.length === 0 || word.despite !== "");
-  // `openCampaign` refuses a checker that departs from an earlier freeze, so a freeze here pins the
-  // current checker; `despite` keeps the reason when it freezes over faults.
   if (frozen && frozenChecker(read(log)) === null) {
     append(log, "contract.frozen", {
       ...checker,
@@ -96,14 +85,20 @@ export function keepReading(
   return { faults, frozen };
 }
 
-export async function acceptCommand(args: readonly string[]): Promise<number> {
-  const { values } = parseArgs({ args: [...args], options: OPTIONS });
-  const campaign = await openCampaign(packNamed(values));
+export async function runAccept(
+  campaign: Campaign,
+  opts: {
+    readonly admit?: readonly string[] | undefined;
+    readonly authored?: boolean;
+    readonly judge?: boolean;
+    readonly freeze?: boolean;
+    readonly despite?: string | undefined;
+    readonly jobs?: number;
+  },
+): Promise<number> {
   const { tasks, log, checker, contract, bundle } = campaign;
   const brief = readBrief(campaign.checks);
-  const admitted = new Set(
-    (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),
-  );
+  const admitted = new Set(opts.admit);
   const unknown = [...admitted].filter(
     (id) =>
       !brief.truthChecks.some((check) => check.id === id) &&
@@ -113,7 +108,7 @@ export async function acceptCommand(args: readonly string[]): Promise<number> {
     throw new Error(`--admit names ${unknown.join(", ")}, and the check program holds no such check`);
   }
   const reviewer = openingOf(read(log))?.seats.reviewer;
-  if (values["admit-judge"] && hasJudge(contract.objective) && reviewer != null) {
+  if (opts.judge === true && hasJudge(contract.objective) && reviewer != null) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
   }
   const reading = await readChecker({
@@ -123,16 +118,15 @@ export async function acceptCommand(args: readonly string[]): Promise<number> {
     tasks,
     controls: packControls(bundle),
     found: toolOnPath(bundle),
-    width: Number(values.jobs),
+    width: opts.jobs ?? Number(OPTIONS.jobs.default),
     probes: false,
   });
-  const despite = values.despite?.trim() ?? "";
   const { faults, frozen } = keepReading(log, checker, reading, {
     admitted,
-    authored: values["admit-authored"],
-    judge: values["admit-judge"],
-    freeze: values.freeze,
-    despite,
+    authored: opts.authored === true,
+    judge: opts.judge === true,
+    freeze: opts.freeze === true,
+    despite: opts.despite?.trim() ?? "",
   });
   const { runs, checks, idle, unformed, rejected } = reading;
   console.log(`${String(runs.length)} controls twice`);
@@ -150,7 +144,7 @@ export async function acceptCommand(args: readonly string[]): Promise<number> {
   for (const fault of faults) console.log(`fault: ${fault}`);
   for (const note of reading.notes) console.log(`note: ${note}`);
   console.log(faults.length === 0 ? "no fault" : `${String(faults.length)} faults`);
-  if (values.freeze && !frozen) {
+  if (opts.freeze === true && !frozen) {
     console.log(
       "not frozen: the reading holds a fault. It is yours to freeze all the same: say why with --despite",
     );
@@ -163,6 +157,18 @@ export async function acceptCommand(args: readonly string[]): Promise<number> {
     return 0;
   }
   return faults.length === 0 ? 0 : 1;
+}
+
+async function acceptCommand(args: readonly string[]): Promise<number> {
+  const { values } = parseArgs({ args: [...args], options: OPTIONS });
+  return runAccept(await openCampaign(packNamed(values)), {
+    admit: (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),
+    authored: values["admit-authored"],
+    judge: values["admit-judge"],
+    freeze: values.freeze,
+    despite: values.despite,
+    jobs: Number(values.jobs),
+  });
 }
 
 if (import.meta.main) runtimeProcess.exitCode = await acceptCommand(Bun.argv.slice(2));

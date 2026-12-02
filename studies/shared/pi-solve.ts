@@ -39,8 +39,7 @@ import { raiseWall, timed, type Wall } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
-import { seatBackends } from "#tools/campaign/campaign.ts";
-import { modelNamed, sweepOptions } from "#tools/m0/stored-sweep.ts";
+import { modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
 
 export const TRACE_FILE = "pi-log.jsonl";
 export const RESULT_FILE = "pi-result.json";

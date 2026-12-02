@@ -13,7 +13,7 @@ unclaimed.
 Examiner runs concurrently. A comparison runs alongside the conversation with its held-out task draw
 fixed at launch, so tasks admitted later enter the next comparison; individual solves wait in the
 queue whenever the remaining budget cannot reserve additional concurrent solves (`queued`,
-`tools/campaign/host.ts`). Only ending the conversation or issuing a second `examine` call waits for an
+`tools/campaign/campaign-terms.ts`). Only ending the conversation or issuing a second `examine` call waits for an
 active Examiner. Running comparisons and promotions asynchronously eliminates the substantial idle
 waiting that occurred when those actions blocked the Builder conversation.
 

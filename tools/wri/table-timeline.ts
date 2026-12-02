@@ -17,7 +17,7 @@ import { codeOf } from "#tools/campaign/campaign.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { builderWaits, firstComparisonDelay, planOn, poolOn, waitedIn } from "#tools/runs/view.ts";
 import { printRows } from "./folds.ts";
-import { openAt } from "./launches.ts";
+import { openAt } from "./time.ts";
 
 interface Table {
   readonly decided: ScheduledAction;

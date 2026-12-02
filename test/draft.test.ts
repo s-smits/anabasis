@@ -43,9 +43,15 @@ import type { DraftAuditCase, DraftAuditFinding } from "../src/audit/draft-audit
 import type { Reader } from "../src/audit/auditor.ts";
 import { taskContentDigest } from "../src/audit/probe.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
-import { draftReading, stagedExamOf, stageExam } from "../tools/campaign/exam.ts";
+import {
+  draftReading,
+  packControls,
+  readPack,
+  stagedExamOf,
+  stageExam,
+  sweepResources,
+} from "../tools/campaign/exam.ts";
 import { ungated } from "../tools/campaign/prepare.ts";
-import { packControls, readPack, sweepResources } from "../tools/m0/stored-sweep.ts";
 import {
   call,
   draftArgs,

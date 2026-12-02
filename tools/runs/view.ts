@@ -1,37 +1,53 @@
 /**
- * `bun run runs view <name> [--level N] [--target N] [--practice N] [--past-stop "<why>"]`: a
- * campaign's setup, sessions, comparisons, climb summary, and the next action the decision table
- * selects (`decide`, `src/campaign/scheduler.ts`). Terms fall back from flags to `campaign.opened`
- * (`src/campaign/opening.ts`) to defaults, so it matches `tools/campaign/harness-builder.ts` on the same
- * log.
+ * Campaign inspection and reader replay across logs:
+ *
+ *   bun run runs view <name> [--level N] [--target N] [--practice N] [--past-stop "<why>"]
+ *   bun run runs replay [<name> ...] [--holds <commit>]... [--has <text>]...
  */
-import { epochsOf, starterReads } from "#src/campaign/climb.ts";
-import { nextAction } from "#src/campaign/scheduler.ts";
+import { type Static, Type } from "typebox";
 import { comparisonFloor, refusals, supplyOf } from "#src/campaign/admission.ts";
-import { askedOf, type Plan } from "#src/campaign/state.ts";
-import { type ScheduledAction, decidedLine, short } from "#src/campaign/move.ts";
+import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
+import { nextAction } from "#src/campaign/scheduler.ts";
+import { askedOf, type Plan } from "#src/campaign/state.ts";
 import { type Campaign, campaignOf, type Handover, openSteps } from "#src/campaign/summary.ts";
-import { type EventKind, eventsOf, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
+import { conditionsOf } from "#src/kernel/condition.ts";
+import { writtenTasks } from "#src/kernel/history.ts";
+import {
+  eachEvent,
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  read as readEvents,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
+import { lastReports } from "#src/kernel/reports.ts";
+import { taskSets } from "#src/kernel/task.ts";
 import { type Call, traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import { existsSync, statfsSync } from "#src/meta/filesystem.ts";
+import { gitText, mainTree, worktrees } from "#src/meta/git.ts";
+import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
-import { parseArgs } from "#src/meta/process.ts";
-import { gitText } from "#src/meta/git.ts";
-import { resolve } from "#src/meta/path.ts";
+import { availableParallelism, loadavg } from "#src/meta/os.ts";
+import { basename, join, resolve } from "#src/meta/path.ts";
+import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
 import { barLines, epochLine } from "../campaign/close.ts";
 import { PRACTICE } from "../campaign/prepare.ts";
 import { COMPARISON_OPTIONS } from "../campaign/round.ts";
-import { Misused, processes } from "./registry.ts";
-import { readAcross } from "./snapshots.ts";
+import { controllersOf } from "./code.ts";
+import { answerOf, asked, hosts } from "./hosts.ts";
+import { askedIn, lastLaunch, ranWith, sources } from "./receipt.ts";
+import { ARCHIVE, isCampaign, Misused, processes, runs, writers } from "./registry.ts";
+import { readableAcross, readAcross } from "./snapshots.ts";
+import { lifeOf, liveHere, runReason, runState, seatsIn } from "./state.ts";
 import { dollars } from "./summary.ts";
-import { lastLaunch } from "./receipt.ts";
-import { lifeOf } from "./diagnosis.ts";
-import { runReason, runState } from "./state.ts";
 
-/** A delay between first comparison admissibility and start longer than this is flagged. */
 const DELAY_FLAG_MS = 75 * MINUTE_MS;
 const VIEW_OPTIONS = {
   level: { type: "string" },
@@ -39,7 +55,6 @@ const VIEW_OPTIONS = {
   practice: { type: "string" },
   "past-stop": { type: "string" },
 } as const;
-
 type ViewFlags = { readonly [Flag in keyof typeof VIEW_OPTIONS]?: string | undefined };
 
 const SKIP_CLOSED: ReadonlySet<EventKind> = new Set(["solve.call", "referee.call"]);
@@ -59,7 +74,6 @@ function stateOf(step: Exclude<Handover, { readonly step: "comparison" }>, now: 
   return `active, ${plural(step.turns, "turn")}, last event at ${step.last.slice(11, 19)}Z (${plural(minutes, "minute")} ago)`;
 }
 
-/** One campaign step (Examiner, Builder, or comparison), with letter aliases from `called`. */
 function stepLine(step: Handover, now: number, called: Called): string {
   if (step.step === "examiner") {
     return row(
@@ -130,10 +144,6 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
   ];
 }
 
-/**
- * The decision table on `events` under flag overrides, recorded opening terms and defaults; shared
- * with the UI server (`packages/ui/src/server/campaigns.ts`).
- */
 export function decidedOn(events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction {
   return nextAction(events, planOn(events, values));
 }
@@ -156,7 +166,6 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
   );
 }
 
-/** `bun run runs view <name>`, by this checkout's reader after refreshing remote state. */
 export async function view(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
@@ -195,7 +204,6 @@ export async function view(args: readonly string[]): Promise<void> {
   );
 }
 
-/** Hours within `[from, to)` spent inside Builder `wait` calls. */
 export function waitedIn(waits: readonly Call[], from: string, to: string): number {
   const [start, end] = [Date.parse(from), Date.parse(to)];
   let total = 0;
@@ -213,7 +221,6 @@ export const builderWaits = (events: readonly LogEvent[]): Call[] =>
     return call?.part === "call" ? [call] : [];
   });
 
-/** Pool counts and admission blockers after the first `upTo` events. */
 export function poolOn(events: readonly LogEvent[], upTo: number) {
   const prefix = events.slice(0, upTo);
   const supply = supplyOf(prefix);
@@ -225,11 +232,6 @@ export function poolOn(events: readonly LogEvent[], upTo: number) {
   };
 }
 
-/**
- * The first log index at which comparison admission opened, the hours until the first comparison
- * started (or log end), and the share spent in Builder `wait` calls; null if admission never
- * opened.
- */
 export function firstComparisonDelay(events: readonly LogEvent[]) {
   const first = eventsOf(events, "comparison.started")[0]?.index ?? -1;
   const end = first === -1 ? events.length : first;
@@ -245,7 +247,6 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
       const level = Number(openingOf([event])?.terms.level ?? COMPARISON_OPTIONS.level.default);
       if (Number.isFinite(level) && level > 0) floor = comparisonFloor(level);
     }
-    // The pool moves with a task and the terms with the opening or a word.
     if (checkerRead && gates >= floor && /^(task|campaign)\./.test(kind) && poolOn(events, at + 1).open) {
       index = at;
       break;
@@ -257,4 +258,239 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
   const hours = (Date.parse(to) - Date.parse(from)) / HOUR_MS;
   const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waitedIn(builderWaits(events), from, to).toFixed(2)} h inside Builder waits`;
   return { index, summary, hours, long: hours * HOUR_MS >= DELAY_FLAG_MS };
+}
+
+function replayed(path: string): string {
+  const events: LogEvent[] = [];
+  let total = 0;
+  eachEvent(path, (event) => {
+    total += 1;
+    if (!TRACE_KINDS.has(event.kind)) events.push(event);
+  });
+  const sets = taskSets(events);
+  const revised = eventsOf(events, "exam.revised").at(-1)?.event.data.kind;
+  return [
+    `${String(total)} events`,
+    `${String(conditionsOf(events).size)} conditions`,
+    `${String(sets.held.length)} held out, ${String(sets.released.length)} released`,
+    `${String(writtenTasks(events).length)} written by a session`,
+    `${String(lastReports(events).length)} compared`,
+    ...(isString(revised) ? [`revised (${revised})`] : []),
+  ].join(" · ");
+}
+
+export async function replay(args: readonly string[]): Promise<void> {
+  const { asked: filter, names } = askedIn(args);
+  const asks = filter.holds.length + filter.has.length > 0;
+  const logs = (await readableAcross(names)).filter(
+    (run) => isCampaign(run) && (!asks || ranWith(run.path, run.tree, filter)),
+  );
+  let refused = 0;
+  for (const run of logs) {
+    try {
+      console.log(`${run.name}${run.seed === true ? " (a seed)" : ""}  ${replayed(run.path)}`);
+    } catch (error) {
+      refused += 1;
+      console.error(`⚠ ${run.name} in ${run.tree}: ${errorMessage(error)}`);
+    }
+  }
+  console.log(`${String(logs.length - refused)} of ${String(logs.length)} logs read`);
+  if (refused > 0) runtimeProcess.exitCode = 1;
+}
+
+export async function source(args: readonly string[]): Promise<void> {
+  const { asked: query, names } = askedIn(args);
+  if (names.length > 1) throw new Error("source takes at most one run name");
+  const asks = query.holds.length + query.has.length > 0;
+  const [name] = names;
+  if (name !== undefined) {
+    const run = await readAcross(name);
+    if (!asks || ranWith(run.path, run.tree, query)) {
+      console.log(sources(run.path, run.tree, query.holds).join("\n"));
+    }
+    return;
+  }
+  if (!asks) throw new Misused();
+  for (const run of (await readableAcross()).filter(
+    (one) => isCampaign(one) && ranWith(one.path, one.tree, query),
+  )) {
+    console.log(run.name);
+  }
+}
+
+const MAYBE_NUMBER = Type.Union([Type.Number(), Type.Null()]);
+const HEALTH = Type.Object({
+  load: Type.Number(),
+  cores: Type.Number(),
+  performanceCores: MAYBE_NUMBER,
+  charger: Type.String(),
+  freeGiB: Type.Number(),
+  freePct: Type.Number(),
+  sizes: Type.Record(Type.String(), MAYBE_NUMBER),
+  bun: Type.String(),
+  commit: Type.String(),
+  ready: Type.Boolean(),
+  live: Type.Array(
+    Type.Object({
+      name: Type.String(),
+      login: Type.Union([Type.String(), Type.Null()]),
+      host: Type.String(),
+    }),
+  ),
+  busiest: Type.Array(
+    Type.Object({
+      pid: Type.Number(),
+      cpu: Type.Number(),
+      command: Type.String(),
+      run: Type.Union([Type.String(), Type.Null()]),
+    }),
+  ),
+});
+type Health = Static<typeof HEALTH>;
+
+function probe(command: readonly string[]): string | null {
+  try {
+    return zeroExitText(runSync([...command], { timeout: 20_000 }));
+  } catch {
+    return null;
+  }
+}
+
+function sizesHere(main: string, controllers: string): Record<string, number | null> {
+  const areas = [
+    { name: ".ana", paths: [join(main, ".ana")] },
+    { name: "archive", paths: [join(main, ARCHIVE)] },
+    { name: "controllers", paths: [controllers] },
+    {
+      name: "other worktrees",
+      paths: worktrees(main).filter((tree) => tree !== main && !tree.startsWith(`${controllers}/`)),
+    },
+  ];
+  return Object.fromEntries(
+    areas.map((area) => {
+      const paths = area.paths.filter(existsSync);
+      const output = paths.length === 0 ? "" : probe(["du", "-sk", ...paths]);
+      return [
+        area.name,
+        output === null
+          ? null
+          : output.split("\n").reduce((sum, line) => sum + Number(/^(\d+)\s/.exec(line)?.[1] ?? 0), 0),
+      ];
+    }),
+  );
+}
+
+function processesHere(): Pick<Health, "live" | "busiest"> {
+  const table = probe(["ps", "-axww", "-o", "pid=,ppid=,pcpu=,args="]);
+  if (table === null) throw new Error("cannot inspect the busiest processes");
+  const rows = table.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(.+)$/.exec(line);
+    return match === null
+      ? []
+      : [
+          {
+            pid: Number(match[1]),
+            parent: Number(match[2]),
+            cpu: Number(match[3]),
+            args: (match[4] ?? "").split(/\s+/),
+          },
+        ];
+  });
+  const running = processes(rows.map((proc) => `${String(proc.pid)} ${proc.args.join(" ")}`));
+  const owners = new Map(
+    runs().flatMap((run) => writers(run, running).map((writer) => [writer.pid, run.name] as const)),
+  );
+  for (const proc of rows) {
+    const [seat] = seatsIn([proc], "here");
+    if (seat !== undefined) owners.set(proc.pid, seat.name);
+  }
+  const parents = new Map(rows.map((proc) => [proc.pid, proc.parent]));
+  const busiest = rows
+    .toSorted((a, b) => b.cpu - a.cpu)
+    .slice(0, 3)
+    .map((proc) => {
+      const seen = new Set<number>();
+      let pid = proc.pid;
+      while (!owners.has(pid) && parents.has(pid) && !seen.has(pid)) {
+        seen.add(pid);
+        pid = parents.get(pid) ?? 0;
+      }
+      return {
+        pid: proc.pid,
+        cpu: proc.cpu,
+        command: basename(proc.args[0] ?? "?"),
+        run: owners.get(pid) ?? null,
+      };
+    });
+  return { live: liveHere("here", running), busiest };
+}
+
+function healthHere(): Health {
+  const main = mainTree(runtimeProcess.cwd());
+  const controllers = controllersOf(main);
+  const disk = statfsSync(main);
+  const commit = gitText(runtimeProcess.cwd(), "rev-parse", "HEAD");
+  const power = probe(["pmset", "-g", "ac"]);
+  const performanceCores = probe(["sysctl", "-n", "hw.perflevel0.physicalcpu"]);
+  return {
+    load: loadavg()[0] ?? 0,
+    cores: availableParallelism(),
+    performanceCores:
+      performanceCores !== null && /^\d+$/.test(performanceCores) ? Number(performanceCores) : null,
+    charger: power === null ? "not reported by this OS" : (/Wattage = \S+/.exec(power)?.[0] ?? "no charger"),
+    freeGiB: (disk.bavail * disk.bsize) / 2 ** 30,
+    freePct: (100 * disk.bavail) / Math.max(1, disk.blocks),
+    sizes: sizesHere(main, controllers),
+    bun: Bun.version,
+    commit,
+    ready:
+      existsSync(join(runtimeProcess.cwd(), "node_modules")) &&
+      (runtimeProcess.cwd() !== join(controllers, commit) ||
+        existsSync(join(controllers, `${commit}.ready`))),
+    ...processesHere(),
+  };
+}
+
+function healthLines(reading: Health): string[] {
+  return [
+    `${reading.load > reading.cores ? "⚠ " : ""}load ${reading.load.toFixed(1)}/${String(reading.cores)} cores; performance cores ${String(reading.performanceCores ?? "not reported")}`,
+    `charger: ${reading.charger.replaceAll(/\s+/g, " ")}`,
+    `${reading.freePct < 10 ? "⚠ " : ""}disk ${reading.freeGiB.toFixed(1)} GiB free (${reading.freePct.toFixed(1)}%)`,
+    `sizes: ${Object.entries(reading.sizes)
+      .map(([name, size]) => `${name} ${size === null ? "unavailable" : `${(size / 1024).toFixed(1)} MiB`}`)
+      .join("; ")}`,
+    `Bun ${reading.bun}; controller ${reading.commit.slice(0, 9)} ${reading.ready ? "ready" : "not ready"}`,
+    `live campaigns and seats: ${reading.live.map((run) => `${run.name}${run.login === null ? "" : ` (login ${run.login})`}`).join(", ") || "none"}`,
+    ...reading.busiest.map(
+      (proc) =>
+        `cpu ${proc.cpu.toFixed(1)}% pid ${String(proc.pid)} ${proc.command}; run ${proc.run ?? "unassigned"}`,
+    ),
+  ];
+}
+
+export async function hostsHealth(args: readonly string[]): Promise<void> {
+  if (!args.includes("--health")) return await hosts(args);
+  const { values } = parseArgs({
+    args: [...args],
+    options: { health: { type: "boolean" }, here: { type: "boolean" } },
+  });
+  if (values.here === true) return console.log(capturedJsonStringify(healthHere()));
+  const away = asked(["hosts", "--health", "--here"]);
+  try {
+    console.log(`── here\n${healthLines(healthHere()).join("\n")}`);
+  } catch (error) {
+    console.error(`here: health unavailable: ${errorMessage(error)}`);
+    runtimeProcess.exitCode = 1;
+  }
+  for (const { host, lines, elapsedMs } of await away) {
+    console.log(`── ${host.name} (${(elapsedMs / 1000).toFixed(1)} s)`);
+    try {
+      const reading = answerOf(HEALTH, lines);
+      if (reading === null) throw new Error("no valid health answer");
+      console.log(healthLines(reading).join("\n"));
+    } catch (error) {
+      console.error(`${host.name}: health unavailable: ${errorMessage(error)}`);
+      runtimeProcess.exitCode = 1;
+    }
+  }
 }

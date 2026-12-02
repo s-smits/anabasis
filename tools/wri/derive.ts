@@ -73,6 +73,7 @@ interface About {
   /** Whether it finds its campaign by name, reading whichever log the registry gives that name
    *  (`readerOutput`). */
   readonly named?: boolean;
+  readonly embeds?: boolean;
   /** The events whose arrival makes its answer worth a look's lines; a reader without them runs in
    *  `derive` only. */
   readonly at?: readonly EventKind[];
@@ -447,6 +448,17 @@ export const READERS: readonly Reader[] = [
   },
   at(
     {
+      name: "semantics",
+      embeds: true,
+      answers:
+        "quantised CLS semantic clustering over tasks (centred novelty and cross-family clones), Auditor rulings (split and restated defects), and solver tool error modes by harness",
+      args: (log) => ["tools/wri/semantics.ts", log],
+    },
+    [EXAMINED, REPORTED, PROMOTED, ENDED],
+    /^(?:semantics:|split ruling:|cross-family clone:|harness-only error:)/,
+  ),
+  at(
+    {
       name: "names",
       answers: "where a kept harness's own files name a task or copy six words of its public input",
       read: ({ log, events }) => nameRows(events, join(dirname(log), "states")),
@@ -494,13 +506,23 @@ function namedLog(name: string, repo: string): string | null {
   }
 }
 
+export const readersFor = (noEmbed: boolean): readonly Reader[] =>
+  noEmbed ? READERS.filter((reader) => reader.embeds !== true) : READERS;
+
 async function ownProcess(reader: OwnProcess, { log, repo }: Source, timeout: number) {
-  const { PATH, HOME } = runtimeProcess.env;
+  const { PATH, HOME, ANA_EMBED_HOME, ANA_SEMANTICS_NO_INSTALL, ANA_SEMANTICS_THREADS } = runtimeProcess.env;
   const { size } = Bun.file(log);
   const ran = await runCaptured([capturedExecPath, ...reader.args(log, repo)], {
     cwd: repo,
     timeout,
-    env: { ...keyIfDefined("PATH", PATH), ...keyIfDefined("HOME", HOME), ANA_HOP: "1" },
+    env: {
+      ...keyIfDefined("PATH", PATH),
+      ...keyIfDefined("HOME", HOME),
+      ...keyIfDefined("ANA_EMBED_HOME", ANA_EMBED_HOME),
+      ...keyIfDefined("ANA_SEMANTICS_NO_INSTALL", ANA_SEMANTICS_NO_INSTALL),
+      ...keyIfDefined("ANA_SEMANTICS_THREADS", ANA_SEMANTICS_THREADS),
+      ANA_HOP: "1",
+    },
   });
   const ok = ran.exitCode === 0;
   const ending = ok ? "" : `\n-- ${reader.name} ended ${ran.signal ?? `with exit ${String(ran.exitCode)}`}\n`;

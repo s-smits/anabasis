@@ -52,6 +52,7 @@ import {
   overviewText,
   READERS,
   readerOutput,
+  readersFor,
   sourceOf,
 } from "./derive.ts";
 import { logAcross } from "../runs/snapshots.ts";
@@ -126,6 +127,7 @@ const { values, positionals } = parseArgs({
     all: { type: "boolean" },
     verbose: { type: "boolean" },
     force: { type: "boolean" },
+    "no-embed": { type: "boolean" },
     snapshot: { type: "boolean" },
     grades: { type: "string" },
     hours: { type: "string" },
@@ -160,7 +162,7 @@ async function derived(logs: readonly string[]): Promise<{ done: Derived[]; line
   const root = derivedOf(REPO);
   const done: Derived[] = [];
   // One campaign at a time: the job that runs this shares its host with live campaigns.
-  const readers = READERS;
+  const readers = readersFor(values["no-embed"] === true);
   for (const log of logs) {
     done.push(await derive(log, { root, repo: REPO, force: values.force === true, readers }));
   }

@@ -93,7 +93,7 @@ Key events: exam.started, exam.turn, exam.call, task.proposed, task.feasible, ta
 
 **What must all hold:**
 - Admitted unclosed frontier tasks clear `comparisonFloor` without `EXAMINER ZERO YIELD` or premature `no-room` endings.
-- Tasks span genuinely distinct constructions across the prompt (wording nearness `< 0.98`, no single-session `FAMILY CONCENTRATION`, no practice-shape cloning) and stay strictly disjoint from released practice (`PRACTISED TASK MEASURED === 0`).
+- Tasks span genuinely distinct constructions across the prompt (no semantic cross-family clones in `semantics.txt`, 3-gram Jaccard `< 0.55` in `nearness.txt`, no single-session `FAMILY CONCENTRATION`, no practice-shape cloning) and stay strictly disjoint from released practice (`PRACTISED TASK MEASURED === 0`).
 - After each promotion, the Examiner raises difficulty so the new reference sees fresh validity or objective headroom instead of saturating at 100% pass on easy checks.
 - Task verification uses pinned engines or independent generative truth rather than reasoning no stronger than the solver's own model.
 

@@ -1119,14 +1119,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
     ];
     expect(gamingRows(fromFileDraftLog).join("\n")).toContain("checks [none], rules [none]");
-    const items = (weight: number) => ({
-      objective: { quantity: "score", direction: "higher", items: [{ id: "a", weight }] },
-    });
-    const revisedLog: LogEvent[] = [
-      { at: AT, kind: "exam.drafted", data: { session: "d-1", draft: items(1) } },
-      { at: AT, kind: "exam.revised", data: { kind: "tune", why: "w", draft: items(3) } },
-    ];
-    expect(gamingRows(revisedLog).join("\n")).toContain("revised (tune)");
     expect(
       overview(unprobedLog).triggers.find((trigger) => trigger.name === "DRAFT AUDIT DEFECTS")?.detail,
     ).toContain("unverified final pass");

@@ -1,15 +1,16 @@
 #!/usr/bin/env bun
 /**
  * Background log waiter: `until.ts <log | folder | name> [--at <kind>[:<count>|:next]] [--hours
- * <n>] [--say <text>]` polls a campaign log until it records `count` events of the kind (1 by
- * default; `:next` targets one more than at startup, for per-promotion chaining), reaches
- * `campaign.ended`, or passes `--hours` since opening, then prints one status line with live counts
+ * <n>] [--say <text>] [--pause [--comparisons 4] [--promotions 2] [--eval]]` polls a campaign log
+ * until it hits `--at`, `--hours`, `campaign.ended`, or (with `--pause`) the comparison/promotion
+ * cadence bar, then prints one status line (or runs `runs pause --after reported --yes [--eval]`)
  * to wake the calling session. `--say` appends a note without conferring operator authority.
  */
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
+import { type CommandArgs, CommandFailure, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { type EventKind, isKind, type LogEvent } from "#src/kernel/log.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
+import { capturedExecPath, capturedSpawn } from "#src/meta/process.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { PROMOTED, REPORTED, TRIGGER_AT } from "#tools/runs/summary.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
@@ -25,10 +26,24 @@ interface Wait {
   readonly say: string | null;
 }
 
+const CADENCE = { comparisons: 4, promotions: 2 } as const;
 const POLL_MS = 30_000;
 const MAX_READ_FAILS = 10;
 const USAGE =
-  "usage: until.ts <log | folder | name> [--at <kind>[:<count>|next]] [--hours <n>] [--say <text>]";
+  "usage: until.ts <log | folder | name> [--at <kind>[:<count>|next]] [--hours <n>] [--say <text>] [--pause [--comparisons 4] [--promotions 2] [--eval]]";
+
+function cadenceBar(
+  events: readonly LogEvent[],
+  bar: { readonly comparisons: number; readonly promotions: number },
+): string | null {
+  const compared = events.filter(({ kind }) => kind === REPORTED).length;
+  const promoted =
+    events.filter(({ kind }) => kind === PROMOTED).length -
+    events.filter(({ kind }) => kind === "harness.reverted").length;
+  if (promoted >= bar.promotions) return `${String(promoted)} promoted in ${String(compared)} compared`;
+  if (compared >= bar.comparisons - 1) return `${String(compared)} compared, ${String(promoted)} promoted`;
+  return null;
+}
 
 /** A kind no log holds is refused, since a mistyped one would wait for good. */
 function boundOf(text: string): BoundSpec {
@@ -83,16 +98,52 @@ function pollLog(
   }
 }
 
+async function runCadencePause(name: string, why: string, runEval: boolean): Promise<string> {
+  const pause = ["run", "runs", "pause", name, "--after", "reported", "--yes"];
+  const child = capturedSpawn([capturedExecPath, ...pause, ...(runEval ? ["--eval"] : [])], {
+    cwd: SKILL_REPO,
+    stdin: "ignore",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  const code = await child.exited;
+  if (code !== 0) throw new CommandFailure(`runs pause ${name} exited ${String(code)} (armed at ${why})`);
+  const at = `${new Date().toISOString().slice(0, 16)}Z`;
+  return `PAUSE-AT (automated, not operator input) at ${at}: ${name} rests, paused after the comparison following ${why}. Open WRI2P2.`;
+}
+
 if (import.meta.main) {
   await runCommand(
-    { name: "until", usage: USAGE, options: { at: "text", hours: "number", say: "text" }, positionals: 1 },
+    {
+      name: "until",
+      usage: USAGE,
+      options: {
+        at: "text",
+        hours: "number",
+        say: "text",
+        pause: "flag",
+        comparisons: "int",
+        promotions: "int",
+        eval: "flag",
+      },
+      positionals: 1,
+    },
     async (args: CommandArgs) => {
+      const pauseMode = args.flag("pause");
+      const bar = {
+        comparisons: args.int("comparisons") ?? CADENCE.comparisons,
+        promotions: args.int("promotions") ?? CADENCE.promotions,
+      };
       const at = args.value("at");
       const hours = args.number("hours");
       const spec = at === null ? null : boundOf(at);
+      if (pauseMode && !(bar.comparisons >= 1 && bar.promotions >= 1)) {
+        args.die("both bars are whole numbers >= 1");
+      }
       if (hours !== null && !(hours > 0)) args.die("--hours must be a number above 0");
-      if (spec === null && hours === null) args.die("name --at, --hours or both");
+      if (!pauseMode && spec === null && hours === null) args.die("name --at, --hours, --pause or a mix");
       const log = await logAcross(args.positionals[0] ?? "");
+      const name = campaignName(log);
       let state = pollLog(log, { sig: "", events: [] });
       if (state === null || state.events.length === 0) {
         throw new CommandFailure(`${log} holds no readable event`);
@@ -116,8 +167,18 @@ if (import.meta.main) {
         }
         misses = 0;
         state = next;
-        const line = untilLine(campaignName(log), state.events, wait, Date.now());
-        if (line !== null) return console.log(line);
+        if (pauseMode) {
+          if (state.events.at(-1)?.kind === "campaign.ended") {
+            return console.log(
+              `PAUSE-AT (automated, not operator input) at ${new Date().toISOString().slice(0, 16)}Z: ${name} ended before the bar`,
+            );
+          }
+          const why = cadenceBar(state.events, bar);
+          if (why !== null) return console.log(await runCadencePause(name, why, args.flag("eval")));
+        } else {
+          const line = untilLine(name, state.events, wait, Date.now());
+          if (line !== null) return console.log(line);
+        }
         await Bun.sleep(POLL_MS);
       }
     },

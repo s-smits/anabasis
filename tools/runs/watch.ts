@@ -67,7 +67,7 @@ function paint(lines: readonly string[], before: readonly string[]): void {
 }
 
 /** The interval the first positional names in seconds, `fallback` without one; misuse past it. */
-export function secondsOf(positionals: readonly string[], fallback: string, name: string): number {
+function secondsOf(positionals: readonly string[], fallback: string, name: string): number {
   const [given = fallback, extra] = positionals;
   const seconds = Number(given);
   if (extra !== undefined) {
@@ -81,7 +81,7 @@ export function secondsOf(positionals: readonly string[], fallback: string, name
 
 /** On ctrl-c or a kill, end every watched connection, run `last`, then exit; the same for a caller
  *  that calls the returned function. */
-export function endingOn(watched: readonly { child: Bun.Subprocess | null }[], last = () => {}): () => never {
+function endingOn(watched: readonly { child: Bun.Subprocess | null }[], last = () => {}): () => never {
   const quit = (): never => {
     for (const { child } of watched) if (child !== null) killProcessGroup(child, "SIGKILL");
     last();

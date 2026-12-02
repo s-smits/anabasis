@@ -4,7 +4,7 @@ import { asRecord, type JsonObject, type JsonValue, isString } from "../meta/jso
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
-import { DELIVERABLES, fileRowBytes, TASK_FILES } from "./answer-files.ts";
+import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from "./answer-files.ts";
 import type { Contract } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import {
@@ -116,6 +116,9 @@ function publicFilesFault(publicInput: JsonValue): string | null {
     const path = row?.path;
     if (isString(path) && path.startsWith(`${TASK_FILES}/`)) {
       return `file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`;
+    }
+    if (isString(path) && isReservedWorkspacePath(path)) {
+      return `file ${path} collides with a reserved workspace host path`;
     }
     if (row === null || !("text" in row || "base64" in row || "entries" in row)) continue;
     const bytes = fileRowBytes(row);

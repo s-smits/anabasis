@@ -136,7 +136,22 @@ describe("the shape check", () => {
         reason: matching(fact),
       });
     }
-    const named = { gapM: 4, files: [{ path: "public/load.csv" }, { path: "files/public/files.csv" }] };
+    for (const reserved of [
+      "public/load.csv",
+      "PUBLIC/task.json",
+      "answer.json",
+      "ANSWER.JSON",
+      "answer.json/data.csv",
+      "deliverables/out.csv",
+    ]) {
+      expect(
+        packageGate(CONTRACT, pkg({ publicInput: { gapM: 4, files: [{ path: reserved }] } })),
+      ).toMatchObject({ outcome: "refused", reason: matching(/reserved workspace host path/u) });
+    }
+    const named = {
+      gapM: 4,
+      files: [{ path: "inputs/public/load.csv" }, { path: "files/public/files.csv" }],
+    };
     expect(packageGate(CONTRACT, pkg({ publicInput: named }))).toEqual({ outcome: "passed" });
   });
 });

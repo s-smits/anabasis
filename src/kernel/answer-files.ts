@@ -31,7 +31,19 @@ export interface FileManifest {
 const SHOWN_BYTES = 4096;
 const NAME_BYTES = 255;
 
+export const ANSWER_FILE = "answer.json";
 export const DELIVERABLES = { folder: "deliverables", count: 64, bytes: 16 * 1024 * 1024 };
+export function isReservedWorkspacePath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return (
+    lower === "public" ||
+    lower.startsWith("public/") ||
+    lower === DELIVERABLES.folder ||
+    lower.startsWith(`${DELIVERABLES.folder}/`) ||
+    lower === ANSWER_FILE ||
+    lower.startsWith(`${ANSWER_FILE}/`)
+  );
+}
 export const TASK_FILES = "public/files";
 
 function filing(): (path: string, bytes: Buffer) => AnswerFile {

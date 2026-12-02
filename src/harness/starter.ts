@@ -62,7 +62,7 @@ A solver is pi's coding agent behind a command wall. The host reads three paths 
 
 ## What every solver receives in campaign tasks
 
-Home contains \`public/task.json\`, \`public/files/\`, \`public/resources/\`, and \`public/answer-format.json\`. The solver writes \`answer.json\` (and any requested \`deliverables/\`) and calls \`submit\`.
+Home holds task input files directly in the working directory (\`./\`), matching exported workspaces, alongside \`public/task.json\`, \`public/resources/\`, and \`public/answer-format.json\`. The solver writes deliverables in the working directory (or under \`deliverables/\` if requested), writes \`answer.json\`, and calls \`submit\`.
 
 ## Designing tools that transfer (.toolchain/)
 

@@ -6,23 +6,25 @@ import {
   type ToolExecutionResult,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type TSchema, Type } from "typebox";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import { type AnswerFile, capturedFiles, DELIVERABLES } from "../kernel/answer-files.ts";
+import {
+  ANSWER_FILE,
+  type AnswerFile,
+  capturedFiles,
+  DELIVERABLES,
+  isReservedWorkspacePath,
+} from "../kernel/answer-files.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
-import { rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { canonicalJson, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { type AgentTool, textsOf } from "../agent/session.ts";
-import { shellQuote } from "../sandbox/isolation.ts";
-import { toolchainPathDirs } from "../sandbox/policy.ts";
-import CAPTURE from "./capture-answer.py" with { type: "text" };
-import type { WallExec } from "./coding.ts";
 
 export interface PublicResource {
   readonly name: string;
@@ -36,12 +38,11 @@ export interface Desk {
   flagged: string | undefined;
 }
 
-export const ANSWER_FILE = "answer.json";
+export { ANSWER_FILE };
 export const ANSWER_FORMAT_FILE = "public/answer-format.json";
 const ANSWER_MAX_BYTES = 1024 * 1024;
-const MISSING = 44;
-const CAPTURED = "ana-capture:";
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
+const SKIP_DIRS = new Set(["node_modules", "__pycache__", "venv"]);
 const SUBMIT_PARAMETERS = Type.Object({
   malformed: Type.Optional(
     Type.String({
@@ -58,13 +59,13 @@ export function publicResource(name: string, content: JsonValue): PublicResource
   return { name, content, digest: sha256(canonicalJson({ schema: "public-resource/v1", name, content })) };
 }
 
-function answerIn(bytes: Buffer, contract: Contract): { answer: JsonValue } | { fault: string } {
+function answerIn(bytes: Uint8Array, contract: Contract): { answer: JsonValue } | { fault: string } {
   if (bytes.length > ANSWER_MAX_BYTES) {
     return { fault: `is larger than the ${String(ANSWER_MAX_BYTES)} bytes an answer may hold` };
   }
   let answer: JsonValue;
   try {
-    answer = capturedJsonParse(bytes.toString("utf8"));
+    answer = capturedJsonParse(Buffer.from(bytes).toString("utf8"));
   } catch (error) {
     return { fault: `is not JSON: ${errorMessage(error)}` };
   }
@@ -72,43 +73,180 @@ function answerIn(bytes: Buffer, contract: Contract): { answer: JsonValue } | { 
   return fault === null ? { answer } : { fault: `does not follow the answer format: ${fault}` };
 }
 
-const CAPTURER = Bun.which("python3", { PATH: toolchainPathDirs().join(":") });
+async function readBoundedFile(
+  env: ExecutionEnv,
+  path: string,
+  limit: number,
+  options: { readonly strict: boolean; readonly size?: number },
+  context: Context,
+): Promise<
+  | { readonly bytes: Uint8Array }
+  | { readonly missing?: true; readonly skipped?: true; readonly fault: string }
+> {
+  if (options.strict && options.size !== undefined && options.size > limit) {
+    return { fault: `${path} is larger than the ${String(limit)} bytes allowed` };
+  }
+  const opened = await env.openBinaryReader(path, options.strict ? { noFollow: true } : undefined, context);
+  if (!opened.ok) {
+    if (opened.error.code === "not_found") return { missing: true, fault: opened.error.message };
+    if (opened.error.code === "permission_denied") return { skipped: true, fault: opened.error.message };
+    return { fault: opened.error.message };
+  }
+  try {
+    const info = await opened.value.info(context);
+    if (!info.ok) return { fault: info.error.message };
+    if (info.value.kind !== "file") return { fault: `${path} is not a regular file` };
+    if (options.strict && info.value.size > limit) {
+      return { fault: `${path} is larger than the ${String(limit)} bytes allowed` };
+    }
+    const read = await opened.value.read(0, options.strict ? limit + 1 : limit, context);
+    if (!read.ok) return { fault: read.error.message };
+    if (options.strict && read.value.length > limit) {
+      return { fault: `${path} is larger than the ${String(limit)} bytes allowed` };
+    }
+    return { bytes: read.value };
+  } finally {
+    await opened.value.close(context);
+  }
+}
 
-export function submitTool(desk: Desk, contract: Contract, home: string, exec: WallExec): AgentTool {
+interface WalkState {
+  readonly env: ExecutionEnv;
+  readonly context: Context;
+  readonly rootMode: boolean;
+  readonly rootCanonical: string | null;
+  readonly seeded: Readonly<Record<string, string>>;
+  readonly files: JsonObject[];
+  remaining: number;
+}
+
+const skipRootEntry = (prefix: string, name: string): boolean =>
+  name.startsWith(".") || SKIP_DIRS.has(name) || (prefix === "" && isReservedWorkspacePath(name));
+
+async function captureOneFile(
+  state: WalkState,
+  fsPath: string,
+  rel: string,
+  size: number,
+): Promise<string | null> {
+  const isSeeded = state.rootMode && state.seeded[rel] !== undefined;
+  const limit = isSeeded ? DELIVERABLES.bytes : state.remaining;
+  const read = await readBoundedFile(state.env, fsPath, limit, { strict: true, size }, state.context);
+  if ("fault" in read) return state.rootMode && read.skipped === true ? null : read.fault;
+  if (isSeeded && sha256(read.bytes) === state.seeded[rel]) return null;
+  if (read.bytes.length > state.remaining) {
+    return `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
+  }
+  if (state.files.length >= DELIVERABLES.count) {
+    return `the folder holds more than ${String(DELIVERABLES.count)} files`;
+  }
+  state.remaining -= read.bytes.length;
+  state.files.push({ path: rel, base64: Buffer.from(read.bytes).toString("base64") });
+  return null;
+}
+
+async function verifyStrictDir(state: WalkState, fsPath: string, rel: string): Promise<string | null> {
+  if (state.rootCanonical === null) return null;
+  const info = await state.env.fileInfo(fsPath, state.context);
+  if (!info.ok || info.value.kind !== "directory") {
+    return `${rel} is a symlink or is not a regular file or directory`;
+  }
+  const real = await state.env.canonicalPath(fsPath, state.context);
+  if (!real.ok || real.value !== `${state.rootCanonical}/${rel}`) {
+    return `${rel} is a symlink or is not a regular file or directory`;
+  }
+  return null;
+}
+
+async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise<string | null> {
+  const listed = await state.env.listDir(fsDir, state.context);
+  if (!listed.ok) {
+    return state.rootMode && listed.error.code === "permission_denied" ? null : listed.error.message;
+  }
+  const entries = listed.value.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const { name, kind, size } of entries) {
+    if (state.rootMode && skipRootEntry(prefix, name)) continue;
+    if (name.includes("\\")) return `${name} holds a backslash, which no deliverable path may`;
+    const rel = prefix === "" ? name : `${prefix}/${name}`;
+    const fsPath = `${fsDir}/${name}`;
+    if (kind === "directory") {
+      const fault = (await verifyStrictDir(state, fsPath, rel)) ?? (await walkDir(state, fsPath, rel));
+      if (fault !== null) return fault;
+    } else if (kind === "file") {
+      const fault = await captureOneFile(state, fsPath, rel, size);
+      if (fault !== null) return fault;
+    } else if (!state.rootMode) {
+      return `${rel} is a symlink or is not a regular file or directory`;
+    }
+  }
+  return null;
+}
+
+async function captureDeliverables(
+  env: ExecutionEnv,
+  seeded: Readonly<Record<string, string>>,
+  context: Context,
+): Promise<{ readonly files: readonly AnswerFile[] } | { readonly fault: string }> {
+  const folder = await env.fileInfo(DELIVERABLES.folder, context);
+  let useFolder = false;
+  let rootCanonical: string | null = null;
+  if (folder.ok) {
+    if (folder.value.kind !== "directory") {
+      return { fault: `${DELIVERABLES.folder} is a symlink or is not a directory` };
+    }
+    const entries = await env.listDir(DELIVERABLES.folder, context);
+    if (!entries.ok) return { fault: entries.error.message };
+    if (entries.value.length > 0) {
+      const real = await env.canonicalPath(DELIVERABLES.folder, context);
+      if (!real.ok) return { fault: real.error.message };
+      useFolder = true;
+      rootCanonical = real.value;
+    }
+  } else if (folder.error.code !== "not_found") {
+    return { fault: folder.error.message };
+  }
+  const state: WalkState = {
+    env,
+    context,
+    rootMode: !useFolder,
+    rootCanonical,
+    seeded,
+    files: [],
+    remaining: DELIVERABLES.bytes,
+  };
+  const fault = await walkDir(state, useFolder ? DELIVERABLES.folder : ".", "");
+  return fault === null ? { files: capturedFiles(state.files) } : { fault };
+}
+
+export function submitTool(
+  desk: Desk,
+  contract: Contract,
+  seeded: Readonly<Record<string, string>> = {},
+): AgentTool {
   return tool({
     name: "submit",
-    description: `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular files under ${DELIVERABLES.folder}/, at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing symlinks, special files and excess files or bytes with a reason; an absent folder supplies no files. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`,
+    description: `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing symlinks in ${DELIVERABLES.folder}/, special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`,
     parameters: SUBMIT_PARAMETERS,
-    execute: async ({ malformed }, _api, context) => {
+    execute: async ({ malformed }, api, context) => {
       if (desk.submitted !== undefined) return ending(text("Submitted."));
       const why = malformed?.trim() ?? "";
       desk.flagged ??= why === "" ? undefined : why;
       if (desk.flagged !== undefined) return ending(text("Flagged."));
-      if (CAPTURER === null) {
-        throw new Error("submit finds no python3 on the host's own tool path to capture with");
-      }
-      const { exitCode, output } = await exec(
-        `${shellQuote(CAPTURER)} -I -c ${shellQuote(CAPTURE)} ${shellQuote(home)} ${ANSWER_FILE} ${String(ANSWER_MAX_BYTES + 1)} ${DELIVERABLES.folder} ${String(DELIVERABLES.count)} ${String(DELIVERABLES.bytes)}`,
-        { signal: context.abortSignal },
-      );
-      if (exitCode === MISSING) {
+      const { env } = api;
+      if (env === undefined) throw new Error("submit requires an execution environment");
+      const raw = await readBoundedFile(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, { strict: false }, context);
+      if ("fault" in raw) {
         return text(
-          `Submit blocked: there is no ${ANSWER_FILE} in your working directory. Write your answer there as JSON, in the format ${ANSWER_FORMAT_FILE} gives, then submit again.`,
+          raw.missing === true
+            ? `Submit blocked: there is no ${ANSWER_FILE} in your working directory. Write your answer there as JSON, in the format ${ANSWER_FORMAT_FILE} gives, then submit again.`
+            : `Submit blocked: submission could not be read: ${raw.fault}`,
         );
       }
-      if (exitCode !== 0) {
-        return text(`Submit blocked: submission could not be read: ${output.toString("utf8").trim()}`);
-      }
-      const said = output
-        .toString("utf8")
-        .split("\n")
-        .findLast((line) => line.startsWith(CAPTURED));
-      const capture = asRecord(capturedJsonParse(said?.slice(CAPTURED.length) ?? "null"));
-      if (!isString(capture?.answer)) throw new Error("invalid answer capture");
-      const read = answerIn(Buffer.from(capture.answer, "base64"), contract);
+      const read = answerIn(raw.bytes, contract);
       if ("fault" in read) return text(`Submit blocked: ${ANSWER_FILE} ${read.fault}`);
-      const files = capturedFiles(capture.files);
-      if (files.length > 0) desk.files = files;
+      const captured = await captureDeliverables(env, seeded, context);
+      if ("fault" in captured) return text(`Submit blocked: submission could not be read: ${captured.fault}`);
+      if (captured.files.length > 0) desk.files = captured.files;
       desk.submitted = read.answer;
       return ending(text("Submitted.", { answerDigest: hashJsonValue(read.answer) }));
     },
@@ -158,13 +296,13 @@ async function spill(value: string, name: string, api: ToolExecutionApi, context
     context,
   );
   if (created?.ok !== true) return undefined;
-  try {
-    rmSync(created.value, { force: true });
-    writeFileSync(created.value, value, { flag: "wx" });
-    return created.value;
-  } catch {
-    return undefined;
+  const info = await api.env?.fileInfo(created.value, context);
+  if (info?.ok === true && info.value.kind === "symlink") {
+    const removed = await api.env?.remove(created.value, { force: true }, context);
+    if (removed?.ok !== true) return undefined;
   }
+  const written = await api.env?.writeFile(created.value, value, context);
+  return written?.ok === true ? created.value : undefined;
 }
 
 export function ending<Result extends ToolExecutionResult>(result: Result): Result {

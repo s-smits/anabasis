@@ -16,7 +16,7 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { CODING_TOOLS, codingTools, prepareImage, wallExec } from "../src/tools/coding.ts";
+import { CODING_TOOLS, codingTools, prepareImage } from "../src/tools/coding.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
 import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
@@ -104,9 +104,6 @@ describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () 
       const result = await call("bash", { command });
       expect(result.isError === true).toBe(false);
       expect(result.text).toBe("bash-ok\n");
-      const launched = await wallExec(wall)(command);
-      expect(launched.exitCode).toBe(0);
-      expect(launched.output.toString("utf8")).toBe("bash-ok\n");
 
       const secret = join(repo, "canary");
       writeFileSync(secret, "hidden-canary");

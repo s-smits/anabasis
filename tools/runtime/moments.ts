@@ -67,8 +67,7 @@ const ROUTES: readonly Route[] = [
       ["pause or eviction thresholds", "decision-points"],
       ["comparison or external-bench diagnosis", "comparison-review"],
       ["cross-solver evaluation", "compare-systems"],
-      ["archiving a run", "zip-run"],
-      ["external review bundle", "oracle-handover"],
+      ["archiving a run or an external review bundle", "oracle-handover"],
     ],
   },
   {

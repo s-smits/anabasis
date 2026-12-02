@@ -73,4 +73,4 @@ When testing specific candidate improvements or open dilemmas on top of standard
 - Deep comparison or external-bench diagnosis: [comparison-review](../comparison-review/SKILL.md), [compare-systems](../compare-systems/SKILL.md)
 - Examiner difficulty calibration or harness inspection: [examiner-complexity](../examiner-complexity/SKILL.md), [harness-audit](../harness-audit/SKILL.md)
 - Model-free path rehearsal & whole-codebase audit: [system-path-simulation](../system-path-simulation/SKILL.md), [system-audit](../system-audit/SKILL.md)
-- External review handover or archiving: [oracle-handover](../oracle-handover/SKILL.md), [zip-run](../zip-run/SKILL.md)
+- External review handover or archiving: [oracle-handover](../oracle-handover/SKILL.md)

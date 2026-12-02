@@ -83,7 +83,7 @@ export interface Version {
   readonly opens: string | null;
   readonly made: string;
   readonly parent: string | null;
-  /** The Builder turns that made it, as a `slice.ts` selector (`b-1{14-22}`), or null where no
+  /** The Builder turns that made it, as a `grab-traces.ts` selector (`b-1{14-22}`), or null where no
    *  session's turns precede its making. */
   readonly turns: string | null;
   /** `starter`, `reference` (which `promoted` names) and `latest`, each of which names the starter
@@ -371,7 +371,7 @@ function printed(version: Version): string[] {
     `  made: ${version.made}`,
     ...(version.turns === null
       ? []
-      : [`  made in Builder turns ${version.turns} (slice.ts Builder:${version.turns})`]),
+      : [`  made in Builder turns ${version.turns} (grab-traces.ts Builder:${version.turns})`]),
     ...(parts === null
       ? []
       : [

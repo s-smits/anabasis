@@ -27,7 +27,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
 | `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; clean/archive | `sync.ts`, `move.ts`, `retire.ts` |
 | `search <pat> [--regex] [--ignore-case] [--here] [--in logs\|notes\|all] [--max <n>]` | Search runs, notes and docs across hosts | `search.ts` |
-| `zip`, `replay`, `seed`, `rehearse` | Bundle ([zip-run](../zip-run/SKILL.md)), replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `zip.ts`, `replay.ts`, `seed.ts` |
+| `zip`, `replay`, `seed`, `rehearse` | Bundle ([oracle-handover](../oracle-handover/SKILL.md)), replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `zip.ts`, `replay.ts`, `seed.ts` |
 
 ## Start (`fresh` & `launch`)
 

@@ -4,9 +4,10 @@
  * `bun --env-file=.env.runs document.ts <parts> --commit <sha> --out <md>` (`--aliases` prints the
  * host aliases alone). `<parts>` holds one part a line, `#` a comment, and ` :: <why>` after a part
  * prints under it: `head <md>`, `src <path>[:A-B | #name | #1,2]`, `diff <from>..<to> [paths]`, `pr
- * <N>` (its summary and its diff outside `test/`), `log <run> <selector>... [--whole]` (`slice.ts`), `file <local path>` and `findings <WRI folder>
- * [id...]` (its `reports.md` findings table, and the log parts each `Seen in:` selector names). Source comes from
- * a published commit (`publishedAt`), never the working tree, so the Oracle does not report
+ * <N>` (its summary and its diff outside `test/`), `log <run> <selector>... [--whole] [--minimal]`
+ * (`grab-traces.ts`), `run-summary <run>` (`SUMMARY_READERS`, every report, the Builder, Examiner
+ * and four Solver traces a comparison under `--minimal`), `file <local path>` and `findings <WRI folder> [id...]` (its `reports.md` findings
+ * table, and the log parts each `Seen in:` selector names). Source comes from a published commit (`publishedAt`), never the working tree, so the Oracle does not report
  * contradictions the stack's top has resolved. Home folders become `~/` and each machine
  * `ANA_HOSTS` names an alias (`host-a`, ...); a credential refuses it, and so does a `.env.runs`
  * naming hosts this command did not load. Its size is printed, never capped, in o200k tokens at
@@ -28,7 +29,11 @@ import { scanText } from "#tools/secrets/rules.ts";
 import { REPORTS } from "#tools/wri/index.ts";
 import { FINDINGS_HEAD } from "#tools/wri/investigation.ts";
 import { rowsOf } from "#tools/wri/ledger.ts";
-import { DEFAULT_MAX_CHARS, fenced, parseSelector, sliceRun } from "./slice.ts";
+import { READERS, readerOutput, sourceOf } from "#tools/wri/derive.ts";
+import { logAcross } from "#tools/runs/snapshots.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { DEFAULT_MAX_CHARS, fenced, parseSelector, grabTraces, tracesOf } from "./grab-traces.ts";
 
 interface Part {
   readonly title: string;
@@ -174,11 +179,11 @@ async function findingsPart(at: At, [folder = "", ...ids]: string[]): Promise<Pa
     throw new CommandFailure(`${folder}: no finding ${unknown.join(", ") || "in its findings table"}`);
   }
   const rows = all.filter(([id = ""]) => ids.length === 0 || ids.includes(id));
-  const shown = { whole: false, maxChars: DEFAULT_MAX_CHARS };
+  const shown = { whole: false, minimal: false, maxChars: DEFAULT_MAX_CHARS };
   const slices = await Promise.all(
     rows.flatMap(({ 0: id = "", 5: seen = "" }) =>
       seenParts(seen).map(
-        async ([run, selectors]) => `### ${id}\n\n${await sliceRun(run, selectors, shown)}`,
+        async ([run, selectors]) => `### ${id}\n\n${await grabTraces(run, selectors, shown)}`,
       ),
     ),
   );
@@ -191,8 +196,82 @@ async function findingsPart(at: At, [folder = "", ...ids]: string[]): Promise<Pa
   };
 }
 
+const SUMMARY_READERS = new Set([
+  "ending",
+  "readings",
+  "scores",
+  "starter-reads",
+  "climb",
+  "pairs",
+  "restated",
+]);
+
+const textOf = (value: JsonValue | undefined): string => (isString(value) ? value : "");
+
+function pairedSolves(events: readonly LogEvent[]): string[][] {
+  const finished = new Map(
+    events.filter(({ kind }) => kind === "solve.finished").map(({ data }) => [textOf(data.solve), data]),
+  );
+  return events.flatMap(({ at: from, kind: opened, data }) => {
+    if (opened !== "comparison.started") return [];
+    const until = events.find(({ at, kind }) => kind === "comparison.reported" && at > from)?.at ?? "~";
+    const arms = [textOf(data.old), textOf(data.fresh)];
+    const solves = events.flatMap(({ at, kind, data: started }) => {
+      const done = finished.get(textOf(started.solve));
+      if (kind !== "solve.started" || at < from || at >= until || done === undefined) return [];
+      const side = arms.indexOf(textOf(done.harness));
+      const outcome = textOf(asRecord(done.ending)?.outcome);
+      return side === -1 ? [] : [{ task: textOf(started.task), side, outcome, started }];
+    });
+    const fours = [...new Set(solves.map(({ task }) => task))].flatMap((task) => {
+      const own = [0, 1].map((side) =>
+        solves.filter((each) => each.task === task && each.side === side).slice(0, 2),
+      );
+      return own.every((two) => two.length > 0) ? [own.flat()] : [];
+    });
+    const four = fours.find((each) => new Set(each.map(({ outcome }) => outcome)).size > 1) ?? fours[0] ?? [];
+    return four.map(({ side, outcome, started }) => [
+      textOf(data.session),
+      side === 0 ? "old" : "fresh",
+      textOf(started.solve),
+      outcome,
+    ]);
+  });
+}
+
+async function runSummaryPart(at: At, [run = ""]: string[]): Promise<Part> {
+  const source = sourceOf(await logAcross(run, "record"), at.repo);
+  const { events } = source.parsed();
+  const folder = basename(dirname(source.log));
+  const paired = pairedSolves(events);
+  const read = await Promise.all(
+    READERS.filter(({ name }) => SUMMARY_READERS.has(name)).map(
+      async (reader) =>
+        `### ${reader.name}\n\n${fenced((await readerOutput(reader, source)).text.trim(), "text")}`,
+    ),
+  );
+  const shown = { whole: true, minimal: false, maxChars: DEFAULT_MAX_CHARS };
+  return {
+    title: `run summary of ${run}`,
+    link: "",
+    body: [
+      ...read,
+      tracesOf(folder, events, ["comparison.reported{1-}"], shown),
+      tracesOf(folder, events, ["Builder{1-}", "Examiner{1-}"], { ...shown, whole: false, minimal: true }),
+      `### Solver traces: one task a comparison, both arms, up to two solves each\n\n${printed(["comparison", "arm", "solve", "outcome"], paired)}`,
+      tracesOf(
+        folder,
+        events,
+        paired.map((row) => `Solver:${String(row[2])}{1-}`),
+        { ...shown, whole: false, minimal: true },
+      ),
+    ].join("\n\n"),
+  };
+}
+
 const PARTS = {
   src: (at, words) => srcPart(at, words.join(" ")),
+  "run-summary": runSummaryPart,
   diff: (at, [range = "", ...paths]) => {
     if (!range.includes("..")) throw new CommandFailure(`diff ${range}: name two commits, <from>..<to>`);
     return {
@@ -207,11 +286,15 @@ const PARTS = {
     body: `${pullTold(at.repo, number)}\n\n${fenced(untested(ghOrThrow(at.repo, ["pr", "diff", number])), "diff")}`,
   }),
   log: async (_, words) => {
-    const [run = "", ...selectors] = words.filter((word) => word !== "--whole");
+    const [run = "", ...selectors] = words.filter((word) => word !== "--whole" && word !== "--minimal");
     return {
       title: `${run}: ${selectors.join(" ")}`,
       link: "",
-      body: await sliceRun(run, selectors, { whole: words.includes("--whole"), maxChars: DEFAULT_MAX_CHARS }),
+      body: await grabTraces(run, selectors, {
+        whole: words.includes("--whole"),
+        minimal: words.includes("--minimal"),
+        maxChars: DEFAULT_MAX_CHARS,
+      }),
     };
   },
   findings: findingsPart,

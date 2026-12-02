@@ -6,7 +6,7 @@ import { present } from "./helpers/matchers.ts";
 
 const fixtures: string[] = [];
 const PREPARE =
-  'import { preparedHost } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
+  'import { preparedHost } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
 
 afterAll(() => {
   for (const root of fixtures) rmSync(root, { recursive: true, force: true });
@@ -91,10 +91,10 @@ describe.concurrent("controller pruning and cursor storage", () => {
     const recovered = fixture();
     const [cached, retried] = await Promise.all([
       made.runAsync(
-        'import { readControllers } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const first = await readControllers(hosts); const second = await readControllers(hosts); console.log(JSON.stringify([first[0]?.tree, second[0]?.tree]));',
+        'import { readControllers } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const first = await readControllers(hosts); const second = await readControllers(hosts); console.log(JSON.stringify([first[0]?.tree, second[0]?.tree]));',
       ),
       recovered.runAsync(
-        'import { rmSync, writeFileSync } from "node:fs"; import { readControllers } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const flag = `${process.env.FAKE_NOW}/FAKE_OFFLINE`; writeFileSync(flag, "1"); const missed = await readControllers(hosts); rmSync(flag); const ready = await readControllers(hosts); console.log(JSON.stringify([missed[0], ready[0]?.tree]));',
+        'import { rmSync, writeFileSync } from "node:fs"; import { readControllers } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const flag = `${process.env.FAKE_NOW}/FAKE_OFFLINE`; writeFileSync(flag, "1"); const missed = await readControllers(hosts); rmSync(flag); const ready = await readControllers(hosts); console.log(JSON.stringify([missed[0], ready[0]?.tree]));',
       ),
     ]);
     expect(cached.code).toBe(0);

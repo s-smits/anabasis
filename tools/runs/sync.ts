@@ -28,7 +28,7 @@ import { RUNNER_SOURCE } from "../runtime/router/install.ts";
 import { scanText } from "../secrets/rules.ts";
 import { quoted, shellOn } from "./host-command.ts";
 import { type Host, hostsOf, isLocalOnly, ownName } from "./host-config.ts";
-import { carriedTo, scriptOn } from "./hosts.ts";
+import { carriedTo, scriptOn } from "./snapshots.ts";
 import { type Env, liveEverywhere } from "./logins.ts";
 import { type HostPython, PYTHON_PROBE, pythonIn } from "./receipt.ts";
 import { HERE } from "./registry.ts";

@@ -24,13 +24,13 @@ import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, relative } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { stripHostOnly } from "#src/harness/files.ts";
+import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { writeBare, writeStarter } from "#src/harness/starter.ts";
 import { toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { PROGRAMS_OF, resolveCheckpoint, PROMOTED } from "#tools/campaign/campaign.ts";
+import { resolveCheckpoint, PROMOTED } from "#tools/campaign/campaign.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { packageFolders } from "./foreign-python.ts";
 

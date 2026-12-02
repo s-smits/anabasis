@@ -7,7 +7,7 @@ import type { JsonObject } from "../src/meta/json-shape.ts";
 import { pulse } from "../tools/runs/pulse.ts";
 import type { Run } from "../tools/runs/registry.ts";
 import { indexOf } from "../tools/wri/folds.ts";
-import { costTriggers } from "../tools/wri/time.ts";
+import { costTriggers } from "../tools/wri/table-timeline.ts";
 
 const OPENED: JsonObject = {
   project: "p",

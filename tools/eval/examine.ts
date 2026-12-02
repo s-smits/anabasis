@@ -23,9 +23,12 @@ import {
   REPO,
   seatFork,
   stayAwake,
+  type AskedSetting,
+  recordedSetting,
+  SETTING_OPTIONS,
+  settingAsked,
 } from "../campaign/campaign.ts";
 import type { Campaign } from "../campaign/round.ts";
-import { type AskedSetting, recordedSetting, SETTING_OPTIONS, settingAsked } from "../campaign/setting.ts";
 
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,

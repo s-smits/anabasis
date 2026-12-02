@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { conditionOf, criteriaOfDetails, formatCriteria, solverTierOf } from "#tools/runs/bench-store.ts";
+import { conditionOf, criteriaOfDetails, formatCriteria, solverTierOf } from "#tools/runs/bench.ts";
 
 export const hasOneBefore = (task: string): boolean => !task.endsWith("/task1");
 export const fair = (tasks: readonly string[]): string[] => tasks.filter(hasOneBefore);

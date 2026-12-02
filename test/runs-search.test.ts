@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { searchLocal } from "../tools/runs/search.ts";
+import { searchLocal } from "../tools/runs/summary.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-runs-search-test-"));
 const spills: string[] = [];

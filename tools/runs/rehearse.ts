@@ -44,7 +44,7 @@ import type { Seated } from "../campaign/round.ts";
 import type { Reader } from "#src/audit/auditor.ts";
 import { sessionCommand } from "../campaign/session.ts";
 import { Misused, SEED_FILE } from "./registry.ts";
-import { codeLine } from "./seed.ts";
+import { codeLine } from "./manage.ts";
 
 const ENDS = ["pass", "fail", "none"] as const;
 type End = (typeof ENDS)[number];

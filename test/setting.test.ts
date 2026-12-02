@@ -6,8 +6,8 @@ import { type LogEvent, read } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { LIMITS } from "../tools/campaign/campaign.ts";
 import {
+  LIMITS,
   firstRecord,
   keepSetting,
   type Recorded,
@@ -15,8 +15,7 @@ import {
   SETTING_OPTIONS,
   settingAsked,
   settingNamed,
-} from "../tools/campaign/setting.ts";
-
+} from "../tools/campaign/campaign.ts";
 /** The setting of a campaign no command has named anything for: the one budget every solver is held
  *  to (`LIMITS`), and 24 tasks to score (`SIZE`). */
 const UNNAMED: Recorded = {

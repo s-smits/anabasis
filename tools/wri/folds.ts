@@ -23,7 +23,7 @@ import type { Handover } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { countBy, median } from "#src/meta/tally.ts";
+import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 
@@ -730,18 +730,6 @@ export function taskTriggers(log: Index): Trigger[] {
     ),
     ...emitIf(heard.length > 0, "OUTCOMES BY SESSION", `held, by ${by}: ${heard.join("; ")}`),
   ];
-}
-
-export function solveEconomySummary(solves: readonly Solve[]) {
-  const bills = solves.flatMap((solve) => (solve.billed === null ? [] : [solve.billed]));
-  const meanBill = bills.length === 0 ? null : bills.reduce((sum, value) => sum + value, 0) / bills.length;
-  const validTurns = solves.flatMap((solve) =>
-    solve.outcome === "pass" && solve.turns !== null ? [solve.turns] : [],
-  );
-  const turnCaps = [
-    ...new Set(solves.flatMap((solve) => (solve.modelTurns === null ? [] : [solve.modelTurns]))),
-  ].toSorted((a, b) => a - b);
-  return { meanBill, validTurnsMedian: median(validTurns), turnCaps };
 }
 
 export function heavyPracticeByBuild(log: Index, minRepeats: number) {

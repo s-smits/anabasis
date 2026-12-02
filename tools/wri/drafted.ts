@@ -1,22 +1,30 @@
 /**
- * The drafted exam's structure and how it came to stand (lane 4):
+ * The drafted exam's structure and how it came to stand (lane 4), plus the Builder-visible public
+ * exam view for lane 20 (`--public`):
  *
- *   bun tools/wri/drafted.ts <log> [--siblings]
+ *   bun tools/wri/drafted.ts <log> [--siblings | --public]
  */
 import { openingOf } from "#src/campaign/opening.ts";
 import { type Draft, draftFaults, draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { objectiveLine } from "#src/kernel/contract.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { practiceRan, verdictsOf } from "#src/kernel/solves.ts";
+import { taskSets } from "#src/kernel/task.ts";
 import { type Call, callsOf } from "#src/kernel/trace.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
+import { contractOf, readPack, stagedExamOf } from "#tools/campaign/exam.ts";
 import { archiveOf } from "#tools/runs/registry.ts";
+import { logAcross } from "#tools/runs/snapshots.ts";
 import { indexOf } from "./folds.ts";
+import { proposedTasks } from "./tasks.ts";
 
 const NOT_RECORDED = "not recorded";
 const FELL = "The draft does not stand.";
@@ -146,15 +154,72 @@ export function siblingRows(prompt: string, archive: string, own: string): strin
   return [`siblings, drafted from the prompt of digest ${digest}: ${String(rows.length)}`, ...rows];
 }
 
+function publicExam(events: readonly LogEvent[], bundle: string): string[] {
+  const format = draftOf(events)?.answerFormat;
+  const contract = contractOf(readPack(bundle).brief, format ?? null);
+  const { held, released } = taskSets(events);
+  const packed = new Map(readPack(bundle).tasks.map((task) => [task.taskId, task.publicInput] as const));
+  const proposals = new Map(proposedTasks(events).map((proposal) => [proposal.version, proposal] as const));
+  const verdicts = verdictsOf(events);
+  const passes = Map.groupBy(
+    practiceRan(events).filter(({ id }) => verdicts.get(id)?.kind === "pass"),
+    ({ under }) => under.task,
+  );
+  const releasedLines = released.flatMap((version) => {
+    const proposal = proposals.get(version);
+    const taskId = proposal?.taskId ?? null;
+    const input = proposal?.input?.publicInput ?? packed.get(taskId ?? "");
+    const answers = new Map<string, { answer: string; solves: number }>();
+    for (const { id } of passes.get(version) ?? []) {
+      const answer = verdicts.get(id)?.answer;
+      if (answer === undefined) continue;
+      const digest = hashJsonValue(answer).slice(0, 8);
+      const seen = answers.get(digest);
+      answers.set(digest, { answer: capturedJsonStringify(answer), solves: (seen?.solves ?? 0) + 1 });
+    }
+    return [
+      `${taskId ?? "no id"}  family ${proposal?.family ?? "none"}  version ${version.slice(0, 8)}`,
+      `  public: ${input === undefined ? "not in the log or the pack" : capturedJsonStringify(input)}`,
+      ...(answers.size === 0
+        ? ["  no practice solve passed it"]
+        : [...answers].map(
+            ([digest, { answer, solves }]) =>
+              `  practice pass ${digest} (${plural(solves, "solve")}): ${answer}`,
+          )),
+    ];
+  });
+  return [
+    "public exam: what crosses to the Builder of this campaign's exam, and its released tasks with their practice passes",
+    "rules:",
+    ...contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`),
+    `conventions: ${contract.conventions || "none"}`,
+    `scope: ${contract.scope}`,
+    `objective: ${contract.objective === undefined ? "none declared" : objectiveLine(contract.objective)}`,
+    `answer format: ${capturedJsonStringify(format ?? null)}`,
+    `released: ${plural(released.length, "task")}`,
+    ...releasedLines,
+    `held out: ${plural(held.length, "task")}, whose public input this view does not print`,
+  ];
+}
+
 if (import.meta.main) {
   const args = runtimeProcess.argv.slice(2);
   const log = args.find((arg) => !arg.startsWith("--"));
-  if (log === undefined) throw new Error("name a log: bun tools/wri/drafted.ts <log> [--siblings]");
-  const events = read(log);
-  const prompt = promptOf(events);
-  const siblings =
-    args.includes("--siblings") && prompt !== null
-      ? siblingRows(prompt, archiveOf(import.meta.dir), log)
-      : [];
-  console.log([...draftRows(events), ...siblings].join("\n"));
+  if (log === undefined) {
+    throw new Error("name a log: bun tools/wri/drafted.ts <log> [--siblings | --public]");
+  }
+  if (args.includes("--public")) {
+    const resolved = await logAcross(log, "record");
+    const bundle = stagedExamOf(resolved)?.bundle;
+    if (bundle === undefined) throw new Error("the campaign drafted no exam of its own");
+    console.log(publicExam(read(resolved, TRACE_KINDS), bundle).join("\n"));
+  } else {
+    const events = read(log);
+    const prompt = promptOf(events);
+    const siblings =
+      args.includes("--siblings") && prompt !== null
+        ? siblingRows(prompt, archiveOf(import.meta.dir), log)
+        : [];
+    console.log([...draftRows(events), ...siblings].join("\n"));
+  }
 }

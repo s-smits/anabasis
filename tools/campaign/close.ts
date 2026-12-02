@@ -44,9 +44,11 @@ import {
   PACK_OPTIONS,
   PROMOTED,
   packNamed,
+  recordedSetting,
+  SETTING_OPTIONS,
+  settingNamed,
 } from "./campaign.ts";
 import { type Campaign, type Seated, solved } from "./round.ts";
-import { recordedSetting, SETTING_OPTIONS, settingNamed } from "./setting.ts";
 
 type Compared = Extract<Handover, { step: "comparison" }>;
 

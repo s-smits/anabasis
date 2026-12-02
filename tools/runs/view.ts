@@ -40,12 +40,19 @@ import { plural } from "#src/meta/text.ts";
 import { barLines, epochLine } from "../campaign/close.ts";
 import { PRACTICE } from "../campaign/prepare.ts";
 import { COMPARISON_OPTIONS } from "../campaign/round.ts";
-import { controllersOf } from "./code.ts";
-import { answerOf, asked, hosts } from "./hosts.ts";
-import { askedIn, lastLaunch, ranWith, sources } from "./receipt.ts";
-import { ARCHIVE, isCampaign, Misused, processes, runs, writers } from "./registry.ts";
-import { readableAcross, readAcross } from "./snapshots.ts";
-import { lifeOf, liveHere, runReason, runState, seatsIn } from "./state.ts";
+import { controllersOf, ARCHIVE, isCampaign, Misused, processes, runs, writers } from "./registry.ts";
+import { answerOf, asked, hosts, readableAcross, readAcross } from "./snapshots.ts";
+import {
+  askedIn,
+  lastLaunch,
+  ranWith,
+  sources,
+  lifeOf,
+  liveHere,
+  runReason,
+  runState,
+  seatsIn,
+} from "./receipt.ts";
 import { dollars } from "./summary.ts";
 
 const DELAY_FLAG_MS = 75 * MINUTE_MS;

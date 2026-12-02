@@ -28,8 +28,9 @@ import {
   requiredIds,
   sectionOf as linesUnder,
   tablesOf,
-} from "./ledger.ts";
-import { VERDICTS, WRI } from "./findings.ts";
+  VERDICTS,
+  WRI,
+} from "./findings.ts";
 
 export { WRI };
 

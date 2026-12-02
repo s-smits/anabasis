@@ -33,3 +33,12 @@ export function hasWholeToken(haystack: string, needle: string): boolean {
   }
   return false;
 }
+
+export function percent(value: number | null): string {
+  return value === null ? "none" : `${String(Math.round(value * 100))}%`;
+}
+
+export function printed(head: readonly string[], rows: readonly (readonly string[])[]): string {
+  const line = (row: readonly string[]) => `| ${row.join(" | ")} |`;
+  return [line(head), line(head.map(() => "---")), ...rows.map(line)].join("\n");
+}

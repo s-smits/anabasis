@@ -21,7 +21,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import type { Campaign } from "../tools/campaign/round.ts";
 import { scriptedSeats, sidesOf } from "../tools/runs/rehearse.ts";
 import { sweep } from "./helpers/examiner-seat.ts";
-import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/seed.ts";
+import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/manage.ts";
 import { draftCommand } from "../tools/eval/draft.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { capturedExecPath } from "../src/meta/process.ts";

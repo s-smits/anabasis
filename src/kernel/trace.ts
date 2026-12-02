@@ -426,3 +426,10 @@ export function ownedBy(events: readonly LogEvent[], id: string, owners = owners
     return !(isString(data.session) && data.session !== id) && (solve === undefined || solve.by === id);
   };
 }
+
+export function unpricedCompactions(events: readonly LogEvent[], traces: readonly Traced[]): number {
+  const zero = traces.filter((each) => each.part === "compacted" && each.billed === 0);
+  if (zero.length === 0) return 0;
+  const open = new Set(unfinished(events).flatMap(({ of, id }) => (isString(id) ? [`${of}:${id}`] : [])));
+  return zero.filter((each) => open.has(`${each.seat}:${each.id}`)).length;
+}

@@ -44,10 +44,13 @@ import {
   stayAwake,
   sweepOptions,
   worktreesOf,
+  type AskedSetting,
+  recordedSetting,
+  SETTING_OPTIONS,
+  settingAsked,
 } from "../campaign/campaign.ts";
 import { draftReading, packageOf, readPack, sweepResources } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
-import { type AskedSetting, recordedSetting, SETTING_OPTIONS, settingAsked } from "../campaign/setting.ts";
 import { keepReading } from "./accept.ts";
 
 export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;

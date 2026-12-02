@@ -50,8 +50,6 @@ import {
   resolveCheckpoint,
   openCampaign,
   PACK_OPTIONS,
-} from "./campaign.ts";
-import {
   type AskedSetting,
   commandSeconds,
   firstRecord,
@@ -59,7 +57,7 @@ import {
   recordedSetting,
   SETTING_OPTIONS,
   settingAsked,
-} from "./setting.ts";
+} from "./campaign.ts";
 
 export type Campaign = Awaited<ReturnType<typeof openCampaign>>;
 export type Reviewers = ReturnType<Campaign["reviewers"]>;

@@ -51,7 +51,7 @@ Key events: campaign.opened (judged, attended, seats, solver, budget), campaign.
 - When a first-party reviewer is seated (`knownReviewer`, any vendor in `FIRST_PARTY_VENDORS`, the solver's family included), Examiner sees the full Unified Rubric during `d-1` and chooses dynamically whether the domain needs `kind: "judge"` items or stays `$0` code-only, with unattended openings auto-admitting judged items (`campaign-terms.ts`: `judged = !attended && knownReviewer(reviewer)`). With no reviewer or an unknown vendor (`rubricLaneOf` returns `"code-only"`), `draft_exam` keeps the schema code-only and fail closed on `kind: "judge"` inside the session before audit or `exam.drafted`.
 - Workspace-bearing seats (Solver, Builder, and walled Examiner) launch with `cwd === dirs.home` while private runtime state (`HOME`, `CLAUDE_CONFIG_DIR`) stays outside `dirs.home`, preventing relative-path write refusals. (The Auditor/Referee has no workspace and runs in its private `home`.)
 
-**Verify with:** `bun run runs source <run>`, `bun tools/runs/degradations.ts <run>`, `bun run runs active --here --codex`, `bun run test -- test/claude-backend.test.ts test/runs-placement.test.ts`.
+**Verify with:** `bun run runs source <run>`, `bun tools/runs/alerts.ts <run>`, `bun run runs active --here --codex`, `bun run test -- test/claude-backend.test.ts test/runs-placement.test.ts`.
 
 ---
 
@@ -221,17 +221,17 @@ Output: ExportBundle { BUILT_AGENTS.md, .toolchain/{bin, env.sh, targetOsVenv} }
 
 ```ts
 Input:  { log.jsonl (append-only, fsynced), judged/, predictions-<run>.md, cycle.md }
-Owner:  src/kernel/{log,trace,meter}.ts, tools/campaign/close.ts, tools/runs/degradations.ts, tools/wri/*, .claude/skills/run-improvement-campaign/scripts/wri2p2.ts
+Owner:  src/kernel/{log,trace,meter}.ts, tools/campaign/close.ts, tools/runs/alerts.ts, tools/wri/*, .claude/skills/run-improvement-campaign/scripts/wri2p2.ts
 Output: { overview, derivedReaders, regressions.txt, degradations, continuity, epochSpend, outcomes-<run>.md, vetting.md, plan.md }
 ```
 
 **What must all hold:**
 - Keepers carry runs cleanly across quota waits, login hops, and host reboots (`campaign.waited`, rule-15 resumes at the same commit), and single-meter billing (`meter.ts`, `close.ts`) tracks dollars and active hours per promotion without unexplained `BILLING RESIDUAL`.
-- Every turn kind (including `referee.turn` across per-round overrides and campaign reopens) and every unserved error turn (`stopReason === "error"`, `model === null`) is counted by `src/kernel/trace.ts` and reported by `tools/runs/degradations.ts`.
+- Every turn kind (including `referee.turn` across per-round overrides and campaign reopens) and every unserved error turn (`stopReason === "error"`, `model === null`) is counted by `src/kernel/trace.ts` and reported by `tools/runs/alerts.ts`.
 - Every reader wraps the single production fold (`direction.ts`), parses structured data or real shell syntax instead of fragile substring regex, and honours wall rules (`test/wri-walls.test.ts`).
 - Every iteration backtracks pre-registered count predictions at promotion gates (1–5), escalates defects refuted across `>= 2` consecutive fresh runs to structural rewrites (`commit-r`) or ablations, proves each behavioural slice model-free (`system-path-simulation`) before spend, and reverts mechanisms whose keep-bars fail.
 
-**Verify with:** `bun tools/wri/wri.ts reader wall-audit --log <log>`, `bun tools/runs/degradations.ts <run>`, `wri.ts reader continuity`, `reader epoch-spend`, `bun .claude/skills/repository-practice/scripts/direction.ts`, `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due`, `bun run gate`.
+**Verify with:** `bun tools/wri/wri.ts reader wall-audit --log <log>`, `bun tools/runs/alerts.ts <run>`, `wri.ts reader continuity`, `reader epoch-spend`, `bun .claude/skills/repository-practice/scripts/direction.ts`, `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due`, `bun run gate`.
 
 ---
 

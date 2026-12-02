@@ -31,9 +31,8 @@ import { plural } from "#src/meta/text.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { processGroupExists } from "#src/meta/subprocess.ts";
 import { BUILDER, DRAFT, ROUND, SEED_FILE, processes } from "#tools/runs/registry.ts";
-import { codeLine, seedCut } from "#tools/runs/seed.ts";
+import { codeLine, seedCut, loginEnv, release, stopProcessTree } from "#tools/runs/manage.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
-import { loginEnv, release, stopProcessTree } from "#tools/runs/manage.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
 const USAGE = `usage:

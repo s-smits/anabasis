@@ -48,13 +48,12 @@ import {
 } from "./folds.ts";
 import { safeguardTriggers } from "./climb.ts";
 import { componentTriggers } from "./components.ts";
-import { continuityTriggers } from "./continuity.ts";
-import { gamingTriggers } from "./gaming.ts";
+import { continuityTriggers, runTriggers, signalTriggers } from "./signals.ts";
+import { gamingTriggers } from "./names.ts";
 import { promotionTriggers, testedOf } from "./promotion.ts";
-import { runTriggers, signalTriggers } from "./signals.ts";
-import { degradationLines } from "../runs/degradations.ts";
+import { degradationLines } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
-import { costTriggers, hoursLine, deadlineTriggers } from "./time.ts";
+import { costTriggers, hoursLine, deadlineTriggers } from "./table-timeline.ts";
 
 interface Row {
   readonly id: string;

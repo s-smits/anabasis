@@ -11,9 +11,14 @@ import { basename, dirname, join } from "../src/meta/path.ts";
 import { capturedSpawn } from "../src/meta/process.ts";
 import { processGroupExists, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import type { Run } from "../tools/runs/registry.ts";
-import { seedCampaign } from "../tools/runs/seed.ts";
-import { stateOf } from "../tools/runs/state.ts";
-import { family, recordStop, stopProcessTree, unreleasedSandboxes } from "../tools/runs/manage.ts";
+import {
+  seedCampaign,
+  family,
+  recordStop,
+  stopProcessTree,
+  unreleasedSandboxes,
+} from "../tools/runs/manage.ts";
+import { stateOf } from "../tools/runs/receipt.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-runs-stop-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

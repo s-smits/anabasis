@@ -18,7 +18,7 @@ settle it.
    older record (a pid alone, or a pid and a note) goes once no open branch writes it, and the
    landing's lock now shares row 22.
 2. **A cut investigation snapshot cannot be started again**: mended. `snapshotCampaign`
-   (`tools/runs/seed.ts`) removes what its target holds before it copies, and refuses a target
+   (`tools/runs/manage.ts`) removes what its target holds before it copies, and refuses a target
    that holds the campaign or lies inside it. Left: two starts of one investigation folder at
    once, where the second removes the copy the first still reads; a start refuses the folder only
    once its shared instructions are written.
@@ -79,7 +79,7 @@ the rest wait. "Read" means the row was checked against the source again before 
 here; "reported" means only its reader has seen it.
 
 17. **Kept runs hold each other's slot at the cap**: mended. A kept run between two starts is
-    marked `unwritten` (`liveHere`, `tools/runs/state.ts`) and counts only against the runs
+    marked `unwritten` (`liveHere`, `tools/runs/receipt.ts`) and counts only against the runs
     `countedAgainst` gives it, so of three kept runs on a login capped at two the first two by
     name start; a fresh start still counts every kept run. Left: a keeper that moves its run to
     another login counts every kept run there, with no order (`roomFor`, `tools/runs/keep.ts`).
@@ -87,12 +87,12 @@ here; "reported" means only its reader has seen it.
     (`src/tools/command.ts`, read by `src/solver/run.ts`) pins network reach for the life of each
     comparison, and `solve.finished.network` records it in the log.
 19. **A kept run's ending is not alerted**: mended. The `kept` state names the environment's
-    ending where the log ends on one (`stateOf`, `tools/runs/state.ts`), and `alerts` says it once.
+    ending where the log ends on one (`stateOf`, `tools/runs/receipt.ts`), and `alerts` says it once.
 20. **A resumed move starts in a tree nobody checked** (reported, `tools/runs/move.ts`): a
     destination tree at the same commit is reused, and a change no commit names is refused only
     after the source is paused and set aside. Ask `standing` of the tree before the pause.
 21. **A preparation lock no longer lapses while its process lives** (reported, `STALE`,
-    `tools/runs/code.ts`): a remote shell that outlives its killed ssh client holds the commit's
+    `tools/runs/registry.ts`): a remote shell that outlives its killed ssh client holds the commit's
     preparation on that host. Settled by whether such a shell survives on each host.
 22. **A lock's holder is named by text the locale and time zone change**: mended. `src/meta/holder.ts`
     runs `/bin/ps -o lstart=` under `TZ=UTC` and `LC_ALL=C` so every process reads the same lock
@@ -109,7 +109,7 @@ here; "reported" means only its reader has seen it.
     controls at two solves a side the later solve lost 446 tasks and won 363 (jobstat 189 and 126,
     esp32 31 and 16, buffer 181 and 168). The control no longer reads it as a difference, and its
     cause is unread: load when the solve started, the task's place in the queue, or the provider.
-    `tools/wri/time.ts` holds the slots and the load to read it from.
+    `tools/wri/table-timeline.ts` holds the slots and the load to read it from.
 
 ### Found by the review of the stack above the release
 

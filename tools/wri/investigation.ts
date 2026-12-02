@@ -5,9 +5,8 @@
  */
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
-import { firstWord, type Lane, plain, section, VERDICTS as VETTED } from "./findings.ts";
+import { firstWord, type Lane, plain, section, VERDICTS as VETTED, tablesOf } from "./findings.ts";
 import { TRIGGERS, type Trigger } from "./folds.ts";
-import { tablesOf } from "./ledger.ts";
 import type { Overview } from "./read.ts";
 
 interface Selection {

@@ -217,7 +217,7 @@ export async function runCommand(
   const route = hostRoute(argv, home);
   if (route !== null) {
     if (route.host === "") die("--host needs a host's name");
-    const { scriptOn } = await import("#tools/runs/hosts.ts");
+    const { scriptOn } = await import("#tools/runs/snapshots.ts");
     const { hostNamed } = await import("#tools/runs/host-config.ts");
     const script = relative(SKILL_REPO, Bun.main);
     try {

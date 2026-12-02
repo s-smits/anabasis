@@ -49,7 +49,7 @@ import {
   triggerOf,
   word,
 } from "./summary.ts";
-import { launchedIn, runReason, type RunState, stateOf } from "./state.ts";
+import { launchedIn, runReason, type RunState, runState, stateOf } from "./state.ts";
 import {
   alarmsMoved,
   formatReaderLines,
@@ -64,6 +64,7 @@ import {
 import {
   ARCHIVE,
   archived,
+  everyRun,
   fileStat,
   HERE,
   isCampaign,
@@ -632,6 +633,24 @@ export async function watch(args: readonly string[]): Promise<void> {
 
 export const onStatus = (run: Run, writing: "open" | "closed", age: number): boolean =>
   writing === "open" || (!unlaunchedSeed(run) && age <= RECENT_MS);
+
+export async function closedOnStatus(live: readonly { readonly name: string }[]): Promise<string[]> {
+  const [running, now, names] = [processes(), Date.now(), new Set(live.map(({ name }) => name))];
+  const rows = everyRun()
+    .map((run) => ({ run, age: now - (fileStat(run.path)?.mtimeMs ?? 0) }))
+    .filter(({ run, age }) => isCampaign(run) && !names.has(run.name) && onStatus(run, "closed", age))
+    .toSorted((one, other) => one.age - other.age)
+    .map(async ({ run, age }) => {
+      const log = logEvents(run.path);
+      const state = runState(run, log, running);
+      const [why = state.kind] =
+        state.kind === "ended" ? [`ended ${state.ending}`] : await runReason(run, state);
+      const promoted = plural(count(log, PROMOTED), "promotion");
+      return `  ${run.name} (${run.archived ?? HERE}) · login ${lastLaunch(run.path)?.login ?? "none"} · ${promoted} · ${minutes(age)} ago · ${why}`;
+    });
+  const closed = await Promise.all(rows);
+  return closed.length === 0 ? [] : ["closed in the last day:", ...closed];
+}
 
 export async function runsStatus(args: readonly string[]): Promise<void> {
   const { values } = parseArgs({ args: [...args], options: { all: { type: "boolean", default: false } } });

@@ -277,13 +277,9 @@ describe("Examiner review projection (read_reviews)", () => {
     const shown = [
       "Showing 1-7 of 7 matching review records",
       "[pair] c-1 | task=t-1 | cross | judge-gap=1 holistic-gap=1 (opposed)",
-      "pass 1: better=A; Answer A states exact error bars and units.",
-      "pass 2 (swapped): better=B; Answer B includes the full sensitivity table.",
-      "pass 1: better=B; Answer B avoids unsupported extrapolation.",
       "check=check-unseen-primary",
       "extracts: 4 files (1 empty, 1 faults, 2 truncated)",
       "[pair] c-1 | task=t-1 | mirror |",
-      "reason unavailable",
       "[pair] c-1 | task=t-1 | cross | incomplete",
       "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed (+1 reused)",
       "probe #1: fail->pass moved=[check-units]",
@@ -306,6 +302,9 @@ describe("Examiner review projection (read_reviews)", () => {
       "c-open",
       "check-hidden-unfinished",
       "errored vote must be ignored",
+      "exact error bars",
+      "sensitivity table",
+      "unsupported extrapolation",
       "non-vote tool must be ignored",
       "unfinished comparison secret",
       "provider timeout",
@@ -417,9 +416,7 @@ describe("Examiner review projection (read_reviews)", () => {
       flipSigns: true,
     });
     expect(perturbed).toBe(baseline);
-    expect(baseline).toContain("pass 1: better=A; Answer A verifies boundary cases.");
-    expect(baseline).toContain("pass 2 (swapped): better=B; Answer B verifies boundary cases.");
-    expect(baseline).not.toContain("reason unavailable");
+    expect(baseline).not.toContain("verifies boundary cases");
   });
 
   it("caps a page by count, newest first", () => {

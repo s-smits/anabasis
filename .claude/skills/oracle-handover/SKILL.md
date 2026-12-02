@@ -140,4 +140,10 @@ Include another session's open PR where it bears on a doubt, read only, and say 
 
 ## 6. Delivering it to the Oracle
 
-The operator pastes the document and copies the reply back, unless they say "autonomous" for that handover ("autonomous Oracle review"). Then the session delivers it itself through the operator's local desktop-app driver (`gemini-ask <REVIEW.md> <reply.md>`, kept outside the repository). The driver pastes the document into the chat the operator keeps for these reviews, which holds the earlier handovers' context, and presses Return. It saves the reply once it differs from the reply that was latest before sending and two reads agree, so an earlier answer is never taken for the new one. The reply is saved as `oracle-<app>-<n>.md` beside the investigation it answers, and every claim in it is checked at the source before anything acts on it.
+The operator pastes the document and copies the reply back, unless they say "autonomous" for that handover ("autonomous Oracle review"). Then the session delivers it itself through the operator's local desktop-app driver, kept outside the repository:
+
+1. **One background command:** `gemini-ask <REVIEW.md> <reply.md>` (no `| tail`; progress goes to `<reply.md>.log` line by line). It posts into the chat the operator keeps for these reviews, which holds the earlier handovers' context, and counts a send only once that chat shows a new turn holding the document's first line. Keys go to the app's own process, so the operator can keep working.
+2. **If the send fails,** the driver puts the document on the clipboard and keeps waiting. Tell the operator in one line to paste it into that chat; never retry keystrokes while they use the screen. Use `--sent` only when the document is already posted.
+3. **The reply is saved** as soon as that turn is the chat's latest and the app has stopped answering (two checks 10 s apart). The driver scrolls down to the reply before copying it, as a reader would. Arm a Monitor on `<reply.md>` and read it the moment it lands; when the operator says the answer is there, copy it at once (`gemini-copy --chat <name> --out <reply.md>`) rather than waiting on the loop.
+
+The reply is saved as `oracle-<app>-<n>.md` beside the investigation it answers, and every claim in it is checked at the source before anything acts on it.

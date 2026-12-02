@@ -136,7 +136,7 @@ const GROUPS = {
     active: verbOf(
       (a) => loginsMod().then((m) => m.active(a)),
       "logins.ts",
-      "the runs and seats live on each login, by name",
+      "the runs and seats live on each login, by name, the campaigns closed in the last day and each benchmark sitting",
     ),
     hosts: verbOf(
       (a) => import("./health.ts").then((m) => m.hostsHealth(a)),

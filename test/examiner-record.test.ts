@@ -227,7 +227,7 @@ describe("the last comparison the reference stood in", () => {
       "c-1",
       "scored 3 tasks",
       "reference won 0, candidate won 1, 2 tied",
-      "Reference passed every attempt on 1, some on 1, none on 1",
+      "Where its tasks landed: 1 beyond both harnesses, decided 1 on validity, 0 on the code items, 0 on the judged criteria, 1 even; 1 excluded",
       "1 excluded pending review",
       "Reference A/A control differed on 2 of 3 tasks, its largest margin 600; 0 of 3 comparison margins were larger.",
     ]) {
@@ -253,7 +253,9 @@ describe("the last comparison the reference stood in", () => {
     log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
     const told = taskHistory(log.events, ["a", "b", "c"].map(fixture));
     expect(told.stood).toContain("reference won 2, candidate won 1, 0 tied");
-    expect(told.stood).toContain("Reference passed every attempt on 2, some on 0, none on 1");
+    expect(told.stood).toContain(
+      "Where its tasks landed: 1 beyond both harnesses, decided 1 on validity, 0 on the code items, 0 on the judged criteria, 1 even",
+    );
     expect(told.stood).not.toContain("differed");
   });
 
@@ -572,7 +574,7 @@ describe("the author's answer to a task", () => {
     // A task the reference answered in no solve has no measure of its own to set the author's beside.
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.stood).toBe(
-      "The last comparison the reference harness stood in, c-1, scored 2 tasks: reference won 0, candidate won 0, 2 tied (decided 1 on the code items). Largest family: 2 tasks. Reference passed every attempt on 1, some on 0, none on 1; 0 excluded pending review. Reference valid solves used median 6.5 turns. Reference code-item mean 0.94 (mean room 0.0105263).",
+      "The last comparison the reference harness stood in, c-1, scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Where its tasks landed: 1 beyond both harnesses, decided 0 on validity, 1 on the code items, 0 on the judged criteria, 0 even; 0 excluded pending review. Reference valid solves used median 6.5 turns. Reference code-item mean 0.94 (mean room 0.0105263).",
     );
   });
 });
@@ -594,7 +596,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Passed every").open).toBeUndefined();
     expect(block(told, "Passed some").open).toBeDefined();
     expect(told.stood).toBe(
-      "The last comparison the reference harness stood in, c-2, scored 2 tasks: reference won 0, candidate won 0, 2 tied (decided 1 on validity). Largest family: 2 tasks. Reference passed every attempt on 1, some on 1, none on 0; 0 excluded pending review. Reference valid solves used median 7/20 turns (65% of turn budget unused).",
+      "The last comparison the reference harness stood in, c-2, scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Where its tasks landed: 0 beyond both harnesses, decided 1 on validity, 0 on the code items, 0 on the judged criteria, 1 even; 0 excluded pending review. Reference valid solves used median 7/20 turns (65% of turn budget unused).",
     );
   });
 
@@ -608,7 +610,7 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-1", "scored", "h2", [0.5, 0.5]);
     log.reported("c-1", ["h1", "h2"], ["valid", "scored"], { objective: { direction: "higher" } });
     const told = taskHistory(log.events, ["valid", "scored"].map(fixture)).stood;
-    expect(told).toContain("(decided 1 on validity, 1 on the code items)");
+    expect(told).toContain("decided 1 on validity, 1 on the code items, 0 on the judged criteria, 0 even");
     expect(told).toContain("used median 26/20 turns (0% of turn budget unused)");
     for (const task of ["valid", "scored"]) {
       log.solved("c-2", task, "h1", [false, false]);

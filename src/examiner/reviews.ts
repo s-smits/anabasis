@@ -45,27 +45,6 @@ function mirrored(harnessOf: ReadonlyMap<string, string>, data: JsonObject): boo
   return solve === old || (left !== undefined && left === harnessOf.get(old));
 }
 
-function votesOf(events: readonly LogEvent[]): Map<string, string> {
-  return new Map(
-    eventsOf(events, "referee.call").flatMap(({ event: { data } }) => {
-      if (data.tool !== "record_vote" || data.isError === true) return [];
-      const [reader, args] = [str(data.reader), asRecord(data.args)];
-      if (reader === null || args === null) return [];
-      const [better, reason] = [str(args.better), str(args.reason)];
-      if (better !== null && reason !== null) {
-        return [[reader, `better=${better}; ${clip(reason)}`] as const];
-      }
-      return Object.entries(args).flatMap(([item, raw]) => {
-        const entry = asRecord(raw) ?? { better: raw, reason: args[`${item}_reason`] };
-        const [itemBetter, itemReason] = [str(entry.better), str(entry.reason)];
-        return itemBetter === null || itemReason === null
-          ? []
-          : [[`${reader}:${item}`, `better=${itemBetter}; ${clip(itemReason)}`] as const];
-      });
-    }),
-  );
-}
-
 function probeOf(raw: unknown): { readonly id: unknown; readonly text: string } | null {
   const row = asRecord(raw);
   if (row === null) return null;
@@ -85,35 +64,23 @@ function extractNote(data: JsonObject): string {
   return ` | extracts: ${String(files)} files (${String(empty)} empty, ${String(faults)} faults, ${String(truncated)} truncated)`;
 }
 
-function pairReview(data: JsonObject, kind: "mirror" | "cross", votes: ReadonlyMap<string, string>): Review {
+function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {
   const [judge, holistic] = [data.judge, data.holistic];
   const complete = isNumber(judge) && isNumber(holistic);
   const criteria = asRecord(data.criteria) ?? {};
   const disagreed = new Set(strings(data.disagreed));
-  const allReaders = strings(data.readers);
-  const sharedReaders = allReaders.filter((id) => id.split(":").length < 3);
-  const readers = Map.groupBy(
-    allReaders.filter((id) => id.split(":").length >= 3),
-    (id) => id.split(":").at(-2) ?? "",
-  );
+  const voted = strings(data.readers).flatMap((id) => {
+    const parts = id.split(":");
+    return parts.length < 3 ? [] : [parts.at(-2) ?? ""];
+  });
   const opposed: string[] = [];
-  let missing = false;
-  const lines = [...new Set([...Object.keys(criteria), ...readers.keys()])].flatMap((item) => {
+  const lines = [...new Set([...Object.keys(criteria), ...voted])].map((item) => {
     const score = criteria[item];
     const vs = item === HOLISTIC ? null : relation(score, holistic);
     if (vs === "opposed") opposed.push(item);
     const gap = score === 0 ? "tie" : isNumber(score) ? `gap=${fmt(score)}` : "incomplete";
     const swap = disagreed.has(item) ? "swap-disagreed" : "swap-consistent";
-    const voteIds = readers.get(item) ?? sharedReaders.map((reader) => `${reader}:${item}`);
-    const passes = voteIds.map((id, at) => {
-      const vote = votes.get(id);
-      missing ||= vote === undefined;
-      const pass = `    pass ${String(at + 1)}`;
-      return vote === undefined
-        ? `${pass}: reason unavailable`
-        : `${pass}${at === 0 ? "" : " (swapped)"}: ${vote}`;
-    });
-    return [`  - ${item}: ${gap}, ${swap}${vs === null ? "" : `, holistic=${vs}`}`, ...passes];
+    return `  - ${item}: ${gap}, ${swap}${vs === null ? "" : `, holistic=${vs}`}`;
   });
   const status = complete
     ? `judge-gap=${fmt(judge)} holistic-gap=${fmt(holistic)} (${relation(judge, holistic) ?? "tie"})`
@@ -129,7 +96,6 @@ function pairReview(data: JsonObject, kind: "mirror" | "cross", votes: ReadonlyM
     text: [
       `[pair] ${str(data.comparison) ?? "unknown"} | task=${str(data.task) ?? "unknown"} | ${kind} | ${status}${extractNote(data)}`,
       ...lines,
-      ...(missing ? ["  note: some vote reasons are unavailable in this log"] : []),
     ].join("\n"),
   };
 }
@@ -200,7 +166,6 @@ function draftReview(data: JsonObject): Review {
 function reviewsOf(events: readonly LogEvent[]): Review[] {
   const reported = new Set(lastReports(events, "all").map(({ session }) => session));
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
-  const votes = votesOf(events);
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, str(start.comparison)]));
   const stands = standsOf(events);
   const findings = eventsOf(events, FINDING).flatMap(({ event: { data } }) => {
@@ -222,7 +187,7 @@ function reviewsOf(events: readonly LogEvent[]): Review[] {
       if (kind === DRAFT) return [draftReview(data)];
       if (kind === PAIR) {
         return reported.has(str(data.comparison) ?? "")
-          ? [pairReview(data, mirrored(harnessOf, data) ? "mirror" : "cross", votes)]
+          ? [pairReview(data, mirrored(harnessOf, data) ? "mirror" : "cross")]
           : [];
       }
       if (!shown.has(data)) return [];
@@ -318,7 +283,7 @@ export function readReviews(log: string, query: ReviewQuery = {}): string {
   const filters = (["source", "outcome"] as const).flatMap((key) =>
     query[key] === undefined || query[key] === "" ? [] : [`${key}=${query[key]}`],
   );
-  const matched = reviewsOf(read(log, (kind) => kind !== "referee.call" && TRACE_KINDS.has(kind))).filter(
+  const matched = reviewsOf(read(log, TRACE_KINDS)).filter(
     (one) =>
       (query.source === undefined || one.source === query.source) &&
       (query.outcome === undefined || query.outcome === "" || one.outcomes.includes(query.outcome)),

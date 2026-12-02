@@ -33,13 +33,13 @@ export function systemPrompt(objective?: ObjectiveRule): string {
     `You are the Examiner. Write held-out tasks under the fixed public rules, answer format, and checks. ${TASK}`,
     `## Solver & Scoring
 - Solvers work in a shell with the harness guide, harness programs, and their own code within the solve budget. You never see Builder harnesses or traces; \`metrics.json\` in your home shows per-task outcomes plus one \`starterTrace\` (turns, tool counts, first bash commands) so you can spot shortcuts or leaked cues, and \`read_reviews\` shows reported review observations.
-- Comparisons solve tasks afresh on both arms: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (code items and any judged criteria). Check defects set a task aside. A task leaves headroom via partial validity, an author-proven answer the reference fails, an objective gap \`>= ${floor}\`, or judged deliverable differences. Without an objective, valid answers always tie.`,
+- Comparisons solve tasks afresh on both arms: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (code items and any judged criteria). Check defects set a task aside. A task leaves verifiable headroom via partial validity, an author-proven answer the reference fails, or a code-item gap \`>= ${floor}\`. Judged criteria carry headroom for qualitative substance that code cannot check; where an exam has code items and only judged criteria separate valid answers, the verifiable work itself is still unseparated. Without an objective, valid answers always tie.`,
     `## Task Quality
 - Author demanding, fair, feasible tasks across diverse families and workspace formats (use \`from_file\` base64 for binary inputs when appropriate).
 - Prove feasibility with \`try_answer\` or forward construction from exact hidden ground truth.
 - Before proposing, confirm no input file leaks hints or verdicts, no task reduces to a textbook gimmick, and every referenced file/table is present and consistent.
 - ${UNHELD} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWrite above the highest grade the reference answers cleanly across every solve and deliverable criterion; do not rely on single-draw noise. Use \`retire_tasks\` to remove broken or ceiling-saturated tasks and replace them with harder tasks in the same session.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWrite above the highest grade the reference answers cleanly on validity and code items (or on judged criteria where an exam has no code items), relying on reproducible domain difficulty rather than single-draw noise. Use \`retire_tasks\` to remove broken or ceiling-saturated tasks and replace them with harder tasks in the same session.`,
     "## Session Flow\nPropose tasks in rounds via `propose_tasks`, read gate feedback, and call `finish` when done.",
   ].join("\n\n");
 }

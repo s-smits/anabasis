@@ -4,15 +4,24 @@ External-transfer row of the v1.0 bar (`system-audit`, `docs/plan.md`): tests wh
 
 ## Trigger and `outside-reads.md` ledger
 
-At least one live slot stays on `jobstat`. Evaluate a `jobstat` run's newest promoted reference on the eight tasks below:
-- **At every pause from promotion 2 onwards**: start automatically without waiting for operator approval or lane 8 (append lane 8 soundness/weight once ready).
-- **On pausing or stopping at another trigger with 1 promotion**: run lane 8 first; skip if soundness ≤2 or bloat.
+At least one live slot stays on `jobstat`. Evaluate a `jobstat` run's newest promoted reference on the eight tasks below, through one `runs bench` read per digest (a wrapper sitting started by hand pays for the same read twice), at every rest or ending that holds a promotion, without waiting for operator approval or lane 8. `runs pause … --eval` queues it once the run rests (`evalOf`, `tools/runs/bench.ts`); a rest or ending without it shows as `ablation-needed` in `wri regressions`, and the session rolls it with `runs bench <run> --wait --yes`. With no promotion the row reads `skipped`.
 
 Record every read in `<cycle>/outside-reads.md` (`scored`, `skipped` or `owed`; `wri2p2.ts next` enforces the `outside` gate before vetting). Even when `owed`, run the dry run immediately so the reference exports before `retire` archives the campaign:
 
 ```text
 | run | digest | step: tally, measure that carried it | starter read: confirmed, written-after tally | audit: soundness, weight | fair five: reference, Starter beside it | first task and outside pair: reference, Starter | scored, skipped or owed |
 ```
+
+## Outside lanes
+
+Once the read scores, open the domain's outside lanes beside the standard ones (`wri lanes --out <dir> --lanes <n>,<m>`, one session each; on `jobstat`, lanes 22 and 23 in the gitignored `/.wri/domains/jobstat/lanes.md`). They read this read and the four before it, trajectories included, and answer five questions with denominators. The noise floor is every full `bareSolver` roll on the same runtime and solver, pooled (mean, s, and the one-sided 10% prediction bound mean − t(0.90, k−1) × s × √(1 + 1/k)); a new stratum starts when the solver, judge, runtime, limits or tasks change, or when a sitting's own roll lies more than 2 s outside the prior pool. One eight-task pair can show a severe drop, never "no loss" or a gain: those need two rollouts an arm or the 20-task read.
+1. Is the system improving outside the campaign: this read against its direct predecessor and the pooled `bareSolver` rolls (no trend test below six reads in one stratum)?
+2. Is the harness cheaper at equal or better points: paired per-task solve dollars, seconds and turns against the `bareSolver`-to-`bareSolver` differences, with build cost as its own series?
+3. Does the campaign's climb predict the outside delta, and which campaign-side signal diverges where it does not?
+4. Where did each task move beyond the per-task floor, and was the deciding behaviour blocked, overly eager, lazy, prompt-caused, a stronger method, a judge cut, or noise?
+5. Which toolchain programs and modules, generic or domain-specific, ran outside, worked, were used and won, and is domain-specific tooling that transfers growing?
+
+The eight tasks are a thermometer: no repair may be keyed to them, their files or their rubrics.
 
 ## Eight-task partitions and execution
 

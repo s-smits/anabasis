@@ -1,4 +1,6 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { resetOf } from "../agent/backends/claude.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
@@ -193,6 +195,7 @@ async function play(
 ): Promise<Played & { readonly spent: AgentRun["spent"]; readonly released: Promise<void> }> {
   const { limits } = request;
   const dirs = solveDirs(id);
+  let env: ExecutionEnv | undefined;
   let deadline: Wall | null = null;
   const desk = openDesk();
   const before = treeStamp(request.harness);
@@ -240,6 +243,7 @@ async function play(
     deadline = raised;
     const used = { clock, turns: () => turns.length, modelTurns: limits.modelTurns };
     const tools = defined.map((tool) => timed(tool, used));
+    env = walledEnv(commandWall);
     const sat = await runAgent({
       models: request.models,
       home: join(dirs.host, "model"),
@@ -250,7 +254,7 @@ async function play(
       system: prompt,
       opening: firstTurn(request.task),
       tools,
-      env: walledEnv(commandWall),
+      env,
       trace: { log: request.log, of: "solve" },
       turns,
       most: limits.modelTurns,
@@ -273,6 +277,7 @@ async function play(
     else crash = errorMessage(error);
   } finally {
     deadline?.lower();
+    await env?.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     homeBytes = bytesUnder(dirs.home);
     if (release !== null) released = release();
   }

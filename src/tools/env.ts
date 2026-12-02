@@ -15,13 +15,15 @@ import {
   type TextLine,
   type TextLineReader,
 } from "@earendil-works/pi-durable/env";
-import { readFileSync, writeFileSync } from "../meta/filesystem.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
-import { capturedExecPath } from "../meta/process.ts";
+import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { asError } from "../meta/runtime-values.ts";
-import { shellQuote } from "../sandbox/isolation.ts";
+import { terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
+import { commandIsolationPolicy, isolatedArgv, shellQuote } from "../sandbox/isolation.ts";
 import { type CommandSandbox, heldSeconds, runSandboxed } from "./command.ts";
 
 type Context = Parameters<ExecutionEnv["exists"]>[1];
@@ -51,62 +53,157 @@ const EXEC_CODES = [
 ] as const satisfies readonly ExecutionErrorCode[];
 const QUEUES = new WeakMap<CommandSandbox, Promise<void>>();
 const ENV_FILES = ["decode.js", "index.js", "line-scan.js", "node-watch.js", "node.js"];
+const WORKER_SCRIPT = "worker.mjs";
 let envSources: readonly (readonly [string, string])[] | undefined;
 
 const WORKER = String.raw`
 import { readFileSync, writeSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { NodeExecutionEnv } from "./node.js";
-const { op, args, cwd, max } = JSON.parse(readFileSync("request", "utf8"));
 const send = (frame) => {
   const data = Buffer.from(JSON.stringify(frame) + "\n");
   for (let offset = 0; offset < data.length;) offset += writeSync(1, data, offset, data.length - offset);
 };
-const env = new NodeExecutionEnv({ cwd, shellPath: "/bin/bash" });
-const context = {};
+const formatDone = (result) => {
+  if (result.ok) return result;
+  const { code, message, spillPath } = result.error ?? {};
+  return { ok: false, error: { code: code ?? "unknown", message: String(message), ...(spillPath ? { spillPath } : {}) } };
+};
 const tooLarge = { ok: false, error: { code: "invalid", message: "File exceeds the 16 MiB read bound; read parts with exec" } };
-const snapshot = async (path, options) => {
-  const opened = await env.openBinaryReader(path, options, context);
-  if (!opened.ok) return opened;
-  try {
-    const info = await opened.value.info(context);
-    if (!info.ok) return info;
-    if (info.value.size > max) return tooLarge;
-    const bytes = await opened.value.read(0, info.value.size, context);
-    return bytes.ok ? { ok: true, value: { info: info.value, bytes: Buffer.from(bytes.value).toString("base64") } } : bytes;
-  } finally {
-    await opened.value.close(context);
-  }
-};
-const lines = async (path) => {
-  const opened = await env.openTextLineReader(path, context);
-  if (!opened.ok) return opened;
-  try {
-    const value = [];
-    for (let size = 0; size <= max;) {
-      const line = await opened.value.readLine(context);
-      if (!line.ok) return line;
-      if (line.value === undefined) return { ok: true, value };
-      value.push(line.value);
-      size += line.value.text.length;
+async function runFileOp(env, { op, args, content, max }) {
+  const context = {};
+  if (op === "snapshot") {
+    const opened = await env.openBinaryReader(args[0], args[1], context);
+    if (!opened.ok) return opened;
+    try {
+      const info = await opened.value.info(context);
+      if (!info.ok) return info;
+      if (info.value.size > max) return tooLarge;
+      const bytes = await opened.value.read(0, info.value.size, context);
+      return bytes.ok ? { ok: true, value: { info: info.value, bytes: Buffer.from(bytes.value).toString("base64") } } : bytes;
+    } finally {
+      await opened.value.close(context);
     }
-    return tooLarge;
-  } finally {
-    await opened.value.close(context);
   }
-};
-const run = () => {
-  switch (op) {
-    case "snapshot": return snapshot(...args);
-    case "lines": return lines(...args);
-    case "writeFile": case "appendFile": return env[op](args[0], readFileSync("content"), context);
-    case "exec": return env.exec(args[0], { ...args[1], onOutput: (text, _context, info) => send({ text, ...info }) }, context);
-    default: return env[op](...args, context);
+  if (op === "lines" || op === "readTextFile" || op === "readTextLines") {
+    const probe = await env.openBinaryReader(args[0], undefined, context);
+    if (!probe.ok) return probe;
+    await probe.value.close(context);
+    if (op !== "lines") return env[op](...args, context);
+    const opened = await env.openTextLineReader(args[0], context);
+    if (!opened.ok) return opened;
+    try {
+      const value = [];
+      for (let size = 0; size <= max;) {
+        const line = await opened.value.readLine(context);
+        if (!line.ok) return line;
+        if (line.value === undefined) return { ok: true, value };
+        value.push(line.value);
+        size += line.value.text.length;
+      }
+      return tooLarge;
+    } finally {
+      await opened.value.close(context);
+    }
   }
-};
-const result = await run().catch((error) => ({ ok: false, error }));
-const { code, message, spillPath } = result.ok ? {} : result.error;
-send({ done: result.ok ? result : { ok: false, error: { code: code ?? "unknown", message: String(message), ...(spillPath ? { spillPath } : {}) } } });
+  if (op === "createTempDir") {
+    return env.createTempDir(args[0] ?? undefined, context);
+  }
+  if (op === "writeFile" || op === "appendFile") {
+    return env[op](args[0], Buffer.from(content ?? "", "base64"), context);
+  }
+  return env[op](...args, context);
+}
+if (process.argv[2] === "--exec") {
+  const { args, cwd } = JSON.parse(readFileSync("request", "utf8"));
+  const env = new NodeExecutionEnv({ cwd, shellPath: "/bin/bash" });
+  const result = await env
+    .exec(args[0], { ...args[1], onOutput: (text, _context, info) => send({ text, ...info }) }, {})
+    .catch((error) => ({ ok: false, error }));
+  send({ done: formatDone(result) });
+} else {
+  const env = new NodeExecutionEnv({ cwd: process.cwd(), shellPath: "/bin/bash" });
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (line === "") continue;
+    const req = JSON.parse(line);
+    env.cwd = req.cwd;
+    const result = await runFileOp(env, req).catch((error) => ({ ok: false, error }));
+    send({ done: formatDone(result) });
+  }
+}
 `;
+
+interface LiveWorker {
+  readonly send: (line: string) => Promise<void>;
+  readonly nextLine: () => Promise<string | null>;
+  readonly close: () => Promise<void>;
+}
+
+function stageWorkerDir(wall: CommandSandbox): string {
+  const dir = join(wall.dirs.kept, "env-worker");
+  const script = join(dir, WORKER_SCRIPT);
+  if (existsSync(script)) return script;
+  if (envSources === undefined) {
+    const src = dirname(Bun.fileURLToPath(import.meta.resolve("@earendil-works/pi-durable/env")));
+    envSources = ENV_FILES.map((name) => [name, readFileSync(join(src, name), "utf8")] as const);
+  }
+  mkdirSync(dir, { recursive: true });
+  for (const [name, source] of envSources) writeFileSync(join(dir, name), source);
+  writeFileSync(script, WORKER);
+  return script;
+}
+
+function startFileWorker(wall: CommandSandbox): LiveWorker {
+  const { dirs } = wall;
+  for (const dir of [dirs.home, dirs.temp, dirs.kept, dirs.host]) mkdirSync(dir, { recursive: true });
+  const script = stageWorkerDir(wall);
+  const policy = commandIsolationPolicy(wall.base, { ...dirs, toolTree: wall.toolTree });
+  const argv = isolatedArgv(policy, join(dirs.host, "env-file.sb"), [
+    capturedExecPath,
+    "--no-env-file",
+    script,
+  ]);
+  const proc = capturedSpawn(argv, {
+    cwd: dirs.home,
+    env: { ...policy.environment, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+    detached: true,
+  });
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffered = "";
+  const nextLine = async (): Promise<string | null> => {
+    for (;;) {
+      const nl = buffered.indexOf("\n");
+      if (nl !== -1) {
+        const line = buffered.slice(0, nl);
+        buffered = buffered.slice(nl + 1);
+        return line;
+      }
+      const chunk = await reader.read();
+      if (chunk.done) return null;
+      buffered += decoder.decode(chunk.value, { stream: true });
+      if (buffered.length > MAX_BYTES * 2) throw new Error("A worker frame exceeds the transport bound");
+    }
+  };
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    await Promise.resolve(proc.stdin.end()).catch(() => undefined);
+    await reader.cancel().catch(() => undefined);
+    await terminateAndReapProcessGroupId(proc.pid).catch(() => undefined);
+    await proc.exited.catch(() => undefined);
+  };
+  const send = async (line: string): Promise<void> => {
+    await Promise.resolve(proc.stdin.write(line));
+    await proc.stdin.flush();
+  };
+  return { send, nextLine, close };
+}
 
 export function walledEnv(wall: CommandSandbox): ExecutionEnv {
   return new WalledEnv(wall);
@@ -117,6 +214,7 @@ class WalledEnv implements ExecutionEnv {
   cwd: string;
   private readonly wall: CommandSandbox;
   private readonly lifetime = new AbortController();
+  private worker: LiveWorker | null = null;
 
   constructor(wall: CommandSandbox) {
     this.wall = wall;
@@ -158,53 +256,100 @@ class WalledEnv implements ExecutionEnv {
       : undefined;
   }
 
-  private async call<T>(
+  private async dropWorker(): Promise<void> {
+    const current = this.worker;
+    this.worker = null;
+    if (current !== null) await current.close();
+  }
+
+  private async callFile<T>(
     op: string,
     args: unknown[],
     context: Context,
-    extra: {
-      content?: string | Uint8Array | undefined;
-      bound?: number;
-      onText?: (frame: Extract<Frame<T>, { text: string }>) => void;
-    } = {},
+    content?: string | Uint8Array,
   ): Promise<Wire<T>> {
     const signal = this.signal(context);
     return await this.serial<Wire<T>>(async () => {
       if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
-      if (envSources === undefined) {
-        const dir = dirname(Bun.fileURLToPath(import.meta.resolve("@earendil-works/pi-durable/env")));
-        envSources = ENV_FILES.map((name) => [name, readFileSync(join(dir, name), "utf8")] as const);
+      this.worker ??= startFileWorker(this.wall);
+      const active = this.worker;
+      const encoded =
+        content === undefined
+          ? undefined
+          : Buffer.from(isString(content) ? Buffer.from(content, "utf8") : content).toString("base64");
+      const payload = {
+        op,
+        args,
+        cwd: this.cwd,
+        max: MAX_BYTES,
+        ...keyIfDefined("content", encoded),
+      };
+      const stopped = Promise.withResolvers<never>();
+      const onAbort = () => stopped.reject(new Error("aborted"));
+      const ms = Math.max(30_000, this.wall.limits.shellDefaultSeconds * 1000);
+      const timer = setTimeout(
+        () => stopped.reject(new Error(`timeout:${String(Math.round(ms / 1000))}`)),
+        ms,
+      );
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        const line = await Promise.race([
+          (async () => {
+            await active.send(`${capturedJsonStringify(payload)}\n`);
+            return await active.nextLine();
+          })(),
+          stopped.promise,
+        ]);
+        if (line === null) throw new Error("The worker ended without a result");
+        const frame = parseJsonAs<Frame<T>>(line);
+        if (!("done" in frame)) throw new Error("The worker sent an unexpected frame");
+        return frame.done;
+      } catch (error) {
+        await this.dropWorker();
+        const cause = asError(error);
+        return { ok: false, error: { code: codeOf(cause, signal), message: cause.message } };
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
       }
-      const sources = envSources;
+    });
+  }
+
+  private async callExec(
+    args: unknown[],
+    context: Context,
+    extra: {
+      bound: number;
+      onText: (frame: Extract<Frame<ShellExecResult>, { text: string }>) => void;
+    },
+  ): Promise<Wire<ShellExecResult>> {
+    const signal = this.signal(context);
+    return await this.serial<Wire<ShellExecResult>>(async () => {
+      if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
+      const script = stageWorkerDir(this.wall);
       const bounded = new AbortController();
       let pending = "";
-      let done: Wire<T> | undefined;
+      let done: Wire<ShellExecResult> | undefined;
       let failure: Error | undefined;
       try {
         await runSandboxed(
           this.wall,
-          `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 ${shellQuote(capturedExecPath)} --no-env-file worker.mjs`,
+          `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 ${shellQuote(capturedExecPath)} --no-env-file ${shellQuote(script)} --exec`,
           {
             signal: AbortSignal.any([signal, bounded.signal]),
             bound: extra.bound,
             stage: (into) => {
-              writeFileSync(join(into, "worker.mjs"), WORKER);
-              for (const [name, source] of sources) writeFileSync(join(into, name), source);
-              writeFileSync(
-                join(into, "request"),
-                capturedJsonStringify({ op, args, cwd: this.cwd, max: MAX_BYTES }),
-              );
-              if (extra.content !== undefined) writeFileSync(join(into, "content"), extra.content);
+              writeFileSync(join(into, "request"), capturedJsonStringify({ args, cwd: this.cwd }));
             },
             onData: (data) => {
               if (bounded.signal.aborted) return;
               pending += data.toString("utf8");
               try {
                 for (let end = pending.indexOf("\n"); end !== -1; end = pending.indexOf("\n")) {
-                  const frame = parseJsonAs<Frame<T>>(pending.slice(0, end));
+                  const frame = parseJsonAs<Frame<ShellExecResult>>(pending.slice(0, end));
                   pending = pending.slice(end + 1);
                   if ("done" in frame) done = frame.done;
-                  else extra.onText?.(frame);
+                  else extra.onText(frame);
                 }
                 if (pending.length > MAX_BYTES * 2) {
                   throw new Error("A worker frame exceeds the transport bound");
@@ -233,7 +378,7 @@ class WalledEnv implements ExecutionEnv {
     content?: string | Uint8Array,
   ): Promise<Result<T, FileError>> {
     const absolute = this.path(path);
-    const result = await this.call<T>(op, [absolute, ...args], context, { content });
+    const result = await this.callFile<T>(op, [absolute, ...args], context, content);
     return result.ok ? result : { ok: false, error: fileError(result.error, absolute) };
   }
 
@@ -439,12 +584,12 @@ class WalledEnv implements ExecutionEnv {
   }
 
   private async temp(op: string, args: unknown[], context: Context): Promise<Result<string, FileError>> {
-    const result = await this.call<string>(op, args, context);
+    const result = await this.callFile<string>(op, args, context);
     return result.ok ? result : { ok: false, error: fileError(result.error) };
   }
 
   async createTempDir(prefix: string | undefined, context: Context): Promise<Result<string, FileError>> {
-    return await this.temp("createTempDir", prefix === undefined ? [] : [prefix], context);
+    return await this.temp("createTempDir", [prefix ?? null], context);
   }
 
   async createTempFile(
@@ -467,8 +612,7 @@ class WalledEnv implements ExecutionEnv {
     const timeout = Math.min(asked, heldSeconds(asked, this.wall).seconds);
     let callbackError: Error | undefined;
     const outer = new AbortController();
-    const result = await this.call<ShellExecResult>(
-      "exec",
+    const result = await this.callExec(
       [
         isString(command) ? command : [...command],
         { ...rest, cwd: this.path(rest.cwd ?? this.cwd), timeout },
@@ -499,6 +643,7 @@ class WalledEnv implements ExecutionEnv {
 
   async cleanup(): Promise<void> {
     this.lifetime.abort();
+    await this.dropWorker();
     await QUEUES.get(this.wall);
   }
 }

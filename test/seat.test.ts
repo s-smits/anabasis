@@ -138,9 +138,20 @@ describe("a seat's session", () => {
     expect(s.homes.map(existsSync)).toEqual([false]);
 
     const own = join(scratch, "own-home");
-    const kept = seated([fauxAssistantMessage("Done.")], { home: own });
+    let cleaned = 0;
+    const env: Pick<NonNullable<AgentSpec["env"]>, "cleanup"> = {
+      cleanup: async () => {
+        cleaned += 1;
+      },
+    };
+    // SAFETY: runAgent forwards `env` without taking ownership of its cleanup lifecycle.
+    const kept = seated([fauxAssistantMessage("Done.")], {
+      home: own,
+      env: env as NonNullable<AgentSpec["env"]>,
+    });
     await runAgent(kept.seat);
     expect(kept.homes).toEqual([own]);
+    expect(cleaned).toBe(0);
   });
 });
 

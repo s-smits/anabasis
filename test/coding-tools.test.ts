@@ -124,6 +124,13 @@ describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () 
       );
       writeFileSync(join(wall.dirs.home, "large"), Buffer.alloc(16 * 1024 * 1024 + 1));
       await expect(call("read", { path: "large" })).rejects.toThrow("16 MiB");
+
+      writeFileSync(join(wall.dirs.home, "crlf.txt"), "\uFEFFalpha\r\nbeta\r\ngamma\r\n");
+      await Promise.all([
+        call("edit", { path: "crlf.txt", edits: [{ oldText: "alpha", newText: "ALPHA" }] }),
+        call("edit", { path: "crlf.txt", edits: [{ oldText: "gamma", newText: "GAMMA" }] }),
+      ]);
+      expect(readFileSync(join(wall.dirs.home, "crlf.txt"), "utf8")).toBe("\uFEFFALPHA\r\nbeta\r\nGAMMA\r\n");
     });
   });
 

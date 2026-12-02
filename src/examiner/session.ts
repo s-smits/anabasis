@@ -1,4 +1,5 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
 import { endingWith, openingTool } from "../builder/tools.ts";
@@ -157,6 +158,7 @@ async function examining(
     if (kill?.aborted === true) cancel();
   };
   watchKill(request.kill);
+  const env = walls === undefined ? undefined : walledEnv(walls.shell);
   try {
     const stops = [timed.signal, spent.signal, caller.signal];
     const said: Said = { note: null, declined: null };
@@ -258,7 +260,7 @@ async function examining(
       system: mode.system,
       opening: request.resumeWith ?? mode.opening,
       tools,
-      ...keyIfDefined("env", walls === undefined ? undefined : walledEnv(walls.shell)),
+      ...keyIfDefined("env", env),
       trace: { log, of: mode.kind, as: () => current.id },
       before: () => {
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
@@ -308,6 +310,7 @@ async function examining(
     });
   } finally {
     clock.close();
+    await env?.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     watchedKill?.removeEventListener("abort", cancel);
   }
 }

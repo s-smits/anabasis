@@ -178,4 +178,32 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       await stopped(join(wall.dirs.home, "beat"));
     });
   });
+
+  it("reuses one walled worker across many file operations and recovers after an aborted operation", async () => {
+    await withSeat(async (env) => {
+      for (let i = 0; i < 20; i++) {
+        const name = `batch-${String(i)}.txt`;
+        value(await env.writeFile(name, `payload-${String(i)}`, context));
+        expect(value(await env.readTextFile(name, context))).toBe(`payload-${String(i)}`);
+        expect(value(await env.fileInfo(name, context)).kind).toBe("file");
+      }
+      expect(value(await env.listDir(".", context)).length).toBeGreaterThanOrEqual(20);
+      expect((await env.readTextFile("does-not-exist", context)).ok).toBe(false);
+      const abort = new AbortController();
+      abort.abort();
+      const refused = await env.readTextFile("batch-0.txt", withAbortSignal(abort.signal, context));
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) expect(refused.error.code).toBe("aborted");
+      value(await env.writeFile("after-abort.txt", "recovered", context));
+      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
+      const madeFifo = await env.exec(["mkfifo", "pipe"], undefined, context);
+      expect(madeFifo.ok && madeFifo.value.exitCode === 0).toBe(true);
+      expect((await env.openTextLineReader("pipe", context)).ok).toBe(false);
+      expect((await env.readTextLines("pipe", undefined, context)).ok).toBe(false);
+      expect((await env.readTextFile("pipe", context)).ok).toBe(false);
+      const tempDir = value(await env.createTempDir(undefined, context));
+      expect(value(await env.fileInfo(tempDir, context)).kind).toBe("directory");
+      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
+    });
+  });
 });

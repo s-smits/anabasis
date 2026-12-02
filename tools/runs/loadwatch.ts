@@ -1,12 +1,10 @@
 /**
- * `bun run runs loadwatch [<seconds>] [--once | -s|--short [-w|--window 1m|5m|15m] | --json]`: the
- * CPU and load of this machine and every host `ANA_HOSTS` lists, refreshed every `<seconds>` (5 by
+ * `bun run runs loadwatch [<seconds>] [--once | -s|--short [-w|--window 1m|5m|15m]]`: the CPU and
+ * load of this machine and every host `ANA_HOSTS` lists, refreshed every `<seconds>` (5 by
  * default). `--once` prints one frame ending with the machines least loaded first, the line a
  * session reads before placing a run; `-s` prints one line of each machine's load a core over the
- * window (5m unless `-w` names another); `--json` streams each machine's CPU in detail
- * (`loadstream.ts`).
+ * window (5m unless `-w` names another).
  */
-import { stream } from "./loadstream.ts";
 import { byLoad, sampleOf, watchedScript, WINDOWS, type Watched } from "./load.ts";
 import { BAR, bar, DIM, headOf, RED, RESET, waitingOf, watch } from "./watch.ts";
 
@@ -58,21 +56,19 @@ function short(watched: readonly Watched[], window = "5m"): string {
 }
 
 export const loadwatch = (args: readonly string[]): Promise<void> =>
-  args.includes("--json")
-    ? stream(args)
-    : watch(args, {
-        name: "load",
-        seconds: "5",
-        script: watchedScript,
-        parse: sampleOf,
-        ready: () => true,
-        frame,
-        // The one-minute ranking: the queue a solve started now would join.
-        once: (watched) => [
-          `least loaded first, 1m load a core: ${byLoad(watched, WINDOWS["1m"])
-            .map(({ label, load, cores }) => `${label} ${(load / cores).toFixed(2)}`)
-            .join(", ")}`,
-        ],
-        short,
-        windows: Object.keys(WINDOWS),
-      });
+  watch(args, {
+    name: "load",
+    seconds: "5",
+    script: watchedScript,
+    parse: sampleOf,
+    ready: () => true,
+    frame,
+    // The one-minute ranking: the queue a solve started now would join.
+    once: (watched) => [
+      `least loaded first, 1m load a core: ${byLoad(watched, WINDOWS["1m"])
+        .map(({ label, load, cores }) => `${label} ${(load / cores).toFixed(2)}`)
+        .join(", ")}`,
+    ],
+    short,
+    windows: Object.keys(WINDOWS),
+  });

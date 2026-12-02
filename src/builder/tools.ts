@@ -575,6 +575,9 @@ function rememberTold(told: Bench["told"], key: "broken" | "untried" | "unread",
 const hasPractiseableTask = (bench: Pick<Bench, "tasks" | "faulty">): boolean =>
   bench.tasks.some(({ version }) => !bench.faulty.has(version));
 
+const untriedText = (left: number, tail: string): string =>
+  `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. ${tail}`;
+
 export function untriedCompareNotice(
   bench: Bench,
   events: readonly LogEvent[],
@@ -585,7 +588,7 @@ export function untriedCompareNotice(
   const left = practiceLeft(bench, events);
   if (left <= 0 || hasPractice(bench, events, working)) return null;
   if (!rememberTold(bench.told, "untried", working)) return null;
-  return `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. Practise it first, or call compare again to compare it untried.`;
+  return untriedText(left, "Practise it first, or call compare again to compare it untried.");
 }
 
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
@@ -606,7 +609,7 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
   const unread = told.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
   if (unread !== null) rememberTold(told, "unread", unreadKey);
   if (untried) {
-    return `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. Practise it, ${again} ${bench.modePrompts.untried}.${unread === null ? "" : ` ${unread}`}`;
+    return `${untriedText(left, `Practise it, ${again} ${bench.modePrompts.untried}.`)}${unread === null ? "" : ` ${unread}`}`;
   }
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }

@@ -114,7 +114,7 @@ export interface Seat {
   readonly leave: () => boolean;
 }
 
-export interface Spreading<T> {
+interface Spreading<T> {
   readonly run: (task: T, seat: Seat) => Promise<"done" | "elsewhere">;
   readonly qualify?: (seat: Seat) => Promise<string | null>;
   readonly halt?: () => boolean;
@@ -265,7 +265,7 @@ function readEnvRuns(root: string, keys: readonly string[]): Record<string, stri
   );
 }
 
-export function hostsFor(root: string): readonly Host[] {
+function hostsFor(root: string): readonly Host[] {
   if ((runtimeProcess.env.ANA_HOSTS ?? "") !== "") return hostsOf();
   return hostsOf(readEnvRuns(root, ["ANA_HOSTS"]).ANA_HOSTS ?? "");
 }

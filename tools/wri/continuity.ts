@@ -51,30 +51,34 @@ function endBilled(events: readonly LogEvent[], seat: string, id: string): numbe
 function compactionSection(events: readonly LogEvent[], traces: readonly Traced[]): string[] {
   const compactions = traces.filter((each) => each.part === "compacted");
   if (compactions.length === 0) return ["compactions: none on record"];
-  const lines = compactions.map((each) => {
+  const annotated = compactions.map((each) => ({
+    each,
+    reread: each.seat === "solve" ? "n/a" : rereadAfter(traces, each.seat, each.id, each.index),
+  }));
+  const lines = annotated.map(({ each, reread }) => {
     const data: JsonObject = events[each.index]?.data ?? {};
     const tokens = isNumber(data.tokensBefore) ? data.tokensBefore.toLocaleString("en-US") : NOT_RECORDED;
     const seconds = isNumber(data.seconds) ? data.seconds.toFixed(0) : NOT_RECORDED;
     const error = isString(data.error) ? data.error.slice(0, 80) : "none";
     const usages = Array.isArray(data.usages) ? String(data.usages.length) : NOT_RECORDED;
-    const reread = each.seat === "solve" ? "n/a" : rereadAfter(traces, each.seat, each.id, each.index);
     return `  line ${String(each.index + 1)} ${each.seat} ${each.id}: ${tokens} tok, ${seconds} s, err ${error}, ${usages} usages ($${each.billed.toFixed(2)}), read_opening<=3: ${reread}`;
   });
-  const totals = [...Map.groupBy(compactions, ({ seat, id }) => `${seat} ${id}`)].map(([name, own]) => {
-    const [seat = "", id = ""] = name.split(" ");
-    const sum = own.reduce((total, each) => total + each.billed, 0);
-    const missed =
-      seat === "solve" ? 0 : own.filter((each) => rereadAfter(traces, seat, id, each.index) === "no").length;
-    const ended = endBilled(events, seat, id);
-    const end =
-      ended === undefined
-        ? "no end"
-        : ended === null
-          ? `end billed ${NOT_RECORDED}`
-          : `end billed $${ended.toFixed(2)}`;
-    const missedNote = missed === 0 ? "" : `, ${String(missed)} missed read_opening`;
-    return `${id} (${seat}): ${plural(own.length, "compaction")} ($${sum.toFixed(2)}${missedNote}; ${end})`;
-  });
+  const totals = [...Map.groupBy(annotated, ({ each: { seat, id } }) => `${seat} ${id}`)].map(
+    ([name, own]) => {
+      const [seat = "", id = ""] = name.split(" ");
+      const sum = own.reduce((total, { each }) => total + each.billed, 0);
+      const missed = own.filter(({ reread }) => reread === "no").length;
+      const ended = endBilled(events, seat, id);
+      const end =
+        ended === undefined
+          ? "no end"
+          : ended === null
+            ? `end billed ${NOT_RECORDED}`
+            : `end billed $${ended.toFixed(2)}`;
+      const missedNote = missed === 0 ? "" : `, ${String(missed)} missed read_opening`;
+      return `${id} (${seat}): ${plural(own.length, "compaction")} ($${sum.toFixed(2)}${missedNote}; ${end})`;
+    },
+  );
   return [...totals, ...lines];
 }
 

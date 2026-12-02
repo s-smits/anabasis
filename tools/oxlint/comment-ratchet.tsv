@@ -214,7 +214,6 @@ test/runs-controller.test.ts	3
 test/runs-fleet.test.ts	2
 test/runs-invariants.test.ts	10
 test/runs-keep.test.ts	7
-test/runs-loadstream.test.ts	2
 test/runs-login-state.test.ts	2
 test/runs-manage.test.ts	5
 test/runs-move.test.ts	3
@@ -379,7 +378,6 @@ tools/runs/hosts.ts	14
 tools/runs/keep.ts	5
 tools/runs/live.ts	7
 tools/runs/load.ts	16
-tools/runs/loadstream.ts	12
 tools/runs/loadwatch.ts	5
 tools/runs/login-state.ts	5
 tools/runs/logins.ts	5

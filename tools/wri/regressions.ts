@@ -3,8 +3,6 @@ import { epochsOf, ORIGINS, starterReads } from "#src/campaign/climb.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import { rawFlipP } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { ranUnder } from "#src/kernel/solves.ts";
-import { callsOf, tracesIn } from "#src/kernel/trace.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
@@ -22,6 +20,7 @@ import {
   type SolverTier,
 } from "../runs/bench-store.ts";
 import type { DomainReadiness } from "./domains.ts";
+import { indexOf } from "./folds.ts";
 
 interface RubricMiss {
   readonly index: number;
@@ -222,26 +221,14 @@ function externalToolCounts(
 
 function campaignToolCounts(events: readonly LogEvent[], harness: string, toolNames: readonly string[]) {
   const counts = new Map<string, number>(toolNames.map((name) => [name, 0]));
-  const solveIds = new Set(
-    ranUnder(events)
-      .filter(({ under }) => under.harness === harness)
-      .map(({ id }) => id),
-  );
-  if (toolNames.length === 0 || solveIds.size === 0) return { counts, solveCount: solveIds.size };
-  const perSolve = new Map<string, Set<string>>();
-  for (const call of callsOf(tracesIn(events), "solve")) {
-    if (!solveIds.has(call.id) || call.tool !== "bash") continue;
-    const hits = perSolve.get(call.id) ?? new Set<string>();
-    const invoked = new Set(callPrograms(call).programs);
+  const solves = indexOf(events).solves.filter((solve) => solve.harness === harness);
+  for (const solve of solves) {
+    const invoked = new Set(solve.programs);
     for (const tool of toolNames) {
-      if (invoked.has(tool)) hits.add(tool);
+      if (invoked.has(tool)) counts.set(tool, (counts.get(tool) ?? 0) + 1);
     }
-    perSolve.set(call.id, hits);
   }
-  for (const hits of perSolve.values()) {
-    for (const tool of hits) counts.set(tool, (counts.get(tool) ?? 0) + 1);
-  }
-  return { counts, solveCount: solveIds.size };
+  return { counts, solveCount: solves.length };
 }
 
 function harnessArtifacts(campaignDir: string, store: string, arm: string, harness: string) {

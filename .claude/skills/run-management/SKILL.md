@@ -35,7 +35,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 bun --env-file=<file> run runs fresh <pack> [--model sonnet] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
 
-`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS` (default `anabasis-prompts`), names `<pack>-fresh-<model>[-<suffix>]-<host>[-r<n>]` in `<pack>-fresh`, defaults to Opus in every seat (`--effort hhmm` Opus, `xxhh` Sonnet, `hhhh` else; `gpt` = `openai-codex/gpt-6.1-sol`), \$800 budget and 20-turn / 30-minute solve limits (`LIMITS`, `tools/campaign/campaign.ts`), in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
+`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS` (default `anabasis-prompts`), names `<pack>-fresh-<model>[-<suffix>]-<host>[-r<n>]` in `<pack>-fresh`, defaults to Opus in every seat (`--effort hhmm` Opus, `xxhh` Sonnet and `gpt`, `hhhh` else; `gpt` = `openai-codex/gpt-6.2-sol`), \$800 budget and 20-turn / 30-minute solve limits (`LIMITS`, `tools/campaign/campaign.ts`), in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 
 - **Seats**: `--model a,b,c,d` names one model a seat in `--effort` order (Builder, Examiner, Auditor, solver), each at its own default letter unless `--effort` is given. Seat the backend the operator named: a bare `opus` puts every seat, the Auditor and judge included, on Claude (any first-party reviewer opens the judged lane, `rubricLaneOf`). Name another family only when the operator names it.
 - **Placement**: check `runs loadwatch --once` before `fresh`, `continue` or `move`; pass `--host` if least-loaded under cap (`ANA_RUN_CAP` / `capacity`, default 2) differs from dry-run pick. Launch sequentially (dry runs do not reserve slots).

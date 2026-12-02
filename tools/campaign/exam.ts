@@ -1,6 +1,6 @@
 /**
- * The exam of a campaign opened from a prompt, as files: the draft its log holds, staged as a pack
- * laid out as a stored one is, so every command reads it as it reads a v1 bundle.
+ * Staged exam files for a prompt-opened campaign: turns the drafted exam in the log into a pack
+ * bundle and offline check program.
  */
 import { refuseNamingHome } from "#src/builder/store.ts";
 import { type Draft, draftOf } from "#src/examiner/draft.ts";
@@ -27,11 +27,9 @@ import { checkProgram, contractOf, packControls, readPack, toolOnPath } from "..
 
 interface Staged {
   readonly bundle: string;
-  /** Its check program without the tasks and control answers, as a verifier opens it. */
   readonly checks: string;
 }
 
-/** How many characters of the draft's digest name its folder. */
 const NAMED = 16;
 
 function examStaged(dir: string, draft: Draft): Staged {
@@ -39,11 +37,6 @@ function examStaged(dir: string, draft: Draft): Staged {
   return { bundle: join(root, "bundle"), checks: join(root, "checks") };
 }
 
-/**
- * For a reader that may write nothing under the campaign's folder (`tools/wri/wri.ts grade`): null
- * where the log drafted no exam, as an old campaign over a stored pack did, and refused where the
- * draft was never staged.
- */
 export function stagedExamOf(log: string): Staged | null {
   const draft = draftOf(read(log, TRACE_KINDS));
   if (draft === null) return null;
@@ -56,10 +49,6 @@ export function stagedExamOf(log: string): Staged | null {
 
 export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
 
-/** Freezes any Examiner-installed `.toolchain/` from `sourceHome` (preserving symlinks) and writes
- *  `.toolchain/host-tools.json` with `origin: "draft"` and the remaining declared host executables,
- *  so `resolveVerifierTool` dispatches to them directly while drafted checks stay `author` under
- *  rule 10 until admitted. */
 function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
   const toolchain = join(bundle, TOOL_TREE_DIR);
   if (sourceHome !== undefined) {
@@ -117,9 +106,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
     conventions: draft.conventions,
     ruleDecisions: draft.rules.map((rule) => ({ ...rule, visibility: "public" })),
     truthChecks: draft.checks.map(({ id, rule, assertion, tools }) => {
-      const used = (tools ?? []).filter(isSafePathSegment);
-      const [first, ...more] = used;
-      const required: [string, ...string[]] | undefined = first === undefined ? undefined : [first, ...more];
+      const [first, ...more] = (tools ?? []).filter(isSafePathSegment);
       return {
         id,
         assertion,
@@ -130,7 +117,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
           filePaths: ["$"],
           publicInputPaths: ["$"],
           hidden,
-          ...keyIfDefined("requiredToolIds", required),
+          ...keyIfDefined("requiredToolIds", first === undefined ? undefined : [first, ...more]),
           evidence: { kind: "authored" },
         },
       };
@@ -153,10 +140,9 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
       expectedCheckId: check,
     })),
   };
-  const tasks = draft.tasks.map((task, index) => ({ taskId: exampleId(index), ...task }));
   for (const [file, value] of [
     [CHECK_BRIEF, brief],
-    ["tasks.json", tasks],
+    ["tasks.json", draft.tasks.map((task, index) => ({ taskId: exampleId(index), ...task }))],
     ["controls.json", controls],
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
@@ -166,12 +152,6 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   return { bundle, checks };
 }
 
-/**
- * The acceptance reading every checker is held to, less the faults the operator admits, with the
- * checker and the whole reading a standing draft keeps (`draft.ts`). A check program that does not
- * load or a missing wall is told as a fault too, since the draft's author is in the session and can
- * mend the first. The session reads the draft's shape first (`draftFaults`).
- */
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
     const { bundle, checks } = stageExam(dir, draft, sourceHome);
@@ -188,7 +168,6 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       found: toolOnPath(bundle),
       width,
     });
-    // The checker as `openCampaign` opens it, so one frozen here is the one it runs.
     const checker = { contract: contractHash(contract), checks: hashJsonValue(checkProgramVersion(checks)) };
     const faults: readonly string[] = reading.faults;
     return {
@@ -196,9 +175,6 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       read: { bundle, checker, reading, checks, contract, tasks: pack.tasks, controls, verify },
     };
   } catch (error) {
-    const faults: readonly string[] = [
-      `the check program could not be put to its controls: ${errorMessage(error)}`,
-    ];
-    return { faults };
+    return { faults: [`the check program could not be put to its controls: ${errorMessage(error)}`] };
   }
 }

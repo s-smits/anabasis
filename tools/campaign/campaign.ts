@@ -20,7 +20,7 @@ import {
 } from "#src/kernel/condition.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { LOG_FILE, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
@@ -30,7 +30,6 @@ import {
   openVerifier,
   pinnedEngines,
   type Task,
-  type Verifier,
 } from "#src/kernel/verify.ts";
 import {
   cpSync,
@@ -60,7 +59,6 @@ import { stageExam } from "./exam.ts";
 import type { NamedSolver } from "./setting.ts";
 import { openHarness, treeContent } from "#src/harness/open.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
-import type { ExamWall } from "#src/tools/command.ts";
 import {
   contractOf,
   packageOf,
@@ -82,11 +80,6 @@ export interface Kept {
   readonly digest: string;
 }
 
-interface Keeping {
-  readonly log: string;
-  readonly states: string;
-}
-
 interface Solver {
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
@@ -95,16 +88,8 @@ interface Solver {
   readonly models?: (home: string) => Models;
 }
 
-interface Standing {
-  readonly contract: Contract;
-  readonly checks: string;
-  readonly tools: string;
-  readonly limits: Limits;
-}
-
 export const PROMOTED = "promoted";
 export const PROGRAMS_OF = "programs-of:";
-
 export const LIMITS = {
   wallSeconds: 1800,
   modelTurns: 50,
@@ -115,27 +100,17 @@ export const LIMITS = {
 } as const satisfies Limits;
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const FOLLOWED = "ana-followed";
-
 export const PACK_OPTIONS = { name: { type: "string" } } as const;
 const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
 export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
 
-/**
- * A campaign's log and hidden values lie under `.ana` in its own worktree, which a shell in a
- * sibling worktree could otherwise read; a gone worktree is left out, since a denied root must
- * exist for the wall to mount over it.
- */
-export function worktreesOf(repo: string): string[] {
+export const worktreesOf = (repo: string): string[] => {
   const own = resolve(repo);
   return worktrees(repo)
     .map((tree) => resolve(tree))
     .filter((tree) => tree !== own && existsSync(tree));
-}
+};
 
-/**
- * A seat runs its tree's source for hours, so a tree checked out again under it runs the seat on
- * two commits: the main worktree and one the follow job marked are such trees.
- */
 export function treeFault(tree: string): string | null {
   const own = gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-dir");
   if (own === null) return null;
@@ -162,9 +137,8 @@ export function harnessNamed(flags: {
   readonly name?: string | undefined;
   readonly harness?: string | undefined;
 }) {
-  const { name, harness } = flags;
-  if (name === undefined || harness === undefined) throw new Error("name --name and --harness");
-  return { log: campaignLog(name), harness };
+  if (flags.name === undefined || flags.harness === undefined) throw new Error("name --name and --harness");
+  return { log: campaignLog(flags.name), harness: flags.harness };
 }
 
 export function packNamed(flags: { readonly name?: string | undefined }, also = ""): CampaignArgs {
@@ -176,27 +150,6 @@ export function packNamed(flags: { readonly name?: string | undefined }, also = 
     );
   }
   return { name };
-}
-
-function packOpened(dir: string, log: string, args: CampaignArgs) {
-  const events = read(log, TRACE_KINDS);
-  const draft = draftOf(events);
-  if (draft === null) throw new Error(`${log} holds no drafted exam`);
-  const named = openingOf(events)?.solver ?? null;
-  return {
-    ...stageExam(dir, draft),
-    events,
-    format: draft.answerFormat,
-    solver: () => {
-      if (named === null) {
-        throw new Error(
-          `name --solver: campaign ${args.name} opened from a prompt, and neither its opening nor this command names who solves`,
-        );
-      }
-      // SAFETY: an effort the opening recorded from a command's `--solver-effort`.
-      return { model: modelNamed(named.model), effort: named.effort as ThinkingLevel };
-    },
-  };
 }
 
 export function codeOf(tree: string) {
@@ -239,11 +192,20 @@ export function codeOf(tree: string) {
 
 let here: ReturnType<typeof codeOf> | undefined;
 
-export function recordedUnder({ contract, checks, tools, limits }: Standing) {
-  const hostManifest = join(tools, HOST_TOOLS_FILE);
+export function recordedUnder({
+  contract,
+  checks,
+  tools,
+  limits,
+}: {
+  readonly contract: Contract;
+  readonly checks: string;
+  readonly tools: string;
+  readonly limits: Limits;
+}) {
   const engines = pinnedEngines({ checks, tools });
   const verifierTools =
-    existsSync(hostManifest) || engines.some(({ external }) => external)
+    existsSync(join(tools, HOST_TOOLS_FILE)) || engines.some(({ external }) => external)
       ? hashJsonValue([treeContent(tools), engines.map(({ name, sha256 }) => [name, sha256])])
       : hashJsonValue(treeContent(tools));
   here ??= codeOf(REPO);
@@ -256,57 +218,51 @@ export function recordedUnder({ contract, checks, tools, limits }: Standing) {
     runtime,
     compaction: compactionMode(by.model, sweepOptions(undefined, by.window)),
     verifierTools,
-    sandbox: hashJsonValue({
-      profile: HOST_SOLVE_ISOLATION_PROFILE_ID,
-      platform: runtimeProcess.platform,
-    }),
+    sandbox: hashJsonValue({ profile: HOST_SOLVE_ISOLATION_PROFILE_ID, platform: runtimeProcess.platform }),
     limits,
     host,
     side: by.side,
   });
-  const conditionOf = (task: TaskPackage, harness: Kept, by: Solver): Condition => ({
-    ...settingOf(by),
-    harness: harness.digest,
-    task: taskVersion(task),
-    solverTools: harness.digest,
-  });
-  const setting = (by: Solver) => settingId(settingOf(by));
-  return { conditionOf, setting };
+  return {
+    conditionOf: (task: TaskPackage, harness: Kept, by: Solver): Condition => ({
+      ...settingOf(by),
+      harness: harness.digest,
+      task: taskVersion(task),
+      solverTools: harness.digest,
+    }),
+    setting: (by: Solver) => settingId(settingOf(by)),
+  };
 }
 
-function reviewersOf(
-  reader: Reader,
-  at: {
-    log: string;
-    contract: Contract;
-    checks: string;
-    verify: Verifier;
-    wall: ExamWall;
-  },
-) {
-  const { log, contract, checks, verify, wall } = at;
-  const prompt = openingOf(read(log, TRACE_KINDS))?.prompt ?? undefined;
-  return {
-    referee: (solve: string, task: TaskPackage, kill: AbortSignal) =>
-      auditRejection({ ...reader, kill }, { solve, task, contract, checks, verify, log, wall }),
-    reviewer: priceKey(reader.model),
-    pair: (task: TaskPackage, asked: Asked, kill: AbortSignal) =>
-      judgePair({ ...reader, kill }, { log, task, contract, prompt, ...asked }),
-  };
+function testSolverOf(args: CampaignArgs, events: readonly LogEvent[]) {
+  if (args.solver !== undefined) {
+    return {
+      model: modelNamed(args.solver.model),
+      effort: args.solver.effort,
+      ...keyIfDefined("window", args.solver.window),
+    };
+  }
+  const named = openingOf(events)?.solver ?? null;
+  if (named === null) {
+    throw new Error(
+      `name --solver: campaign ${args.name} opened from a prompt, and neither its opening nor this command names who solves`,
+    );
+  }
+  // SAFETY: an effort the opening recorded from a command's `--solver-effort`.
+  return { model: modelNamed(named.model), effort: named.effort as ThinkingLevel };
 }
 
 export async function openCampaign(args: CampaignArgs) {
   const dir = join(REPO, ".ana", "d2", args.name);
   mkdirSync(dir, { recursive: true });
-  // Where a Node program of a kept tool tree ends its walk for its module type, short of the checkout's
-  // manifest, which the solver's wall keeps closed (`commandReadAllows`).
   writeFileSync(join(dir, "package.json"), "{}\n");
   const log = join(dir, LOG_FILE);
-  const { bundle, checks, events, format, solver } = packOpened(dir, log, args);
+  const events = read(log, TRACE_KINDS);
+  const draft = draftOf(events);
+  if (draft === null) throw new Error(`${log} holds no drafted exam`);
+  const { bundle, checks } = stageExam(dir, draft);
   const { brief, tasks } = readPack(bundle);
-  const contract = contractOf(brief, format);
-  // Once the operator has frozen a checker (`tools/eval/accept.ts --freeze`), a campaign whose own is
-  // another does not open, since what the log counted was counted under the frozen one.
+  const contract = contractOf(brief, draft.answerFormat);
   const checker = { contract: contractHash(contract), checks: hashJsonValue(checkProgramVersion(checks)) };
   const moved = departure(events, checker);
   if (moved !== null) throw new Error(`${log}: ${moved}`);
@@ -326,41 +282,11 @@ export async function openCampaign(args: CampaignArgs) {
     );
   let solves = 0;
   const written = args.trial ?? log;
-  const solveOnce = (
-    task: TaskPackage,
-    harness: Kept,
-    by: Solver,
-    kill: AbortSignal | undefined,
-    comparison?: string,
-  ): Promise<Practised> => {
-    solves += 1;
-    return practised({
-      id: `${args.name}-${Date.now().toString(36)}-${String(solves)}`,
-      condition: recordCondition(written, conditionOf(task, harness, by)),
-      task,
-      contract,
-      harness: harness.dir,
-      resources,
-      model: by.model,
-      effort: by.effort,
-      limits,
-      models:
-        by.models ?? ((home, shutdown, cwd) => seatBackends(sweepOptions(home, by.window, shutdown, cwd))),
-      verify,
-      log: written,
-      repoRoot: REPO,
-      otherTrees: trees,
-      ...keyIfDefined("kill", kill),
-      ...keyIfDefined("comparison", comparison),
-    });
-  };
-  const reviewers = (reader: Reader) =>
-    reviewersOf(reader, {
-      log: written,
-      contract,
-      checks,
-      verify,
-      wall: { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } },
+  const seatSession = (seat: "builder" | "examiner") =>
+    hostSession({
+      webSearch: seat === "builder",
+      cacheTtl: "1h",
+      persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
     });
   return {
     repo: REPO,
@@ -376,30 +302,56 @@ export async function openCampaign(args: CampaignArgs) {
     resources,
     limits,
     bundle,
-    test: {
-      ...(args.solver === undefined
-        ? solver()
-        : {
-            model: modelNamed(args.solver.model),
-            effort: args.solver.effort,
-            ...keyIfDefined("window", args.solver.window),
-          }),
-      side: "test",
-    } as const,
+    test: { ...testSolverOf(args, events), side: "test" } as const,
     verify,
     pack,
     packages,
-    solveOnce,
+    solveOnce: (
+      task: TaskPackage,
+      harness: Kept,
+      by: Solver,
+      kill: AbortSignal | undefined,
+      comparison?: string,
+    ): Promise<Practised> =>
+      practised({
+        id: `${args.name}-${Date.now().toString(36)}-${String((solves += 1))}`,
+        condition: recordCondition(written, conditionOf(task, harness, by)),
+        task,
+        contract,
+        harness: harness.dir,
+        resources,
+        model: by.model,
+        effort: by.effort,
+        limits,
+        models:
+          by.models ?? ((home, shutdown, cwd) => seatBackends(sweepOptions(home, by.window, shutdown, cwd))),
+        verify,
+        log: written,
+        repoRoot: REPO,
+        otherTrees: trees,
+        ...keyIfDefined("kill", kill),
+        ...keyIfDefined("comparison", comparison),
+      }),
     conditionOf,
     setting,
-    reviewers,
+    reviewers: (reader: Reader) => {
+      const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
+      const wall = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
+      return {
+        referee: (solve: string, task: TaskPackage, kill: AbortSignal) =>
+          auditRejection({ ...reader, kill }, { solve, task, contract, checks, verify, log: written, wall }),
+        reviewer: priceKey(reader.model),
+        pair: (task: TaskPackage, asked: Asked, kill: AbortSignal) =>
+          judgePair({ ...reader, kill }, { log: written, task, contract, prompt, ...asked }),
+      };
+    },
     reader: (model: Model<Api>, effort: ThinkingLevel): Reader => ({
       model,
       effort,
       models: hostSession({ webSearch: false, cacheTtl: "5m" }),
     }),
-    builder: seatSession(log, "builder"),
-    examiner: seatSession(log, "examiner"),
+    builder: seatSession("builder"),
+    examiner: seatSession("examiner"),
   };
 }
 
@@ -419,12 +371,23 @@ export async function starter(campaign: { readonly states: string }): Promise<Ke
   }
 }
 
-export async function resolveCheckpoint(campaign: Keeping, flag: string, asked: string): Promise<Kept> {
+export async function resolveCheckpoint(
+  campaign: { readonly log: string; readonly states: string },
+  flag: string,
+  asked: string,
+): Promise<Kept> {
   if (asked.startsWith(PROGRAMS_OF)) {
-    return await programsAblation(
-      campaign,
-      await resolveCheckpoint(campaign, flag, asked.slice(PROGRAMS_OF.length)),
-    );
+    const source = await resolveCheckpoint(campaign, flag, asked.slice(PROGRAMS_OF.length));
+    const scratch = mkdtempSync(join(campaign.states, "control-"));
+    try {
+      writeProgramsControl(scratch, source.dir, source.digest);
+      const { digest } = await openHarness(scratch);
+      const dir = join(campaign.states, digest);
+      if (!existsSync(dir)) renameSync(scratch, dir);
+      return { dir, digest };
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   }
   const events = read(campaign.log, TRACE_KINDS);
   const built = asked === "latest" ? latestBuilt(events) : asked === PROMOTED ? promoted(events) : null;
@@ -453,23 +416,6 @@ export async function resolveCheckpoint(campaign: Keeping, flag: string, asked: 
   throw new Error(`${dir} no longer opens as the harness it is kept as`);
 }
 
-async function programsAblation(campaign: Keeping, source: Kept): Promise<Kept> {
-  const scratch = mkdtempSync(join(campaign.states, "control-"));
-  try {
-    writeProgramsControl(scratch, source.dir, source.digest);
-    const { digest } = await openHarness(scratch);
-    const dir = join(campaign.states, digest);
-    if (!existsSync(dir)) renameSync(scratch, dir);
-    return { dir, digest };
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}
-
-/**
- * A Builder keeps WebSearch, since its shell reaches the network anyway; an Examiner's or
- * reviewer's search would be read by nobody.
- */
 export function hostSession(seat: {
   readonly webSearch: boolean;
   readonly cacheTtl: "5m" | "1h";
@@ -492,13 +438,6 @@ export function hostSession(seat: {
 }
 
 export const examinerSession = hostSession({ webSearch: false, cacheTtl: "1h" });
-
-const seatSession = (log: string, seat: "builder" | "examiner") =>
-  hostSession({
-    webSearch: seat === "builder",
-    cacheTtl: "1h",
-    persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
-  });
 
 export function stayAwake(): void {
   if (runtimeProcess.platform === "darwin") {

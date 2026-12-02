@@ -1,12 +1,6 @@
 /**
- * What a campaign waits for, each through one host (`Host`) so a test can count its sleeps: the
- * load before a solve (a solve's deadline is elapsed time, so it starts once the one-minute load is
- * at or under the cores, or after `LOOKS` looks; `--loaded` says the times will not be compared);
- * the reserve beside solves in flight (`affords`); the solve slots every seat shares; a pause's
- * word (`PAUSE`, `src/campaign/signal.ts`), so `runs pause` lets open solves finish; a provider's
- * named reset, slept out rather than read as a crash (`waitOut`, `src/solver/run.ts`); and a
- * network that failed a session, a minute after the first crash and five after the second
- * (`waitCrashed`). A refusal the provider's own API writes gets no wait.
+ * Host pacing and wait guards: load/concurrency/reserve gating (`gated`), pause polling
+ * (`waitPaused`), and network crash backoff (`waitCrashed`).
  */
 import { CRASHES_IN_A_ROW } from "#src/campaign/scheduler.ts";
 import { crashedRun } from "#src/campaign/state.ts";
@@ -18,8 +12,6 @@ import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
 import { type Seated, solved } from "./round.ts";
 
-/** `HOST` sleeps on `waiting`'s own timer, which a cancellation clears, where `Bun.sleep` would
- *  hold the process after a cancelled wait until it ran out. */
 export interface Host {
   readonly load: () => number;
   readonly cores: number;
@@ -28,38 +20,20 @@ export interface Host {
   readonly now?: (() => number) | undefined;
 }
 
-interface Queue {
-  readonly seated: Seated;
-  readonly host?: Host | undefined;
-  readonly loaded: boolean;
-}
-
 export const HOST: Host = {
   load: () => loadavg()[0] ?? 0,
   cores: availableParallelism(),
   waitMs: 30_000,
 };
 
-/** Half an hour at `HOST`'s 30-second look. */
 const LOOKS = 60;
 const PAUSE_POLL_MS = 5000;
 const NETWORK_WAITS_MS = [60_000, 300_000];
 const NETWORK =
   /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/;
 const WAITED = "campaign.waited";
-
-// `.claude/skills/compare-systems/scripts/systems.ts` imports this name.
-export { queued as gated };
-
-/** A rehearsal's host: no load, so only the reserve, the slots and a pause's word hold its scripted
- *  solves, looked at every second. */
 const SCRIPTED: Host = { load: () => 0, cores: 1, waitMs: 1000 };
 
-/**
- * A pause word left since `began`, while `paused` reads it in force. A rehearsal's scripts meet it
- * as a paid run's solves do, so a `runs pause` of a rehearsed campaign lets its open solves finish
- * rather than starting solves after the word.
- */
 function isPaused(log: string, began: number, now: number, wallSeconds: number): boolean {
   let hasPause = false;
   eachEvent(
@@ -72,8 +46,12 @@ function isPaused(log: string, began: number, now: number, wallSeconds: number):
   return hasPause && paused(read(log), began, now, wallSeconds);
 }
 
-function queued(
-  { seated, loaded, host = seated === solved ? HOST : SCRIPTED }: Queue,
+export function gated(
+  {
+    seated,
+    loaded,
+    host = seated === solved ? HOST : SCRIPTED,
+  }: { readonly seated: Seated; readonly host?: Host | undefined; readonly loaded: boolean },
   log: string,
   began = read(log).length,
 ): Seated {
@@ -85,14 +63,11 @@ function queued(
       ...seats,
       solve: async (task, harness, kill, comparison) => {
         kill?.throwIfAborted();
-        // Said once, not on record: under a tight total every solve past the first waits its turn.
         if (inFlight(log) > 0 && !affords(log, 1)) {
           console.log(
             `a solve of ${task.taskId} waits for the campaign's reserve while others are in flight`,
           );
         }
-        // The load is read at every look, since a solve that waited for a slot can begin at a far
-        // higher load than it first read. The wait on record is the time slept at a high load alone.
         let [looks, load, ms] = [0, 0, 0];
         for (;;) {
           const [now, flown] = [loaded || looks >= LOOKS ? 0 : host.load(), inFlight(log)];
@@ -128,12 +103,6 @@ function queued(
   };
 }
 
-/**
- * The wait after the sessions in a row that crashed (`crashedRun`): to the provider's reset where
- * the last crash names one, and otherwise, for a network failure, one `for: "network"` wait per
- * crash. The third crash ends the campaign (`CRASHES_IN_A_ROW`, `scheduler.ts`) and is not waited for;
- * asked after every move, it sleeps once per crash.
- */
 export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
   const events = read(log, TRACE_KINDS);
   const { count, crash } = crashedRun(events);
@@ -149,7 +118,6 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
   await waiting(ms, undefined, host.sleep);
 }
 
-/** Wait while an active or reached pause holds this process, returning whether any wait ran. */
 export async function waitPaused(
   log: string,
   began: number,

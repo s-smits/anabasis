@@ -390,7 +390,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     );
     expect(of(name, MOVED).filter(({ load }) => load !== undefined)).toEqual([]);
     for (const made of of(name, MOVED).filter(({ move }) => move === "compare")) {
-      expect(made.args).toEqual(arrayWith(["--level", "0.02"]));
+      expect(made).toMatchObject({ level: 0.02 });
     }
     const [first] = of(name, "comparison.reported");
     expect(first).toMatchObject({

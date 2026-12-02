@@ -37,73 +37,6 @@ const HOST_CHECKER = "check-task-rota";
 
 export const EXAMPLE = {
   spec: STARTER.spec,
-  programs: {
-    [CHECKER]: `#!/usr/bin/env bun
-// ${CHECKER} <rota.json> <limits.json>
-// Tests a rota against each person's hour limit, one line a person. <limits.json> holds { staff, shifts }.
-// Exit 0: every limit is met. 1: one is not. 2: it could not run.
-import { readFileSync } from "node:fs";
-
-const USAGE = "usage: ${CHECKER} <rota.json> <limits.json>";
-const [rota, limits] = process.argv.slice(2);
-if (rota === "--help") {
-  console.log(USAGE);
-  process.exit(0);
-}
-if (rota === undefined || limits === undefined) {
-  console.error(USAGE);
-  process.exit(2);
-}
-
-function read(file) {
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch (error) {
-    console.error("${CHECKER}: cannot read " + file + ": " + error.message);
-    process.exit(2);
-  }
-}
-
-const { staff, shifts } = read(limits);
-const hours = {};
-for (const { staff: person, shift } of read(rota).assignments) {
-  hours[person] = (hours[person] ?? 0) + (shifts.find(({ id }) => id === shift)?.hours ?? 0);
-}
-let failed = 0;
-for (const { id, maxHours } of staff) {
-  const over = (hours[id] ?? 0) - maxHours;
-  if (over > 0) failed += 1;
-  const state = over > 0 ? "over by " + over : "ok";
-  console.log(id + ": " + (hours[id] ?? 0) + " of " + maxHours + " hours, " + state);
-}
-process.exit(failed === 0 ? 0 : 1);
-`,
-  },
-  hostPrograms: {
-    [HOST_CHECKER]: `#!/usr/bin/env bun
-// ${HOST_CHECKER} <answer.json> [public/task.json]
-// Campaign adapter: extracts publicInput from a task file and runs ${CHECKER}.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-const [rota, taskFile = "public/task.json"] = process.argv.slice(2);
-if (rota === undefined) {
-  console.error("usage: ${HOST_CHECKER} <answer.json> [public/task.json]");
-  process.exit(2);
-}
-const task = JSON.parse(readFileSync(taskFile, "utf8"));
-const scratch = mkdtempSync(join(tmpdir(), "rota-"));
-try {
-  const limits = join(scratch, "limits.json");
-  writeFileSync(limits, JSON.stringify(task.publicInput));
-  const ran = Bun.spawnSync(["${CHECKER}", rota, limits], { stdio: ["inherit", "inherit", "inherit"] });
-  process.exit(ran.exitCode);
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
-}
-`,
-  },
   guide: `# Operating Guide
 
 ## Programs and tools
@@ -137,23 +70,11 @@ Home contains \`public/task.json\`, \`public/files/\`, \`public/resources/\`, an
 
 ## Designing tools that transfer (.toolchain/)
 
-A practitioner's workbench holds many small programs, each doing one job a solve would otherwise redo by hand: inspecting native inputs, running the domain's standard computations end to end, bounded search, writing deliverables, independently reopening every produced file, diagnostics and sensitivity checks. Build each as a general, verb-first CLI in \`.toolchain/bin/\` (relative file paths, \`--help\`, results on stdout, diagnostics on stderr, exit 0/1/2) that works on ordinary workspaces outside this host; where the domain's practitioners already have established open-source tooling, install it under \`.toolchain/\` and wrap it rather than writing around it. The guide gives each program one line and leaves the rest to \`--help\`. Sketches from other domains, as illustrations rather than plans:
+A practitioner's workbench holds many small programs, each doing one job a solve would otherwise redo by hand: inspecting native inputs, running the domain's standard computations end to end, bounded search, writing deliverables, independently reopening every produced file, diagnostics and sensitivity checks. Build each as a general, verb-first CLI in \`.toolchain/bin/\` (relative file paths, \`--help\`, results on stdout, diagnostics on stderr, exit 0/1/2) that works on ordinary workspaces outside this host, taking the task's own data and documents named on its command line. A program that needs this campaign's answer layout or task file is a campaign adapter in \`.toolchain/${TOOL_HOST_DIR}/\`, as \`${HOST_CHECKER}\` wraps \`${CHECKER}\` in the worked guide below. Where the domain's practitioners already have established open-source tooling, install it under \`.toolchain/\` and wrap it rather than writing around it. The guide gives each program one line and leaves the rest to \`--help\`. Sketches from other domains, as illustrations rather than plans:
 - Sizing low-voltage feeders: a catalogue lookup, a load-flow run on an installed open-source solver, per-line ampacity and voltage-drop margins, a bounded conductor sizer, a cost tally, a one-line diagram, a report checker.
 - Routing delivery vans: address and time-window extraction, a distance matrix, a routing solver wrapped from an installed library, per-route capacity and shift checks, a map, a schedule export.
 - Analysing lab spectra: instrument-file readers, baseline correction and peak fitting on an installed scientific library, a calibration fit with residuals, unit conversion, plots, a check of the results table.
 - Drafting a regulatory filing: source and citation extraction, a requirements-to-section map, a term-consistency check, a document builder from structured notes, a reader that reopens the built file against the requirements.
-
-Worked portable program at \`.toolchain/bin/${CHECKER}\` (executable):
-
-\`\`\`js
-${EXAMPLE.programs[CHECKER].trimEnd()}
-\`\`\`
-
-Worked campaign adapter at \`.toolchain/${TOOL_HOST_DIR}/${HOST_CHECKER}\` (executable, stripped on export):
-
-\`\`\`js
-${EXAMPLE.hostPrograms[HOST_CHECKER].trimEnd()}
-\`\`\`
 
 ## Designing agent/BUILT_AGENTS.md
 

@@ -34,9 +34,10 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { stripHostOnly } from "../src/harness/files.ts";
 import { openHarness, treeContent } from "../src/harness/open.ts";
-import { EXAMPLE, HOST_ONLY, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { HOST_ONLY, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
+import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 /** A harness of the shell and one program, `mark`. */
@@ -50,7 +51,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 async function campaign(
   name: string,
   events: (log: string, starter: string, child: string) => void,
-  child: Parameters<typeof writeHarness>[1] = EXAMPLE,
+  child: Parameters<typeof writeHarness>[1] = EXAMPLE_HARNESS,
 ) {
   const dir = join(root, name);
   const states = join(dir, "states");
@@ -657,7 +658,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
   it("strips .toolchain/host/ and legacy campaign adapters on export so only portable programs resolve and run", async () => {
     const scoreScript = join(import.meta.dir, "..", "studies", "harness2", "score.ts");
     const out = join(root, "export-boundary-out");
-    const hostSplit = await campaign("export-host-split", () => undefined, EXAMPLE);
+    const hostSplit = await campaign("export-host-split", () => undefined, EXAMPLE_HARNESS);
     const legacy = await campaign("export-legacy", () => undefined, {
       spec: { presets: ["bash"], tools: [] },
       programs: {

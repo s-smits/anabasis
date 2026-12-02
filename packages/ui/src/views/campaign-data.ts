@@ -1,6 +1,6 @@
-import type { Measures, Tally } from "../../../../src/kernel/compare.ts";
+import type { Carrier, Tally } from "../../../../src/kernel/compare.ts";
 import { short } from "../../../../src/campaign/move.ts";
-import type { ComparisonBar, Outcome, Outcomes } from "../models.ts";
+import type { Carried, ComparisonBar, Outcome, Outcomes } from "../models.ts";
 import { OUTCOMES } from "./outcome.ts";
 
 // What the Campaign pane reads off its `CampaignReading` before it draws: the chart's slots, its axis
@@ -25,7 +25,7 @@ export type Slot =
 
 const STEPS = [1, 2, 5, 10, 20, 25, 50, 100] as const;
 
-export const MEASURES = ["validity", "objective"] as const satisfies readonly (keyof Measures)[];
+export const CARRIERS = ["validity", "code", "judge"] as const satisfies readonly Carrier[];
 
 export function comparisonSlots(bars: readonly ComparisonBar[]): Slot[] {
   return bars.flatMap((bar, at): Slot[] => {
@@ -82,10 +82,8 @@ export function pText(p: number | null): string {
   return p === null ? "no test" : `p ${p.toFixed(3)}`;
 }
 
-export function carriedText(counts: Measures): string {
-  const said = MEASURES.flatMap((measure) =>
-    counts[measure] === 0 ? [] : [`${measure} ${String(counts[measure])}`],
-  );
+export function carriedText(counts: Carried): string {
+  const said = CARRIERS.flatMap((by) => (counts[by] === 0 ? [] : [`${by} ${String(counts[by])}`]));
   return said.length === 0 ? "none" : said.join(", ");
 }
 

@@ -558,7 +558,6 @@ describe("what the probes find each input does (probeReading)", () => {
       ...(world.task === "unbound" ? IDS.map((id) => `fault unbound ex-00${String(id)}`) : []),
       ...(hiddenBlind ? [judged ? "note hidden" : "fault hidden"] : []),
       ...(world.files === "unread" ? ["fault files"] : []),
-      ...(world.files === "presence" || world.files === "header" ? ["note contents"] : []),
       ...(coded ? unread.map((field) => `note fields ${field}`) : []),
     ].toSorted();
   };
@@ -593,7 +592,6 @@ describe("what the probes find each input does (probeReading)", () => {
       "fault files",
       "fault hidden",
       "fault unbound",
-      "note contents",
       "note fields",
       "note hidden",
     ]);
@@ -610,178 +608,16 @@ describe("what the probes find each input does (probeReading)", () => {
           const answered = read.answered.map(({ finding, why }) => `${finding} ${why}`).toSorted();
           const excused = told.filter((kind) => kind.startsWith("note "));
           const owed: [string[], string[]] = [
-            [...kinds.filter((kind) => !excused.includes(kind)), "note answers"].toSorted(),
+            [
+              ...kinds.filter((kind) => !excused.includes(kind)),
+              ...(told.some((kind) => kind.startsWith("fault ")) ? ["note answers"] : []),
+            ].toSorted(),
             excused.map((kind) => `${keyOf(kind)} the exam is sound here`).toSorted(),
           ];
           return [world, [kindsOf(read), answered], owed] as const;
         }),
     );
     for (const [world, got, owed] of answering) expect([world, got]).toEqual([world, owed]);
-  });
-});
-
-describe("what an objective forgives (toleranceNotes)", () => {
-  const truths = [1.5, 2.5, 3.5];
-  const DIMS = {
-    accuracy: ["smooth", "plateau", "rewards error", "unread"],
-    interval: ["honest", "coverage only", "width only", "unread"],
-  } as const;
-  type World = { [K in keyof typeof DIMS]: (typeof DIMS)[K][number] };
-  const checker =
-    ({ accuracy, interval }: World): Verifier =>
-    async (task, answer) => {
-      const t = Number(asRecord(task.hidden)?.t);
-      const fields = asRecord(answer);
-      const ci = asRecord(fields?.ci);
-      const [effect, lo, hi] = [fields?.effect, ci?.lo, ci?.hi];
-      if (!isNumber(effect) || !isNumber(lo) || !isNumber(hi) || Math.abs(effect - t) >= 0.9 || lo > hi) {
-        return { kind: "fail", blocking: ["ok"] };
-      }
-      const err = Math.abs(effect - t) / t;
-      const covers = lo <= t && t <= hi;
-      const sharp = Math.min(1, 0.4 / Math.max(hi - lo, 1e-9));
-      const scored = {
-        smooth: Math.max(0, 1 - 2 * err),
-        plateau: err <= 0.3 ? 1 : 0,
-        "rewards error": Math.min(1, 2 * err),
-        unread: 1,
-      }[accuracy];
-      const width = {
-        honest: covers ? sharp : 0,
-        "coverage only": covers ? 1 : 0,
-        "width only": sharp,
-        unread: 1,
-      }[interval];
-      return { kind: "pass", objective: 0.7 * scored + 0.3 * width };
-    };
-  const readWorld = (world: World) =>
-    readChecker({
-      brief: {
-        correctnessContract: "check-program/v1",
-        objective: { quantity: "score", direction: "higher", scale: "unit" },
-        truthChecks: [OK_CHECK],
-      },
-      contract: {
-        answerFormat: {
-          type: "object",
-          required: ["effect", "ci"],
-          properties: {
-            effect: { type: "number" },
-            ci: { type: "object", properties: { lo: { type: "number" }, hi: { type: "number" } } },
-          },
-        },
-        conventions: "",
-        rules: [],
-        scope: "",
-      },
-      verify: checker(world),
-      tasks: truths.map((t, i) => ({
-        taskId: `ex-00${String(i + 1)}`,
-        family: "f",
-        publicInput: { id: i + 1 },
-        hidden: { t },
-      })),
-      controls: [
-        ...truths.map((t, i) => ({
-          taskId: `ex-00${String(i + 1)}`,
-          answer: { effect: t, ci: { lo: t - 0.1, hi: t + 0.3 } },
-          refusedBy: null,
-        })),
-        { taskId: "ex-001", answer: { effect: -100, ci: { lo: -101, hi: -99 } }, refusedBy: "ok" },
-      ],
-      found: () => true,
-      width: 2,
-    });
-  // A quarter's shift stays inside a plateau or an unread accuracy and gains on a rewarded error; halving
-  // the lower bound only widens the interval (seen by width alone), collapsing it uncovers the truth (seen
-  // by coverage alone), and widening it by a million is seen by width alone.
-  const expected = ({ accuracy, interval }: World): string[] =>
-    [
-      ...(accuracy === "plateau" || accuracy === "unread" ? ["note plateau $.effect"] : []),
-      ...(accuracy === "rewards error" ? ["note rewarded $.effect"] : []),
-      ...(interval === "width only" || interval === "unread" ? ["note collapsed"] : []),
-      ...(interval === "coverage only" || interval === "unread"
-        ? ["note widened", "note fields $.ci.lo"]
-        : []),
-    ].toSorted();
-
-  it("names exactly the planted forgiveness in every pairing of accuracy and interval scoring", async () => {
-    for (const accuracy of DIMS.accuracy) {
-      for (const interval of DIMS.interval) {
-        const world = { accuracy, interval };
-        expect([world, kindsOf(await readWorld(world))]).toEqual([world, expected(world)]);
-      }
-    }
-  });
-
-  it("widens each interval as far as its own bounds admit: a proportion to [0, 1], an effect above its minimum by its width", async () => {
-    const shares = [0.3, 0.5, 0.6];
-    const share = { type: "number", minimum: 0, maximum: 1 };
-    const hedgesOf = async (reads: "neither" | "ci" | "effect") =>
-      kindsOf(
-        await readChecker({
-          brief: {
-            correctnessContract: "check-program/v1",
-            objective: { quantity: "score", direction: "higher", scale: "unit" },
-            truthChecks: [OK_CHECK],
-          },
-          contract: {
-            answerFormat: {
-              type: "object",
-              required: ["ci", "effect"],
-              properties: {
-                ci: { type: "object", properties: { lo: share, hi: share } },
-                effect: {
-                  type: "object",
-                  properties: { lo: { type: "number", minimum: 1 }, hi: { type: "number" } },
-                },
-              },
-            },
-            conventions: "",
-            rules: [],
-            scope: "",
-          },
-          verify: async (task, answer) => {
-            const p = Number(asRecord(task.hidden)?.p);
-            const [ci, effect] = [asRecord(asRecord(answer)?.ci), asRecord(asRecord(answer)?.effect)];
-            const [lo, hi, low, high] = [ci?.lo, ci?.hi, effect?.lo, effect?.hi];
-            if (!isNumber(lo) || !isNumber(hi) || !isNumber(low) || !isNumber(high) || lo > hi) {
-              return { kind: "fail", blocking: ["ok"] };
-            }
-            const sharp = Math.min(
-              1,
-              reads === "ci" ? 0.55 / (hi - lo) : 1,
-              reads === "effect" ? 0.6 / (high - low) : 1,
-            );
-            return { kind: "pass", objective: lo <= p && p <= hi ? sharp : 0 };
-          },
-          tasks: shares.map((p, at) => ({
-            taskId: `ex-00${String(at + 1)}`,
-            family: "f",
-            publicInput: { id: at + 1 },
-            hidden: { p },
-          })),
-          controls: [
-            ...shares.map((p, at) => ({
-              taskId: `ex-00${String(at + 1)}`,
-              answer: { ci: { lo: p - 0.15, hi: p + 0.4 }, effect: { lo: 1.2, hi: 1.8 } },
-              refusedBy: null,
-            })),
-            {
-              taskId: "ex-001",
-              answer: { ci: { lo: 0.9, hi: 0.1 }, effect: { lo: 1.2, hi: 1.8 } },
-              refusedBy: "ok",
-            },
-          ],
-          found: () => true,
-          width: 2,
-        }),
-      ).filter((kind) => /collapsed|widened/u.test(kind));
-    expect([await hedgesOf("neither"), await hedgesOf("ci"), await hedgesOf("effect")]).toEqual([
-      ["note widened"],
-      [],
-      [],
-    ]);
   });
 });
 
@@ -893,7 +729,7 @@ describe("the edges each probe turns on", () => {
   const kindsLike = async (read: ReturnType<typeof readChecker>, pattern: RegExp) =>
     kindsOf(await read).filter((kind) => pattern.test(kind));
 
-  it("changes each leaf within its format, and reads moved, plateaued and rewarded fields by the comparison's floor", async () => {
+  it("changes each leaf within its format, and reads moved fields by the comparison's floor", async () => {
     const leaves = { count: 3, zero: 0, tag: "x", gap: null };
     const formats = {
       count: { type: "integer" },
@@ -934,22 +770,9 @@ describe("the edges each probe turns on", () => {
         null,
         [],
       ],
-      [
-        "rewards a quarter's error by the floor exactly",
-        async (task, answer) => {
-          const { count, untouched } = kept(answer);
-          if (!own(task, answer) || !untouched) return { kind: "fail", blocking: ["ok"] };
-          return { kind: "pass", objective: count === 3 ? 0 : count === 1 ? 0.5 : 0.01 };
-        },
-        UNIT,
-        ["note rewarded $.count"],
-      ],
     ];
     for (const [world, checker, objective, kinds] of verifiers) {
-      const got = await kindsLike(
-        edgeRead(checker, [leaves, leaves], formats, objective),
-        /fields|plateau|rewarded/u,
-      );
+      const got = await kindsLike(edgeRead(checker, [leaves, leaves], formats, objective), /fields/u);
       expect([world, got]).toEqual([world, kinds]);
     }
   });
@@ -971,123 +794,6 @@ describe("the edges each probe turns on", () => {
     }
   });
 
-  it("hedges every interval shape and leaves every other pair alone, and counts kept controls by the floor", async () => {
-    const DECOYS = {
-      back: { lo: 3, hi: 1 },
-      str: { lo: "1", hi: 2 },
-      mixed: { lo: 1, hi: "5" },
-      odd_ci: [1, 2, 3],
-      back_ci: [3, 1],
-      str_ci: [1, "5"],
-    };
-    const pair = (value: JsonValue): [number, number] | null => {
-      const [lo, hi] = Array.isArray(value) ? value : [asRecord(value)?.lo, asRecord(value)?.hi];
-      return isNumber(lo) && isNumber(hi) ? [lo, hi] : null;
-    };
-    const covering =
-      (intervalOf: (answer: JsonObject) => JsonValue): Verifier =>
-      async (task, answer) => {
-        const fields = asRecord(answer) ?? {};
-        const t = idOf(task) + 0.5;
-        const span = pair(intervalOf(fields) ?? null);
-        const intact = Object.entries(DECOYS).every(
-          ([key, decoy]) => capturedJsonStringify(fields[key] ?? null) === capturedJsonStringify(decoy),
-        );
-        return own(task, answer) && intact && span !== null && span[0] <= t && t <= span[1]
-          ? { kind: "pass", objective: 0.5 }
-          : { kind: "fail", blocking: ["ok"] };
-      };
-    const t = (at: number) => at + 1.5;
-    const placings: readonly [
-      string,
-      (at: number) => JsonObject,
-      (answer: JsonObject) => JsonValue,
-      JsonObject,
-    ][] = [
-      [
-        "nested in a list",
-        (at) => ({ est: [{ lo: t(at) - 0.1, hi: t(at) + 0.3 }] }),
-        ({ est }) => (Array.isArray(est) ? (est[0] ?? null) : null),
-        {},
-      ],
-      ["a pair under a ci key", (at) => ({ ci: [t(at) - 0.1, t(at) + 0.3] }), ({ ci }) => ci ?? null, {}],
-      ["a point as bounds", (at) => ({ lo: t(at), hi: t(at) }), (fields) => fields, {}],
-      ["a point as a pair", (at) => ({ ci: [t(at), t(at)] }), ({ ci }) => ci ?? null, {}],
-      [
-        "bounds above zero",
-        (at) => ({ ci: { lo: t(at) - 0.1, hi: t(at) + 0.3 } }),
-        ({ ci }) => ci ?? null,
-        {
-          ci: { type: "object", properties: { lo: { type: "number", minimum: 0 }, hi: { type: "number" } } },
-        },
-      ],
-      [
-        "bounds summing below zero, no lower than -100",
-        (at) => ({ ci: { lo: t(at) - 10, hi: t(at) + 0.3 } }),
-        ({ ci }) => ci ?? null,
-        { ci: { type: "object", properties: { lo: { type: "number", minimum: -100 } } } },
-      ],
-      [
-        "bounds no lower than -10",
-        (at) => ({ ci: { lo: -9, hi: t(at) + 0.3 } }),
-        ({ ci }) => ci ?? null,
-        { ci: { type: "object", properties: { lo: { type: "number", minimum: -10 } } } },
-      ],
-      [
-        "bounds no higher than 10",
-        (at) => ({ ci: { lo: t(at) - 0.1, hi: 9.9 } }),
-        ({ ci }) => ci ?? null,
-        { ci: { type: "object", properties: { hi: { type: "number", maximum: 10 } } } },
-      ],
-      [
-        "bounds between 0 and 3",
-        () => ({ ci: { lo: 0.2, hi: 2.9 } }),
-        ({ ci }) => ci ?? null,
-        {
-          ci: {
-            type: "object",
-            properties: { lo: { type: "number", minimum: 0 }, hi: { type: "number", maximum: 3 } },
-          },
-        },
-      ],
-    ];
-    for (const [placing, answerAt, intervalOf, properties] of placings) {
-      const answers = [0, 1].map((at) => ({ ...answerAt(at), ...DECOYS }));
-      const got = await kindsLike(edgeRead(covering(intervalOf), answers, properties), /collapsed|widened/u);
-      expect([placing, got]).toEqual([placing, ["note widened"]]);
-    }
-    const lowOf = (task: Task) => idOf(task) + 0.4;
-    const millionBelow: Verifier = async (task, answer) => {
-      const span = pair(asRecord(answer)?.ci ?? null);
-      return own(task, answer) && span !== null && span[0] >= lowOf(task) - 1e6 && span[0] <= lowOf(task)
-        ? { kind: "pass", objective: 0.5 }
-        : { kind: "fail", blocking: ["ok"] };
-    };
-    const lows = [0, 1].map((at) => ({ ci: [t(at) - 0.1, t(at) + 0.3] }));
-    expect(await kindsLike(edgeRead(millionBelow, lows), /widened/u)).toEqual(["note widened"]);
-    const narrowing =
-      (drops: readonly number[]): Verifier =>
-      async (task, answer) => {
-        const span = pair(asRecord(answer)?.ci ?? null);
-        if (!own(task, answer) || span === null) return { kind: "fail", blocking: ["ok"] };
-        return {
-          kind: "pass",
-          objective: span[1] - span[0] > 0.41 ? 0.02 - (drops[idOf(task) - 1] ?? 0) : 0.02,
-        };
-      };
-    const intervals = [0, 1, 2].map((at) => ({ ci: { lo: t(at) - 0.1, hi: t(at) + 0.3 } }));
-    const widths: readonly [readonly number[], string[]][] = [
-      [[0.01, 0.01, 0.01], []],
-      [[0, 0.5, 0.5], ["note widened"]],
-    ];
-    for (const [drops, kinds] of widths) {
-      expect([drops, await kindsLike(edgeRead(narrowing(drops), intervals), /widened/u)]).toEqual([
-        drops,
-        kinds,
-      ]);
-    }
-  });
-
   it("binds, blinds, flattens and binarises on the fewest probes that can show it", async () => {
     const items = { ...UNIT, items: [{ id: "acc", weight: 1 }] };
     const scoredBy =
@@ -1099,14 +805,19 @@ describe("the edges each probe turns on", () => {
           ? { kind: "pass", objective: 1 }
           : { kind: "pass", objective: score, scores: { acc: score } };
       };
-    const rows: readonly [string, (n: JsonValue | undefined) => number | undefined, string[]][] = [
-      ["constant", () => 1, ["note fields $.n", "note flat acc"]],
-      ["all or nothing", (n) => (n === 4 ? 1 : 0), ["note binary acc"]],
-      ["scored on the control alone", (n) => (n === 4 ? 1 : undefined), []],
+    const rows: readonly [string, (n: JsonValue | undefined) => number | undefined, number, string[]][] = [
+      ["constant", () => 1, 1, ["note fields $.n", "note flat acc"]],
+      ["all or nothing", (n) => (n === 4 ? 1 : 0), 2, ["note binary acc"]],
+      ["scored on the control alone", (n) => (n === 4 ? 1 : undefined), 1, []],
     ];
-    for (const [world, acc, kinds] of rows) {
+    for (const [world, acc, controls, kinds] of rows) {
       const got = await kindsLike(
-        edgeRead(scoredBy(acc), [{ n: 4 }], { n: { type: "number" } }, items),
+        edgeRead(
+          scoredBy(acc),
+          Array.from({ length: controls }, () => ({ n: 4 })),
+          { n: { type: "number" } },
+          items,
+        ),
         TAGGED,
       );
       expect([world, got]).toEqual([world, kinds]);

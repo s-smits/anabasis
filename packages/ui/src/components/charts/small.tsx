@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import type { ComparisonBar, SpendPoint } from "../../models.ts";
-import { carriedText, MEASURES } from "../../views/campaign-data.ts";
+import { carriedText, CARRIERS } from "../../views/campaign-data.ts";
 import { money, time } from "../../views/format.ts";
 import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
 
@@ -11,15 +11,19 @@ import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
 interface CarriedRow {
   readonly key: string;
   readonly validity: number;
-  readonly objective: number;
+  readonly code: number;
+  readonly judge: number;
   readonly bar: ComparisonBar;
 }
 
 const ACCENT = "var(--ana-accent)";
 const BORDER = "var(--ana-border)";
-/** Opacities telling validity from objective wins within the one accent colour, so outcome colours
+/** Opacities telling validity, code-item and judged wins apart within the one accent colour, so outcome colours
  *  keep their meaning (`DESIGN.md`). */
-const STRENGTH = { validity: 1, objective: 0.6 } as const satisfies Record<(typeof MEASURES)[number], number>;
+const STRENGTH = { validity: 1, code: 0.65, judge: 0.35 } as const satisfies Record<
+  (typeof CARRIERS)[number],
+  number
+>;
 const MARGIN = { top: 12, right: 16, bottom: 4, left: 0 } as const;
 
 function CarriedTooltip({
@@ -44,7 +48,7 @@ function CarriedTooltip({
 export function CarriedKey() {
   return (
     <ul className="ana-legend-list">
-      {MEASURES.map((measure) => (
+      {CARRIERS.map((measure) => (
         <li key={measure}>
           <span
             aria-hidden
@@ -74,7 +78,7 @@ export const CarriedChart = memo(function CarriedChart({ bars }: { bars: readonl
           isAnimationActive={false}
           content={<CarriedTooltip />}
         />
-        {MEASURES.map((measure) => (
+        {CARRIERS.map((measure) => (
           <Bar
             key={measure}
             name={measure}

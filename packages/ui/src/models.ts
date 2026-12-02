@@ -12,7 +12,7 @@ import type { Supply } from "../../../src/campaign/admission.ts";
 import type { Handover } from "../../../src/campaign/summary.ts";
 import type { ScheduledAction, Ending as CampaignEnding } from "../../../src/campaign/move.ts";
 import type { Seat, Terms } from "../../../src/campaign/opening.ts";
-import type { Measures, Tally } from "../../../src/kernel/compare.ts";
+import type { Carrier, Tally } from "../../../src/kernel/compare.ts";
 import type { EventKind } from "../../../src/kernel/log.ts";
 import type { comparedAs } from "../../../src/kernel/reports.ts";
 import type { Ending as SolveEnding } from "../../../src/kernel/solve.ts";
@@ -156,7 +156,7 @@ export interface ComparisonBar {
   /** Its won and lost tasks by the measure that carried each (`carriedBy`): a headline of 28 won
    *  reads alike whether the new harness answered more tasks or as many more cheaply. Null before
    *  it reports. */
-  readonly carried: { readonly won: Measures; readonly lost: Measures } | null;
+  readonly carried: { readonly won: Carried; readonly lost: Carried } | null;
   readonly rulings: Rulings;
   readonly load: number | null;
   /** The frontier and retained sets fixed at its start and tallied apart, read as `tally` is; the
@@ -325,12 +325,14 @@ interface ComparisonTerms {
   readonly prediction: string | null;
 }
 
+export type Carried = Readonly<Record<Carrier, number>>;
+
 export interface ScoredTask {
   readonly task: string;
   readonly taskId: string | null;
   readonly outcome: Outcome | null;
   readonly withheld: Withheld;
-  readonly carried: keyof Measures | null;
+  readonly carried: Carrier | null;
   readonly old: readonly SolveRow[];
   readonly fresh: readonly SolveRow[];
 }

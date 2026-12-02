@@ -343,10 +343,18 @@ export function differenceOf(pair: Paired): number {
   return wholePoints(validity + objective);
 }
 
-export function carriedBy({ validity, objective }: Measures): keyof Measures | null {
+export type Carrier = "validity" | "code" | "judge";
+
+export function carriedBy(pair: Paired): Carrier | null {
+  const { validity, objective } = pointsOf(pair);
   const sign = Math.sign(wholePoints(validity + objective));
   if (sign === 0) return null;
-  return Math.sign(wholePoints(validity)) === sign ? "validity" : "objective";
+  if (Math.sign(wholePoints(validity)) === sign) return "validity";
+  const { judged } = pair;
+  if (judged === undefined) return "code";
+  const silent = judged.votes.map((vote) => ({ ...vote, judge: 0, holistic: 0 }));
+  const code = pointsOf({ ...pair, judged: { ...judged, votes: silent } }).objective;
+  return Math.sign(wholePoints(code)) === sign ? "code" : "judge";
 }
 
 export function unsolved({ old, fresh }: Paired): boolean {

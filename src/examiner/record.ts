@@ -1,4 +1,4 @@
-import { carriedBy, gainOver, type Paired, pointsOf, scoresIn } from "../kernel/compare.ts";
+import { carriedBy, gainOver, type Paired, scoresIn } from "../kernel/compare.ts";
 import { familySizes, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
@@ -36,7 +36,11 @@ const BLOCKS = {
   "earlier-reference": "Last compared between two earlier harnesses",
   practice: "Released for practice (unscored)",
 } as const;
-const CARRIED = { validity: "on validity", objective: "on the objective" } as const;
+const CARRIED = {
+  validity: "on validity",
+  code: "on the code items",
+  judge: "on the judged criteria",
+} as const;
 const WON = { reference: "the reference harness", other: "the harness it was compared with" } as const;
 const SCORE_FAULT = /^score ([a-z][a-z0-9-]*) /u;
 
@@ -211,7 +215,7 @@ function objectiveSummary(
       rooms.length === 0
         ? ""
         : ` (mean room ${measured(rooms.reduce((sum, val) => sum + val, 0) / rooms.length)})`;
-    parts.push(`Reference objective mean ${measured(avg)}${roomPart}`);
+    parts.push(`Reference code-item mean ${measured(avg)}${roomPart}`);
   }
   const itemText = formatScores(
     Object.fromEntries([...items].map(([id, { total, count }]) => [id, total / count])),
@@ -240,11 +244,11 @@ function formatOutcomeLine(
   const count = (spread: string) => String(spreads.filter((each) => each === spread).length);
   const scores = scoresIn(report.data.scored).map((score) => (side === "fresh" ? score : -score));
   const won = (sign: number) => String(scores.filter((score) => Math.sign(score) === sign).length);
-  const byValidity = pairs.filter((pair) => carriedBy(pointsOf(pair)) === "validity").length;
-  const byObjective = pairs.filter((pair) => carriedBy(pointsOf(pair)) === "objective").length;
-  const decided = byValidity + byObjective;
-  const carrier =
-    decided === 0 ? "" : ` (${String(byValidity)} decided by validity, ${String(byObjective)} by objective)`;
+  const decided = Object.entries(CARRIED).flatMap(([by, phrase]) => {
+    const many = pairs.filter((pair) => carriedBy(pair) === by).length;
+    return many === 0 ? [] : [`${String(many)} ${phrase}`];
+  });
+  const carrier = decided.length === 0 ? "" : ` (decided ${decided.join(", ")})`;
   const aside = Array.isArray(report.data.aside) ? report.data.aside.length : 0;
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const objLine = objectiveSummary(pairs, side, ctx.bests, ctx.answered);

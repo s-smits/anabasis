@@ -125,7 +125,7 @@ studies/shared/foreign-python.ts	21
 studies/shared/pi-solve.ts	8
 studies/shared/scores.ts	9
 studies/transitivity/read.ts	3
-test/acceptance.test.ts	16
+test/acceptance.test.ts	13
 test/answer-tools.test.ts	9
 test/answer.test.ts	3
 test/atif.test.ts	1

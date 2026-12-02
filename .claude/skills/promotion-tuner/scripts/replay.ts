@@ -9,7 +9,7 @@ import { type CommandArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
 import { type Found, campaignLogs, rehearsed } from "#skills/main/logs.ts";
 import { falseSteps } from "#skills/main/stats.ts";
 import { short } from "#src/campaign/move.ts";
-import { carriedBy as carriedOn, type Paired, wholePoints } from "#src/kernel/compare.ts";
+import { type Paired, wholePoints } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import type { Reported } from "#src/kernel/reports.ts";
 import { DAY_MS } from "#src/meta/clock.ts";
@@ -166,12 +166,13 @@ function scoresOf({ validity, objective, bill }: Points) {
   return { scored: wholePoints(validity + objective + bill), unbilled: wholePoints(validity + objective) };
 }
 
-/** The bill where the score without it does not share the score's sign, and otherwise this tree's
- *  reading (`carriedBy`). */
+/** The bill where the score without it does not share the score's sign, and otherwise validity where
+ *  it alone shares that sign, the objective where it does not. */
 function carriedBy(points: Points): Measure | null {
   const { scored, unbilled } = scoresOf(points);
   if (scored === 0) return null;
-  return Math.sign(unbilled) === Math.sign(scored) ? carriedOn(points) : "bill";
+  if (Math.sign(unbilled) !== Math.sign(scored)) return "bill";
+  return Math.sign(wholePoints(points.validity)) === Math.sign(scored) ? "validity" : "objective";
 }
 
 /** Named tasks rebuilt from pairs; stored scores stand where the log lacks a pair, and missing

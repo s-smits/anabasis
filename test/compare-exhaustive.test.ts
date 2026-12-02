@@ -326,9 +326,29 @@ describe("a task's score", () => {
       expect(differenceOf(swap(pair))).toBe(score === 0 ? 0 : -score);
       expect(Object.is(differenceOf(pair), -0)).toBe(false);
       expect(Math.abs(score)).toBeLessThanOrEqual(most);
-      expect(carriedBy(pointsOf(pair)) === null).toBe(score === 0);
+      expect(carriedBy(pair) === null).toBe(score === 0);
       if (pair.objective === undefined) expect(pointsOf(pair).objective).toBe(0);
     }
+  });
+
+  it("credits the judged criteria only with a vote that turns the score, and with every turned score that code items leave tied", () => {
+    let turned = 0;
+    for (const pair of every) {
+      expect(carriedBy(pair)).not.toBe("judge");
+      const [fresh, old] = [pair.fresh.indexOf(true), pair.old.indexOf(true)];
+      if (fresh < 0 || old < 0) continue;
+      for (const sign of [-1, 0, 1]) {
+        const votes = [{ fresh, old, judge: sign, holistic: sign }];
+        const judged = { ...pair, judged: { weights: { code: 1, judge: 1 }, votes } };
+        const by = carriedBy(judged);
+        if (sign === 0) expect(by).not.toBe("judge");
+        if (pair.objective === undefined && wholePoints(pointsOf(judged).validity) === 0 && by !== null) {
+          expect(by).toBe("judge");
+          turned += 1;
+        }
+      }
+    }
+    expect(turned).toBeGreaterThan(0);
   });
 
   it("gives no objective points to a pairing in which either answer is invalid or two answers tie under the floor, and some to one exactly at it", () => {

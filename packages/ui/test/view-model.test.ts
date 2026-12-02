@@ -253,9 +253,9 @@ describe("what the Campaign pane reads off its comparisons", () => {
       [tallyText({ wins: 4, losses: 0, ties: 3 }), "4–0–3"],
       [pText(null), "no test"],
       [pText(0.0156), "p 0.016"],
-      [carriedText({ validity: 0, objective: 0 }), "none"],
-      [carriedText({ validity: 4, objective: 22 }), "validity 4, objective 22"],
-      [carriedText({ validity: 0, objective: 2 }), "objective 2"],
+      [carriedText({ validity: 0, code: 0, judge: 0 }), "none"],
+      [carriedText({ validity: 4, code: 1, judge: 22 }), "validity 4, code 1, judge 22"],
+      [carriedText({ validity: 0, code: 0, judge: 2 }), "judge 2"],
       [leftOutText({ leftOut: null }), ""],
       [leftOutText({ leftOut: { disputed: 0, short: 0, withdrawn: 0 } }), ""],
       [

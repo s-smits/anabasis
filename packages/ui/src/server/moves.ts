@@ -4,19 +4,11 @@
  */
 import { nextBound } from "../../../../src/campaign/summary.ts";
 import { fixedIn, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import {
-  carriedBy,
-  differenceOf,
-  type Measures,
-  type Paired,
-  pointsOf,
-  scoresIn,
-  testOf,
-} from "../../../../src/kernel/compare.ts";
+import { carriedBy, differenceOf, type Paired, scoresIn, testOf } from "../../../../src/kernel/compare.ts";
 import { pairsReported } from "../../../../src/kernel/reports.ts";
 import { passed, type Ran } from "../../../../src/kernel/solves.ts";
 import { isNumber, isString } from "../../../../src/meta/json-shape.ts";
-import type { ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
+import type { Carried, ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
 import { campaignIn, type Log, once, ranIn, reportsIn } from "./folds.ts";
 import { rulingsOf } from "./withheld.ts";
 
@@ -124,11 +116,11 @@ export function outcomeOf(pair: Paired): Outcome {
   return valid === 0 ? "tiedNone" : "tiedSome";
 }
 
-function carriedIn(pairs: readonly Paired[]): { won: Measures; lost: Measures } {
-  const won = { validity: 0, objective: 0 };
+function carriedIn(pairs: readonly Paired[]): { won: Carried; lost: Carried } {
+  const won = { validity: 0, code: 0, judge: 0 };
   const lost = { ...won };
   for (const pair of pairs) {
-    const by = carriedBy(pointsOf(pair));
+    const by = carriedBy(pair);
     if (by === null) continue;
     if (differenceOf(pair) > 0) won[by] += 1;
     else lost[by] += 1;

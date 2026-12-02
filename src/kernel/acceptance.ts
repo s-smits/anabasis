@@ -125,77 +125,6 @@ function fieldsOf(answer: JsonValue, path: string, leaf: Leaf): Field[] {
   return other === undefined ? [] : [{ path, answer: other }];
 }
 
-const SHIFT = 0.25;
-const WIDE = 1e6;
-const GARBAGE = "not a file";
-const BOUNDS = [
-  ["lo", "hi"],
-  ["low", "high"],
-  ["lower", "upper"],
-] as const;
-
-const shifted =
-  (sign: 1 | -1): Leaf =>
-  (value) => {
-    if (!isNumber(value)) return undefined;
-    const exact = value * (1 + sign * SHIFT);
-    const moved = Number.isInteger(value) ? Math.round(exact) : exact;
-    return moved === value ? undefined : moved;
-  };
-
-function partnerOf(key: string, keys: readonly string[]): string | undefined {
-  const lower = key.toLowerCase();
-  const bound = BOUNDS.find(([lo]) => lower.endsWith(lo));
-  const wanted = bound && `${lower.slice(0, lower.length - bound[0].length)}${bound[1]}`;
-  return wanted === undefined ? undefined : keys.find((other) => other.toLowerCase() === wanted);
-}
-
-type Span = (lo: number, hi: number, width: number) => [number, number];
-
-const COLLAPSED: readonly Span[] = [(lo, hi) => [(lo + hi) / 2, (lo + hi) / 2]];
-const WIDENED: readonly Span[] = [
-  (lo, hi) => [lo - WIDE, hi + WIDE],
-  (lo, hi, width) => [lo - width, hi + width],
-  (lo, hi, width) => [lo, hi + width],
-  (lo, hi, width) => [lo - width, hi],
-  (lo, hi) => [Math.min(lo, 0), Math.max(hi, 1)],
-];
-
-function garbled({ path, text }: AnswerFile): AnswerFile {
-  if (text === undefined) return { path, base64: btoa(GARBAGE) };
-  const header = `${text.split("\n")[0] ?? ""}\n`;
-  const kept = /\.csv$/iu.test(path) && text.trimEnd().includes("\n") ? header : GARBAGE;
-  return { path, base64: Buffer.from(kept).toString("base64"), text: kept };
-}
-
-function hedgedAll(
-  answer: JsonValue,
-  spanOf: (at: number) => Span | undefined,
-): { readonly hedged: JsonValue; readonly intervals: number } {
-  const seen: number[] = [];
-  const span = (lo: number, hi: number) => spanOf(seen.push(lo) - 1)?.(lo, hi, hi - lo) ?? [lo, hi];
-  const walk = (value: JsonValue): JsonValue => {
-    if (Array.isArray(value)) return value.map(walk);
-    if (!isRecord(value)) return value;
-    const out: Record<string, JsonValue> = Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, walk(item)]),
-    );
-    for (const [key, item] of Object.entries(value)) {
-      const partner = partnerOf(key, Object.keys(value));
-      const hi = partner === undefined ? undefined : value[partner];
-      if (partner !== undefined && isNumber(item) && isNumber(hi) && item <= hi) {
-        [out[key], out[partner]] = span(item, hi);
-      } else if (/(^|[_-])ci$|interval/iu.test(key) && Array.isArray(item) && item.length === 2) {
-        const [lo, high] = item;
-        if (isNumber(lo) && isNumber(high) && lo <= high) out[key] = span(lo, high);
-      }
-    }
-    return out;
-  };
-  const hedged = walk(answer);
-  return { hedged, intervals: seen.length };
-}
-
 type SchemaHandler = (
   held: Record<string, JsonValue | undefined>,
   smallest: (inner: JsonValue | undefined) => JsonValue,
@@ -316,7 +245,6 @@ async function probeReading(
   const { tasks, brief, width } = given;
   const rule = objectiveRuleOf(brief.objective) ?? { direction: "higher" };
   const judged = hasJudge(brief.objective);
-  const coded = codeObjective(brief.objective) !== undefined;
   const accepted = runs.filter(
     ({ refusedBy, verdicts: [first] }) => refusedBy === null && first.kind === "pass",
   );
@@ -350,18 +278,8 @@ async function probeReading(
     });
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
-  const hedged = (spans: readonly Span[]) =>
-    (coded ? accepted : []).flatMap((run) => {
-      const own = capturedJsonStringify(run.answer);
-      const moves = (answer: JsonValue) => capturedJsonStringify(answer) !== own && formed(answer);
-      const chosen = Array.from({ length: hedgedAll(run.answer, () => undefined).intervals }, (_, k) =>
-        spans.find((span) => moves(hedgedAll(run.answer, (at) => (at === k ? span : undefined)).hedged)),
-      );
-      const answer = hedgedAll(run.answer, (at) => chosen[at]).hedged;
-      return moves(answer) ? [probe(run, { field: { path: "$", answer } })] : [];
-    });
 
-  const [swaps, hidden, stripped, corrupted, collapsed, widened, changed] = await Promise.all([
+  const [swaps, hidden, stripped, changed] = await Promise.all([
     probed(accepted.flatMap((run) => others(run, (other) => other))),
     probed(
       tasks.every(({ hidden: one }) => one !== null)
@@ -373,51 +291,16 @@ async function probeReading(
         : [],
     ),
     probed(filed.map((run) => probe(run, { files: NO_FILES }))),
-    probed(filed.map((run) => probe(run, { files: run.files?.map(garbled) }))),
-    probed(hedged(COLLAPSED)),
-    probed(hedged(WIDENED)),
     probed(fieldProbes(given, accepted, formed)),
   ]);
 
-  const shiftedBy = async (run: ControlAnswerRun, path: string, sign: 1 | -1) => {
-    const field = fieldsOf(run.answer, "$", shifted(sign)).find((one) => one.path === path);
-    return field !== undefined && formed(field.answer)
-      ? (await probed([probe(run, { field })]))[0]?.verdict
-      : undefined;
-  };
-  const moved = changed.flatMap(({ run, field, verdict }) =>
-    coded && field !== undefined && !within(run, verdict) ? [{ run, path: field.path }] : [],
-  );
-  const shifts = await pooled(moved, width, async ({ run, path }) => {
-    const seen = [await shiftedBy(run, path, 1), await shiftedBy(run, path, -1)];
-    return { run, path, seen: seen.filter((one) => one !== undefined) };
-  });
-  const tolerated = new Map<string, boolean>();
-  const rewarded = new Set<string>();
-  for (const { run, path, seen } of shifts) {
-    if (seen.length === 0) continue;
-    tolerated.set(path, (tolerated.get(path) ?? true) && seen.every((one) => within(run, one)));
-    if (seen.length === 2 && seen.every((one) => gain(run, one) >= GAP_FLOOR)) rewarded.add(path);
-  }
-
-  const plateau = [...tolerated].flatMap(([path, all]) => (all ? [path] : []));
   const unread = [...Map.groupBy(changed, ({ field }) => field?.path ?? "")].flatMap(([path, results]) =>
     results.every(({ run, verdict }) => spelled(verdict) === spelled(ownOf(run))) ? [path] : [],
   );
   const byRun = Map.groupBy(swaps, ({ run }) => run);
-  const verdicts = [
-    ...[swaps, hidden, stripped, corrupted, collapsed, widened, changed].flat().map(({ verdict }) => verdict),
-    ...shifts.flatMap(({ seen }) => seen),
-  ];
+  const verdicts = [swaps, hidden, stripped, changed].flat().map(({ verdict }) => verdict);
   const hiddenBlind = blind(hidden);
   const maybe = judged ? " (judged criteria may still read them)" : "";
-  const hedgeNote = (results: readonly Probed[], key: string, how: string, fix: string) => {
-    const kept = results.filter(({ run, verdict }) => gain(run, verdict) > -GAP_FLOOR).length;
-    return when(kept > 0, {
-      key,
-      text: `${how} kept pass and objective within ${FLOOR} (or better) on ${String(kept)}/${String(results.length)} controls. Fix: ${fix}.`,
-    });
-  };
   return {
     faults: [
       ...accepted.flatMap((run) => {
@@ -448,30 +331,6 @@ async function probeReading(
         key: `fields:${path}`,
         text: `Changing ${path} (halved/emptied/flipped) left verdict and scores identical on every accept control that carries it${maybe}. Fix: read this field in checks/objective or drop it from answer_format.`,
       })),
-      ...plateau.map((path) => ({
-        key: `plateau:${path}`,
-        text: `Shifting ${path} by ±25% kept pass and moved the objective by < ${FLOOR} on every sensitive accept control. Fix: replace wide tolerance bands with smooth error decay.`,
-      })),
-      ...[...rewarded].map((path) => ({
-        key: `rewarded:${path}`,
-        text: `Shifting ${path} by BOTH +25% and -25% scored >= ${FLOOR} BETTER than the accept control. Fix: check objective direction/formula or improve the accept control.`,
-      })),
-      ...hedgeNote(
-        collapsed,
-        "collapsed",
-        "Collapsing intervals to their midpoint",
-        "require true coverage or proper interval scoring",
-      ),
-      ...hedgeNote(
-        widened,
-        "widened",
-        "Widening intervals as far as answer_format allows",
-        "penalize interval width (e.g. Winkler/interval score)",
-      ),
-      ...when(!blind(stripped) && blind(corrupted), {
-        key: "contents",
-        text: `Replacing CSVs with header-only rows and other deliverables with 10-byte dummy text left pass and objective within ${FLOOR} on every accept control${maybe}. Fix: parse and verify deliverable contents, not just file existence.`,
-      }),
     ],
   };
 }
@@ -613,9 +472,7 @@ export async function readChecker(given: Read) {
   const { checks, faults } = acceptance(brief, byId, runs, given.found);
   const probed = given.probes === false ? { faults: [], notes: [] } : await probeReading(given, runs);
   const tagged = ({ key, text }: Finding) => `[${key}] ${text}`;
-  const unmatched = [...(given.answers?.keys() ?? [])].filter(
-    (key) => !probed.notes.some((note) => note.key === key),
-  );
+  const misanswered = probed.faults.flatMap(({ key }) => (given.answers?.has(key) === true ? [key] : []));
   const answered = probed.notes.flatMap(({ key, text }) => {
     const why = given.answers?.get(key);
     return why === undefined ? [] : [{ finding: key, text, why }];
@@ -635,8 +492,8 @@ export async function readChecker(given: Read) {
       ),
       ...probed.notes.filter(({ key }) => given.answers?.has(key) !== true).map(tagged),
       ...when(
-        unmatched.length > 0,
-        `[answers] these answers name no note this draft raises, and a fault is mended rather than answered: ${unmatched.join(", ")}`,
+        misanswered.length > 0,
+        `[answers] these answers name a fault, which is mended rather than answered: ${misanswered.join(", ")}`,
       ),
     ],
     answered,

@@ -10,8 +10,7 @@ import { join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hasText } from "#src/meta/text.ts";
 import type { Host } from "./host-config.ts";
-import { holds, NAMING, on, routed, verbOn } from "./hosts.ts";
-import { HERE, KEEPING, Misused, ownArgs } from "./registry.ts";
+import { HERE, KEEPING, Misused, NAMING, ownArgs } from "./registry.ts";
 
 interface Verb {
   readonly run: (args: readonly string[]) => Promise<void> | void;
@@ -35,6 +34,7 @@ const EVERY = [
 
 const verbOf = (run: Verb["run"], file: string, says: string): Verb => ({ run, file, says });
 const MANAGE_FILE = "manage.ts";
+const SNAPSHOTS_FILE = "snapshots.ts";
 const manage = () => import("./manage.ts");
 const moveMod = () => import("./move.ts");
 const pulseMod = () => import("./pulse.ts");
@@ -42,6 +42,7 @@ const loginsMod = () => import("./logins.ts");
 const benchMod = () => import("./bench.ts");
 const viewMod = () => import("./view.ts");
 const watchMod = () => import("./watch.ts");
+const snapshotsMod = () => import("./snapshots.ts");
 
 /** Every verb with its handler, usage-owning file and one-line description. Handlers load their
  *  module lazily, so one verb never parses another's. */
@@ -125,8 +126,8 @@ const GROUPS = {
       "put every campaign log through this tree's readers",
     ),
     search: verbOf(
-      (a) => import("./search.ts").then((m) => m.search(a)),
-      "search.ts",
+      (a) => import("./summary.ts").then((m) => m.search(a)),
+      "summary.ts",
       "find text across campaign records and notes on every host",
     ),
   },
@@ -143,19 +144,23 @@ const GROUPS = {
     ),
     hosts: verbOf(
       (a) => viewMod().then((m) => m.hostsHealth(a)),
-      "hosts.ts",
+      SNAPSHOTS_FILE,
       "each other host's runs, or with `--health` each machine's load, disk and busiest processes",
     ),
-    on: verbOf(on, "hosts.ts", "run any verb on another host"),
+    on: verbOf((a) => snapshotsMod().then((m) => m.on(a)), SNAPSHOTS_FILE, "run any verb on another host"),
     sync: verbOf(
       (a) => import("./sync.ts").then((m) => m.sync(a)),
       "sync.ts",
       "bring every host to this machine's Python, table of tools and check runner, or say what differs",
     ),
-    holds: verbOf(holds, "hosts.ts", "the names among these a worktree here holds"),
+    holds: verbOf(
+      (a) => snapshotsMod().then((m) => m.holds(a)),
+      SNAPSHOTS_FILE,
+      "the names among these a worktree here holds",
+    ),
     catalogue: verbOf(
-      () => import("./snapshots.ts").then((m) => m.catalogue()),
-      "snapshots.ts",
+      () => snapshotsMod().then((m) => m.catalogue()),
+      SNAPSHOTS_FILE,
       "this machine's original campaigns, for the other hosts",
     ),
     fetch: verbOf(
@@ -177,8 +182,8 @@ const GROUPS = {
   "handover and simulation": {
     zip: verbOf((a) => import("./zip.ts").then((m) => m.zipRuns(a)), "zip.ts", "bundle runs for handover"),
     seed: verbOf(
-      (a) => import("./seed.ts").then((m) => m.seed(a)),
-      "seed.ts",
+      (a) => import("./manage.ts").then((m) => m.seed(a)),
+      "manage.ts",
       "copy a campaign under another name, cut where a question starts",
     ),
     rehearse: verbOf(
@@ -208,6 +213,7 @@ const columns = (lines: readonly (readonly [string, string])[]): string =>
 /** A remote continuation at another revision runs that revision's launcher too. Flags after `--`
  *  belong to the campaign, and cannot request a controller checkout or grant launch authority. */
 async function continueOn(host: Host, args: readonly string[]): Promise<number> {
+  const { verbOn } = await snapshotsMod();
   const own = ownArgs(args);
   const at = own.flatMap((arg, index) => (arg === "--at" || arg.startsWith("--at=") ? [index] : []));
   const [index] = at;
@@ -218,7 +224,7 @@ async function continueOn(host: Host, args: readonly string[]): Promise<number> 
   if (!hasText(revision) || revision.startsWith("--")) {
     throw new Error("name --at <commit>");
   }
-  const { preparedHost, publishedAt } = await import("./code.ts");
+  const { preparedHost, publishedAt } = await import("./registry.ts");
   const commit = publishedAt(runtimeProcess.cwd(), revision);
   const forwarded = own.filter((_, n) => n !== index && (joined || n !== index + 1));
   const command = [...forwarded, "--at", commit, ...args.slice(own.length)];
@@ -333,6 +339,7 @@ if (HELP.has(verb)) {
     // the campaign only executes the pause.
     const { passed, reads } =
       verb === "pause" ? (await benchMod()).evalOf(args) : { passed: args, reads: [] };
+    const { routed, verbOn } = await snapshotsMod();
     const { here, away } = await routed(verb, passed);
     for (const [host, words] of away) {
       const code = await (verb === "continue" ? continueOn(host, words) : verbOn(host, words));

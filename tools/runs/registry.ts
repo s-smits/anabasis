@@ -6,10 +6,14 @@ import { EXAMINE } from "#src/campaign/admission.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "#src/meta/filesystem.ts";
-import { gitText, mainTree, worktrees } from "#src/meta/git.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { runtimeProcess } from "#src/meta/process.ts";
-import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
+import { homedir } from "#src/meta/os.ts";
+import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
+import { capturedExecPath, runtimeProcess, warn } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import { decodeOutput, runSync, runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import { quoted, shellPath, sshScript, treeBun } from "./host-command.ts";
+import { type Bench, configuredRuntime, type Host } from "./host-config.ts";
 
 export interface Run {
   readonly name: string;
@@ -27,6 +31,27 @@ export interface Running {
 }
 
 export const BUILDER = "tools/campaign/harness-builder.ts";
+export const NAMING: ReadonlySet<string> = new Set(["stop", "continue", "pause", "keep", "copy"]);
+const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here"]);
+
+export function namedAt(verb: string, args: readonly string[]): number[] {
+  const words: number[] = [];
+  for (let at = 0; at < args.length && args[at] !== "--"; at += 1) {
+    const arg = args[at] ?? "";
+    if (!arg.startsWith("-")) words.push(at);
+    else if (!arg.includes("=") && !SWITCHES.has(arg)) at += 1;
+  }
+  return verb === "stop" ? words : words.slice(0, NAMING.has(verb) ? 1 : 0);
+}
+
+export function namedIn(verb: string, args: readonly string[]): string[] {
+  return namedAt(verb, args).map((at) => args[at] ?? "");
+}
+
+export const recordsHere = ({ name, host, store }: Pick<Bench, "name" | "host" | "store">): string =>
+  host === undefined
+    ? store.replace(/^~\//u, `${homedir()}/`)
+    : join(dirname(archiveOf(runtimeProcess.cwd())), "bench", name);
 /** The draft holds a root as an Examiner session does, so run by itself it must not read as closed, or a
  *  stop would release its root and leave it running. */
 export const DRAFT = "tools/eval/draft.ts";
@@ -284,3 +309,174 @@ export const keepers = (name: string, running: readonly Running[] = processes())
     const at = args.indexOf("keep");
     return at !== -1 && args.includes(KEEPING) && args[at + 1] === name;
   });
+
+type ControllerMode = "cached" | "install";
+
+const CONTROLLERS = "ana-code";
+const PREPARE_MS = 300_000;
+const CONTROLLER_TTL_MS = 60_000;
+const warnedReadCommit = new Set<string>();
+const preparing = new Map<string, { until: number; promise: Promise<Host | null> }>();
+
+const STALE_LOCK = `stale() {
+  holder="$(cat "$1/pid" 2>/dev/null || true)"
+  case "$holder" in ''|*[!0-9]*) ;; *) ! kill -0 "$holder" 2>/dev/null; return;; esac
+  stamp="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1")"
+  test "$(($(date +%s) - stamp))" -gt ${String(PREPARE_MS / 1000)}
+}`;
+
+const PRUNE_CONTROLLERS = `
+if running="$(ps -axww -o args=)"; then
+  if command -v lsof >/dev/null 2>&1; then
+    cwds="$(lsof -a -d cwd -Fn 2>/dev/null)" || cwds=unknown
+  elif test -d /proc/self; then
+    cwds="$(for cwd in /proc/[0-9]*/cwd; do readlink "$cwd" 2>/dev/null || true; done)"
+  else cwds=unknown; fi
+  if test "$cwds" != unknown; then
+    count=0
+    ls -t "$root"/*.ready | while IFS= read -r marker; do
+      count=$((count + 1))
+      test "$count" -gt 3 || continue
+      candidate="\${marker%.ready}"
+      test "$candidate" != "$tree" || continue
+      if test -d "$candidate.lock" && ! stale "$candidate.lock"; then continue; fi
+      case "$running
+$cwds" in *"$candidate"*) continue;; esac
+      if git worktree remove "$candidate"; then rm -rf "$marker" "$candidate.lock"; fi
+    done
+  fi
+fi`;
+
+export const controllersOf = (repo: string) =>
+  join(gitText(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"), CONTROLLERS);
+
+function readCommit(): string {
+  const repo = import.meta.dir;
+  const head = gitText(repo, "rev-parse", "HEAD");
+  const tips = gitText(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes")
+    .split("\n")
+    .filter((tip) => tip !== "");
+  if (tips.length === 0) throw new Error("no remote branch holds a controller revision");
+  const commit = gitText(repo, "merge-base", head, ...tips);
+  if (commit !== head && !warnedReadCommit.has(head)) {
+    warn(`remote reads use published ancestor ${commit.slice(0, 9)} of HEAD ${head.slice(0, 9)}`);
+    warnedReadCommit.add(head);
+  }
+  return commit;
+}
+
+export function publishedAt(tree: string, revision: string): string {
+  gitText(tree, "fetch", "-q", "origin");
+  const commit = gitText(tree, "rev-parse", "--verify", `${revision}^{commit}`);
+  const named = () =>
+    gitText(tree, "ls-remote", "origin")
+      .split("\n")
+      .some((ref) => ref.startsWith(`${commit}\t`));
+  if (gitText(tree, "branch", "-r", "--contains", commit) === "" && !named()) {
+    throw new Error(`${commit.slice(0, 9)} is on no remote branch or tag`);
+  }
+  return commit;
+}
+
+export function installAt(tree: string, commit: string): void {
+  if (gitText(tree, "status", "--porcelain") !== "") {
+    throw new Error(`${tree} holds a change no commit names`);
+  }
+  if (gitText(tree, "rev-parse", "HEAD") !== commit) {
+    gitText(tree, "checkout", "-q", "--detach", commit);
+  }
+  runTextSyncOrThrow(["nice", "-n", "10", capturedExecPath, "install", "--frozen-lockfile"], { cwd: tree });
+}
+
+export const atCommit = (repo: string, commit: string) =>
+  join(dirname(mainTree(repo)), `anabasis-at-${commit.slice(0, 9)}`);
+
+export function treeAt(repo: string, commit: string): string | null {
+  if (gitMaybe(repo, "cat-file", "-e", `${commit}^{commit}`) === null) return null;
+  const tree = atCommit(repo, commit);
+  if (!existsSync(tree)) gitText(repo, "worktree", "add", "-q", "--detach", tree, commit);
+  if (!existsSync(join(tree, "node_modules"))) installAt(tree, commit);
+  return tree;
+}
+
+function preparation(host: Host, commit: string, mode: ControllerMode): string {
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("host preparation needs a whole commit id");
+  return `set -eu
+${STALE_LOCK}
+cd ${shellPath(host.tree)}
+root="$(git rev-parse --path-format=absolute --git-common-dir)/${CONTROLLERS}"
+tree="$root/${commit}"
+unready() { ! test -f "$root/${commit}.ready" || ! test -d "$tree/node_modules"; }
+if ${mode === "install" ? "true" : "unready"}; then
+mkdir -p "$root"
+lock="$root/${commit}.lock"
+until mkdir "$lock" 2>/dev/null; do
+  if stale "$lock"; then mv "$lock" "$lock.stale.$$" && rm -rf "$lock.stale.$$"; else sleep 1; fi
+done
+echo "$$" > "$lock/pid"
+trap 'rm -f "$lock/pid"; rmdir "$lock"' EXIT
+git fetch -q origin
+git cat-file -e ${quoted(`${commit}^{commit}`)} 2>/dev/null || git fetch -q origin ${quoted(commit)}
+test "$(git rev-parse --verify ${quoted(`${commit}^{commit}`)})" = ${quoted(commit)}
+test -n "$(git branch -r --contains ${quoted(commit)})" || git ls-remote origin | grep -q ${quoted(`^${commit}\t`)} || { echo 'commit is on no remote branch or tag' >&2; exit 1; }
+if unready; then
+rm -f "$root/${commit}.ready"
+if ! test -e "$tree"; then git worktree add -q --detach "$tree" ${quoted(commit)}; fi
+cd "$tree"
+test "$(git rev-parse HEAD)" = ${quoted(commit)}
+test -z "$(git status --porcelain)" || { echo 'control tree has uncommitted changes' >&2; exit 1; }
+${treeBun(configuredRuntime(host).bun)} install --frozen-lockfile >&2
+touch "$root/${commit}.ready"
+${PRUNE_CONTROLLERS}
+fi
+rm -f "$lock/pid"
+rmdir "$lock"
+trap - EXIT
+fi
+cd "$tree"
+test "$(git rev-parse HEAD)" = ${quoted(commit)}
+test -z "$(git status --porcelain)" || { echo 'control tree has uncommitted changes' >&2; exit 1; }`;
+}
+
+export async function preparedHost(
+  host: Host,
+  commit: string,
+  mode: ControllerMode = "install",
+): Promise<Host> {
+  const script = `${preparation(host, commit, mode)}\nprintf '%s\\n' "$tree"`;
+  const tree = (await runTextOrThrow(sshScript(host, script), { timeout: PREPARE_MS })).trim();
+  if (!isAbsolute(tree) || tree.includes("\n")) throw new Error(`${host.name}: no prepared control tree`);
+  return { ...host, ...configuredRuntime(host), tree, prepared: true };
+}
+
+export async function readControllers(hosts: readonly Host[]): Promise<(Host | null)[]> {
+  if (hosts.length === 0) return [];
+  const commit = readCommit();
+  const now = Date.now();
+  return await Promise.all(
+    hosts.map((host) => {
+      const key = `${host.name} ${commit}`;
+      const cached = preparing.get(key);
+      if (cached !== undefined && cached.until > now) return cached.promise;
+      const promise = readController(host, commit).then((ready) => {
+        if (ready === null) preparing.delete(key);
+        else preparing.set(key, { until: Date.now() + CONTROLLER_TTL_MS, promise });
+        return ready;
+      });
+      preparing.set(key, { until: now + PREPARE_MS, promise });
+      return promise;
+    }),
+  );
+}
+
+async function readController(host: Host, commit: string): Promise<Host | null> {
+  const started = performance.now();
+  try {
+    return await preparedHost(host, commit, "cached");
+  } catch (error) {
+    console.error(
+      `${host.name}: ${errorMessage(error)} after ${((performance.now() - started) / 1000).toFixed(1)} s`,
+    );
+    return null;
+  }
+}

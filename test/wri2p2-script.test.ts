@@ -7,8 +7,7 @@ import { deferredBy, dueLines, nextOf, openingOf } from "#skills/run-improvement
 import { pulse } from "#tools/runs/pulse.ts";
 import type { Run } from "#tools/runs/registry.ts";
 import { clockTurns, progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
-import { carryOf, outcomesOf } from "#tools/wri/ledger.ts";
-import { checkedStepsOf } from "#tools/wri/findings.ts";
+import { carryOf, outcomesOf, checkedStepsOf } from "#tools/wri/findings.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";

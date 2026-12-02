@@ -19,7 +19,7 @@ import { isString } from "#src/meta/json-shape.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { envRunsFile } from "./host-config.ts";
-import { GOES_ON, type Live, payerOf, type RunState, runState } from "./state.ts";
+import { GOES_ON, type Live, payerOf, type RunState, runState } from "./receipt.ts";
 import {
   allowedLogins,
   atCap,

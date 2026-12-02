@@ -1,5 +1,5 @@
 /**
- * Start, continue, pause, and stop campaigns and release sandboxes.
+ * Start, continue, pause, stop, and seed campaigns and release sandboxes.
  *
  *   bun --env-file=<file> run runs launch <name> [--login N] [--yes]
  *     -- <the campaign command's flags but --name>
@@ -7,10 +7,11 @@
  *     [--after <word>[|<word>...]] [--yes] [-- <flags>]
  *   bun run runs pause <name> [--after <word>[|<word>...]] [--eval] [--yes]
  *   bun run runs stop <name> ... [--yes]
+ *   bun run runs seed --from <campaign folder> (--points | --name <name> [--before <session> | --events <n>] [--as-ran])
  */
 import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { starterOwed } from "#src/campaign/climb.ts";
+import { epochsOf, starterOwed } from "#src/campaign/climb.ts";
 import {
   PAUSE,
   pauseCountOf,
@@ -20,17 +21,33 @@ import {
   pauseWaitMs,
   unpromotedStep,
 } from "#src/campaign/signal.ts";
+import { EXAMINER_HOMES, restoreHome } from "#src/examiner/home-store.ts";
 import { examinerDirs } from "#src/examiner/shell.ts";
-import { append, type LogEvent } from "#src/kernel/log.ts";
-import { endedData, endingOf } from "#src/kernel/reports.ts";
+import { lastHost } from "#src/kernel/condition.ts";
+import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { endedData, endingOf, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions } from "#src/kernel/solves.ts";
+import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
-import { existsSync, mkdirSync, openSync, statSync } from "#src/meta/filesystem.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
+import { gitMaybe, mainTree } from "#src/meta/git.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
-import { dirname, join } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
+import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import {
   decodeOutput,
   processGroupExists,
@@ -40,19 +57,23 @@ import {
 } from "#src/meta/subprocess.ts";
 import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
 import { type SolveDirs, solveDirs } from "#src/tools/command.ts";
-import { LIMITS } from "../campaign/campaign.ts";
-import { recordedSetting } from "../campaign/setting.ts";
-import { installAt, publishedAt } from "./code.ts";
+import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
 import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
-import { lastLaunch, launchRun } from "./receipt.ts";
+import { GOES_ON, lastLaunch, launchedIn, launchRun, payerOf, receipts, runState } from "./receipt.ts";
 import {
   BUILDER,
+  CAMPAIGNS,
   campaignOf,
   DRAFT,
   everyRun,
   flagOf,
+  installAt,
   isCampaign,
   keeperLogPath,
+  publishedAt,
+  SEED_FILE,
+  treeAt,
+  wholeLines,
   keepers,
   KEEPING,
   logEvents,
@@ -67,8 +88,7 @@ import {
   waiters,
   writers,
 } from "./registry.ts";
-import { seedCut } from "./seed.ts";
-import { GOES_ON, launchedIn, payerOf, runState } from "./state.ts";
+import { logAcross } from "./snapshots.ts";
 
 export const WAIT_HOURS = "0.25";
 export type Started = "writing" | "running" | "gone";
@@ -545,4 +565,196 @@ export async function pause(args: readonly string[]): Promise<void> {
     );
   }
   await pauseAt(run, after, "runs pause");
+}
+
+const SEED_SESSION_STARTS = new Set<unknown>(["build.started", "exam.started", "draft.started"]);
+const SEED_CUT_BEFORE = new Set<unknown>([...SEED_SESSION_STARTS, "comparison.started"]);
+const SEED_HOME_ENDS = new Set<unknown>(["exam.finished", "draft.finished"]);
+
+interface SeedCut {
+  readonly before?: string | undefined;
+  readonly events?: string | undefined;
+}
+
+function prefixLineCount(lines: readonly string[], cut: SeedCut): number {
+  if (cut.before !== undefined && cut.events !== undefined) {
+    throw new Error("name --before or --events, not both");
+  }
+  if (cut.events !== undefined) {
+    const count = Number(cut.events);
+    if (!Number.isInteger(count) || count < 0 || count > lines.length) {
+      throw new Error(`--events ${cut.events}: the log holds ${String(lines.length)} events`);
+    }
+    return count;
+  }
+  if (cut.before === undefined) return lines.length;
+  const cutStart = lines.findIndex((line) => {
+    const event = asRecord(capturedJsonParse(line));
+    return SEED_CUT_BEFORE.has(event?.kind) && asRecord(event?.data)?.session === cut.before;
+  });
+  if (cutStart === -1) throw new Error(`the log holds no session or comparison ${cut.before}`);
+  return cutStart;
+}
+
+export const seedCut = (folder: string): number =>
+  parseJsonAs<{ events: number }>(readFileSync(join(folder, SEED_FILE), "utf8")).events;
+
+function seedLinesOf(from: string): string[] {
+  const source = join(from, LOG_FILE);
+  if (!existsSync(source)) throw new Error(`${from} holds no ${LOG_FILE}: name a campaign's folder`);
+  return wholeLines(source).split("\n").slice(0, -1);
+}
+
+export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
+  const lines = seedLinesOf(from);
+  const events = lines.slice(0, prefixLineCount(lines, cut)).map((line) => parseJsonAs<LogEvent>(line));
+  const host = lastHost(events);
+  const at = events.at(-1)?.at ?? "";
+  const launches = receipts(join(from, LOG_FILE));
+  const matchedLaunch = launches.findLast((each) => compareCodeUnits(each.at, at) <= 0) ?? launches[0];
+  const fits = (tree: string) =>
+    host === undefined
+      ? matchedLaunch?.dirty === false && gitMaybe(tree, "rev-parse", "HEAD") === matchedLaunch.commit
+      : hostOf(tree) === host;
+  const own = resolve(from, "..", "..", "..");
+  const trees = new Set([
+    ...(resolve(from, "..") === join(own, CAMPAIGNS) && own !== mainTree(repo) ? [own] : []),
+    join(dirname(mainTree(repo)), `anabasis-${basename(from)}`),
+  ]);
+  const found = [...trees].find((tree) => fits(tree));
+  if (found !== undefined) return found;
+  const made = matchedLaunch === undefined ? null : treeAt(repo, matchedLaunch.commit);
+  if (made !== null && fits(made)) return made;
+  const ran = host?.slice(0, 8) ?? "before any condition";
+  throw new Error(`no tree holds the code ${basename(from)} ran by event ${String(events.length)}, ${ran}`);
+}
+
+export function hostOf(tree: string): string | undefined {
+  const parts = ["src", "vendor", "package.json"].map((part) => join(tree, part));
+  return parts.every((part) => existsSync(part)) ? codeOf(tree).host : undefined;
+}
+
+function seedPointsOf(events: readonly LogEvent[]): string[] {
+  const starterReads = new Set<unknown>(epochsOf(events).flatMap(({ starter_read }) => starter_read ?? []));
+  const reports = new Map(lastReports(events).map((report) => [report.index, report.data.reading]));
+  const solveOf = new Map(
+    events.flatMap(({ kind, data }) => (kind === "referee.finding" ? [[data.reader, data.solve]] : [])),
+  );
+  const readers = new Set<unknown>();
+  return events.flatMap(({ kind, data }, index) => {
+    const row = (...parts: unknown[]) => [[index, kind, ...parts].map(String).join(" ")];
+    if (SEED_SESSION_STARTS.has(kind) || kind === "build.finished") return row(data.session);
+    if (kind === "build.checkpoint") return row(data.session, data.harness);
+    if (kind === "harness.promoted") return row(data.harness);
+    if (kind === "harness.reverted") return row("reverted", data.harness);
+    if (kind === "comparison.started") {
+      return row(data.session, ...(starterReads.has(data.session) ? ["starter read"] : []));
+    }
+    if (reports.has(index)) return row(data.session, reports.get(index));
+    if (kind !== "referee.turn" || readers.has(data.reader)) return [];
+    readers.add(data.reader);
+    return row("solve", solveOf.get(data.reader) ?? "with no finding");
+  });
+}
+
+export function codeLine(tree: string, folder: string): string {
+  const here = hostOf(tree);
+  const ran = lastHost(read(join(folder, LOG_FILE)));
+  if (here === undefined) return `code: ${tree} holds no host code to read`;
+  if (ran === undefined) return `code: ${here.slice(0, 8)} here; the seed records no condition by its cut`;
+  return `code: ${here.slice(0, 8)} here, ${ran === here ? "the code" : `not the ${ran.slice(0, 8)}`} its source ran at the cut`;
+}
+
+export function seedCampaign(from: string, to: string, cut: SeedCut) {
+  if (existsSync(to)) throw new Error(`${to} is there already: a seed takes a name of its own`);
+  const lines = seedLinesOf(from);
+  const kept = prefixLineCount(lines, cut);
+  mkdirSync(to, { recursive: true });
+  try {
+    writeFileSync(
+      join(to, LOG_FILE),
+      lines
+        .slice(0, kept)
+        .map((line) => `${line}\n`)
+        .join(""),
+    );
+    const copy = (part: string) => {
+      if (existsSync(join(from, part))) {
+        cpSync(join(from, part), join(to, part), { recursive: true, verbatimSymlinks: true });
+      }
+    };
+    for (const part of ["exams", "states"]) copy(part);
+    const events = read(join(to, LOG_FILE));
+    for (const { kind, data } of events) {
+      if (kind === "build.started" && isString(data.session)) copy(join("memory", data.session));
+    }
+    const last = events.findLast(
+      ({ kind, data }) => SEED_HOME_ENDS.has(kind) && !(data.ended === "crashed" && Number(data.running) > 0),
+    )?.data.session;
+    const restored =
+      isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"));
+    if (
+      !restored &&
+      !lines.slice(kept).some((line) => SEED_HOME_ENDS.has(asRecord(capturedJsonParse(line))?.kind))
+    ) {
+      copy("examiner-home");
+    }
+    const origin = { from: resolve(from), events: kept, of: lines.length, before: cut.before ?? null };
+    writeFileSync(join(to, SEED_FILE), `${capturedJsonStringify(origin, null, 2)}\n`);
+    return { ...origin, sets: taskSets(events) };
+  } catch (error) {
+    rmSync(to, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function snapshotCampaign(from: string, to: string) {
+  const [source, target] = [resolve(from), resolve(to)];
+  if (containsPath(source, target) || containsPath(target, source)) {
+    throw new Error(`${to} holds the campaign ${from} or lies inside it: snapshot it elsewhere`);
+  }
+  rmSync(target, { recursive: true, force: true });
+  const made = seedCampaign(from, to, {});
+  for (const { session } of receipts(join(from, LOG_FILE))) {
+    cpSync(join(from, `launch-${session}.json`), join(to, `launch-${session}.json`));
+  }
+  return made;
+}
+
+export async function seed(args: readonly string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: [...args],
+    options: {
+      from: { type: "string" },
+      name: { type: "string" },
+      before: { type: "string" },
+      events: { type: "string" },
+      "as-ran": { type: "boolean", default: false },
+      points: { type: "boolean", default: false },
+    },
+  });
+  const { from, name, before, events, points } = values;
+  if (from === undefined) throw new Misused();
+  const sourceOf = async (depth: "record" | "whole") =>
+    existsSync(from) ? from : dirname(await logAcross(from, depth));
+  if (points) {
+    console.log(seedPointsOf(logEvents(join(await sourceOf("record"), LOG_FILE))).join("\n"));
+    return;
+  }
+  if (name === undefined) throw new Misused();
+  const source = await sourceOf("whole");
+  const repo = resolve(import.meta.dir, "..", "..");
+  const tree = values["as-ran"] ? treeAsRan(source, { before, events }, repo) : repo;
+  const { sets, ...made } = seedCampaign(source, join(tree, CAMPAIGNS, name), { before, events });
+  console.log(
+    `seeded ${name} from ${made.from}: ${String(made.events)} of ${String(made.of)} events${made.before === null ? "" : `, cut before session ${made.before}`}`,
+  );
+  console.log(
+    `  ${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`,
+  );
+  if (tree !== repo) console.log(`  in ${tree}, which holds the code the run ran at the cut`);
+  console.log(`  scripted  bun run runs rehearse ... --name ${name} --session <id>`);
+  console.log(
+    `  live      bun tools/campaign/harness-builder.ts ... --name ${name}, or a move's own command`,
+  );
 }

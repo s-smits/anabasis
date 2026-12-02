@@ -37,12 +37,10 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
-import { treeAt } from "../runs/code.ts";
+import { treeAt, isCampaign, processes, readable, type Running } from "../runs/registry.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { receipts } from "../runs/receipt.ts";
-import { isCampaign, processes, readable, type Running } from "../runs/registry.ts";
-import { stillRunning } from "../runs/state.ts";
-import { hostOf, snapshotCampaign } from "../runs/seed.ts";
+import { receipts, stillRunning } from "../runs/receipt.ts";
+import { hostOf, snapshotCampaign } from "../runs/manage.ts";
 import {
   type Derived,
   derive,
@@ -72,7 +70,7 @@ import {
   standingLines,
 } from "./findings.ts";
 import { climbText } from "./climb.ts";
-import { domainReadinessOf, formatDomainCheck } from "./domains.ts";
+import { domainReadinessOf, formatDomainCheck, gradesIn, HOURS, trajectoryText } from "./trajectory.ts";
 import { analyzeRegressions, formatRegressionReport } from "./regressions.ts";
 import {
   blankSections,
@@ -93,9 +91,7 @@ import {
 import { INVESTIGATION, investigationIndex, LAUNCH, OVERVIEW, REPORTS, SHARED } from "./index.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { overview } from "./read.ts";
-import { buildPackets, joinPackets } from "./packets.ts";
-import { gradesIn, HOURS, trajectoryText } from "./trajectory.ts";
-import { grade } from "./grade.ts";
+import { buildPackets, joinPackets, grade } from "./packets.ts";
 
 interface Investigation {
   readonly out: string;

@@ -117,7 +117,7 @@ describe.concurrent("settings", () => {
     const keys = ["ANA_KEEP", "ANA_LOGINS", "ANA_LOGIN_RUNS", "ANA_LOGIN_SUBS", "ANA_RUN_CAP", "ANA_HOSTS"];
     const own = Object.fromEntries(keys.map((key) => [key, "its own"]));
     const { code, out, err } = await made.drive(
-      `import { asked } from "REPOSITORY/tools/runs/hosts.ts";
+      `import { asked } from "REPOSITORY/tools/runs/snapshots.ts";
 import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts";
 const [answer] = await asked(["status"], hostsOf(), "configured");
 console.log(JSON.stringify(answer?.lines));
@@ -166,7 +166,7 @@ describe.concurrent("credentials", () => {
     const [result, asked] = await Promise.all([
       made.run(["--yes"], { env }),
       made.drive(
-        `import { asked } from "REPOSITORY/tools/runs/hosts.ts";
+        `import { asked } from "REPOSITORY/tools/runs/snapshots.ts";
 import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts";
 await asked(["status"], hostsOf(), "configured");`,
         made.environment({}, env),

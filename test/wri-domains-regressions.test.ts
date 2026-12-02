@@ -12,14 +12,14 @@ import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
-import { degradationLines } from "../tools/runs/degradations.ts";
+import { degradationLines } from "../tools/runs/alerts.ts";
 import {
   DEFAULT_MIN_PROMO,
   domainReadinessOf,
   findPairedArm,
   formatDomainCheck,
   packMatches,
-} from "../tools/wri/domains.ts";
+} from "../tools/wri/trajectory.ts";
 import { refusalOf } from "../tools/wri/lane-guard.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import { conditionOf } from "./helpers/logged-round.ts";

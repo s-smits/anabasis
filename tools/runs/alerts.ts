@@ -13,31 +13,35 @@
  * emitting historical alerts.
  */
 import { type Static, Type } from "typebox";
-import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { type Degradation, degradations, SEATS, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { join } from "#src/meta/path.ts";
+import { isString } from "#src/meta/json-shape.ts";
+import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { asked, answerOf } from "./hosts.ts";
 import { keeperActed } from "./keep.ts";
 import { keepsItself } from "./manage.ts";
-import { type RunState, runState } from "./state.ts";
 import { onStatus } from "./pulse.ts";
 import { remember } from "./pulse-readers.ts";
-import { lastLaunch } from "./receipt.ts";
-import { climbed, ENDED, type Promotion, promotionsOf, word } from "./summary.ts";
+import { lastLaunch, type RunState, runState } from "./receipt.ts";
 import {
   archived,
+  archiveOf,
   HERE,
   isCampaign,
   keeperLogPath,
   logEvents,
   processes,
   type Run,
-  runs,
   type Running,
+  runs,
   writers,
 } from "./registry.ts";
+import { answerOf, asked, logAcross } from "./snapshots.ts";
+import { climbed, ENDED, type Promotion, promotionsOf, word } from "./summary.ts";
 
 export interface Row {
   readonly name: string;
@@ -304,4 +308,107 @@ export async function alerts(args: readonly string[]): Promise<void> {
   if (torn) console.log(`${values.state} could not be read, so this look is a first look`);
   for (const line of lines) console.log(line);
   remember(values.state, capturedJsonStringify(next));
+}
+
+const RECENT_MS = 60 * 60_000;
+const DEG_COLUMNS = [
+  "seat",
+  "id",
+  "asked",
+  "served",
+  "turns",
+  "first",
+  "last",
+] as const satisfies readonly (keyof Degradation)[];
+
+const whichDegraded = (rows: readonly Degradation[]) =>
+  [...new Set(rows.map(({ asked: a, served }) => `${served} for ${a}`))].join("; ");
+
+function recordOf(rows: readonly Degradation[]): string {
+  if (rows.length === 0) return "";
+  return [
+    DEG_COLUMNS.join("\t"),
+    ...rows.map((row) => DEG_COLUMNS.map((column) => String(row[column])).join("\t")),
+  ]
+    .map((line) => `${line}\n`)
+    .join("");
+}
+
+export function recordDegradations(brought: readonly string[], repo: string, now = Date.now()): string[] {
+  const own = runs(repo)
+    .filter(isCampaign)
+    .filter((run) => existsSync(run.path) && now - statSync(run.path).mtimeMs < RECENT_MS)
+    .map((run) => run.path);
+  return [...new Set([...brought, ...own])].flatMap((path) => {
+    const rows = degradations(logEvents(path));
+    const text = recordOf(rows);
+    const name = basename(dirname(path));
+    const file = archiveOf(repo, "degradations", `${name}.tsv`);
+    if (text === "" || (existsSync(file) && readFileSync(file, "utf8") === text)) return [];
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    const turns = rows.reduce((sum, row) => sum + row.turns, 0);
+    return [
+      `degraded: ${name}: ${String(turns)} turns served by another model (${whichDegraded(rows)}), in ${file}`,
+    ];
+  });
+}
+
+export function degradationLines(events: readonly LogEvent[]): string[] {
+  const rows = degradations(events);
+  const unserved = unservedTurns(events);
+  const named = tracesIn(events).flatMap((each) =>
+    each.part === "turn" && each.model !== null ? [each] : [],
+  );
+  const total = rows.reduce((sum, row) => sum + row.turns, 0);
+  const unservedBySeat = Object.entries(countBy(unserved, ({ seat }) => seat))
+    .map(([seat, count]) => `${seat} ${String(count)}`)
+    .join(", ");
+  const unservedLines =
+    unserved.length === 0
+      ? []
+      : [
+          `${String(unserved.length)} of ${String(named.length + unserved.length)} turns went unserved (${unservedBySeat})`,
+        ];
+  const all = `all ${String(named.length)} turns naming a model were served as their seat asked`;
+  if (rows.length === 0 && unserved.length === 0) return [all];
+  if (rows.length === 0) return [...unservedLines, all];
+  const comparisonOf = new Map(
+    events.flatMap(({ kind, data }) =>
+      kind === "solve.started" && isString(data.solve) && isString(data.comparison)
+        ? [[data.solve, data.comparison] as const]
+        : [],
+    ),
+  );
+  const seats = SEATS.flatMap((seat) => {
+    const own = rows.filter((row) => row.seat === seat);
+    const turns = own.reduce((sum, row) => sum + row.turns, 0);
+    const of = named.filter((each) => each.seat === seat).length;
+    return own.length === 0
+      ? []
+      : [`  ${seat}: ${String(turns)} of ${String(of)} turns; ${whichDegraded(own)}`];
+  });
+  const solves = [...new Set(rows.flatMap((row) => (row.seat === "solve" ? [row.id] : [])))];
+  const compared = Object.entries(
+    countBy(solves, (solve) => comparisonOf.get(solve) ?? "no comparison or Examiner"),
+  ).map(([under, count]) => `  solves under ${under}: ${String(count)} served another model`);
+  return [
+    `${String(total)} of ${String(named.length)} turns naming a model were served by another than their seat asked for`,
+    ...unservedLines,
+    ...seats,
+    ...compared,
+    ...rows.map(
+      (row) =>
+        `  ${row.seat} ${row.id}: ${String(row.turns)} turns, ${row.served} for ${row.asked}, ${row.first} to ${row.last}`,
+    ),
+  ];
+}
+
+if (import.meta.main) {
+  const named = runtimeProcess.argv.slice(2);
+  if (named.length === 0) throw new Error("usage: bun tools/runs/alerts.ts <log or campaign name>...");
+  for (const one of named) {
+    const path = await logAcross(one);
+    console.log(`${basename(dirname(path))}: ${degradationLines(logEvents(path)).join("\n")}`);
+  }
 }

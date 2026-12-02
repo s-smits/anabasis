@@ -36,7 +36,6 @@ const OWNERS = new Map<string, readonly string[]>([
   ["src/audit/agreement.ts", []],
   ["tools/campaign/campaign-actions.ts", CAMPAIGN_SUITES],
   ["tools/campaign/campaign-terms.ts", CAMPAIGN_SUITES],
-  ["tools/campaign/campaign-status.ts", CAMPAIGN_SUITES],
   ["tools/campaign/harness-builder.ts", []],
 ]);
 

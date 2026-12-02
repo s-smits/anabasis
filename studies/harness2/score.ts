@@ -35,7 +35,7 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { LIMITS } from "#tools/campaign/campaign.ts";
-import { criteriaFromRubrics, JUDGE_DETAILS_FILE } from "#tools/runs/bench-store.ts";
+import { criteriaFromRubrics, JUDGE_DETAILS_FILE } from "#tools/runs/bench.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { HARNESS_DIR, HERE, ownPython, placeHarness, sourceNamed } from "../shared/bundle.ts";

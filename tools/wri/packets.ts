@@ -1,17 +1,35 @@
 /**
- * Blind grading across campaigns (lane 1): packets for several graders, and the join of what they graded.
+ * Blind grading packets across campaigns (lane 1) and offline `wri.ts grade` re-grading.
  *
  *   bun tools/wri/wri.ts packets --log <log>,<log>[,...] --out <dir> [--graders 2]
  *   bun tools/wri/wri.ts packets --out <dir> --join
+ *   bun tools/wri/wri.ts grade --log <log> (--task <id> --answer <file> | --solve <id> | --answers <dir>)
  */
+import { withReplacedField } from "#src/audit/probe.ts";
 import { starterIn } from "#src/campaign/climb.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
-import { passed, solvesIn } from "#src/kernel/solves.ts";
+import { draftOf } from "#src/examiner/draft.ts";
+import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { answerFormatFault } from "#src/kernel/contract.ts";
+import { writtenTasks } from "#src/kernel/history.ts";
+import { type LogEvent, read } from "#src/kernel/log.ts";
+import { passed, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import { openVerifier, spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
-import { catalogueText, type Lane, lanesOf } from "./findings.ts";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
+import { resolveJsonPath } from "#src/meta/json-evidence.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { asRecord, isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { dirname, join, resolve, sep } from "#src/meta/path.ts";
+import { readPack, stagedExamOf } from "../campaign/exam.ts";
+import { catalogueText, type Lane, lanesOf, WRI } from "./findings.ts";
 import { LAUNCH } from "./index.ts";
 import { stem } from "./investigation.ts";
 import { scoredTasks, VALUE_BYTES } from "./tasks.ts";
@@ -267,9 +285,9 @@ export function buildPackets(campaigns: readonly Campaign[], outDir: string, cou
 function rowsIn(text: string, kind: string): Map<string, number> {
   return new Map(
     text.split("\n").flatMap((line) => {
-      const [row, label, id, grade] = line.split("\t");
-      const value = Number(grade);
-      return row === kind && grade !== "" && Number.isFinite(value) ? [[`${label}\t${id}`, value]] : [];
+      const [row, label, id, rawGrade] = line.split("\t");
+      const value = Number(rawGrade);
+      return row === kind && rawGrade !== "" && Number.isFinite(value) ? [[`${label}\t${id}`, value]] : [];
     }),
   );
 }
@@ -300,7 +318,7 @@ Append one row each to \`${reportOf(out, grader, laneNumber)}\`, changing nothin
 `;
 }
 
-export function joinPackets(outDir: string, read: (log: string) => readonly LogEvent[]): string[] {
+export function joinPackets(outDir: string, readLog: (log: string) => readonly LogEvent[]): string[] {
   const out = resolve(outDir);
   const laneNumber = blindLane().number;
   // SAFETY: `buildPackets` above is the one writer of `key.json`, in this shape.
@@ -315,7 +333,7 @@ export function joinPackets(outDir: string, read: (log: string) => readonly LogE
   const lines: string[] = [];
   const rows: string[] = [];
   const answered = new Map(
-    Object.entries(key.campaigns).map(([label, { log }]) => [label, starterAnswers(read(log))]),
+    Object.entries(key.campaigns).map(([label, { log }]) => [label, starterAnswers(readLog(log))]),
   );
   const regrades: { grader: string; prompt: string }[] = [];
   for (const [grader, held] of Object.entries(key.graders)) {
@@ -329,15 +347,15 @@ export function joinPackets(outDir: string, read: (log: string) => readonly LogE
       return (tasks.get(row) ?? 0) >= HIGH && !regraded.has(row) && answered.get(label)?.has(id) === true;
     });
     for (const row of held.tasks) {
-      const grade = regraded.get(row) ?? tasks.get(row);
-      if (grade !== undefined) {
-        rows.push(`task\t${String(nameOf(row))}\t${row.split("\t")[1]}\t${String(grade)}`);
+      const score = regraded.get(row) ?? tasks.get(row);
+      if (score !== undefined) {
+        rows.push(`task\t${String(nameOf(row))}\t${row.split("\t")[1]}\t${String(score)}`);
       }
     }
     for (const row of held.versions) {
-      const grade = versions.get(row);
-      if (grade !== undefined) {
-        rows.push(`version\t${String(nameOf(row))}\t${row.split("\t")[1]}\t${String(grade)}`);
+      const score = versions.get(row);
+      if (score !== undefined) {
+        rows.push(`version\t${String(nameOf(row))}\t${row.split("\t")[1]}\t${String(score)}`);
       }
     }
     const missing = [...held.tasks, ...held.anchors].filter((row) => !tasks.has(row)).length;
@@ -365,4 +383,185 @@ export function joinPackets(outDir: string, read: (log: string) => readonly LogE
     ...lines,
     `${String(rows.length)} rows in ${join(out, "grades.tsv")}; ${String(regrades.length)} regrade sessions owed, in launch-regrade.json`,
   ];
+}
+
+interface GradeOptions {
+  readonly log: string;
+  readonly task: string | undefined;
+  readonly answer: string | undefined;
+  readonly solve: string | undefined;
+  readonly set: readonly string[];
+  readonly answers: string | undefined;
+}
+
+interface Graded {
+  readonly task: string;
+  readonly answer: JsonValue;
+  readonly files?: readonly AnswerFile[];
+  readonly label: string | null;
+  readonly recorded: string | null;
+  readonly repeat: readonly string[];
+}
+
+const quoted = (word: string) => `'${word.replaceAll("'", String.raw`'\''`)}'`;
+
+const jsonTypeOf = (value: JsonValue | undefined): string => {
+  if (value === null || value === undefined) return String(value);
+  if (Array.isArray(value)) return "array";
+  if (isRecord(value)) return "object";
+  if (isString(value)) return "string";
+  return isNumber(value) ? "number" : "boolean";
+};
+
+const clipped = (value: JsonValue | undefined) => {
+  const said = String(capturedJsonStringify(value));
+  return said.length > 80 ? `${said.slice(0, 80)}... (${String(said.length)} characters)` : said;
+};
+
+function withSet(answer: JsonValue, sets: readonly string[]): { answer: JsonValue; said: string[] } {
+  let changed = answer;
+  const said = sets.map((each) => {
+    const at = each.indexOf("=");
+    const given = at === -1 ? each : each.slice(0, at);
+    const path = given.startsWith("$") ? given : `$.${given}`;
+    const held = resolveJsonPath(changed, path);
+    if (at === -1 || !held.found) {
+      throw new Error(
+        `--set ${each}: ${path} is no field of the answer (an index goes in brackets: items[2].limit)`,
+      );
+    }
+    let value: JsonValue;
+    try {
+      value = capturedJsonParse(each.slice(at + 1));
+    } catch (error) {
+      throw new Error(`--set ${each}: the value is not JSON (a string is quoted: '"text"')`, {
+        cause: error,
+      });
+    }
+    if (jsonTypeOf(value) !== jsonTypeOf(held.value)) {
+      throw new Error(
+        `--set ${each}: ${path} holds a ${jsonTypeOf(held.value)} and the value is a ${jsonTypeOf(value)}`,
+      );
+    }
+    changed = withReplacedField(changed, path, value);
+    return `set ${path}: ${clipped(held.value)} -> ${clipped(value)}`;
+  });
+  return { answer: changed, said };
+}
+
+function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Graded[] {
+  const base = ["bun", WRI, "grade", "--log", quoted(options.log)];
+  if (options.answers !== undefined) {
+    const dir = options.answers;
+    return readdirSync(dir)
+      .filter((file) => file.endsWith(".json"))
+      .toSorted()
+      .map((file) => {
+        const bytes = readFileSync(join(dir, file), "utf8");
+        const nameStem = file.slice(0, -".json".length);
+        const folder = join(dir, nameStem);
+        const paths =
+          existsSync(folder) && statSync(folder).isDirectory()
+            ? readdirSync(folder, { recursive: true, encoding: "utf8" })
+                .filter((path) => !path.split(sep).some((part) => part.startsWith(".")))
+                .filter((path) => lstatSync(join(folder, path)).isFile())
+                .toSorted()
+            : [];
+        const files = paths.map((path) => ({
+          path,
+          base64: readFileSync(join(folder, path)).toString("base64"),
+        }));
+        return {
+          task: nameStem.split("--")[0] ?? "",
+          answer: capturedJsonParse(bytes),
+          files: capturedFiles(files),
+          label: `${file}  ${sha256(bytes + capturedJsonStringify(files)).slice(0, 8)}${paths.length > 0 ? ` + ${String(paths.length)} files` : ""}`,
+          recorded: null,
+          repeat: [...base, "--answers", quoted(dir)],
+        };
+      });
+  }
+  const sets = options.set.flatMap((each) => ["--set", quoted(each)]);
+  if (options.solve !== undefined) {
+    const wanted = options.solve;
+    const verdict = [...verdictsOf(events).values()].find(
+      ({ solve }) => solve === wanted || solve.endsWith(`-${wanted}`),
+    );
+    if (verdict === undefined) throw new Error(`the log holds no verdict of solve ${wanted}`);
+    if (verdict.task === null || verdict.answer === undefined) {
+      throw new Error(`solve ${verdict.solve}'s verdict names no task or holds no answer (${verdict.kind})`);
+    }
+    const held =
+      verdict.checker === null
+        ? `${verdict.kind}${verdict.fault === null ? "" : ` format: ${verdict.fault}`}`
+        : spelled(verdict.checker);
+    return [
+      {
+        task: verdict.task,
+        answer: verdict.answer,
+        files: readAnswerFiles(options.log, verdict.files ?? []),
+        label: null,
+        recorded: held,
+        repeat: [...base, "--solve", verdict.solve, ...sets],
+      },
+    ];
+  }
+  if (options.task === undefined || options.answer === undefined) {
+    throw new Error("name --task and --answer, or --solve, or --answers");
+  }
+  return [
+    {
+      task: options.task,
+      answer: capturedJsonParse(readFileSync(options.answer, "utf8")),
+      label: null,
+      recorded: null,
+      repeat: [...base, "--task", quoted(options.task), "--answer", quoted(options.answer), ...sets],
+    },
+  ];
+}
+
+export async function grade(options: GradeOptions): Promise<number> {
+  const { log } = options;
+  const staged = stagedExamOf(log);
+  if (staged === null) throw new Error("the campaign drafted no exam of its own");
+  const { bundle, checks } = staged;
+  if (options.answers !== undefined && options.set.length > 0) {
+    throw new Error("--set changes one answer, not a folder");
+  }
+  const events = read(log);
+  const tasks = new Map<string, Task>(
+    [...writtenTasks(events), ...readPack(bundle).tasks].map((task) => [task.taskId, task]),
+  );
+  const answerFormat = draftOf(events)?.answerFormat;
+  const verify = openVerifier({ checks, tools: join(bundle, ".toolchain"), packRoots: [bundle] });
+  const judged = async (task: Task, answer: JsonValue, files?: readonly AnswerFile[]) => {
+    const fault = answerFormat === undefined ? null : answerFormatFault(answerFormat, answer);
+    return fault === null ? spelled(await verify(task, answer, undefined, files)) : `fail format: ${fault}`;
+  };
+  const graded = answersOf(options, events);
+  const many = options.answers !== undefined;
+  for (const { task: taskId, answer, files, label, recorded } of graded) {
+    const task = tasks.get(taskId);
+    if (task === undefined) {
+      if (!many) throw new Error(`neither the log nor the pack holds task ${taskId}`);
+      console.log(`${label ?? ""}  ${taskId}  no such task in the log or the pack`);
+      continue;
+    }
+    if (many) {
+      console.log(`${label ?? ""}  ${taskId}  ${await judged(task, answer, files)}`);
+      continue;
+    }
+    const { answer: changed, said } = withSet(answer, options.set);
+    for (const line of said) console.log(line);
+    const now = await judged(task, answer, files);
+    const plain = recorded === null && said.length === 0 ? [now] : [];
+    const lines = [
+      ...plain,
+      ...(recorded === null ? [] : [`recorded: ${recorded}`, `regraded: ${now}`]),
+      ...(said.length === 0 ? [] : [`with the change: ${await judged(task, changed, files)}`]),
+    ];
+    console.log(lines.join("\n"));
+  }
+  console.log(`repeat: ${graded[0]?.repeat.join(" ") ?? "nothing to grade"}`);
+  return 0;
 }

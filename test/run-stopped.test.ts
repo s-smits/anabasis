@@ -7,7 +7,7 @@ import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
-import { stateOf, stillRunning } from "../tools/runs/state.ts";
+import { stateOf, stillRunning } from "../tools/runs/receipt.ts";
 import type { Run } from "../tools/runs/registry.ts";
 
 let dir = "";

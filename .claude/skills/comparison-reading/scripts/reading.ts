@@ -38,7 +38,7 @@ import {
   type JsonValue,
 } from "#src/meta/json-shape.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { percent } from "#tools/wri/execution.ts";
+import { percent } from "#src/meta/text.ts";
 import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 import { type SideGap, sideGap } from "#tools/wri/pairs.ts";
 

@@ -44,6 +44,11 @@ import {
   REPO,
   sweepOptions,
   treeFault,
+  type AskedSetting,
+  firstRecord,
+  keepSetting,
+  recordedSetting,
+  settingAsked,
 } from "./campaign.ts";
 import { type CampaignContext, campaignTools, releasePendingPractice } from "./campaign-actions.ts";
 import {
@@ -72,7 +77,6 @@ import {
 } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
 import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
-import { type AskedSetting, firstRecord, keepSetting, recordedSetting, settingAsked } from "./setting.ts";
 
 const ENDED = "campaign.ended";
 const WHOLE: ReadonlySet<unknown> = new Set(["finished", "wall", "turns"]);

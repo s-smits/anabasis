@@ -28,9 +28,19 @@ import { sha256 } from "#src/meta/digest.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { plural } from "#src/meta/text.ts";
 import { firstComparisonDelay } from "./view.ts";
-import { asked, hosts } from "./hosts.ts";
+import { asked, hosts } from "./snapshots.ts";
 import { hostsOf } from "./host-config.ts";
-import { lastLaunch, unlaunchedSeed } from "./receipt.ts";
+import {
+  lastLaunch,
+  unlaunchedSeed,
+  launchedIn,
+  type Life,
+  lifeOf,
+  runReason,
+  type RunState,
+  runState,
+  stateOf,
+} from "./receipt.ts";
 import {
   climbAt,
   dollars,
@@ -48,7 +58,6 @@ import {
   triggerOf,
   word,
 } from "./summary.ts";
-import { launchedIn, type Life, lifeOf, runReason, type RunState, runState, stateOf } from "./state.ts";
 import {
   alarmsMoved,
   formatReaderLines,

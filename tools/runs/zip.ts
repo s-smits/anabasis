@@ -47,9 +47,16 @@ import { plural } from "#src/meta/text.ts";
 import { receipts } from "./receipt.ts";
 import { hostNamed } from "./host-config.ts";
 import { rsync, sideOf, sshScript } from "./host-command.ts";
-import { verbOn } from "./hosts.ts";
+import {
+  verbOn,
+  DERIVED,
+  PACKAGED,
+  packagedOf,
+  PRIVATE_NAMES,
+  readableAcross,
+  syncRuns,
+} from "./snapshots.ts";
 import { HERE, isCampaign, logEvents, Misused, readable, type Run, standing } from "./registry.ts";
-import { DERIVED, PACKAGED, packagedOf, PRIVATE_NAMES, readableAcross, syncRuns } from "./snapshots.ts";
 
 const LEVELS = ["light", "medium", "verbose"] as const;
 const PROMOTED = "harness.promoted";

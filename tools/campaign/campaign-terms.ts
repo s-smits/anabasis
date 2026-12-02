@@ -42,7 +42,7 @@ import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
-import { openCampaign, PACK_OPTIONS, packNamed, projectOf } from "./campaign.ts";
+import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
 import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
@@ -55,7 +55,6 @@ import {
   SESSION_OPTIONS,
   solved,
 } from "./round.ts";
-import { SETTING_OPTIONS } from "./setting.ts";
 
 export interface Host {
   readonly load: () => number;

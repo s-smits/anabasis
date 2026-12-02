@@ -24,8 +24,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { codeOf } from "../tools/campaign/campaign.ts";
-import { atCommit } from "../tools/runs/code.ts";
-import { codeLine, seedCampaign, treeAsRan } from "../tools/runs/seed.ts";
+import { atCommit } from "../tools/runs/registry.ts";
+import { codeLine, seedCampaign, treeAsRan } from "../tools/runs/manage.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-seed-test-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

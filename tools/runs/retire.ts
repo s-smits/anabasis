@@ -21,12 +21,10 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { claimed, releaseLeft } from "#src/sandbox/sandbox-root.ts";
-import { controllersOf } from "./code.ts";
+import { controllersOf, archived, archiveOf, HERE, Misused, processes, runs } from "./registry.ts";
 import { benchesOf, hostsOf, RUNNER_SLOTS } from "./host-config.ts";
 import { takeRetired, syncRuns } from "./snapshots.ts";
-import { stillRunning } from "./state.ts";
-import { unlaunchedSeed } from "./receipt.ts";
-import { archived, archiveOf, HERE, Misused, processes, runs } from "./registry.ts";
+import { stillRunning, unlaunchedSeed } from "./receipt.ts";
 import { release, unreleasedSandboxes } from "./manage.ts";
 
 export interface Sweep {

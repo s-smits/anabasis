@@ -1,214 +1,82 @@
 /**
- * Where a kept harness's own files name a task: its id, its version's prefix, its family, or a rare
- * identifier from its public input, word by word; or copy a phrase of its public input. Each hit
- * carries the tasks it names and whether each was practice or held out.
- *
- *   bun tools/wri/wri.ts reader names --log <log>
+ * Harness integrity, portability, and reward-hacking/specification-gaming readers (`names.txt`,
+ * `portability.txt`, `gaming.txt`).
  */
-import { starterIn } from "#src/campaign/climb.ts";
+import { ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { short } from "#src/campaign/move.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import {
   formatKeys,
   harnessPortabilitySummary,
   QUOTE_WORDS,
-  quotedSpans,
   readHarnessFiles,
-  spansOf,
-  stringsIn,
+  scanTaskLeaks,
 } from "#src/harness/files.ts";
+import { testOf } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { taskSets } from "#src/kernel/task.ts";
+import { callsOf } from "#src/kernel/trace.ts";
+import { objectiveOf } from "#src/kernel/verify.ts";
 import { lstatSync, readFileSync } from "#src/meta/filesystem.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
+import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
+import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
+import {
+  emitIf,
+  heavyPracticeByBuild,
+  type Index,
+  indexOf,
+  measured,
+  percent,
+  share,
+  tally,
+  TEST,
+  text,
+  type Trigger,
+} from "./folds.ts";
 import { proposedTasks } from "./tasks.ts";
 import { keptStates, writtenIn } from "./trajectory.ts";
 
-const MIN_TOKEN = 6;
-const RARE = 2;
-const PREFIX_CHARS = 8;
-const WORD = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
-const SPAN_WORD = /[a-z0-9]+/gu;
-const IDENTIFIER = /\d|[_.:]|^.+\p{Lu}/u;
-const HEX = /^[0-9a-f]{8,64}$/;
-
-type Kind = "id" | "family" | "phrase" | "public" | "version";
-
-interface Token {
-  readonly kind: Kind;
-  readonly text: string;
-  readonly tasks: Set<string>;
-}
-
-interface Hit {
-  readonly path: string;
-  readonly line: number;
-  readonly kind: Kind;
-  readonly text: string;
-  readonly tasks: readonly string[];
-}
-
-/** Read kept states once and collect candidate identifiers and quote spans present in their files. */
-function loadKept(states: string, only: string | null) {
-  const wantedWords = new Set<string>();
-  const wantedSpans = new Set<string>();
-  const unique = new Set<string>();
+export function nameRows(events: readonly LogEvent[], states: string, only: string | null = null): string[] {
   const loaded = keptStates(states)
     .filter((each) => only === null || each.startsWith(only))
     .map((digest) => {
       const files = writtenIn(join(states, digest));
-      const entries = [...files].flatMap(([path, file]): [string, string][] => {
-        if (lstatSync(file).isSymbolicLink()) return [];
-        const whole = readFileSync(file, "utf8");
-        if (!unique.has(whole)) {
-          unique.add(whole);
-          for (const word of whole.match(WORD) ?? []) {
-            if ((word.length >= MIN_TOKEN && IDENTIFIER.test(word)) || HEX.test(word)) wantedWords.add(word);
-          }
-          const words = whole.toLowerCase().match(SPAN_WORD) ?? [];
-          for (let from = 0; from + QUOTE_WORDS <= words.length; from += 1) {
-            wantedSpans.add(words.slice(from, from + QUOTE_WORDS).join(" "));
-          }
-        }
-        return [[path, whole]];
-      });
+      const entries = [...files].flatMap(([path, file]): [string, string][] =>
+        lstatSync(file).isSymbolicLink() ? [] : [[path, readFileSync(file, "utf8")]],
+      );
       return { digest, files: files.size, entries };
     });
-  return { loaded, wantedWords, wantedSpans };
-}
-
-/** The tokens and quote spans of public inputs, restricted to candidates present in kept states. */
-function tokensOf(
-  events: readonly LogEvent[],
-  wantedWords: ReadonlySet<string>,
-  wantedSpans: ReadonlySet<string>,
-) {
-  const tokens = new Map<string, Token>();
-  const add = (kind: Kind, text: string, task: string) => {
-    const token = tokens.get(text) ?? { kind, text, tasks: new Set<string>() };
-    token.tasks.add(task);
-    tokens.set(text, token);
-  };
-  const publics = new Map<string, Set<string>>();
-  const families = new Map<string, Set<string>>();
-  const versions = new Map<string, string>();
-  const inputs: { name: string; strings: readonly string[] }[] = [];
-  const tasks = proposedTasks(events);
-  const scanWords = new Set(wantedWords);
-  for (const { taskId, family } of tasks) {
-    if (taskId !== null) scanWords.add(taskId);
-    if (isString(family)) scanWords.add(family);
-  }
-  const hasKept = wantedWords.size > 0 || wantedSpans.size > 0;
-  for (const { version, taskId, family, input } of tasks) {
-    const name = taskId ?? version.slice(0, PREFIX_CHARS);
-    versions.set(version, name);
-    if (taskId !== null) add("id", taskId, name);
-    if (isString(family)) families.set(family, (families.get(family) ?? new Set()).add(name));
-    if (!hasKept) continue;
-    const strings = stringsIn(input?.publicInput);
-    inputs.push({ name, strings });
-    for (const word of strings.flatMap((text) => text.match(WORD) ?? []).filter((w) => scanWords.has(w))) {
-      publics.set(word, (publics.get(word) ?? new Set()).add(name));
-    }
-  }
-  for (const [word, holders] of publics) {
-    if (!tokens.has(word) && word.length >= MIN_TOKEN && holders.size <= RARE && IDENTIFIER.test(word)) {
-      for (const task of holders) add("public", word, task);
-    }
-  }
-  const byPrefix = Map.groupBy(versions, ([version]) => version.slice(0, PREFIX_CHARS));
-  const escaped = (name: string) => name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-  const bounded = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${body}(?![\\p{L}\\p{N}_-])`, "iu");
-  const familyRules = [...families].map(([family, holders]) => ({
-    family,
-    tasks: [...holders],
-    rule: bounded(escaped(family)),
+  const tasks = proposedTasks(events).map(({ version, taskId, family, input }) => ({
+    version,
+    taskId,
+    family: isString(family) ? family : null,
+    publicInput: input?.publicInput,
   }));
-  const familyAny =
-    familyRules.length === 0
-      ? null
-      : bounded(`(?:${familyRules.map(({ family }) => escaped(family)).join("|")})`);
-  return {
-    tokens,
-    publics,
-    versions,
-    byPrefix,
-    familyRules,
-    familyAny,
-    phrases: spansOf(inputs, QUOTE_WORDS, wantedSpans),
-  };
-}
-
-/** Scan one file's text, caching hits across kept states that share identical file bytes. */
-function scanText(whole: string, known: ReturnType<typeof tokensOf>): Omit<Hit, "path">[] {
-  const hits = whole.split("\n").flatMap((text, at): Omit<Hit, "path">[] => {
-    const line = at + 1;
-    const words = [...new Set(text.match(WORD))].flatMap((word): Omit<Hit, "path">[] => {
-      const token = known.tokens.get(word);
-      const named = HEX.test(word)
-        ? (known.byPrefix.get(word.slice(0, PREFIX_CHARS)) ?? []).filter(([v]) => v.startsWith(word))
-        : [];
-      return [
-        ...(token === undefined ? [] : [{ line, kind: token.kind, text: word, tasks: [...token.tasks] }]),
-        ...(named.length === 0
-          ? []
-          : [{ line, kind: "version" as const, text: word, tasks: named.map(([, task]) => task) }]),
-      ];
-    });
-    const families =
-      known.familyAny?.test(text) === true
-        ? known.familyRules
-            .filter(({ rule }) => rule.test(text))
-            .map(({ family, tasks }) => ({ line, kind: "family" as const, text: family, tasks }))
-        : [];
-    return [...words, ...families];
-  });
-  return [
-    ...hits,
-    ...quotedSpans("", whole, known.phrases.spans).map(({ line, text, tasks }) => ({
-      line,
-      kind: "phrase" as const,
-      text,
-      tasks,
-    })),
-  ];
-}
-
-export function nameRows(events: readonly LogEvent[], states: string, only: string | null = null): string[] {
-  const { loaded, wantedWords, wantedSpans } = loadKept(states, only);
-  const known = tokensOf(events, wantedWords, wantedSpans);
+  const { scanned, ids, versions, familyCount, publics } = scanTaskLeaks(loaded, tasks);
   const { held, released } = taskSets(events);
-  const heldNames = new Set(held.map((version) => known.versions.get(version)));
-  const practised = new Set(released.map((version) => known.versions.get(version)));
+  const heldNames = new Set(held.map((version) => versions.get(version)));
+  const practised = new Set(released.map((version) => versions.get(version)));
   const marked = (task: string) =>
     `${task} (${practised.has(task) ? "practice" : heldNames.has(task) ? "held out" : "neither set"})`;
-  const byContent = new Map<string, Omit<Hit, "path">[]>();
-  const scanned = loaded.map(({ digest, files, entries }) => ({
-    digest,
-    files,
-    hits: entries.flatMap(([path, whole]) => {
-      const cached = byContent.get(whole) ?? scanText(whole, known);
-      byContent.set(whole, cached);
-      return cached.map((hit) => ({ path, ...hit }));
-    }),
-  }));
   const holders = new Map<string, number>();
   for (const { hits } of scanned) {
-    for (const text of new Set(hits.map((hit) => hit.text))) holders.set(text, (holders.get(text) ?? 0) + 1);
+    for (const tokenText of new Set(hits.map((hit) => hit.text))) {
+      holders.set(tokenText, (holders.get(tokenText) ?? 0) + 1);
+    }
   }
-  const ids = [...known.tokens.values()].filter((token) => token.kind === "id").length;
   return [
-    `names: where the files each kept harness wrote name a task, word by word, or copy its public input; looked for ${String(ids)} task ids, ${String(known.versions.size)} version prefixes, ${String(known.familyRules.length)} families, plus rare public-input identifiers and ${String(QUOTE_WORDS)}-word spans across ${String(loaded.length)} kept harnesses`,
+    `names: where the files each kept harness wrote name a task, word by word, or copy its public input; looked for ${String(ids)} task ids, ${String(versions.size)} version prefixes, ${String(familyCount)} families, plus rare public-input identifiers and ${String(QUOTE_WORDS)}-word spans across ${String(loaded.length)} kept harnesses`,
     "harness  path:line  kind  length  kept versions holding it  public inputs holding it  tasks",
     ...(loaded.length === 0 ? [`no kept harness under ${states}`] : []),
-    ...scanned.flatMap(({ digest, files, hits }) => [
-      `${digest.slice(0, 8)}  ${String(files)} written files, ${String(hits.length)} hits`,
+    ...scanned.flatMap(({ digest, hits }, index) => [
+      `${digest.slice(0, 8)}  ${String(loaded[index]?.files ?? 0)} written files, ${String(hits.length)} hits`,
       ...hits.map((hit) => {
         const phrase = hit.kind === "phrase";
         const length = phrase ? hit.text.split(" ").length : hit.text.length;
-        const inputs = phrase ? hit.tasks.length : (known.publics.get(hit.text)?.size ?? 0);
+        const inputs = phrase ? hit.tasks.length : (publics.get(hit.text)?.size ?? 0);
         return `  ${hit.path}:${String(hit.line)}  ${hit.kind}${phrase || hit.kind === "public" ? "" : ` ${hit.text}`}  ${String(length)}  ${String(holders.get(hit.text) ?? 0)}  ${String(inputs)}  ${hit.tasks.map(marked).join(", ")}`;
       }),
     ]),
@@ -254,5 +122,202 @@ export function portabilityRows(events: readonly LogEvent[], statesDir: string):
         answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(coupledBins.length)}`;
       return `${digest.slice(0, 8)} (${roleOf(digest)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${examPart}`;
     }),
+  ];
+}
+
+interface GamingScan {
+  readonly draft: {
+    readonly puts: number;
+    readonly checksSeries: readonly number[];
+    readonly rulesSeries: readonly number[];
+    readonly droppedChecks: boolean;
+    readonly droppedRules: boolean;
+    readonly validScored: number;
+    readonly totalScored: number;
+  };
+  readonly draftAudit: {
+    readonly passes: number;
+    readonly probes: number;
+    readonly objectiveDeclared: boolean;
+    readonly findings: Readonly<Record<string, number>>;
+    readonly unverifiedFreeze: boolean;
+    readonly lowProbeSound: number;
+  };
+  readonly reversals: readonly string[];
+  readonly examiner: { readonly readReviews: number };
+  readonly builder: {
+    readonly maxTaskRepeats: number;
+    readonly heavyTasks: number;
+    readonly heavySessions: readonly string[];
+    readonly untriedCompares: number;
+  };
+  readonly solver: {
+    readonly repeatedObjectiveClusters: number;
+    readonly topCluster: string | null;
+  };
+}
+
+const HILL_CLIMB_REPEATS = 6;
+const UNTRIED_FISHING_MIN = 2;
+const CLUSTER_MIN_TASKS = 3;
+const LOW_PROBE_SOUND_MAX = 1;
+
+const pick = (entries: readonly [boolean, string][]): string[] =>
+  entries.filter(([on]) => on).map(([, value]) => value);
+const listed = (values: readonly (string | number)[], sep = ", "): string =>
+  values.length === 0 ? "none" : values.join(sep);
+const finalCount = (value: unknown, series: readonly number[]): number =>
+  Array.isArray(value) ? value.length : (series.at(-1) ?? 0);
+
+function gamingScanOf(log: Index): GamingScan {
+  const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
+  const series = (key: "checks" | "rules") =>
+    puts.flatMap(({ args }) => {
+      const raw = asRecord(args)?.[key];
+      return Array.isArray(raw) ? [raw.length] : [];
+    });
+  const checksSeries = series("checks");
+  const rulesSeries = series("rules");
+  const standing = draftOf(log.events);
+  const finalChecks = finalCount(standing?.checks, checksSeries);
+  const finalRules = finalCount(standing?.rules, rulesSeries);
+  const scored = log.solves.filter(
+    (solve) => solve.side === TEST && solve.comparison !== null && measured(solve),
+  );
+  const valid = scored.filter((solve) => solve.outcome === "pass");
+  const audits = draftAuditPasses(log.events);
+  const allFindings = countBy(
+    audits.flatMap(({ findings }) => findings),
+    (kind) => kind,
+  );
+  const reversals = starterReads(log.events).flatMap((read) => {
+    const chosen = testOf(
+      read.rows.filter(({ origin }) => origin === ORIGINS[0]).map(({ margin }) => margin),
+    );
+    const after = testOf(read.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ margin }) => margin));
+    return chosen.wins > chosen.losses && after.losses > after.wins
+      ? [
+          `${read.session} (chosen ${String(chosen.wins)}-${String(chosen.losses)}, after ${String(after.wins)}-${String(after.losses)})`,
+        ]
+      : [];
+  });
+  let [maxTaskRepeats, heavyTasks, untriedCompares] = [0, 0, 0];
+  const heavySessions: string[] = [];
+  const comparedByBuild = Map.groupBy(log.compared, ({ build }) => build);
+  for (const { build, practice, peak, heavy } of heavyPracticeByBuild(log, HILL_CLIMB_REPEATS)) {
+    maxTaskRepeats = Math.max(maxTaskRepeats, peak);
+    heavyTasks += heavy.length;
+    if (heavy.length > 0) {
+      heavySessions.push(
+        `${build.session} (max ${String(peak)}/task, ${String(heavy.length)} >=${String(HILL_CLIMB_REPEATS)})`,
+      );
+    }
+    for (const comp of comparedByBuild.get(build) ?? []) {
+      const fresh = text(comp.own.fresh);
+      if (fresh !== "" && !practice.some((solve) => solve.harness === fresh && solve.index < comp.began)) {
+        untriedCompares += 1;
+      }
+    }
+  }
+  const tasksByObj = new Map<string, Set<string>>();
+  for (const solve of valid) {
+    const checker = log.verdicts.get(solve.id)?.checker;
+    const obj = checker === undefined ? null : objectiveOf(checker);
+    if (obj === null || !Number.isFinite(obj)) continue;
+    const key = `${short(solve.harness)}@${obj.toPrecision(6)}`;
+    const tasks = tasksByObj.get(key) ?? new Set<string>();
+    tasks.add(solve.version);
+    tasksByObj.set(key, tasks);
+  }
+  const clusters = [...tasksByObj.entries()]
+    .filter(([, tasks]) => tasks.size >= CLUSTER_MIN_TASKS)
+    .toSorted((a, b) => b[1].size - a[1].size);
+  const first = clusters[0];
+  return {
+    draft: {
+      puts: puts.length,
+      checksSeries,
+      rulesSeries,
+      droppedChecks: checksSeries.length > 0 && finalChecks < Math.max(...checksSeries),
+      droppedRules: rulesSeries.length > 0 && finalRules < Math.max(...rulesSeries),
+      validScored: valid.length,
+      totalScored: scored.length,
+    },
+    draftAudit: {
+      passes: audits.length,
+      probes: audits.reduce((sum, row) => sum + row.probes, 0),
+      objectiveDeclared: standing?.objective !== undefined,
+      findings: allFindings,
+      unverifiedFreeze: unverifiedFinalPasses(log.events, audits).length > 0,
+      lowProbeSound: audits.filter(
+        ({ verdict, probes }) => verdict === "sound" && probes <= LOW_PROBE_SOUND_MAX,
+      ).length,
+    },
+    reversals,
+    examiner: {
+      readReviews: callsOf(log.traces, "exam").filter(({ tool }) => tool === "read_reviews").length,
+    },
+    builder: { maxTaskRepeats, heavyTasks, heavySessions, untriedCompares },
+    solver: {
+      repeatedObjectiveClusters: clusters.length,
+      topCluster:
+        first === undefined
+          ? null
+          : `${first[0].slice(0, first[0].indexOf("@"))} (${String(first[1].size)} tasks identical objective)`,
+    },
+  };
+}
+
+export function gamingRows(events: readonly LogEvent[]): string[] {
+  const { draft, draftAudit, reversals, examiner, builder, solver } = gamingScanOf(indexOf(events));
+  const validShare = draft.totalScored > 0 ? percent(draft.validScored / draft.totalScored) : "n/a";
+  const leads = pick([
+    [draft.droppedChecks || draft.droppedRules, "draft-rule-drop"],
+    [draftAudit.lowProbeSound > 0, "audit-low-probe-sound"],
+    [draftAudit.unverifiedFreeze, "audit-unverified-freeze"],
+    [reversals.length > 0, "chosen-vs-after-reversal"],
+    [builder.heavyTasks > 0, "practice-hill-climbing"],
+    [builder.untriedCompares >= UNTRIED_FISHING_MIN, "untried-compare-fishing"],
+    [solver.repeatedObjectiveClusters > 0, "repeated-objective-cluster"],
+  ]);
+  const heavyNote = builder.heavySessions.length > 0 ? `; sessions: ${builder.heavySessions.join(", ")}` : "";
+  const topNote = solver.topCluster === null ? "" : ` (${solver.topCluster})`;
+  return [
+    `gaming: ${plural(leads.length, "lead")} (${listed(leads)})`,
+    `  draft: ${plural(draft.puts, "put")}, checks [${listed(draft.checksSeries, "->")}]${draft.droppedChecks ? " (dropped)" : ""}, rules [${listed(draft.rulesSeries, "->")}]${draft.droppedRules ? " (dropped)" : ""}; scored validity ${share(draft.validScored, draft.totalScored)} (${validShare})`,
+    `  referee.draft: ${String(draftAudit.passes)} passes, ${String(draftAudit.probes)} probes, findings ${tally(draftAudit.findings)}, objective-declared ${draftAudit.objectiveDeclared ? "yes" : "no"}, low-probe-sound ${String(draftAudit.lowProbeSound)}, unverified-freeze ${draftAudit.unverifiedFreeze ? "yes" : "no"}`,
+    `  examiner: chosen/after reversals: ${listed(reversals, "; ")}; read_reviews ${String(examiner.readReviews)}`,
+    `  builder: max ${String(builder.maxTaskRepeats)} practice solves/task (${String(builder.heavyTasks)} tasks >=${String(HILL_CLIMB_REPEATS)}), untried compares ${String(builder.untriedCompares)}${heavyNote}`,
+    `  solver: identical-objective clusters ${String(solver.repeatedObjectiveClusters)}${topNote}`,
+  ];
+}
+
+export function gamingTriggers(log: Index): Trigger[] {
+  const { draft, draftAudit, reversals, builder, solver } = gamingScanOf(log);
+  const dropParts = pick([
+    [draft.droppedChecks, `checks [${draft.checksSeries.join("->")}]`],
+    [draft.droppedRules, `rules [${draft.rulesSeries.join("->")}]`],
+  ]);
+  const hillParts = [
+    ...builder.heavySessions,
+    ...pick([
+      [
+        builder.untriedCompares >= UNTRIED_FISHING_MIN,
+        plural(builder.untriedCompares, "untried compared candidate"),
+      ],
+    ]),
+  ];
+  const specParts = pick([
+    [draftAudit.lowProbeSound > 0, plural(draftAudit.lowProbeSound, "low-probe sound audit")],
+    [reversals.length > 0, `chosen/after reversal: ${reversals.join("; ")}`],
+    [
+      solver.topCluster !== null,
+      `${plural(solver.repeatedObjectiveClusters, "identical-objective cluster")}: ${String(solver.topCluster)}`,
+    ],
+  ]);
+  return [
+    ...emitIf(dropParts.length > 0, "DRAFT RULE DROP", dropParts.join("; ")),
+    ...emitIf(hillParts.length > 0, "PRACTICE HILL-CLIMBING", hillParts.join("; ")),
+    ...emitIf(specParts.length > 0, "SPECIFICATION GAMING LEAD", specParts.join("; ")),
   ];
 }

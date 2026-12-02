@@ -16,7 +16,7 @@ import { plural } from "#src/meta/text.ts";
 import { receipts } from "#tools/runs/receipt.ts";
 import { archiveOf, domainOf } from "#tools/runs/registry.ts";
 import { type SynthesisRef, synthesesByCampaign } from "./index.ts";
-import { ledgerFiles, OUTSIDE, rowsOf } from "./ledger.ts";
+import { ledgerFiles, OUTSIDE, rowsOf } from "./findings.ts";
 
 export interface Semver {
   readonly major: number;

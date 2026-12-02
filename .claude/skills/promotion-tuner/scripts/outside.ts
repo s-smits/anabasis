@@ -14,7 +14,7 @@ import {
   readJudgedStore,
   type SolverTier,
   uniformRuntime,
-} from "#tools/runs/bench-store.ts";
+} from "#tools/runs/bench.ts";
 
 export interface Score {
   readonly arm: string;

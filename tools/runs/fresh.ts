@@ -12,9 +12,9 @@ import { dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed } from "../campaign/campaign.ts";
-import { preparedHost, publishedAt } from "./code.ts";
+import { preparedHost, publishedAt, everyRun, harnessesOf, HERE, Misused, ownArgs } from "./registry.ts";
 import { type Host, hostNamed, hostsOf, ownName, RUN_CAP } from "./host-config.ts";
-import { asked, verbOn } from "./hosts.ts";
+import { asked, verbOn, localCatalogue, remoteRuns } from "./snapshots.ts";
 import { minuteLoads } from "./load.ts";
 import {
   allowedLogins,
@@ -30,9 +30,7 @@ import {
   tokenOf,
 } from "./logins.ts";
 import { launch } from "./manage.ts";
-import { everyRun, harnessesOf, HERE, Misused, ownArgs } from "./registry.ts";
-import { localCatalogue, remoteRuns } from "./snapshots.ts";
-import { type Live, payerOf, seatFlagsOf } from "./state.ts";
+import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
 
 interface Occupancy {
   readonly host: Host | undefined;

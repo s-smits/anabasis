@@ -17,7 +17,7 @@ import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const fixtures: string[] = [];
 const prepare =
-  'import { preparedHost } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
+  'import { preparedHost } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
 const sync =
   'import { syncRuns } from "REPOSITORY/tools/runs/snapshots.ts"; console.log(await syncRuns(["distant"], {match:"exact"}));';
 
@@ -55,7 +55,7 @@ describe.concurrent("host execution", () => {
   it("keeps paths and arguments literal and clears the peer list for any repository script", async () => {
     const made = fixture();
     const result = await made.runAsync(
-      'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; process.exit(await scriptOn(hostsOf()[0]!, ".claude/skills/example/scripts/cycle.ts", ["--here", "a; $(touch forbidden)", "quote\u0027s"]));',
+      'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; process.exit(await scriptOn(hostsOf()[0]!, ".claude/skills/example/scripts/cycle.ts", ["--here", "a; $(touch forbidden)", "quote\u0027s"]));',
       { FAKE_EXECUTE: "1" },
     );
     expect(result.code).toBe(0);
@@ -78,7 +78,7 @@ describe.concurrent("host execution", () => {
     expect(
       (
         await made.runAsync(
-          'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
+          'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
           { FAKE_EXECUTE: "1" },
         )
       ).code,
@@ -91,10 +91,10 @@ describe.concurrent("host execution", () => {
     const envFile = join(tree, "credentials file");
     const [refused, paths] = await Promise.all([
       made.runAsync(
-        'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/../escape.ts", []);',
+        'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/../escape.ts", []);',
       ),
       made.runAsync(
-        'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
+        'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
         {
           FAKE_EXECUTE: "1",
           ANA_HOSTS: JSON.stringify([{ ...made.host, tree, envFiles: [envFile] }]),

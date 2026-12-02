@@ -29,7 +29,7 @@ digest, which promotes nothing (`AGENTS.md`, section 7).
 The setting every solve of v065-a ran under, and every solve here runs under, is the campaign's
 `campaign.setting`: solver `claude/claude-opus-5-5` at effort `medium`, 30 minutes and 20 model
 turns a solve, 24 scored tasks, the default window. The seeds carry that record, and a checkpoint
-reads it (`tools/campaign/setting.ts`). The objective is the recipe's cost, lower is better.
+reads it (`tools/campaign/campaign.ts`). The objective is the recipe's cost, lower is better.
 
 ## Why the probe first proposed cannot answer it
 

@@ -15,10 +15,9 @@ import { calibratedTasks } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { openCampaign, PACK_OPTIONS, packNamed } from "./campaign.ts";
+import { openCampaign, PACK_OPTIONS, packNamed, recordedSetting, targetNamed } from "./campaign.ts";
 import { exampleId } from "./exam.ts";
 import { type Campaign, COMPARISON_OPTIONS } from "./round.ts";
-import { recordedSetting, targetNamed } from "./setting.ts";
 
 type Recorder = (kind: EventKind, data: Parameters<typeof append>[2]) => void;
 

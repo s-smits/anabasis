@@ -14,7 +14,7 @@ import { READERS, readerOutput, sourceOf } from "../tools/wri/derive.ts";
 import type { Trigger } from "../tools/wri/folds.ts";
 import { type Campaign, lanePrompt, selected, sharedPrompt } from "../tools/wri/investigation.ts";
 import { overview } from "../tools/wri/read.ts";
-import { domainReadinessOf } from "../tools/wri/domains.ts";
+import { domainReadinessOf } from "../tools/wri/trajectory.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 

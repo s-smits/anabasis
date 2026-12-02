@@ -17,8 +17,8 @@ import {
   pairedArmsOf,
   readJudgedStore,
   type SolverTier,
-} from "../runs/bench-store.ts";
-import type { DomainReadiness } from "./domains.ts";
+} from "../runs/bench.ts";
+import type { DomainReadiness } from "./trajectory.ts";
 import { indexOf } from "./folds.ts";
 
 interface CohortArmRow {

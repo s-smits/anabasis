@@ -34,6 +34,7 @@ export interface JudgeWeights {
   readonly code: number;
   readonly judge: number;
   readonly step?: number;
+  readonly tieBreak?: true;
 }
 
 export interface Vote {
@@ -63,9 +64,14 @@ interface Sides {
 }
 
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
-  const { code, judge, step } = asRecord(asRecord(data.judge)?.weights) ?? {};
+  const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
   if (!isNumber(code) || !isNumber(judge)) return undefined;
-  return { code, judge, ...keyIfDefined("step", isNumber(step) ? step : undefined) };
+  return {
+    code,
+    judge,
+    ...keyIfDefined("step", isNumber(step) ? step : undefined),
+    ...keyIfDefined("tieBreak", tieBreak === true ? true : undefined),
+  };
 }
 
 function votesIn(events: readonly LogEvent[], comparison: string, upTo: number) {
@@ -219,7 +225,15 @@ export function objectiveRuleIn(data: JsonObject): ObjectiveRule | undefined {
 }
 
 function judgedOpen(pair: Paired): boolean {
-  if (pair.judged === undefined || pair.objective !== undefined) return false;
+  if (pair.judged === undefined) return false;
+  if (pair.judged.weights.tieBreak === true) {
+    if (!needsTieBreak(pair)) return false;
+    return (
+      pair.judged.votes.length === 0 ||
+      pair.judged.votes.some(({ judge, holistic }) => judge !== 0 || holistic !== 0)
+    );
+  }
+  if (pair.objective !== undefined) return false;
   const expected = Math.min(pair.old.filter(Boolean).length, pair.fresh.filter(Boolean).length);
   return (
     pair.judged.votes.length < expected ||
@@ -272,10 +286,34 @@ function codeGain(pair: Paired, f: number, o: number): number {
   return rule === undefined ? 0 : gainOver(rule, rule.fresh[f], rule.old[o]);
 }
 
+function validCodeGains(pair: Paired): number[] {
+  const gains: number[] = [];
+  for (const [f, freshValid] of pair.fresh.entries()) {
+    for (const [o, oldValid] of pair.old.entries()) {
+      if (freshValid && oldValid) gains.push(floored(codeGain(pair, f, o)));
+    }
+  }
+  return gains;
+}
+
+const TIE_EPSILON = 1e-12;
+const isZeroGain = (total: number): boolean => Math.abs(total) <= TIE_EPSILON;
+
+export function needsTieBreak(pair: Paired): boolean {
+  if (pair.judged?.weights.tieBreak !== true) return false;
+  const gains = validCodeGains(pair);
+  return gains.length > 0 && isZeroGain(orderFreeSum(gains));
+}
+
 export function judgedGain(weights: JudgeWeights, code: number, vote: Vote): number {
   const meanVote = 0.5 * (vote.judge + vote.holistic);
-  if (weights.code === 0) return Math.abs(meanVote) >= 1 ? Math.sign(meanVote) : 0;
   const step = weights.step ?? JUDGE_STEP;
+  if (weights.tieBreak === true) {
+    const g = floored(code);
+    if (g !== 0) return g;
+    return Math.abs(meanVote) >= 1 ? Math.sign(meanVote) * step : 0;
+  }
+  if (weights.code === 0) return Math.abs(meanVote) >= 1 ? Math.sign(meanVote) : 0;
   return (weights.code * code + weights.judge * step * meanVote) / (weights.code + weights.judge);
 }
 
@@ -306,13 +344,15 @@ export function pointsOf(pair: Paired): Measures {
     }
   }
   const each = POINTS_SCALE / (pair.fresh.length * pair.old.length);
+  const codeTotal = orderFreeSum(gains);
   const { weights, votes = [] } = pair.judged ?? {};
+  const tieBreak = weights?.tieBreak === true;
   const objective =
-    weights === undefined || votes.length === 0
-      ? orderFreeSum(gains)
+    weights === undefined || votes.length === 0 || (tieBreak && !isZeroGain(codeTotal))
+      ? codeTotal
       : (orderFreeSum(
           votes.map((vote) =>
-            floored(judgedGain(weights, floored(codeGain(pair, vote.fresh, vote.old)), vote)),
+            floored(judgedGain(weights, tieBreak ? 0 : floored(codeGain(pair, vote.fresh, vote.old)), vote)),
           ),
         ) *
           gains.length) /

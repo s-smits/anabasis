@@ -82,10 +82,6 @@ export function keepReading(
     admitted: [...admitted],
     faults: [...faults],
     ...keyIfDefined("notes", reading.notes.length > 0 ? [...reading.notes] : undefined),
-    ...keyIfDefined(
-      "answered",
-      reading.answered.length > 0 ? reading.answered.map((one) => ({ ...one })) : undefined,
-    ),
   });
   const frozen = word.freeze && (faults.length === 0 || word.despite !== "");
   // `openCampaign` refuses a checker that departs from an earlier freeze, so a freeze here pins the

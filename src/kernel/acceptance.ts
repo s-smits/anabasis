@@ -70,7 +70,6 @@ export interface Read {
   readonly found: (toolId: string) => ToolAvailability;
   readonly width: number;
   readonly probes?: false;
-  readonly answers?: ReadonlyMap<string, string>;
 }
 
 interface Finding {
@@ -394,11 +393,6 @@ export async function readChecker(given: Read) {
   const { checks, faults } = acceptance(brief, byId, runs, given.found);
   const probed = given.probes === false ? { faults: [], notes: [] } : await probeReading(given, runs);
   const tagged = ({ key, text }: Finding) => `[${key}] ${text}`;
-  const misanswered = probed.faults.flatMap(({ key }) => (given.answers?.has(key) === true ? [key] : []));
-  const answered = probed.notes.flatMap(({ key, text }) => {
-    const why = given.answers?.get(key);
-    return why === undefined ? [] : [{ finding: key, text, why }];
-  });
   return {
     runs,
     checks,
@@ -412,13 +406,8 @@ export async function readChecker(given: Read) {
         unformed !== null,
         `the do-nothing answer ${capturedJsonStringify(idle)} does not follow the answer format (${String(unformed)}), so the format refuses it before any check reads it: the host builds it from the schema's types, required properties, minimums, least lengths and counts, first enumerated or constant values, first choices and local references, and reads no other keyword`,
       ),
-      ...probed.notes.filter(({ key }) => given.answers?.has(key) !== true).map(tagged),
-      ...when(
-        misanswered.length > 0,
-        `[answers] these answers name a fault, which is mended rather than answered: ${misanswered.join(", ")}`,
-      ),
+      ...probed.notes.map(tagged),
     ],
-    answered,
     idle,
     unformed,
     rejected,

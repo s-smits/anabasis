@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentTool } from "../agent/session.ts";
@@ -508,14 +509,19 @@ export async function inAuditWorkspace<T>(
         const network = await networkReach(shell);
         const engines = installedPrograms(shell.toolTree);
         const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` The exam's declared engines are installed and run by name: ${engines.join(", ")}.`} Use bash freely to inspect, transform, or edit files under work/ (and install packages into your workspace if needed); verify_dir runs the host's immutable checker.`;
-        return await run({
-          cwd: dirs.home,
-          home: join(dirs.host, "model"),
-          env: walledEnv(shell),
-          tools: codingTools(shell, CODING_TOOLS).map((each) =>
-            each.name === "bash" ? { ...each, description: `${each.description}${note}` } : each,
-          ),
-        });
+        const env = walledEnv(shell);
+        try {
+          return await run({
+            cwd: dirs.home,
+            home: join(dirs.host, "model"),
+            env,
+            tools: codingTools(shell, CODING_TOOLS).map((each) =>
+              each.name === "bash" ? { ...each, description: `${each.description}${note}` } : each,
+            ),
+          });
+        } finally {
+          await env.cleanup(BACKGROUND_CONTEXT);
+        }
       },
     );
   }

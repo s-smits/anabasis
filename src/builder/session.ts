@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
@@ -528,7 +529,12 @@ export async function build(request: BuildRequest): Promise<Built> {
       limits: request.limits,
     };
     const network = await networkReach(wall);
-    return await session(request, dirs, (bench) => walledTools(bench, wall, network), walledEnv(wall));
+    const env = walledEnv(wall);
+    try {
+      return await session(request, dirs, (bench) => walledTools(bench, wall, network), env);
+    } finally {
+      await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
+    }
   } finally {
     await release();
   }

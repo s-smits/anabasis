@@ -120,7 +120,7 @@ export function formatCampaignStatus(
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
   const idle = idleOf(turn.events) - 1;
   const thinPool = isUnderpoweredPool(frontier)
-    ? `Scorable frontier pool is thin (${String(frontier)} <= ${String(UNDERPOWERED_MAX_TASKS)} tasks); examine adds held-out tasks before spending a comparison.`
+    ? `Scorable frontier pool is thin (${String(frontier)} <= ${String(UNDERPOWERED_MAX_TASKS)} tasks; well-powered comparisons score 15-25); examine writes in parallel before comparing.`
     : null;
   const missingFiles = deliverableNotice(turn.events);
   return [

@@ -401,8 +401,16 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       ev("solve.finished", { solve: "s-prac", ending: { outcome: "fail", kind: "rejected" } }),
     ];
     const status = formatCampaignStatus({ events, plan: PLAN }, undefined, AT);
-    expect(status).toContain("Scorable frontier pool is thin (1 <= 10 tasks)");
+    expect(status).toContain(
+      "Scorable frontier pool is thin (1 <= 14 tasks; well-powered comparisons score 15-25)",
+    );
     expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
+    expect(formatCampaignStatus({ events: manyHeld("t", 14), plan: PLAN }, undefined, AT)).toContain(
+      "Scorable frontier pool is thin (14 <= 14 tasks",
+    );
+    expect(formatCampaignStatus({ events: manyHeld("t", 15), plan: PLAN }, undefined, AT)).not.toContain(
+      "Scorable frontier pool is thin",
+    );
   });
 
   it("summarises aggregate starter origin splits and per-arm comparison tool-error rates", () => {

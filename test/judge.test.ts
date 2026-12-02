@@ -146,7 +146,7 @@ describe("the pairwise judge", () => {
   });
 
   it("shows the task, scope and conventions whole up to their caps and cuts one byte more", async () => {
-    const json = 32_000 - Buffer.byteLength('{"ask":""}');
+    const json = 48_000 - Buffer.byteLength('{"ask":""}');
     const sections: readonly [number, (text: string) => { task: Task; contract: Contract }][] = [
       [json, (text) => ({ task: { ...TASK, publicInput: { ask: text } }, contract: CONTRACT })],
       [4000, (text) => ({ task: TASK, contract: { ...CONTRACT, scope: text } })],
@@ -470,5 +470,35 @@ describe("the pairwise judge", () => {
     expect(opening).toContain(String.raw`\"path\":\"empty.txt\"`);
     expect(opening).toContain(String.raw`\"text\":\"missing-path\"`);
     expect(opening).toContain(String.raw`\"raw-entry\"`);
+  });
+
+  it("extracts readable binary office inputs and distributes preview budget fairly across publicInput.files", async () => {
+    const at = seated(onSubstance);
+    const docx = storedZip([
+      {
+        path: "word/document.xml",
+        text: '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Primary endpoint is 90-day mortality.</w:t></w:r></w:p></w:body></w:document>',
+      },
+    ]).toString("base64");
+    const longBrief = `${"A".repeat(4500)}END_MARKER`;
+    await judgePair(at.reader, {
+      log: at.log,
+      comparison: "g-extract-input",
+      task: {
+        ...TASK,
+        publicInput: {
+          files: [
+            { path: "brief.docx", base64: docx },
+            { path: "plan.md", text: longBrief },
+          ],
+        },
+      },
+      contract: CONTRACT,
+      first: "s-strong",
+      second: "s-weak",
+    });
+    const opening = at.sent[0] ?? "";
+    expect(opening).toContain("Primary endpoint is 90-day mortality.");
+    expect(opening).toContain("END_MARKER");
   });
 });

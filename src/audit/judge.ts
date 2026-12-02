@@ -23,9 +23,9 @@ const MAX_PAIR_IMAGES = 4;
 const ANSWER_BYTES = 96_000;
 const PROMPT_BYTES = 4000;
 const CONVENTIONS_BYTES = 2000;
-const TASK_JSON_BYTES = 32_000;
-const TASK_FILE_PREVIEW_BYTES = 2000;
-const TASK_FILES_PREVIEW_BUDGET_BYTES = 16_000;
+const TASK_JSON_BYTES = 48_000;
+const TASK_FILES_PREVIEW_BUDGET_BYTES = 32_000;
+const HOST_EXTRACTOR_FAULT = /(?:is not installed on this host|timed out)/u;
 const PAIR_CONCURRENCY = 4;
 const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
 
@@ -67,45 +67,74 @@ function focusOf(contract: Contract): string {
   return focus.length === 0 ? HOLISTIC_LINE : `${HOLISTIC_LINE}\nDomain focus: ${focus.join(" ")}`;
 }
 
-function boundPublicInput(publicInput: JsonValue): JsonValue {
+type DecodedInput =
+  | { readonly kind: "raw"; readonly value: JsonValue }
+  | {
+      readonly kind: "preview";
+      readonly rest: Record<string, JsonValue>;
+      readonly bytes: number;
+      readonly content: string;
+      readonly whole?: JsonValue;
+    };
+
+function boundPublicInput(publicInput: JsonValue): {
+  readonly value: JsonValue;
+  readonly hostFaults: readonly string[];
+} {
   const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files)) return publicInput;
-  let remaining = TASK_FILES_PREVIEW_BUDGET_BYTES;
-  const files = record.files.map((entry) => {
+  if (record === null || !Array.isArray(record.files)) return { value: publicInput, hostFaults: [] };
+  const hostFaults: string[] = [];
+  const decoded: DecodedInput[] = record.files.map((entry): DecodedInput => {
     const row = asRecord(entry);
-    if (row === null || !isString(row.path)) return entry;
+    if (row === null || !isString(row.path)) return { kind: "raw", value: entry };
     if (isString(row.base64)) {
-      const bytes = fileRowBytes(row)?.length;
+      const bytes = fileRowBytes(row);
       const { base64: _omitted, ...rest } = row;
-      return bytes === undefined
-        ? { ...rest, omittedBytes: row.base64.length, invalidBase64: true }
-        : { ...rest, bytes, omittedBytes: bytes };
+      if (bytes === null) {
+        return { kind: "raw", value: { ...rest, omittedBytes: row.base64.length, invalidBase64: true } };
+      }
+      const extracted = extract({ path: row.path, base64: row.base64 });
+      if (extracted.fault !== null && HOST_EXTRACTOR_FAULT.test(extracted.fault)) {
+        hostFaults.push(`${row.path}: ${extracted.fault}`);
+      }
+      return extracted.fault === null && extracted.text.trim() !== ""
+        ? { kind: "preview", rest, bytes: bytes.length, content: extracted.text }
+        : { kind: "raw", value: { ...rest, bytes: bytes.length, omittedBytes: bytes.length } };
     }
     if (Array.isArray(row.entries)) {
       const { entries: _omitted, ...rest } = row;
-      return { ...rest, members: row.entries.length };
+      return { kind: "raw", value: { ...rest, members: row.entries.length } };
     }
-    if (!isString(row.text)) return entry;
-    const bytes = Buffer.byteLength(row.text);
-    const budget = Math.min(TASK_FILE_PREVIEW_BYTES, Math.max(0, remaining));
-    if (bytes <= budget) {
-      remaining -= bytes;
-      return entry;
-    }
-    if (budget === 0) {
-      const { text: _omitted, ...rest } = row;
-      return { ...rest, bytes, omittedBytes: bytes };
-    }
-    const { shown } = boundText(row.text, budget);
-    remaining -= Buffer.byteLength(shown);
-    return { ...row, bytes, text: shown };
+    if (!isString(row.text)) return { kind: "raw", value: entry };
+    const { text: _omitted, ...rest } = row;
+    return { kind: "preview", rest, bytes: Buffer.byteLength(row.text), content: row.text, whole: entry };
   });
-  return { ...record, files };
+  const previews = decoded.flatMap((item) => (item.kind === "preview" ? [item.content] : []));
+  const cap =
+    previews.length === 0
+      ? TASK_FILES_PREVIEW_BUDGET_BYTES
+      : fairCap(previews, TASK_FILES_PREVIEW_BUDGET_BYTES);
+  const files: JsonValue[] = decoded.map((item): JsonValue => {
+    if (item.kind === "raw") return item.value;
+    const { shown, truncated } = boundText(item.content, cap);
+    return !truncated && item.whole !== undefined
+      ? item.whole
+      : { ...item.rest, bytes: item.bytes, text: shown };
+  });
+  return { value: { ...record, files }, hostFaults };
 }
 
-function taskLines({ task, contract, prompt }: JudgeCase): string[] {
+function taskLines({ task, contract, prompt }: JudgeCase): {
+  readonly lines: string[];
+  readonly hostFaults: string[];
+} {
   const clip = (value: string, bytes: number) => boundText(value, bytes).shown;
-  const json = (value: JsonValue) => clip(capturedJsonStringify(boundPublicInput(value)), TASK_JSON_BYTES);
+  const hostFaults: string[] = [];
+  const json = (value: JsonValue) => {
+    const bounded = boundPublicInput(value);
+    hostFaults.push(...bounded.hostFaults);
+    return clip(capturedJsonStringify(bounded.value), TASK_JSON_BYTES);
+  };
   const rules = contract.rules.map(({ id, statement }) => `- ${id}: ${statement}`).join("\n");
   const sections: readonly [string, string, number][] = [
     ["Operator request:\n", prompt?.trim() ?? "", PROMPT_BYTES],
@@ -113,11 +142,14 @@ function taskLines({ task, contract, prompt }: JudgeCase): string[] {
     ["Rules:\n", rules, PROMPT_BYTES],
     ["Conventions: ", contract.conventions.trim(), CONVENTIONS_BYTES],
   ];
-  return [
-    ...sections.flatMap(([head, body, bytes]) => (body === "" ? [] : [`${head}${clip(body, bytes)}`])),
-    `The task (${task.family}): ${json(task.publicInput)}`,
-    `Its hidden values: ${json(task.hidden)}`,
-  ];
+  return {
+    lines: [
+      ...sections.flatMap(([head, body, bytes]) => (body === "" ? [] : [`${head}${clip(body, bytes)}`])),
+      `The task (${task.family}): ${json(task.publicInput)}`,
+      `Its hidden values: ${json(task.hidden)}`,
+    ],
+    hostFaults,
+  };
 }
 
 interface Spend {
@@ -180,6 +212,9 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
       faults: extracted.filter((file) => file.fault !== null).length,
       truncated: bounded.slice(1).filter(({ truncated }) => truncated).length,
     },
+    hostFaults: extracted.flatMap((file) =>
+      file.fault !== null && HOST_EXTRACTOR_FAULT.test(file.fault) ? [`${file.path}: ${file.fault}`] : [],
+    ),
   };
 }
 
@@ -246,9 +281,34 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
   const seed = `${given.comparison}:${given.first}:${given.second}`;
   const firstIsA = Number.parseInt(sha256(seed).slice(0, 1), 16) % 2 === 0;
   const id = `judge-${crypto.randomUUID()}`;
+  const { lines, hostFaults: inputFaults } = taskLines(given);
+  const hostFaults = [...first.hostFaults, ...second.hostFaults, ...inputFaults];
+  if (hostFaults.length > 0) {
+    append(given.log, PAIRED, {
+      comparison: given.comparison,
+      task: given.task.taskId,
+      solve: given.first,
+      old: given.second,
+      reader: id,
+      readers: [],
+      extracts: {
+        files: first.extracts.files + second.extracts.files,
+        empty: first.extracts.empty + second.extracts.empty,
+        faults: first.extracts.faults + second.extracts.faults + inputFaults.length,
+        truncated: first.extracts.truncated + second.extracts.truncated,
+      },
+      billed: 0,
+      turns: 0,
+      reportedCost: 0,
+      judge: null,
+      holistic: null,
+    });
+    throw new Error(
+      `host extractor fault prevented judging ${given.first} against ${given.second}: ${hostFaults.join("; ")}`,
+    );
+  }
   const fence = `=== ${crypto.randomUUID()} ===`;
   const focus = focusOf(given.contract);
-  const lines = taskLines(given);
   const jobs = [firstIsA, !firstIsA].map((aIsFirst) => ({
     aIsFirst,
     voteId: `${id}:${aIsFirst ? "ab" : "ba"}`,

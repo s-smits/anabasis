@@ -39,6 +39,11 @@ export interface Bench {
   readonly minPromo?: number;
 }
 
+export interface LocalCluster {
+  readonly url: string;
+  readonly ctl?: string;
+}
+
 export const CARRIED: readonly string[] = ["ANA_KEEP", "ANA_LOGINS", "ANA_LOGIN_RUNS", "ANA_LOGIN_SUBS"];
 
 function settingsOf(name: string, value: unknown): Readonly<Record<string, string>> | undefined {
@@ -335,4 +340,46 @@ export function hostNamed(name: string | undefined, known = hostsOf()): Host {
     );
   }
   return host;
+}
+
+function rawLocalForRoot(root: string): string | undefined {
+  const fromEnv = runtimeProcess.env.ANA_LOCAL;
+  if (fromEnv !== undefined) return fromEnv.trim() === "" ? undefined : fromEnv;
+  try {
+    return readEnvRuns(root, ["ANA_LOCAL"]).ANA_LOCAL;
+  } catch {
+    return undefined;
+  }
+}
+
+function localClusterOf(
+  env: Readonly<Record<string, string | undefined>> = runtimeProcess.env,
+): LocalCluster | undefined {
+  const raw = (env.ANA_LOCAL ?? "").trim();
+  if (raw === "") return undefined;
+  let parsed: JsonValue;
+  try {
+    parsed = capturedJsonParse(raw);
+  } catch (error) {
+    throw new Error(`ANA_LOCAL is not JSON (.env.runs.example): ${errorMessage(error)}`, { cause: error });
+  }
+  const entry = asRecord(parsed);
+  if (entry === null || !isString(entry.url) || !/^https?:\/\/\S+$/u.test(entry.url)) {
+    throw new Error("ANA_LOCAL needs an http(s) url (.env.runs.example)");
+  }
+  const { ctl } = entry;
+  if (ctl !== undefined && (!isString(ctl) || ctl.trim() === "")) {
+    throw new Error("ANA_LOCAL ctl takes a non-empty path (.env.runs.example)");
+  }
+  return {
+    url: entry.url.replace(/\/+$/u, ""),
+    ...keyIfDefined("ctl", ctl),
+  };
+}
+
+export const hasLocalCluster = (root: string): boolean => rawLocalForRoot(root) !== undefined;
+
+export function localClusterForRoot(root: string): LocalCluster | undefined {
+  const raw = rawLocalForRoot(root);
+  return raw === undefined ? undefined : localClusterOf({ ANA_LOCAL: raw });
 }

@@ -91,14 +91,7 @@ function bashTool(wall: CommandSandbox): AgentTool {
     execute: async (args: BashToolInput, api, context) => {
       const { asked, seconds, nearEnd } = heldSeconds(args.timeout, wall);
       try {
-        return await pi.execute(
-          {
-            ...args,
-            timeout: Math.min(Math.max(asked, wall.limits.shellDefaultSeconds), wall.limits.shellMaxSeconds),
-          },
-          api,
-          context,
-        );
+        return await pi.execute({ ...args, timeout: seconds }, api, context);
       } catch (error) {
         const cause = asError(error);
         if (!cause.message.startsWith("Command timed out after ")) throw error;

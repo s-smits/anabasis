@@ -10,21 +10,7 @@ import { hasText, textOr } from "#src/meta/text.ts";
 import { type LocalCluster, localClusterForRoot } from "./host-config.ts";
 import { Misused } from "./registry.ts";
 
-type Action =
-  | "status"
-  | "health"
-  | "start"
-  | "stop"
-  | "restart"
-  | "config"
-  | "chat"
-  | "prompt"
-  | "bench"
-  | "conc"
-  | "parity"
-  | "sweep";
-
-const ACTIONS: ReadonlySet<string> = new Set<Action>([
+const ACTION_LIST = [
   "status",
   "health",
   "start",
@@ -37,7 +23,9 @@ const ACTIONS: ReadonlySet<string> = new Set<Action>([
   "conc",
   "parity",
   "sweep",
-]);
+] as const;
+type Action = (typeof ACTION_LIST)[number];
+const ACTIONS: ReadonlySet<string> = new Set(ACTION_LIST);
 
 const DEFAULT_PROMPTS = [
   "Write a Python function to check if a string is a palindrome, with type hints.",
@@ -214,7 +202,12 @@ async function requestJson({ url, path, timeoutMs, body }: RequestOptions): Prom
   if (!response.ok) {
     throw new Error(`${url}${path} returned HTTP ${String(response.status)}: ${text.slice(0, 240)}`);
   }
-  const parsed = asRecord(capturedJsonParse(text));
+  let parsed: ReturnType<typeof asRecord>;
+  try {
+    parsed = asRecord(capturedJsonParse(text));
+  } catch (error) {
+    throw new Error(`${url}${path} returned invalid JSON: ${errorMessage(error)}`, { cause: error });
+  }
   if (parsed === null) throw new Error(`${url}${path} returned non-object JSON`);
   return parsed;
 }
@@ -481,27 +474,45 @@ async function streamChat(common: CommonOptions, body: JsonObject, showMetrics: 
   let buffer = "";
   let ttftSec: number | undefined;
   let metrics: JsonObject | undefined;
+  let done = false;
+  const consumeLine = (rawLine: string): void => {
+    const line = rawLine.trim();
+    if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trim();
+    if (payload === "[DONE]") {
+      done = true;
+      return;
+    }
+    let event: ReturnType<typeof asRecord>;
+    try {
+      event = asRecord(capturedJsonParse(payload));
+    } catch {
+      return;
+    }
+    if (event === null) return;
+    if (isString(event.error)) throw new Error(event.error);
+    const eventMetrics = asRecord(event.metrics);
+    if (eventMetrics !== null) metrics = eventMetrics;
+    const choices = Array.isArray(event.choices) ? event.choices : [];
+    const delta = asRecord(asRecord(choices[0])?.delta);
+    if (isString(delta?.content) && delta.content !== "") {
+      ttftSec ??= (performance.now() - started) / 1000;
+      runtimeProcess.stdout.write(delta.content);
+    }
+  };
   for await (const chunk of response.body) {
     if (chunk instanceof Uint8Array) buffer += decoder.decode(chunk, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() ?? "";
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith("data: ")) continue;
-      const payload = line.slice(6);
-      if (payload === "[DONE]") break;
-      const event = asRecord(capturedJsonParse(payload));
-      if (event === null) continue;
-      if (isString(event.error)) throw new Error(event.error);
-      const eventMetrics = asRecord(event.metrics);
-      if (eventMetrics !== null) metrics = eventMetrics;
-      const choices = Array.isArray(event.choices) ? event.choices : [];
-      const delta = asRecord(asRecord(choices[0])?.delta);
-      if (isString(delta?.content) && delta.content !== "") {
-        ttftSec ??= (performance.now() - started) / 1000;
-        runtimeProcess.stdout.write(delta.content);
-      }
+      consumeLine(rawLine);
+      if (done) break;
     }
+    if (done) break;
+  }
+  if (!done) {
+    buffer += decoder.decode();
+    if (buffer.trim() !== "") consumeLine(buffer);
   }
   runtimeProcess.stdout.write("\n");
   if (showMetrics && metrics !== undefined) {
@@ -530,7 +541,7 @@ async function handleChat(args: readonly string[], base: LocalCluster): Promise<
   ];
   const stream = !common.json && !values["no-stream"];
   const body: JsonObject = {
-    model: values.model ?? "inkling-2-mini",
+    model: values.model ?? base.model ?? "inkling-2-mini",
     messages,
     stream,
     ...decodePayload(decode),
@@ -600,7 +611,7 @@ async function handleBench(
   const results = await Promise.all(
     prompts.map((prompt) => runBenchOne(common, prompt, decode, !values["no-chat-template"])),
   );
-  const wallSec = (performance.now() - started) / 1000;
+  const wallSec = Math.max(1e-6, (performance.now() - started) / 1000);
   const totalTokens = results.reduce((sum, item) => sum + numOf(item, "generated_tokens"), 0);
   const decAgg = results.reduce((sum, item) => sum + numOf(item, "tok_per_sec"), 0);
   const avgKey = (key: string) => results.reduce((sum, item) => sum + numOf(item, key), 0) / results.length;

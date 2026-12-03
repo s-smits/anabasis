@@ -37,7 +37,13 @@ const SEAT_LABELS = new Map<string, string | null>(
   } satisfies Record<Seat, string | null>),
 );
 /** The kinds a line leaves out: what a solve's ending or the exam side already says. */
-const UNSAID: ReadonlySet<string> = new Set(["verdict", "condition.recorded", "referee.finding"]);
+const UNSAID: ReadonlySet<string> = new Set([
+  "verdict",
+  "condition.recorded",
+  "referee.finding",
+  "referee.pair",
+  "referee.brief",
+]);
 /** Why the campaign waited, by a wait's `for` (`tools/campaign/campaign-terms.ts`, `src/solver/run.ts`). */
 const WAITS = new Map([
   ["provider", "for the provider's limit to reset"],

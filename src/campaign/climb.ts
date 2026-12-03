@@ -133,6 +133,16 @@ export function starterOwed(events: readonly LogEvent[]): boolean {
   );
 }
 
+export function revertOwed(events: readonly LogEvent[]): boolean {
+  const last = epochsOf(events).at(-1);
+  return (
+    last !== undefined &&
+    last.reference !== "starter" &&
+    last.starter_tally !== null &&
+    last.confirmed === false
+  );
+}
+
 function epochsFrom(
   events: readonly LogEvent[],
   reports: readonly Reported[],

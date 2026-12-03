@@ -68,6 +68,7 @@ interface Port {
   readonly marker: string;
   readonly lapses: string[];
   readonly live: Set<number>;
+  aborted: boolean;
 }
 
 const SHELL_COULD_NOT_RUN = new Set<number>([126, 127]);
@@ -78,8 +79,9 @@ const PYTHON_START_FAILURE = /^Fatal Python error: init/m;
 let seq = 0;
 let slots = 0;
 
-const markRunning = (port: Port): void =>
-  writeFileSync(port.marker, `${String(++seq)}\n${port.check.checkId}`);
+const markRunning = (port: Port): void => {
+  if (!port.aborted) writeFileSync(port.marker, `${String(++seq)}\n${port.check.checkId}`);
+};
 
 function deepFreeze(root: unknown): void {
   const pending: unknown[] = [root];
@@ -104,6 +106,9 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
     port.lapses.push(message);
     return { nonResult: { kind, message }, exitCode: null, stdout: "", stderr: "" };
   };
+  if (port.aborted) {
+    return lapse("timeout", `${call.toolId} could not start after check timeout`);
+  }
   if (!port.check.tools.includes(call.toolId)) {
     throw new Error(`check ${port.check.checkId} ran ${call.toolId}, which it does not declare`);
   }
@@ -179,7 +184,7 @@ async function runTarget(
     };
   }
   const marker = join(cell.running, `${String(++slots)}.run`);
-  const port: Port = { check, marker, lapses: [], live: new Set() };
+  const port: Port = { check, marker, lapses: [], live: new Set(), aborted: false };
   const late = Promise.withResolvers<Undecided>();
   const timer = setTimeout(
     () => late.resolve({ faulty: `${named} timed out after ${cell.checkMs} ms` }),
@@ -217,6 +222,7 @@ async function runTarget(
   try {
     return await Promise.race([execute(), late.promise]);
   } finally {
+    port.aborted = true;
     clearTimeout(timer);
     rmSync(marker, { force: true });
     for (const pid of port.live) killProcessGroupId(pid, "SIGKILL");

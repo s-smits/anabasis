@@ -1,4 +1,3 @@
-import type { OptionalEnvValues } from "../agent/backends/scrub-env.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "../meta/filesystem.ts";
 import { activeDeveloperBinDirs } from "../meta/host-tool.ts";
@@ -8,6 +7,10 @@ import { homedir, tmpdir } from "../meta/os.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { claim } from "./sandbox-root.ts";
+
+export type EnvValues = Record<string, string>;
+
+export type OptionalEnvValues = Record<string, string | undefined>;
 
 export interface WallSupport {
   ok: boolean;

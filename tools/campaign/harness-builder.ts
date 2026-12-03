@@ -13,7 +13,8 @@ import { endedData, endedOf, poolOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { sizeLines } from "#src/kernel/size.ts";
-import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { hold, release } from "#src/meta/holder.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -23,7 +24,6 @@ import { asError, errorMessage } from "#src/meta/runtime-values.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
 import { runDraft } from "../eval/draft.ts";
-import { runExamine } from "../eval/examine.ts";
 import { hostPython, nextRun, writeReceipt } from "../runs/receipt.ts";
 import { standing } from "../runs/registry.ts";
 import {
@@ -117,35 +117,26 @@ async function make(decided: Made, turn: Turn, log: string, setting: AskedSettin
     revertMade(log, decided);
     return;
   }
-  if (decided.move === "draft" || decided.move === "examine") {
-    const isDraft = decided.move === "draft";
-    if (seats.seated !== solved && (isDraft ? seats.draft : seats.examine) === undefined) {
+  if (decided.move === "draft") {
+    if (seats.seated !== solved && seats.draft === undefined) {
       throw new Error(`a rehearsal seats no Examiner, and the campaign needs one: ${decided.why}`);
     }
-    const session = nextId(events, isDraft ? "d" : "x");
-    const run = examinerRun(turn, session, isDraft ? "draft" : "write");
+    const session = nextId(events, "d");
+    const run = examinerRun(turn, session, "draft");
     begin({ session });
-    if (isDraft) {
-      if (values.name === undefined) throw new Error("name --name, the campaign");
-      await runDraft({
-        name: values.name,
-        id: session,
-        examiner: run.examiner,
-        setting,
-        session: seats.draft,
-        audit: seats.audit,
-      });
-      return;
-    }
-    await runExamine({
-      campaign: await open(),
-      setting,
+    if (values.name === undefined) throw new Error("name --name, the campaign");
+    await runDraft({
+      name: values.name,
       id: session,
       examiner: run.examiner,
-      tasks: run.tasks,
-      session: seats.examine,
+      setting,
+      session: seats.draft,
+      audit: seats.audit,
     });
     return;
+  }
+  if (decided.move === "examine") {
+    throw new Error(`unexpected standalone examine move: ${decided.why}`);
   }
   const built = comparisonOf(decided, turn);
   begin(built.moved);
@@ -379,6 +370,30 @@ function checkLaunch(given: Values, paid: "paid" | "scripted"): { name: string; 
   return { name, most };
 }
 
+async function runLockedCampaign(
+  log: string,
+  name: string,
+  dryRun: boolean,
+  run: (lockNow: () => void) => Promise<ScheduledAction>,
+): Promise<ScheduledAction> {
+  const lock = join(dirname(log), "campaign.lock");
+  let locked = false;
+  const acquire = (): void => {
+    if (dryRun || locked) return;
+    mkdirSync(dirname(lock), { recursive: true });
+    if (!hold(lock)) {
+      throw new Error(`campaign ${name} is already held by another live harness-builder process`);
+    }
+    locked = true;
+  };
+  if (existsSync(dirname(log))) acquire();
+  try {
+    return await run(acquire);
+  } finally {
+    if (locked) release(lock);
+  }
+}
+
 export async function harnessBuilder(
   args: readonly string[],
   seats: Seats = { seated: solved },
@@ -387,96 +402,99 @@ export async function harnessBuilder(
   const paid = seats.seated === solved ? "paid" : "scripted";
   const { name, most } = checkLaunch(given, paid);
   const log = campaignLog(name);
-  let campaign: Campaign | null = null;
-  const setting = settingOf(log, given);
-  let opening = await served(opened(log, given, paid), paid, given.solver);
-  const began = read(log).length;
-  if (paid === "paid" && !given["dry-run"]) keepReceipt(log, args);
-  if (!given["dry-run"]) await endCut(log);
-  const values: Values = { ...given, ...opening.terms };
-  const held = queued({ ...seats, loaded: values.loaded }, log, began);
-  let last: ScheduledAction["move"] | null = null;
-  for (let made = 0; ; ) {
-    let events = read(log);
-    const totals = pendingSignals(events).filter(({ word }) => word === "budget");
-    if (totals.length > 0) {
-      opening = opened(log, values, paid, totals);
-      events = read(log);
-    }
-    campaign ??=
-      draftOf(events) === null ? null : await openCampaign({ ...packNamed(values), ...setting.named });
-    const turn = turnOf({ log, values, opening, seats, held, campaign });
-    const { plan } = turn;
-    if (made === 0) {
-      const size = sizeLines(plan.wanted.target, plan.wanted.level);
-      for (const line of size) console.log(line);
-      const floor = comparisonFloor(plan.wanted.level);
-      if (paid === "paid" && plan.wanted.target < floor) {
-        throw new Error(`${size[0] ?? ""}: name a --target of at least ${String(floor)}`);
+  return await runLockedCampaign(log, name, given["dry-run"], async (lockNow) => {
+    let campaign: Campaign | null = null;
+    const setting = settingOf(log, given);
+    let opening = await served(opened(log, given, paid), paid, given.solver);
+    lockNow();
+    const began = read(log).length;
+    if (paid === "paid" && !given["dry-run"]) keepReceipt(log, args);
+    if (!given["dry-run"]) await endCut(log);
+    const values: Values = { ...given, ...opening.terms };
+    const held = queued({ ...seats, loaded: values.loaded }, log, began);
+    let last: ScheduledAction["move"] | null = null;
+    for (let made = 0; ; ) {
+      let events = read(log);
+      const totals = pendingSignals(events).filter(({ word }) => word === "budget");
+      if (totals.length > 0) {
+        opening = opened(log, values, paid, totals);
+        events = read(log);
       }
-      if (!values["dry-run"]) keepSetting(log, setting);
-    }
-    const from = read(log).length;
-    const decided = nextAction(events, plan);
-    console.log(
-      `\n${made < most && !values["dry-run"] ? `move ${String(made + 1)}` : "next"} · ${decidedLine(decided)}`,
-    );
-    if (decided.move === "end") {
-      for (const line of examLines(
-        events,
-        values,
-        decided.ending,
-        last === "accept" ? "printed" : "unprinted",
-      )) {
-        console.log(line);
+      campaign ??=
+        draftOf(events) === null ? null : await openCampaign({ ...packNamed(values), ...setting.named });
+      const turn = turnOf({ log, values, opening, seats, held, campaign });
+      const { plan } = turn;
+      if (made === 0) {
+        const size = sizeLines(plan.wanted.target, plan.wanted.level);
+        for (const line of size) console.log(line);
+        const floor = comparisonFloor(plan.wanted.level);
+        if (paid === "paid" && plan.wanted.target < floor) {
+          throw new Error(`${size[0] ?? ""}: name a --target of at least ${String(floor)}`);
+        }
+        if (!values["dry-run"]) keepSetting(log, setting);
       }
-      if (!values["dry-run"]) await closeOut(log, values, campaign, decided);
-      return decided;
-    }
-    if (values["dry-run"] || made >= most) return decided;
-    if (decided.move !== "promote" && decided.move !== "revert") {
-      const waited = await waitPaused(log, began, campaign?.limits.wallSeconds ?? LIMITS.wallSeconds, {
-        host: seats.host,
-      });
-      if (boundedPause(waited ? read(log) : events, began)) return decided;
-      if (waited) continue;
-    }
-    if (decided.move === "build" || (decided.move === "examine" && decided.code !== "bound")) {
-      campaign ??= await openCampaign({ ...packNamed(values), ...setting.named });
-      const context: CampaignContext = {
-        log,
-        values,
-        opening,
-        seats,
-        held,
-        campaign,
-        setting,
-        paid,
-        maxMoves: most,
-        used: made,
-        failed: null,
-        began,
-      };
-      const left = await converse(context, decided);
-      [made, { opening }] = [context.used, context];
-      if (left === null) {
-        await waitCrashed(log, seats.host);
-        continue;
+      const from = read(log).length;
+      const decided = nextAction(events, plan);
+      console.log(
+        `\n${made < most && !values["dry-run"] ? `move ${String(made + 1)}` : "next"} · ${decidedLine(decided)}`,
+      );
+      if (decided.move === "end") {
+        for (const line of examLines(
+          events,
+          values,
+          decided.ending,
+          last === "accept" ? "printed" : "unprinted",
+        )) {
+          console.log(line);
+        }
+        if (!values["dry-run"]) await closeOut(log, values, campaign, decided);
+        return decided;
       }
-      console.log(`\nnext · ${decidedLine(left)}`);
-      if (left.move === "end") await closeOut(log, values, campaign, left);
-      return left;
+      if (values["dry-run"] || made >= most) return decided;
+      if (decided.move !== "promote" && decided.move !== "revert") {
+        const waited = await waitPaused(log, began, campaign?.limits.wallSeconds ?? LIMITS.wallSeconds, {
+          host: seats.host,
+        });
+        if (boundedPause(waited ? read(log) : events, began)) return decided;
+        if (waited) continue;
+      }
+      if (decided.move === "build" || decided.move === "examine") {
+        campaign ??= await openCampaign({ ...packNamed(values), ...setting.named });
+        const context: CampaignContext = {
+          log,
+          values,
+          opening,
+          seats,
+          held,
+          campaign,
+          setting,
+          paid,
+          maxMoves: most,
+          used: made,
+          failed: null,
+          began,
+        };
+        const left = await converse(context, decided);
+        [made, { opening }] = [context.used, context];
+        if (left === null) {
+          await waitCrashed(log, seats.host);
+          continue;
+        }
+        console.log(`\nnext · ${decidedLine(left)}`);
+        if (left.move === "end") await closeOut(log, values, campaign, left);
+        return left;
+      }
+      if (decided.move === "promote" && opening.attended) {
+        console.log(awaitsOperator(name, decided.harness));
+        return decided;
+      }
+      const completed = await runMade(decided, turn, log, from, setting);
+      made += 1;
+      if (!completed) continue;
+      last = decided.move;
+      await waitCrashed(log, seats.host);
     }
-    if (decided.move === "promote" && opening.attended) {
-      console.log(awaitsOperator(name, decided.harness));
-      return decided;
-    }
-    const completed = await runMade(decided, turn, log, from, setting);
-    made += 1;
-    if (!completed) continue;
-    last = decided.move;
-    await waitCrashed(log, seats.host);
-  }
+  });
 }
 
 if (import.meta.main) {

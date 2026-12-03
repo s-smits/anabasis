@@ -17,7 +17,7 @@ import {
   stopRule,
   UNDERPOWERED_MAX_TASKS,
 } from "#src/campaign/admission.ts";
-import { originSplitSummary, starterReads } from "#src/campaign/climb.ts";
+import { originSplitSummary, starterOwed, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
@@ -138,9 +138,7 @@ function actionTool(context: CampaignContext, bench: Bench, move: ActionMove, ru
   });
 }
 
-const promotedSince = (events: readonly LogEvent[]) =>
-  events.findLastIndex(({ kind }) => kind === "harness.promoted") >
-  events.findLastIndex(({ kind }) => kind === "comparison.started");
+const COMPARE_SKIP = new Set([...CALL_KINDS].filter((kind) => kind !== "solve.call"));
 
 async function runAction(
   context: CampaignContext,
@@ -165,7 +163,7 @@ async function runAction(
   if (writing != null) {
     const events = read(context.log, TRACE_KINDS);
     if (
-      promotedSince(events) ||
+      starterOwed(events) ||
       isUnderpoweredPool(poolOf(events).frontier.length, settingFor(context, events).target)
     ) {
       await bench.within(() => writing.done);
@@ -284,7 +282,7 @@ const examineAction =
       });
     context.examining = { session, done };
     return {
-      said: `Examiner session ${session} is writing tasks beside this conversation${run.tasks === undefined ? "" : `, and stops once it holds ${plural(run.tasks, "task")}`}${promotedSince(turn.events) ? "; a compare waits for this session to end. Once the owed starter comparison confirms, the host releases any practice owed." : ". Once it ends the host releases any practice owed since the last reading."}`,
+      said: `Examiner session ${session} is writing tasks beside this conversation${run.tasks === undefined ? "" : `, and stops once it holds ${plural(run.tasks, "task")}`}${starterOwed(turn.events) ? "; a compare waits for this session to end. Once the owed starter comparison confirms, the host releases any practice owed." : ". Once it ends the host releases any practice owed since the last reading."}`,
     };
   };
 
@@ -377,7 +375,7 @@ const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
         }),
     });
     unlock();
-    const events = read(context.log, CALL_KINDS);
+    const events = read(context.log, COMPARE_SKIP);
     const step = campaignOf(events).steps.findLast((each) => each.id === session);
     const tallied = formatComparisonHistory(step === undefined ? [] : [step]).length > 0;
     const starterRead = starterReads(events).find((each) => each.session === session);

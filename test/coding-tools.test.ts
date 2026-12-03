@@ -19,7 +19,7 @@ import { join } from "../src/meta/path.ts";
 import { CODING_TOOLS, codingTools, prepareImage } from "../src/tools/coding.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 function caller(wall: CommandSandbox, env: ExecutionEnv) {

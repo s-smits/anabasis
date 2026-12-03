@@ -128,7 +128,7 @@ export function refuseNamingHome(dir: string, home: string, under: string): void
   }
 }
 
-function dropUnlinked(states: string, dir: string): void {
+export function dropUnlinked(states: string, dir: string): void {
   const named = join("..", basename(dir));
   const links = readdirSync(states).map((name) => join(states, name, TOOL_TREE_DIR));
   const linked = (link: string) =>

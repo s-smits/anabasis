@@ -40,6 +40,7 @@ import { openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
   copyHarness,
+  dropUnlinked,
   harnessNow,
   type HarnessSnapshot,
   HOME_TOOL_TREE,
@@ -431,6 +432,7 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
     broken = errorMessage(error);
     frozen = bench.opened;
   }
+  if (bench.tree !== null) dropUnlinked(request.states, bench.tree.dir);
   const changed = frozen !== null && frozen.harness.digest !== bench.parent;
   if (frozen !== null && changed) {
     append(log, "harness.version", {

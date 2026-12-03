@@ -23,7 +23,17 @@ import {
   type Tier,
 } from "../models.ts";
 import type { Reading } from "./context.ts";
-import { campaignIn, doubtedIn, epochsIn, type Log, once, openingIn, reportsIn, stopIn } from "./folds.ts";
+import {
+  campaignIn,
+  doubtedIn,
+  epochsIn,
+  type Log,
+  once,
+  openingIn,
+  reportsIn,
+  stopIn,
+  unsettledCount,
+} from "./folds.ts";
 import { harnessesIn, promotionsIn, spendIn } from "./lineage.ts";
 import {
   campaignAt,
@@ -37,7 +47,6 @@ import {
 } from "./logs.ts";
 import { barsIn, movesIn, starterIn, steppedOf } from "./moves.ts";
 import { examTier } from "./trace.ts";
-import { unsettledCount } from "./withheld.ts";
 
 const ENDINGS = [
   "budget",

@@ -34,10 +34,14 @@ export function webSearchTool(apiKey: string, endpoint = TAVILY_URL): AgentTool 
     description:
       "Search the public web for domain documentation, libraries, algorithms, or standards via Tavily.",
     parameters: PARAMETERS,
-    execute: async ({ query, max_results, search_depth, topic }) => {
+    execute: async ({ query, max_results, search_depth, topic }, _api, context) => {
       const cleaned = query.trim();
       if (cleaned === "") return text("web_search: query must be non-empty.");
       try {
+        const signal =
+          context.abortSignal === undefined
+            ? AbortSignal.timeout(TIMEOUT_MS)
+            : AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), context.abortSignal]);
         const response = await fetch(endpoint, {
           method: "POST",
           headers: {
@@ -51,7 +55,7 @@ export function webSearchTool(apiKey: string, endpoint = TAVILY_URL): AgentTool 
             topic: topic ?? "general",
             include_answer: false,
           }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal,
         });
         const body = await response.text();
         if (!response.ok) {

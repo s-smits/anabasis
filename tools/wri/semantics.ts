@@ -38,6 +38,7 @@ interface TransformersModule {
     options: {
       readonly dtype: string;
       readonly revision: string;
+      readonly local_files_only?: boolean;
       readonly session_options: { readonly intraOpNumThreads: number; readonly interOpNumThreads: number };
     },
   ) => Promise<
@@ -198,7 +199,7 @@ export async function ensureSidecar(dir: string, autoInstall: boolean): Promise<
   mkdirSync(dir, { recursive: true });
   const lock = join(dir, "install.lock");
   if (!hold(lock)) {
-    const deadline = performance.now() + 30_000;
+    const deadline = performance.now() + 120_000;
     while (held(lock) && performance.now() < deadline) await Bun.sleep(200);
     return existsSync(entry) ? entry : null;
   }
@@ -243,6 +244,7 @@ async function localEmbedder(options: {
   const extract = await loaded.pipeline("feature-extraction", MODEL, {
     dtype: DTYPE,
     revision: REVISION,
+    local_files_only: !options.autoInstall,
     session_options: { intraOpNumThreads: options.threads, interOpNumThreads: 1 },
   });
   return async (texts) => {
@@ -541,6 +543,9 @@ async function main(): Promise<void> {
     load: () => localEmbedder({ autoInstall, threads }),
   });
   console.log(lines.join("\n"));
+  if (lines[0]?.startsWith("semantics: local model did not finish") === true) {
+    runtimeProcess.exitCode = 1;
+  }
 }
 
 if (import.meta.main) await main();

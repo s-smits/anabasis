@@ -21,7 +21,7 @@ import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { storedZip } from "../src/meta/zip.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import {
   agreement,
   clears,
@@ -948,6 +948,22 @@ describe("adversarial draft audit", () => {
     }
     expect(checked).toBe(1 + 3 + 9 + 27);
     expect(wrong).toEqual([]);
+
+    const afterAccepted: LogEvent[] = [
+      {
+        at: "",
+        kind: "referee.draft",
+        data: {
+          session: "d-1",
+          verdict: "defects",
+          findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "old" }],
+          summary: "defects",
+          probeRows: [],
+        },
+      },
+      { at: "", kind: "exam.drafted", data: { session: "d-1" } },
+    ];
+    expect(persistedDraftDefects(afterAccepted)).toEqual({ audits: 0, prior: [] });
   });
 });
 

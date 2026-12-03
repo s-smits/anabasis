@@ -189,16 +189,6 @@ const GROUPS = {
       "watch.ts",
       "the traffic between the machines over Tailscale and its total, live",
     ),
-    ...(hasLocalCluster(runtimeProcess.cwd())
-      ? {
-          local: verbOf(
-            (a) => import("./local.ts").then((m) => m.local(a)),
-            "local.ts",
-            "manage, query, configure and benchmark the local inference cluster (ANA_LOCAL)",
-            LOCAL_USAGE,
-          ),
-        }
-      : {}),
   },
   "handover and simulation": {
     zip: verbOf((a) => import("./zip.ts").then((m) => m.zipRuns(a)), "zip.ts", "bundle runs for handover"),
@@ -219,14 +209,34 @@ const GROUPS = {
     ),
   },
 } satisfies Record<string, Record<string, Verb>>;
-const VERBS: Record<string, Verb> = Object.fromEntries(
+const LOCAL_VERB = verbOf(
+  (a) => import("./local.ts").then((m) => m.local(a)),
+  "local.ts",
+  "manage, query, configure and benchmark the local inference cluster (ANA_LOCAL)",
+  LOCAL_USAGE,
+);
+const BASE_VERBS: Record<string, Verb> = Object.fromEntries(
   Object.values(GROUPS).flatMap((verbs) => Object.entries(verbs)),
 );
-const WIDTH = Math.max(...[...Object.keys(VERBS), ...EVERY.map(([name]) => name)].map((name) => name.length));
+let localChecked: boolean | undefined;
+const includeLocal = (): boolean => (localChecked ??= hasLocalCluster(runtimeProcess.cwd()));
+const groupsOf = (): Record<string, Record<string, Verb>> =>
+  includeLocal()
+    ? { ...GROUPS, "logins and hosts": { ...GROUPS["logins and hosts"], local: LOCAL_VERB } }
+    : GROUPS;
+const verbsOf = (): Record<string, Verb> =>
+  includeLocal() ? { ...BASE_VERBS, local: LOCAL_VERB } : BASE_VERBS;
+const WIDTH = Math.max(
+  ...[...Object.keys(BASE_VERBS), "local", ...EVERY.map(([name]) => name)].map((name) => name.length),
+);
 
 /** Looks up a verb by exact own key, so inherited names such as `toString` never match. */
-const verbNamed = (word: string | undefined): Verb | undefined =>
-  Object.entries(VERBS).find(([name]) => name === word)?.[1];
+const verbNamed = (word: string | undefined): Verb | undefined => {
+  if (word === undefined) return undefined;
+  const known = Object.entries(BASE_VERBS).find(([name]) => name === word)?.[1];
+  if (known !== undefined) return known;
+  return word === "local" && includeLocal() ? LOCAL_VERB : undefined;
+};
 
 const columns = (lines: readonly (readonly [string, string])[]): string =>
   lines.map(([name, says]) => `  ${name.padEnd(WIDTH)}  ${says}`).join("\n");
@@ -254,7 +264,7 @@ async function continueOn(host: Host, args: readonly string[]): Promise<number> 
 }
 
 function list(): string {
-  const groups = Object.entries(GROUPS).map(
+  const groups = Object.entries(groupsOf()).map(
     ([group, verbs]) =>
       `${group}:\n${columns(Object.entries(verbs).map(([name, { says }]) => [name, says] as const))}`,
   );
@@ -281,7 +291,7 @@ function edits(from: string, to: string): number {
 /** Suggestions for an unrecognised verb: prefix matches first, else verbs within edit distance 2 (1
  *  for words of four characters or fewer), else the full list. */
 function unknown(word: string): string {
-  const verbs = Object.entries(VERBS).map(([name, { says }]) => [name, says] as const);
+  const verbs = Object.entries(verbsOf()).map(([name, { says }]) => [name, says] as const);
   const begun = verbs.filter(([name]) => word !== "" && name.startsWith(word));
   const within = word.length > 4 ? 2 : 1;
   const near = begun.length > 0 ? begun : verbs.filter(([name]) => edits(word, name) <= within);
@@ -342,7 +352,7 @@ if (stripped) runtimeProcess.env.ANA_HOP = "1";
 const args = stripped ? [...own.filter((word) => word !== KEEPING), ...given.slice(own.length)] : given;
 if (HELP.has(verb)) {
   // Bare invocation or `help` lists all verbs; named verbs or `all` print detailed usage.
-  const asked = (given[0] === "all" ? Object.keys(VERBS) : given).map(
+  const asked = (given[0] === "all" ? Object.keys(verbsOf()) : given).map(
     (name) => [name, verbNamed(name)] as const,
   );
   const stray = asked.find(([, known]) => known === undefined)?.[0];

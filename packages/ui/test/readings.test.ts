@@ -311,6 +311,33 @@ describe("the rulings and the endings each tier may see", () => {
     expect((await ask("campaign", { key }, "exam", root)).answer.row.ending?.why).toContain(marker);
   });
 
+  test("renders flagged solve endings in both tiers while withholding the reason in the default tier", async () => {
+    const { root, dir } = copy();
+    const leak = "flagged-secret-7731";
+    const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
+    const line = (at: string, kind: string, data: JsonObject) => `${JSON.stringify({ at, kind, data })}\n`;
+    appendFileSync(
+      join(dir, "log.jsonl"),
+      [
+        line("2026-09-29T06:00:00.000Z", "solve.started", {
+          solve: "s-flagged-1",
+          task: "t-flag",
+          harness: "h-1",
+          condition: "c-1",
+        }),
+        line("2026-09-29T06:00:05.000Z", "solve.finished", {
+          solve: "s-flagged-1",
+          ending: { outcome: "flagged", reason: `flagged because ${leak}` },
+        }),
+      ].join(""),
+    );
+    const hidden = await ask("solve", { key, id: "s-flagged-1" }, "default", root);
+    expect(hidden.answer.solve.ending).toMatchObject({ outcome: "flagged" });
+    expect(hidden.text).not.toContain(leak);
+    const shown = await ask("solve", { key, id: "s-flagged-1" }, "exam", root);
+    expect(shown.answer.solve.ending).toEqual({ outcome: "flagged", reason: `flagged because ${leak}` });
+  });
+
   test("withholds exam.revised rationale in the default tier while showing revision events and checker rows", async () => {
     const { root, dir } = copy();
     const checkMarker = "check-quartz-9191";

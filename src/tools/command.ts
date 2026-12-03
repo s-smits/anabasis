@@ -80,11 +80,12 @@ export interface SolveClock {
 }
 
 interface WalledOptions {
-  readonly onData: (data: Buffer) => void;
+  readonly onData: (data: Buffer, stream?: "stdout" | "stderr") => void;
   readonly signal?: AbortSignal | undefined;
   readonly timeout?: number | undefined;
   readonly bound?: number | undefined;
   readonly stage?: ((into: string) => void) | undefined;
+  readonly envScript?: boolean | undefined;
 }
 
 const SHELL = new NodeExecutionEnv({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} });
@@ -289,7 +290,7 @@ export async function runSandboxed(
       options.stage(into);
     }
     const walled = commandIsolationPolicy(wall.base, { ...dirs, toolTree: wall.toolTree });
-    const envScript = keyIfDefined("BASH_ENV", toolTreeEnv(wall.toolTree));
+    const envScript = options.envScript === false ? {} : keyIfDefined("BASH_ENV", toolTreeEnv(wall.toolTree));
     const policy = { ...walled, environment: { ...walled.environment, ...envScript } };
     const line =
       into === null
@@ -301,7 +302,7 @@ export async function runSandboxed(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
       {
         cwd: dirs.home,
-        onOutput: (text) => options.onData(Buffer.from(text)),
+        onOutput: (text, _context, info) => options.onData(Buffer.from(text), info.stream),
         timeout: seconds,
         env: policy.environment,
         inheritEnv: false,

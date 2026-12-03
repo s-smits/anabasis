@@ -29,7 +29,6 @@ import { capturedSpawn, processAnswers, runtimeProcess } from "#src/meta/process
 import { errorCode, errorMessage } from "#src/meta/runtime-values.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
 import { killProcessGroup, runCaptured, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { quoted, shellPath, sshCommand } from "../../runs/host-command.ts";
 import {
   type Bench,
   benchesOf,
@@ -37,7 +36,10 @@ import {
   checkSlots,
   hostsOf,
   ownName,
+  quoted,
   RUNNER_SLOTS,
+  shellPath,
+  sshCommand,
   type Host,
   NO_VERDICT,
   spread,

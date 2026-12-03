@@ -240,7 +240,7 @@ export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
   } finally {
     done.abort();
     usage = (await harness?.usage(BACKGROUND_CONTEXT).catch(() => null)) ?? null;
-    await harness?.close(BACKGROUND_CONTEXT);
+    await harness?.close(BACKGROUND_CONTEXT).catch(frame.fail);
     shutdown.removeEventListener("abort", wakeOnStop);
   }
   let ledger: Awaited<ReturnType<typeof claudeLedger>>;

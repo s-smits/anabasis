@@ -6,9 +6,14 @@ import { existsSync, readFileSync, readdirSync, statSync } from "../../src/meta/
 import { join } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { importsOf } from "../runtime/gate.ts";
-import { countNonBlank } from "./nonblank-loc.ts";
 import sourcePolicy from "./source-policy.json" with { type: "json" };
 import { scanTokens } from "./token-facts.ts";
+
+export function countNonBlank(text: string): number {
+  let n = 0;
+  for (const line of text.split("\n")) if (line.trim() !== "") n += 1;
+  return n;
+}
 
 // Ceilings scaled for `biome format` at `lineWidth: 110`: wrapping expands deeply indented functions
 // disproportionately (90th-percentile multipliers of 1.330 per file and 1.425 per function), which

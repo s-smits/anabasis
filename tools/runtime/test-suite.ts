@@ -8,7 +8,14 @@
  * or by `bun run runs retire`.
  */
 import { boundText } from "../../src/meta/bounded-text.ts";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "../../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "../../src/meta/filesystem.ts";
 import { availableParallelism, loadavg } from "../../src/meta/os.ts";
 import { join, resolve } from "../../src/meta/path.ts";
 import { processAnswers, runtimeProcess } from "../../src/meta/process.ts";
@@ -108,6 +115,19 @@ function workerCount(override: string | undefined): number {
   return Math.max(2, cores - 2 - Math.round(Math.max(0, hostLoad() - cores) / 2));
 }
 
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+function testFilesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .toSorted((a, b) => compareCodeUnits(a.name, b.name))
+    .flatMap((entry) => {
+      if (entry.name === "node_modules" || entry.name === ".git") return [];
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) return testFilesUnder(full);
+      return entry.isFile() && TEST_FILE.test(entry.name) ? [full] : [];
+    });
+}
+
 function scanRequest(requested: readonly string[]) {
   let cwd = REPO_ROOT;
   const fileIndexes: number[] = [];
@@ -124,7 +144,12 @@ function scanRequest(requested: readonly string[]) {
       continue;
     }
     if (argument.startsWith("-") || !argument.includes("/") || /[*?[\]{}()|\\^$+]/.test(argument)) continue;
-    if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(argument)) fileIndexes.push(index);
+    if (
+      TEST_FILE.test(argument) ||
+      statSync(resolve(cwd, argument), { throwIfNoEntry: false })?.isDirectory() === true
+    ) {
+      fileIndexes.push(index);
+    }
   }
   return { cwd, fileIndexes };
 }
@@ -133,10 +158,17 @@ function scanRequest(requested: readonly string[]) {
 function requestedFiles(requested: readonly string[]): string[] {
   const { cwd, fileIndexes } = scanRequest(requested);
   const files = requested.filter((_, index) => fileIndexes.includes(index));
+  const resolved: string[] = [];
   for (const file of files) {
-    if (!existsSync(resolve(cwd, file))) throw new Error(`requested test file does not exist: ${file}`);
+    const full = resolve(cwd, file);
+    if (!existsSync(full)) throw new Error(`requested test file does not exist: ${file}`);
+    if (statSync(full).isDirectory()) {
+      resolved.push(...testFilesUnder(full).map(fileIdentity));
+    } else {
+      resolved.push(fileIdentity(full));
+    }
   }
-  return files.map((file) => fileIdentity(resolve(cwd, file)));
+  return resolved;
 }
 
 function testCommand(requested: readonly string[], workers: string | undefined): string[] {

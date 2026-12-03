@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "../meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { asError } from "../meta/runtime-values.ts";
 import { terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
-import { commandIsolationPolicy, isolatedArgv, shellQuote } from "../sandbox/isolation.ts";
+import { commandIsolationPolicy, isolatedArgv, shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import { type CommandSandbox, heldSeconds, runSandboxed } from "./command.ts";
 
 type Context = Parameters<ExecutionEnv["exists"]>[1];
@@ -115,8 +115,9 @@ async function runFileOp(env, { op, args, content, max }) {
   return env[op](...args, context);
 }
 if (process.argv[2] === "--exec") {
-  const { args, cwd } = JSON.parse(readFileSync("request", "utf8"));
-  const env = new NodeExecutionEnv({ cwd, shellPath: "/bin/bash" });
+  const { args, cwd, envScript } = JSON.parse(readFileSync("request", "utf8"));
+  const shellEnv = envScript ? { ...process.env, BASH_ENV: envScript } : undefined;
+  const env = new NodeExecutionEnv({ cwd, shellPath: "/bin/bash", ...(shellEnv ? { shellEnv } : {}) });
   const result = await env
     .exec(args[0], { ...args[1], onOutput: (text, _context, info) => send({ text, ...info }) }, {})
     .catch((error) => ({ ok: false, error }));
@@ -154,7 +155,7 @@ function stageWorkerDir(wall: CommandSandbox): string {
   return script;
 }
 
-function startFileWorker(wall: CommandSandbox): LiveWorker {
+function startFileWorker(wall: CommandSandbox, onExit?: () => void): LiveWorker {
   const { dirs } = wall;
   for (const dir of [dirs.home, dirs.temp, dirs.kept, dirs.host]) mkdirSync(dir, { recursive: true });
   const script = stageWorkerDir(wall);
@@ -172,6 +173,13 @@ function startFileWorker(wall: CommandSandbox): LiveWorker {
     stderr: "ignore",
     detached: true,
   });
+  let closed = false;
+  proc.exited.then(
+    () => {
+      if (!closed) onExit?.();
+    },
+    () => undefined,
+  );
   const reader = proc.stdout.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffered = "";
@@ -189,7 +197,6 @@ function startFileWorker(wall: CommandSandbox): LiveWorker {
       if (buffered.length > MAX_BYTES * 2) throw new Error("A worker frame exceeds the transport bound");
     }
   };
-  let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
@@ -271,8 +278,14 @@ class WalledEnv implements ExecutionEnv {
     const signal = this.signal(context);
     return await this.serial<Wire<T>>(async () => {
       if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
-      this.worker ??= startFileWorker(this.wall);
-      const active = this.worker;
+      const hadWorker = this.worker !== null;
+      const openWorker = () => {
+        const created = startFileWorker(this.wall, () => {
+          if (this.worker === created) this.worker = null;
+        });
+        this.worker = created;
+        return created;
+      };
       const encoded =
         content === undefined
           ? undefined
@@ -284,34 +297,47 @@ class WalledEnv implements ExecutionEnv {
         max: MAX_BYTES,
         ...keyIfDefined("content", encoded),
       };
-      const stopped = Promise.withResolvers<never>();
-      const onAbort = () => stopped.reject(new Error("aborted"));
-      const ms = Math.max(30_000, this.wall.limits.shellDefaultSeconds * 1000);
-      const timer = setTimeout(
-        () => stopped.reject(new Error(`timeout:${String(Math.round(ms / 1000))}`)),
-        ms,
-      );
-      signal.addEventListener("abort", onAbort, { once: true });
-      try {
-        const line = await Promise.race([
-          (async () => {
-            await active.send(`${capturedJsonStringify(payload)}\n`);
-            return await active.nextLine();
-          })(),
-          stopped.promise,
-        ]);
-        if (line === null) throw new Error("The worker ended without a result");
-        const frame = parseJsonAs<Frame<T>>(line);
-        if (!("done" in frame)) throw new Error("The worker sent an unexpected frame");
-        return frame.done;
-      } catch (error) {
-        await this.dropWorker();
-        const cause = asError(error);
-        return { ok: false, error: { code: codeOf(cause, signal), message: cause.message } };
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", onAbort);
+      const wire = `${capturedJsonStringify(payload)}\n`;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const active = this.worker ?? openWorker();
+        const stopped = Promise.withResolvers<never>();
+        const onAbort = () => stopped.reject(new Error("aborted"));
+        const ms = Math.max(30_000, this.wall.limits.shellDefaultSeconds * 1000);
+        const timer = setTimeout(
+          () => stopped.reject(new Error(`timeout:${String(Math.round(ms / 1000))}`)),
+          ms,
+        );
+        signal.addEventListener("abort", onAbort, { once: true });
+        let sent = false;
+        try {
+          const line = await Promise.race([
+            (async () => {
+              await active.send(wire);
+              sent = true;
+              return await active.nextLine();
+            })(),
+            stopped.promise,
+          ]);
+          if (line === null) throw new Error("The worker ended without a result");
+          const frame = parseJsonAs<Frame<T>>(line);
+          if (!("done" in frame)) throw new Error("The worker sent an unexpected frame");
+          return frame.done;
+        } catch (error) {
+          await this.dropWorker();
+          const cause = asError(error);
+          const deadIdle =
+            attempt === 0 &&
+            hadWorker &&
+            !signal.aborted &&
+            (!sent || (op !== "appendFile" && cause.message === "The worker ended without a result"));
+          if (deadIdle) continue;
+          return { ok: false, error: { code: codeOf(cause, signal), message: cause.message } };
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+        }
       }
+      return { ok: false, error: { code: "unknown", message: "The worker ended without a result" } };
     });
   }
 
@@ -338,11 +364,19 @@ class WalledEnv implements ExecutionEnv {
           {
             signal: AbortSignal.any([signal, bounded.signal]),
             bound: extra.bound,
+            envScript: false,
             stage: (into) => {
-              writeFileSync(join(into, "request"), capturedJsonStringify({ args, cwd: this.cwd }));
+              writeFileSync(
+                join(into, "request"),
+                capturedJsonStringify({
+                  args,
+                  cwd: this.cwd,
+                  ...keyIfDefined("envScript", toolTreeEnv(this.wall.toolTree)),
+                }),
+              );
             },
-            onData: (data) => {
-              if (bounded.signal.aborted) return;
+            onData: (data, stream) => {
+              if (bounded.signal.aborted || stream === "stderr") return;
               pending += data.toString("utf8");
               try {
                 for (let end = pending.indexOf("\n"); end !== -1; end = pending.indexOf("\n")) {
@@ -619,7 +653,7 @@ class WalledEnv implements ExecutionEnv {
       ],
       { ...context, abortSignal: AbortSignal.any([this.signal(context), outer.signal]) },
       {
-        bound: timeout + 1,
+        bound: timeout + 10,
         onText: ({ text, ...info }) => {
           if (callbackError !== undefined) return;
           try {

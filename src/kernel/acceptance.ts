@@ -220,9 +220,30 @@ async function probeReading(
 
   const byRun = Map.groupBy(swaps, ({ run }) => run);
   const verdicts = [swaps, hidden, stripped].flat().map(({ verdict }) => verdict);
+  const probeFaults = (
+    [
+      ["task-swap", swaps],
+      ["stripped-files", stripped],
+    ] as const
+  ).flatMap(([kind, group]) => {
+    const seen = new Set<string>();
+    return group.flatMap(({ verdict }) => {
+      if (verdict.kind !== "faulty") return [];
+      const key = `probe-faulty:${kind}:${verdict.check}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [
+        {
+          key,
+          text: `Check ${verdict.check} faulted during ${kind} probe (${verdict.reason}). Fix: guard missing fields/files instead of throwing.`,
+        },
+      ];
+    });
+  });
   const hiddenBlind = blind(hidden);
   return {
     faults: [
+      ...probeFaults,
       ...accepted.flatMap((run) => {
         const own = byRun.get(run) ?? [];
         return when(own.length > 0 && own.every(({ verdict }) => verdict.kind === "pass"), {

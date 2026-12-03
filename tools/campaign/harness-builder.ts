@@ -1,12 +1,3 @@
-/**
- * The campaign controller: drives a campaign from its append-only log until an ending (`budget`,
- * `stop`, `exam`, `no-room`, `environment`, `operator`, or `finished` after `IDLE` Builder
- * conversations in a row without a campaign move) or `--moves`.
- *
- *   bun tools/campaign/harness-builder.ts --name queues --prompt "<the domain, in the operator's words>" \
- *     --solver claude/claude-sonnet-5-5 --budget 60 --builder claude/claude-opus-5-5 \
- *     --examiner claude/claude-opus-5-5 --reviewer claude/claude-opus-5-5 [--moves 1] [--dry-run] [--hitl]
- */
 import { backends } from "#src/agent/backends/models.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { sessionEnded } from "#src/campaign/state.ts";
@@ -367,18 +358,13 @@ function keepReceipt(log: string, args: readonly string[]): void {
   });
 }
 
-export async function harnessBuilder(
-  args: readonly string[],
-  seats: Seats = { seated: solved },
-): Promise<ScheduledAction> {
+function checkLaunch(given: Values, paid: "paid" | "scripted"): { name: string; most: number } {
   const manifest = join(REPO, "package.json");
   const record = asRecord(capturedJsonParse(readFileSync(manifest, "utf8")));
   const pins = { packageManager: record?.packageManager, "engines.bun": asRecord(record?.engines)?.bun };
   if (pins.packageManager !== `bun@${Bun.version}` || pins["engines.bun"] !== Bun.version) {
     throw new Error(`${manifest}: ${capturedJsonStringify(pins)} must pin the executing Bun ${Bun.version}`);
   }
-  const given = flagsOf(args);
-  const paid = seats.seated === solved ? "paid" : "scripted";
   const refusedTree = paid === "paid" ? treeFault(REPO) : null;
   if (refusedTree !== null) {
     if (given["dry-run"]) console.error(`a real run here is refused: ${refusedTree}`);
@@ -390,6 +376,16 @@ export async function harnessBuilder(
   if (Number.isNaN(most) || most < 0) {
     throw new Error(`--moves ${String(given.moves)}: the moves to make are a number`);
   }
+  return { name, most };
+}
+
+export async function harnessBuilder(
+  args: readonly string[],
+  seats: Seats = { seated: solved },
+): Promise<ScheduledAction> {
+  const given = flagsOf(args);
+  const paid = seats.seated === solved ? "paid" : "scripted";
+  const { name, most } = checkLaunch(given, paid);
   const log = campaignLog(name);
   let campaign: Campaign | null = null;
   const setting = settingOf(log, given);

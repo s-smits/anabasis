@@ -1,6 +1,3 @@
-// One round on stand-ins: the real session on the faux provider with a host write for the walled one,
-// and solves that end as a table says. Under test: a round's order, which solves it counts and makes,
-// what it leaves out of a comparison, its cap and its reading.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
   createModels,
@@ -77,8 +74,6 @@ interface Used {
   readonly turns?: number;
   readonly objective?: number;
 }
-/** How a solve of `version` under a harness ends, by how many came before it; a table telling two
- *  new harnesses apart reads the digest. */
 type Table = (version: string, side: Side, nth: number, digest: string) => Ending | Used;
 
 const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;
@@ -125,11 +120,6 @@ afterAll(() => {
   for (const dir of scratches) rmSync(dir, { recursive: true, force: true });
 });
 
-/**
- * A scratch with the fixture harness as reference and the Builder's parent, as after a promotion,
- * the same harness under another guide as the starter, and a log with p1 released and s1 to s5 held
- * out, or a copy of the log `from`. `responses` are the Builder's turns; `table` ends the solves.
- */
 async function setup(responses: FauxResponseStep[], table: Table, from?: string) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ana-round-")));
   scratches.push(scratch);
@@ -290,8 +280,6 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
     return { ...terms, setting: request.setting, log, id, old: reference, fresh: starter, ...more };
   };
   const paired = (id: string, more: Partial<CheckpointRequest> = {}) => compare(id, { fresh: made, ...more });
-  /** A session from `start`, then the comparison of its harness with the reference under the
-   *  session's id, as a campaign runs them: one cap and one kill hold both. */
   const built = async (id = "b-1", more: Partial<CheckpointRequest> = {}, start = parent) => {
     const { kept } = await sessionOnce(
       { ...build, id, parent: start, cap: more.cap, ...keyIfDefined("kill", more.kill) },
@@ -582,9 +570,6 @@ describe("a round", () => {
         old: s.old,
         fresh: report.fresh,
         starter: s.starter.digest,
-        // Each task won by two pairs for each valid answer more. Four untied tasks detect a harness
-        // that wins 95% of them four times in five, and an attempt at their margins promotes equal
-        // harnesses 1 in 16.
         scored: {
           ...tested,
           differences: [1000, 1000, 1000, 1000],
@@ -605,8 +590,6 @@ describe("a round", () => {
           f2: { frontier: { wins: 2, losses: 0, ties: 0 } },
         },
         overlap: null,
-        // Every task is informative for the reference: the new harness's valid answer to each is on
-        // record, so the reference's failing them is room (`informative`).
         valid: { old: [4, 0, 0], fresh: [0, 0, 4], informative: { old: 4, fresh: 0 } },
         billed: { old: BILLED, fresh: BILLED },
         noise: objectWith({ wins: 0, losses: 0, ties: 4, flips: 0 }),
@@ -625,8 +608,6 @@ describe("a round", () => {
         settled: "unsettled",
       },
     ]);
-    // A worker runs each task's mirror in order, and the next task's mirror starts the other way round;
-    // the starter is solved on none.
     expect(s.asked.map(({ side }) => side)).toEqual(copies(2, MIRRORED).flat());
     const runs = Array.from({ length: 4 }, (_, at) => s.asked.slice(4 * at, 4 * at + 4));
     expect(runs.every((run) => run.every(({ version }) => version === run[0]?.version))).toBe(true);
@@ -949,12 +930,8 @@ describe("a round", () => {
       aside: ["s1"],
       reading: NO_STEP,
     });
-    // A ruling sets a task aside for this comparison alone, since a check that disputed its task for
-    // good would let a candidate's held-out answer move a count its Builder reads (rule 3).
     expect(taskSets(read(s.log)).held).toEqual([...HELD, "s5"]);
     expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toEqual([]);
-    // The new harness's solve of s2 whose check could not run is its last and only one, whichever
-    // harness the slot put first.
     const disputed = s.asked.filter(({ version }) => version === "s2");
     expect(disputed.at(-1)).toEqual({ version: "s2", side: "fresh" });
     expect(disputed.filter(({ side }) => side === "fresh")).toHaveLength(1);
@@ -986,8 +963,6 @@ describe("a round", () => {
   });
 
   it("puts a rejection the Referee gave no answer on to it again, and stops before the report while one has none", async () => {
-    // A Referee call cut by the provider's session limit must not be logged unclear, setting a won task
-    // aside with no later run putting it again.
     const silent =
       (log: string) =>
       async (solve: string): Promise<AuditFinding> => {
@@ -1196,9 +1171,6 @@ describe("a round", () => {
 
   it("stops, to go on from its log, when no solve of three tasks in a row ran: a provider that answers none, or a wall that refuses every solve", async () => {
     {
-      // A login at its session limit ends every later solve in seconds, so a round that solved on would
-      // report every task short. A task's four solves run together: five answered are one task and one
-      // solve of the next.
       let left = 5;
       const s = await setup([edit, finish], (version, side, nth, digest) => {
         left -= 1;
@@ -1222,8 +1194,6 @@ describe("a round", () => {
       expect(worked.report).toMatchObject({ short: HELD, versions: [], reading: NOT_SCORED });
     }
     {
-      // A probe folder another user owns refuses the wall on every solve, and a rehearsal would run
-      // dozens to sandbox-crash before it was killed.
       const unwalled: Ending = {
         outcome: "non-result",
         kind: "sandbox-crash",
@@ -1241,8 +1211,6 @@ describe("a round", () => {
   });
 
   it("stops short of three silent tasks where the provider answered and then wrote nothing to the last solve, and reports a task alone silent from the start", async () => {
-    // A provider that refuses the model on the last task must not have the comparison report no-step
-    // one task short instead of waiting to be run again.
     let left = 12;
     const s = await setup([], (version, side, nth, digest) => {
       left -= 1;
@@ -1278,8 +1246,6 @@ describe("a round", () => {
 
   it("enforces the campaign's total opening budget beside the comparison's own cap", async () => {
     const s = await setup([], (version, side, nth, digest) => step(version, side, nth, digest));
-    // Campaign total $5 with a $2 reserve, another seat already billed $4: $1 left, under the reserve,
-    // though the comparison's own cap is $100.
     append(s.log, "campaign.opened", { budget: { dollars: 5, reserve: 2 } });
     append(s.log, "exam.turn", { session: "x-1", turn: 1, usage: { cost: { total: 4 } } });
     const report = await checkpoint({ ...s.paired("g0"), cap: { dollars: 100, reserve: 2 } });
@@ -1390,15 +1356,11 @@ describe("a round", () => {
 
   it("counts towards the stop only the comparisons that left room: three harnesses without a step stop at the improvement patience, and none counts where nobody answered or every answer was valid", async () => {
     {
-      // Either harness answers each task on one of its two solves, so the reference is valid on half
-      // its solves, which leaves room. A harness's solves of a task count across rounds, so every other
-      // one passes.
       const half: Table = (_version, _side, nth) => (nth % 2 === 0 ? PASS : LATE);
       const s = await setup([edit, finish, again, finish, third, finish], half);
       for (const [index, id] of ["b-1", "b-2", "b-3"].entries()) {
         const report = await s.built(id);
         expect(report).toMatchObject({ scored: { wins: 0, losses: 0, ties: 4 }, reading: NO_STEP });
-        // Patience is six by default (`PATIENCE`), so three harnesses without a step stop nothing here.
         expect(stopRule(read(s.log))).toEqual({ sinceStep: index + 1, stop: false });
         const three = {
           at: "2026-10-09T00:00:00.000Z",
@@ -1470,8 +1432,6 @@ describe("a standalone comparison", () => {
   });
 
   it("names the attempt before it under the same reference, whatever its candidate, and never one of another kind or reference", () => {
-    // A new candidate on the tasks an earlier one drew must not read null, which would hide that its
-    // test counted them as fresh draws.
     const tasks = Array.from({ length: 8 }, (_, nth) => `t${String(nth)}`);
     const events: LogEvent[] = [];
     const began = (id: string, old: string, fresh: string, drawn: readonly string[]) => {
@@ -1505,9 +1465,6 @@ describe("a standalone comparison", () => {
   });
 
   it("stops at its dollar cap, reads not scored and is finished, whatever lanes it runs in", async () => {
-    // Each solve is billed $2 and held at $3 before it starts: at a cap of $11 the sixth would pass it.
-    // Four lanes start no more than one: a lane that cannot afford a solve while others are in flight
-    // steps aside, and the cap is reached when none is in flight.
     for (const [dollars, concurrency, solves] of [
       [11, 1, 5],
       [11, 4, 5],
@@ -1567,7 +1524,6 @@ describe("a standalone comparison", () => {
 describe("a session with no comparison after it", () => {
   const practise = call("practice", { tasks: ["t-p1"] });
 
-  // Several sessions, then one comparison, so that two sessions are not two paid comparisons.
   it("runs twice, the second from what the first left, and one standalone comparison compares what they leave", async () => {
     const s = await setup([edit, practise, finish, again, finish], step);
     const { session: build, builder } = s.request;
@@ -1646,20 +1602,14 @@ describe("the scored set", () => {
   });
 
   it("draws only the tasks written since the promotion, newest epoch first", () => {
-    // After two promotions a draw over every epoch at once would take two or three tasks the reference
-    // failed out of 19; the tasks written since the last promotion are the exam, so they come first,
-    // whole.
     const climbed: LogEvent[] = [
       ...heldOut(held),
       { at, kind: "harness.promoted", data: { harness: "h1" } } as const,
       ...heldOut(["v7", "v8"]),
     ];
-    // Tasks held before the promotion were written for the harness h1 replaced, and some chose it:
-    // a draw takes none of them, so every read of h1, its starter read included, is on tasks written after.
     expect(poolOf(climbed).frontier).toEqual(["v7", "v8"]);
     expect(drawn(climbed, 4).toSorted()).toEqual(["v7", "v8"]);
     expect(drawn(climbed, 1)).toEqual(drawn(heldOut(["v7", "v8"]), 1));
-    // A task of the epoch before that the reference stood in stays out too.
     const stood: LogEvent[] = [
       ...climbed,
       {
@@ -1683,8 +1633,6 @@ describe("the scored set", () => {
   });
 
   it("takes the tasks held out since the last comparison began first within an epoch, then the rest by hash", () => {
-    // An epoch starts only at a promotion, so tasks written after a comparison that left no room would
-    // otherwise be drawn by the hash among those it scored.
     const first = drawn(heldOut(held), 4);
     const started = { at, kind: "comparison.started", data: { session: "g-1", tasks: first } } as const;
     const written = ["v7", "v8", "v9"];
@@ -1706,18 +1654,14 @@ describe("the scored set", () => {
     const familyOf = (version: string) => version.replace(/\d+$/u, "");
     const share = (events: readonly LogEvent[], target: number) =>
       Map.groupBy(drawn(events, target), familyOf);
-    // Six of one family and two each of two others: at a target of five, two of the large one.
     const many = [...family("a", 6), ...family("b", 2), ...family("c", 2)];
     const five = share(many, 5);
     expect(five.get("a")).toHaveLength(2);
     expect([...five.values()].flat()).toHaveLength(5);
-    // Where the large family alone was held out since the last comparison began, it comes first and
-    // would take the whole set: the cap leaves it two.
     const began = { at, kind: "comparison.started", data: { session: "g-1" } } as const;
     const newest = share([...family("b", 2), ...family("c", 2), began, ...family("a", 6)], 5);
     expect(newest.get("a")).toHaveLength(2);
     expect([...newest.values()].flat()).toHaveLength(5);
-    // The others hold four, so a set of eight takes the rest of the large family to fill it.
     expect(share(many, 8).get("a")).toHaveLength(4);
     expect(share([...family("a", 6), ...family("b", 2)], 5).get("a")).toHaveLength(3);
     expect(drawn([...family("c", 2), ...family("b", 2), ...family("a", 6)], 5).toSorted()).toEqual(
@@ -1752,7 +1696,6 @@ describe("the scored set", () => {
       total: 5,
       priorSession: "g-1",
     });
-    // Adding 2 fresh tasks reduces overlap on target=5 to 3/5 (60% < 80%).
     const withTwoFresh = frontierOverlap([...samePool, ...heldOut(["n1", "n2"])], 5, "contract-a", "S");
     expect(withTwoFresh).toMatchObject({ overlap: 3, total: 5, priorSession: "g-1" });
     expect(withTwoFresh?.ratio).toBeLessThan(OVERLAP_LIMIT);

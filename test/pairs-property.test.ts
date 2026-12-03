@@ -1,16 +1,14 @@
-// The pairs a comparison reads from its log (`pairsOf`), over seeded random logs against the
-// generator's own record. The generator writes every way a solve can fail to count (another comparison
-// or setting, a stronger solver, a non-result, no ending, a mismatched or third harness) and finishes
-// solves out of order. The rule: the first `solves` a side started that count; a task short of them is
-// short; a disputed task is out on both sides; the reference against itself splits into mirrored halves
-// whose count carries over tasks.
 import { describe, expect, it } from "bun:test";
 import { pairsOf } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
+  familyConcentration,
+  firstComparisonDoa,
+  isSaturatedOnReference,
   lastReports,
   latestBuilt,
+  objectiveCeiling,
   pairsReported,
   poolOf,
   referenceOf,
@@ -65,7 +63,6 @@ const event = (kind: EventKind, data: JsonObject): LogEvent => ({
   data,
 });
 
-/** A small seeded generator (a linear congruential one), so every log can be made again from its seed. */
 function generator(seed: number) {
   let state = seed;
   const next = () => {
@@ -139,7 +136,6 @@ function logOf(seed: number) {
   return { events, planned, disputed };
 }
 
-/** The pairs the rule gives on the plan, written from `pairsOf`'s statement and not from its code. */
 function expectedOf(planned: readonly Planned[], disputed: ReadonlySet<string>, read: Read, solves: number) {
   const counted = planned.filter(
     (solve) =>
@@ -154,7 +150,6 @@ function expectedOf(planned: readonly Planned[], disputed: ReadonlySet<string>, 
     if (disputed.has(task)) return [];
     const of = (harness: string) =>
       counted.filter((solve) => solve.task === task && solve.harness === harness);
-    // The first and last of every four against the two between, the count carrying on over tasks.
     const offset = read.old === read.fresh ? place * 2 * solves : 0;
     const outer = (at: number) => read.halves === undefined || [0, 3].includes((offset + at) % 4);
     const reference = of(read.old);
@@ -206,7 +201,6 @@ describe("the pairs a comparison reads from its log", () => {
       const started = planned.filter((one) => finished.includes(one.id)).map((one) => one.id);
       if (finished.some((id, at) => id !== started[at])) seen.reordered += 1;
     }
-    // The logs reach every branch the rule names; a generator that stopped doing so would pass empty.
     for (const count of Object.values(seen)) expect(count).toBeGreaterThan(50);
   });
 
@@ -484,6 +478,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
       feas({ measure: "bad", direction: "higher" }),
       feas({ measure: 10, direction: "higher" }),
       feas({ measure: 10, direction: "higher", scores: { a: 0.5 } }),
+      feas({ measure: 10, direction: "higher" }),
       feas({ measure: 5, direction: "higher", scores: { a: 0.9 } }),
       ...famTask("d"),
       ...run("g-d", "d", "old", "fail"),
@@ -499,6 +494,64 @@ describe("report folds over ladder reports, checkpoints, references and release 
       folded.bests.get("m"),
       folded.bestScores.get("m"),
       folded.doubted,
-    ]).toEqual([false, 10, { a: 0.5 }, []]);
+      poolOf(failedLog).standings.get("f1")?.won,
+      poolOf(singleFamLog).standings.has("sf3"),
+    ]).toEqual([false, 10, { a: 0.5 }, [], "other", false]);
+
+    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, 0.5)).toBe(1);
+    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, 0.5)).toBe(0);
+    expect(objectiveCeiling({ direction: "higher" }, 42)).toBe(42);
+    expect(objectiveCeiling({ direction: "higher" }, undefined)).toBeNull();
+    expect(
+      pairsReported([], {
+        index: 0,
+        session: "g-x",
+        data: { session: "g-x", old: "a", fresh: "b", setting: "s", solves: 1, scored: null },
+      }),
+    ).toEqual([]);
+
+    const unitPair = (direction: "higher" | "lower", old: (number | null)[], valid = [true]) => ({
+      task: "u",
+      old: valid,
+      fresh: valid,
+      objective: { direction, scale: "unit" as const, old, fresh: old },
+    });
+    expect(isSaturatedOnReference({ task: "u", old: [], fresh: [] }, null)).toBe(false);
+    expect(isSaturatedOnReference({ task: "u", old: [false], fresh: [true] }, null)).toBe(false);
+    expect(isSaturatedOnReference({ task: "u", old: [true], fresh: [true] }, null)).toBe(true);
+    expect(isSaturatedOnReference(unitPair("higher", [null]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [0.99]), null)).toBe(true);
+    expect(isSaturatedOnReference(unitPair("higher", [0.98]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("lower", [0.01]), null)).toBe(true);
+    expect(isSaturatedOnReference(unitPair("lower", [0.02]), null)).toBe(false);
+    const nonUnit = {
+      task: "nu",
+      old: [true],
+      fresh: [true],
+      objective: { direction: "higher" as const, old: [10], fresh: [10] },
+    };
+    expect(isSaturatedOnReference(nonUnit, null)).toBe(false);
+    expect(isSaturatedOnReference(nonUnit, 10)).toBe(true);
+    expect(isSaturatedOnReference(nonUnit, 20)).toBe(false);
+
+    expect(familyConcentration([])).toMatchObject({ topFamily: null, top: 0, concentrated: false });
+    expect(familyConcentration(["a", "b", "b", "b", "", null, "a", "b"], 8)).toMatchObject({
+      distinct: 2,
+      topFamily: "b",
+      top: 4,
+      concentrated: false,
+    });
+    expect(familyConcentration(["a", "b", "b", "b", "b", "b", "a", "a"])).toMatchObject({
+      topFamily: "b",
+      top: 5,
+      concentrated: true,
+    });
+    expect(
+      firstComparisonDoa(
+        [],
+        [{ pairs: [unitPair("higher", [0.99])] }, { pairs: [unitPair("higher", [0.1])] }],
+        new Map(),
+      ),
+    ).toMatchObject({ totalFirst: 1, totalDoa: 1 });
   });
 });

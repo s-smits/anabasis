@@ -1,9 +1,3 @@
-/**
- * Set a campaign's tasks apart for its next comparison: hold the pack's tasks out, release practice
- * and report the scored draw's size.
- *
- *   bun tools/campaign/prepare.ts --name <campaign> --practice 6
- */
 import { draftOf } from "#src/examiner/draft.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";

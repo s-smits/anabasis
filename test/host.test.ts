@@ -1,9 +1,3 @@
-/**
- * What a campaign waits for (`tools/campaign/campaign-terms.ts`): the host's load, the reserve and shared slots
- * beside the solves in flight, a provider's named reset and a failed network. Queued solves leave
- * on cancellation while the host's sleep is unresolved; only load waits record their time. Tests
- * inject the host's sleeps and clock.
- */
 import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
@@ -16,7 +10,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
 import { waitOut } from "../src/solver/run.ts";
-import { gated, type Host, waitCrashed } from "../tools/campaign/campaign-terms.ts";
+import { gated, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
 import { EXAMPLE, seat as examinerSeat, sweep } from "./helpers/examiner-seat.ts";
 import { anyOf, present } from "./helpers/matchers.ts";
@@ -254,7 +248,6 @@ describe("a pause's word", () => {
     append(log, "campaign.word", { word: "pause" });
     const reason = new Error("the run stopped");
     const kill = new AbortController();
-    // Bun's `rejects` waits for the promise there and then, so the kill comes first.
     const solving = seats.solve(TASK, HARNESS, kill.signal);
     await Bun.sleep(0);
     expect(seats.calls).toHaveLength(1);
@@ -421,7 +414,6 @@ describe("the provider's named reset", () => {
       expect(resetOf(present(message), NOW)?.toISOString()).toBe(reset);
     }
     expect(resetOf("You've hit your limit · resets 15:50", NOW)).not.toBeNull();
-    // A date early in the year read late in December is next year's; a reset just passed is not.
     const zoned = (message: string, at: string) => resetOf(message, new Date(at))?.toISOString();
     expect(zoned("weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)", "2026-12-28T10:00:00Z")).toBe(
       "2027-01-04T19:00:00.000Z",
@@ -429,7 +421,6 @@ describe("the provider's named reset", () => {
     expect(zoned("weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)", "2027-01-04T19:00:30Z")).toBe(
       "2027-01-04T19:00:00.000Z",
     );
-    // The offset is the reset day's: Amsterdam leaves summer time on 25 October 2026.
     expect(zoned("weekly limit · resets Oct 27 at 9pm (Europe/Amsterdam)", "2026-10-22T10:00:00Z")).toBe(
       "2026-10-27T20:00:00.000Z",
     );
@@ -505,8 +496,6 @@ describe("the provider's named reset", () => {
     expect(crashedRun([crashed(1), waited({ load: 99 }), crashed(2)]).count).toBe(2);
   });
 
-  // Two Builder sessions crashed and the third is working: an Examiner crash beside it must not read as
-  // the third in a row and end the campaign.
   it("starts the crash rule's count again at the first turn served to a session that does not crash", () => {
     const ending = (kind: LogEvent["kind"], session: string, ended: string): LogEvent => ({
       kind,
@@ -552,6 +541,7 @@ describe("the wait after a session the network failed", () => {
     const log = logIn("network");
     const host = hostOf(() => 0);
     crash(log, "x-1", "getaddrinfo ENOTFOUND api.example.test");
+    append(log, "campaign.waited", { for: "load", ms: 1000 });
     await waitCrashed(log, host);
     await waitCrashed(log, host);
     crash(log, "x-2", "read ECONNRESET");
@@ -561,6 +551,7 @@ describe("the wait after a session the network failed", () => {
     expect(host.slept).toEqual([60_000, 300_000]);
     expect(crashedRun(read(log)).count).toBe(3);
     expect(waits(log).map(({ data }) => data)).toEqual([
+      { for: "load", ms: 1000 },
       { for: "network", ms: 60_000 },
       { for: "network", ms: 300_000 },
     ]);
@@ -579,5 +570,26 @@ describe("the wait after a session the network failed", () => {
     expect(unwaited.slept).toEqual([]);
     expect(waits(api)).toEqual([]);
     expect(crashedRun(read(api)).count).toBe(3);
+  });
+
+  it("polls while paused with a live abort signal until aborted", async () => {
+    const log = logIn("paused-signal");
+    append(log, "campaign.word", { word: "pause" });
+    const ac = new AbortController();
+    const slept: number[] = [];
+    const waited = await waitPaused(log, 0, 60, {
+      host: {
+        load: () => 0,
+        cores: 1,
+        waitMs: 50,
+        sleep: async (ms) => {
+          slept.push(ms);
+          ac.abort();
+        },
+      },
+      signal: ac.signal,
+    });
+    expect(waited).toBe(true);
+    expect(slept).toEqual([50]);
   });
 });

@@ -79,7 +79,8 @@ export function priceKey(model: Pick<Model<Api>, "provider" | "id">): string {
   return `${model.provider}/${model.id}`;
 }
 
-const priced = ({ cost }: Pick<Model<Api>, "cost">) => cost.input > 0 && cost.output > 0;
+const priced = ({ provider, cost }: Pick<Model<Api>, "provider" | "cost">) =>
+  provider === "local" ? cost.input >= 0 && cost.output >= 0 : cost.input > 0 && cost.output > 0;
 
 export function freezePrices(models: readonly Model<Api>[]): PriceTable {
   return Object.freeze(

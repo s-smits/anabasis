@@ -15,7 +15,11 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join } from "../meta/path.ts";
+import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
+import { hasText } from "../meta/text.ts";
+import { servedByClaude } from "../agent/backends/claude.ts";
+import { webSearchTool } from "../tools/web-search.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
 import {
   type CommandSandbox,
@@ -345,8 +349,10 @@ async function converse(
     const cue = compacted ? " Context compacted; read_opening holds the opening record and limits." : "";
     return `${usedLine(used("during-tools"), limits)}${cue}`;
   };
+  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
   const tools = [
     ...walled(bench),
+    ...(!servedByClaude(model.provider) && hasText(tavilyKey) ? [webSearchTool(tavilyKey)] : []),
     practiceTool(bench),
     traceTool(bench),
     openingTool(() => {

@@ -110,7 +110,6 @@ function plusTotalChances(sizes: readonly number[], share: number): Float64Array
   return chances;
 }
 
-const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
 const sumOf = (values: readonly number[]) => values.reduce((sum, one) => sum + one, 0);
 const chanceOfAtLeast = (chances: Float64Array, from: number) =>
   chances.subarray(Math.max(0, from)).reduce((sum, one) => sum + one, 0);
@@ -135,12 +134,6 @@ export function signedRanks(differences: readonly number[]): number[] {
   });
 }
 
-function scaledMargins(differences: readonly number[]) {
-  const sizes = differences.flatMap((one) => (one === 0 ? [] : [Math.abs(one)]));
-  const unit = sizes.every(Number.isInteger) ? Math.max(1, sizes.reduce(gcd, 0)) : 1;
-  return { scaled: sizes.map((size) => size / unit), unit };
-}
-
 function stepThreshold(sizes: readonly number[], level: number): number {
   const fair = plusTotalChances(sizes, 0.5);
   let tail = 0;
@@ -152,9 +145,9 @@ function stepThreshold(sizes: readonly number[], level: number): number {
 }
 
 export function rawFlipP(differences: readonly number[]): number {
-  const { scaled, unit } = scaledMargins(differences);
-  const from = Math.ceil((sumOf(differences) + sumOf(scaled) * unit) / (2 * unit));
-  return Math.min(1, chanceOfAtLeast(plusTotalChances(scaled, 0.5), from));
+  const sizes = differences.flatMap((one) => (one === 0 ? [] : [Math.abs(one)]));
+  const from = Math.ceil((sumOf(differences) + sumOf(sizes)) / 2);
+  return Math.min(1, chanceOfAtLeast(plusTotalChances(sizes, 0.5), from));
 }
 
 export function flipP(differences: readonly number[]): number {
@@ -182,15 +175,15 @@ export function scoresIn(test: unknown): number[] {
 }
 
 export function power(differences: readonly number[], share: number, level: number): number {
-  const { scaled } = scaledMargins(signedRanks(differences));
-  return Math.min(1, chanceOfAtLeast(plusTotalChances(scaled, share), stepThreshold(scaled, level)));
+  const sizes = signedRanks(differences).map(Math.abs);
+  return Math.min(1, chanceOfAtLeast(plusTotalChances(sizes, share), stepThreshold(sizes, level)));
 }
 
 export function detectable(differences: readonly number[], level: number): number | null {
-  const { scaled } = scaledMargins(signedRanks(differences));
-  const threshold = stepThreshold(scaled, level);
+  const sizes = signedRanks(differences).map(Math.abs);
+  const threshold = stepThreshold(sizes, level);
   for (let pct = 50; pct <= 100; pct += 1) {
-    if (chanceOfAtLeast(plusTotalChances(scaled, pct / 100), threshold) >= DETECTION_CHANCE) return pct / 100;
+    if (chanceOfAtLeast(plusTotalChances(sizes, pct / 100), threshold) >= DETECTION_CHANCE) return pct / 100;
   }
   return null;
 }

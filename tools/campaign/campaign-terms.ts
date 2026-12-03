@@ -1,7 +1,3 @@
-/**
- * Shared campaign flags, opening persistence, comparison selection, and move helpers for
- * `harness-builder.ts` and `campaign-actions.ts`.
- */
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
@@ -339,6 +335,43 @@ const seatOf = (
   return named === undefined ? null : { model: named, effort: effort ?? kept?.effort ?? DEFAULTS.effort };
 };
 
+function resolvePrompt(
+  values: Values,
+  was: Opening | null,
+  log: string,
+  events: readonly LogEvent[],
+): string {
+  const file = values["prompt-file"];
+  const given = (values.prompt ?? (file === undefined ? undefined : readFileSync(file, "utf8")))?.trim();
+  if (given === "") throw new Error("the prompt is empty");
+  const prompt = given ?? was?.prompt ?? null;
+  if (prompt === null) {
+    throw new Error(`give the prompt the campaign opens from with --prompt: ${log} holds none`);
+  }
+  if (was !== null && was.prompt !== prompt && draftOf(events) !== null) {
+    throw new Error(
+      "the campaign's exam was drafted from another prompt than this command gives: a prompt names one campaign, and another takes a name of its own",
+    );
+  }
+  return prompt;
+}
+
+function openingRecord(opening: Opening): JsonObject {
+  return {
+    project: opening.project,
+    budget: opening.budget === null ? null : { ...opening.budget },
+    patience: opening.patience,
+    seats: Object.fromEntries(
+      SEATS.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
+    ),
+    ...keyIfDefined("attended", opening.attended || undefined),
+    ...keyIfDefined("judged", opening.judged || undefined),
+    ...keyIfDefined("prompt", opening.prompt ?? undefined),
+    ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
+    terms: { ...opening.terms },
+  };
+}
+
 export function opened(
   log: string,
   values: Values,
@@ -357,15 +390,7 @@ export function opened(
     dollars === undefined
       ? null
       : capRead(String(dollars), values.reserve ?? String(was?.budget?.reserve ?? DEFAULTS.reserve));
-  const file = values["prompt-file"];
-  const givenPrompt = (
-    values.prompt ?? (file === undefined ? undefined : readFileSync(file, "utf8"))
-  )?.trim();
-  if (givenPrompt === "") throw new Error("the prompt is empty");
-  const prompt = givenPrompt ?? was?.prompt ?? null;
-  if (prompt === null) {
-    throw new Error(`give the prompt the campaign opens from with --prompt: ${log} holds none`);
-  }
+  const prompt = resolvePrompt(values, was, log, events);
   const solver = seatOf(
     values.solver,
     values.solver === undefined ? undefined : values["solver-effort"],
@@ -374,11 +399,6 @@ export function opened(
   if (solver === null) {
     throw new Error(
       "name --solver: a campaign that opens from a prompt has no record to take its solver from",
-    );
-  }
-  if (was !== null && was.prompt !== prompt && draftOf(events) !== null) {
-    throw new Error(
-      "the campaign's exam was drafted from another prompt than this command gives: a prompt names one campaign, and another takes a name of its own",
     );
   }
   const resolvedSeats: Opening["seats"] = {
@@ -428,19 +448,7 @@ export function opened(
   if (cap !== undefined && cap !== "none") {
     counted(Number(cap), `--promotions ${cap}: the promotions before the campaign ends`);
   }
-  const record: JsonObject = {
-    project: opening.project,
-    budget: opening.budget === null ? null : { ...opening.budget },
-    patience: opening.patience,
-    seats: Object.fromEntries(
-      SEATS.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
-    ),
-    ...keyIfDefined("attended", opening.attended || undefined),
-    ...keyIfDefined("judged", opening.judged || undefined),
-    ...keyIfDefined("prompt", opening.prompt ?? undefined),
-    ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
-    terms: { ...opening.terms },
-  };
+  const record = openingRecord(opening);
   const { answers: _heard, led: _led, ...kept } = events.findLast(({ kind }) => kind === OPENED)?.data ?? {};
   if (!values["dry-run"] && (heard.length > 0 || !sameJsonValue(kept, record))) {
     mkdirSync(dirname(log), { recursive: true });

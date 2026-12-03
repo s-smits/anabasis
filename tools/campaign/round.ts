@@ -1,8 +1,3 @@
-/**
- * Shared campaign move machinery (`session.ts`, `checkpoint.ts`, `harness-builder.ts`,
- * `campaign-actions.ts`): seats, CLI option tables, typed in-process `runCheckpoint` and
- * `runSession`, and comparison report formatting.
- */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
@@ -72,7 +67,6 @@ export interface Seats {
   readonly setting: string;
   readonly builder: Pick<BuildRequest, "model" | "models"> | null;
   readonly judge?: Reader;
-  /** Set by paid seats and kept by wrappers such as the solve queue. */
   readonly paid?: true;
 }
 

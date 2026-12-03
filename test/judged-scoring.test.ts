@@ -6,6 +6,7 @@ import {
   judgedPairs,
   judgeIn,
   type JudgeWeights,
+  needsTieBreak,
   type Paired,
   pointsOf,
   type Vote,
@@ -149,5 +150,46 @@ describe("judged points", () => {
       judged: { weights: { code: 1, judge: 1 }, votes: [vote(1, 1)] },
     };
     expect(informative(saturatedCode, "old", new Set(), new Map([["t-code", 0.8]]))).toBe(false);
+
+    const tb: JudgeWeights = { code: 1, judge: 1, tieBreak: true };
+    const tbPair = (
+      fresh: boolean[],
+      old: boolean[],
+      f: (number | null)[],
+      o: (number | null)[],
+      votes: Vote[] = [],
+    ): Paired => ({
+      task: "t-tb",
+      fresh,
+      old,
+      objective: { direction: "higher", scale: "unit", fresh: f, old: o },
+      judged: { weights: tb, votes },
+    });
+    expect(needsTieBreak(saturatedCode)).toBe(false);
+    expect(needsTieBreak(tbPair([false], [false], [null], [null]))).toBe(false);
+    expect(needsTieBreak(tbPair([true], [false], [0.8], [null]))).toBe(false);
+    expect(needsTieBreak(tbPair([true], [true], [0.8], [0.5]))).toBe(false);
+    expect(needsTieBreak(tbPair([true], [true], [0.8], [0.8]))).toBe(true);
+    expect(judgedGain(tb, 0.2, vote(-1, -1))).toBe(0.2);
+    expect(judgedGain(tb, 0, vote(-1, -1))).toBe(-JUDGE_STEP);
+    expect(
+      informative(tbPair([true], [true], [0.8], [0.8], []), "old", new Set(), new Map([["t-tb", 0.8]])),
+    ).toBe(true);
+    expect(
+      informative(
+        tbPair([true], [true], [0.8], [0.8], [vote(0, 0)]),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.8]]),
+      ),
+    ).toBe(false);
+    expect(
+      informative(
+        tbPair([true], [true], [0.8], [0.8], [vote(0, 1)]),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.8]]),
+      ),
+    ).toBe(true);
   });
 });

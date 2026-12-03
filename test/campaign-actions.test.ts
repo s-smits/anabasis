@@ -405,6 +405,20 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       "Scorable frontier pool is thin (1 <= 14 tasks; well-powered comparisons score 15-25)",
     );
     expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
+    expect(formatCampaignStatus({ events: events.slice(0, 5), plan: PLAN }, undefined, AT)).not.toContain(
+      "Deliverables:",
+    );
+    const withFiles = events.map((entry) =>
+      entry.kind === "verdict"
+        ? ev("verdict", {
+            ...entry.data,
+            files: [{ path: "out.txt", bytes: 4, sha256: "a".repeat(64) }],
+          })
+        : entry,
+    );
+    expect(formatCampaignStatus({ events: withFiles, plan: PLAN }, undefined, AT)).not.toContain(
+      "Deliverables:",
+    );
     const target20 = { ...PLAN, wanted: { ...PLAN.wanted, target: 20 } };
     expect(formatCampaignStatus({ events: manyHeld("t", 14), plan: target20 }, undefined, AT)).toContain(
       "Scorable frontier pool is thin (14 <= 14 tasks",

@@ -697,5 +697,25 @@ describe("scheduler decision boundaries", () => {
         0.1,
       )?.to,
     ).toBe(3);
+    expect(
+      practiceDue(
+        [
+          CHECKED,
+          ...manyHeld("t", 6),
+          checkpoint("b-1", "h-1"),
+          ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+          promotedH1(),
+          ...manyHeld("n", 8),
+          ...compared("g-s", "h-1", STARTER, "no-step", {
+            level: 0.1,
+            versions: ["n-0", "n-1", "n-2", "n-3", "n-4"],
+            scored: { differences: [-1, -1, -1, -1, -1] },
+          }),
+          released("t-0"),
+        ],
+        3,
+        0.1,
+      )?.to,
+    ).toBe(2);
   });
 });

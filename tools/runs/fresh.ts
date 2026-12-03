@@ -75,6 +75,7 @@ const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
   gpt: { id: "openai-codex/gpt-6.2-sol", effort: "xxhh" },
+  local: { id: "local/inkling-2-mini", effort: "hhhh" },
 } as const;
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
 const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;
@@ -267,7 +268,10 @@ function parsed(own: readonly string[]) {
 
 function modelOf(model: string): { id: string; effort: string; label: string } {
   const named = Object.entries(NAMED).find(([one]) => one === model);
-  if (named !== undefined) return { ...named[1], label: named[0] };
+  if (named !== undefined) {
+    if (named[0] === "local") modelNamed(named[1].id);
+    return { ...named[1], label: named[0] };
+  }
   if (!model.includes("/")) {
     throw new Error(`--model takes ${Object.keys(NAMED).join("|")} or a served model's <provider>/<id>`);
   }

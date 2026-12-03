@@ -20,7 +20,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";

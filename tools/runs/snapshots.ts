@@ -25,7 +25,6 @@ import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
 import { scanText } from "../secrets/rules.ts";
-import { quoted, rsync, shellPath, sideOf, sshScript, treeBun } from "./host-command.ts";
 import {
   benchesOf,
   CARRIED,
@@ -33,7 +32,13 @@ import {
   type Host,
   hostNamed,
   hostsOf,
+  quoted,
+  rsync,
   RUN_CAP,
+  shellPath,
+  sideOf,
+  sshScript,
+  treeBun,
 } from "./host-config.ts";
 import PACKAGE_PATHS from "./package-paths.py" with { type: "text" };
 import { keepObservation, observationAt, stderrTail } from "./receipt.ts";

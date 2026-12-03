@@ -50,6 +50,9 @@ const CAMPAIGN = new Set([
   "prepare.ts",
   "checkpoint.ts",
   "republish.ts",
+  "bench.ts",
+  "local.ts",
+  "score.ts",
 ]);
 
 /** Run verbs that change a run's lifecycle, and investigation steps the primary session owns. */
@@ -67,6 +70,8 @@ const LIFE = new Set([
   "seed",
   "fetch",
   "on",
+  "bench",
+  "local",
 ]);
 const PRIMARY = new Set(["start", "lanes", "collect", "record", "synthesis", "derive", "index"]);
 
@@ -435,9 +440,9 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
     const runs = plain.findIndex((word) => word === "runs" || word.endsWith("runs/cli.ts"));
     if (runs !== -1 && plain.slice(runs + 1).some((word) => LIFE.has(word))) return "a run's life";
     const wri = plain.findIndex((word) => word === "wri" || basename(word) === "wri.ts");
-    if (wri !== -1 && PRIMARY.has(plain[wri + 1] ?? "")) return "the primary's step";
+    if (wri !== -1 && plain.slice(wri + 1).some((word) => PRIMARY.has(word))) return "the primary's step";
     const loop = plain.findIndex((word) => basename(word) === "wri2p2.ts");
-    if (loop !== -1 && plain[loop + 1] === "open") return "the primary's step";
+    if (loop !== -1 && plain.slice(loop + 1).includes("open")) return "the primary's step";
   }
   if (tool === "git") {
     const verb = rest.find(

@@ -26,11 +26,19 @@ import {
   type Tier,
 } from "../models.ts";
 import { Unanswerable, type Reading } from "./context.ts";
-import { type Log, once, practiceIn, proposalsIn, ranIn, solvedIn, verdictsIn } from "./folds.ts";
+import {
+  type Log,
+  once,
+  practiceIn,
+  proposalsIn,
+  ranIn,
+  rulingWithheld,
+  solvedIn,
+  verdictsIn,
+} from "./folds.ts";
 import { campaignAt } from "./logs.ts";
 import { barsIn, movesIn, outcomeOf, ownSolves, pairsIn, steppedOf } from "./moves.ts";
 import { examTier, rulingOf, sessionTrace, solveRow, solveTrace } from "./trace.ts";
-import { rulingWithheld } from "./withheld.ts";
 
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
 

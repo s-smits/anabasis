@@ -94,6 +94,7 @@ interface AuditWorkspace {
   readonly home?: string;
   readonly env: ExecutionEnv;
   readonly tools: readonly AgentTool[];
+  readonly resetWork: () => void;
 }
 
 type TextSize = NonNullable<ProbeRow["texts"][number]["now"]>;
@@ -412,12 +413,19 @@ export function verifyDirTool(given: {
       const fileDiff = diffFiles(target.files, mutatedFiles);
       const changes = [...answerChanges, ...fileDiff.changes];
       if (changes.length === 0) throw new Error("work/ matches the original answer and deliverables");
-      const before = await (originals.get(slot) ??
-        (() => {
-          const pending = verify(target.task, target.answer, context.abortSignal, target.files);
-          originals.set(slot, pending);
-          return pending;
-        })());
+      let before: Verdict;
+      try {
+        before = await (originals.get(slot) ??
+          (() => {
+            const pending = verify(target.task, target.answer, context.abortSignal, target.files);
+            originals.set(slot, pending);
+            return pending;
+          })());
+        if (!decides(before)) originals.delete(slot);
+      } catch (error) {
+        originals.delete(slot);
+        throw error;
+      }
       const after = await verify(target.task, mutatedAnswer, context.abortSignal, mutatedFiles);
       const row: ProbeRow = {
         id: used() + 1,
@@ -500,6 +508,15 @@ export async function inAuditWorkspace<T>(
   run: (workspace: AuditWorkspace) => Promise<T>,
 ): Promise<T> {
   const { id, checks, contract, targets, singleSlot, wall } = given;
+  const resetAll = (baseDir: string) => {
+    for (const target of targets) {
+      resetWorkSlot(
+        singleSlot ? join(baseDir, "work") : join(baseDir, "work", target.slot),
+        target.answer,
+        target.files,
+      );
+    }
+  };
   if (wall !== undefined) {
     const dirs = solveDirs(`audit-${id}`);
     return inExamSandbox(
@@ -515,6 +532,7 @@ export async function inAuditWorkspace<T>(
             cwd: dirs.home,
             home: join(dirs.host, "model"),
             env,
+            resetWork: () => resetAll(dirs.home),
             tools: codingTools(shell, CODING_TOOLS).map((each) =>
               each.name === "bash" ? { ...each, description: `${each.description}${note}` } : each,
             ),
@@ -532,6 +550,7 @@ export async function inAuditWorkspace<T>(
     return await run({
       cwd: root,
       env: new NodeExecutionEnv({ cwd: root }),
+      resetWork: () => resetAll(root),
       tools: directCodingTools(["read", "edit", "write"]),
     });
   } finally {

@@ -24,9 +24,8 @@ import {
 } from "../src/tools/command.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
-import { solveIsolationPolicy } from "../src/sandbox/base.ts";
+import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { hostScratch } from "../src/sandbox/policy.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
 import { CLOSED } from "./helpers/wall.ts";
 
 async function inSeat(

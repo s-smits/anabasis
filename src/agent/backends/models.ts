@@ -7,6 +7,7 @@ import {
   envApiKeyAuth,
   lazyStream,
   type Model,
+  ModelsError,
   type MutableModels,
   type Provider,
   type StreamOptions,
@@ -71,10 +72,14 @@ const codexLogin: CredentialStore = {
     providerId === CODEX && existsSync(codexAuthFile()) ? codexCredential() : undefined,
   list: async () => (existsSync(codexAuthFile()) ? [{ providerId: CODEX, type: "oauth" }] : []),
   modify: async (providerId) => {
-    throw new Error(`${providerId}: this store only reads the Codex CLI's login; run \`codex\` to renew it`);
+    throw new ModelsError(
+      "auth",
+      `${providerId}: this store only reads the Codex CLI's login; run \`codex\` to renew it`,
+    );
   },
   delete: async (providerId) => {
-    throw new Error(
+    throw new ModelsError(
+      "auth",
       `${providerId}: this store only reads the Codex CLI's login; run \`codex logout\` to end it`,
     );
   },
@@ -141,7 +146,7 @@ function codexStream(
     let resetsAt: number | undefined;
     const stream = start({
       onResponse: async (response, asked) => {
-        if (response.status === 429) resetsAt = codexResponseResetAt(response.headers) ?? resetsAt;
+        resetsAt = response.status === 429 ? (codexResponseResetAt(response.headers) ?? resetsAt) : undefined;
         await request?.onResponse?.(response, asked);
       },
       onProviderStreamEvent: async (event, asked) => {

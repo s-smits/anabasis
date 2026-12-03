@@ -1,7 +1,7 @@
 /*
  * Notes standing where the server's tier or blind labelling withholds exam-side content, styled plain
  * since a redaction is neither an error nor a missing value. A ruling is withheld in both tiers while
- * its rejection awaits a blind label (`poolOf`) and until its comparison has reported (`withheld.ts`);
+ * its rejection awaits a blind label (`poolOf`) and until its comparison has reported (`rulingWithheld`);
  * `--exam-side` will not show it, so `RulingWithheld` says why.
  */
 import type { Withheld } from "../models.ts";

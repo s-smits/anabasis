@@ -6,6 +6,7 @@
  *   bun tools/eval/accept.ts --name <campaign> [--admit a,b | --admit-authored] [--admit-judge] [--freeze [--despite <why>]]
  */
 import { openingOf } from "#src/campaign/opening.ts";
+import { unaudited } from "#src/campaign/scheduler.ts";
 import {
   AUTHOR,
   JUDGE,
@@ -99,17 +100,27 @@ export async function runAccept(
   const { tasks, log, checker, contract, bundle } = campaign;
   const brief = readBrief(campaign.checks);
   const admitted = new Set(opts.admit);
+  const judgedIds = new Set(
+    (brief.objective?.items ?? []).flatMap((item) => (item.kind === "judge" ? [item.id] : [])),
+  );
   const unknown = [...admitted].filter(
     (id) =>
       !brief.truthChecks.some((check) => check.id === id) &&
-      (id !== OBJECTIVE.id || brief.objective === undefined),
+      (id !== OBJECTIVE.id || brief.objective === undefined) &&
+      !judgedIds.has(id),
   );
   if (unknown.length > 0) {
     throw new Error(`--admit names ${unknown.join(", ")}, and the check program holds no such check`);
   }
-  const reviewer = openingOf(read(log))?.seats.reviewer;
-  if (opts.judge === true && hasJudge(contract.objective) && reviewer != null) {
+  const events = read(log);
+  const reviewer = openingOf(events)?.seats.reviewer;
+  const admitsJudge = opts.judge === true || [...admitted].some((id) => judgedIds.has(id));
+  if (admitsJudge && hasJudge(contract.objective) && reviewer != null) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
+  }
+  const auditError = opts.freeze === true && (opts.despite?.trim() ?? "") === "" ? unaudited(events) : null;
+  if (auditError !== null) {
+    throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
   }
   const reading = await readChecker({
     verify: campaign.verify,

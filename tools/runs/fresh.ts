@@ -13,7 +13,15 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed } from "../campaign/campaign.ts";
 import { preparedHost, publishedAt, everyRun, harnessesOf, HERE, Misused, ownArgs } from "./registry.ts";
-import { type Host, hostNamed, hostsOf, ownName, RUN_CAP } from "./host-config.ts";
+import {
+  type Host,
+  hostNamed,
+  hostsOf,
+  localClusterForRoot,
+  ownName,
+  rawLocalForRoot,
+  RUN_CAP,
+} from "./host-config.ts";
 import { asked, verbOn, localCatalogue, remoteRuns } from "./snapshots.ts";
 import { minuteLoads } from "./load.ts";
 import {
@@ -269,11 +277,26 @@ function parsed(own: readonly string[]) {
 function modelOf(model: string): { id: string; effort: string; label: string } {
   const named = Object.entries(NAMED).find(([one]) => one === model);
   if (named !== undefined) {
-    if (named[0] === "local") modelNamed(named[1].id);
+    if (named[0] === "local") {
+      const raw = rawLocalForRoot(runtimeProcess.cwd());
+      if (raw !== undefined && (runtimeProcess.env.ANA_LOCAL ?? "").trim() === "") {
+        runtimeProcess.env.ANA_LOCAL = raw;
+      }
+      const cluster = localClusterForRoot(runtimeProcess.cwd());
+      const id = cluster?.model === undefined ? named[1].id : `local/${cluster.model}`;
+      modelNamed(id);
+      return { id, effort: named[1].effort, label: named[0] };
+    }
     return { ...named[1], label: named[0] };
   }
   if (!model.includes("/")) {
     throw new Error(`--model takes ${Object.keys(NAMED).join("|")} or a served model's <provider>/<id>`);
+  }
+  if (model.startsWith("local/")) {
+    const raw = rawLocalForRoot(runtimeProcess.cwd());
+    if (raw !== undefined && (runtimeProcess.env.ANA_LOCAL ?? "").trim() === "") {
+      runtimeProcess.env.ANA_LOCAL = raw;
+    }
   }
   modelNamed(model);
   return { id: model, effort: "hhhh", label: model.split("/").at(-1) ?? model };

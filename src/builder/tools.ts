@@ -785,6 +785,7 @@ async function checkEnvScript(wall: CommandSandbox, toolTree: string | null): Pr
     await runSandboxed(wall, `source "${label}"; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
       onData: (data) => chunks.push(data),
       timeout: 15,
+      envScript: false,
     });
   } catch (error) {
     return `${label} failed while sourced: ${errorMessage(error)}.`;

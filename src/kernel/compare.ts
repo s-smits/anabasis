@@ -266,7 +266,10 @@ export function gainOver(
 ): number {
   if (!isNumber(one) || !isNumber(other)) return 0;
   const delta = rule.direction === "lower" ? other - one : one - other;
-  if (rule.scale === "unit") return delta;
+  if (rule.scale === "unit") {
+    const snapped = Math.round(delta * 1e9) / 1e9;
+    return snapped === 0 ? 0 : snapped;
+  }
   const larger = Math.max(Math.abs(one), Math.abs(other));
   if (larger < ZERO_FLOOR) return 0;
   return Math.max(-1, Math.min(1, delta / larger));

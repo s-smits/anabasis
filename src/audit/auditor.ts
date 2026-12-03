@@ -7,7 +7,7 @@ import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer
 import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
-import { priceKey } from "../kernel/meter.ts";
+import { priceKey, type Spent } from "../kernel/meter.ts";
 import { ranUnder, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
 import {
   applicableTruthChecks,
@@ -330,6 +330,25 @@ function rulingTool(given: {
   });
 }
 
+function addSpent(total: Spent | null, next: Spent): Spent {
+  if (total === null) return next;
+  return {
+    turns: total.turns + next.turns,
+    billed: total.billed + next.billed,
+    reportedCost:
+      total.reportedCost !== null && next.reportedCost !== null
+        ? total.reportedCost + next.reportedCost
+        : null,
+    tokens: {
+      input: total.tokens.input + next.tokens.input,
+      output: total.tokens.output + next.tokens.output,
+      cacheRead: total.tokens.cacheRead + next.tokens.cacheRead,
+      cacheWrite: total.tokens.cacheWrite + next.tokens.cacheWrite,
+      cacheWrite1h: total.tokens.cacheWrite1h + next.tokens.cacheWrite1h,
+    },
+  };
+}
+
 export async function runAuditSession(given: {
   readonly id: string;
   readonly reader: Reader;
@@ -344,12 +363,29 @@ export async function runAuditSession(given: {
   readonly cwd?: string;
   readonly home?: string;
   readonly env?: ExecutionEnv;
+  readonly onRetry?: () => void;
 }) {
-  const { id, reader, system, opening, tools, log, over, most, defaultSeconds, next, cwd, home, env } = given;
+  const {
+    id,
+    reader,
+    system,
+    opening,
+    tools,
+    log,
+    over,
+    most,
+    defaultSeconds,
+    next,
+    cwd,
+    home,
+    env,
+    onRetry,
+  } = given;
+  let total: Spent | null = null;
   for (;;) {
     const deadline = AbortSignal.timeout((reader.wallSeconds ?? defaultSeconds) * 1000);
     const turns: AssistantMessage[] = [];
-    const { spent } = await runAgent({
+    const { spent, crash } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", cwd),
       ...keyIfDefined("home", home),
@@ -367,15 +403,18 @@ export async function runAuditSession(given: {
       next: async () => next,
       stops: [deadline, reader.kill],
     });
-    const error = deadline.aborted ? null : (turns.at(-1)?.errorMessage ?? null);
+    total = addSpent(total, spent);
+    const error = deadline.aborted ? null : (crash ?? turns.at(-1)?.errorMessage ?? null);
     if (
       error === null ||
       over() ||
+      spent.billed > 0 ||
       !(await waitOut(log, error, undefined, new Date(), reader.kill)) ||
       reader.kill?.aborted === true
     ) {
-      return { reader: id, model: priceKey(reader.model), walled: deadline.aborted, error, ...spent };
+      return { reader: id, model: priceKey(reader.model), walled: deadline.aborted, error, ...total };
     }
+    onRetry?.();
   }
 }
 
@@ -385,6 +424,7 @@ export async function runWorkspaceAudit(given: {
   readonly probeBudget?: number;
   readonly probeLog?: string;
   readonly onRow: (task: Task, row: ProbeRow, snapshot?: ProbeSnapshot) => void;
+  readonly onReset?: () => void;
   readonly used: () => number;
   readonly recordTool: AgentTool;
   readonly session: Omit<Parameters<typeof runAuditSession>[0], "id" | "tools" | "cwd" | "env" | "home">;
@@ -393,6 +433,10 @@ export async function runWorkspaceAudit(given: {
     runAuditSession({
       ...given.session,
       id: given.workspace.id,
+      onRetry: () => {
+        ws.resetWork();
+        given.onReset?.();
+      },
       tools: [
         ...ws.tools,
         verifyDirTool({
@@ -472,6 +516,9 @@ export async function auditRejection(reader: Reader, fail: RefereeCase): Promise
               ? replay
               : fail.verify(task, answer, signal, files),
           onRow: (_task, row) => rows.push(row),
+          onReset: () => {
+            rows.length = 0;
+          },
           used: () => rows.length,
           recordTool: rulingTool({ fail, refusing, answered: verdict, rows, found }),
           session: {

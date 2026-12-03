@@ -168,9 +168,10 @@ function referenceAnswers(
   const answered = new Map<string, Answered>();
   for (const report of reports) {
     const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
+    if (side === null) continue;
     for (const pair of pairsOf(report)) {
-      const ids = side === null ? [] : (pair.solves?.[side] ?? []);
-      const valid = ids.filter((_, nth) => side !== null && pair[side][nth] === true);
+      const ids = pair.solves?.[side] ?? [];
+      const valid = ids.filter((_, nth) => pair[side][nth] === true);
       answered.set(pair.task, {
         turns: valid.flatMap((solve) => took.get(solve) ?? []),
         measures: valid.flatMap((solve) => objectiveOf(verdicts.get(solve)?.checker) ?? []),
@@ -555,6 +556,7 @@ export function taskHistory(
   for (const task of tasks) {
     const version = proposals.get(task.taskId)?.version ?? "";
     const state = states.get(version);
+    if (state === "held") heldFamilies.push(task.family);
     if (shouldSkipTask(state, task.taskId, version, calibrated, compared)) continue;
     const ans = answered.get(version);
     const row = formatTaskEntry({
@@ -568,11 +570,13 @@ export function taskHistory(
       starterTrace: starterTraces.get(version),
       budget,
     });
-    if (state === "held") {
-      heldFamilies.push(task.family);
-      if (row.block === "reference-every" && ans?.codeRoom !== null && (ans?.codeRoom ?? 1) < GAP_FLOOR) {
-        saturatedHeld.push(task.taskId);
-      }
+    if (
+      state === "held" &&
+      row.block === "reference-every" &&
+      ans?.codeRoom !== null &&
+      (ans?.codeRoom ?? 1) < GAP_FLOOR
+    ) {
+      saturatedHeld.push(task.taskId);
     }
     if (row.block !== "practice") listed.push(version);
     lines.set(row.heading, [...(lines.get(row.heading) ?? []), row.line]);

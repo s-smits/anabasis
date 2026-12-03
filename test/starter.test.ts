@@ -29,8 +29,7 @@ import {
   STARTER_GUIDE,
   writeStarter,
 } from "../src/harness/starter.ts";
-import { solveIsolationPolicy } from "../src/sandbox/base.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 

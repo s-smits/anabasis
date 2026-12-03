@@ -400,9 +400,11 @@ export function releaseOrder(
     return last.validity === "every" ? undefined : last.order;
   });
   const poolSet = new Set(pool);
+  const failedLimit = Math.floor(failed.length / 2);
+  const failedAlreadyReleased = failed.filter((version) => releasedSet.has(version)).length;
   const releasedFirst = failed
-    .slice(0, Math.floor(failed.length / 2))
-    .filter((version) => poolSet.has(version));
+    .filter((version) => poolSet.has(version))
+    .slice(0, Math.max(0, failedLimit - failedAlreadyReleased));
   const failedSet = new Set(failed);
   const takenSet = new Set(releasedFirst);
   const rest = pool.filter((version) => !takenSet.has(version) && !failedSet.has(version));
@@ -413,7 +415,6 @@ export function releaseOrder(
     const family = familyOf(version);
     membersByFamily.set(family, [...(membersByFamily.get(family) ?? []), version]);
   }
-  const failedLimit = Math.floor(failed.length / 2);
   const chosen: string[] = [];
   if (membersByFamily.size <= 1) {
     chosen.push(
@@ -421,7 +422,7 @@ export function releaseOrder(
       ...draw(rest, Math.min(rest.length, Math.max(0, count - releasedFirst.length)), seed),
     );
   } else {
-    let failedReleased = 0;
+    let failedReleased = failedAlreadyReleased;
     const seenFamilies = new Set<string>();
     for (const version of [...releasedFirst, ...draw(rest, rest.length, seed)]) {
       const family = familyOf(version);

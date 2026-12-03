@@ -2,14 +2,7 @@
 
 Hacky implementations, upstream private-API mirrors, and compatibility workarounds surfaced while auditing all 2,028 non-exempt comments in `src/`. Each comment has been deleted from source; the items below are staged for operator review before filing as GitHub issues (or fixing directly on the stack).
 
-## 1. Rename misleading `src/agent/backends/scrub-env.ts`
-
-- **Location:** `src/agent/backends/scrub-env.ts` (former header comment lines 1–3)
-- **Former excuse:** *"Although this file retains its v1 name, no scrubbing occurs here because child environments are constructed from explicit allow-lists."*
-- **Issue:** The file exports only two type aliases (`EnvValues`, `OptionalEnvValues`) and performs no environment scrubbing. Keeping the v1 filename misleads readers about where environment isolation happens.
-- **Suggested fix:** Move `EnvValues` and `OptionalEnvValues` into `src/sandbox/policy.ts` (or a dedicated env-types module under `src/agent/backends/`) and update imports.
-
-## 2. Remove duplicated private `pi-durable` retry predicate in `src/agent/session.ts`
+## 1. Remove duplicated private `pi-durable` retry predicate in `src/agent/session.ts`
 
 - **Location:** `src/agent/session.ts` (former comment lines 349–352, around `attempt` classification in `sessionHooks`)
 - **Former excuse:** *"Mirrors `generation.js`'s retry predicate (context overflows are never retried) because `pi-durable` 1.5.2 does not expose its decision."*

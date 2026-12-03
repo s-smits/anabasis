@@ -12,19 +12,18 @@ import { basename, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
-import { quoted, shellOn, shellPath, treeBun } from "./host-command.ts";
-import { type Bench, benchesOf, type Host, hostNamed } from "./host-config.ts";
-import type { Env } from "./logins.ts";
 import {
-  logEvents,
-  Misused,
-  namedIn,
-  packOf,
-  readControllers,
-  readNamed,
-  recordsHere,
-  runs,
-} from "./registry.ts";
+  type Bench,
+  benchesOf,
+  type Host,
+  hostNamed,
+  quoted,
+  shellOn,
+  shellPath,
+  treeBun,
+} from "./host-config.ts";
+import type { Env } from "./logins.ts";
+import { logEvents, Misused, namedIn, packOf, readControllers, recordsHere, runs } from "./registry.ts";
 
 interface Step {
   readonly says: string;
@@ -347,7 +346,9 @@ async function planOf(
   const baseline = baselineAsked(values.baseline);
   const env = runtimeProcess.env;
   const settings = settingsOf(run, env, values.bench);
-  const harness = values.harness ?? promoted(logEvents(readNamed(run).path));
+  const harness =
+    values.harness ??
+    promoted(logEvents((await (await import("./snapshots.ts")).readAcross(run, "record")).path));
   if (harness === null) throw new Error(`${run} has promoted no harness: there is nothing to read outside`);
   // A single-letter harness means something only beside `view`, so it needs an explicit `--as` label.
   const label = values.as ?? defaultBenchLabel(harness);

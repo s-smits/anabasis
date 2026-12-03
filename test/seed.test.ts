@@ -16,7 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { EXAMINER_HOMES, restoreHome, snapshotHome } from "../src/examiner/home-store.ts";
+import { EXAMINER_HOMES, restoreHome, snapshotHome } from "../src/examiner/shell.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { capturedExecPath } from "../src/meta/process.ts";

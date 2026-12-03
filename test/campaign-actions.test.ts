@@ -161,6 +161,21 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       note: "",
       froze: H2,
     });
+
+    const owedEvents = [
+      ...manyHeld("t", 6),
+      ev("comparison.started", { session: "g-1", old: STARTER, fresh: H1, starter: STARTER }),
+      ev("comparison.reported", { session: "g-1", old: STARTER, fresh: H1, reading: "step" }),
+      ev("harness.promoted", { harness: H1 }),
+    ];
+    expect(
+      refusedOf(
+        pick(owedEvents, {
+          working: H2,
+          decided: { move: "examine", code: "examine", why: "need new tasks" },
+        }),
+      ),
+    ).toContain("starter comparison");
   });
 
   it("enforces exact frontier OVERLAP_LIMIT refusal, active Examiner guidance, and supply patience bypass", () => {

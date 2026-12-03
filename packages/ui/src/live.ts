@@ -2,7 +2,7 @@
  * One hook an endpoint: each asks the server for one answer of the contract (`models.ts`) with the
  * URL's token and keeps what it last read on screen. The previous answer stays while a refresh runs
  * and when one fails, so a stopped server leaves its last reading beside the error; a read waits
- * for the one before it (`poll.ts`); and a refresh keeps every unchanged part as the same object,
+ * for the one before it (`poll`); and a refresh keeps every unchanged part as the same object,
  * so an unchanged chart is not drawn again (DESIGN.md). Only the campaign list and the selected
  * campaign are polled; a detail is read when its selection changes and when the campaign's last
  * event moves (`since`). An answer to another request than the one asked now is shown as pending
@@ -22,10 +22,28 @@ import {
   type Refusal,
   TOKEN_HEADER,
 } from "./models.ts";
-import { poll } from "./poll.ts";
 import { useRoute } from "./route.ts";
 import { asRecord, isRecord, isString } from "../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
+
+function poll(read: () => Promise<void>, intervalMs: number): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout>;
+  function next(): void {
+    read()
+      .catch((error: unknown) =>
+        console.error("Polling read failed.", error instanceof Error ? error : String(error)),
+      )
+      .finally(() => {
+        if (!stopped) timer = setTimeout(next, intervalMs);
+      });
+  }
+  next();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
 
 export interface Live<Answer> {
   readonly data: Answer | null;

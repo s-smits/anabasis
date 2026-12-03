@@ -116,6 +116,8 @@ describe("the no-quote wall", () => {
     ]);
     expect(two).toEqual(one);
     expect(one?.join("\n")).not.toContain("CANARY");
+    expect(one?.[0]).toContain("## Core rules\n");
+    expect(one?.[0]).not.toMatch(/## Core rules\n\s*## /u);
   });
 
   it("renders scored external benchmark regression joins byte for byte alike without leaking log secrets", () => {

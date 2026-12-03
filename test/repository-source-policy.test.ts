@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { countNonBlank } from "../tools/loc/nonblank-loc.ts";
 import {
   AGENTS_MD_BYTE_CEILING,
   breaches,
   corpus,
+  countNonBlank,
   directionChecked,
   NEW_FILE_CEILING,
   NEW_FUNCTION_CEILING,

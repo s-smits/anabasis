@@ -720,6 +720,19 @@ describe("adversarial draft audit", () => {
       reviewCall({
         verdict: "defects",
         findings: [
+          {
+            kind: "objective-defect",
+            task: "t-1",
+            item: "report",
+            probe: 2,
+            reason: "failed probe with item",
+          },
+        ],
+        summary: "wrong kind for objective-defect with item",
+      }),
+      reviewCall({
+        verdict: "defects",
+        findings: [
           { kind: "objective-defect", task: "t-1", item: "report", probe: 1, reason: "no item scored" },
         ],
         summary: "item on a probe that scored no items",
@@ -788,8 +801,28 @@ describe("adversarial draft audit", () => {
     ]);
     expect(read(s.log).filter(({ kind }) => kind === "referee.refused")).toHaveLength(0);
     const draftRefused = read(s.log).filter(({ kind }) => kind === "referee.draft.refused");
-    expect(draftRefused).toHaveLength(11);
+    expect(draftRefused).toHaveLength(12);
     expect(draftRefused.every(({ data }) => data.pass === 2)).toBe(true);
+    expect(
+      draftRefused.some(
+        ({ data }) =>
+          isString(data.why) &&
+          data.why.includes("has a single scalar objective with no named score items: omit item"),
+      ),
+    ).toBe(true);
+    expect(
+      draftRefused.some(
+        ({ data }) =>
+          isString(data.why) &&
+          data.why.includes("probe 2's changed answer to pass and keep its report score"),
+      ),
+    ).toBe(true);
+    expect(
+      read(s.log).some(
+        ({ kind, data }) =>
+          kind === "referee.call" && isString(data.text) && data.text.includes("[Turn 1 of 36]"),
+      ),
+    ).toBe(true);
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft")).toMatchObject([{ data: { pass: 2 } }]);
     expect(unfinished(read(s.log))).toEqual([]);
     expect(billedBetween(read(s.log), 0)).toBeGreaterThanOrEqual(0);

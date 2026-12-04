@@ -372,7 +372,7 @@ const STALE_LOCK = `stale() {
 const PRUNE_CONTROLLERS = `
 if running="$(ps -axww -o args=)"; then
   if command -v lsof >/dev/null 2>&1; then
-    cwds="$(lsof -a -d cwd -Fn 2>/dev/null)" || cwds=unknown
+    cwds="$(lsof -a -d cwd -Fn -c bun 2>/dev/null)" || cwds=unknown
   elif test -d /proc/self; then
     cwds="$(for cwd in /proc/[0-9]*/cwd; do readlink "$cwd" 2>/dev/null || true; done)"
   else cwds=unknown; fi

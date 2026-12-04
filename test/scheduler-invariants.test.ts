@@ -324,7 +324,14 @@ describe("scheduler decision boundaries", () => {
     ).toBe(12);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 8, level: 0.1, solves: 2 }, practice: 2 }),
-    ).toBe(9);
+    ).toBe(8);
+    expect(
+      tasksToAskFor([...afterPromo, ...manyHeld("post", 12)], {
+        ...PLAN,
+        wanted: { target: 20, level: 0.02, solves: 2 },
+        practice: 6,
+      }),
+    ).toBe(8);
     const underSuppliedPromo = [
       CHECKED,
       ...manyHeld("t", 12),

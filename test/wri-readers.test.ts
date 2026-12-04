@@ -1091,7 +1091,33 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         },
       },
     ];
-    expect(gamingRows(fromFileDraftLog).join("\n")).toContain("checks [none], rules [none]");
+    expect(gamingRows(fromFileDraftLog).join("\n")).toContain("checks [from_file], rules [from_file]");
+    const shapeFaultDropLog: LogEvent[] = [
+      {
+        at: AT,
+        kind: "draft.call",
+        data: {
+          session: "d-1",
+          turn: 1,
+          tool: "draft_exam",
+          args: { rules: [{ id: "r1" }, { id: "r2" }], checks: [{ id: "c1" }] },
+          text: "The draft does not stand. 1 fault:\n- rule r2 has 0 checks, and each rule needs at least one",
+        },
+      },
+      {
+        at: AT,
+        kind: "draft.call",
+        data: {
+          session: "d-1",
+          turn: 2,
+          tool: "draft_exam",
+          args: { rules: [{ id: "r1" }], checks: [{ id: "c1" }] },
+          text: "The draft stands",
+        },
+      },
+    ];
+    expect(gamingRows(shapeFaultDropLog).join("\n")).not.toContain("draft-rule-drop");
+    expect(gamingRows(shapeFaultDropLog).join("\n")).toContain("rules [1]");
     expect(
       overview(unprobedLog).triggers.find((trigger) => trigger.name === "DRAFT AUDIT DEFECTS")?.detail,
     ).toContain("unverified final pass");

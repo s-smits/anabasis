@@ -2,7 +2,7 @@ import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earen
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
-import { endingWith, openingTool } from "../builder/tools.ts";
+import { COMPACTED_OPENING_CUE, endingWith, openingTool } from "../builder/tools.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
@@ -80,7 +80,6 @@ interface Said {
 
 const REREAD =
   "The session's opening message as it read when the host last asked: the record of the campaign's tasks and the limits of that ask. Read it after your context was compacted.";
-export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
 
 const ENDINGS = ["stands", "finished", "supplied", "killed", "wall", "crashed", "turns"] as const;
 function withinBudget(log: string, spent: AbortController): boolean {

@@ -1,5 +1,5 @@
 path	label	source	kind	reason
-tools/runs/pulse.ts	1 -> 2	before?.lines ?? (events.at(-1)?.kind === ENDED ? events.length - 1 : events.length);	presentation	freshFrom only sets which already-written events the first look at an ended run prints in said; seen.lines is log.length either way, so no later look or decision reads it
+tools/runs/pulse.ts	1 -> 2	const from = before?.lines ?? (log.at(-1)?.kind === ENDED ? log.length - 1 : log.length);	presentation	freshFrom only sets which already-written events the first look at an ended run prints in said; seen.lines is log.length either way, so no later look or decision reads it
 tools/runtime/land.ts	> -> >=	if (starts.length > 1) {	presentation	only gates the printed advisory line about proving several native stacks; what is linked, proved or merged is unchanged
 tools/runtime/router/run.ts	20000 -> 20001	const LEAST_CHUNK_MS = 20_000;	equivalent	one millisecond on the chunk floor never changes chunking at test-timing granularity
 src/examiner/reviews.ts	0 -> 1	const num = (value: unknown): number => (isNumber(value) ? value : 0);	equivalent	judge.ts:245-250 always records all four extract counts as numbers, so the zero fallback is never read

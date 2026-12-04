@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { append, LOG_FILE } from "../src/kernel/log.ts";
+import { DAY_MS } from "../src/meta/clock.ts";
 import {
   existsSync,
   lstatSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
@@ -365,12 +367,16 @@ function ablation() {
 }
 
 describe.concurrent("the daily retire's host step", () => {
-  it("takes over what the eval runner has archived once the copy here matches it, and leaves every other campaign there", async () => {
+  it("takes over what a runner has archived after seven days, or at once on an eval runner, and leaves every other campaign there", async () => {
     const { made, there, resting, here, listed } = ablation();
+    const stale = listed("stale", there);
+    const eightDaysAgo = new Date(Date.now() - 8 * DAY_MS);
+    utimesSync(there("stale", LOG_FILE), eightDaysAgo, eightDaysAgo);
     const ahead = listed("ahead", there);
     const env = {
       FAKE_CATALOGUE: JSON.stringify([
         listed("over", there),
+        stale,
         listed("resting", resting),
         listed("kept", there, { kept: true }),
         { ...ahead, bytes: ahead.bytes - 1 },
@@ -391,10 +397,20 @@ describe.concurrent("the daily retire's host step", () => {
     expect([existsSync(there("over")), existsSync(here("runner", "over"))]).toEqual([true, false]);
     expect((await sweep({ EVAL_RUNNER: benchOn(undefined) })).code).toBe(0);
     expect([existsSync(there("over")), existsSync(here("runner", "over", LOG_FILE))]).toEqual([true, true]);
-    const unknown = await sweep({ EVAL_RUNNER: benchOn("nowhere") });
+    expect(readFileSync(here("here", "stale", "memory/note.txt"), "utf8")).toBe("kept");
+    expect([existsSync(there("stale")), existsSync(here("runner", "stale"))]).toEqual([false, false]);
+    const afterStale = {
+      FAKE_CATALOGUE: JSON.stringify([
+        listed("over", there),
+        listed("resting", resting),
+        listed("kept", there, { kept: true }),
+        { ...ahead, bytes: ahead.bytes - 1 },
+      ]),
+    };
+    const unknown = await sweep({ ...afterStale, EVAL_RUNNER: benchOn("nowhere") });
     expect([unknown.code, unknown.err.includes("no host nowhere")]).toEqual([1, true]);
 
-    const taken = await sweep({ EVAL_RUNNER: benchOn("runner") });
+    const taken = await sweep({ ...afterStale, EVAL_RUNNER: benchOn("runner") });
     expect(readFileSync(here("here", "over", "memory/note.txt"), "utf8")).toBe("kept");
     expect([existsSync(there("over")), existsSync(here("runner", "over"))]).toEqual([false, false]);
     for (const [name, at] of [

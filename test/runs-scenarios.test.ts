@@ -157,7 +157,7 @@ describe.concurrent("fleet workflows", () => {
     const target = join(made.root, "substitute");
     mkdirSync(target);
     symlinkSync(target, join(made.root, `ana-ssh-${String(process.getuid?.() ?? process.pid)}`));
-    const result = await made.runScriptAsync(CLI, ["hosts", "--health"], { ANA_TEST_TMPDIR: made.root });
+    const result = await made.runScriptAsync(CLI, ["hosts"], { ANA_TEST_TMPDIR: made.root });
     expect(result.code).toBe(1);
     expect(result.err).toContain("control directory must be private");
     expect(made.recorded().some((call) => call.tool === "ssh")).toBe(false);

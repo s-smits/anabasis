@@ -28,11 +28,9 @@ import {
   resetOf,
   servedByClaude,
 } from "./claude.ts";
-import { CODEX_AUTH, codexAuthFile, codexCredential } from "./codex-auth.ts";
+import { codexAuthFile, codexCredential } from "./codex-auth.ts";
 import { durableCompactionMode } from "./compaction.ts";
 import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";
-
-export { CODEX_AUTH };
 
 export const CODEX = "openai-codex";
 const LOCAL = "local";

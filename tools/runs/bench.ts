@@ -571,11 +571,11 @@ export function formatCriteria(
   return passed === null || total === null ? "?/?" : `${String(passed)}/${String(total)}`;
 }
 
-export function isBaselineArmName(arm: string): boolean {
+function isBaselineArmName(arm: string): boolean {
   return BASELINE_PREFIXES.some((prefix) => arm.startsWith(prefix));
 }
 
-export function baselineCandidates(byArm: ReadonlyMap<string, readonly unknown[]>, label: string): string[] {
+function baselineCandidates(byArm: ReadonlyMap<string, readonly unknown[]>, label: string): string[] {
   return BASELINE_PREFIXES.map((prefix) => `${prefix}${label}`).filter((candidate) => byArm.has(candidate));
 }
 
@@ -584,7 +584,7 @@ export function conditionOf(raw: JsonObject): string {
   return isString(raw.judgeEffort) ? `${runtime}, judged at ${raw.judgeEffort}` : runtime;
 }
 
-export function runtimeOfFile(file: string): string | null {
+function runtimeOfFile(file: string): string | null {
   try {
     const raw = asRecord(capturedJsonParse(readFileSync(file, "utf8")));
     if (raw === null) return null;
@@ -655,7 +655,7 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
   };
 }
 
-export function judgedFilesByArm(store: string): Map<string, readonly string[]> {
+function judgedFilesByArm(store: string): Map<string, readonly string[]> {
   const root = join(store, "judged");
   if (!existsSync(root)) return new Map();
   const arms = readdirSync(root, { withFileTypes: true })

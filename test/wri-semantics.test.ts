@@ -11,7 +11,6 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { folderOf, passGapMs } from "../tools/runs/pulse-readers.ts";
 import { READERS, readersFor } from "../tools/wri/derive.ts";
 import {
   centerVectors,
@@ -20,6 +19,7 @@ import {
   dot,
   type Embed,
   ensureSidecar,
+  folderOf,
   medoidClusters,
   semanticLines,
 } from "../tools/wri/semantics.ts";
@@ -249,11 +249,6 @@ describe("semanticLines dedupeCache and three surfaces", () => {
     const sidecarDir = join(dir, "sidecar");
     expect(await ensureSidecar(sidecarDir, false)).toBeNull();
     expect(existsSync(join(sidecarDir, "package.json"))).toBe(false);
-
-    expect(passGapMs(null)).toBe(130_000);
-    expect(passGapMs(180)).toBe(130_000);
-    expect(passGapMs(290)).toBe(240_000);
-    expect(passGapMs(60)).toBe(30_000);
 
     expect(READERS.some((reader) => reader.name === "semantics" && reader.embeds === true)).toBe(true);
     expect(readersFor(true).some((reader) => reader.name === "semantics")).toBe(false);

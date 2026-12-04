@@ -15,8 +15,11 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { countBy } from "#src/meta/tally.ts";
-import { folderOf, storeOf } from "#tools/runs/pulse-readers.ts";
+import { mainTree } from "#src/meta/git.ts";
 import { indexOf, text } from "./folds.ts";
+
+const storeOf = (cwd: string): string => join(mainTree(cwd), ".ana", "pulse", "moments");
+export const folderOf = (store: string, log: string): string => join(store, sha256(log).slice(0, 16));
 
 export type Embed = (texts: readonly string[]) => Promise<readonly Float32Array[]>;
 

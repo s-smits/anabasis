@@ -5,7 +5,16 @@
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
-import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "#src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
 import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
@@ -83,6 +92,23 @@ export const archiveOf = (repo: string, ...parts: readonly string[]) =>
   join(mainTree(repo), ARCHIVE, ...parts);
 
 export const fileStat = (path: string) => statSync(path, { throwIfNoEntry: false });
+
+export function remember(file: string, text: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const beside = `${file}.${String(runtimeProcess.pid)}.tmp`;
+  writeFileSync(beside, text);
+  renameSync(beside, file);
+}
+
+export async function withinDeadline<T>(ask: Promise<T>, ms: number): Promise<T | null> {
+  const late = Promise.withResolvers<null>();
+  const timer = setTimeout(() => late.resolve(null), Math.max(0, ms));
+  try {
+    return await Promise.race([ask, late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Linux lists a folder's names unsorted, so the archive would read in another order there than on macOS. */
 const listed = (dir: string) => (fileStat(dir)?.isDirectory() === true ? readdirSync(dir).toSorted() : []);
@@ -258,13 +284,23 @@ export function processes(table = runTextSyncOrThrow(["ps", "-axo", "pid=,args="
   if (existsSync("/proc/self/cwd")) {
     return found.map(({ pid: id, args }) => ({ pid: Number(id), cwd: cwdOf(id), args }));
   }
-  // lsof exits 1 when a process left between the two reads, so its answer is read as given.
+  const needCwd = found.filter(({ args }) => writesCampaign(args));
   const cwds = new Map<string, string>();
-  let pid = "";
-  const listing = runSync(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", found.map((row) => row.pid).join(",")]);
-  for (const line of decodeOutput(listing.stdout).split("\n")) {
-    if (line.startsWith("p")) pid = line.slice(1);
-    if (line.startsWith("n")) cwds.set(pid, line.slice(1));
+  if (needCwd.length > 0) {
+    let pid = "";
+    const listing = runSync([
+      "lsof",
+      "-a",
+      "-d",
+      "cwd",
+      "-Fpn",
+      "-p",
+      needCwd.map((row) => row.pid).join(","),
+    ]);
+    for (const line of decodeOutput(listing.stdout).split("\n")) {
+      if (line.startsWith("p")) pid = line.slice(1);
+      if (line.startsWith("n")) cwds.set(pid, line.slice(1));
+    }
   }
   return found.map(({ pid: id, args }) => ({ pid: Number(id), cwd: cwds.get(id) ?? "", args }));
 }
@@ -323,6 +359,7 @@ const CONTROLLERS = "ana-code";
 const PREPARE_MS = 300_000;
 const CONTROLLER_TTL_MS = 60_000;
 const warnedReadCommit = new Set<string>();
+let cachedReadCommit: string | undefined;
 const preparing = new Map<string, { until: number; promise: Promise<Host | null> }>();
 
 const STALE_LOCK = `stale() {
@@ -358,6 +395,7 @@ export const controllersOf = (repo: string) =>
   join(gitText(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"), CONTROLLERS);
 
 function readCommit(): string {
+  if (cachedReadCommit !== undefined) return cachedReadCommit;
   const repo = import.meta.dir;
   const head = gitText(repo, "rev-parse", "HEAD");
   const tips = gitText(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes")
@@ -369,7 +407,12 @@ function readCommit(): string {
     warn(`remote reads use published ancestor ${commit.slice(0, 9)} of HEAD ${head.slice(0, 9)}`);
     warnedReadCommit.add(head);
   }
+  cachedReadCommit = commit;
   return commit;
+}
+
+export function controllerPrep(host: Host): string {
+  return preparation(host, readCommit(), "cached");
 }
 
 export function publishedAt(tree: string, revision: string): string {

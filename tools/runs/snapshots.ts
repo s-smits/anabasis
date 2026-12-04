@@ -9,7 +9,7 @@
  */
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
-import { CODEX_AUTH } from "#src/agent/backends/models.ts";
+import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
 import { LOG_FILE, read as readLog, truncatePartial } from "#src/kernel/log.ts";
@@ -46,6 +46,7 @@ import {
   ARCHIVE,
   archiveOf,
   CLI,
+  controllerPrep,
   fileStat,
   HERE,
   keepers,
@@ -54,7 +55,6 @@ import {
   originals,
   processes,
   readable,
-  readControllers,
   readNamed,
   recordsHere,
   type Run,
@@ -530,7 +530,12 @@ export function carriedTo(host: Host): Readonly<Record<string, string>> {
   return Object.fromEntries(sent);
 }
 
-function scriptCommand(host: Host, script: string, args: readonly string[]): string[] {
+function scriptCommand(
+  host: Host,
+  script: string,
+  args: readonly string[],
+  mode: "prepared" | "configured" = "prepared",
+): string[] {
   if (
     !/^(tools|\.claude\/skills)\//.test(script) ||
     script.split("/").some((part) => part === ".." || part === "")
@@ -540,9 +545,11 @@ function scriptCommand(host: Host, script: string, args: readonly string[]): str
   const runtime = host.prepared === true ? host : configuredRuntime(host);
   const env = (runtime.envFiles ?? []).map((file) => ` --env-file=${shellPath(file)}`).join("");
   const carried = Object.entries(carriedTo(host)).map(([key, value]) => `${key}=${quoted(value)} `);
+  const enter =
+    mode === "prepared" && host.prepared !== true ? controllerPrep(host) : `cd ${shellPath(host.tree)}`;
   return sshScript(
     host,
-    `cd ${shellPath(host.tree)}\n${carried.join("")}ANA_HOP=1 ${treeBun(runtime.bun)}${env} ${quoted(script)} ${args.map(quoted).join(" ")}`,
+    `${enter}\n${carried.join("")}ANA_HOP=1 ${treeBun(runtime.bun)}${env} ${quoted(script)} ${args.map(quoted).join(" ")}`,
   );
 }
 
@@ -552,9 +559,7 @@ export async function verbOn(host: Host, args: readonly string[]): Promise<numbe
 
 export async function scriptOn(host: Host, script: string, args: readonly string[]): Promise<number> {
   const io = { stdin: "inherit", stdout: "inherit", stderr: "inherit" } as const;
-  const ready = host.prepared === true ? host : (await readControllers([host]))[0];
-  if (ready === null || ready === undefined) return 1;
-  return await capturedSpawn(scriptCommand(ready, script, args), io).exited;
+  return await capturedSpawn(scriptCommand(host, script, args, "prepared"), io).exited;
 }
 
 export async function on(args: readonly string[]): Promise<void> {
@@ -566,17 +571,9 @@ export async function hosts(args: readonly string[]): Promise<void> {
   const all = hostsOf();
   if (all.length === 0) console.log("no host: ANA_HOSTS names none in this environment");
   const started = performance.now();
-  const ready = await readControllers(all);
   await Promise.all(
-    all.map(async (host, index) => {
-      const controller = ready[index];
-      if (controller === null || controller === undefined) {
-        console.log(
-          `${host.name}: controller unavailable (${((performance.now() - started) / 1000).toFixed(1)} s)`,
-        );
-        return;
-      }
-      const said = await runCaptured(scriptCommand(controller, CLI, ["status", ...args]), {
+    all.map(async (host) => {
+      const said = await runCaptured(scriptCommand(host, CLI, ["status", ...args], "prepared"), {
         timeout: HOST_MS,
       });
       const late =
@@ -632,14 +629,9 @@ export async function askedScript(
   mode: "prepared" | "configured" = "prepared",
 ): Promise<{ host: Host; lines: string[] | null; elapsedMs: number }[]> {
   const started = performance.now();
-  const ready = mode === "configured" ? all : await readControllers(all);
   return await Promise.all(
-    all.map(async (host, index) => {
-      const controller = ready[index];
-      if (controller === null || controller === undefined) {
-        return { host, lines: null, elapsedMs: Math.round(performance.now() - started) };
-      }
-      const { stdout, exitCode, signal } = await runCaptured(scriptCommand(controller, script, args), {
+    all.map(async (host) => {
+      const { stdout, exitCode, signal } = await runCaptured(scriptCommand(host, script, args, mode), {
         timeout: HOST_MS,
       });
       const elapsedMs = Math.round(performance.now() - started);
@@ -681,8 +673,9 @@ export async function holders(
 }
 
 export async function routed(verb: string, args: readonly string[]): Promise<Routes> {
-  const here = new Set(runs().map(({ name }) => name));
   const names = args.includes("--here") ? [] : namedIn(verb, args);
+  if (names.length === 0) return { here: args, away: [] };
+  const here = new Set(runs().map(({ name }) => name));
   const held = await holders(names, here);
   const duplicate = names.find((name) => here.has(name) && held.has(name));
   if (duplicate !== undefined) throw new Error(`${duplicate}: more than one original campaign`);

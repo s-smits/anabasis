@@ -368,9 +368,9 @@ export async function runAuditSession(given: {
       stops: [deadline, reader.kill],
     });
     const error = deadline.aborted ? null : (turns.at(-1)?.errorMessage ?? null);
-    const refused = error !== null && spent.billed === 0;
     if (
-      !refused ||
+      error === null ||
+      over() ||
       !(await waitOut(log, error, undefined, new Date(), reader.kill)) ||
       reader.kill?.aborted === true
     ) {

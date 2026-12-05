@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import { claudeExecutable } from "../src/agent/backends/claude.ts";
+import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
 import { codexAuthStatus } from "../src/agent/backends/codex-auth.ts";
 import { type BackendOptions, backends, compactionMode, retryPolicy } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
@@ -209,6 +209,84 @@ describe("the three backends", () => {
       expect(turn?.model).toBe(served ?? null);
       expect(turn?.usage).toMatchObject({ input: 7, output: 4, cacheRead: 3, reasoning: 2 });
       served = undefined;
+    }
+  });
+
+  it("carries Codex reset times from stream error events and 429 headers onto errorMessage", async () => {
+    const models = backends(options);
+    const model = models.getModel("openai-codex", "gpt-6.2-sol");
+    if (model === undefined) throw new Error("gpt-6.2-sol is missing");
+    const resetUnix = 1_791_811_800;
+    const expectedIso = new Date(resetUnix * 1000).toISOString();
+    const cases: readonly { readonly make: () => Response; readonly check: (msg: string) => void }[] = [
+      {
+        make: () =>
+          new Response(
+            `data: ${JSON.stringify({
+              type: "error",
+              error: {
+                type: "usage_limit_reached",
+                message: "The usage limit has been reached",
+                resets_at: resetUnix,
+              },
+            })}\n\n`,
+            { headers: { "Content-Type": "text/event-stream" } },
+          ),
+        check: (msg) => {
+          expect(msg).toContain("The usage limit has been reached");
+          expect(resetOf(msg, new Date("2026-10-12T10:00:00Z"))?.toISOString()).toBe(expectedIso);
+        },
+      },
+      {
+        make: () =>
+          new Response(
+            `data: ${JSON.stringify({
+              type: "response.failed",
+              response: {
+                error: {
+                  code: "usage_limit_reached",
+                  message: "The usage limit has been reached",
+                  resets_in_seconds: 5400,
+                },
+              },
+            })}\n\n`,
+            { headers: { "Content-Type": "text/event-stream" } },
+          ),
+        check: (msg) => {
+          const parsed = resetOf(msg, new Date());
+          expect(parsed).not.toBeNull();
+          expect((parsed?.getTime() ?? 0) - Date.now()).toBeGreaterThan(5_000_000);
+        },
+      },
+      {
+        make: () =>
+          Response.json(
+            {
+              error: {
+                code: "usage_limit_reached",
+                message: "The usage limit has been reached",
+                plan_type: "plus",
+              },
+            },
+            {
+              status: 429,
+              headers: {
+                "x-codex-primary-reset-at": String(resetUnix),
+              },
+            },
+          ),
+        check: (msg) => {
+          expect(resetOf(msg, new Date("2026-10-12T10:00:00Z"))?.toISOString()).toBe(expectedIso);
+        },
+      },
+    ];
+    for (const entry of cases) {
+      const fetch: typeof globalThis.fetch = Object.assign(async () => entry.make(), {
+        preconnect: globalThis.fetch.preconnect,
+      });
+      const result = await models.stream(model, { messages: [] }, { transport: "sse", fetch }).result();
+      expect(result.stopReason).toBe("error");
+      entry.check(result.errorMessage ?? "");
     }
   });
 });

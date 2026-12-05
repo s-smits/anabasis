@@ -530,13 +530,10 @@ describe("what the probes find each input does (probeReading)", () => {
         world.hidden !== "same" &&
         world.hidden !== "valid" &&
         world.hidden !== "non-result");
-    const flatScalar =
-      world.judge === "code" && hasPassProbe && world.task === "bound" && world.hidden !== "objective";
     return [
       ...(world.task === "unbound" ? IDS.map((id) => `fault unbound ex-00${String(id)}`) : []),
       ...(hiddenBlind ? [judged ? "note hidden" : "fault hidden"] : []),
       ...(world.files === "unread" ? ["fault files"] : []),
-      ...(flatScalar ? ["note flat objective"] : []),
       ...(world.judge === "mixed" && !hasPassProbe ? ["note unprobed acc"] : []),
     ].toSorted();
   };
@@ -558,7 +555,6 @@ describe("what the probes find each input does (probeReading)", () => {
       "fault files",
       "fault hidden",
       "fault unbound",
-      "note flat",
       "note hidden",
       "note unprobed",
     ]);
@@ -701,7 +697,6 @@ describe("the edges each probe turns on", () => {
     expect(kindsOf(blind).filter((kind) => TAGGED.test(kind))).toEqual([
       "fault hidden",
       "fault unbound ex-001",
-      "note flat objective",
     ]);
   });
 });

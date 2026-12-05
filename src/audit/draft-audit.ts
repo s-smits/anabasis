@@ -384,7 +384,10 @@ function reproduces(
 
 export async function replayDraftProbes(
   prior: PriorAudit,
-  target: Pick<DraftAuditCase, "contract" | "verify" | "tasks" | "controls"> & { readonly log?: string },
+  target: Pick<DraftAuditCase, "contract" | "verify" | "tasks" | "controls"> & {
+    readonly log?: string;
+    readonly laterProbedTasks?: ReadonlySet<string>;
+  },
 ): Promise<{
   readonly stillBroken: readonly string[];
   readonly verifiedFixed: readonly string[];
@@ -407,9 +410,14 @@ export async function replayDraftProbes(
       unverified.push(`${formatted} (replay skipped: recorded probe #${String(finding.probe)} missing)`);
       continue;
     }
-    const task = row.taskDigest === undefined ? byTask.get(finding.task) : byDigest.get(row.taskDigest);
-    if (task === undefined && row.taskDigest !== undefined && byTask.has(finding.task)) {
-      unverified.push(`${formatted} (replay skipped: example task ${finding.task} changed in this revision)`);
+    const current = byTask.get(finding.task);
+    const task = row.taskDigest === undefined ? current : byDigest.get(row.taskDigest);
+    if (task === undefined && row.taskDigest !== undefined && current !== undefined) {
+      if (target.laterProbedTasks?.has(`${finding.task}:${taskContentDigest(current)}`) !== true) {
+        unverified.push(
+          `${formatted} (replay skipped: example task ${finding.task} changed in this revision)`,
+        );
+      }
       continue;
     }
     const control = task === undefined ? undefined : controls.get(task.taskId);

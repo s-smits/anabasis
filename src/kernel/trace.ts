@@ -170,6 +170,9 @@ export function askedOf(events: readonly LogEvent[]): Map<string, string> {
   return asked;
 }
 
+export const sameServedModel = (served: string, wanted: string): boolean =>
+  served === wanted || served.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u, "") === wanted;
+
 export function degradations(events: readonly LogEvent[], from = 0): Degradation[] {
   const asked = askedOf(events);
   const openings = eventsOf(events, "campaign.opened").flatMap(({ index, event: { data } }) => {
@@ -186,7 +189,7 @@ export function degradations(events: readonly LogEvent[], from = 0): Degradation
       (each.seat === "referee" ? openings.findLast((opening) => opening.index <= index)?.model : undefined);
     if (seat === undefined) continue;
     const wanted = seat.slice(seat.indexOf("/") + 1);
-    if (each.model === wanted || each.model.replace(/-\d{8}$/u, "") === wanted) continue;
+    if (sameServedModel(each.model, wanted)) continue;
     const key = `${each.id}\u0000${each.model}`;
     const was = rows.get(key);
     rows.set(key, {

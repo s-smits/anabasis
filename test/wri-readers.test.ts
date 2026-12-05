@@ -494,6 +494,62 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
       {
         at: AT,
+        kind: "exam.call",
+        data: { session: "x-2", turn: 2, tool: "try_answer", args: {}, text: "ok 1", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: { session: "x-2", turn: 2, tool: "try_answer", args: {}, text: "ok 2", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: { session: "x-2", turn: 2, tool: "try_answer", args: {}, text: "ok 3", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: {
+          session: "x-2",
+          turn: 2,
+          tool: "try_answer",
+          args: {},
+          text: "ok 4\n\nTurn 2 of 80; 1 minute used.\n\nContext compacted. Opening record and limits for this ask:\n\nrecord",
+          isError: false,
+          ms: 1,
+        },
+      },
+      {
+        at: AT,
+        kind: "exam.compacted",
+        data: { session: "x-3", tokensBefore: 90_000, seconds: 5, usages: [] },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: { session: "x-3", turn: 1, tool: "try_answer", args: {}, text: "ok", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.compacted",
+        data: { session: "x-3", tokensBefore: 95_000, seconds: 5, usages: [] },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: {
+          session: "x-3",
+          turn: 2,
+          tool: "try_answer",
+          args: {},
+          text: "Turn 2 of 80; 2 minutes used.\n\nContext compacted. Opening record and limits for this ask:\n\nrecord",
+          isError: false,
+          ms: 1,
+        },
+      },
+      {
+        at: AT,
         kind: "solve.compacted",
         data: { solve: "s1", tokensBefore: 80_000, seconds: 4, usages: [] },
       },
@@ -555,6 +611,8 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(byName("EXAMINER ZERO YIELD")[0]).toMatchObject({ lane: TRIGGERS["EXAMINER ZERO YIELD"] });
     expect(byName("EXAMINER ZERO YIELD")[0]?.detail).toContain("x-2");
     expect(byName("EXAMINER COMPACTED")[0]).toMatchObject({ lane: TRIGGERS["EXAMINER COMPACTED"] });
+    expect(byName("EXAMINER COMPACTED")[0]?.detail).toContain("x-2: 1 compaction, read_opening 1");
+    expect(byName("EXAMINER COMPACTED")[0]?.detail).toContain("x-3: 2 compactions, read_opening 1");
     expect(byName("SOLVER COMPACTED")[0]).toMatchObject({ lane: TRIGGERS["SOLVER COMPACTED"] });
     expect(byName("INTERRUPTED HANDOVER")[0]).toMatchObject({ lane: TRIGGERS["INTERRUPTED HANDOVER"] });
     expect(byName("INTERRUPTED HANDOVER")[0]?.detail).toContain("b-4 after b-3 (killed)");

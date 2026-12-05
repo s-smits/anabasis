@@ -1632,22 +1632,17 @@ describe("the scored set", () => {
     expect(drawn(released, 4)).toEqual(["v7"]);
   });
 
-  it("takes tasks held out since the last comparison first, then older uncompared tasks, then previously drawn tasks by hash", () => {
+  it("takes the tasks held out since the last comparison began first within an epoch, then the rest by hash", () => {
     const first = drawn(heldOut(held), 4);
-    const undrawn = held.filter((version) => !first.includes(version));
     const started = { at, kind: "comparison.started", data: { session: "g-1", tasks: first } } as const;
     const written = ["v7", "v8", "v9"];
     const events: LogEvent[] = [...heldOut(held), started, ...heldOut(written)];
     const next = drawn(events, 4);
     expect(next.slice(0, 3).toSorted()).toEqual(written);
-    expect(undrawn).toContain(next[3] ?? "");
-    expect(drawn(events, 5).slice(3).toSorted()).toEqual(undrawn.toSorted());
-    expect(
-      drawn(
-        [...events, { ...started, data: { session: "g-2", tasks: [...first, ...undrawn, ...written] } }],
-        9,
-      ),
-    ).toEqual(drawn(heldOut([...held, ...written]), 9));
+    expect(next.slice(3)).toEqual(drawn(heldOut(held), 1));
+    expect(drawn([...events, { ...started, data: { session: "g-2", tasks: next } }], 9)).toEqual(
+      drawn(heldOut([...held, ...written]), 9),
+    );
   });
 
   it("takes the families in turn, one at most two in five of the set where three or more are held, unless the others cannot fill it", () => {
@@ -1696,32 +1691,13 @@ describe("the scored set", () => {
     } as const;
     const samePool: LogEvent[] = [...base, started, reportedNoStep];
     expect(frontierOverlap(samePool, 5, "contract-a", "S")).toEqual({
-      ratio: 0.8,
-      overlap: 4,
-      total: 5,
-      priorSession: "g-1",
-    });
-    const fullPoolBase = heldOut(held.slice(0, 5));
-    const fullPicked = scoredSet(fullPoolBase, 5, "contract-a");
-    expect(
-      frontierOverlap(
-        [
-          ...fullPoolBase,
-          { ...started, data: { ...started.data, tasks: fullPicked.tasks } },
-          { ...reportedNoStep, data: { ...reportedNoStep.data, versions: fullPicked.tasks } },
-        ],
-        5,
-        "contract-a",
-        "S",
-      ),
-    ).toEqual({
       ratio: 1,
       overlap: 5,
       total: 5,
       priorSession: "g-1",
     });
     const withTwoFresh = frontierOverlap([...samePool, ...heldOut(["n1", "n2"])], 5, "contract-a", "S");
-    expect(withTwoFresh).toMatchObject({ overlap: 2, total: 5, priorSession: "g-1" });
+    expect(withTwoFresh).toMatchObject({ overlap: 3, total: 5, priorSession: "g-1" });
     expect(withTwoFresh?.ratio).toBeLessThan(OVERLAP_LIMIT);
     expect(
       frontierOverlap([...samePool, ...heldOut(["n1", "n2", "n3", "n4", "n5"])], 5, "contract-a", "S"),

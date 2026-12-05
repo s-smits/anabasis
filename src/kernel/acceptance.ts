@@ -136,37 +136,9 @@ function doNothingAnswer(
   return handler === undefined ? null : handler(held, smallest);
 }
 
-function flatRubricNotes(
-  brief: Brief,
-  verdicts: readonly { readonly taskId: string; readonly verdict: Verdict }[],
-): Finding[] {
-  const obj = codeObjective(brief.objective);
-  if (obj === undefined) return [];
-  if (obj.items === undefined) {
-    const rule = objectiveRuleOf(obj);
-    if (rule === undefined) return [];
-    const byTask = Map.groupBy(verdicts, ({ taskId }) => taskId);
-    const groups = [...byTask.values()]
-      .map((rows) =>
-        rows.flatMap(({ verdict }) => {
-          const value = objectiveOf(verdict);
-          return value === null ? [] : [value];
-        }),
-      )
-      .filter((seen) => seen.length >= 2);
-    if (groups.length === 0) return [];
-    const moved = groups.some((seen) =>
-      seen.some((value) => seen.some((other) => Math.abs(gainOver(rule, value, other)) >= GAP_FLOOR)),
-    );
-    const sample = groups[0]?.[0];
-    const total = groups.reduce((sum, seen) => sum + seen.length, 0);
-    return when(!moved, {
-      key: "flat:objective",
-      text: `Scalar objective varied by < ${FLOOR} (near ${String(sample)}) across ${String(total)} per-task probes. Fix: ensure objective discriminates quality across controls and perturbations.`,
-    });
-  }
-  return obj.items.flatMap(({ id }) => {
-    const seen = verdicts.flatMap(({ verdict }) => {
+function flatRubricNotes(brief: Brief, verdicts: readonly Verdict[]): Finding[] {
+  return (codeObjective(brief.objective)?.items ?? []).flatMap(({ id }) => {
+    const seen = verdicts.flatMap((verdict) => {
       const value = scoresOf(verdict)?.[id];
       return value === undefined ? [] : [value];
     });
@@ -247,8 +219,7 @@ async function probeReading(
   ]);
 
   const byRun = Map.groupBy(swaps, ({ run }) => run);
-  const probeEntries = [swaps, hidden, stripped].flat();
-  const verdicts = probeEntries.map(({ verdict }) => verdict);
+  const verdicts = [swaps, hidden, stripped].flat().map(({ verdict }) => verdict);
   const probeFaults = (
     [
       ["task-swap", swaps],
@@ -291,10 +262,7 @@ async function probeReading(
     ],
     notes: [
       ...(verdicts.some(({ kind }) => kind === "pass")
-        ? flatRubricNotes(brief, [
-            ...accepted.map(({ taskId, verdicts: [first] }) => ({ taskId, verdict: first })),
-            ...probeEntries.map(({ run: { taskId }, verdict }) => ({ taskId, verdict })),
-          ])
+        ? flatRubricNotes(brief, [...accepted.map(({ verdicts: [first] }) => first), ...verdicts])
         : accepted.length === 0
           ? []
           : (codeObjective(brief.objective)?.items ?? []).map(({ id }) => ({

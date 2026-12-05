@@ -332,15 +332,22 @@ function rereadAfter(
   seat: string,
   id: string,
   after: number,
+  until = Infinity,
 ): "yes" | "no" | "end" {
   const next = traces.filter(
     (each): each is Call =>
-      each.part === "call" && each.seat === seat && each.id === id && each.index > after,
+      each.part === "call" &&
+      each.seat === seat &&
+      each.id === id &&
+      each.index > after &&
+      each.index < until,
   );
   if (next.length === 0) return "end";
-  return next
-    .slice(0, REREAD_WINDOW)
-    .some((call) => call.tool === "read_opening" || call.text.includes(COMPACTED_OPENING_CUE))
+  const firstTurn = next[0]?.turn ?? null;
+  const window = next.filter(
+    (call, offset) => offset < REREAD_WINDOW || (firstTurn !== null && call.turn === firstTurn),
+  );
+  return window.some((call) => call.tool === "read_opening" || call.text.includes(COMPACTED_OPENING_CUE))
     ? "yes"
     : "no";
 }
@@ -357,10 +364,14 @@ function endBilled(events: readonly LogEvent[], seat: string, id: string): numbe
 function compactionSection(events: readonly LogEvent[], traces: readonly Traced[]): string[] {
   const compactions = traces.filter((each) => each.part === "compacted");
   if (compactions.length === 0) return ["compactions: none on record"];
-  const annotated = compactions.map((each) => ({
-    each,
-    reread: each.seat === "solve" ? "n/a" : rereadAfter(traces, each.seat, each.id, each.index),
-  }));
+  const bySeat = Map.groupBy(compactions, ({ seat, id }) => `${seat}:${id}`);
+  const annotated = compactions.map((each) => {
+    const until = bySeat.get(`${each.seat}:${each.id}`)?.find(({ index }) => index > each.index)?.index;
+    return {
+      each,
+      reread: each.seat === "solve" ? "n/a" : rereadAfter(traces, each.seat, each.id, each.index, until),
+    };
+  });
   const lines = annotated.map(({ each, reread }) => {
     const data: JsonObject = events[each.index]?.data ?? {};
     const tokens = isNumber(data.tokensBefore) ? data.tokensBefore.toLocaleString("en-US") : NOT_RECORDED;
@@ -453,19 +464,21 @@ function handoverSection(events: readonly LogEvent[]): string[] {
 
 export function continuityTriggers(log: Index): Trigger[] {
   const compactions = log.traces.filter((each) => each.part === "compacted");
-  const buildCompacted = countBy(
+  const buildGroups = Map.groupBy(
     compactions.filter((each) => each.seat === "build"),
-    (each) => each.id,
+    ({ id }) => id,
   );
   const buildTurns = countBy(log.of("build.turn"), (data) => text(data.session));
-  const buildLines = log.builds.flatMap(({ session, calls }) => {
-    const times = buildCompacted[session] ?? 0;
-    const opened = calls.filter((call) => call.tool === "read_opening").length;
-    return times === 0
-      ? []
-      : [
-          `${session}: ${plural(times, "compaction")} in ${plural(buildTurns[session] ?? 0, "turn")}, read_opening ${String(opened)}`,
-        ];
+  const buildLines = log.builds.flatMap(({ session }) => {
+    const rows = buildGroups.get(session) ?? [];
+    if (rows.length === 0) return [];
+    const opened = rows.filter(
+      (each, offset) =>
+        rereadAfter(log.traces, "build", session, each.index, rows[offset + 1]?.index) === "yes",
+    ).length;
+    return [
+      `${session}: ${plural(rows.length, "compaction")} in ${plural(buildTurns[session] ?? 0, "turn")}, read_opening ${String(opened)}`,
+    ];
   });
   const examGroups = Map.groupBy(
     compactions.filter((each) => each.seat === "exam" || each.seat === "draft"),
@@ -473,8 +486,8 @@ export function continuityTriggers(log: Index): Trigger[] {
   );
   const examLines = [...examGroups].map(([key, rows]) => {
     const [seat = "", id = ""] = key.split(":");
-    const opened = log.traces.filter(
-      (each) => each.part === "call" && each.seat === seat && each.id === id && each.tool === "read_opening",
+    const opened = rows.filter(
+      (each, offset) => rereadAfter(log.traces, seat, id, each.index, rows[offset + 1]?.index) === "yes",
     ).length;
     return `${id}: ${plural(rows.length, "compaction")}, read_opening ${String(opened)}`;
   });

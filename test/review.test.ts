@@ -527,7 +527,7 @@ describe("rejection adjudication and evidence gates", () => {
         ruling({
           ruling: "solver-fail",
           rule: "R1",
-          field: "file:report.txt",
+          field: "file:deliverables/report.txt",
           reason: "The report.",
           probes: [2],
         }),
@@ -553,9 +553,46 @@ describe("rejection adjudication and evidence gates", () => {
       }),
     );
     expect(fileFinding).toMatchObject({ ruling: "solver-fail", field: "file:report.txt", probes: [2] });
+    expect(read(s.log).filter(({ kind }) => kind === "referee.refused")).toHaveLength(1);
     expect(seen.slice(0, 2)).toEqual([textFile, textFile]);
     expect(s.sent[0]).toContain("reads file:$");
     expect(s.sent[0]).not.toContain("YmFk");
+
+    const nestedFile: AnswerFile[] = [{ path: "deliverables/report.txt", base64: "YmFk", text: "bad" }];
+    const nested = setup(
+      [
+        callTool("write", { path: "work/deliverables/deliverables/report.txt", content: "good" }),
+        verifySingle(),
+        ruling({
+          ruling: "solver-fail",
+          rule: "R1",
+          field: "file:deliverables/report.txt",
+          reason: "The nested report.",
+          probes: [1],
+        }),
+      ],
+      "files",
+    );
+    nested.record("verdict", {
+      solve: "s-1",
+      task: TASK.taskId,
+      answer: ANSWER,
+      files: keepAnswerFiles(nested.log, nestedFile).map((f) => ({ ...f })),
+      kind: "fail",
+      blocking: ["span"],
+    });
+    const nestedFinding = await auditRejection(
+      nested.reader,
+      nested.fail({
+        verify: async (_t, _a, _sig, files) =>
+          files?.[0]?.text === "good" ? { kind: "pass" } : { kind: "fail", blocking: ["span"] },
+      }),
+    );
+    expect(nestedFinding).toMatchObject({
+      ruling: "solver-fail",
+      field: "file:deliverables/report.txt",
+      probes: [1],
+    });
 
     if (osIsolationSupport().ok) {
       const book = storedZip([
@@ -899,9 +936,11 @@ describe("adversarial draft audit", () => {
     expect(read(gated.log).filter(({ kind }) => kind === "referee.draft.refused")).toHaveLength(0);
     expect(gated.sent[0]).toContain("one replayed probe, not a fresh test");
 
+    expect(persistedDraftDefects(read(s.log)).prior).toEqual([
+      { findings: res.findings, probes: res.probes },
+    ]);
     const [persisted] = persistedDraftDefects(read(s.log)).prior;
     if (persisted === undefined) throw new Error("defects audit was not persisted");
-    expect(persisted).toEqual({ findings: res.findings, probes: res.probes });
     const sameStill = await replayDraftProbes(persisted, {
       contract: objectiveContract,
       verify: vacuousVerify,

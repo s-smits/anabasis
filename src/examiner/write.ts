@@ -63,6 +63,7 @@ interface Desk {
   held: string[];
   refused: string[];
   replaced: number;
+  readonly refreshOpening: () => void;
   readonly rest: (ended: "supplied") => Promise<string | null>;
   readonly home: string | undefined;
 }
@@ -236,11 +237,13 @@ function proposeTool(desk: Desk): AgentTool {
         const used = `${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate in this session.`;
         const verifySignal =
           context.abortSignal === undefined ? signal : AbortSignal.any([signal, context.abortSignal]);
+        const heldBefore = desk.held.length;
         const lines = await desk.within(() =>
           pooled(instances, 4, async (instance) =>
             isString(instance) ? instance : admitDraft(desk, instance, verifySignal),
           ),
         );
+        if (desk.held.length > heldBefore && !supplied(desk)) desk.refreshOpening();
         const said = `${lines.join("\n")}\n${used}`;
         if (!supplied(desk)) return text(said);
         const woken = await desk.rest("supplied");
@@ -327,6 +330,7 @@ function retireTool(desk: Desk): AgentTool {
           skipped.push(`${taskId}: not an active held-out task`);
         }
       }
+      if (retired.length > 0) desk.refreshOpening();
       const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
       return text(
         [
@@ -466,7 +470,9 @@ export function writing(
   const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
   const openedOn = (asked: Terms, events: readonly LogEvent[]) => {
-    const history = taskHistory(events, asked.tasks);
+    const known = new Set(asked.tasks.map(({ taskId }) => taskId));
+    const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
+    const history = taskHistory(events, tasks);
     if (home !== undefined) {
       const fresh = mkdtempSync(join(home, ".metrics-"));
       writeFileSync(join(fresh, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
@@ -493,6 +499,9 @@ export function writing(
     held: [],
     refused: [],
     replaced: 0,
+    refreshOpening: () => {
+      told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS));
+    },
   };
   return {
     kind: "exam" as const,

@@ -76,7 +76,7 @@ Campaigns start from the Starter guide:
 ${STARTER.guide.trimEnd()}
 \`\`\`
 
-- **Lean and portable**: campaign solves and exported workspaces read the same guide. Keep it concise—one-line trigger per program (when to run it, on which files) plus high-leverage verification habits, putting detailed reference notes under \`.toolchain/\` to read on demand. Name no campaign paths, answer fields, or rule IDs.
+- **Lean and portable**: campaign solves and exported workspaces read the same guide, up to a \`${HOST_ONLY}\` heading (the starter's holds nothing): no solver reads the text after it. Keep it concise—one-line trigger per program (when to run it, on which files) plus high-leverage verification habits, putting detailed reference notes under \`.toolchain/\` to read on demand. Name no campaign paths, answer fields, or rule IDs.
 
 Worked guide:
 

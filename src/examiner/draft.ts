@@ -19,6 +19,7 @@ import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/jso
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
+import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 
@@ -458,8 +459,23 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
     ...draft.tasks.flatMap(({ publicInput }, index) =>
       publicInput === null ? [`example ${String(index)} has no public input`] : [],
     ),
+    ...duplicatePublicInputs(draft.tasks),
     ...controlFaults(draft),
   ];
+}
+
+function duplicatePublicInputs(tasks: readonly Draft["tasks"][number][]): string[] {
+  const seen = new Map<string, number>();
+  return tasks.flatMap(({ publicInput }, index) => {
+    if (publicInput === null) return [];
+    const key = hashJsonValue(publicInput);
+    const first = seen.get(key);
+    if (first !== undefined) {
+      return [`example ${String(index)} repeats example ${String(first)}'s public input`];
+    }
+    seen.set(key, index);
+    return [];
+  });
 }
 
 function draftedFrom(args: DraftArgs): Draft {

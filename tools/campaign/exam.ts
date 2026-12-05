@@ -302,9 +302,10 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
     const contract = contractOf(pack.brief, draft.answerFormat);
     const controls = packControls(bundle);
     const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
+    const brief = readBrief(checks);
     const reading = await readChecker({
       verify,
-      brief: readBrief(checks),
+      brief,
       contract,
       tasks: pack.tasks,
       controls,
@@ -315,7 +316,17 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
     const faults: readonly string[] = reading.faults;
     return {
       faults,
-      read: { bundle, checker, reading, checks, contract, tasks: pack.tasks, controls, verify },
+      read: {
+        bundle,
+        checker,
+        reading,
+        checks,
+        checkIds: brief.truthChecks.map(({ id }) => id),
+        contract,
+        tasks: pack.tasks,
+        controls,
+        verify,
+      },
     };
   } catch (error) {
     return { faults: [`the check program could not be put to its controls: ${errorMessage(error)}`] };

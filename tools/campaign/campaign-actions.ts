@@ -10,13 +10,7 @@ import {
   untriedCompareNotice,
   waitTool,
 } from "#src/builder/tools.ts";
-import {
-  comparisonFloor,
-  isUnderpoweredPool,
-  Refused,
-  stopRule,
-  UNDERPOWERED_MAX_TASKS,
-} from "#src/campaign/admission.ts";
+import { comparisonFloor, isUnderpoweredPool, Refused, stopRule } from "#src/campaign/admission.ts";
 import { originSplitSummary, starterOwed, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
@@ -676,7 +670,7 @@ export function formatCampaignStatus(
           : null;
   const thinPool =
     writing === undefined && starterNotice === null && isUnderpoweredPool(frontier, turn.plan.wanted.target)
-      ? `Scorable frontier pool is thin (${String(frontier)} <= ${String(UNDERPOWERED_MAX_TASKS)} tasks; well-powered comparisons score 15-25); examine writes in parallel before comparing.`
+      ? `Scorable frontier pool is thin (${plural(frontier, "task")}); examine writes in parallel before comparing.`
       : null;
   const missingFiles = deliverableNotice(turn.events);
   return [

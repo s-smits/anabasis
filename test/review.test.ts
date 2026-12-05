@@ -996,7 +996,13 @@ describe("adversarial draft audit", () => {
       },
       { at: "", kind: "exam.drafted", data: { session: "d-1" } },
     ];
-    expect(persistedDraftDefects(afterAccepted)).toEqual({ audits: 0, prior: [] });
+    expect(persistedDraftDefects(afterAccepted)).toEqual({
+      audits: 0,
+      sessionAudits: 0,
+      prior: [],
+      auditedChecks: new Set(),
+      auditedItems: new Set(),
+    });
   });
 });
 
@@ -1265,48 +1271,6 @@ describe("draft audit replay of an objective defect", () => {
     });
     expect(res.verdict).toBe("sound");
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft.refused")).toHaveLength(0);
-  });
-
-  it("stages baseStarter calibration outputs and telemetry alongside accept controls, including failed calibration runs", async () => {
-    const checks = programs.get(JSON.stringify([SPAN]));
-    if (checks === undefined) throw new Error("missing check program");
-    const s = setup([
-      callTool("read", { path: "case/t-1/calibration/meta.json" }),
-      callTool("read", { path: "case/t-1/calibration/answer.json" }),
-      writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
-      verifyTask("t-1"),
-      reviewCall({
-        verdict: "sound",
-        findings: [],
-        summary: "baseStarter failed span check on t-1; accept control probed clean",
-      }),
-    ]);
-    const res = await reviewDraft(s.reader, {
-      session: "d-1",
-      pass: 1,
-      prompt: "Keep spans <= 12 m.",
-      contract: CONTRACT,
-      checks,
-      verify,
-      tasks: [TASK],
-      controls: [CONTROL],
-      calibration: [
-        {
-          taskId: "t-1",
-          outcome: "fail",
-          verdict: { kind: "fail", blocking: ["span"] },
-          answer: { span: 15, members: [{ area: 3 }] },
-          turns: 7,
-          seconds: 41.6,
-        },
-      ],
-      notes: [],
-      log: s.log,
-    });
-    expect(res.verdict).toBe("sound");
-    expect(s.sent[0]).toContain("baseStarter: fail (span), 7 turns, 42s -> case/t-1/calibration/");
-    expect(s.sent[1]).toContain(String.raw`\"turns\":7`);
-    expect(s.sent[2]).toContain(String.raw`\"span\":15`);
   });
 });
 

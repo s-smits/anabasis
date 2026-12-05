@@ -416,9 +416,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       ev("solve.finished", { solve: "s-prac", ending: { outcome: "fail", kind: "rejected" } }),
     ];
     const status = formatCampaignStatus({ events, plan: PLAN }, undefined, AT);
-    expect(status).toContain(
-      "Scorable frontier pool is thin (1 <= 14 tasks; well-powered comparisons score 15-25)",
-    );
+    expect(status).toContain("Scorable frontier pool is thin (1 task)");
     expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
     expect(formatCampaignStatus({ events: events.slice(0, 5), plan: PLAN }, undefined, AT)).not.toContain(
       "Deliverables:",
@@ -436,7 +434,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     );
     const target20 = { ...PLAN, wanted: { ...PLAN.wanted, target: 20 } };
     expect(formatCampaignStatus({ events: manyHeld("t", 14), plan: target20 }, undefined, AT)).toContain(
-      "Scorable frontier pool is thin (14 <= 14 tasks",
+      "Scorable frontier pool is thin (14 tasks)",
     );
     expect(formatCampaignStatus({ events: manyHeld("t", 14), plan: target20 }, "x-2", AT)).not.toContain(
       "Scorable frontier pool is thin",

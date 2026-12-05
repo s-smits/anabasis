@@ -1,21 +1,17 @@
 /**
- * One Examiner drafting session (`bun tools/eval/draft.ts`): runs offline check reading, cached
- * `baseStarter` calibration, and Adversarial Judge auditing, then records `checker.read` /
- * `contract.frozen` on accepted drafts.
+ * One Examiner drafting session (`bun tools/eval/draft.ts`): runs offline check reading and bounded
+ * Draft Auditor review, then records `checker.read` / `contract.frozen` on accepted drafts.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { CLAUDE_SESSIONS_DIR } from "#src/agent/backends/claude-transcript.ts";
-import { practised } from "#src/builder/session.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
 import { openingOf, type Seat } from "#src/campaign/opening.ts";
 import { type Examined, examine, type Session } from "#src/examiner/session.ts";
-import { readAnswerFiles } from "#src/kernel/answer-files.ts";
-import { type Limits, recordCondition } from "#src/kernel/condition.ts";
+import { codeObjective } from "#src/kernel/contract.ts";
+import { OBJECTIVE } from "#src/kernel/verify.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import {
-  type CalibrationRun,
   type DraftAuditCase,
   type DraftAuditFinding,
   formatDraftFinding,
@@ -23,12 +19,10 @@ import {
   replayDraftProbes,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { taskContentDigest } from "#src/audit/probe.ts";
 import type { Reader } from "#src/audit/auditor.ts";
-import { isNumber, isString } from "#src/meta/json-shape.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { pooled } from "#src/meta/pool.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
   campaignLog,
@@ -36,26 +30,24 @@ import {
   FORK_OPTIONS,
   hostSession,
   modelNamed,
-  recordedUnder,
   REPO,
-  seatBackends,
   seatFork,
-  starter,
   stayAwake,
-  sweepOptions,
   worktreesOf,
   type AskedSetting,
   recordedSetting,
   SETTING_OPTIONS,
   settingAsked,
 } from "../campaign/campaign.ts";
-import { draftReading, packageOf, readPack, sweepResources } from "../campaign/exam.ts";
+import { draftReading } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
 export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;
-type DraftCalibrator = (seen: DraftSeen, signal?: AbortSignal) => Promise<readonly CalibrationRun[]>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
+
+const MAX_FRESH_AUDITS = 2;
+const MAX_TOTAL_AUDITS = 3;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -73,102 +65,21 @@ const OPTIONS = {
   target: { type: "string" },
 } as const;
 
-function cachedCalibrator(runOne: DraftCalibrator): DraftCalibrator {
-  const cache = new Map<string, CalibrationRun>();
-  return async (seen, signal) => {
-    const keyOf = (task: DraftSeen["tasks"][number]) =>
-      `${seen.checker.contract}:${seen.checker.checks}:${taskContentDigest(task)}`;
-    const missing = seen.tasks.filter((task) => !cache.has(keyOf(task)));
-    const ran = new Map<string, CalibrationRun>();
-    if (missing.length > 0) {
-      const byTask = new Map(missing.map((task) => [task.taskId, task]));
-      for (const one of await runOne({ ...seen, tasks: missing }, signal)) {
-        const task = byTask.get(one.taskId);
-        if (task !== undefined && one.outcome !== "non-result") cache.set(keyOf(task), one);
-        ran.set(one.taskId, one);
-      }
-    }
-    return seen.tasks.flatMap((task) => {
-      const hit = ran.get(task.taskId) ?? cache.get(keyOf(task));
-      return hit === undefined ? [] : [{ ...hit, taskId: task.taskId }];
-    });
-  };
-}
-
-function liveCalibrator(
-  name: string,
-  session: string,
-  log: string,
-  solver: Seat | null,
-  limits: Limits,
-): DraftCalibrator {
-  let seq = 0;
-  return async (seen, signal) => {
-    if (solver === null) return [];
-    const base = await starter({ states: join(dirname(log), "states") });
-    const [trees, resources, model] = [
-      worktreesOf(REPO),
-      sweepResources(readPack(seen.bundle).brief),
-      modelNamed(solver.model),
-    ];
-    // SAFETY: `solver.effort` is a pi thinking level recorded from `--solver-effort`.
-    const effort = solver.effort as ThinkingLevel;
-    const { conditionOf } = recordedUnder({
-      contract: seen.contract,
-      checks: seen.checks,
-      tools: join(seen.bundle, ".toolchain"),
-      limits,
-    });
-    return pooled(seen.tasks, Math.min(2, Math.max(1, limits.concurrency)), async (task) => {
-      const packaged = packageOf(seen.checks, task);
-      const ran = await practised({
-        id: `${name}-cal-${Date.now().toString(36)}-${String(++seq)}`,
-        condition: recordCondition(log, conditionOf(packaged, base, { model, effort, side: "calibrate" })),
-        task: packaged,
-        contract: seen.contract,
-        harness: base.dir,
-        resources,
-        model,
-        effort,
-        limits,
-        models: (home, shutdown, cwd) => seatBackends(sweepOptions(home, undefined, shutdown, cwd)),
-        verify: seen.verify,
-        log,
-        repoRoot: REPO,
-        otherTrees: trees,
-        comparison: session,
-        ...keyIfDefined("kill", signal),
-      });
-      const events = read(log, TRACE_KINDS);
-      const judged = verdictsOf(events).get(ran.solve);
-      const end = solvesIn(events).find((one) => one.id === ran.solve)?.end;
-      return {
-        taskId: task.taskId,
-        solve: ran.solve,
-        outcome: ran.ending.outcome,
-        verdict: judged?.checker ?? null,
-        ...keyIfDefined("answer", judged?.answer),
-        ...keyIfDefined(
-          "files",
-          judged?.files === undefined ? undefined : readAnswerFiles(log, judged.files),
-        ),
-        turns: isNumber(end?.turns) ? end.turns : 0,
-        seconds: isNumber(end?.seconds) ? end.seconds : 0,
-      };
-    });
-  };
-}
-
 function draftAuditGate(given: {
   readonly session: string;
   readonly prompt: string;
   readonly log: string;
   readonly auditor: DraftAuditor | null;
-  readonly calibrator: DraftCalibrator | null;
   readonly reader: Reader | null;
 }) {
   return async (seen: DraftSeen, signal?: AbortSignal): Promise<readonly string[]> => {
-    const { audits, prior: priorReviews } = persistedDraftDefects(read(given.log, TRACE_KINDS));
+    const {
+      audits,
+      sessionAudits,
+      prior: priorReviews,
+      auditedChecks,
+      auditedItems,
+    } = persistedDraftDefects(read(given.log, TRACE_KINDS), given.session);
     const verifiedFixed: string[] = [];
     const unverified: string[] = [];
     for (const prior of priorReviews) {
@@ -184,7 +95,24 @@ function draftAuditGate(given: {
       unverified.push(...replay.unverified);
     }
     if (given.auditor === null || given.reader === null) return [];
-    const calibration = given.calibrator === null ? undefined : await given.calibrator(seen, signal);
+    const obj = codeObjective(seen.contract.objective);
+    const itemIds =
+      obj === undefined ? [] : obj.items === undefined ? [OBJECTIVE.id] : obj.items.map(({ id }) => id);
+    const newChecks = auditedChecks.size === 0 ? [] : seen.checkIds.filter((id) => !auditedChecks.has(id));
+    const newItems = auditedChecks.size === 0 ? [] : itemIds.filter((id) => !auditedItems.has(id));
+    const needsTargeted = newChecks.length > 0 || newItems.length > 0 || unverified.length > 0;
+    if (sessionAudits >= MAX_TOTAL_AUDITS) {
+      return [
+        ...unverified,
+        ...(newChecks.length === 0
+          ? []
+          : [`new unaudited check(s) added after audit limit: ${newChecks.join(", ")}`]),
+        ...(newItems.length === 0
+          ? []
+          : [`new unaudited rubric item(s) added after audit limit: ${newItems.join(", ")}`]),
+      ];
+    }
+    if (sessionAudits >= MAX_FRESH_AUDITS && !needsTargeted) return [];
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
       {
@@ -196,11 +124,12 @@ function draftAuditGate(given: {
         verify: seen.verify,
         tasks: seen.tasks,
         controls: seen.controls,
-        ...keyIfDefined("calibration", calibration),
         notes: [...seen.reading.notes],
         priorFindings: unverified,
         verifiedFixed,
         audited: seen.checker.checks,
+        auditedChecks: seen.checkIds,
+        auditedItems: itemIds,
         log: given.log,
         wall: {
           repoRoot: REPO,
@@ -235,6 +164,26 @@ function draftAuditReader(
   };
 }
 
+function finishDraft(log: string, id: string, last: DraftSeen | undefined): void {
+  const after = read(log);
+  const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
+  const error = stood ? unaudited(after) : null;
+  if (error !== null && !nonRetryableProvider(error)) {
+    throw new Error(
+      `the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`,
+    );
+  }
+  if (!stood || error !== null || last === undefined) return;
+  const unattended = openingOf(after)?.attended !== true;
+  keepReading(log, last.checker, last.reading, {
+    admitted: new Set(),
+    authored: unattended,
+    judge: openingOf(after)?.judged === true,
+    freeze: unattended,
+    despite: "",
+  });
+}
+
 export async function runDraft(input: {
   readonly name: string;
   readonly id: string;
@@ -250,7 +199,6 @@ export async function runDraft(input: {
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly session?: Session<"draft"> | undefined;
   readonly audit?: DraftAuditor | null | undefined;
-  readonly calibrate?: DraftCalibrator | null | undefined;
 }): Promise<Examined> {
   const { name, id, examiner, session = examine } = input;
   const [tries, minutes, turns, jobs] = [
@@ -274,20 +222,9 @@ export async function runDraft(input: {
   );
   const setting = input.setting ?? settingAsked({}, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;
-  const defaultAuditor = session === examine ? reviewDraft : null;
-  const auditor = input.audit === undefined ? defaultAuditor : input.audit;
-  const defaultCal =
-    session === examine ? liveCalibrator(name, id, log, opening?.solver ?? null, setting.named.limits) : null;
-  const rawCal = input.calibrate === undefined ? defaultCal : input.calibrate;
+  const auditor = input.audit === undefined ? (session === examine ? reviewDraft : null) : input.audit;
   const readings: (DraftSeen | undefined)[] = [];
-  const auditClean = draftAuditGate({
-    session: id,
-    prompt,
-    log,
-    auditor,
-    calibrator: rawCal === null ? null : cachedCalibrator(rawCal),
-    reader: auditReader,
-  });
+  const auditClean = draftAuditGate({ session: id, prompt, log, auditor, reader: auditReader });
   const model = modelNamed(examiner.model);
   const forked = input.fork === undefined ? null : seatFork(log, "draft", model, input.fork);
   stayAwake();
@@ -321,25 +258,7 @@ export async function runDraft(input: {
     },
     { repoRoot: REPO, otherTrees: worktreesOf(REPO), keep: join(dirname(log), "examiner-home") },
   );
-  const after = read(log);
-  const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
-  const error = stood ? unaudited(after) : null;
-  if (error !== null && !nonRetryableProvider(error)) {
-    throw new Error(
-      `the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`,
-    );
-  }
-  const last = readings.at(-1);
-  if (stood && error === null && last !== undefined) {
-    const unattended = openingOf(after)?.attended !== true;
-    keepReading(log, last.checker, last.reading, {
-      admitted: new Set(),
-      authored: unattended,
-      judge: openingOf(after)?.judged === true,
-      freeze: unattended,
-      despite: "",
-    });
-  }
+  finishDraft(log, id, readings.at(-1));
   console.log(JSON.stringify(drafted, null, 2));
   return drafted;
 }
@@ -348,7 +267,6 @@ export async function draftCommand(
   args: readonly string[],
   session: Session<"draft"> = examine,
   audit?: DraftAuditor | null,
-  calibrate?: DraftCalibrator | null,
 ): Promise<Examined> {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   const { name, session: id, examiner } = values;
@@ -369,7 +287,6 @@ export async function draftCommand(
     fork: values,
     session,
     audit,
-    calibrate,
   });
 }
 

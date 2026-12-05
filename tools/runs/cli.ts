@@ -9,13 +9,14 @@ import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hasText } from "#src/meta/text.ts";
-import type { Host } from "./host-config.ts";
+import { hasLocalCluster, type Host } from "./host-config.ts";
 import { HERE, KEEPING, Misused, NAMING, ownArgs } from "./registry.ts";
 
 interface Verb {
   readonly run: (args: readonly string[]) => Promise<void> | void;
   readonly file: string;
   readonly says: string;
+  readonly usage?: readonly string[];
 }
 
 /** Verbs whose own option parser handles `--here` beyond merely suppressing remote queries. */
@@ -32,7 +33,17 @@ const EVERY = [
   ["<name>", `${[...NAMING].join(", ")} act on the host that holds the run they name`],
 ] as const;
 
-const verbOf = (run: Verb["run"], file: string, says: string): Verb => ({ run, file, says });
+const verbOf = (run: Verb["run"], file: string, says: string, usage?: readonly string[]): Verb =>
+  usage === undefined ? { run, file, says } : { run, file, says, usage };
+const LOCAL_USAGE = [
+  "bun run runs local [status|health] [--url <url>] [--ctl <path>] [--timeout <sec>] [--json]",
+  "bun run runs local start|restart [--max-concurrency <n>] [--max-batch-size <n>] [--max-ring-inflight <n>] [--default-min-cum-prob <f>] [--http-port <n>] [--no-mtp] [--wait] [--wait-seconds <n>] [--ctl <path>] [--url <url>] [--yes]",
+  "bun run runs local stop [--ctl <path>] [--yes]",
+  "bun run runs local config [--max-concurrency <n>] [--max-batch-size <n>] [--max-ring-inflight <n>] [--min-cum-prob <f>] [--lookup|--no-lookup] [--url <url>] [--timeout <sec>] [--json]",
+  "bun run runs local chat|prompt [<prompt>...] [--system <text>] [--model <id>] [--max-tokens <n>] [--temperature <f>] [--draft-k <n>] [--min-cum-prob <f>] [--lookup|--no-lookup] [--no-int8] [--no-int8-h] [--no-stream] [--no-metrics] [--json] [--url <url>] [--timeout <sec>]",
+  "bun run runs local bench|conc [<prompt>...] [-n|--concurrency <n>] [--max-tokens <n>] [--temperature <f>] [--draft-k <n>] [--min-cum-prob <f>] [--lookup|--no-lookup] [--no-int8] [--no-int8-h] [--no-chat-template] [--json] [--url <url>] [--timeout <sec>]",
+  "bun run runs local parity|sweep [--prompt <text>] [--max-tokens <n>] [--draft-k <n>] [--json] [--url <url>] [--timeout <sec>]",
+] as const;
 const MANAGE_FILE = "manage.ts";
 const SNAPSHOTS_FILE = "snapshots.ts";
 const manage = () => import("./manage.ts");
@@ -178,6 +189,16 @@ const GROUPS = {
       "watch.ts",
       "the traffic between the machines over Tailscale and its total, live",
     ),
+    ...(hasLocalCluster(runtimeProcess.cwd())
+      ? {
+          local: verbOf(
+            (a) => import("./local.ts").then((m) => m.local(a)),
+            "local.ts",
+            "manage, query, configure and benchmark the local inference cluster (ANA_LOCAL)",
+            LOCAL_USAGE,
+          ),
+        }
+      : {}),
   },
   "handover and simulation": {
     zip: verbOf((a) => import("./zip.ts").then((m) => m.zipRuns(a)), "zip.ts", "bundle runs for handover"),
@@ -288,11 +309,15 @@ function usageOf(verb: string, file: string): string[] {
   );
 }
 
-const helpOf = (verb: string, { file, says }: Verb): string =>
+const usageLines = (verb: string, { file, usage }: Verb): readonly string[] => usage ?? usageOf(verb, file);
+
+const helpOf = (verb: string, chosen: Verb): string =>
   [
-    `${verb}: ${says}`,
-    ...usageOf(verb, file).map((line) => `  ${line}`),
-    `  why, and what each option does: the head of tools/runs/${file}`,
+    `${verb}: ${chosen.says}`,
+    ...usageLines(verb, chosen).map((line) => `  ${line}`),
+    ...(chosen.usage === undefined
+      ? [`  why, and what each option does: the head of tools/runs/${chosen.file}`]
+      : []),
   ].join("\n");
 
 /** Whether `error` is an argument or flag error (`Misused`, or `parseArgs`'s). */
@@ -351,7 +376,7 @@ if (HELP.has(verb)) {
     }
   } catch (error) {
     if (!refusal(error)) throw error;
-    const usage = misuse(error) ? usageOf(verb, chosen.file).map((line) => `usage: ${line}`) : [];
+    const usage = misuse(error) ? usageLines(verb, chosen).map((line) => `usage: ${line}`) : [];
     console.error([error.message, ...usage].filter((line) => line !== "").join("\n"));
     runtimeProcess.exitCode = 1;
   }

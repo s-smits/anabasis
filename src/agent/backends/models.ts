@@ -15,7 +15,10 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { existsSync } from "../../meta/filesystem.ts";
+import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
+import { runtimeProcess } from "../../meta/process.ts";
+import { hasText } from "../../meta/text.ts";
 import {
   CLAUDE_API_PROVIDER,
   type ClaudeOptions,
@@ -31,6 +34,10 @@ import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";
 export { CODEX_AUTH };
 
 export const CODEX = "openai-codex";
+const LOCAL = "local";
+const DEFAULT_LOCAL_MODEL = "inkling-2-mini";
+const LOCAL_CONTEXT_WINDOW = 131_072;
+const LOCAL_MAX_TOKENS = 8192;
 const OPENROUTER_MAX_TOKENS = 65_536;
 
 const DEEPSEEK_FLASH = {
@@ -85,6 +92,8 @@ export function backends(options: BackendOptions): MutableModels {
   });
   models.setProvider(openrouter());
   for (const each of ENDPOINTS) models.setProvider(endpoint(each));
+  const local = localProvider();
+  if (local !== undefined) models.setProvider(local);
   models.setProvider(claudeProvider(options.claude));
   models.setProvider(claudeProvider(options.claude, CLAUDE_API_PROVIDER));
   return models;
@@ -173,8 +182,57 @@ function codexStream(
 
 export function retryPolicy(provider: string): ConversationRetryPolicy {
   const enabled =
-    provider === CODEX || provider === "openrouter" || ENDPOINTS.some(({ id }) => id === provider);
+    provider === CODEX ||
+    provider === "openrouter" ||
+    provider === LOCAL ||
+    ENDPOINTS.some(({ id }) => id === provider);
   return { enabled, maxRetries: 3, baseDelayMs: 2000 };
+}
+
+function localProvider(): Provider<"openai-completions"> | undefined {
+  const raw = (runtimeProcess.env.ANA_LOCAL ?? "").trim();
+  if (raw === "") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = capturedJsonParse(raw);
+  } catch {
+    return undefined;
+  }
+  const entry = asRecord(parsed);
+  if (entry === null || !isString(entry.url) || !/^https?:\/\/\S+$/u.test(entry.url)) return undefined;
+  const baseUrl = `${entry.url.replace(/\/+$/u, "")}/v1`;
+  const id = isString(entry.model) && hasText(entry.model) ? entry.model.trim() : DEFAULT_LOCAL_MODEL;
+  return createProvider({
+    id: LOCAL,
+    baseUrl,
+    auth: {
+      apiKey: {
+        name: "local cluster",
+        resolve: () => Promise.resolve({ auth: { apiKey: LOCAL }, source: "ANA_LOCAL" }),
+      },
+    },
+    models: [
+      {
+        id,
+        name: id,
+        api: "openai-completions" as const,
+        provider: LOCAL,
+        baseUrl,
+        input: ["text" as const],
+        reasoning: true,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: LOCAL_CONTEXT_WINDOW,
+        maxTokens: LOCAL_MAX_TOKENS,
+        compat: {
+          supportsDeveloperRole: false,
+          maxTokensField: "max_tokens",
+          supportsReasoningEffort: true,
+          supportsUsageInStreaming: true,
+        },
+      },
+    ],
+    api: openAICompletionsApi(),
+  });
 }
 
 function endpoint({ id, baseUrl, key, models }: (typeof ENDPOINTS)[number]): Provider<"openai-completions"> {

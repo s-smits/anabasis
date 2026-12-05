@@ -13,12 +13,13 @@ import {
 } from "#tools/oxlint/comment-ratchet.ts";
 import { lines } from "#tools/runtime/gate.ts";
 
-const USAGE = `usage: ratchet.ts [--list <prefix>] [--write] [--init]
+const USAGE = `usage: ratchet.ts [--list <prefix>] [--strip <prefix> [--yes]] [--write] [--init]
 
 Counts non-exempt comments and sheddable whole comment lines across tracked non-vendor TS/JS files.
-  --list <prefix>  Print every non-exempt comment under <prefix> for categorisation.
-  --write          Tighten tools/oxlint/comment-ratchet.tsv (refuses ceiling increases).
-  --init           Write tools/oxlint/comment-ratchet.tsv from current counts (initial setup).`;
+  --list <prefix>          Print every non-exempt comment under <prefix> for categorisation.
+  --strip <prefix> [--yes] Remove non-exempt comments under <prefix> (dry-run without --yes; tightens ratchet with --yes).
+  --write                  Tighten tools/oxlint/comment-ratchet.tsv (refuses ceiling increases).
+  --init                   Write tools/oxlint/comment-ratchet.tsv from current counts (initial setup).`;
 
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/u;
 const IGNORED_ROOTS = ["vendor/", "campaigns/", "domains/", "tmp/"] as const;
@@ -30,10 +31,18 @@ interface CommentSpan {
   readonly insideEmptyCatch: boolean;
 }
 
+interface NonExemptComment {
+  readonly pos: number;
+  readonly end: number;
+  readonly line: number;
+  readonly endLine: number;
+  readonly text: string;
+}
+
 interface FileAudit {
   readonly path: string;
   readonly totalLines: number;
-  readonly nonExempt: readonly { readonly line: number; readonly endLine: number; readonly text: string }[];
+  readonly nonExempt: readonly NonExemptComment[];
   readonly exemptCount: number;
   readonly shedLines: number;
 }
@@ -84,7 +93,7 @@ function lineNumberAt(text: string, offset: number): number {
 function auditFile(path: string): FileAudit {
   const text = readFileSync(join(SKILL_REPO, path), "utf8");
   const fileRole = isRuleSourcePath(path) ? "rule" : "other";
-  const nonExempt: { readonly line: number; readonly endLine: number; readonly text: string }[] = [];
+  const nonExempt: NonExemptComment[] = [];
   const wholeLines = new Set<number>();
   let exemptCount = 0;
 
@@ -103,7 +112,13 @@ function auditFile(path: string): FileAudit {
     }
     const line = lineNumberAt(text, span.pos);
     const endLine = lineNumberAt(text, span.end);
-    nonExempt.push({ line, endLine, text: raw.replaceAll(/\s*\n\s*\*?\s*/gu, " ").trim() });
+    nonExempt.push({
+      pos: span.pos,
+      end: span.end,
+      line,
+      endLine,
+      text: raw.replaceAll(/\s*\n\s*\*?\s*/gu, " ").trim(),
+    });
 
     const lineStart = text.lastIndexOf("\n", span.pos - 1) + 1;
     const before = text.slice(lineStart, span.pos).trim();
@@ -179,19 +194,66 @@ function writeRatchet(audits: readonly FileAudit[], mode: "init" | "tighten"): v
   console.log(`wrote ${COMMENT_RATCHET_FILE}: ${String(next.size)} ratcheted files`);
 }
 
+function stripNonExempt(text: string, comments: readonly NonExemptComment[]): string {
+  let out = text;
+  for (const { pos, end } of comments.toReversed()) {
+    const lineStart = out.lastIndexOf("\n", pos - 1) + 1;
+    const before = out.slice(lineStart, pos);
+    const nextNewline = out.indexOf("\n", end);
+    const lineEnd = nextNewline === -1 ? out.length : nextNewline;
+    const after = out.slice(end, lineEnd);
+    if (before.trim() === "" && after.trim() === "") {
+      const cutEnd = nextNewline === -1 ? out.length : nextNewline + 1;
+      out = out.slice(0, lineStart) + out.slice(cutEnd);
+    } else if (after.trim() === "") {
+      out = out.slice(0, pos).trimEnd() + out.slice(lineEnd);
+    } else {
+      const space = pos > 0 && !/\s/u.test(out[pos - 1] ?? "") && !/\s/u.test(out[end] ?? "") ? " " : "";
+      out = out.slice(0, pos) + space + out.slice(end);
+    }
+  }
+  return out.replace(/^\n+/u, "").replaceAll(/\n{3,}/gu, "\n\n");
+}
+
+function stripPrefix(files: readonly string[], prefix: string, apply: boolean): void {
+  const targets = files.filter((path) => path.startsWith(prefix));
+  let touched = 0;
+  let removed = 0;
+  for (const path of targets) {
+    const audit = auditFile(path);
+    if (audit.nonExempt.length === 0) continue;
+    touched += 1;
+    removed += audit.nonExempt.length;
+    if (apply) {
+      const full = join(SKILL_REPO, path);
+      writeFileSync(full, stripNonExempt(readFileSync(full, "utf8"), audit.nonExempt));
+    }
+    console.log(`${apply ? "stripped" : "would strip"}\t${String(audit.nonExempt.length)}\t${path}`);
+  }
+  console.log(
+    `${apply ? "stripped" : "dry-run"}: ${String(removed)} non-exempt comment(s) across ${String(touched)} file(s) under ${prefix}`,
+  );
+  if (apply && touched > 0) writeRatchet(files.map(auditFile), "tighten");
+}
+
 if (import.meta.main) {
   await runCommand(
     {
       name: "ratchet",
       usage: USAGE,
-      options: { list: "text", write: "flag", init: "flag" },
+      options: { list: "text", strip: "text", yes: "flag", write: "flag", init: "flag" },
     },
     (args: CommandArgs) => {
       const prefix = args.value("list");
+      const strip = args.value("strip");
       const files = lines(gitText(SKILL_REPO, "ls-files"))
         .filter((path) => SOURCE_FILE.test(path) && !IGNORED_ROOTS.some((root) => path.startsWith(root)))
         .filter((path) => existsSync(join(SKILL_REPO, path)))
         .toSorted();
+      if (strip !== null) {
+        stripPrefix(files, strip, args.flag("yes"));
+        return;
+      }
       const selected = prefix === null ? files : files.filter((path) => path.startsWith(prefix));
       const audits = selected.map(auditFile);
 

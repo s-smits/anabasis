@@ -1,8 +1,3 @@
-/**
- * Staged exam files and pack helpers for a prompt-opened campaign: stages the drafted exam in the
- * log into a bundle and offline check program, and reads its brief, tasks, controls, contract, and
- * public resources.
- */
 import { refuseNamingHome } from "#src/builder/store.ts";
 import { type Draft, draftOf } from "#src/examiner/draft.ts";
 import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";

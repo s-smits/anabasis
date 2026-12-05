@@ -1,7 +1,3 @@
-/**
- * Shared campaign state, backend options, seat-forking, and checkpoint resolution for every
- * campaign command. `CODE_TREES` puts `tools/campaign` and `tools/eval` in the code digest.
- */
 import {
   type Api,
   clampThinkingLevel,

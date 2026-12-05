@@ -232,6 +232,17 @@ function orderedBy(
 
 const solveKey = (comparison: string, task: string, harness: string) => `${comparison} ${task} ${harness}`;
 
+function recordFeasibleBest(record: TaskRecord, obj: JsonObject | null): void {
+  const { measure, direction } = obj ?? {};
+  if (!isNumber(measure)) return;
+  const better =
+    record.best === null || (direction === "lower" ? measure < record.best : measure > record.best);
+  if (better || (record.best === measure && record.bestScores === null)) {
+    record.best = measure;
+    record.bestScores = validScores(obj?.scores);
+  }
+}
+
 function taskRecords(events: readonly LogEvent[]) {
   const { held: heldOut, released } = taskSets(events);
   const held = new Set(heldOut);
@@ -256,23 +267,15 @@ function taskRecords(events: readonly LogEvent[]) {
   for (const { index, event } of eventsOf(events, RECORD_KINDS)) {
     const { kind, data } = event;
     if (!isString(data.version)) continue;
-    if (kind === "task.state" && data.state === "held") recordOf(data.version).heldAt = index;
-    const referenceValidAtGate = kind === "task.gate" ? asRecord(data.reference)?.valid : undefined;
-    if (kind === "task.feasible" || (isNumber(referenceValidAtGate) && referenceValidAtGate > 0)) {
-      recordOf(data.version).validAnswer = true;
-    }
-    if (kind !== "task.feasible") continue;
-    const obj = asRecord(data.objective);
-    const { measure, direction } = obj ?? {};
-    if (!isNumber(measure)) continue;
-    const record = recordOf(data.version);
-    const better =
-      record.best === null || (direction === "lower" ? measure < record.best : measure > record.best);
-    if (better) {
-      record.best = measure;
-      record.bestScores = validScores(obj?.scores);
-    } else if (record.best === measure && record.bestScores === null) {
-      record.bestScores = validScores(obj?.scores);
+    if (kind === "task.state") {
+      if (data.state === "held") recordOf(data.version).heldAt = index;
+    } else if (kind === "task.gate") {
+      const valid = asRecord(data.reference)?.valid;
+      if (isNumber(valid) && valid > 0) recordOf(data.version).validAnswer = true;
+    } else if (kind === "task.feasible") {
+      const record = recordOf(data.version);
+      record.validAnswer = true;
+      recordFeasibleBest(record, asRecord(data.objective));
     }
   }
   const wrong = wrongPassesIn(events);

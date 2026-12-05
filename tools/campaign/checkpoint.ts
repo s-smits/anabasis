@@ -1,8 +1,3 @@
-/**
- * One comparison of two harnesses a campaign keeps, on its held-out tasks, with no Builder session.
- *
- *   bun tools/campaign/checkpoint.ts --name truss --id g-2 --target 8 --cap 437
- */
 import type { Report } from "#src/campaign/comparison.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { PACK_OPTIONS, packNamed, SETTING_OPTIONS } from "./campaign.ts";

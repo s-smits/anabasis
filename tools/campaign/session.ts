@@ -1,8 +1,3 @@
-/**
- * One Builder session over a campaign, with no comparison after it.
- *
- *   bun tools/campaign/session.ts --name truss --session b-2 --builder claude/claude-opus-5-5 --cap 150
- */
 import { parseArgs } from "#src/meta/process.ts";
 import { FORK_OPTIONS, packNamed } from "./campaign.ts";
 import { campaignFor, runSession, type Seated, SESSION_OPTIONS, solved } from "./round.ts";

@@ -1,9 +1,3 @@
-/**
- * Campaign handover: copies the reference harness, `RULES.md`, and `REPORT.md` to `--to`, and
- * optionally runs trial solves (`--solve`).
- *
- *   bun tools/campaign/close.ts --name queues --to ~/handover/queues [--harness <letter|digest>]
- */
 import {
   aloneOf,
   climbReportData,

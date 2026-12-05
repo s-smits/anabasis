@@ -1,7 +1,3 @@
-/**
- * The campaign tools of a live Builder conversation (`examine`, `compare`, `campaign_status`,
- * `wait`), and the host's own practice release and promotion.
- */
 import { Type } from "typebox";
 import { type AgentTool, textsOf } from "#src/agent/session.ts";
 import { formatComparisonHistory } from "#src/builder/past.ts";
@@ -39,7 +35,7 @@ import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.t
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
 import { publicView } from "#src/solver/prompt.ts";
@@ -166,7 +162,7 @@ async function runAction(
   }
   if (move === "compare") await bench.practising;
   if (bench.fatal !== null) return text(PRACTICE_FAULT);
-  if (move === "compare" && writing != null) {
+  if (writing != null) {
     const events = read(context.log, TRACE_KINDS);
     if (
       promotedSince(events) ||
@@ -376,14 +372,13 @@ const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
       admitted: () =>
         begin({
           ...built.moved,
-          ...keysIf(named.move !== decided, () => ({ code: named.move.code, why: named.move.why })),
+          code: named.move.code,
+          why: named.move.why,
         }),
     });
     unlock();
     const events = read(context.log, CALL_KINDS);
-    const step = campaignOf(events).steps.findLast(
-      (each) => each.step === "comparison" && each.id === session,
-    );
+    const step = campaignOf(events).steps.findLast((each) => each.id === session);
     const tallied = formatComparisonHistory(step === undefined ? [] : [step]).length > 0;
     const starterRead = starterReads(events).find((each) => each.session === session);
     const armErrors = comparisonToolErrors(events, session);

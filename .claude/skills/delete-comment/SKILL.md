@@ -39,8 +39,12 @@ Never delete machine-enforced comments (`SAFETY:`, core-rule `oxlint-disable`, e
 
 ## 3. Clean, tighten the ratchet, and verify
 
-1. Delete the audited comments and run `bun fmt <prefix>`.
-2. Tighten the ratchet (refuses to raise any existing ceiling):
+1. Delete the audited comments — or strip all non-exempt comments under a reviewed prefix (preserving `SAFETY:`, lint directives, empty `catch` notes, shebangs, and `no fix` headers) and tighten the ratchet in one pass — then run `bun fmt <prefix>`:
+   ```sh
+   bun .claude/skills/delete-comment/scripts/ratchet.ts --strip <prefix>        # dry-run
+   bun .claude/skills/delete-comment/scripts/ratchet.ts --strip <prefix> --yes  # strip + tighten ratchet
+   ```
+2. If you edited files by hand, tighten the ratchet (refuses to raise any existing ceiling):
    ```sh
    bun .claude/skills/delete-comment/scripts/ratchet.ts --write
    ```

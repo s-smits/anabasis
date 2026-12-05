@@ -464,9 +464,9 @@ function noRoom(ground: Ground): Move | null {
 
 function uncomparedTasks(ground: Ground): Move | null {
   const { events, read, waiting, reference } = ground;
-  const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
-  const since = starterOwed(events) ? heldOutAfter(events, promotedAt) : 0;
-  if (since > 0) {
+  if (starterOwed(events)) {
+    const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+    const since = heldOutAfter(events, promotedAt);
     return compare(
       `Examiner set up ${plural(since, "new task")} for promoted harness ${short(reference ?? "")}: running the Starter Pack against it (prioritising the new tasks) to verify the gain holds on unseen tasks`,
       "starter",

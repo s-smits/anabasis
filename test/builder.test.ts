@@ -2149,8 +2149,8 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain("General, composable programs under .toolchain/");
-    expect(s.sent[0]).toContain("never a campaign task or answer file");
+    expect(s.sent[0]).toContain("Build general, composable CLIs in `.toolchain/bin/`");
+    expect(s.sent[0]).toContain("never campaign task or answer JSON");
   });
 });
 

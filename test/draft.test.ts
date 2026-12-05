@@ -34,7 +34,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
+import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -84,19 +84,18 @@ const referee =
     append(target.log, "referee.draft", {
       session: target.session,
       pass: target.pass ?? 1,
+      ...keyIfDefined(
+        "auditedChecks",
+        target.auditedChecks === undefined ? undefined : [...target.auditedChecks],
+      ),
+      ...keyIfDefined(
+        "auditedItems",
+        target.auditedItems === undefined ? undefined : [...target.auditedItems],
+      ),
       verdict: result.verdict,
       findings: result.findings,
       summary: result.summary,
       probeRows: result.probes,
-      ...keysIf((target.calibration?.length ?? 0) > 0, () => ({
-        calibration: (target.calibration ?? []).map(({ taskId, solve, outcome, turns, seconds }) => ({
-          taskId,
-          ...keyIfDefined("solve", solve),
-          outcome,
-          turns,
-          seconds,
-        })),
-      })),
       ...keyIfDefined("error", result.error),
     });
     return result;
@@ -295,9 +294,9 @@ describe("draft shape and session gate", () => {
     for (const phrase of [
       "returns actionable faults (which block freezing)",
       "never search for, fetch, or copy tasks from public benchmarks",
-      "Penalise wrong, degenerate, or hedged claims",
+      "Penalise degenerate or hedged claims",
       "runtime.tools.run",
-      "coupled domain invariants",
+      "real domain invariants",
     ]) {
       expect(s.sent[0]).toContain(phrase);
     }
@@ -870,13 +869,16 @@ describe.concurrent("campaign draft lifecycle", () => {
       ...SOUND,
       reject: [{ task: 0, answer: { answer: "12" }, check: "check-product" }],
     };
-    await draftCommand([...flags, "--session", "d-1"], putting(wrong));
+    await draftCommand([...flags, "--session", "d-1"], putting(wrong, wrong, wrong, wrong));
+    expect(nextAction(read(campaignLog(name)), PROMPTED)).toMatchObject({ move: "draft" });
     await draftCommand([...flags, "--session", "d-2"], putting(wrong, wrong));
+    expect(nextAction(read(campaignLog(name)), PROMPTED)).toMatchObject({ move: "draft" });
+    await draftCommand([...flags, "--session", "d-3"], putting(wrong));
     const events = read(campaignLog(name));
     expect(draftOf(events)).toBeNull();
     const decided = nextAction(events, PROMPTED);
     expect(decided).toMatchObject({ move: "end", ending: "exam" });
-    expect(decided.why).toContain("3 drafts across 2 sessions failed validation");
+    expect(decided.why).toContain("7 drafts across 3 sessions failed validation");
   });
 
   it("freezes unattended drafts matching openCampaign and holds --hitl drafts for operator admission", async () => {
@@ -1090,27 +1092,55 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(4);
+    expect(seenPasses).toHaveLength(3);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3, 4]);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3]);
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
-    // Deterministic $0 probe replay blocks unfixed revisions without spending an LLM pass.
     expect(replayed).toMatchObject({ ended: "stands", puts: 5 });
-    expect(replayCalls).toHaveLength(3);
-    expect(replayCalls[2]?.verifiedFixed).toEqual([
-      expect.stringContaining("hole1 passed"),
-      expect.stringContaining("hole2 passed"),
-    ]);
+    expect(replayCalls).toHaveLength(2);
     expect(replayCalls[0]).toEqual({ pass: 1, verifiedFixed: [], prior: [] });
     expect(replayCalls[1]?.pass).toBe(2);
     expect(replayCalls[1]?.prior).toEqual([]);
     expect(replayCalls[1]?.verifiedFixed?.[0]).toContain("hole1 passed");
     expect(draftOf(read(campaignLog(replayName)))).toEqual(SOUND);
+
+    const addedCheckName = `${STEM}-audit-new-check`;
+    const addedCheckPasses: number[] = [];
+    const withExtraCheck: Draft = {
+      ...SOUND,
+      checks: [...SOUND.checks, { id: "check-nonempty", rule: "R1", assertion: "answer is non-empty" }],
+      evaluator:
+        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6), "check-nonempty": (req) => String(req.artifact.answer ?? "").length > 0 };',
+      reject: [...SOUND.reject, { task: 0, answer: { answer: "" }, check: "check-nonempty" }],
+    };
+    await draftCommand(
+      [
+        ...opened(addedCheckName, false, { model: SOLVER, effort: "low" }),
+        "--session",
+        "d-1",
+        "--tries",
+        "4",
+      ],
+      putting(holeOne, holeTwo, withExtraCheck),
+      referee((target) => {
+        addedCheckPasses.push(target.pass ?? 0);
+        if (target.pass === 3) return SOUND_AUDIT;
+        const hole = target.pass === 1 ? "hole1" : "hole2";
+        return {
+          verdict: "defects",
+          findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: `${hole} passed` }],
+          summary: `${hole} vacuous`,
+          probes: [probeRow(hole)],
+        };
+      }),
+    );
+    expect(addedCheckPasses).toEqual([1, 2, 3]);
+    expect(draftOf(read(campaignLog(addedCheckName)))).toEqual(withExtraCheck);
 
     const restartName = `${STEM}-audit-restart`;
     let restartAudits = 0;
@@ -1408,91 +1438,13 @@ describe.concurrent("campaign draft lifecycle", () => {
     ).toBe(true);
   });
 
-  it("caches baseStarter calibration in-session for unchanged (contract, checks, task), refreshes when checks change, quarantines calibrated examples, and isolates calibrate solves from practice and billing", async () => {
-    const name = `${STEM}-cal-cache`;
-    const holeOne: Draft = {
-      ...SOUND,
-      evaluator:
-        'export const checks = { "check-product": (req) => req.artifact.answer === "hole1" || req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
-    };
-    const seenCalVerdicts: (string | undefined)[][] = [];
-    const seenCalOutcomes: string[][] = [];
-    const calibratedBatches: string[][] = [];
+  it("isolates historical calibrate solves from practice, billing, ungated pools, and Examiner history", async () => {
+    const name = `${STEM}-cal-history`;
     const log = campaignLog(name);
     await draftCommand(
-      [...opened(name, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "4"],
-      putting(holeOne, holeOne, SOUND),
-      referee((target) => {
-        seenCalVerdicts.push((target.calibration ?? []).map((cal) => cal.verdict?.kind));
-        seenCalOutcomes.push((target.calibration ?? []).map((cal) => cal.outcome));
-        if (target.pass === 1) {
-          return {
-            verdict: "defects",
-            findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
-            summary: "hole1 vacuous",
-            probes: [],
-          };
-        }
-        if (target.pass === 2) {
-          return {
-            verdict: "defects",
-            findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 still passed" }],
-            summary: "hole1 still vacuous",
-            probes: [
-              {
-                id: 1,
-                task: "ex-001",
-                changes: [{ path: "$.answer", value: JSON.stringify("hole1") }],
-                texts: [],
-                original: { kind: "pass" },
-                changed: { kind: "pass" },
-                moved: [],
-              },
-            ],
-          };
-        }
-        return SOUND_AUDIT;
-      }),
-      async (seen) => {
-        calibratedBatches.push(seen.tasks.map((t) => t.taskId));
-        return Promise.all(
-          seen.tasks.map(async (task) => {
-            if (calibratedBatches.length === 1 && task.taskId === "ex-002") {
-              return { taskId: task.taskId, outcome: "non-result", verdict: null, turns: 0, seconds: 1 };
-            }
-            const answer = { answer: "hole1" };
-            const verdict = await seen.verify(task, answer);
-            const solve = `cal-${task.taskId}`;
-            append(log, "verdict", { solve, task: task.taskId, kind: verdict.kind, answer });
-            return {
-              taskId: task.taskId,
-              solve,
-              outcome: verdict.kind === "pass" ? "pass" : "fail",
-              verdict,
-              answer,
-              turns: 4,
-              seconds: 12,
-            };
-          }),
-        );
-      },
+      [...opened(name, false, { model: SOLVER, effort: "low" }), "--session", "d-1"],
+      putting(SOUND),
     );
-    expect(calibratedBatches).toEqual([
-      ["ex-001", "ex-002", "ex-003"],
-      ["ex-002"],
-      ["ex-001", "ex-002", "ex-003"],
-    ]);
-    expect(seenCalVerdicts).toEqual([
-      ["pass", undefined, "pass"],
-      ["pass", "pass", "pass"],
-      ["fail", "fail", "fail"],
-    ]);
-    expect(seenCalOutcomes).toEqual([
-      ["pass", "non-result", "pass"],
-      ["pass", "pass", "pass"],
-      ["fail", "fail", "fail"],
-    ]);
-
     const calCond = { ...conditionOf("v-cal", "h-starter"), side: "calibrate" as const };
     const calCid = conditionId(calCond);
     append(log, "condition.recorded", {
@@ -1524,8 +1476,6 @@ describe.concurrent("campaign draft lifecycle", () => {
     );
     expect(history.groups).toEqual([]);
     expect(history.metrics.tasks).toEqual([]);
-    expect(history.reviews).toContain(
-      "Draft calibration (baseStarter on 3 quarantined examples): 0/3 valid; turns 4.",
-    );
+    expect(history.reviews).toBeNull();
   });
 });

@@ -277,7 +277,7 @@ export function codeOf(tree: string) {
 
 let here: ReturnType<typeof codeOf> | undefined;
 
-export function recordedUnder({
+function recordedUnder({
   contract,
   checks,
   tools,

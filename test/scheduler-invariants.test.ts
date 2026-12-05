@@ -198,13 +198,20 @@ describe("scheduler decision boundaries", () => {
     const draftPlan: Plan = { ...PLAN, prompted: true };
     expect(nextAction([], draftPlan).why).toContain("no exam yet");
     const retryDraft = nextAction(
-      [ev("draft.finished", { session: "d-0", ended: "finished", tries: 2 })],
+      [ev("draft.finished", { session: "d-0", ended: "finished", tries: 8 })],
       draftPlan,
     );
     expect(retryDraft.move).toBe("draft");
-    expect(retryDraft.why).toContain("2 drafts failed validation");
+    expect(retryDraft.why).toContain("8 drafts across 1 session failed validation (2 left)");
     expect(
-      nextAction([ev("draft.finished", { session: "d-0", ended: "finished", tries: 3 })], draftPlan),
+      nextAction(
+        [
+          ev("draft.finished", { session: "d-0", ended: "finished", tries: 3 }),
+          ev("draft.finished", { session: "d-1", ended: "finished", tries: 2 }),
+          ev("draft.finished", { session: "d-2", ended: "finished", tries: 1 }),
+        ],
+        draftPlan,
+      ),
     ).toMatchObject({ move: "end", ending: "exam" });
     const killedEmpty = Array.from({ length: 4 }, (_, i) =>
       ev("draft.finished", { session: `d-${String(i)}`, ended: "killed" }),

@@ -141,7 +141,7 @@ test/comparison-review-script.test.ts	5
 test/condition.test.ts	1
 test/design-and-seats-script.test.ts	4
 test/doubled.test.ts	1
-test/draft.test.ts	30
+test/draft.test.ts	29
 test/examine-command.test.ts	1
 test/examiner-complexity-script.test.ts	4
 test/examiner-ladder.test.ts	2

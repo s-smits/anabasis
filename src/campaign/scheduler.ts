@@ -228,13 +228,13 @@ function drafting(events: readonly LogEvent[]): Move {
     ({ kind, data }) => kind === "draft.finished" && (!INTERRUPTED.has(data.ended) || draftsPut(data) > 0),
   );
   const tries = sessions.reduce((sum, { data }) => sum + draftsPut(data), 0);
-  if (tries < DRAFTS && sessions.length < DRAFTS) {
+  if (sessions.length < DRAFTS) {
     return {
       move: "draft",
       why:
-        tries === 0
+        sessions.length === 0
           ? "campaign has no exam yet: Examiner will draft the rules, checks, rubric, and initial examples"
-          : `${plural(tries, "draft")} failed validation (${String(DRAFTS - tries)} attempts left)`,
+          : `${plural(tries, "draft")} across ${plural(sessions.length, "session")} failed validation (${String(DRAFTS - sessions.length)} left)`,
     };
   }
   return end(

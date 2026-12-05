@@ -917,7 +917,7 @@ describe("a session that writes tasks", () => {
     expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
   });
 
-  it("keeps wanted as a fixed per-session ceiling even when prior-session tasks are retired", async () => {
+  it("credits same-epoch prior-session retirements toward replacement supply up to limits.puts", async () => {
     const seedTask = (log: string, version: string, taskId: string) => {
       append(log, "task.proposed", { version, taskId, task: { taskId, family: "fixture", publicInput: {} } });
       append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
@@ -932,7 +932,19 @@ describe("a session that writes tasks", () => {
     seedTask(sameEpoch.log, "v-prev", "t-prev");
     const replaced = await examine({ ...sameEpoch.request, wanted: 1 });
     expect(replaced.ended).toBe("supplied");
-    expect(replaced.held).toHaveLength(1);
+    expect(replaced.held).toHaveLength(2);
+
+    const priorEpoch = seat("write", [
+      call("retire_tasks", { tasks: ["t-old"], reason: "no headroom" }),
+      propose(1),
+      propose(2),
+      finish,
+    ]);
+    seedTask(priorEpoch.log, "v-old", "t-old");
+    append(priorEpoch.log, "harness.promoted", { harness: "h2", from: "h1" });
+    const unchanged = await examine({ ...priorEpoch.request, wanted: 1 });
+    expect(unchanged.ended).toBe("supplied");
+    expect(unchanged.held).toHaveLength(1);
   });
 });
 

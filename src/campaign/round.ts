@@ -1,7 +1,7 @@
 import { draw, type JudgeWeights, type ObjectiveRule } from "../kernel/compare.ts";
 import { familiesOf } from "../kernel/history.ts";
 import { append, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
-import { type Cap, capHolds, lastReports, poolOf } from "../kernel/reports.ts";
+import { activePromotionAt, type Cap, capHolds, lastReports, poolOf } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { ranUnder, refereeErrorOf, rejected, solvesIn } from "../kernel/solves.ts";
@@ -90,16 +90,32 @@ const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
 const UNCOMPARED: ReadonlySet<string> = new Set(["session", "tasks", "retained"]);
 
+function drawnInEpoch(events: readonly LogEvent[]): Set<string> {
+  const promotedAt = activePromotionAt(events);
+  const seen = new Set<string>();
+  for (const [index, { kind, data }] of events.entries()) {
+    if (index > promotedAt && kind === STARTED && data.ladder !== true && Array.isArray(data.tasks)) {
+      for (const task of data.tasks) if (isString(task)) seen.add(task);
+    }
+  }
+  return seen;
+}
+
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const began = events.findLastIndex(({ kind }) => kind === STARTED);
   const since = new Set(tasksByEpoch(events.slice(began + 1)).flat());
   const held = new Set(poolOf(events).frontier);
+  const seen = drawnInEpoch(events);
   const count = Math.min(target, held.size);
   const tiers = tasksByEpoch(events)
     .toReversed()
     .flatMap((epoch) => {
       const own = epoch.filter((version) => held.has(version));
-      return [own.filter((version) => since.has(version)), own.filter((version) => !since.has(version))];
+      return [
+        own.filter((version) => since.has(version)),
+        own.filter((version) => !since.has(version) && !seen.has(version)),
+        own.filter((version) => !since.has(version) && seen.has(version)),
+      ];
     });
   const families = familiesOf(events);
   const familyOf = (version: string) => families.get(version) ?? version;

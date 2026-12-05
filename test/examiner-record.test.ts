@@ -745,11 +745,15 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("g-1", "t-open", "h2", [0.8, 0.8], [6, 6]);
     log.reported("g-1", ["h1", "h2"], ["t-sat", "t-open"], {
       objective: { direction: "higher", scale: "unit" },
+      noise: { differences: [10, 350] },
     });
     const told = taskHistory(log.events, [fixture("t-sat"), fixture("t-open")]);
     expect(block(told, "Passed every")["t-sat"]).toContain("no code headroom (saturated)");
     expect(block(told, "Passed every")["t-open"]).not.toContain("no code headroom (saturated)");
     expect(told.reviews).toContain("Saturated held tasks ready to retire (1): t-sat.");
+    expect(told.reviews).toContain(
+      "High-noise held tasks ready to retire (wide reference A/A swings) (1): t-open.",
+    );
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {

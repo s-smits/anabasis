@@ -2088,7 +2088,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(practised[1]?.text).toContain("harness/ ties the guide (public/task.json) to this campaign");
   });
 
-  it("persists the read_opening cue after Builder compaction until read_opening runs and preserves reusability facts in systemPrompt", async () => {
+  it("delivers the Builder opening record once inline after compaction and preserves reusability facts in systemPrompt", async () => {
     const s = await setup(
       [
         call("practice", { tasks: ["t-1"] }),
@@ -2141,9 +2141,12 @@ describe.concurrent("what a practice solve used", () => {
       s.walled,
     );
     const texts = s.of(BUILD_CALL).map(({ text: body }) => (isString(body) ? body : ""));
-    const cue = "Context compacted; read_opening holds the opening record and limits.";
+    const cue = "Context compacted. Opening record and limits for this ask:";
+    const opening = texts[2]?.split("\n[Session:")[0] ?? "";
+    expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
-    expect(texts[1]).toContain(cue);
+    expect(texts[0]).toContain(opening);
+    expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("General, composable programs under .toolchain/");

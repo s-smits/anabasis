@@ -617,6 +617,8 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }
 
+export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
+
 export const openingTool = (opening: string | (() => string), description: string): AgentTool =>
   tool({
     name: "read_opening",

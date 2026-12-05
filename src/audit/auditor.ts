@@ -2,6 +2,7 @@ import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-work
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
 import { type AgentTool, runAgent, type SeatModels } from "../agent/session.ts";
+import { endingWith } from "../builder/tools.ts";
 import { waitOut } from "../solver/run.ts";
 import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
@@ -385,6 +386,7 @@ export async function runAuditSession(given: {
   for (;;) {
     const deadline = AbortSignal.timeout((reader.wallSeconds ?? defaultSeconds) * 1000);
     const turns: AssistantMessage[] = [];
+    let told = false;
     const { spent, crash } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", cwd),
@@ -395,12 +397,21 @@ export async function runAuditSession(given: {
       effort: reader.effort,
       system,
       opening,
-      tools,
+      tools: tools.map((each) =>
+        endingWith(each, () => {
+          if (told) return "";
+          told = true;
+          return `[Turn ${String(turns.length)} of ${String(most)}${most - turns.length <= 2 ? "; wrap up and record your verdict now" : ""}]`;
+        }),
+      ),
       trace: { log, of: "referee" },
       over,
       turns,
       most,
       next: async () => next,
+      onTurn: () => {
+        told = false;
+      },
       stops: [deadline, reader.kill],
     });
     total = addSpent(total, spent);

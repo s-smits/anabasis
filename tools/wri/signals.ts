@@ -8,7 +8,7 @@ import { isUnderpoweredPool, UNDERPOWERED_MAX_TASKS } from "#src/campaign/admiss
 import { short } from "#src/campaign/move.ts";
 import { ANSWERED, PAUSE, pendingSignals } from "#src/campaign/signal.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
-import { COMPACTED_OPENING_CUE } from "#src/examiner/session.ts";
+import { COMPACTED_OPENING_CUE } from "#src/builder/tools.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from "#src/kernel/meter.ts";
 import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";

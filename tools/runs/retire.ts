@@ -299,9 +299,12 @@ export async function retire(args: readonly string[]): Promise<void> {
         await syncRuns([], { from: host.name, depth: "record" });
         await syncRuns([], { from: host.name, depth: "whole", closed: true });
       }
-      if (!cleared.has(host.name)) continue;
-      say(sweep, `${host.name}: takes what its copy here holds whole; --yes copies first and can take more`);
-      await takeRetired(host, sweep.yes ? "take" : "describe");
+      const before = cleared.has(host.name) ? undefined : sweep.now - TREE_DAYS * DAY_MS;
+      say(
+        sweep,
+        `${host.name}: takes what its copy here holds whole${before === undefined ? "" : ` after ${String(TREE_DAYS)} days`}; --yes copies first and can take more`,
+      );
+      await takeRetired(host, sweep.yes ? "take" : "describe", before);
     } catch (error) {
       // One host that does not answer holds up no other.
       console.error(`${host.name}: ${errorMessage(error)}`);

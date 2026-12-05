@@ -422,7 +422,7 @@ export async function fetchBenches(): Promise<string[]> {
   return copied;
 }
 
-export async function takeRetired(host: Host, act: "take" | "describe"): Promise<void> {
+export async function takeRetired(host: Host, act: "take" | "describe", before?: number): Promise<void> {
   const archive = archiveOf(runtimeProcess.cwd());
   const [answer] = await asked(["catalogue"], [host]);
   const failed: string[] = [];
@@ -434,6 +434,7 @@ export async function takeRetired(host: Host, act: "take" | "describe"): Promise
       (folder) => fileStat(folder)?.isDirectory() === true && fileStat(join(folder, LOG_FILE)) !== undefined,
     );
     if (!isArchived(run) || run.open || run.kept || run.bytes === null || held === undefined) continue;
+    if (before !== undefined && (fileStat(join(held, LOG_FILE))?.mtimeMs ?? Infinity) > before) continue;
     try {
       const differing = (
         await rsync(

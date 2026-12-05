@@ -105,7 +105,7 @@ export function persistedDraftDefects(events: readonly LogEvent[]): {
   return { audits, prior };
 }
 
-const TURN_LIMIT = 24;
+const TURN_LIMIT = 36;
 const DEADLINE_SECONDS = 900;
 const PROBE_BUDGET = 16;
 
@@ -136,7 +136,8 @@ const PARAMETERS = Type.Object({
       item: Type.Optional(
         Type.String({
           minLength: 1,
-          description: "For objective-defect: the score item id that kept its score.",
+          description:
+            "For objective-defect on a multi-item rubric: the score item id that kept its score (omit for a single scalar objective).",
         }),
       ),
       probe: Type.Integer({ minimum: 1, description: "The probe number proving this defect." }),
@@ -157,12 +158,15 @@ function objectiveDefectRefusal(
   objective: Contract["objective"],
 ): string | null {
   const probe = String(finding.probe);
+  const failed = `objective-defect requires probe ${probe}'s changed answer to pass and keep its ${finding.item ?? "objective"} score at the original's level`;
+  if (row.changed.kind !== "pass") return failed;
   if (scoresOf(row.changed) !== null && finding.item === undefined) {
     return `objective-defect on probe ${probe} requires naming the score item that kept its score`;
   }
-  return reproduces(finding, row, objective)
-    ? null
-    : `objective-defect requires probe ${probe}'s changed answer to pass and keep its ${finding.item ?? "objective"} score at the original's level`;
+  if (scoresOf(row.changed) === null && finding.item !== undefined) {
+    return `objective-defect on probe ${probe} has a single scalar objective with no named score items: omit item`;
+  }
+  return reproduces(finding, row, objective) ? null : failed;
 }
 
 function refusal(

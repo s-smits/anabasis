@@ -447,6 +447,37 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(formatCampaignStatus({ events: manyHeld("t", 15), plan: target20 }, undefined, AT)).not.toContain(
       "Scorable frontier pool is thin",
     );
+    const promotedBase = [
+      ev("checker.read", { contract: "c", checks: "k", faults: [] }),
+      ...manyHeld("t", 10),
+      ev("task.state", { version: "t-0", state: "released" }),
+      ...priorComp(
+        Array.from({ length: 10 }, (_, i) => `t-${String(i)}`),
+        H1,
+      ).map((entry) =>
+        entry.kind === "comparison.reported" ? ev(entry.kind, { ...entry.data, reading: "step" }) : entry,
+      ),
+      ev("harness.promoted", { harness: H1, from: STARTER }),
+    ];
+    const starterShort = formatCampaignStatus(
+      { events: [...promotedBase, ...manyHeld("p", 3)], plan: target20 },
+      undefined,
+      AT,
+    );
+    expect(starterShort).toContain("owes a starter comparison and still needs more post-promotion tasks");
+    expect(starterShort).not.toContain("Scorable frontier pool is thin");
+    expect(
+      formatCampaignStatus({ events: [...promotedBase, ...manyHeld("p", 3)], plan: target20 }, "x-4", AT),
+    ).not.toContain("owes a starter comparison");
+    const starterReady = formatCampaignStatus(
+      { events: [...promotedBase, ...manyHeld("p", 15)], plan: target20 },
+      undefined,
+      AT,
+    );
+    expect(starterReady).toContain(
+      "Promoted reference owes its starter comparison on the new tasks; call compare to run it before building further.",
+    );
+    expect(starterReady).not.toContain("Scorable frontier pool is thin");
   });
 
   it("summarises aggregate starter origin splits and per-arm comparison tool-error rates", () => {

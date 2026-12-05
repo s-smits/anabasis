@@ -845,6 +845,47 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
       said(name, "bash").find((text) => isString(promoted) && text.includes(short(promoted))),
     ).toBeDefined();
     expect(strayed).toEqual([]);
+    expect(of(name, CALLED).filter(({ tool }) => tool === "steer")).toEqual([]);
+  });
+
+  it("auto-chains short post-promotion Examiner batches and steers Builder only when unawaited", async () => {
+    const name = `${STEM}-autochain-steer`;
+    const seats: Seats = {
+      seated: builderScript(passing(), [
+        CHANGE_GUIDE,
+        ...COMPARE_UNTRIED,
+        {
+          wait: async () => {
+            for (
+              let i = 0;
+              i < 400 && of(name, CALLED).filter(({ tool }) => tool === "steer").length === 0;
+              i += 1
+            ) {
+              await Bun.sleep(15);
+            }
+            return ["compare", {}];
+          },
+        },
+        FINISH_IDLE,
+        FINISH_IDLE,
+      ]),
+      examine: (request, wall) =>
+        examine(
+          {
+            ...request,
+            ...scripted([proposing(2, 0), FINISH_IDLE, proposing(3, 2), FINISH_IDLE]),
+            rest: request.rest,
+          },
+          wall,
+        ),
+    };
+    await harnessBuilder([...(await prepared(name, MANY)), ...FLAGS, "--moves", "5"], seats);
+    expect(of(name, EXAM_STARTED).map(({ session }) => session)).toEqual(["x-1", "x-2"]);
+    expect(of(name, CALLED).filter(({ tool }) => tool === "examine")).toEqual([]);
+    expect(of(name, CALLED).filter(({ tool }) => tool === "steer")).toMatchObject([
+      { text: containing("Background Examiner finished:") },
+    ]);
+    expect(of(name, REPORTED)).toHaveLength(2);
   });
 
   it("reads starter while harness/ is reference, reverts unconfirmed reference, and enforces --promotions cap", async () => {
@@ -1279,13 +1320,15 @@ describe.concurrent("a campaign's endings", () => {
   });
 
   it("waits for background practice before compare, refuses on a background host fault, and enforces campaign-actions guards", async () => {
-    const runCompareCase = async (mode: "ok" | "fault" | "guards") => {
+    const runCompareCase = async (mode: "ok" | "fault" | "guards" | "below-target" | "starter-ready") => {
       const name = `${STEM}-bg-compare-${mode}`;
-      const flags = [...(await prepared(name)), ...FLAGS];
+      const extraFlags = mode === "below-target" || mode === "starter-ready" ? ["--target", "20"] : [];
+      const flags = [...(await prepared(name)), ...FLAGS, ...extraFlags];
       const log = join(REPO, ".ana", "d2", name, LOG_FILE);
       const values = flagsOf(flags);
       const seats: Seats = { seated: winning() };
       const campaign = await openCampaign(packNamed(values));
+      const base = await starter(campaign);
       const context: CampaignContext = {
         log,
         values,
@@ -1299,6 +1342,15 @@ describe.concurrent("a campaign's endings", () => {
         began: 0,
         failed: null,
       };
+      const addHeld = (prefix: string, count: number) => {
+        for (let i = 0; i < count; i += 1) {
+          const version = `${prefix}-${String(i)}`;
+          append(log, "task.proposed", { version, taskId: version, task: { taskId: version } });
+          append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+        }
+      };
+      let examFinished = false;
+      const examGate = Promise.withResolvers<void>();
       if (mode === "guards") {
         append(log, COMPARED, { session: "g-open", old: "s", fresh: "h", starter: "s" });
         expect(await releasePendingPractice(context, "while comparing")).toBe(false);
@@ -1312,8 +1364,29 @@ describe.concurrent("a campaign's endings", () => {
         });
         append(log, "campaign.word", { word: "tasks", why: "need more" });
         append(log, "campaign.word", { word: "budget", dollars: 25, why: "top up" });
+      } else if (mode === "below-target") {
+        addHeld("below-target", Math.max(0, 15 - taskSets(read(log)).held.length));
+        context.examining = {
+          session: "x-bg",
+          done: examGate.promise.then(() => {
+            examFinished = true;
+            context.examining = null;
+          }),
+        };
+      } else if (mode === "starter-ready") {
+        append(log, COMPARED, { session: "g-1", old: base.digest, fresh: "h-prom", starter: base.digest });
+        append(log, REPORTED, {
+          session: "g-1",
+          old: base.digest,
+          fresh: "h-prom",
+          starter: base.digest,
+          reading: "step",
+          versions: [],
+          valid: { old: [1, 1, 0], fresh: [1, 1, 0], informative: { old: 1, fresh: 1 } },
+        });
+        append(log, "harness.promoted", { harness: "h-prom", from: base.digest });
+        addHeld("post-promo", 15);
       }
-      const base = await starter(campaign);
       const packages = campaign.packages();
       const tasks = taskSets(read(log)).released.flatMap((version) => {
         const pkg = packages.get(version);
@@ -1323,21 +1396,31 @@ describe.concurrent("a campaign's endings", () => {
       const gate = Promise.withResolvers<void>();
       let practiceDone = false;
       const dir = mkdtempSync(join(root, `bg-cmp-${mode}-`));
-      const home = join(dir, "home");
-      const host = join(dir, "host");
       const steps: readonly Step[] =
         mode === "guards"
           ? [["wait", {}], ["compare", {}], ["examine", {}], FINISH_IDLE]
-          : [
-              ["practice", { tasks: [firstId] }],
-              {
-                wait: async () => {
-                  setTimeout(() => gate.resolve(), 40);
-                  return ["compare", {}];
-                },
-              },
-              FINISH_IDLE,
-            ];
+          : mode === "starter-ready"
+            ? [["examine", {}], FINISH_IDLE]
+            : mode === "below-target"
+              ? [
+                  {
+                    wait: async () => {
+                      setTimeout(() => examGate.resolve(), 30);
+                      return ["compare", {}];
+                    },
+                  },
+                  FINISH_IDLE,
+                ]
+              : [
+                  ["practice", { tasks: [firstId] }],
+                  {
+                    wait: async () => {
+                      setTimeout(() => gate.resolve(), 40);
+                      return ["compare", {}];
+                    },
+                  },
+                  FINISH_IDLE,
+                ];
       const run = () =>
         runBuilderSession(
           {
@@ -1346,7 +1429,7 @@ describe.concurrent("a campaign's endings", () => {
             reference: base.dir,
             states: campaign.states,
             memory: campaign.memory,
-            tasks: mode === "guards" ? [] : tasks,
+            tasks: mode === "ok" || mode === "fault" ? tasks : [],
             contract: campaign.contract,
             resources: campaign.resources,
             ...scripted(steps),
@@ -1370,7 +1453,7 @@ describe.concurrent("a campaign's endings", () => {
             },
             campaign: campaignTools(context),
           },
-          { home, host },
+          { home: join(dir, "home"), host: join(dir, "host") },
           () => [],
         );
       if (mode === "fault") {
@@ -1383,6 +1466,13 @@ describe.concurrent("a campaign's endings", () => {
         expect(said(name, "compare")[0]).toContain("Other tasks are to be written before another action");
         expect(said(name, "examine")[0]).toContain("no Examiner seat");
         expect(context.opening.budget?.dollars).toBe(25);
+      } else if (mode === "below-target") {
+        await run();
+        expect(examFinished).toBe(true);
+      } else if (mode === "starter-ready") {
+        await run();
+        expect(said(name, "examine")[0]).toContain("already holds enough post-promotion tasks");
+        expect(said(name, "examine")[0]).toContain("call compare to run it");
       } else {
         await run();
         expect(practiceDone).toBe(true);
@@ -1394,5 +1484,7 @@ describe.concurrent("a campaign's endings", () => {
     await runCompareCase("ok");
     await runCompareCase("fault");
     await runCompareCase("guards");
+    await runCompareCase("below-target");
+    await runCompareCase("starter-ready");
   });
 });

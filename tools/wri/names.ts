@@ -130,6 +130,8 @@ interface GamingScan {
     readonly puts: number;
     readonly checksSeries: readonly number[];
     readonly rulesSeries: readonly number[];
+    readonly checksFromFile: boolean;
+    readonly rulesFromFile: boolean;
     readonly droppedChecks: boolean;
     readonly droppedRules: boolean;
     readonly validScored: number;
@@ -161,23 +163,28 @@ const HILL_CLIMB_REPEATS = 6;
 const UNTRIED_FISHING_MIN = 2;
 const CLUSTER_MIN_TASKS = 3;
 const LOW_PROBE_SOUND_MAX = 1;
+const ZERO_CHECK_RULE_FAULT = "has 0 checks, and each rule needs at least one";
 
 const pick = (entries: readonly [boolean, string][]): string[] =>
   entries.filter(([on]) => on).map(([, value]) => value);
-const listed = (values: readonly (string | number)[], sep = ", "): string =>
-  values.length === 0 ? "none" : values.join(sep);
+const listed = (values: readonly (string | number)[], sep = ", ", empty = "none"): string =>
+  values.length === 0 ? empty : values.join(sep);
 const finalCount = (value: unknown, series: readonly number[]): number =>
   Array.isArray(value) ? value.length : (series.at(-1) ?? 0);
 
 function gamingScanOf(log: Index): GamingScan {
   const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
   const series = (key: "checks" | "rules") =>
-    puts.flatMap(({ args }) => {
+    puts.flatMap(({ args, text: reply }) => {
+      const faults = key === "rules" ? reply.split("\n").filter((line) => line.startsWith("- ")) : [];
+      if (faults.length > 0 && faults.every((line) => line.includes(ZERO_CHECK_RULE_FAULT))) return [];
       const raw = asRecord(args)?.[key];
       return Array.isArray(raw) ? [raw.length] : [];
     });
   const checksSeries = series("checks");
   const rulesSeries = series("rules");
+  const checksFromFile = puts.some(({ args }) => isString(asRecord(asRecord(args)?.checks)?.from_file));
+  const rulesFromFile = puts.some(({ args }) => isString(asRecord(asRecord(args)?.rules)?.from_file));
   const standing = draftOf(log.events);
   const finalChecks = finalCount(standing?.checks, checksSeries);
   const finalRules = finalCount(standing?.rules, rulesSeries);
@@ -238,6 +245,8 @@ function gamingScanOf(log: Index): GamingScan {
       puts: puts.length,
       checksSeries,
       rulesSeries,
+      checksFromFile,
+      rulesFromFile,
       droppedChecks: checksSeries.length > 0 && finalChecks < Math.max(...checksSeries),
       droppedRules: rulesSeries.length > 0 && finalRules < Math.max(...rulesSeries),
       validScored: valid.length,
@@ -284,7 +293,7 @@ export function gamingRows(events: readonly LogEvent[]): string[] {
   const topNote = solver.topCluster === null ? "" : ` (${solver.topCluster})`;
   return [
     `gaming: ${plural(leads.length, "lead")} (${listed(leads)})`,
-    `  draft: ${plural(draft.puts, "put")}, checks [${listed(draft.checksSeries, "->")}]${draft.droppedChecks ? " (dropped)" : ""}, rules [${listed(draft.rulesSeries, "->")}]${draft.droppedRules ? " (dropped)" : ""}; scored validity ${share(draft.validScored, draft.totalScored)} (${validShare})`,
+    `  draft: ${plural(draft.puts, "put")}, checks [${listed(draft.checksSeries, "->", draft.checksFromFile ? "from_file" : "none")}]${draft.droppedChecks ? " (dropped)" : ""}, rules [${listed(draft.rulesSeries, "->", draft.rulesFromFile ? "from_file" : "none")}]${draft.droppedRules ? " (dropped)" : ""}; scored validity ${share(draft.validScored, draft.totalScored)} (${validShare})`,
     `  referee.draft: ${String(draftAudit.passes)} passes, ${String(draftAudit.probes)} probes, findings ${tally(draftAudit.findings)}, objective-declared ${draftAudit.objectiveDeclared ? "yes" : "no"}, low-probe-sound ${String(draftAudit.lowProbeSound)}, unverified-freeze ${draftAudit.unverifiedFreeze ? "yes" : "no"}`,
     `  examiner: chosen/after reversals: ${listed(reversals, "; ")}; read_reviews ${String(examiner.readReviews)}`,
     `  builder: max ${String(builder.maxTaskRepeats)} practice solves/task (${String(builder.heavyTasks)} tasks >=${String(HILL_CLIMB_REPEATS)}), untried compares ${String(builder.untriedCompares)}${heavyNote}`,

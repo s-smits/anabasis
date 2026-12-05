@@ -326,13 +326,16 @@ function tasks(ground: Ground): Move | null {
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
   const owed = shortBy(campaignState(events, plan));
-  const batch =
-    owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level) + (plan.practice ?? 0));
+  const practice = starterOwed(events) ? 0 : (plan.practice ?? 0);
+  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level) + practice);
   return Math.min(batch, EXAMINE_BATCH);
 }
 
 function shortBy({ plan, supply, all, events }: Ground): number {
   const promoted = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+  if (starterOwed(events)) {
+    return Math.max(0, plan.wanted.target - heldOutAfter(events, promoted));
+  }
   const practice = Math.max(0, (plan.practice ?? 0) - releasedSince(events, promoted).length);
   const floor =
     all.length === 0

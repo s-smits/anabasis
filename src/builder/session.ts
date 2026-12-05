@@ -60,6 +60,7 @@ import {
 } from "./prompt.ts";
 import {
   type Bench,
+  COMPACTED_OPENING_CUE,
   endingWith,
   finishTool,
   hasPractice,
@@ -347,7 +348,10 @@ async function converse(
   const footer = () => {
     if (told) return "";
     told = true;
-    const cue = compacted ? " Context compacted; read_opening holds the opening record and limits." : "";
+    const cue = compacted
+      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${[campaign === undefined ? first : opening(), campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n")}`
+      : "";
+    compacted = false;
     return `${usedLine(used("during-tools"), limits)}${cue}`;
   };
   const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;

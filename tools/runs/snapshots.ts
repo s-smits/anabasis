@@ -508,6 +508,7 @@ export async function logAcross(named: string, depth: Depth = "whole"): Promise<
 }
 
 const HOST_MS = 30_000;
+const PREPARED_HOST_MS = 180_000;
 
 interface Routes {
   readonly here: readonly string[] | null;
@@ -573,13 +574,14 @@ export async function hosts(args: readonly string[]): Promise<void> {
   const started = performance.now();
   await Promise.all(
     all.map(async (host) => {
+      const timeout = host.prepared === true ? HOST_MS : PREPARED_HOST_MS;
       const said = await runCaptured(scriptCommand(host, CLI, ["status", ...args], "prepared"), {
-        timeout: HOST_MS,
+        timeout,
       });
       const late =
         said.signal === null
           ? `answered with exit ${String(said.exitCode)}`
-          : `no answer in ${String(HOST_MS / 1000)} s`;
+          : `no answer in ${String(timeout / 1000)} s`;
       console.log(
         `── ${host.name} (${((performance.now() - started) / 1000).toFixed(1)} s)\n${said.stdout}${said.stderr}${said.exitCode === 0 ? "" : `  ${host.name} ${late}`}`.trimEnd(),
       );
@@ -632,7 +634,7 @@ export async function askedScript(
   return await Promise.all(
     all.map(async (host) => {
       const { stdout, exitCode, signal } = await runCaptured(scriptCommand(host, script, args, mode), {
-        timeout: HOST_MS,
+        timeout: mode === "prepared" && host.prepared !== true ? PREPARED_HOST_MS : HOST_MS,
       });
       const elapsedMs = Math.round(performance.now() - started);
       if (exitCode !== 0) {

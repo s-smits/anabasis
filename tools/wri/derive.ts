@@ -60,7 +60,7 @@ interface Parsed {
   readonly size: number;
 }
 
-export interface Source {
+interface Source {
   readonly log: string;
   readonly repo: string;
   readonly parsed: () => Parsed;
@@ -90,7 +90,7 @@ interface OwnProcess extends About {
   readonly args: (log: string, repo: string) => readonly string[];
 }
 
-export type Reader = InProcess | OwnProcess;
+type Reader = InProcess | OwnProcess;
 
 export interface Derived {
   readonly name: string;

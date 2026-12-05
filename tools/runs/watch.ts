@@ -187,6 +187,11 @@ export const loadwatch = (args: readonly string[]): Promise<void> =>
     windows: Object.keys(WINDOWS),
   });
 
+interface Nic {
+  readonly name: string;
+  readonly rx: number;
+  readonly tx: number;
+}
 interface Peer {
   readonly name: string;
   readonly rx: number;
@@ -195,7 +200,15 @@ interface Peer {
 }
 interface Report {
   readonly at: number;
+  readonly nics: readonly Nic[];
   readonly peers: readonly Peer[];
+}
+interface NicRate {
+  readonly name: string;
+  readonly down: number;
+  readonly up: number;
+  readonly movedDown: number;
+  readonly movedUp: number;
 }
 interface Link {
   readonly name: string;
@@ -207,6 +220,7 @@ interface Link {
 interface Reading {
   readonly report: Report;
   readonly first: Report;
+  readonly nics: readonly NicRate[] | null;
   readonly links: readonly Link[] | null;
 }
 interface Pair {
@@ -218,15 +232,23 @@ interface Pair {
 const NET_LOOP = String.raw`
 sock=$(ps axww -o args= | awk '$1 ~ /tailscaled$/' | sed -n 's/.*--socket=\(.*\.sock\).*/\1/p' | head -n 1)
 cli=""
-for c in tailscale /opt/homebrew/bin/tailscale /usr/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+for c in tailscale /opt/zerobrew/bin/tailscale /opt/homebrew/bin/tailscale /usr/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
   command -v "$c" >/dev/null 2>&1 || continue
   if [ -n "$sock" ] && "$c" --socket="$sock" status --json >/dev/null 2>&1; then cli=$c; break; fi
   if "$c" status --json >/dev/null 2>&1; then cli=$c; sock=""; break; fi
 done
-[ -n "$cli" ] || exit 1
 while :; do
-  if [ -n "$sock" ]; then "$cli" --socket="$sock" status --json; else "$cli" status --json; fi | tr -d '\n'
-  printf '\n---\n'
+  if [ -r /proc/net/dev ]; then
+    awk 'NR>2 {sub(/:/, " "); if ($2+0+$10+0>0) print "nic", $1, $2, $10}' /proc/net/dev
+  elif command -v netstat >/dev/null 2>&1; then
+    netstat -ibn | awk '$3 ~ /^<Link#/ && ($(NF-4)+0+$(NF-1)+0)>0 {sub(/\*$/,"",$1); print "nic", $1, $(NF-4), $(NF-1)}'
+  fi
+  if [ -n "$cli" ]; then
+    printf 'ts '
+    if [ -n "$sock" ]; then "$cli" --socket="$sock" status --json; else "$cli" status --json; fi | tr -d '\n'
+    printf '\n'
+  fi
+  printf -- '---\n'
   sleep @I@
 done
 `;
@@ -240,16 +262,17 @@ const PEER = Type.Object({
 });
 const STATUS = Type.Object({ Peer: Type.Optional(Type.Record(Type.String(), Type.Unknown())) });
 const UNITS = ["B/s", "kB/s", "MB/s", "GB/s"] as const;
+const PHYSICAL_NIC = /^(en|eth|wl|ww|bond|usb|ib)/;
 
-export function reportOf(block: string): Report | null {
+function parsePeers(raw: string): Peer[] | null {
   let status: unknown;
   try {
-    status = capturedJsonParse(block.trim());
+    status = capturedJsonParse(raw);
   } catch {
     return null;
   }
   if (!Value.Check(STATUS, status)) return null;
-  const peers = Object.values(status.Peer ?? {}).flatMap((peer) =>
+  return Object.values(status.Peer ?? {}).flatMap((peer) =>
     Value.Check(PEER, peer)
       ? [
           {
@@ -261,12 +284,62 @@ export function reportOf(block: string): Report | null {
         ]
       : [],
   );
-  return { at: Date.now(), peers };
+}
+
+export function reportOf(block: string): Report | null {
+  const trimmed = block.trim();
+  if (trimmed === "") return null;
+  if (trimmed.startsWith("{")) {
+    const peers = parsePeers(trimmed);
+    return peers === null ? null : { at: Date.now(), nics: [], peers };
+  }
+  const nics: Nic[] = [];
+  let peers: Peer[] = [];
+  let sawValid = false;
+  for (const line of trimmed.split("\n")) {
+    if (line.startsWith("nic ")) {
+      const [, name = "", rxRaw = "", txRaw = ""] = line.split(" ");
+      const rx = Number(rxRaw);
+      const tx = Number(txRaw);
+      if (PHYSICAL_NIC.test(name) && Number.isFinite(rx) && Number.isFinite(tx)) {
+        nics.push({ name, rx, tx });
+      }
+      sawValid = true;
+    } else if (line.startsWith("ts ")) {
+      const parsed = parsePeers(line.slice(3).trim());
+      if (parsed !== null) {
+        peers = parsed;
+        sawValid = true;
+      }
+    }
+  }
+  return sawValid ? { at: Date.now(), nics, peers } : null;
+}
+
+const gain = (a: number, b: number | undefined): number => Math.max(0, a - (b ?? a));
+
+export function nicsBetween(before: Report, now: Report, first: Report | undefined): NicRate[] {
+  const seconds = Math.max(0.001, (now.at - before.at) / 1000);
+  return now.nics
+    .flatMap((nic) => {
+      const prior = before.nics.find((each) => each.name === nic.name);
+      const start = first?.nics.find((each) => each.name === nic.name);
+      if (nic.rx + nic.tx === 0) return [];
+      return [
+        {
+          name: nic.name,
+          down: gain(nic.rx, prior?.rx) / seconds,
+          up: gain(nic.tx, prior?.tx) / seconds,
+          movedDown: gain(nic.rx, start?.rx),
+          movedUp: gain(nic.tx, start?.tx),
+        },
+      ];
+    })
+    .toSorted((a, b) => b.down + b.up - (a.down + a.up));
 }
 
 export function linksBetween(before: Report, now: Report, first: Report | undefined): Link[] {
   const seconds = Math.max(0.001, (now.at - before.at) / 1000);
-  const gain = (a: number, b: number | undefined) => Math.max(0, a - (b ?? a));
   return now.peers.flatMap((peer) => {
     const prior = before.peers.find((each) => each.name === peer.name);
     const start = first?.peers.find((each) => each.name === peer.name);
@@ -301,6 +374,13 @@ const linksOf = (watched: readonly Watched<Reading>[]): (readonly [string, reado
       : [[label, state.links] as const],
   );
 
+const nicsOf = (watched: readonly Watched<Reading>[]): (readonly [string, readonly NicRate[]])[] =>
+  watched.flatMap(({ label, state }) =>
+    state === "connecting" || state === "unreachable" || state.nics === null
+      ? []
+      : [[label, state.nics] as const],
+  );
+
 export function pairsOf(read: readonly (readonly [string, readonly Link[]])[]): Pair[] {
   const pairs = new Map<string, Pair>();
   for (const [self, own] of read) {
@@ -332,35 +412,58 @@ function netFramer(): (watched: readonly Watched<Reading>[]) => string[] {
   const since = new Date().toTimeString().slice(0, 8);
   return (watched) => {
     const read = linksOf(watched);
-    const busiest = Math.max(1e6, ...read.flatMap(([, links]) => links.map((link) => link.down + link.up)));
-    const mostOf = (a: string, b: string) => Math.min(MOST.get(a) ?? busiest, MOST.get(b) ?? busiest);
+    const readNics = nicsOf(watched);
+    const busiest = Math.max(
+      1e6,
+      ...readNics.flatMap(([, nics]) => nics.map((nic) => nic.down + nic.up)),
+      ...read.flatMap(([, links]) => links.map((link) => link.down + link.up)),
+    );
+    const mostOf = (a: string, b?: string) =>
+      b === undefined ? (MOST.get(a) ?? busiest) : Math.min(MOST.get(a) ?? busiest, MOST.get(b) ?? busiest);
     const blocks = watched.flatMap(({ label, state }) => {
-      if (state === "connecting" || state === "unreachable" || state.links === null) {
+      if (state === "connecting" || state === "unreachable" || state.links === null || state.nics === null) {
         return ["", waitingOf(label, state === "unreachable" ? state : "connecting")];
       }
-      const { links } = state;
-      const down = links.reduce((total, link) => total + link.down, 0);
-      const up = links.reduce((total, link) => total + link.up, 0);
+      const { nics, links } = state;
+      const source = nics.length > 0 ? nics : links;
+      const down = source.reduce((total, item) => total + item.down, 0);
+      const up = source.reduce((total, item) => total + item.up, 0);
       return [
         "",
         `${headOf(label)} ↓ ${rate(down).padStart(9)}  ↑ ${rate(up).padStart(9)}`,
+        ...nics.map(
+          (nic) =>
+            `  ${nic.name.padEnd(14)} ${bar(nic.down + nic.up, mostOf(label))}  ↓ ${rate(nic.down).padStart(9)}  ↑ ${rate(nic.up).padStart(9)}  ${DIM}${size(nic.movedDown + nic.movedUp).padStart(7)} moved; interface${RESET}`,
+        ),
         ...links.map(
           (link) =>
             `  ${link.name.padEnd(14)} ${bar(link.down + link.up, mostOf(label, link.name))}  ↓ ${rate(link.down).padStart(9)}  ↑ ${rate(link.up).padStart(9)}  ${DIM}${size(link.moved).padStart(7)} moved; ${link.path}${RESET}`,
         ),
-        ...(links.length === 0 ? [`  ${DIM}no traffic with any peer${RESET}`] : []),
+        ...(nics.length === 0 && links.length === 0 ? [`  ${DIM}no traffic${RESET}`] : []),
       ];
     });
+    const allNics = readNics.flatMap(([, nics]) => nics);
+    const hasNics = allNics.length > 0;
     const pairs = pairsOf(read);
-    const now = sumPairs(pairs, "now");
+    const nicDown = allNics.reduce((total, nic) => total + nic.down, 0);
+    const nicUp = allNics.reduce((total, nic) => total + nic.up, 0);
+    const nicMoved = Math.max(
+      allNics.reduce((total, nic) => total + nic.movedDown, 0),
+      allNics.reduce((total, nic) => total + nic.movedUp, 0),
+    );
+    const now = hasNics ? Math.max(nicDown, nicUp) : sumPairs(pairs, "now");
+    const moved = hasNics ? nicMoved : sumPairs(pairs, "moved");
     peak = Math.max(peak, now);
     const most = Math.max(0, ...MOST.values());
+    const detail = hasNics
+      ? `${rate(now)} now (↓ ${rate(nicDown)} ↑ ${rate(nicUp)}), peak ${rate(peak)}${most > 0 ? ` of ${rate(most)}` : ""}; ${size(moved)} moved since ${since}`
+      : `${rate(now)} now, peak ${rate(peak)}${most > 0 ? ` of ${rate(most)}` : ""}; ${size(moved)} moved since ${since}`;
     return [
       ...blocks,
       "",
-      `${headOf("intranet")} ${bar(now, most || Math.max(peak, 1e6))}  ${rate(now)} now, peak ${rate(peak)}${most > 0 ? ` of ${rate(most)}` : ""}; ${size(sumPairs(pairs, "moved"))} moved since ${since}`,
+      `${headOf(hasNics ? "fleet" : "intranet")} ${bar(now, most || Math.max(peak, 1e6))}  ${detail}`,
       "",
-      `${DIM}↓ received, ↑ sent by the machine named above, over Tailscale; bars against each link's most in ANA_NET_MAX, else the busiest link now (at least 1 MB/s) and the intranet's peak; the intranet counts each link once, at the larger of its two ends${RESET}`,
+      `${DIM}↓ received, ↑ sent by each machine (physical interfaces + Tailscale peers); bars against ANA_NET_MAX, else the busiest link now (at least 1 MB/s) and fleet peak; fleet total takes max(Σ↓, Σ↑) so intra-LAN traffic is not double-counted${RESET}`,
     ];
   };
 }
@@ -374,17 +477,39 @@ export const netwatch = (args: readonly string[]): Promise<void> =>
       const report = reportOf(block);
       if (report === null) return null;
       return before === "connecting" || before === "unreachable"
-        ? { report, first: report, links: null }
-        : { report, first: before.first, links: linksBetween(before.report, report, before.first) };
+        ? { report, first: report, nics: null, links: null }
+        : {
+            report,
+            first: before.first,
+            nics: nicsBetween(before.report, report, before.first),
+            links: linksBetween(before.report, report, before.first),
+          };
     },
-    ready: (reading) => reading.links !== null,
+    ready: (reading) => reading.nics !== null && reading.links !== null,
     frame: netFramer(),
     once: () => [],
     short: (watched) => {
-      const pairs = pairsOf(linksOf(watched));
+      const readNics = nicsOf(watched);
       const lost = watched.flatMap(({ label, state }) =>
         state === "unreachable" ? [`${label} unreachable`] : [],
       );
+      if (readNics.some(([, nics]) => nics.length > 0)) {
+        const rows = readNics
+          .map(([label, nics]) => ({
+            label,
+            down: nics.reduce((t, n) => t + n.down, 0),
+            up: nics.reduce((t, n) => t + n.up, 0),
+          }))
+          .toSorted((a, b) => b.down + b.up - (a.down + a.up));
+        const totalDown = rows.reduce((t, r) => t + r.down, 0);
+        const totalUp = rows.reduce((t, r) => t + r.up, 0);
+        return [
+          `fleet ${rate(Math.max(totalDown, totalUp))} (↓ ${rate(totalDown)} ↑ ${rate(totalUp)}):`,
+          ...rows.map((r) => `${r.label} ↓${rate(r.down)} ↑${rate(r.up)}`),
+          ...lost,
+        ].join("  ");
+      }
+      const pairs = pairsOf(linksOf(watched));
       return [
         `intranet ${rate(sumPairs(pairs, "now"))}:`,
         ...pairs.map((pair) => `${pair.ends} ${rate(pair.now)}`),

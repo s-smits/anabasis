@@ -48,7 +48,7 @@ Levels are cumulative, and each holds every run's complete `log.jsonl`, solver t
 - **Medium** adds the verification checks (`checks/` or `exams/<digest>/`), toolchain trees (`states/tree-*`) and submitted deliverables (`states/deliverables/`).
 - **Verbose** adds the rest of the campaign directory, with the tracked `src`, `tools`, `docs` and `package.json` at each worktree's current `HEAD`, which may differ from the commit the run ran at.
 
-`--max-mb` overrides the cap; when the command refuses on size, pick fewer runs or a lighter level rather than stripping files by hand. Installed packages, caches, symlinks leaving the run directory and files matching `SECRET` (`tools/runs/zip.ts`) are never included; `MANIFEST.json` lists them under `left`. `README.md` gives each run's commit and ending. `GUIDE.md` is copied from `tools/runs/zip-guide.md`, the file to edit for recipient instructions. `--note` is bundled as `NOTES.md`: say which runs were still active, how arms differ, and which readings are in doubt.
+`--max-mb` overrides the cap; when the command refuses on size, pick fewer runs or a lighter level rather than stripping files by hand. Installed packages, caches, symlinks leaving the run directory and secret files are never included. `--note` is bundled as `NOTES.md`: say which runs were still active, how arms differ, and which readings are in doubt.
 
 A zip suits a reader that unpacks files. A model reading one paste gets the run as a `run-summary` part instead (section 2).
 

@@ -25,7 +25,6 @@ import { plural } from "#src/meta/text.ts";
 import { keeperActed } from "./keep.ts";
 import { keepsItself } from "./manage.ts";
 import { onStatus } from "./pulse.ts";
-import { remember } from "./pulse-readers.ts";
 import { lastLaunch, type RunState, runState } from "./receipt.ts";
 import {
   archived,
@@ -35,6 +34,7 @@ import {
   keeperLogPath,
   logEvents,
   processes,
+  remember,
   type Run,
   type Running,
   runs,

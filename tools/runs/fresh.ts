@@ -90,7 +90,7 @@ const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;
 
 const busyness = ({ load = 0, live }: Occupancy): number => (live === 0 ? load / 2 : load);
 
-export function loginPool(wanted: string | undefined): string[] {
+function loginPool(wanted: string | undefined): string[] {
   const configured = allowedLogins(runtimeProcess.env);
   if (wanted === undefined) return configured;
   const chosen = wanted.split(",").map((login) => login.trim());
@@ -126,7 +126,7 @@ export function takes(host: Host | undefined, pack: string): boolean {
   return host?.packs?.includes(pack) ?? !hostsOf().some((one) => one.packs?.includes(pack) === true);
 }
 
-export async function freshHosts(): Promise<FreshHost[]> {
+async function freshHosts(): Promise<FreshHost[]> {
   const known = hostsOf();
   const [answers, { order }] = await Promise.all([
     asked(["catalogue"]),
@@ -189,7 +189,7 @@ export async function placeFresh(
   );
 }
 
-export async function freshFleet(): Promise<Live[]> {
+async function freshFleet(): Promise<Live[]> {
   const { live, unasked } = await liveEverywhere();
   if (unasked.length > 0) {
     throw new Error(`cannot place a campaign without its live count: ${unasked.join(", ")}`);
@@ -234,7 +234,7 @@ export async function loginPresent(host: Host, login: string): Promise<boolean> 
   return answer === "true";
 }
 
-export async function codexPresent(host: Host): Promise<CodexAuthState | "unknown"> {
+async function codexPresent(host: Host): Promise<CodexAuthState | "unknown"> {
   const [result] = await asked(["active", "--here", "--codex"], [host]);
   const answer = result?.lines?.join("\n").trim() ?? "";
   return CODEX_STATES.find((state) => answer === `"${state}"`) ?? "unknown";

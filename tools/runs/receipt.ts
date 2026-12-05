@@ -41,13 +41,13 @@ import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { hasText } from "#src/meta/text.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
-import { remember } from "./pulse-readers.ts";
 import {
   flagOf,
   HERE,
   keepers,
   ownArgs,
   processes,
+  remember,
   type Run,
   type Running,
   runs,

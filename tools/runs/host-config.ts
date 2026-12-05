@@ -9,7 +9,8 @@ import { hostname } from "#src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
-import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import { sshOptions } from "#src/meta/ssh.ts";
+import { runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 
 export const RUN_CAP = 2;
 
@@ -42,9 +43,16 @@ export interface Bench {
 export interface LocalCluster {
   readonly url: string;
   readonly ctl?: string;
+  readonly model?: string;
 }
 
-export const CARRIED: readonly string[] = ["ANA_KEEP", "ANA_LOGINS", "ANA_LOGIN_RUNS", "ANA_LOGIN_SUBS"];
+export const CARRIED: readonly string[] = [
+  "ANA_KEEP",
+  "ANA_LOCAL",
+  "ANA_LOGINS",
+  "ANA_LOGIN_RUNS",
+  "ANA_LOGIN_SUBS",
+];
 
 function settingsOf(name: string, value: unknown): Readonly<Record<string, string>> | undefined {
   if (value === undefined) return undefined;
@@ -342,7 +350,7 @@ export function hostNamed(name: string | undefined, known = hostsOf()): Host {
   return host;
 }
 
-function rawLocalForRoot(root: string): string | undefined {
+export function rawLocalForRoot(root: string): string | undefined {
   const fromEnv = runtimeProcess.env.ANA_LOCAL;
   if (fromEnv !== undefined) return fromEnv.trim() === "" ? undefined : fromEnv;
   try {
@@ -367,13 +375,17 @@ function localClusterOf(
   if (entry === null || !isString(entry.url) || !/^https?:\/\/\S+$/u.test(entry.url)) {
     throw new Error("ANA_LOCAL needs an http(s) url (.env.runs.example)");
   }
-  const { ctl } = entry;
+  const { ctl, model } = entry;
   if (ctl !== undefined && (!isString(ctl) || ctl.trim() === "")) {
     throw new Error("ANA_LOCAL ctl takes a non-empty path (.env.runs.example)");
+  }
+  if (model !== undefined && (!isString(model) || model.trim() === "")) {
+    throw new Error("ANA_LOCAL model takes a non-empty string (.env.runs.example)");
   }
   return {
     url: entry.url.replace(/\/+$/u, ""),
     ...keyIfDefined("ctl", ctl),
+    ...keyIfDefined("model", model?.trim()),
   };
 }
 
@@ -383,3 +395,29 @@ export function localClusterForRoot(root: string): LocalCluster | undefined {
   const raw = rawLocalForRoot(root);
   return raw === undefined ? undefined : localClusterOf({ ANA_LOCAL: raw });
 }
+
+export async function rsync(from: string, to: string, ...flags: readonly string[]): Promise<string> {
+  const remote = [from, to].find((side) => !side.startsWith("/") && side.includes(":"));
+  const transport = remote === undefined ? [] : ["-e", sshCommand(remote.split(":")[0] ?? "")];
+  return await runTextOrThrow(["rsync", "-az", ...transport, ...flags, from, to]);
+}
+
+export const sshCommand = (destination: string) => ["ssh", ...sshOptions(destination)].map(quoted).join(" ");
+
+export const sideOf = (host: Host | undefined, path: string) =>
+  host === undefined ? path : `${host.ssh}:${quoted(path)}`;
+
+export const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
+
+export const shellPath = (path: string) =>
+  path.startsWith("~/") ? `"$HOME"/${quoted(path.slice(2))}` : quoted(path);
+
+export const treeBun = (configured: string) =>
+  `"$(p=$(grep -o '"packageManager": *"bun@[^"]*"' package.json 2>/dev/null | sed 's/.*bun@//; s/"$//'); if test -n "$p" && test -x "$HOME/.bun/releases/$p/bin/bun"; then echo "$HOME/.bun/releases/$p/bin/bun"; else echo ${shellPath(configured)}; fi)"`;
+
+export function sshScript(host: Host, script: string): string[] {
+  return ["ssh", ...sshOptions(host.ssh), host.ssh, `exec "$SHELL" -lc ${quoted(script)}`];
+}
+
+export const shellOn = (host: Host | undefined, script: string): string[] =>
+  host === undefined ? ["/bin/sh", "-c", script] : sshScript(host, script);

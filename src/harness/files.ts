@@ -193,10 +193,12 @@ function writtenFiles(state: string) {
   const written: WrittenFile[] = [];
   let [guide, lines] = [0, 0];
   for (const [path, file] of entries) {
-    const [stat, text] = [lstatSync(file), readFileSync(file, "utf8")];
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink()) continue;
+    const text = readFileSync(file, "utf8");
     if (path === "guide") guide = nonblank(text);
     else lines += nonblank(text);
-    if (!stat.isSymbolicLink()) written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
+    written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
   }
   const size = existsSync(state) ? { guide, files: paths.length, lines } : null;
   return { written, brokenLinks, treeFiles, size };

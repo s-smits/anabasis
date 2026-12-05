@@ -90,12 +90,21 @@ describe("going on with a campaign", () => {
       event("comparison.reported", { session: "g-1", old: "s", fresh: "h", reading: "step" }),
       event("harness.promoted", { harness: "h" }),
     ];
-    const starter = report("g-3", "s", { reading: "no-step", scored: { differences: [-1, 0] } });
+    const starter = report("g-3", "s", {
+      reading: "no-step",
+      level: 0.05,
+      scored: { differences: [-1, -1, -1, -1, -1] },
+    });
+    const unconfirmed = report("g-3", "s", {
+      reading: "no-step",
+      level: 0.05,
+      scored: { differences: [-1, 0] },
+    });
     const own = report("g-2", "c", { reading: "no-step", scored: { differences: [1] } });
     const newer = [...report("g-4", "c", { reading: "step" }), event("harness.promoted", { harness: "c" })];
     // A step promoted in the move the pause waited for is unread against the starter; neither the
-    // Builder's own comparison nor an empty starter one is that read, and an earlier promotion's read
-    // stands for no newer one.
+    // Builder's own comparison nor an empty starter one is that read, an unconfirmed starter read
+    // waits for its revert, and an earlier promotion's read stands for no newer one.
     for (const [events, after, base, rests] of [
       [promoted.slice(0, -1), "reported", 0, false],
       [promoted, "reported", 0, false],
@@ -103,6 +112,13 @@ describe("going on with a campaign", () => {
       [promoted, "reported|promoted", 0, true],
       [[...promoted, ...own], "reported", 0, false],
       [[...promoted, ...report("g-2", "s", { reading: "not-scored" })], "reported", 0, false],
+      [[...promoted, ...unconfirmed], "reported", 0, false],
+      [
+        [...promoted, ...unconfirmed, event("harness.reverted", { harness: "s", from: "h" })],
+        "reported",
+        0,
+        true,
+      ],
       [[...promoted, ...starter], "reported", 0, true],
       [[...promoted, ...starter], "reported", 2, false],
       [[...promoted, ...starter, ...newer], "reported", 0, false],

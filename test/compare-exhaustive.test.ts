@@ -371,6 +371,9 @@ describe("a task's score", () => {
       }).objective;
     expect(once(undefined, 100, 99)).toBeGreaterThan(0);
     expect(once("unit", GAP_FLOOR, 0)).toBeGreaterThan(0);
+    for (let k = 0; k < 100; k += 1) {
+      expect(once("unit", (k + 1) / 100, k / 100)).toBeGreaterThan(0);
+    }
   });
 
   it("rounds every half away from zero and leaves no negative zero", () => {

@@ -106,15 +106,13 @@ const FINAL_STOPS: ReadonlyMap<string, TurnEnd> = new Map([
   ["model_context_window_exceeded", "length"],
 ]);
 
-const LONG_CONTEXT = new Set([
-  "claude-opus-5",
-  "claude-opus-4-8",
-  "claude-fable-5",
-  "claude-fable-5-1",
-  "claude-sonnet-5",
-  "claude-opus-5-5",
-  "claude-sonnet-5-5",
-]);
+const WINDOW_BOUNDS = [100_000, 1_000_000] as const;
+
+const LONG_CONTEXT = new Set(
+  getBuiltinModels("anthropic")
+    .filter((model) => model.contextWindow >= WINDOW_BOUNDS[1])
+    .map((model) => model.id),
+);
 
 const sessions = new Map<string, Session>();
 const reads = new Map<string, Promise<BackendSpend | null>>();
@@ -124,8 +122,6 @@ export const CLAUDE_COMPACTED = "claude-code-compaction";
 type ClaudeCompaction = { readonly window: number } | "off";
 
 export const SWEEP_COMPACT_WINDOW = 300_000;
-
-const WINDOW_BOUNDS = [100_000, 1_000_000] as const;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -260,7 +256,27 @@ async function runTurn(
   session.reading = true;
   try {
     if (steers.length > 0) {
-      await session.prompt.push(userMessage(steers.join("\n\n"), results.length > 0 ? "next" : undefined));
+      const stop =
+        options.signal === undefined
+          ? session.abort.signal
+          : AbortSignal.any([options.signal, session.abort.signal]);
+      if (stop.aborted) throw new Error("the Claude Code request was interrupted");
+      const pushed = session.prompt.push(
+        userMessage(steers.join("\n\n"), results.length > 0 ? "next" : undefined),
+      );
+      pushed.catch(() => undefined);
+      let onStop: (() => void) | undefined;
+      try {
+        await Promise.race([
+          pushed,
+          new Promise<never>((_resolve, reject) => {
+            onStop = () => reject(new Error("the Claude Code request was interrupted"));
+            stop.addEventListener("abort", onStop, { once: true });
+          }),
+        ]);
+      } finally {
+        if (onStop !== undefined) stop.removeEventListener("abort", onStop);
+      }
     }
     for (const result of results) deliver(session, result);
     return await readTurn(key, session, model, turn, options.signal);
@@ -467,7 +483,9 @@ async function readMessages(
       turn.usage = emptyUsage();
     } else if (message.type === "rate_limit_event") {
       const { status, resetsAt } = message.rate_limit_info;
-      limited = status === "rejected" && resetsAt !== undefined ? ` (limit reached|${String(resetsAt)})` : "";
+      if (status === "rejected" && resetsAt !== undefined) {
+        limited = ` (limit reached|${String(resetsAt)})`;
+      }
     } else if (message.type === "result") {
       reads.set(key, Promise.resolve(claudeSpend(session.provider, message)));
       if (request.signal?.aborted === true) throw new Error("the Claude Code request was interrupted");

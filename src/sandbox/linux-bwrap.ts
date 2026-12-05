@@ -2,12 +2,11 @@ import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesyste
 import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
 import { posixContainsPath } from "../meta/path-containment.ts";
-import type { OptionalEnvValues } from "../agent/backends/scrub-env.ts";
 import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { runtimeProcess, capturedExecPath } from "../meta/process.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { surroundingSandbox, type WallSupport } from "./policy.ts";
+import { type OptionalEnvValues, surroundingSandbox, type WallSupport } from "./policy.ts";
 
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;
 

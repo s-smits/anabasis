@@ -2,7 +2,7 @@
  * The solves, turns and calls the detail endpoints show, and what of them each tier may carry. A
  * solve is the kernel's join of its events and its condition (`solvesIn`, `conditionsOf`) with the
  * calls it made since its last start; its ruling is a person's label where a settled report holds
- * one, else the Referee's last finding, withheld where `withheld.ts` says so. Turns and calls are
+ * one, else the Referee's last finding, withheld where `rulingWithheld` says so. Turns and calls are
  * `traceOf`'s reading, the one the Builder's `read_trace` pages, with a call's result cut for the
  * default tier.
  */
@@ -17,9 +17,8 @@ import { settledLabels } from "../../../../src/audit/agreement.ts";
 import { normalizeRuling } from "../../../../src/kernel/solves.ts";
 import type { Ruling } from "../../../../src/audit/auditor.ts";
 import type { SolveRow, Tier, ToolCall, Turn } from "../models.ts";
-import { conditionsIn, type Log, once, practiceIn } from "./folds.ts";
+import { conditionsIn, type Log, once, practiceIn, rulingWithheld } from "./folds.ts";
 import { movesIn } from "./moves.ts";
-import { rulingWithheld } from "./withheld.ts";
 
 /** How much of a call's result an answer carries; the raw event is the exam tier's. */
 const RESULT_CHARS = 8000;
@@ -28,6 +27,7 @@ const NON_RESULTS = ["provider", "sandbox-crash", "killed", "moved-files", "chec
 const EXAM_REASONS: ReadonlySet<string> = new Set(["check", "verifier"]);
 const RULINGS = ["solver-fail", "check-defect", "unclear"] as const;
 const WITHHELD = "withheld in the default tier: it names what the exam side's checks saw";
+const FLAGGED_WITHHELD = "withheld in the default tier: the reason may quote the task";
 
 export const examTier = (tier: Tier): boolean => tier === "exam";
 
@@ -38,6 +38,7 @@ function endingOf(ending: JsonObject | null, tier: Tier): Ending | null {
   const { outcome, kind, reason } = ending;
   const said = isString(reason) ? reason : "";
   if (outcome === "pass") return { outcome };
+  if (outcome === "flagged") return { outcome, reason: examTier(tier) ? said : FLAGGED_WITHHELD };
   if (outcome === "fail" && kind === "broken-harness") return { outcome, kind, reason: said };
   const failed = FAIL_KINDS.find((each) => each === kind);
   if (outcome === "fail" && failed !== undefined) return { outcome, kind: failed };

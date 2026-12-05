@@ -11,7 +11,7 @@
  */
 import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { epochsOf, starterOwed } from "#src/campaign/climb.ts";
+import { epochsOf, revertOwed, starterOwed } from "#src/campaign/climb.ts";
 import {
   PAUSE,
   pauseCountOf,
@@ -21,8 +21,7 @@ import {
   pauseWaitMs,
   unpromotedStep,
 } from "#src/campaign/signal.ts";
-import { EXAMINER_HOMES, restoreHome } from "#src/examiner/home-store.ts";
-import { examinerDirs } from "#src/examiner/shell.ts";
+import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
 import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { endedData, endingOf, lastReports } from "#src/kernel/reports.ts";
@@ -55,6 +54,7 @@ import {
   runTextSyncOrThrow,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
+import { rawLocalForRoot } from "./host-config.ts";
 import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
 import { type SolveDirs, solveDirs } from "#src/tools/command.ts";
 import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
@@ -274,11 +274,13 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
   const pendingStep = after === "reported" && unpromotedStep(events);
   const unread = after === "reported" && starterOwed(events);
+  const pendingRevert = after === "reported" && revertOwed(events);
   const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
   return [
     ...more,
     ...held(pendingStep, "the promotion of a reported step"),
     ...held(unread, "a starter comparison that tallies a task under the newest promotion"),
+    ...held(pendingRevert, "the revert of an unconfirmed promotion"),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),
@@ -354,6 +356,12 @@ async function startable(
   return { commit, target };
 }
 
+function runEnv(login: string | undefined) {
+  const base = loginEnv(runtimeProcess.env, login);
+  const local = (base.ANA_LOCAL ?? "").trim() === "" ? rawLocalForRoot(runtimeProcess.cwd()) : undefined;
+  return local === undefined ? base : { ...base, ANA_LOCAL: local };
+}
+
 export async function checkStart(
   run: Run,
   flags: readonly string[],
@@ -364,7 +372,7 @@ export async function checkStart(
     at,
     stands: "nothing was stopped or started",
   });
-  if (target === commit) dryRun(run, flags, loginEnv(runtimeProcess.env, login), commit);
+  if (target === commit) dryRun(run, flags, runEnv(login), commit);
 }
 
 export async function start(
@@ -373,7 +381,7 @@ export async function start(
   login: string | undefined,
   at: string | undefined,
 ): Promise<Started> {
-  const env = loginEnv(runtimeProcess.env, login);
+  const env = runEnv(login);
   if (writers(run, processes()).length > 0) return "writing";
   const kept = keepers(run.name).length > 0 ? "and its keeper goes on" : "and has no keeper";
   const stands = `${run.name} is not running ${kept}; nothing was started`;

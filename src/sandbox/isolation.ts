@@ -14,15 +14,14 @@ import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import { LINUX_BWRAP_ID, bwrapCommandArgs, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
-import type { EnvValues } from "../agent/backends/scrub-env.ts";
-import { covers, moveBlockingRules, sbRule } from "./seatbelt-path-guard.ts";
-import { seatbeltBaseRules } from "./seatbelt-base.ts";
+import { covers, moveBlockingRules, sbRule, seatbeltBaseRules } from "./darwin-seatbelt.ts";
 import type { SolveIsolationPolicy } from "./base.ts";
 import {
   ancestorDirectories,
   canonicalForms,
   canonicalRoots,
   darwinToolchainInstallRoots,
+  type EnvValues,
   hostToolchainEnv,
   toolchainPathDirs,
   traversalMetadataRules,
@@ -189,6 +188,7 @@ function darwinCommandProfile(
     ...sbRule("allow file-read* file-read-metadata", "subpath", readAllows),
     ...sbRule("allow file-read* file-read-metadata", "literal", manifests),
     ...sbRule("deny file-read* file-read-metadata file-write*", "subpath", closed),
+    ...moveBlockingRules(base.deniedReadRoots),
     ...sbRule("allow file-read* file-read-metadata", "subpath", scratchRoots),
     ...sbRule("allow file-write*", "subpath", scratchRoots),
     ...sbRule("deny file-write*", "subpath", keptRoots),
@@ -202,7 +202,6 @@ function darwinCommandProfile(
       "/dev/autofs_nowait",
     ]),
     String.raw`(allow file-write* (regex #"^/dev/fd/[0-9]+$"))`,
-    ...moveBlockingRules(base.deniedReadRoots),
     "",
   ].join("\n");
   return { profile, readAllows };

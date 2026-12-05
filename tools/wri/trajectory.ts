@@ -231,8 +231,8 @@ export function diffOf(
 }
 
 /** How the campaign came to hold `digest`, and the parent the log records for it: the one reader of
- *  a version's parent, which `harness-versions.ts` and the lane 14 packets both call, since reading
- *  `harness.version` alone gives a led session's checkpoints the starter for a parent. */
+ *  a version's parent, which `harness-versions.ts` calls, since reading `harness.version` alone
+ *  gives a led session's checkpoints the starter for a parent. */
 export function madeOf(events: readonly LogEvent[], digest: string, starter: string) {
   const version = eventsOf(events, "harness.version").find(({ event: { data } }) => data.version === digest)
     ?.event.data;

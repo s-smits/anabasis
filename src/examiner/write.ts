@@ -5,7 +5,7 @@ import { openingOf } from "../campaign/opening.ts";
 import { comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import { acceptedAnswers, contentOf, proposalsOf, statementOf, writtenTasks } from "../kernel/history.ts";
+import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { poolOf } from "../kernel/reports.ts";
 import {
   append,
@@ -23,6 +23,7 @@ import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts"
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
+import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
@@ -53,6 +54,7 @@ interface Terms {
 interface Desk {
   request: Terms;
   readonly stop: AbortSignal;
+  readonly within: <T>(work: () => Promise<T>) => Promise<T>;
   proposed: number;
   readonly seen: Map<string, "now" | "earlier">;
   readonly answered: Map<string, { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] }>;
@@ -66,6 +68,7 @@ interface Desk {
 
 interface Lent {
   readonly stop?: AbortSignal;
+  readonly within?: Desk["within"];
   readonly rest?: Desk["rest"];
   readonly home?: string | undefined;
 }
@@ -159,7 +162,7 @@ function refusalOf(contract: Contract, task: TaskPackage, planted: ReadonlySet<s
   return packaged.outcome === "refused" ? packaged.reason : null;
 }
 
-async function admitDraft(desk: Desk, instance: Task): Promise<string> {
+async function admitDraft(desk: Desk, instance: Task, signal: AbortSignal): Promise<string> {
   const { request } = desk;
   const { log, id: session, verify } = request;
   const task = request.pack(instance);
@@ -178,7 +181,7 @@ async function admitDraft(desk: Desk, instance: Task): Promise<string> {
   desk.held.push(version);
   const held = `${taskId}: held out.`;
   if (verify === null || answer === undefined) return held;
-  const verdict = await Promise.try(() => verify(instance, answer, undefined, files)).catch(
+  const verdict = await Promise.try(() => verify(instance, answer, signal, files)).catch(
     (error: unknown): Verdict => ({ kind: "non-result", reason: errorMessage(error) }),
   );
   if (verdict.kind !== "pass") {
@@ -201,7 +204,7 @@ function spent(desk: Desk): boolean {
 function proposeTool(desk: Desk): AgentTool {
   const taken = (instance: Omit<Task, "taskId">, stop: AbortSignal): string | Task => {
     const content = contentOf(instance);
-    const before = desk.seen.get(content) ?? desk.seen.get(statementOf(instance));
+    const before = desk.seen.get(content);
     if (before === "now") return "An instance proposed before was not taken again.";
     if (before === "earlier") return "An instance an earlier session wrote was not taken again.";
     if (spent(desk)) return "An instance was not taken: this session can propose no further task.";
@@ -230,8 +233,12 @@ function proposeTool(desk: Desk): AgentTool {
             : taken(checked, signal);
         });
         const used = `${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate in this session.`;
-        const lines = await Promise.all(
-          instances.map(async (instance) => (isString(instance) ? instance : admitDraft(desk, instance))),
+        const verifySignal =
+          context.abortSignal === undefined ? signal : AbortSignal.any([signal, context.abortSignal]);
+        const lines = await desk.within(() =>
+          pooled(instances, 4, async (instance) =>
+            isString(instance) ? instance : admitDraft(desk, instance, verifySignal),
+          ),
         );
         const said = `${lines.join("\n")}\n${used}`;
         if (!supplied(desk)) return text(said);
@@ -401,7 +408,9 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
           );
         }
         const files = args.files === undefined ? undefined : textFiles(args.files);
-        const verdict = await verify(instance, answer, undefined, files);
+        const verifySignal =
+          context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
+        const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));
         desk.checked.set(content, instance);
         if (verdict.kind === "pass") {
           desk.answered.set(content, {
@@ -432,7 +441,12 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
 export function writing(
   request: Terms,
   walls: Pick<Walls, "pinned"> | undefined,
-  { stop = new AbortController().signal, rest = async () => null, home }: Lent = {},
+  {
+    stop = new AbortController().signal,
+    within = (work) => work(),
+    rest = async () => null,
+    home,
+  }: Lent = {},
 ) {
   const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
@@ -453,6 +467,7 @@ export function writing(
   const desk: Desk = {
     request,
     stop,
+    within,
     rest,
     home,
     proposed: 0,

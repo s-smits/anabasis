@@ -1,7 +1,7 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { sweepOf } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
-import { evalHeadroom, INTERRUPTED, poolOf } from "../kernel/reports.ts";
+import { evalHeadroom, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { EXAMINE_BATCH } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -293,11 +293,15 @@ function tasks(ground: Ground): Move | null {
   if (taskSets(events).held.length + supply.released === 0) {
     return examine(ground, "tasks", "no evaluation tasks exist yet");
   }
-  if (supply.released === 0 && supply.held >= 2 && plan.practice !== 0) {
-    return {
-      move: "prepare",
-      why: "no practice tasks have been released yet: releasing initial practice tasks",
-    };
+  if (supply.released === 0 && supply.held >= 2 && plan.practice !== null && plan.practice !== 0) {
+    const frontier = poolOf(events).frontier;
+    const allowed = Math.min(plan.practice, Math.floor(frontier.length / 2));
+    if (allowed > 0 && releaseOrder(events, frontier, allowed, "0").length > 0) {
+      return {
+        move: "prepare",
+        why: "no practice tasks have been released yet: releasing initial practice tasks",
+      };
+    }
   }
   const asked = pendingSignals(events).find(({ word }) => word === "tasks");
   if (asked !== undefined && pendingPromotion(ground) === null) {

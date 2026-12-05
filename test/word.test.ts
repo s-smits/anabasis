@@ -100,7 +100,14 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-3", starter: "s" }, 8000),
       event(
         "comparison.reported",
-        { session: "g-3", old: "h1", fresh: "s", reading: "no-step", scored: { differences: [-1, 0] } },
+        {
+          session: "g-3",
+          old: "h1",
+          fresh: "s",
+          reading: "no-step",
+          level: 0.05,
+          scored: { differences: [-1, -1, -1, -1, -1] },
+        },
         10_000,
       ),
     ];
@@ -130,7 +137,14 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-2", starter: "s" }, 400_000),
       event(
         "comparison.reported",
-        { session: "g-2", old: "h1", fresh: "s", reading: "no-step", scored: { differences: [-1, 0] } },
+        {
+          session: "g-2",
+          old: "h1",
+          fresh: "s",
+          reading: "no-step",
+          level: 0.05,
+          scored: { differences: [-1, -1, -1, -1, -1] },
+        },
         1_500_000,
       ),
     ];

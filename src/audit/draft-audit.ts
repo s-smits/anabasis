@@ -3,7 +3,7 @@ import type { AnswerFile } from "../kernel/answer-files.ts";
 import type { Control } from "../kernel/acceptance.ts";
 import { GAP_FLOOR, gainOver } from "../kernel/compare.ts";
 import { codeObjective, type Contract } from "../kernel/contract.ts";
-import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { append, type LogEvent } from "../kernel/log.ts";
 import {
   blockingOf,
   formatScores,
@@ -83,9 +83,13 @@ export function persistedDraftDefects(events: readonly LogEvent[]): {
   readonly prior: readonly PriorAudit[];
 } {
   let [audits, prior]: [number, PriorAudit[]] = [0, []];
-  for (const {
-    event: { data },
-  } of eventsOf(events, "referee.draft")) {
+  for (const event of events) {
+    if (event.kind === "exam.drafted") {
+      [audits, prior] = [0, []];
+      continue;
+    }
+    if (event.kind !== "referee.draft") continue;
+    const { data } = event;
     if (data.verdict === "sound") {
       [audits, prior] = [0, []];
     } else if (data.verdict === "defects") {
@@ -353,6 +357,9 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
         ...row,
         ...keyIfDefined("snapshot", snapshot),
       }),
+    onReset: () => {
+      rows.length = 0;
+    },
     used: () => rows.length,
     recordTool: draftReviewTool(target, rows, recorded),
     session: {
@@ -443,8 +450,11 @@ export async function replayDraftProbes(
       unverified.push(`${formatted} (replay skipped: recorded probe #${String(finding.probe)} missing)`);
       continue;
     }
-    const task =
-      (row.taskDigest === undefined ? undefined : byDigest.get(row.taskDigest)) ?? byTask.get(finding.task);
+    const task = row.taskDigest === undefined ? byTask.get(finding.task) : byDigest.get(row.taskDigest);
+    if (task === undefined && row.taskDigest !== undefined && byTask.has(finding.task)) {
+      unverified.push(`${formatted} (replay skipped: example task ${finding.task} changed in this revision)`);
+      continue;
+    }
     const control = task === undefined ? undefined : controls.get(task.taskId);
     if (task === undefined || control === undefined) {
       stillBroken.push(

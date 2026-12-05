@@ -2,7 +2,7 @@ import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/l
 import { lastReports, referenceOf } from "../kernel/reports.ts";
 import { SEATS, traceKind } from "../kernel/trace.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
-import { epochsOf, starterIn, starterOwed } from "./climb.ts";
+import { epochsOf, revertOwed, starterIn, starterOwed } from "./climb.ts";
 
 export const PAUSE = "pause";
 
@@ -61,7 +61,7 @@ export function unpromotedStep(events: readonly LogEvent[]): boolean {
 export function pausePointReached(events: readonly LogEvent[], after: string, base: number): boolean {
   if (pauseCountOf(events, pauseKindsOf(after)) <= base) return false;
   if (after !== "reported") return true;
-  return !unpromotedStep(events) && !starterOwed(events);
+  return !unpromotedStep(events) && !starterOwed(events) && !revertOwed(events);
 }
 
 function pauseReachedAt(
@@ -81,7 +81,8 @@ function pauseReachedAt(
   }
   if (!pausePointReached(events, after, base)) return null;
   let reachedAt = event.at;
-  const affectKinds: readonly EventKind[] = after === "reported" ? [...kinds, "harness.promoted"] : kinds;
+  const affectKinds: readonly EventKind[] =
+    after === "reported" ? [...kinds, "harness.promoted", "harness.reverted"] : kinds;
   for (const step of eventsOf(events, affectKinds).toReversed()) {
     if (step.index <= index) break;
     if (!pausePointReached(events.slice(0, step.index), after, base)) {

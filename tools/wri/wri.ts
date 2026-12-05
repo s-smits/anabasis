@@ -9,8 +9,6 @@
  *   bun tools/wri/wri.ts read --log .ana/d2/truss/log.jsonl      (or `read <log | campaign folder | name>`)
  *   bun tools/wri/wri.ts climb --log .ana/d2/truss/log.jsonl[,<log>,<log>]
  *   bun tools/wri/wri.ts trajectory --log <log>[,<log>...] [--grades <report>[,<report>]] [--hours 2,4,8]
- *   bun tools/wri/wri.ts packets --log <log>,<log>[,...] --out <dir> [--graders 2]
- *   bun tools/wri/wri.ts packets --out <dir> --join
  *   bun tools/wri/wri.ts start --log .ana/d2/truss/log.jsonl[,<log>,<log>] --out .ana/wri/20261008-truss [--snapshot]
  *   bun tools/wri/wri.ts lanes --out .ana/wri/20261008-truss [--lanes 1-4,7] [--agents N, default promotions + 1, at least 2] [--high K] [--regroup] [--min-promo N] [--with-evals]
  *   bun tools/wri/wri.ts collect --out .ana/wri/20261008-truss

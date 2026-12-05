@@ -65,7 +65,6 @@ packages/ui/src/live.ts	10
 packages/ui/src/main.tsx	2
 packages/ui/src/models.ts	36
 packages/ui/src/mount.ts	1
-packages/ui/src/poll.ts	1
 packages/ui/src/route.ts	13
 packages/ui/src/server/api.ts	7
 packages/ui/src/server/context.ts	3
@@ -78,7 +77,6 @@ packages/ui/src/server/move.ts	9
 packages/ui/src/server/moves.ts	10
 packages/ui/src/server/tasks.ts	2
 packages/ui/src/server/trace.ts	7
-packages/ui/src/server/withheld.ts	3
 packages/ui/src/shell.tsx	11
 packages/ui/src/spelling.ts	2
 packages/ui/src/views/campaign-data.ts	8
@@ -267,7 +265,6 @@ test/wri2p2-script.test.ts	9
 tools/eval/accept.ts	1
 tools/eval/draft.ts	1
 tools/eval/examine.ts	1
-tools/loc/nonblank-loc.ts	2
 tools/loc/source-policy.ts	16
 tools/loc/token-facts.ts	13
 tools/oxlint/ana/index.ts	1
@@ -318,7 +315,6 @@ tools/runs/alerts.ts	20
 tools/runs/bench.ts	2
 tools/runs/cli.ts	17
 tools/runs/fresh.ts	1
-tools/runs/host-command.ts	5
 tools/runs/host-config.ts	5
 tools/runs/keep.ts	5
 tools/runs/load.ts	16

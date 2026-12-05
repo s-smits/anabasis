@@ -15,7 +15,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -204,6 +204,38 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       const tempDir = value(await env.createTempDir(undefined, context));
       expect(value(await env.fileInfo(tempDir, context)).kind).toBe("directory");
       expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
+    });
+  });
+
+  it("sources .toolchain/env.sh once per exec and ignores noisy stderr in the protocol stream", async () => {
+    await withSeat(async (_env, wall) => {
+      const toolTree = join(wall.dirs.home, "harness", ".toolchain");
+      const countFile = join(wall.dirs.home, "env-count.log");
+      await _env.writeFile(
+        "harness/.toolchain/env.sh",
+        `echo x >> "${countFile}"\necho "noisy env stderr" >&2\nexport ANA_ONCE_MARKER=ok\n`,
+        context,
+      );
+      const env = walledEnv({ ...wall, toolTree });
+      try {
+        let output = "";
+        const result = await env.exec(
+          `echo "noisy cmd stderr" >&2; printf '%s' "$ANA_ONCE_MARKER"`,
+          {
+            onOutput: (text) => {
+              output += text;
+            },
+          },
+          context,
+        );
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.value.exitCode).toBe(0);
+        expect(output).toContain("ok");
+        expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
+      } finally {
+        await env.cleanup(context);
+      }
     });
   });
 });

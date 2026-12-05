@@ -45,8 +45,7 @@ import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { receipts } from "./receipt.ts";
-import { hostNamed } from "./host-config.ts";
-import { rsync, sideOf, sshScript } from "./host-command.ts";
+import { hostNamed, rsync, sideOf, sshScript } from "./host-config.ts";
 import {
   verbOn,
   DERIVED,

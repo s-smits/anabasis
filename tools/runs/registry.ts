@@ -12,8 +12,15 @@ import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts"
 import { capturedExecPath, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync, runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { quoted, shellPath, sshScript, treeBun } from "./host-command.ts";
-import { type Bench, configuredRuntime, type Host } from "./host-config.ts";
+import {
+  type Bench,
+  configuredRuntime,
+  type Host,
+  quoted,
+  shellPath,
+  sshScript,
+  treeBun,
+} from "./host-config.ts";
 
 export interface Run {
   readonly name: string;

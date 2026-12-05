@@ -406,6 +406,10 @@ describe("runs local CLI exposure and behaviour", () => {
       const withoutLocal = backends({ claude });
       expect(withoutLocal.getModel("local", "inkling-2-mini")).toBeUndefined();
 
+      runtimeProcess.env.ANA_LOCAL = capturedJsonStringify({ url: baseUrl, model: "custom-local-7b" });
+      const withCustom = backends({ claude });
+      expect(withCustom.getModel("local", "custom-local-7b")?.baseUrl).toBe(`${baseUrl}/v1`);
+
       runtimeProcess.env.ANA_LOCAL = capturedJsonStringify({ url: baseUrl });
       const withLocal = backends({ claude });
       const model = withLocal.getModel("local", "inkling-2-mini");

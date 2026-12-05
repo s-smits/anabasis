@@ -41,8 +41,17 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { type Host, hostNamed, hostsOf, ownName } from "./host-config.ts";
-import { quoted, rsync, shellOn, shellPath, sideOf } from "./host-command.ts";
+import {
+  type Host,
+  hostNamed,
+  hostsOf,
+  ownName,
+  quoted,
+  rsync,
+  shellOn,
+  shellPath,
+  sideOf,
+} from "./host-config.ts";
 import { verbOn, fetchBenches, syncRuns } from "./snapshots.ts";
 import { payerOf, stillRunning, lastLaunch } from "./receipt.ts";
 import { CAMPAIGNS, HERE, Misused, processes, readNamed, preparedHost, publishedAt } from "./registry.ts";

@@ -1,4 +1,5 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
+import { starterOwed } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
   affords,
@@ -145,11 +146,13 @@ export function gated(
 }
 
 export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
-  const events = read(log, TRACE_KINDS);
+  const events = read(log, CALL_KINDS);
   const { count, crash } = crashedRun(events);
   if ((await waitOut(log, crash, host.sleep)) || crash === null || !NETWORK.test(crash)) return;
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
-  const ended = events.findLastIndex(({ kind }) => kind === "exam.finished" || kind === "build.finished");
+  const ended = events.findLastIndex(
+    ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
+  );
   if (events.slice(ended + 1).some(({ kind, data }) => kind === WAITED && data.for === "network")) return;
   const ms = NETWORK_WAITS_MS[Math.min(count, NETWORK_WAITS_MS.length) - 1] ?? 0;
   console.log(
@@ -529,6 +532,15 @@ export function selectComparison(input: {
   | { readonly refused: string } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
+  if (starterOwed(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
+    const nextStep =
+      examiningSession === null
+        ? "Call examine to write more post-promotion tasks before comparing."
+        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing.`;
+    return {
+      refused: `The promoted reference still owes a starter comparison before another candidate can be compared. ${nextStep}`,
+    };
+  }
   if (working === reference) {
     return decided.move === "compare"
       ? {

@@ -1,6 +1,6 @@
 ---
 name: commit-r
-description: "Use before rewriting, overhauling, rebuilding, or accelerating a single compartment, amputating low-value unit tests, or consolidating high-importance suites into bounded/property checks, or within an authorised change when the current shape requires another special case. Pairs existing code and real-input oracles with importance-triaged testing (AGENTS.md §12), scoped mutation verification on high-importance owners, and empirical prior triage against real campaign logs. Whole-stack overhauls belong to stack-pr and consolidate-stack."
+description: "Mandatory protocol before rewriting, overhauling, rebuilding, or accelerating any single compartment, amputating low-value tests, or consolidating high-importance suites—or when a change needs another special case. Follow its nine-step sequence (frame, real-input oracle, R: removals, minimal owner, importance-triaged testing per AGENTS.md §12, scoped mutation verification, empirical prior triage, measure and squash). Whole-stack overhauls belong to stack-pr and consolidate-stack."
 ---
 
 # Commit R

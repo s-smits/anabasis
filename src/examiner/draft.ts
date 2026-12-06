@@ -44,6 +44,7 @@ export interface Draft {
   readonly checks: readonly {
     readonly id: string;
     readonly rule: string;
+    readonly rules?: readonly string[];
     readonly assertion: string;
     readonly tools?: readonly string[];
   }[];
@@ -118,7 +119,12 @@ const TASK_FIELDS = {
 };
 const CHECK_ITEM_SCHEMA = Type.Object({
   id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
-  rule: Type.String({ description: "Rule id enforced." }),
+  rule: Type.String({ description: "Primary rule id enforced." }),
+  rules: Type.Optional(
+    Type.Array(Type.String({ minLength: 1 }), {
+      description: "Additional rule ids enforced by this check.",
+    }),
+  ),
   assertion: Type.String({
     minLength: 1,
     description: "Property verified, in a sentence a solver may read.",
@@ -412,6 +418,11 @@ function evaluatorFaults(draft: Draft): string[] {
   ];
 }
 
+export const checkRuleIds = (check: {
+  readonly rule: string;
+  readonly rules?: readonly string[] | undefined;
+}): string[] => [...new Set([check.rule, ...(check.rules ?? [])])];
+
 export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[] {
   if (asRecord(draft.answerFormat)?.type !== "object") {
     return [
@@ -432,13 +443,17 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
       : []),
     ...(again === undefined ? [] : [`${again} is named twice: an id names one rule or one check`]),
     ...draft.rules.flatMap(({ id }) => {
-      const checked = draft.checks.filter((check) => check.rule === id).length;
+      const checked = draft.checks.filter((check) => checkRuleIds(check).includes(id)).length;
       return checked >= 1
         ? []
         : [`rule ${id} has ${String(checked)} checks, and each rule needs at least one`];
     }),
-    ...draft.checks.flatMap(({ id, rule }) =>
-      ruleIds.includes(rule) ? [] : [`check ${id} enforces ${rule}, and the draft holds no such rule`],
+    ...draft.checks.flatMap((check) =>
+      checkRuleIds(check).flatMap((rule) =>
+        ruleIds.includes(rule)
+          ? []
+          : [`check ${check.id} enforces ${rule}, and the draft holds no such rule`],
+      ),
     ),
     ...draft.checks.flatMap(({ id, tools }) =>
       (tools ?? []).flatMap((toolId) =>
@@ -501,12 +516,16 @@ function draftedFrom(args: DraftArgs): Draft {
     rules: args.rules,
     // SAFETY: a tool's arguments are JSON the provider parsed, here and for each value below.
     answerFormat: args.answer_format as JsonValue,
-    checks: args.checks.map(({ id, rule, assertion, tools: checkTools }) => ({
-      id,
-      rule,
-      assertion,
-      ...keyIfDefined("tools", checkTools !== undefined && checkTools.length > 0 ? checkTools : undefined),
-    })),
+    checks: args.checks.map(({ id, rule, rules, assertion, tools: checkTools }) => {
+      const extra = (rules ?? []).filter((each) => each !== rule);
+      return {
+        id,
+        rule,
+        ...keyIfDefined("rules", extra.length > 0 ? [...new Set(extra)] : undefined),
+        assertion,
+        ...keyIfDefined("tools", checkTools !== undefined && checkTools.length > 0 ? checkTools : undefined),
+      };
+    }),
     // SAFETY: `fromHome` has read a `from_file` object into the text its file holds before this runs.
     evaluator: args.evaluator as string,
     ...keyIfDefined("objective", objective),

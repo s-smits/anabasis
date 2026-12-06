@@ -3,18 +3,12 @@ import { type AgentTool, textsOf } from "#src/agent/session.ts";
 import { formatComparisonHistory } from "#src/builder/past.ts";
 import { type BuildRequest, layPractice } from "#src/builder/session.ts";
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
-import {
-  type Bench,
-  endingWith,
-  PRACTICE_FAULT,
-  untriedCompareNotice,
-  waitTool,
-} from "#src/builder/tools.ts";
+import { type Bench, endingWith, PRACTICE_FAULT, waitTool } from "#src/builder/tools.ts";
 import { comparisonFloor, isUnderpoweredPool, Refused, stopRule } from "#src/campaign/admission.ts";
 import { originSplitSummary, starterOwed, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
-import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
+import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
@@ -135,7 +129,7 @@ function actionTool(context: CampaignContext, bench: Bench, move: ActionMove, ru
       examine:
         "Ask a separate Examiner to write tasks under the fixed exam. It returns at once and writes beside you while you edit and practise, growing a thin frontier pool without waiting; the campaign's facts say how many of its tasks the gate has admitted. A comparison is won on tasks the reference fails in some solve, or where the objective tells two valid answers apart.",
       compare:
-        "Freeze harness/ and compare it with the current reference on fresh held-out solves, also while an Examiner session writes: tasks it holds out later join the next comparison. Where a comparison began and has not reported, it goes on under its original terms. Where the host owes the starter comparison that follows a promotion, this call runs that instead and harness/ is compared at the next one. A comparison that reads a step against the reference promotes the harness it froze. After a promotion or while the frontier pool is below the comparison target, it first waits for the Examiner session writing beside you to end.",
+        "Freeze harness/ and compare it with the current reference on fresh held-out solves, also while an Examiner session writes: tasks it holds out later join the next comparison. Where a comparison began and has not reported, it goes on under its original terms. Where the host owes the starter comparison that follows a promotion, this call runs that instead and harness/ is compared at the next one. A comparison that reads a step against the reference promotes the harness it froze. When fresh tasks are needed before comparing (after a promotion, a thin pool, or high overlap with the prior no-step), it waits for any running Examiner session or wakes one first.",
     }[move],
     parameters: Type.Object({}),
     execute: async (_args, _api, execution) => runAction(context, bench, move, run, execution.abortSignal),
@@ -164,12 +158,6 @@ async function runAction(
   }
   if (move === "compare") await bench.practising;
   if (bench.fatal !== null) return text(PRACTICE_FAULT);
-  if (writing != null) {
-    const events = read(context.log, TRACE_KINDS);
-    if (starterOwed(events) || poolOf(events).frontier.length < settingFor(context, events).target) {
-      await awaitExam(context, bench, writing);
-    }
-  }
   let unlock = () => {};
   if (move === "compare") {
     const done = Promise.withResolvers<void>();
@@ -356,7 +344,7 @@ async function releaseOnce(context: CampaignContext, cause: string, bench?: Benc
     comparisonsOf(events).some(({ reported }) => reported === null);
   if (comparing(turn.events)) return false;
   const before = taskSets(turn.events).released.length;
-  const due = practiceDue(turn.events, turn.plan.practice, turn.plan.wanted.level);
+  const due = practiceDue(turn.events, turn.plan.practice, turn.plan.wanted.level, turn.plan.wanted.target);
   if (due === null) return false;
   if ((await prepared(context, due.to, comparing)) !== 0) throw new Error("the practice release was refused");
   if (bench !== undefined) await refreshCampaign(context, bench);
@@ -375,7 +363,10 @@ async function comparedOf(
   bench: Bench,
   { events, plan }: Turn,
   decided: ScheduledAction,
-): Promise<{ readonly move: Compare; readonly froze?: string; readonly note: string } | { refused: string }> {
+): Promise<
+  | { readonly move: Compare; readonly froze?: string; readonly note: string }
+  | { readonly refused: string; readonly needsTasks?: true }
+> {
   if (decided.move === "compare" && decided.id !== undefined) return { move: decided, note: "" };
   let working: string;
   try {
@@ -384,7 +375,7 @@ async function comparedOf(
     return { refused: `harness/ cannot be compared: ${errorMessage(error)}` };
   }
   const reference = (await resolveCheckpoint(context.campaign, "--reference", PROMOTED)).digest;
-  const selected = selectComparison({
+  return selectComparison({
     events,
     plan,
     decided,
@@ -394,13 +385,62 @@ async function comparedOf(
     hasExaminer: context.seats.seated === solved || context.seats.examine !== undefined,
     examiningSession: context.examining?.session ?? null,
   });
-  if ("refused" in selected || selected.move === decided) return selected;
-  const untried = untriedCompareNotice(bench, events, working, reference);
-  return untried === null ? selected : { refused: untried };
 }
 
-const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
-  actionTool(context, bench, "compare", async (turn, decided, begin, signal, unlock) => {
+async function topUpForCompare(
+  context: CampaignContext,
+  bench: Bench,
+  examineRun: ActionRun,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const stopped = () => signal?.aborted === true || context.failed !== null || bench.fatal !== null;
+  if (stopped()) return;
+  await bench.practising;
+  if (stopped()) return;
+  const probe = async () => {
+    const reading = actionTurn(context);
+    const { decided } = reading;
+    if (decided.move === "end" || (decided.move === "compare" && decided.id !== undefined)) return null;
+    return { ...reading, named: await comparedOf(context, bench, reading.turn, decided) };
+  };
+  let checked = await probe();
+  if (checked === null) return;
+  const writing = context.examining;
+  if (
+    writing != null &&
+    ("needsTasks" in checked.named ||
+      starterOwed(checked.turn.events) ||
+      poolOf(checked.turn.events).frontier.length < settingFor(context, checked.turn.events).target)
+  ) {
+    await awaitExam(context, bench, writing);
+    if (stopped()) return;
+    checked = await probe();
+    if (checked === null) return;
+  }
+  const hasExaminer = context.seats.seated === solved || context.seats.examine !== undefined;
+  if (
+    !hasExaminer ||
+    context.examining != null ||
+    context.used + 1 >= context.maxMoves ||
+    boundedPause(checked.turn.events, context.began)
+  ) {
+    return;
+  }
+  const { turn, named } = checked;
+  const wantsMore =
+    "needsTasks" in named ||
+    pendingSignals(turn.events).some(({ word }) => word === "tasks") ||
+    (!("refused" in named) &&
+      supplyRun(turn.events, turn.plan) < turn.plan.patience &&
+      poolOf(turn.events).frontier.length < comparisonFloor(turn.plan.wanted.level));
+  if (!wantsMore) return;
+  await runAction(context, bench, "examine", examineRun, signal);
+  const started = context.examining;
+  if (started != null) await awaitExam(context, bench, started);
+}
+
+const compareTool = (context: CampaignContext, bench: Bench, examineRun: ActionRun): AgentTool => {
+  const base = actionTool(context, bench, "compare", async (turn, decided, begin, signal, unlock) => {
     const named = await comparedOf(context, bench, turn, decided);
     if ("refused" in named) return named;
     const built = comparisonOf(named.move, turn);
@@ -450,6 +490,14 @@ const compareTool = (context: CampaignContext, bench: Bench): AgentTool =>
       ].join("\n"),
     };
   });
+  return {
+    ...base,
+    execute: async (args, api, execution) => {
+      await topUpForCompare(context, bench, examineRun, execution.abortSignal);
+      return await base.execute(args, api, execution);
+    },
+  };
+};
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
   const canSettle = (m: ScheduledAction): m is Extract<ScheduledAction, { move: "promote" | "revert" }> =>
@@ -523,7 +571,7 @@ export function campaignTools(
             )
           : "",
       tools: [
-        ...[examining, promoting(compareTool(context, bench))].map((made) =>
+        ...[examining, promoting(compareTool(context, bench, examineRun))].map((made) =>
           endingWith(made, () => statusOf(context, bench)),
         ),
         waitTool(

@@ -529,7 +529,7 @@ export function selectComparison(input: {
   readonly examiningSession: string | null;
 }):
   | { readonly move: CompareMove; readonly froze?: string; readonly note: string }
-  | { readonly refused: string } {
+  | { readonly refused: string; readonly needsTasks?: true } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
   if (starterOwed(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
@@ -539,6 +539,7 @@ export function selectComparison(input: {
         : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing.`;
     return {
       refused: `The promoted reference still owes a starter comparison before another candidate can be compared. ${nextStep}`,
+      needsTasks: true,
     };
   }
   if (working === reference) {
@@ -572,6 +573,7 @@ export function selectComparison(input: {
           : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing another candidate.`;
       return {
         refused: `This comparison would draw ${String(repeat.overlap)} of ${String(repeat.total)} frontier tasks (${String(Math.round(repeat.ratio * 100))}%) already scored in comparison ${repeat.priorSession}. ${nextStep}`,
+        needsTasks: true,
       };
     }
   }

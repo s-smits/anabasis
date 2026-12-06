@@ -47,7 +47,7 @@ export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<D
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
 const MAX_FRESH_AUDITS = 2;
-const MAX_TOTAL_AUDITS = 3;
+const MAX_TOTAL_AUDITS = 4;
 
 const OPTIONS = {
   name: { type: "string" },

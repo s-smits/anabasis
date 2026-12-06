@@ -18,7 +18,7 @@ import {
   solverLast,
   solvesIn,
 } from "../src/kernel/solves.ts";
-import { HOST_TOOLS_FILE, pinnedEngines } from "../src/kernel/verify.ts";
+import { HOST_TOOLS_FILE, pinnedEngines, readBrief } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
 import {
@@ -1092,13 +1092,13 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(3);
+    expect(seenPasses).toHaveLength(4);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3]);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3, 4]);
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
     expect(replayed).toMatchObject({ ended: "stands", puts: 5 });
@@ -1383,6 +1383,15 @@ describe.concurrent("campaign draft lifecycle", () => {
       verdict: "defects",
       findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 3" }],
       summary: "pass 3",
+      probeRows: [{ ...probeRow("hole2"), taskDigest: newEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(supersededLog, "referee.draft", {
+      session: "d-1",
+      pass: 4,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 4" }],
+      summary: "pass 4",
       probeRows: [{ ...probeRow("hole2"), taskDigest: newEx1Digest }],
       auditedChecks: ["check-product"],
     });
@@ -1675,5 +1684,25 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(history.groups).toEqual([]);
     expect(history.metrics.tasks).toEqual([]);
     expect(history.reviews).toBeNull();
+  });
+
+  it("allows one check to cite multiple rules in draftFaults and stageExam", () => {
+    const multiRule: Draft = {
+      ...SOUND,
+      rules: [
+        ...SOUND.rules,
+        { id: "R3", statement: "Units stay consistent across outputs.", source: "prompt" },
+      ],
+      checks: SOUND.checks.map((check, i) => (i === 0 ? { ...check, rules: ["R3"] } : check)),
+    };
+    expect(draftFaults(multiRule)).toEqual([]);
+    expect(
+      draftFaults({
+        ...multiRule,
+        checks: SOUND.checks.map((check, i) => (i === 0 ? { ...check, rules: ["R99"] } : check)),
+      }),
+    ).toContain("check check-product enforces R99, and the draft holds no such rule");
+    const staged = stageExam(join(root, "multi-rule"), multiRule);
+    expect(readBrief(staged.checks).truthChecks[0]?.citedDecisionIds).toEqual(["R1", "R3"]);
   });
 });

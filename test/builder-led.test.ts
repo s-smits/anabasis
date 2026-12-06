@@ -76,10 +76,7 @@ const CHANGE_AGAIN: readonly [string, JsonObject] = [
   "bash",
   { command: `printf '\\nA second live change.\\n' >> "$HOME/harness/agent/BUILT_AGENTS.md"` },
 ];
-const COMPARE_UNTRIED: readonly Step[] = [
-  ["compare", {}],
-  ["compare", {}],
-];
+const COMPARE_UNTRIED: readonly Step[] = [["compare", {}]];
 const FINISH_IDLE: Step = ["finish", { note: "Nothing further." }];
 const IDLE: readonly Step[] = [FINISH_IDLE, FINISH_IDLE];
 const LEVEL = ["--level", "0.125", "--patience", "3"];
@@ -396,88 +393,55 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(of(name, FINISHED).map(({ session }) => session)).toEqual(["b-1", "b-2", "b-3", "b-4"]);
   });
 
-  it("refuses unchanged, already-read, and >=80% overlapping compares until fresh tasks arrive", async () => {
+  it("refuses unchanged and already-read compares, and auto-tops-up Examiner when >=80% overlap blocks compare", async () => {
     const name = `${STEM}-compare-guards`;
     const tied = scriptedSeats({ held: { old: "none", fresh: "none" }, starter: "none" }, GRADED, []);
     const seats: Seats = {
       seated: builderScript(tied, [
         ["compare", {}],
         CHANGE_GUIDE,
-        ...COMPARE_UNTRIED,
+        ["compare", {}],
         ["compare", {}],
         CHANGE_AGAIN,
         ["compare", {}],
-        ["examine", {}],
-        ["wait", {}],
-        ...COMPARE_UNTRIED,
         FINISH_IDLE,
         FINISH_IDLE,
       ]),
       examine: writer,
     };
     await harnessBuilder([...(await prepared(name)), ...FLAGS, "--moves", "8"], seats);
-    const [untouched, untriedFirst, , sameAgain, overlapped, untriedSecond, fresh] = said(name, "compare");
+    const [untouched, firstRun, sameAgain, toppedUpAndCompared] = said(name, "compare");
     expect(untouched).toContain("harness/ is the reference harness: there is nothing to compare");
-    expect(untriedFirst).toContain("harness/ has changed since your last practice solve");
+    expect(firstRun).not.toContain("has changed since your last practice solve");
     expect(sameAgain).toContain("nothing in it has changed since: there is nothing new to compare");
-    expect(overlapped).toContain("frontier tasks (100%) already scored in comparison g-1");
-    expect(overlapped).toContain("Call examine to hold out fresh tasks");
-    expect(untriedSecond).toContain("harness/ has changed since your last practice solve");
-    expect(fresh).not.toContain("already scored in comparison");
+    expect(toppedUpAndCompared).not.toContain("already scored in comparison");
     expect(of(name, COMPARED)).toHaveLength(2);
     expect(of(name, "build.checkpoint")).toHaveLength(2);
+    const events = logOf(name);
+    const g1Reported = events.findIndex(({ kind, data }) => kind === REPORTED && data.session === "g-1");
+    const x1Started = events.findIndex(({ kind, data }) => kind === "exam.started" && data.session === "x-1");
+    const g2Started = events.findIndex(({ kind, data }) => kind === COMPARED && data.session === "g-2");
+    expect(x1Started).toBeGreaterThan(g1Reported);
+    expect(g2Started).toBeGreaterThan(x1Started);
   });
 
-  it("refuses untried compare once per digest across A -> B -> A, shares untried state with finish, and skips refusal after practice", async () => {
-    const abaName = `${STEM}-compare-untried-aba`;
+  it("compares a changed harness immediately on the first call without an untried bounce", async () => {
+    const name = `${STEM}-compare-first-call`;
     const tied = scriptedSeats({ held: { old: "none", fresh: "none" }, starter: "none" }, GRADED, []);
     const writeGuide = (body: string): Step => [
       "write",
       { path: "harness/agent/BUILT_AGENTS.md", content: body },
     ];
-    await harnessBuilder([...(await prepared(abaName)), ...FLAGS, "--moves", "4"], {
-      seated: builderScript(tied, [
-        writeGuide("Guide A.\n"),
-        ["compare", {}],
-        writeGuide("Guide B.\n"),
-        ["compare", {}],
-        writeGuide("Guide A.\n"),
-        ["compare", {}],
-        FINISH_IDLE,
-      ]),
+    await harnessBuilder([...(await prepared(name)), ...FLAGS, "--moves", "4"], {
+      seated: builderScript(tied, [writeGuide("Guide A.\n"), ["compare", {}], FINISH_IDLE]),
       examine: writer,
     });
-    const [warnA, warnB, ranA] = said(abaName, "compare");
-    expect(warnA).toContain("harness/ has changed since your last practice solve");
-    expect(warnB).toContain("harness/ has changed since your last practice solve");
-    expect(ranA).not.toContain("has changed since your last practice solve");
-    expect(of(abaName, COMPARED)).toHaveLength(1);
-    const finishes = of(abaName, CALLED, true).filter(({ tool }) => tool === "finish");
+    expect(said(name, "compare")).toHaveLength(1);
+    expect(said(name, "compare")[0]).not.toContain("has changed since your last practice solve");
+    expect(of(name, COMPARED)).toHaveLength(1);
+    const finishes = of(name, CALLED, true).filter(({ tool }) => tool === "finish");
     expect(finishes).toHaveLength(1);
     expect(finishes[0]?.text).toContain("Finished.");
-
-    const practisedName = `${STEM}-compare-practised`;
-    const practisedLog = join(REPO, ".ana", "d2", practisedName, LOG_FILE);
-    await harnessBuilder([...(await prepared(practisedName)), ...FLAGS, "--moves", "4"], {
-      seated: builderScript(tied, [
-        writeGuide("Practised guide.\n"),
-        {
-          wait: async () => {
-            const [version] = taskSets(read(practisedLog)).released;
-            const taskId = of(practisedName, "task.proposed").find(
-              (task) => task.version === version,
-            )?.taskId;
-            return ["practice", { tasks: [isString(taskId) ? taskId : ""] }];
-          },
-        },
-        ["compare", {}],
-        FINISH_IDLE,
-      ]),
-      examine: writer,
-    });
-    expect(said(practisedName, "compare")).toHaveLength(1);
-    expect(said(practisedName, "compare")[0]).not.toContain("has changed since your last practice solve");
-    expect(of(practisedName, COMPARED)).toHaveLength(1);
   });
 
   it("lets Builder practise while Examiner writes, declines unmeasured finish once, and guards practice symlinks", async () => {
@@ -757,7 +721,6 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
           },
         },
         ["examine", {}],
-        ["compare", {}],
         {
           wait: async () => {
             postStarterExam.resolve();
@@ -827,7 +790,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     const compares = of(name, MOVED).filter(({ move }) => move === "compare");
     expect(compares.map(({ code }) => code)).toEqual(["led", "unread", "led"]);
     expect(compares[2]?.why).toBe("the Builder's own move in its campaign conversation");
-    const [, promotedBy, starterRead, , secondRead] = said(name, "compare");
+    const [promotedBy, starterRead, secondRead] = said(name, "compare");
     expect(promotedBy).toContain("and the host has made it the campaign's reference");
     expect(promotedBy?.split(", which reads ")).toHaveLength(2);
     expect(promotedBy).toContain("1 comparison with a tally; the last:\n- Harness ");
@@ -906,8 +869,8 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     const [first, starterComparison, second] = of(revertName, REPORTED);
     expect(starterComparison).toMatchObject({ fresh: first?.old, old: first?.fresh, reading: "no-step" });
     expect(of(revertName, "harness.reverted")).toMatchObject([{ harness: first?.old, from: first?.fresh }]);
-    expect(said(revertName, "compare")[2]).toContain("the starter harness was read against it");
-    expect(said(revertName, "compare")[2]).toContain("reverted the campaign's reference to");
+    expect(said(revertName, "compare")[1]).toContain("the starter harness was read against it");
+    expect(said(revertName, "compare")[1]).toContain("reverted the campaign's reference to");
     expect(second).toMatchObject({ old: first?.old });
     expect(of(revertName, "harness.promoted")).toMatchObject([
       { harness: first?.fresh },

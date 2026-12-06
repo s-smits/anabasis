@@ -1,5 +1,5 @@
 import { refuseNamingHome } from "#src/builder/store.ts";
-import { type Draft, draftOf } from "#src/examiner/draft.ts";
+import { checkRuleIds, type Draft, draftOf } from "#src/examiner/draft.ts";
 import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
 import { type Contract, contractHash, type Objective, objectiveLine } from "#src/kernel/contract.ts";
@@ -248,12 +248,12 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
     scope: draft.scope,
     conventions: draft.conventions,
     ruleDecisions: draft.rules.map((rule) => ({ ...rule, visibility: "public" })),
-    truthChecks: draft.checks.map(({ id, rule, assertion, tools }) => {
+    truthChecks: draft.checks.map(({ id, rule, rules, assertion, tools }) => {
       const [first, ...more] = (tools ?? []).filter(isSafePathSegment);
       return {
         id,
         assertion,
-        citedDecisionIds: [rule],
+        citedDecisionIds: checkRuleIds({ rule, rules }),
         execution: {
           families: "all",
           artifactPaths: ["$"],

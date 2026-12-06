@@ -410,14 +410,14 @@ function pendingPromotion(ground: Ground): Move | null {
       };
 }
 
+const poweredFloor = (level: number, target: number): number =>
+  Math.min(target, Math.max(comparisonFloor(level), UNDERPOWERED_MAX_TASKS + 1));
+
 function noRoom(ground: Ground): Move | null {
   const { reports, reference, events } = ground;
   const last = reports.findLast(({ old, fresh }) => old === reference || fresh === reference);
   const owed = starterOwed(events);
-  const needed = Math.min(
-    ground.plan.wanted.target,
-    Math.max(comparisonFloor(ground.plan.wanted.level), UNDERPOWERED_MAX_TASKS + 1),
-  );
+  const needed = poweredFloor(ground.plan.wanted.level, ground.plan.wanted.target);
   if (
     last === undefined ||
     enoughWrittenSince(ground, last, owed ? needed : sweepOf(ground.plan.wanted.level))
@@ -524,6 +524,7 @@ export function practiceDue(
   events: readonly LogEvent[],
   practice: number | null,
   level: number,
+  target?: number,
 ): { readonly to: number; readonly said: string } | null {
   if (practice === null) return null;
   const current = epochsOf(events).at(-1);
@@ -553,10 +554,11 @@ export function practiceDue(
       (version) => heldAtSince.has(version) && !frontierAtSince.has(version),
     ).length;
   }
+  const reserve = target === undefined ? comparisonFloor(level) : poweredFloor(level, target);
   const allowance =
     released === 0 && promotedAt === -1
       ? Infinity
-      : Math.max(0, poolOf(events).frontier.length - comparisonFloor(level) - nonFrontier);
+      : Math.max(0, poolOf(events).frontier.length - reserve - nonFrontier);
   const last = events.findLastIndex(
     ({ kind, data }, at) =>
       at <= since && (isReferenceChange(kind) || (kind === "task.state" && data.state === "released")),

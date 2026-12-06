@@ -3,6 +3,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { writing } from "../src/examiner/write.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import {
   mkdirSync,
   mkdtempSync,
@@ -115,8 +116,8 @@ describe("a value given from a file in the Examiner's home", () => {
   it("refuses a path outside the home, a link out of it, a missing file, a folder, a file too large and text that is not JSON", () => {
     writeFileSync(join(home, "broken.json"), "{ not json");
     mkdirSync(join(home, "folder.json"));
-    writeFileSync(join(home, "large.json"), `"${"x".repeat(4_000_000)}"`);
-    writeFileSync(join(home, "dataset.json"), `"${"x".repeat(2_000_000)}"`);
+    writeFileSync(join(home, "large.json"), `"${"x".repeat(DELIVERABLES.bytes)}"`);
+    writeFileSync(join(home, "dataset.json"), `"${"x".repeat(5_000_000)}"`);
     expect(() => prepared({ ...large, answer: { from_file: "dataset.json" } })).not.toThrow();
     for (const [path, refusal] of [
       ["../outside.json", "outside your home"],
@@ -124,7 +125,7 @@ describe("a value given from a file in the Examiner's home", () => {
       ["linked.json", "links outside your home"],
       ["absent.json", "no such file"],
       ["folder.json", "not a regular file"],
-      ["large.json", "over the 4000000-byte limit"],
+      ["large.json", `over the ${String(DELIVERABLES.bytes)}-byte limit`],
       ["broken.json", "not valid JSON"],
     ] as const) {
       expect(() => prepared({ ...large, answer: { from_file: path } })).toThrow(refusal);

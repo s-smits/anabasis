@@ -674,19 +674,6 @@ const hasPractiseableTask = (bench: Pick<Bench, "tasks" | "faulty">): boolean =>
 const untriedText = (left: number, tail: string): string =>
   `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. ${tail}`;
 
-export function untriedCompareNotice(
-  bench: Bench,
-  events: readonly LogEvent[],
-  working: string,
-  reference: string,
-): string | null {
-  if (working === reference || working === bench.parent || !hasPractiseableTask(bench)) return null;
-  const left = practiceLeft(bench, events);
-  if (left <= 0 || hasPractice(bench, events, working)) return null;
-  if (!rememberTold(bench.told, "untried", working)) return null;
-  return untriedText(left, "Practise it first, or call compare again to compare it untried.");
-}
-
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
   const { request, told } = bench;
   const again = "or call finish again to end the session as it is";
@@ -699,10 +686,15 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
   }
   const events = read(request.log, CALL_KINDS);
   const left = practiceLeft(bench, events);
-  const tried = bench.opened === null || now === bench.parent || hasPractice(bench, events, now);
-  const untried = !tried && left > 0 && hasPractiseableTask(bench) && rememberTold(told, "untried", now);
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
   const unread = told.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
+  const tried =
+    bench.opened === null ||
+    now === bench.parent ||
+    now === bench.reference.harness.digest ||
+    hasPractice(bench, events, now) ||
+    (unmeasured !== undefined && unread === null);
+  const untried = !tried && left > 0 && hasPractiseableTask(bench) && rememberTold(told, "untried", now);
   if (unread !== null) rememberTold(told, "unread", unreadKey);
   if (untried) {
     return `${untriedText(left, `Practise it, ${again} ${bench.modePrompts.untried}.`)}${unread === null ? "" : ` ${unread}`}`;

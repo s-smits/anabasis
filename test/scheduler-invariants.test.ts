@@ -484,6 +484,14 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(afterConfirmedPromo, 3, 0.1)?.to).toBe(3);
     const alreadyOneReleased = [...afterConfirmedPromo, released("n-0")];
     expect(practiceDue(alreadyOneReleased, 3, 0.1)?.to).toBe(3);
+    const poweredFifteen = [
+      CHECKED,
+      ...manyHeld("t", 16),
+      released("t-0"),
+      ...compared("g-1", STARTER, "h-1", "no-step", { level: 0.02, versions: ["t-1"] }),
+    ];
+    expect(practiceDue(poweredFifteen, 6, 0.02, 20)).toBeNull();
+    expect(practiceDue([...poweredFifteen, ...manyHeld("x", 6)], 6, 0.02, 20)?.to).toBe(4);
   });
 
   it("covers earlier pending promotions, fresh-side noRoom, post-revert build and baseline, not-scored recompare, and practiceDue nonFrontier", () => {

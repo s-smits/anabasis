@@ -2,6 +2,7 @@ import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import type { TSchema } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
+import { DELIVERABLES } from "../kernel/answer-files.ts";
 import type { Engine } from "../kernel/verify.ts";
 import { read } from "../kernel/log.ts";
 import { sha256OfFile } from "../meta/digest.ts";
@@ -42,8 +43,6 @@ import {
 import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
 
-const FILE_BYTES = 4_000_000;
-
 const FROM_FILE =
   'Any JSON value may be given as { "from_file": "<path>" } relative to your home: .json loads as JSON, a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), and any other file loads as UTF-8 text.';
 
@@ -80,7 +79,7 @@ export async function inExaminerSandbox<T>(
   const dirs = examinerDirs(log, id);
   const { keep } = wall;
   return inExamSandbox(
-    { dirs, wall, who: "an Examiner", limits: { shellDefaultSeconds: 120, shellMaxSeconds: 600 } },
+    { dirs, wall, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       const carry = { recursive: true, verbatimSymlinks: true } as const;
@@ -169,9 +168,9 @@ function homeFile(home: string | undefined, path: string, encoding: "text" | "ba
   if (!stat.isFile()) {
     throw new Error(`from_file names ${path}, which is not a regular file`);
   }
-  if (stat.size > FILE_BYTES) {
+  if (stat.size > DELIVERABLES.bytes) {
     throw new Error(
-      `from_file names ${path} (${String(stat.size)} bytes), over the ${String(FILE_BYTES)}-byte limit`,
+      `from_file names ${path} (${String(stat.size)} bytes), over the ${String(DELIVERABLES.bytes)}-byte limit`,
     );
   }
   if (encoding === "base64") return readFileSync(real).toString("base64");

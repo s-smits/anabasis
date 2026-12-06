@@ -1141,7 +1141,10 @@ describe("one Examiner conversation across the host's asks", () => {
     const opening = texts[2]?.split("\nTurn ")[0] ?? "";
     expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
-    expect(texts[0]).toContain(opening);
+    expect(texts[0]).toContain("## Frozen Contract");
+    expect(texts[0]).toContain("- x-1-001 (fixture)");
+    expect(opening).toContain("- x-1-001 (fixture)");
+    expect(opening).toContain("- x-1-002 (fixture)");
     // Opening record is delivered once on the first post-compaction turn and not repeated afterwards.
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
@@ -1164,5 +1167,89 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(examined.held).toHaveLength(1);
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     expect(texts[1]).toContain("The previous ask ended and the session is closing.");
+  });
+
+  it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {
+    const withServed = (
+      models: ReturnType<ReturnType<typeof seat>["request"]["models"]>,
+      served: readonly string[],
+    ) => {
+      let turnIndex = 0;
+      // SAFETY: inherits all model methods; streamSimple alone injects `responseModel` on done turns.
+      const wrapped = Object.create(models) as typeof models;
+      wrapped.streamSimple = (...asked: Parameters<typeof models.streamSimple>) => {
+        const responseModel = served[Math.min(turnIndex, served.length - 1)] ?? "";
+        turnIndex += 1;
+        const streamed = createAssistantMessageEventStream();
+        (async () => {
+          for await (const event of models.streamSimple(...asked)) {
+            streamed.push(
+              event.type === "done" ? { ...event, message: { ...event.message, responseModel } } : event,
+            );
+          }
+        })().catch(() => undefined);
+        return streamed;
+      };
+      return wrapped;
+    };
+
+    const ask2Drifted = seat("write", [propose(2), propose(3), finish]);
+    const driftRested: string[] = [];
+    const ask2Models = withServed(ask2Drifted.request.models(), [
+      `${ask2Drifted.request.model.id}-2026-04-01`,
+      "claude-opus-4-8",
+    ]);
+    const ask2Queue: Ask[] = [{ ...ask2Drifted.request, id: "x-2", wanted: 1, models: () => ask2Models }];
+    const driftDone = await examine({
+      ...ask2Drifted.request,
+      models: () => ask2Models,
+      wanted: 1,
+      rest: async (ask) => {
+        driftRested.push(ask.ended);
+        return ask2Queue.shift() ?? { ...ask2Drifted.request, id: "x-3", wanted: 1 };
+      },
+    });
+    expect(driftDone.ended).toBe("supplied");
+    expect(driftRested).toEqual(["supplied"]);
+    expect(ask2Drifted.of("exam.started").map(({ session }) => session)).toEqual(["x-1", "x-2"]);
+
+    const aliased = seat("write", [propose(2), propose(3), finish]);
+    const aliasRested: string[] = [];
+    const aliasModels = withServed(aliased.request.models(), ["", `${aliased.request.model.id}-20260401`]);
+    const aliasAsks: Ask[] = [{ ...aliased.request, id: "x-2", wanted: 1, models: () => aliasModels }];
+    await examine({
+      ...aliased.request,
+      models: () => aliasModels,
+      wanted: 1,
+      rest: async (ask) => {
+        aliasRested.push(ask.ended);
+        return aliasAsks.shift() ?? null;
+      },
+    });
+    expect(aliasRested).toEqual(["supplied", "supplied"]);
+
+    const retiring = seat("write", [
+      propose(2),
+      call("read_opening", {}),
+      call("retire_tasks", { tasks: ["t-stale"], reason: "redundant" }),
+      call("read_opening", {}),
+      finish,
+    ]);
+    append(retiring.log, "task.proposed", {
+      version: "v-stale",
+      taskId: "t-stale",
+      task: { taskId: "t-stale", family: "fixture", publicInput: {} },
+    });
+    append(retiring.log, TASK_ADMISSION, { version: "v-stale", gate: 1, outcome: "passed" });
+    append(retiring.log, "task.state", { version: "v-stale", state: "held" });
+    await examine({ ...retiring.request, wanted: 2 });
+    const reads = retiring
+      .of(CALLED)
+      .filter(({ tool }) => tool === "read_opening")
+      .map(({ text }) => (isString(text) ? text : ""));
+    expect(reads).toHaveLength(2);
+    expect(reads[0]).toContain("t-stale");
+    expect(reads[0]).toContain("x-1-001");
+    expect(reads[1]).not.toContain("t-stale");
   });
 });

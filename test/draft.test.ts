@@ -1316,6 +1316,204 @@ describe.concurrent("campaign draft lifecycle", () => {
           data.text.includes("example task ex-004 is missing"),
       ),
     ).toBe(true);
+
+    const [firstTask, ...restTasks] = SOUND.tasks;
+    if (firstTask === undefined) throw new Error("missing first example task");
+    const canonicalClone = {
+      ...firstTask,
+      publicInput: { a: 1, nested: { y: 2, x: 1 } },
+      hidden: { secret: 1 },
+    };
+    const reorderedClone = {
+      ...firstTask,
+      publicInput: { nested: { x: 1, y: 2 }, a: 1 },
+      hidden: { secret: 2 },
+    };
+    expect(
+      draftFaults({
+        ...SOUND,
+        tasks: [canonicalClone, reorderedClone, ...restTasks.slice(1)],
+      }).some((fault) => fault.includes("repeats example 0's public input")),
+    ).toBe(true);
+    expect(draftFaults(SOUND).some((fault) => fault.includes("repeats example"))).toBe(false);
+
+    const supersededName = `${STEM}-audit-superseded-digest`;
+    const supersededLog = campaignLog(supersededName);
+    const supersededArgs = opened(supersededName, false, { model: SOLVER, effort: "low" });
+    const revisedFirst = { ...firstTask, publicInput: { base: 9 } };
+    const revisedTasks = [revisedFirst, ...restTasks];
+    const revisedAccept = SOUND.accept.map((entry) =>
+      entry.task === 0 ? { ...entry, answer: { answer: "54" } } : entry,
+    );
+    const revisedSound: Draft = { ...SOUND, tasks: revisedTasks, accept: revisedAccept };
+    const revisedHoleTwo: Draft = { ...holeTwo, tasks: revisedTasks, accept: revisedAccept };
+    const oldEx1Digest = taskContentDigest({
+      taskId: "ex-001",
+      family: firstTask.family,
+      publicInput: firstTask.publicInput,
+      hidden: firstTask.hidden,
+    });
+    const newEx1Digest = taskContentDigest({
+      taskId: "ex-001",
+      family: revisedFirst.family,
+      publicInput: revisedFirst.publicInput,
+      hidden: revisedFirst.hidden,
+    });
+    append(supersededLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "stale pass 1" }],
+      summary: "pass 1",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(supersededLog, "referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 2" }],
+      summary: "pass 2",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: newEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(supersededLog, "referee.draft", {
+      session: "d-1",
+      pass: 3,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 3" }],
+      summary: "pass 3",
+      probeRows: [{ ...probeRow("hole2"), taskDigest: newEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    let supersededCalls = 0;
+    await draftCommand(
+      [...supersededArgs, "--session", "d-1", "--tries", "3"],
+      putting(SOUND, revisedHoleTwo, revisedSound),
+      referee(() => {
+        supersededCalls += 1;
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(supersededCalls).toBe(0);
+    expect(draftOf(read(supersededLog))).toEqual(revisedSound);
+    const supersededTexts = read(supersededLog)
+      .filter(({ kind }) => kind === "draft.call")
+      .map(({ data }) => (isString(data.text) ? data.text : ""));
+    expect(supersededTexts[0]).toContain("example task ex-001 changed in this revision");
+    expect(supersededTexts[0]).toContain("draft audit limit reached in this session");
+    expect(supersededTexts[1]).toContain("prior probe still reproduces");
+  });
+
+  it("blocks draft-audit bypasses when a later pass did not probe the changed task or slots were swapped", async () => {
+    const probeRow = (value: string) => ({
+      id: 1,
+      task: "ex-001",
+      changes: [{ path: "$.answer", value: JSON.stringify(value) }],
+      texts: [],
+      original: { kind: "pass" as const },
+      changed: { kind: "pass" as const },
+      moved: [],
+    });
+    const [firstTask, ex2Task, ...tailTasks] = SOUND.tasks;
+    if (firstTask === undefined || ex2Task === undefined) throw new Error("missing example tasks");
+    const revisedFirst = { ...firstTask, publicInput: { base: 9 } };
+    const revisedAccept = SOUND.accept.map((entry) =>
+      entry.task === 0 ? { ...entry, answer: { answer: "54" } } : entry,
+    );
+    const revisedSound: Draft = {
+      ...SOUND,
+      tasks: [revisedFirst, ex2Task, ...tailTasks],
+      accept: revisedAccept,
+    };
+    const oldEx1Digest = taskContentDigest({
+      taskId: "ex-001",
+      family: firstTask.family,
+      publicInput: firstTask.publicInput,
+      hidden: firstTask.hidden,
+    });
+    const ex2Digest = taskContentDigest({
+      taskId: "ex-002",
+      family: ex2Task.family,
+      publicInput: ex2Task.publicInput,
+      hidden: ex2Task.hidden,
+    });
+
+    const unprobedName = `${STEM}-audit-unprobed-bypass`;
+    const unprobedLog = campaignLog(unprobedName);
+    const unprobedArgs = opened(unprobedName, false, { model: SOLVER, effort: "low" });
+    append(unprobedLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 1 defect" }],
+      summary: "pass 1",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(unprobedLog, "referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-002", probe: 1, reason: "pass 2 defect" }],
+      summary: "pass 2",
+      probeRows: [{ ...probeRow("hole2"), task: "ex-002", taskDigest: ex2Digest }],
+      auditedChecks: ["check-product"],
+    });
+    const unprobedPrior: (readonly string[] | undefined)[] = [];
+    await draftCommand(
+      [...unprobedArgs, "--session", "d-1", "--tries", "1"],
+      putting(revisedSound),
+      referee((target) => {
+        unprobedPrior.push(target.priorFindings);
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(unprobedPrior).toHaveLength(1);
+    expect(unprobedPrior[0]?.[0]).toContain("example task ex-001 changed in this revision");
+
+    const swapName = `${STEM}-audit-slot-swap-bypass`;
+    const swapLog = campaignLog(swapName);
+    const swapArgs = opened(swapName, false, { model: SOLVER, effort: "low" });
+    append(swapLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 1 defect" }],
+      summary: "pass 1",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(swapLog, "referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-002", probe: 1, reason: "pass 2 defect" }],
+      summary: "pass 2",
+      probeRows: [{ ...probeRow("hole2"), task: "ex-002", taskDigest: ex2Digest }],
+      auditedChecks: ["check-product"],
+    });
+    const swappedAccept = SOUND.accept.map((entry) =>
+      entry.task === 0 ? { ...entry, task: 1 } : entry.task === 1 ? { ...entry, task: 0 } : entry,
+    );
+    const swappedSound: Draft = {
+      ...SOUND,
+      tasks: [ex2Task, revisedFirst, ...tailTasks],
+      accept: swappedAccept.map((entry) =>
+        entry.task === 1 ? { ...entry, answer: { answer: "54" } } : entry,
+      ),
+    };
+    const swapPrior: (readonly string[] | undefined)[] = [];
+    await draftCommand(
+      [...swapArgs, "--session", "d-1", "--tries", "1"],
+      putting(swappedSound),
+      referee((target) => {
+        swapPrior.push(target.priorFindings);
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(swapPrior).toHaveLength(1);
+    expect(swapPrior[0]?.[0]).toContain("example task ex-001 changed in this revision");
   });
 
   it("validates, stages, and reads weighted rubric objectives with scores export and single-owner rubric faults", async () => {

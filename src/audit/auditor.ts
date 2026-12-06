@@ -235,6 +235,28 @@ function packet(given: {
   ].join("\n\n");
 }
 
+const DELIVERABLE_FILE = `${FILE}${DELIVERABLES.folder}/`;
+
+function hasFile(answered: Pick<LoggedVerdict, "files">, rows: readonly ProbeRow[], field: string): boolean {
+  return (
+    answered.files.some(
+      ({ path, entries }) =>
+        field === `${FILE}${path}` ||
+        (entries?.some((entry) => field === `${FILE}${path}/${entry.path}`) ?? false),
+    ) || rows.some((row) => row.texts.some(({ path, was }) => path === field && was === null))
+  );
+}
+
+function normalizeField(
+  answered: Pick<LoggedVerdict, "files">,
+  rows: readonly ProbeRow[],
+  raw: string,
+): string {
+  if (!raw.startsWith(DELIVERABLE_FILE) || hasFile(answered, rows, raw)) return raw;
+  const bare = `${FILE}${raw.slice(DELIVERABLE_FILE.length)}`;
+  return hasFile(answered, rows, bare) ? bare : raw;
+}
+
 function refusal(
   refusing: ReadonlyMap<string, Refusing>,
   answered: Pick<LoggedVerdict, "answer" | "files">,
@@ -258,13 +280,9 @@ function refusal(
   if (citing.length === 0) {
     return `a solver-fail ruling names the public rule the answer breaks, one a refusing check cites: ${[...new Set([...refusing.values()].flatMap(({ rules }) => rules))].join(", ") || "none cited"}; name one of these, the rule whose check refused the answer`;
   }
-  const field = args.field ?? "";
+  const field = normalizeField(answered, rows, args.field ?? "");
   const held = field.startsWith(FILE)
-    ? answered.files.some(
-        ({ path, entries }) =>
-          field === `${FILE}${path}` ||
-          (entries?.some((entry) => field === `${FILE}${path}/${entry.path}`) ?? false),
-      ) || rows.some((row) => row.texts.some(({ path, was }) => path === field && was === null))
+    ? hasFile(answered, rows, field)
     : resolveJsonPath(answered.answer, field).found;
   if (!held) {
     return "a solver-fail ruling names where the answer breaks the rule: `field`, a path that exists in the answer, a file the solve submitted or a member of one, or a file the answer lacks once a probe has added it";
@@ -322,7 +340,10 @@ function rulingTool(given: {
         ruling: args.ruling,
         check: args.ruling === "check-defect" ? (args.check ?? null) : null,
         rule: args.ruling === "solver-fail" ? (args.rule ?? null) : null,
-        field: args.ruling === "solver-fail" ? (args.field ?? null) : null,
+        field:
+          args.ruling === "solver-fail" && args.field !== undefined
+            ? normalizeField(answered, rows, args.field)
+            : null,
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
       });

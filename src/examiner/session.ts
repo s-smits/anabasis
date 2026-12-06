@@ -8,11 +8,12 @@ import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
+import { sameServedModel } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
-import { plural } from "../meta/text.ts";
+import { hasText, plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { walledEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
@@ -174,9 +175,10 @@ async function examining(
         ...mode.started,
       });
     let rested: Examined | null = null;
+    let drifted = false;
     const rest: Rest = async (ended) => {
       const asking = mode.ask;
-      if (request.rest === undefined || asking === undefined) return null;
+      if (drifted || request.rest === undefined || asking === undefined) return null;
       clock.close();
       const now = await soFar?.();
       const total = Math.max(billed, now?.billed ?? 0);
@@ -264,6 +266,9 @@ async function examining(
           : `You have not called finish. ${mode.nudge}, or call finish.`,
       onTurn: (message) => {
         turnEpoch = askEpoch;
+        if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id)) {
+          drifted = true;
+        }
         lastCall = message.content
           .flatMap((part) =>
             part.type === "toolCall" && tools.some(({ name }) => name === part.name) ? [part.id] : [],

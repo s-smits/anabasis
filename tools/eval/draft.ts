@@ -82,13 +82,23 @@ function draftAuditGate(given: {
     } = persistedDraftDefects(read(given.log, TRACE_KINDS), given.session);
     const verifiedFixed: string[] = [];
     const unverified: string[] = [];
-    for (const prior of priorReviews) {
+    for (const [index, prior] of priorReviews.entries()) {
+      const laterProbedTasks = new Set(
+        priorReviews
+          .slice(index + 1)
+          .flatMap((later) =>
+            later.probes.flatMap(({ task, taskDigest }) =>
+              taskDigest === undefined ? [] : [`${task}:${taskDigest}`],
+            ),
+          ),
+      );
       const replay = await replayDraftProbes(prior, {
         contract: seen.contract,
         verify: seen.verify,
         tasks: seen.tasks,
         controls: seen.controls,
         log: given.log,
+        laterProbedTasks,
       });
       if (replay.stillBroken.length > 0) return replay.stillBroken;
       verifiedFixed.push(...replay.verifiedFixed);
@@ -104,6 +114,11 @@ function draftAuditGate(given: {
     if (sessionAudits >= MAX_TOTAL_AUDITS) {
       return [
         ...unverified,
+        ...(unverified.length === 0
+          ? []
+          : [
+              "draft audit limit reached in this session: restore the audited example task content so prior probes can replay, or finish this session",
+            ]),
         ...(newChecks.length === 0
           ? []
           : [`new unaudited check(s) added after audit limit: ${newChecks.join(", ")}`]),

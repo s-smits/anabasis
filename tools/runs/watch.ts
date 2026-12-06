@@ -1,7 +1,8 @@
 /**
  * Live multi-host terminal monitors over `ANA_HOSTS` and this machine (`loadwatch`, `netwatch`).
  *
- *   bun run runs loadwatch [<seconds>] [--once | -s|--short [-w|--window 1m|5m|15m]]
+ *   bun run runs loadwatch [<seconds>] [--once | -s|--short [-w|--window 1m|5m|15m] | --json]
+ *     (`--json` streams JSON lines from `loadstream.ts`)
  *   bun run runs netwatch [<seconds>] [--once | -s|--short]
  */
 import { Type } from "typebox";
@@ -63,7 +64,7 @@ function paint(lines: readonly string[], before: readonly string[]): void {
   if (out.length > 0) runtimeProcess.stdout.write(`${ESC}[?2026h${out.join("")}${ESC}[?2026l`);
 }
 
-function secondsOf(positionals: readonly string[], fallback: string, name: string): number {
+export function secondsOf(positionals: readonly string[], fallback: string, name: string): number {
   const [given = fallback, extra] = positionals;
   const seconds = Number(given);
   if (extra !== undefined) throw new Misused(`${name}watch takes one number of seconds, not \`${extra}\``);

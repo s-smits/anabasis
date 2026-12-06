@@ -315,6 +315,7 @@ tools/runs/fresh.ts	1
 tools/runs/host-config.ts	5
 tools/runs/keep.ts	5
 tools/runs/load.ts	16
+tools/runs/loadstream.ts	1
 tools/runs/logins.ts	1
 tools/runs/manage.ts	1
 tools/runs/move.ts	20

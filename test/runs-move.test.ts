@@ -180,6 +180,9 @@ describe.concurrent("recovering interrupted moves", () => {
     const stale = join(temporary, "ana-move-seed");
     mkdirSync(stale);
     writeFileSync(join(stale, "superseded"), "from an interrupted relay");
+    const archived = join(made.main, "data", "runs", made.host.name, "seed");
+    mkdirSync(archived, { recursive: true });
+    writeFileSync(join(archived, "log.jsonl"), "");
     const retry = await made.move(
       ["--hold"],
       { ANA_HOSTS: JSON.stringify([made.host, other]), TMPDIR: temporary },
@@ -187,6 +190,10 @@ describe.concurrent("recovering interrupted moves", () => {
     );
     expect(retry.code).toBe(0);
     expect(existsSync(join(made.into, "superseded"))).toBe(false);
+    expect(existsSync(archived)).toBe(false);
+    expect(
+      readdirSync(join(made.main, ".ana", "moved")).filter((entry) => entry.startsWith("seed-")),
+    ).toHaveLength(2);
   });
 
   it("points a retry to the destination after the source has been set aside", async () => {

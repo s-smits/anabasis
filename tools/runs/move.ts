@@ -34,7 +34,7 @@ import {
   rmSync,
   statSync,
 } from "#src/meta/filesystem.ts";
-import { worktrees } from "#src/meta/git.ts";
+import { mainTree, worktrees } from "#src/meta/git.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -54,7 +54,16 @@ import {
 } from "./host-config.ts";
 import { verbOn, fetchBenches, syncRuns } from "./snapshots.ts";
 import { payerOf, stillRunning, lastLaunch } from "./receipt.ts";
-import { CAMPAIGNS, HERE, Misused, processes, readNamed, preparedHost, publishedAt } from "./registry.ts";
+import {
+  archiveOf,
+  CAMPAIGNS,
+  HERE,
+  Misused,
+  processes,
+  readNamed,
+  preparedHost,
+  publishedAt,
+} from "./registry.ts";
 import { recordDegradations } from "./alerts.ts";
 import { continueRun, pause, said } from "./manage.ts";
 import { roomToStart } from "./logins.ts";
@@ -276,6 +285,8 @@ export async function move(args: readonly string[]): Promise<void> {
   const aside = backupPathFor(source, name);
   if (from.host === undefined) setAside(folder(source), aside);
   else at(from, `mkdir -p ${quoted(dirname(aside))} && mv ${quoted(folder(source))} ${quoted(aside)}`);
+  const archived = archiveOf(runtimeProcess.cwd(), from.name, name);
+  if (existsSync(archived)) setAside(archived, backupPathFor(mainTree(runtimeProcess.cwd()), name));
   console.log(
     `${name} is in ${tree} on ${to.name}, and its folder at ${from.name} was set aside as ${aside}`,
   );

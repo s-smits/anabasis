@@ -11,12 +11,12 @@ Repository invariants and map; read the owning skill before editing or answering
 
 Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`; v1: `docs/v1.md`, `docs/transfer.md`, `studies/`; nudges: `tools/runtime/moments.ts`.
 
-**Approach.** Carry work as far as authority permits, through checks, draft PR and delivery. Engineer Anabasis as it evaluates harnesses—commit before anchoring, fix structure not symptoms, check the whole, close every loop on its predictions:
+**Approach.** Carry work as far as authority permits—through WRI, fixes, checks, review and draft PR. Engineer Anabasis as it evaluates harnesses—commit before anchoring, fix structure not symptoms, check the whole, close every loop on its predictions:
 1. **Commit to a hypothesis and falsifier first.** Reason inline from primary sources (`.ana/wri/` + folds, §9) before summaries or reviewers; name the overturning count, brief reviews unanchored, and drop priors the archive refutes.
 2. **Fix owners structurally upstream.** Refactor the owning boundary with fail-closed contracts and native or proven upstream primitives (`pi`)—not shims, mode switches or regex heuristics; weigh deep-stack rebase cost, patching locally only when structural work awaits §3.
-3. **Subtract, reuse and check the whole.** Add no new seat or agentic component; exhaust existing owners (rule 12) before adding tools, flags or guards. Prefer ~80% of the gain at a third of the code; keep a stack's prod lines net-zero or falling (`git complexity`), and judge edits by whole-system transfer over local proxies.
+3. **Subtract, reuse and check the whole.** Add no new seat or agentic component; exhaust existing owners (rule 12) before adding tools, flags or guards. Prefer ~80% of the gain at a third of the code; keep stack prod lines net-zero or falling (`git complexity`), judging edits by transfer over local proxies.
 4. **Sweep archives, simulate and predict before spending.** Replay rule edits over `data/runs/` (`promotion-tuner`) proving real triggers (not `0/N`) and near-zero false positives; prove separable slices model-free (`system-path-simulation`) against the strongest objection with a before/after test or mutant; pre-register count predictions before solve 1 and backtrack honestly.
-5. **Finish active work, then ship what it proved.** Checkpoint it; new requests queue unless told to drop or switch. Resolve routine forks yourself (strongest option and falsifier) and open a draft PR per proved improvement without asking; a search that changes nothing ships its evidence at the owner and its next lead, not an offer. Pause only for missing permissions or §3 decisions, with recommendation. Audits, reviews and plans stay read-only unless asked to change things. Report evidence rung (§9) and open items. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
+5. **Finish active work, then close the loop.** Checkpoint it; new requests queue unless told to drop or switch. Unless told otherwise, when a campaign pauses or ends (not scrubbed), immediately run WRI (`wri2p2.ts`), vet findings, implement proved non-§3 repairs, gate, review and open a stacked draft PR (`land --sanitize`)—stopping only at §3 (live runs, merges, reserved inputs) with a recommendation. Resolve routine forks yourself (strongest option + falsifier) and open a draft PR per proved fix without asking; a zero-change search ships evidence at the owner and next lead, not an offer. Standalone audits/reviews asked read-only stay read-only. Report evidence rung (§9) and open items. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
 
 ## 1. What Anabasis does
 
@@ -127,7 +127,7 @@ Rungs (not "built"/"done"): `planned` < `present in source` (commit + live reade
 log events > log fold > source & tests > printed line > PR text > agent's account
 ```
 
-Own conclusions and subagent reports sit lowest until grounded higher. State causal claims as falsifiable hypotheses. Tests prove paths, not model gain; one OS proves nothing about another's wall; a run speaks only for its commit (`runs source --has <text>`). Verify reviewer counts and `file:symbol` at source; check symbol and callers before claiming absence.
+Own conclusions and subagent reports sit lowest until grounded higher. State causal claims as falsifiable hypotheses. Tests prove paths, not model gain; one OS proves nothing about another's wall; a run speaks only for its commit (`runs source --has <text>`). Verify reviewer counts and `file:symbol` at source; check callers before claiming absence.
 
 | Claim | Required evidence |
 | --- | --- |
@@ -141,9 +141,9 @@ Give every rate its denominator and binomial interval (0/n: ≤3/n), count looks
 
 Live runs spend budget and need approval per named run; seats run in Seatbelt/Bubblewrap (unavailable wall = typed non-result):
 1. **Worktree is the condition**: clean worktree at a published commit (`runs fresh`), `src/` untouched; paid seats refuse main checkout or `ana-followed` (`treeFault`).
-2. **Simulate & predict before spending** (Approach 4, `--dry-run`); backtrack at promotions and resolve before forking.
+2. **Simulate & predict before spending** (Approach 4, `--dry-run`); backtrack at promotions, resolve before forking.
 3. **1–2 concurrent rounds/host** (`leastOccupied`); verify reviewer auth on the target host for judged runs; **never open, print or copy `--env-file`**.
-4. **Never stop a live run to patch it** (stack fixes for fresh runs); **read logs before prose**; **report every attempt**; **measured runs open fresh projects at one commit** (inherited promotions never count).
+4. **Never stop a live run to patch it** (stack fixes for fresh runs); **read logs first**; **report every attempt**; **measured runs open fresh projects at one commit** (inherited promos never count).
 
 Check conditions before blaming a harness; react to `runs alerts`/`runs pulse`, not polling.
 
@@ -155,18 +155,18 @@ Use pinned Bun (`package.json`), keep hooks on, run `bun run test -- <paths>` wh
 
 ### The stack and pull requests
 
-Releases land a full stack: **small** (`0.x.y+1`) after automated proof; **big** (`0.x+1.0`) when exercised live at stack head and a factor shifts past inter-run spread. Compare runs by commit (`runs source`), not version. Before a release, consolidate deeply (`consolidate-stack`): compartment rewrites at the top over adjacent folds of the originals.
+Releases land a full stack: **small** (`0.x.y+1`) after automated proof; **big** (`0.x+1.0`) when exercised live at head and a factor shifts past inter-run spread. Compare by commit (`runs source`), not version. Consolidate deeply before release (`consolidate-stack`): compartment rewrites at top over adjacent folds.
 
-Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR or stack a draft (`bun run land -- <top> --sanitize`, `--from` needs approval); one worktree/PR, no `git stash`, every commit passes checks; never edit another session's PR/worktree/run (replaying unchanged on restack is allowed); push only your branch (`--force-with-lease`), verify remote, leave merging to operator.
+Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR or stack a draft (`bun run land -- <top> --sanitize`, `--from` needs approval); one worktree/PR, no `git stash`, every commit passes checks; never edit another session's PR/worktree/run (replaying unchanged on restack is fine); push only your branch (`--force-with-lease`), verify remote, leave merging to operator.
 
 Label PRs by category (`CATEGORIES`, `land.ts`) and highest importance: `I0` invalid/unsafe (runs pause), `I1` decision/measurement/wall/crash/stall/waste fix/removal, `I2` other prod/prompt/tooling, `I3` docs/prose/tests alone. Titles carry no prefix (`Ix:`, `stackN:`, `area(scope):`).
 
-**Dependency upgrades** (`pi-*`, Bun, `oxlint`, `vendor/`): read the changelog and exports for code to delete—a copied helper now public, a primitive replacing a hand-rolled fence or timer, a fix or option retiring a workaround; migrate renames in the same PR and list adopted and declined candidates.
+**Dependency upgrades** (`pi-*`, Bun, `oxlint`, `vendor/`): read changelog and exports to delete superseded code (now-public helper, native fence/timer, retired workaround); migrate renames in the same PR and list adopted/declined candidates.
 ## 12. Code that passes the first time
 
 Zero strict-lint findings, never disable rules (`bun run not-slop` for single-site false positives; fix systematic ones in rule source), import `node:` only via `src/meta`, files ≤800 nonblank lines, functions ≤115 lines, export only imported symbols.
 
-**Comments** (`ana/no-comments`, `delete-comment`): prose comments mark what code should say. Delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, encode constraints as types/checks/tests/lint, keep only provable `SAFETY:` or external invariants.
+**Comments** (`ana/no-comments`, `delete-comment`): delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, encode constraints as types/checks/tests/lint, keep only provable `SAFETY:` or external invariants.
 
 ### Tests
 
@@ -176,7 +176,7 @@ State outcomes over an input space, not examples (`HABITS.md` §12.12). Prefer:
 3. **Shared perturbation walls** (`wri-walls`, `wall-practice`) and **pure invariant/view-model tables** (`runs-invariants`, `view-model`).
 4. **Named examples only** at process/file/provider boundaries, refusals/locks (nearest hostile case) or real regressions.
 
-Pin each §6 default once. Avoid wording/per-reader examples, lint fixtures (`rule-examples`), browser click-flows (view-model tables + smokes), module mocks, sleeps and test-only exports; assert via live entry points. Delete/replace tests only against owner mutants (`commit-r` step 8); close a survivor first by deleting or simplifying the code it exposes. Check full exit codes (unmasked by pipes); isolated passes are leads, missing-userns wall failures are real.
+Pin each §6 default once. Avoid wording/per-reader examples, lint fixtures (`rule-examples`), click-flows (view-model tables + smokes), module mocks, sleeps and test-only exports; assert via live entry points. Delete/replace tests only against owner mutants (`commit-r` step 8); close survivors by deleting/simplifying code first. Check full exit codes (unmasked by pipes); isolated passes are leads, missing-userns wall failures are real.
 
 **Readers/helpers** (search by behaviour, delete dead guards/timers; one-way, `direction.ts`, call folds):
 - **Production** (`src/`, `vendor/`, `packages/`, `tools/` not `wri/`): battle-tested primitives, campaigns, `bun run`, jobs, UI—graduate when needed
@@ -184,11 +184,11 @@ Pin each §6 default once. Avoid wording/per-reader examples, lint fixtures (`ru
 
 ## 13. Writing
 
-Plain English: state principles, current behaviour and rationale rather than chronological narratives (history lives in commits/PRs/logs). Give exact figures with measured axis, use §14 terms and backticks for identifiers/paths, state each fact once in its owner (rewrite prompts, never append).
+Plain English: state principles, current behaviour and rationale, not chronological narratives (history lives in commits/PRs/logs). Give exact figures with measured axis, §14 terms and backticks for identifiers/paths; state each fact once in its owner (rewrite prompts, never append).
 
 ## 14. Terms and map
 
-**Held-out**: scored, hidden from Builder. **Practice**: released, unscored. **Valid**: passes checks in limits. **Reference harness**: `baseStarter` until promoted. **Round**: Builder + comparison. **Scrub** a run: stop, no WRI. **Pause** a run: clean stop, then WRI. Glossary: `terms-and-map.md`.
+**Held-out**: scored, hidden from Builder. **Practice**: released, unscored. **Valid**: passes checks in limits. **Reference harness**: `baseStarter` until promoted. **Round**: Builder + comparison. **Scrub** a run: stop, no WRI. **Pause** a run: clean stop, then WRI → repairs → draft PR. Glossary: `terms-and-map.md`.
 
 ```text
 src/meta runtime owners  src/kernel log, conditions, verifier, comparison, reports

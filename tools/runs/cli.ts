@@ -165,9 +165,12 @@ const GROUPS: Record<string, Record<string, Verb>> = {
       "copy a campaign another machine holds into the archive, or the record of every one (--whole: the folders too)",
     ),
     loadwatch: v(
-      (a) => watchMod().then((m) => m.loadwatch(a)),
+      (a) =>
+        a.includes("--json")
+          ? import("./loadstream.ts").then((m) => m.stream(a))
+          : watchMod().then((m) => m.loadwatch(a)),
       "watch.ts",
-      "each machine's CPU and load, live",
+      "each machine's CPU and load, live (--json: CPU and GPU in detail as JSON lines, loadstream.ts)",
     ),
     netwatch: v(
       (a) => watchMod().then((m) => m.netwatch(a)),

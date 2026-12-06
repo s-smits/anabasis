@@ -638,6 +638,60 @@ describe.concurrent("a Builder session", () => {
     );
   });
 
+  it("reports paired won/lost/tied against reference and reference repeat-split without raw objective values", async () => {
+    const s = await setup([
+      call("practice", { tasks: ["t-1", "t-2"] }),
+      edit,
+      call("practice", { tasks: ["t-1", "t-2"] }),
+      call("practice", { tasks: ["t-1"], under: "reference" }),
+      finish,
+    ]);
+    const contract = {
+      ...s.request.contract,
+      objective: { quantity: "score", direction: "higher" as const, scale: "unit" as const },
+    };
+    const { log } = s.request;
+    const addSolve = (solve: string, version: string, taskId: string, harness: string, score: number) => {
+      const cond = recordCondition(log, s.condition(version, harness));
+      append(log, SOLVE_STARTED, { solve, condition: cond, task: taskId });
+      append(log, "verdict", { solve, kind: "pass", answer: { answer: 6 }, objective: score });
+      append(log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
+    };
+    addSolve("s-ref-1a", "v1", "t-1", s.digest, 0.72);
+    addSolve("s-ref-1b", "v1", "t-1", s.digest, 0.75);
+    addSolve("s-ref-2a", "v2", "t-2", s.digest, 0.8);
+    let runId = 0;
+    let candIndex = 0;
+    const candScores = [0.76, 0.74];
+    await session(
+      {
+        ...s.request,
+        contract,
+        limits: { ...s.request.limits, practiceSolves: 6 },
+        practise: async (task, _dir, harness) => {
+          runId += 1;
+          const id = `s-run-${String(runId)}`;
+          const score = harness === s.digest ? 0.73 : (candScores[candIndex++] ?? 0.7);
+          addSolve(id, task.version, task.task.taskId, harness, score);
+          return { solve: id, ending: { outcome: "pass" as const } };
+        },
+      },
+      s,
+      s.walled,
+    );
+    const [refPractice, candPractice, underRefPractice] = s
+      .of(BUILD_CALL)
+      .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
+    expect(refPractice).not.toContain("Paired vs reference");
+    expect(candPractice).toContain("Paired vs reference: ahead.");
+    expect(candPractice).toContain("Paired vs reference: behind.");
+    expect(candPractice).toContain(
+      "Paired vs reference across 2 practised tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
+    );
+    expect(underRefPractice).toContain("Harness/ as last practised vs reference: ahead.");
+    expect(candPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.8/);
+  });
+
   it("re-arms finish notices when harness/ changes to a new digest and opens read_trace on a disputed practice task removed from bench.tasks", async () => {
     const editTwo = call(WRITE_FILE, { path: GUIDE_PATH, content: `${GUIDE}Second variant.\n` });
     const s = await setup([
@@ -1686,14 +1740,14 @@ describe.concurrent("what crosses to the Builder", () => {
       [
         edit,
         call("practice", { tasks: ["t-1", "t-2"] }),
-        call("practice", { tasks: ["t-1"], under: "reference" }),
+        call("practice", { tasks: ["t-1", "t-2"], under: "reference" }),
         call(READ_TRACE, { solve: "s-3" }),
         call(READ_TRACE, { solve: "s-3", call: leak === "leaking" ? 2 : 1 }),
         call(READ_OPENING, {}),
         stop,
         finish,
       ],
-      [{ outcome: "fail", kind: "rejected" }, { outcome: "pass" }, { outcome: "pass" }],
+      [{ outcome: "fail", kind: "rejected" }, { outcome: "pass" }, { outcome: "pass" }, { outcome: "pass" }],
       false,
       kept.check,
       { ...CONTRACT, objective: OBJECTIVE },
@@ -1855,6 +1909,7 @@ describe.concurrent("what crosses to the Builder", () => {
     await session(
       {
         ...s.request,
+        limits: { ...s.request.limits, practiceSolves: 4 },
         tasks,
         referee: async () => ({
           ruling: "solver-fail",
@@ -1909,6 +1964,7 @@ describe.concurrent("what crosses to the Builder", () => {
     expect(one).toContain("You have not called finish");
     expect(one).toContain("practice/t-1.json");
     expect(one).toContain(", the objective against the author's answer: ");
+    expect(one).toContain("Harness/ as last practised vs reference: ");
     for (const kept of [ONE, OTHER]) {
       for (const canary of [
         kept.check,

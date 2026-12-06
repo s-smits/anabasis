@@ -1079,7 +1079,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(byName("ROLE YIELD SKEW")[0]).toMatchObject({ lane: TRIGGERS["ROLE YIELD SKEW"] });
 
     const daText = draftAuditRows(compLog).join("\n");
-    expect(daText).toContain("final-pass defects: replayed (1)");
+    expect(daText).toContain("final-pass defects: frozen-after-defects (1)");
     expect(daText).not.toContain("SECRET-REF-PROSE");
     expect(daText).not.toContain("SECRET-WHY");
     const unprobedLog: LogEvent[] = [
@@ -1116,7 +1116,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: AT, kind: EXAM_DRAFTED, data: { session: "d-2", draft: draftHash } },
     ];
     expect(draftAuditRows(unprobedLog).join("\n")).toContain(
-      "final-pass defects: unverified (1), replayed (1)",
+      "final-pass defects: unverified (1), frozen-after-defects (1)",
     );
     expect(gamingRows(unprobedLog).join("\n")).toContain("audit-unverified-freeze");
     const unfrozenDefectLog: LogEvent[] = [

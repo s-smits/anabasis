@@ -172,13 +172,23 @@ function draftAuditSummary(events: readonly LogEvent[]) {
 }
 
 export function draftAuditRows(events: readonly LogEvent[]): string[] {
-  const { passes, refused, billed, turns, probes, verdicts, findings, refusedRulings, unverified, replayed } =
-    draftAuditSummary(events);
+  const {
+    passes,
+    refused,
+    billed,
+    turns,
+    probes,
+    verdicts,
+    findings,
+    refusedRulings,
+    unverified,
+    replayed: frozenAfterDefects,
+  } = draftAuditSummary(events);
   if (passes.length === 0 && refused.length === 0) return ["draft-audit: none recorded"];
   const sessions = new Set(passes.map(({ session }) => session)).size;
   const finalParts = [
     ...(unverified.length > 0 ? [`unverified (${String(unverified.length)})`] : []),
-    ...(replayed.length > 0 ? [`replayed (${String(replayed.length)})`] : []),
+    ...(frozenAfterDefects.length > 0 ? [`frozen-after-defects (${String(frozenAfterDefects.length)})`] : []),
   ];
   const finalState = finalParts.length === 0 ? "none" : finalParts.join(", ");
   return [

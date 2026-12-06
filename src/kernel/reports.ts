@@ -454,9 +454,11 @@ export function isSaturatedOnReference(pair: Paired, best: number | null): boole
   const values = rule.old.filter(isNumber);
   if (values.length !== pair.old.length) return false;
   if (rule.scale === "unit") {
-    return rule.direction === "higher"
-      ? values.every((value) => value >= 1 - GAP_FLOOR)
-      : values.every((value) => value <= GAP_FLOOR);
+    const atCeiling =
+      rule.direction === "higher"
+        ? values.every((value) => value >= 1 - GAP_FLOOR)
+        : values.every((value) => value <= GAP_FLOOR);
+    if (atCeiling) return true;
   }
   return best !== null && !gapAgainst(pair, "old", [best]);
 }

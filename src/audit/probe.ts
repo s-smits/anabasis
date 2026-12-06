@@ -325,7 +325,7 @@ function diffJson(before: JsonValue, after: JsonValue, path = "$"): ProbeRow["ch
   if (left !== null && right !== null) {
     const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].toSorted();
     return keys.flatMap((key) => {
-      const at = /^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(key)
+      const at = /^[A-Za-z_][A-Za-z0-9_-]*$/u.test(key)
         ? `${path}.${key}`
         : `${path}[${capturedJsonStringify(key)}]`;
       if (!Object.hasOwn(left, key)) return [{ path: at, value: capturedJsonStringify(right[key] ?? null) }];
@@ -452,6 +452,44 @@ export function verifyDirTool(given: {
   });
 }
 
+function patchJsonPath(
+  current: JsonValue,
+  tokens: readonly string[],
+  target: { readonly found: boolean; readonly value: JsonValue | undefined },
+  path: string,
+): JsonValue {
+  const [head, ...rest] = tokens;
+  if (head === undefined) {
+    if (!target.found || target.value === undefined) throw new Error(`${path} missing in snapshot`);
+    return structuredClone(target.value);
+  }
+  if (head.startsWith("[")) {
+    const index = Number(head.slice(1, -1));
+    if (!Array.isArray(current) || !Number.isInteger(index) || index < 0 || index >= current.length) {
+      throw new Error(`${path} array slot missing in current answer`);
+    }
+    return current.with(index, patchJsonPath(current[index] ?? null, rest, target, path));
+  }
+  const key = head.slice(1);
+  const record = asRecord(current);
+  if (record === null) throw new Error(`${path} parent is not an object in current answer`);
+  if (rest.length === 0) {
+    if (!target.found || target.value === undefined) {
+      const { [key]: _removed, ...kept } = record;
+      return kept;
+    }
+    return { ...record, [key]: structuredClone(target.value) };
+  }
+  if (!Object.hasOwn(record, key)) throw new Error(`${path} parent missing in current answer`);
+  return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, target, path) };
+}
+
+function filesEqual(left: readonly AnswerFile[], right: readonly AnswerFile[]): boolean {
+  if (left.length !== right.length) return false;
+  const byPath = new Map(left.map((file) => [file.path, file.base64]));
+  return right.every((file) => byPath.get(file.path) === file.base64);
+}
+
 export async function replayProbeRow(given: {
   readonly row: DraftProbeRow;
   readonly verify: Verifier;
@@ -462,6 +500,7 @@ export async function replayProbeRow(given: {
   readonly log?: string;
 }): Promise<ProbeRow> {
   const { row, verify, task, answer, files, original, log } = given;
+  if (row.changes.length === 0) throw new Error("probe row has no recorded changes");
   let mutatedAnswer: JsonValue = answer;
   let mutatedFiles: readonly AnswerFile[] = files;
   if (row.snapshot === undefined) {
@@ -475,13 +514,43 @@ export async function replayProbeRow(given: {
       mutatedAnswer = withReplacedField(mutatedAnswer, change.path, capturedJsonParse(change.value));
     }
   } else {
-    mutatedAnswer = row.snapshot.answer;
-    if (row.snapshot.files.length === 0) {
-      mutatedFiles = [];
-    } else if (log === undefined) {
-      throw new Error("snapshot file replay requires log path");
-    } else {
-      mutatedFiles = readAnswerFiles(log, row.snapshot.files);
+    const jsonChanges = row.changes.filter(({ path }) => !path.startsWith(FILE));
+    const fileChanges = row.changes.filter(({ path }) => path.startsWith(FILE));
+    for (const { path } of jsonChanges) {
+      const tokens = jsonPathTokens(path);
+      if (tokens === null) throw new Error(`${path} is not a valid JSON path`);
+      mutatedAnswer = patchJsonPath(mutatedAnswer, tokens, resolveJsonPath(row.snapshot.answer, path), path);
+    }
+    if (fileChanges.length > 0) {
+      const needed = new Set<string>();
+      const touched = new Set<string>();
+      for (const change of fileChanges) {
+        const rel = change.path.slice(FILE.length);
+        touched.add(rel);
+        if (change.value?.trim() !== "null") needed.add(rel);
+      }
+      const neededManifests = row.snapshot.files.filter(({ path }) => needed.has(path));
+      if (needed.size > 0 && log === undefined) {
+        throw new Error("snapshot file replay requires log path");
+      }
+      const snapFiles =
+        neededManifests.length === 0 || log === undefined ? [] : readAnswerFiles(log, neededManifests);
+      const snapByPath = new Map(snapFiles.map((file) => [file.path, file]));
+      for (const rel of needed) {
+        if (!snapByPath.has(rel)) throw new Error(`${FILE}${rel} missing in probe snapshot`);
+      }
+      const existing = new Set(files.map(({ path }) => path));
+      mutatedFiles = [
+        ...files.flatMap((file) => {
+          if (!touched.has(file.path)) return [file];
+          const replacement = snapByPath.get(file.path);
+          return replacement === undefined ? [] : [replacement];
+        }),
+        ...snapFiles.filter(({ path }) => !existing.has(path)),
+      ];
+    }
+    if (hashJsonValue(mutatedAnswer) === hashJsonValue(answer) && filesEqual(files, mutatedFiles)) {
+      throw new Error("rebased probe leaves the current control unchanged");
     }
   }
   const before = await original();

@@ -522,8 +522,12 @@ describe("report folds over ladder reports, checkpoints, references and release 
     expect(isSaturatedOnReference(unitPair("higher", [null]), null)).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [0.99]), null)).toBe(true);
     expect(isSaturatedOnReference(unitPair("higher", [0.98]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.79)).toBe(true);
+    expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.85)).toBe(false);
     expect(isSaturatedOnReference(unitPair("lower", [0.01]), null)).toBe(true);
     expect(isSaturatedOnReference(unitPair("lower", [0.02]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("lower", [0.5]), 0.5)).toBe(true);
+    expect(isSaturatedOnReference(unitPair("lower", [0.5]), 0.4)).toBe(false);
     const nonUnit = {
       task: "nu",
       old: [true],

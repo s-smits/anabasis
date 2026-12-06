@@ -8,7 +8,7 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import type { AgentTool } from "../src/agent/session.ts";
-import { type AnswerFile, keepAnswerFiles, shownFiles } from "../src/kernel/answer-files.ts";
+import { type AnswerFile, keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { billedBetween } from "../src/kernel/meter.ts";
@@ -980,6 +980,133 @@ describe("adversarial draft audit", () => {
     expect(crashedReplay.stillBroken).toEqual([]);
     expect(crashedReplay.verifiedFixed).toEqual([]);
     expect(crashedReplay.unverified).toHaveLength(3);
+  });
+
+  it("rebases snapshot probes onto current accept controls so untouched control updates stay fresh", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ana-rebase-"));
+    try {
+      const log = join(dir, "log.jsonl");
+      const staleReport = textFiles([{ path: "report.md", text: "short" }]);
+      const freshReport = textFiles([{ path: "report.md", text: "expanded detailed report content" }]);
+      const goodCsv = textFiles([{ path: "estimates.csv", text: "rr\n1.34\n" }]);
+      const logScaleCsv = textFiles([{ path: "estimates.csv", text: "rr\n0.29\n" }]);
+      const snapManifest = keepAnswerFiles(log, [...staleReport, ...logScaleCsv]);
+      const probeOne = {
+        id: 1,
+        task: "t-1",
+        changes: [
+          { path: SPAN, value: "999" },
+          { path: "file:estimates.csv", value: "<file>" },
+        ],
+        texts: [],
+        original: { kind: "pass" as const, objective: 10 },
+        changed: { kind: "pass" as const, objective: 10 },
+        moved: [],
+        snapshot: {
+          answer: { span: 999, members: [{ area: 1 }] },
+          files: snapManifest,
+        },
+      };
+      const findingOne = {
+        kind: "vacuous-pass" as const,
+        task: "t-1",
+        probe: 1,
+        reason: "log-scale ratio in answer.json and estimates.csv passes every check",
+      };
+      const prior = {
+        verdict: "defects" as const,
+        summary: "ratio scale unchecked",
+        findings: [
+          findingOne,
+          {
+            kind: "vacuous-pass" as const,
+            task: "t-1",
+            probe: 2,
+            reason: "deleting estimates.csv passes every check",
+          },
+        ],
+        probes: [
+          probeOne,
+          {
+            id: 2,
+            task: "t-1",
+            changes: [{ path: "file:estimates.csv", value: "null" }],
+            texts: [],
+            original: { kind: "pass" as const, objective: 10 },
+            changed: { kind: "pass" as const, objective: 10 },
+            moved: [],
+            snapshot: {
+              answer: { span: 12, members: [{ area: 1 }] },
+              files: keepAnswerFiles(log, staleReport),
+            },
+          },
+        ],
+      };
+      const revisedControl = {
+        ...CONTROL,
+        answer: { span: 12, members: [{ area: 2 }] },
+        files: [...freshReport, ...goodCsv],
+      };
+      const tightenedReportOnly: Verifier = async (_task, answer, _signal, files) => {
+        const report = (files ?? []).find((f) => f.path === "report.md")?.text ?? "";
+        if (report.length < 20) return { kind: "fail", blocking: ["check-outputs-present"] };
+        const members = asRecord(answer)?.members;
+        if (!Array.isArray(members) || asRecord(members[0])?.area !== 2) {
+          return { kind: "fail", blocking: ["check-members-current"] };
+        }
+        if ((files ?? []).every((f) => f.path !== "estimates.csv")) {
+          return { kind: "fail", blocking: ["check-csv-present"] };
+        }
+        return { kind: "pass", objective: 10 };
+      };
+      const replay = await replayDraftProbes(prior, {
+        contract: CONTRACT,
+        verify: tightenedReportOnly,
+        tasks: [TASK],
+        controls: [revisedControl],
+        log,
+      });
+      expect(replay.stillBroken).toHaveLength(1);
+      expect(replay.stillBroken[0]).toContain("probe #1");
+      expect(replay.verifiedFixed).toHaveLength(1);
+      expect(replay.verifiedFixed[0]).toContain("probe #2");
+      expect(replay.unverified).toEqual([]);
+
+      const missingParent = await replayDraftProbes(
+        {
+          ...prior,
+          findings: [findingOne],
+          probes: [{ ...probeOne, changes: [{ path: "$.missing.leaf", value: "1" }] }],
+        },
+        {
+          contract: CONTRACT,
+          verify: tightenedReportOnly,
+          tasks: [TASK],
+          controls: [revisedControl],
+          log,
+        },
+      );
+      expect(missingParent.stillBroken).toEqual([]);
+      expect(missingParent.verifiedFixed).toEqual([]);
+      expect(missingParent.unverified).toHaveLength(1);
+
+      const droppedCsvControl = { ...revisedControl, files: freshReport };
+      const noopDelete = await replayDraftProbes(
+        { ...prior, findings: [prior.findings[1] ?? findingOne] },
+        {
+          contract: CONTRACT,
+          verify: async () => ({ kind: "pass", objective: 10 }),
+          tasks: [TASK],
+          controls: [droppedCsvControl],
+        },
+      );
+      expect(noopDelete.stillBroken).toEqual([]);
+      expect(noopDelete.verifiedFixed).toEqual([]);
+      expect(noopDelete.unverified).toHaveLength(1);
+      expect(noopDelete.unverified[0]).toContain("unchanged");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("folds the audits since the last sound verdict, over every log of up to three audits", () => {

@@ -235,6 +235,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Solvers read task inputs in \`./\` (plus \`public/task.json\`, \`public/resources/\`), write deliverables in \`./\` or \`${DELIVERABLES.folder}/\` plus \`answer.json\` matching \`answer_format\`, and pass validity when every check returns \`true\`.
+- Put workspace files and datasets under \`public_input.files\` as an array of \`{ path, text | base64 | entries }\` (using \`{"from_file": "<relative path>"}\` to load files from your home) so the host seeds them in \`./\` and strips their bodies from Turn 1.
 - For real work products (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.ipynb\`, \`.sqlite\`, \`.png\`), keep \`answer.json\` a compact manifest/summary and put full products as workspace files.
 - The host enforces \`answer_format\` JSON Schema before checks run. Make \`checks\` enforce real domain invariants—conservation or physical laws, raw-input cross-file agreement, and executable integrity—rather than mere file existence, while keeping surface formatting lenient. Any numeric/size bound in \`answer_format\` is a public rule and belongs in \`scope\`.
 - Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults). Honour every computable requirement in the operator's prompt at full strength. ${UNHELD} ${FAIR}`,

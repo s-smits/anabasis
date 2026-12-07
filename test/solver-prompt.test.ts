@@ -288,4 +288,16 @@ describe("what a solve opens with", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("bounds oversized inline publicInput in firstTurn on UTF-8 boundaries and points to public/task.json", () => {
+    const huge = {
+      taskId: "t-huge",
+      family: "fixture",
+      publicInput: { workspace: "€".repeat(30 * 1024) },
+    };
+    const message = firstTurn(huge);
+    expect(message).toContain("read public/task.json for the full public input");
+    expect(message).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(message, "utf8")).toBeLessThan(70 * 1024);
+  });
 });

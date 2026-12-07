@@ -1,11 +1,13 @@
 import type { AgentTool } from "../agent/session.ts";
-import { DELIVERABLES, TASK_FILES, fileRowBytes, isReservedWorkspacePath } from "../kernel/answer-files.ts";
+import { isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
+import { INLINE_INPUT_BYTES, opened, seededPath, taskFiles } from "../kernel/task.ts";
+import { boundText } from "../meta/bounded-text.ts";
 import { GUIDE_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
@@ -151,29 +153,15 @@ export function publicView({ taskId, family, publicInput }: PublicTask): PublicT
   return { taskId, family, publicInput };
 }
 
+export { opened, taskFiles };
+
 export function firstTurn(task: PublicTask): string {
-  return `Task ${task.taskId} (family ${task.family}).\n\nPublic input:\n${capturedJsonStringify(opened(task.publicInput), null, 2)}`;
-}
-
-function seededPath(path: string, filesDir = ""): string {
-  if (filesDir !== "") return `${filesDir}/${path}`;
-  return isReservedWorkspacePath(path) ? `${TASK_FILES}/${path}` : path;
-}
-
-export function opened(publicInput: JsonValue, filesDir = ""): JsonValue {
-  const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files)) return publicInput;
-  const written = taskFiles(publicInput);
-  const files = record.files.map((row) => {
-    const held = asRecord(row);
-    if (held === null || !isString(held.path)) return row;
-    const bytes = written.get(held.path);
-    if (bytes === undefined || fileRowBytes(held)?.equals(bytes) !== true) return row;
-    written.delete(held.path);
-    const { text: _t, base64: _b, entries: _e, ...rest } = held;
-    return { ...rest, path: held.path, file: seededPath(held.path, filesDir), bytes: bytes.length };
-  });
-  return { ...record, files };
+  const body = capturedJsonStringify(opened(task.publicInput), null, 2);
+  const { text: preview, truncated, totalBytes } = boundText(body, INLINE_INPUT_BYTES);
+  if (!truncated) {
+    return `Task ${task.taskId} (family ${task.family}).\n\nPublic input:\n${body}`;
+  }
+  return `Task ${task.taskId} (family ${task.family}).\n\nPublic input (truncated from ${String(totalBytes)} bytes; read public/task.json for the full public input):\n${preview}\n...`;
 }
 
 export function seededDigests(publicInput: JsonValue): Readonly<Record<string, string>> {
@@ -181,33 +169,6 @@ export function seededDigests(publicInput: JsonValue): Readonly<Record<string, s
     .filter(([path]) => !isReservedWorkspacePath(path))
     .map(([path, bytes]) => [path, sha256(bytes)] as const);
   return Object.fromEntries(entries);
-}
-
-export function taskFiles(publicInput: JsonValue): Map<string, Buffer> {
-  const rows = asRecord(publicInput)?.files;
-  const files = new Map<string, Buffer>();
-  let total = 0;
-  for (const each of Array.isArray(rows) ? rows : []) {
-    const row = asRecord(each);
-    const bytes = row === null ? null : fileRowBytes(row);
-    if (bytes === null || !isString(row?.path) || total + bytes.length > DELIVERABLES.bytes) continue;
-    const path = row.path;
-    const apart = [...files.keys()].every(
-      (other) => other !== path && !other.startsWith(`${path}/`) && !path.startsWith(`${other}/`),
-    );
-    if (apart) {
-      files.set(path, bytes);
-      total += bytes.length;
-    }
-  }
-  return files;
-}
-
-function homeHolds(
-  task: PublicTask,
-  resources: readonly PublicResource[],
-): Pick<Told, "resources" | "files"> {
-  return { resources: resources.length, files: taskFiles(task.publicInput).size };
 }
 
 export function seedHome(
@@ -232,10 +193,11 @@ export function seedHome(
       "utf8",
     );
   }
-  for (const [path, bytes] of taskFiles(task.publicInput)) {
+  const files = taskFiles(task.publicInput);
+  for (const [path, bytes] of files) {
     const target = join(home, seededPath(path));
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, bytes);
   }
-  return homeHolds(task, resources);
+  return { resources: resources.length, files: files.size };
 }

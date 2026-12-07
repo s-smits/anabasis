@@ -35,7 +35,7 @@ export function systemPrompt(objective?: ObjectiveRule): string {
 - Solvers work in a shell with the harness guide, harness programs, and their own code within the solve budget. You never see Builder harnesses or traces; \`metrics.json\` in your home shows per-task outcomes plus one \`starterTrace\` (turns, tool counts, first bash commands) so you can spot shortcuts or leaked cues, and \`read_reviews\` shows reported review observations.
 - Comparisons solve tasks afresh on both arms: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items or judged prose). Check defects set a task aside. A task leaves verifiable headroom via partial validity, an author-proven answer the reference fails, or a deterministic objective gap \`>= ${floor}\`. Judged criteria carry headroom alone in pure-prose domains or break valid code ties in mixed domains. Without an objective, valid answers always tie.`,
     `## Task Quality
-- Author demanding, fair, feasible tasks across diverse families and workspace formats (use \`from_file\` base64 for binary inputs when appropriate).
+- Author demanding, fair, feasible tasks across diverse families and workspace formats; put workspace files and datasets in \`public_input.files\` as \`[{ path, text | base64 | entries }]\` (using \`from_file\` for generated or binary files) so the host seeds them in \`./\`.
 - Prove feasibility with \`try_answer\` or forward construction from exact hidden ground truth.
 - Before proposing, confirm no input file leaks hints or verdicts, no task reduces to a textbook gimmick, and every referenced file/table is present and consistent.
 - ${UNHELD} ${FAIR}`,

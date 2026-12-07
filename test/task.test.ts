@@ -1,13 +1,22 @@
-// A task: the shape check its package passes and the states a log folds it into.
+// A task: the fail-closed package gate, publicInput.files contract, and task-state log fold.
 import { afterAll, describe, expect, it } from "bun:test";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { packageGate, type TaskPackage, taskSets, taskStates, taskVersion } from "../src/kernel/task.ts";
+import {
+  admissionsOf,
+  INLINE_INPUT_BYTES,
+  opened,
+  packageGate,
+  type TaskPackage,
+  taskSets,
+  taskStates,
+  taskVersion,
+} from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { containing, matching, present } from "./helpers/matchers.ts";
-import { parseJsonAs } from "../src/meta/json-runtime.ts";
 
 const CONTRACT: Contract = {
   answerFormat: {
@@ -34,11 +43,16 @@ afterAll(() => {
 function program(families: string[] | "all", cited: string[] | undefined): string {
   const dir = join(root, `program-${++programs}`);
   mkdirSync(dir);
-  const execution = { families, artifactPaths: ["$"], publicInputPaths: ["$"], hidden: "none" };
   const check = {
     id: "spans",
     citedDecisionIds: cited,
-    execution: { ...execution, evidence: { kind: "authored" } },
+    execution: {
+      families,
+      artifactPaths: ["$"],
+      publicInputPaths: ["$"],
+      hidden: "none",
+      evidence: { kind: "authored" },
+    },
   };
   writeFileSync(
     join(dir, "brief.json"),
@@ -63,7 +77,7 @@ function pkg(changes: Partial<TaskPackage> = {}): TaskPackage {
 }
 
 describe("the shape check", () => {
-  it("changes task identity when a nested checker file changes, wherever the checker is kept", () => {
+  it("changes task identity when a nested checker file changes", () => {
     const versions = ["one", "one", "two"].map((content) => {
       const dir = program(["beams"], ["span-rule"]);
       mkdirSync(join(dir, "reference"));
@@ -74,8 +88,7 @@ describe("the shape check", () => {
     expect(versions[2]).not.toBe(versions[0]);
   });
 
-  it("refuses a task that gives a check no hidden value of the check's own to run on", () => {
-    // A check that declares its hidden operand required, as v1's reference-comparing checks do.
+  it("refuses a task that gives a check no hidden value of its own to run on", () => {
     const dir = program(["beams"], ["span-rule"]);
     const brief = parseJsonAs<{ truthChecks: { execution: { hidden?: string } }[] }>(
       readFileSync(join(dir, "brief.json"), "utf8"),
@@ -91,7 +104,8 @@ describe("the shape check", () => {
     expect(packageGate(CONTRACT, pkg({ checks: dir, hidden: served }))).toEqual({ outcome: "passed" });
   });
 
-  it("refuses missing inputs, unknown or undisclosed rules, checks that cover nothing, and a file path repeating the files folder", () => {
+  it("fail-closes invalid packages, malformed or non-array publicInput.files, reserved paths, and oversized inline payloads", () => {
+    const blob = "x".repeat(70 * 1024);
     for (const [changes, fact] of [
       [{ publicInput: null }, /inputs/u],
       [{ ruleIds: [] }, /rule ids/u],
@@ -101,8 +115,25 @@ describe("the shape check", () => {
       [{ checks: program("all", []) }, /spans.*rule/u],
       [{ checks: program("all", undefined) }, /spans.*rule/u],
       [{ ruleIds: ["load-rule"] }, /spans.*span-rule/u],
+      [{ publicInput: { gapM: 4, files: { "in.csv": "a,b\n" } } }, /publicInput\.files must be an array/u],
+      [{ publicInput: { gapM: 4, files: "in.csv" } }, /publicInput\.files must be an array/u],
+      [{ publicInput: { gapM: 4, files: [{ text: "no-path" }] } }, /invalid path or unreadable content/u],
+      [{ publicInput: { gapM: 4, files: [null] } }, /invalid path or unreadable content/u],
       [
-        { publicInput: { gapM: 4, files: [{ path: "in.csv" }, { path: "public/files/load.csv" }] } },
+        { publicInput: { gapM: 4, files: [{ path: "in.csv", content: "a,b\n" }] } },
+        /text, base64, or entries/u,
+      ],
+      [{ publicInput: { gapM: 4, files: [{ path: "in.csv" }] } }, /text, base64, or entries/u],
+      [
+        {
+          publicInput: {
+            gapM: 4,
+            files: [
+              { path: "in.csv", text: "a" },
+              { path: "public/files/load.csv", text: "b" },
+            ],
+          },
+        },
         /load\.csv repeats public\/files\//u,
       ],
       [
@@ -130,6 +161,7 @@ describe("the shape check", () => {
         },
         /duplicates or overlaps/u,
       ],
+      [{ publicInput: { workspace: { "data.csv": blob } } }, /publicInput\.files/u],
     ] satisfies [Partial<TaskPackage>, RegExp][]) {
       expect(packageGate(CONTRACT, pkg(changes))).toMatchObject({
         outcome: "refused",
@@ -145,14 +177,41 @@ describe("the shape check", () => {
       "deliverables/out.csv",
     ]) {
       expect(
-        packageGate(CONTRACT, pkg({ publicInput: { gapM: 4, files: [{ path: reserved }] } })),
+        packageGate(CONTRACT, pkg({ publicInput: { gapM: 4, files: [{ path: reserved, text: "x" }] } })),
       ).toMatchObject({ outcome: "refused", reason: matching(/reserved workspace host path/u) });
     }
-    const named = {
-      gapM: 4,
-      files: [{ path: "inputs/public/load.csv" }, { path: "files/public/files.csv" }],
-    };
-    expect(packageGate(CONTRACT, pkg({ publicInput: named }))).toEqual({ outcome: "passed" });
+    // Exact INLINE_INPUT_BYTES boundary: exact limit passes, +1 byte refuses; publicInput.files strips body.
+    expect(INLINE_INPUT_BYTES).toBe(65_536);
+    const overhead = Buffer.byteLength(JSON.stringify({ d: "" }, null, 2), "utf8");
+    const exact = { d: "x".repeat(INLINE_INPUT_BYTES - overhead) };
+    expect(packageGate(CONTRACT, pkg({ publicInput: exact }))).toEqual({ outcome: "passed" });
+    expect(packageGate(CONTRACT, pkg({ publicInput: { d: `${exact.d}x` } }))).toMatchObject({
+      outcome: "refused",
+      reason: matching(/publicInput\.files/u),
+    });
+    expect(
+      packageGate(
+        CONTRACT,
+        pkg({ publicInput: { series: Array.from({ length: 12_000 }, (_, index) => index) } }),
+      ),
+    ).toMatchObject({ outcome: "refused", reason: matching(/publicInput\.files/u) });
+    expect(opened({ files: [{ path: "a.csv", text: "x" }] }, "public/files")).toEqual({
+      files: [{ path: "a.csv", file: "public/files/a.csv", bytes: 1 }],
+    });
+    expect(
+      packageGate(
+        CONTRACT,
+        pkg({
+          publicInput: {
+            gapM: 4,
+            files: [
+              { path: "inputs/public/load.csv", text: blob },
+              { path: "files/public/files.csv", text: "ok" },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({ outcome: "passed" });
   });
 });
 
@@ -169,34 +228,44 @@ describe("the task states", () => {
     kind: "task.state",
     data: { version, state: to },
   });
-  const proposed = proposedAs("v1");
-  const admission = (number = 1, outcome = "passed") => admissionAs("v1", number, outcome);
-  const state = (to: string) => stateAs("v1", to);
-  const held = [proposed, admission()];
+  const held = [proposedAs("v1"), admissionAs("v1", 1)];
 
   it("holds a task out once it passes task admission, and no sooner", () => {
-    expect(taskStates([proposed])).toEqual(new Map([["v1", "held"]]));
-    expect(taskSets([proposed])).toMatchObject({ held: [], released: [] });
+    expect(taskStates([proposedAs("v1")])).toEqual(new Map([["v1", "held"]]));
+    expect(taskSets([proposedAs("v1")])).toMatchObject({ held: [], released: [] });
     expect(taskSets(held)).toMatchObject({ held: ["v1"], released: [] });
-    // In the order they were proposed, whichever passed task admission first.
-    const two = [proposedAs("v2"), proposed, admission(), admissionAs("v2", 1)];
+    const two = [proposedAs("v2"), proposedAs("v1"), admissionAs("v1", 1), admissionAs("v2", 1)];
     expect(taskSets(two).held).toEqual(["v2", "v1"]);
-    expect(taskStates([proposed, admission(1, "refused"), state("refused")]).get("v1")).toBe("refused");
-    expect(taskSets([proposed, admission(1, "refused"), state("refused")]).held).toEqual([]);
+    const refused = [proposedAs("v1"), admissionAs("v1", 1, "refused"), stateAs("v1", "refused")];
+    expect(taskStates(refused).get("v1")).toBe("refused");
+    expect(taskSets(refused).held).toEqual([]);
+    const rel = [
+      ...held,
+      admissionAs("v1", 2, "refused"),
+      stateAs("v1", "too-easy"),
+      stateAs("v1", "released"),
+    ];
+    expect(taskSets(rel, 1)).toMatchObject({ held: ["v1"], released: [] });
+    expect(taskSets(rel)).toMatchObject({ held: [], released: ["v1"] });
+    expect(admissionsOf(rel)).toEqual(new Map([["v1", false]]));
+    expect(taskStates(rel, 1).get("v1")).toBe("held");
   });
 
-  it("refuses a history that could not have happened", () => {
+  it("refuses impossible state transitions", () => {
     for (const [events, fact] of [
-      [[state("held")], /v1.*not proposed/u],
-      [[proposed, proposed], /v1.*twice/u],
+      [[stateAs("v1", "held")], /v1.*not proposed/u],
+      [[proposedAs("v1"), proposedAs("v1")], /v1.*twice/u],
       [[{ at, kind: "task.state", data: { state: "held" } }], /task.state.*version/u],
-      [[...held, admission()], /v1.*gate twice/u],
-      [[proposed, state("released")], /held.*released.*gate/u],
-      [[proposed, admission(1, "refused"), state("disputed")], /held.*disputed.*gate/u],
-      [[...held, state("released"), state("held")], /released.*held/u],
-      [[...held, state("disputed"), state("released")], /disputed.*released/u],
-      [[...held, state("refused"), state("released")], /refused.*released/u],
-      [[...held, state("promoted")], /held.*no known state/u],
+      [[...held, admissionAs("v1", 1)], /v1.*gate twice/u],
+      [[proposedAs("v1"), stateAs("v1", "released")], /held.*released.*gate/u],
+      [
+        [proposedAs("v1"), admissionAs("v1", 1, "refused"), stateAs("v1", "disputed")],
+        /held.*disputed.*gate/u,
+      ],
+      [[...held, stateAs("v1", "released"), stateAs("v1", "held")], /released.*held/u],
+      [[...held, stateAs("v1", "disputed"), stateAs("v1", "released")], /disputed.*released/u],
+      [[...held, stateAs("v1", "refused"), stateAs("v1", "released")], /refused.*released/u],
+      [[...held, stateAs("v1", "promoted")], /held.*no known state/u],
     ] satisfies [LogEvent[], RegExp][]) {
       expect(() => taskStates(events)).toThrow(fact);
     }

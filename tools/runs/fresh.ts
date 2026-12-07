@@ -2,7 +2,7 @@
  * Measured fresh campaign launcher and automatic fleet host/login placement.
  *
  *   bun run runs fresh <pack> [<pack> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800]
- *     [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--yes] [-- <more of the campaign command's flags>]
+ *     [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--ablation] [--yes] [-- <more of the campaign command's flags>]
  */
 import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { CODEX } from "#src/agent/backends/models.ts";
@@ -269,6 +269,7 @@ function parsed(own: readonly string[]) {
       as: { type: "string" },
       host: { type: "string" },
       placed: { type: "boolean", default: false },
+      ablation: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
     },
   });
@@ -462,6 +463,7 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
     "--placed",
     ...(start.effort === undefined ? [] : ["--effort", start.effort]),
     ...(login === undefined ? [] : ["--login", login]),
+    ...(start.ablation ? ["--ablation"] : []),
     "--yes",
     "--",
     ...start.more,
@@ -497,6 +499,7 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
     start.budget,
     "--handover",
     harnessesOf(here, name),
+    ...(start.ablation ? ["--ablation"] : []),
     ...start.seated,
     ...start.more,
   ];

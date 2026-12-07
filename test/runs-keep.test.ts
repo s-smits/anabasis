@@ -82,6 +82,18 @@ describe("the turn a keeper takes", () => {
     ]);
     expect(paused).toMatchObject({ kind: "stopped", pause: { why: "runs pause --after reported" } });
     expect(turnOf(paused, NOW, HOUR)).toBe("done");
+    const ablated = kept([
+      event("campaign.word", {
+        word: "pause",
+        why: "--ablation (4 comparisons, 0 promotions)",
+        after: "ablation",
+      }),
+    ]);
+    expect(ablated).toMatchObject({
+      kind: "stopped",
+      pause: { why: "--ablation (4 comparisons, 0 promotions)" },
+    });
+    expect(turnOf(ablated, NOW, HOUR)).toBe("done");
   });
 });
 

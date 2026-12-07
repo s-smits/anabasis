@@ -539,7 +539,12 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
 
   it("pins campaign-terms opened, idleOf, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "ana-terms-test-"));
-    const vals = (extra: Record<string, string>) => ({ loaded: false, "dry-run": false, ...extra });
+    const vals = (extra: Record<string, string>) => ({
+      loaded: false,
+      ablation: false,
+      "dry-run": false,
+      ...extra,
+    });
     try {
       const log = join(dir, "log.jsonl");
       expect(() =>

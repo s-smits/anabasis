@@ -335,6 +335,56 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     // `:next` targeted 2 promotions (initial 1 + 1), so the existing 1 promotion did not satisfy it.
     expect(nextOut).toContain("reached an ending before any bound; 1 harness.promoted");
 
+    const ablatedLog = join(dir, "ablated.jsonl");
+    writeFileSync(
+      ablatedLog,
+      `${[
+        ...promotedEvents(0),
+        event(1, "build.started", { session: "b-1" }),
+        event(2, "campaign.word", {
+          word: "pause",
+          why: "--ablation (4 comparisons, 0 promotions)",
+          after: "ablation",
+        }),
+        event(3, "build.finished", { session: "b-1", ended: "stopped" }),
+      ]
+        .map((each) => JSON.stringify(each))
+        .join("\n")}\n`,
+    );
+    const ablatedHit = capturedSpawn(
+      [capturedExecPath, script, ablatedLog, "--at", "harness.promoted:next"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const ablatedOut = await new Response(ablatedHit.stdout).text();
+    expect(await ablatedHit.exited).toBe(0);
+    expect(ablatedOut).toContain("reached an ablation pause before any bound; 0 harness.promoted");
+    expect(ablatedOut).toContain("open WRI2P2");
+
+    const resumedLog = join(dir, "resumed.jsonl");
+    writeFileSync(
+      resumedLog,
+      `${[
+        ...promotedEvents(0),
+        event(1, "campaign.word", {
+          word: "pause",
+          why: "--ablation (4 comparisons, 0 promotions)",
+          after: "ablation",
+        }),
+        event(2, "campaign.opened", {}),
+        event(3, "campaign.ended", { ending: "stop" }),
+      ]
+        .map((each) => JSON.stringify(each))
+        .join("\n")}\n`,
+    );
+    const resumedHit = capturedSpawn(
+      [capturedExecPath, script, resumedLog, "--at", "harness.promoted:next"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const resumedOut = await new Response(resumedHit.stdout).text();
+    expect(await resumedHit.exited).toBe(0);
+    expect(resumedOut).toContain("reached an ending before any bound; 0 harness.promoted");
+    expect(resumedOut).not.toContain("ablation pause");
+
     const bad = capturedSpawn([capturedExecPath, script, log, "--at", "harness.promoted:zero"], {
       stdout: "pipe",
       stderr: "pipe",

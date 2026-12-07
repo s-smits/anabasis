@@ -11,7 +11,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 
 | Verb | Purpose | Owner |
 | --- | --- | --- |
-| `fresh <pack>... [--model opus\|sonnet\|gpt\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
+| `fresh <pack>... [--model opus\|sonnet\|gpt\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
 | `launch <name> [--login N] [--yes] -- <flags>` | Start new campaign in current worktree | `manage.ts` |
 | `continue <name> [--at <c>] [--login N] [--budget N] [--after <ev>] [--yes] [-- <flags>]` | Resume stopped run from log (or drain at `--after`) | `manage.ts` |
 | `pause <name> [--after <ev>] [--eval] [--yes]` | Stop at clean boundary (`--eval` then runs `runs bench --wait`) | `manage.ts` |

@@ -14,7 +14,7 @@ import {
 } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
+import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun, cutShort, type Plan } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
@@ -162,6 +162,15 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
   await waiting(ms, undefined, host.sleep);
 }
 
+export function checkAblationPause(log: string, values: Pick<Values, "ablation">): string | null {
+  if (!values.ablation) return null;
+  const why = ablationPause(read(log));
+  if (why === null) return null;
+  append(log, "campaign.word", { word: PAUSE, why, after: ABLATION_AFTER });
+  console.log(`pausing on ${why}`);
+  return why;
+}
+
 export async function waitPaused(
   log: string,
   began: number,
@@ -259,6 +268,7 @@ const FLAG_SPECS = {
   moves: [STR, "the most campaign moves this run makes"],
   handover: [STR, "a directory, outside the repository, to write what the campaign hands over at its end"],
   loaded: [BOOL, "start solves without waiting for the host's load"],
+  ablation: [BOOL, "pause cleanly once the campaign reaches 2 confirmed promotions or 4 comparisons"],
   "dry-run": [BOOL, "print the table's advice and make no move"],
   hitl: [
     { type: "boolean" } as const,

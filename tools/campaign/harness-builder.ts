@@ -44,6 +44,7 @@ import {
 import { type CampaignContext, campaignTools, releasePendingPractice } from "./campaign-actions.ts";
 import {
   awaitsOperator,
+  checkAblationPause,
   comparisonOf,
   examinerRun,
   flagsOf,
@@ -452,6 +453,12 @@ export async function harnessBuilder(
       }
       if (values["dry-run"] || made >= most) return decided;
       if (decided.move !== "promote" && decided.move !== "revert") {
+        if (
+          !(decided.move === "compare" && decided.id !== undefined) &&
+          checkAblationPause(log, values) !== null
+        ) {
+          return decided;
+        }
         const waited = await waitPaused(log, began, campaign?.limits.wallSeconds ?? LIMITS.wallSeconds, {
           host: seats.host,
         });

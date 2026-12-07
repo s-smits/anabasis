@@ -1450,4 +1450,125 @@ describe.concurrent("a campaign's endings", () => {
     await runCompareCase("below-target");
     await runCompareCase("starter-ready");
   });
+
+  it("pauses cleanly on --ablation after 4 comparisons with no ending or wall leak, and continues past it on resume", async () => {
+    const name = `${STEM}-ablation`;
+    const baseFlags = [
+      ...(await prepared(name, MANY)),
+      "--practice",
+      "2",
+      "--target",
+      "5",
+      "--level",
+      "0.125",
+      "--patience",
+      "6",
+      "--ablation",
+    ];
+    const change = (n: number): readonly [string, JsonObject] => [
+      "bash",
+      { command: `printf '\\nAblation edit ${String(n)}.\\n' >> "$HOME/harness/agent/BUILT_AGENTS.md"` },
+    ];
+    let exams = 0;
+    const examWriter: NonNullable<Seats["examine"]> = (request) => {
+      exams += 1;
+      return examine({ ...request, ...scripted([proposing(6, exams * 10), FINISH_IDLE]) });
+    };
+    const tiedSeats = scriptedSeats(
+      { held: { old: "none", fresh: "none" }, starter: "none" },
+      GRADED_MANY,
+      [],
+    );
+    const first = await harnessBuilder(baseFlags, {
+      seated: builderScript(tiedSeats, [
+        change(1),
+        ...COMPARE_UNTRIED,
+        ["examine", {}],
+        ["wait", {}],
+        change(2),
+        ...COMPARE_UNTRIED,
+        ["examine", {}],
+        ["wait", {}],
+        change(3),
+        ...COMPARE_UNTRIED,
+        ["examine", {}],
+        ["wait", {}],
+        change(4),
+        ["examine", {}],
+        ...COMPARE_UNTRIED,
+        change(5),
+        ...COMPARE_UNTRIED,
+        ...IDLE,
+      ]),
+      examine: examWriter,
+    });
+    expect(first.move).not.toBe("end");
+    expect(of(name, REPORTED)).toHaveLength(4);
+    expect(of(name, CALLED).filter(({ tool }) => tool === "compare")).toHaveLength(4);
+    expect(of(name, EXAMINED).every(({ ended }) => ended !== "killed")).toBe(true);
+    expect(of(name, "campaign.ended")).toEqual([]);
+    expect(of(name, FINISHED)).toMatchObject([{ ended: "stopped" }]);
+    expect(of(name, "campaign.word")).toMatchObject([
+      { word: "pause", after: "ablation", why: "--ablation (4 comparisons, 0 promotions)" },
+    ]);
+    const told = of(name, CALLED)
+      .flatMap(({ text }) => (isString(text) ? [text] : []))
+      .join("\n");
+    expect(told).not.toMatch(/\bablation\b|\bpause\b/u);
+
+    const resumed = await harnessBuilder([...baseFlags, "--moves", "4"], {
+      seated: builderScripts(
+        tiedSeats,
+        [[], [["examine", {}], ["wait", {}], change(6), ...COMPARE_UNTRIED, ...IDLE]],
+        IDLE,
+      ),
+      examine: examWriter,
+    });
+    expect(resumed.move).not.toBe("end");
+    expect(of(name, REPORTED)).toHaveLength(5);
+    expect(of(name, "campaign.word")).toHaveLength(1);
+
+    const promoName = `${STEM}-ablation-promos`;
+    const promoFlags = [
+      ...(await prepared(promoName, MANY)),
+      "--practice",
+      "2",
+      "--target",
+      "5",
+      "--level",
+      "0.125",
+      "--patience",
+      "6",
+      "--ablation",
+    ];
+    let promoExams = 0;
+    const promoWriter: NonNullable<Seats["examine"]> = (request) => {
+      promoExams += 1;
+      return examine({ ...request, ...scripted([proposing(6, 500 + promoExams * 10), FINISH_IDLE]) });
+    };
+    const promoEnded = await harnessBuilder(promoFlags, {
+      seated: builderScript(confirming(GRADED_MANY), [
+        change(1),
+        ...COMPARE_UNTRIED,
+        ["wait", {}],
+        ...COMPARE_UNTRIED,
+        change(2),
+        ...COMPARE_UNTRIED,
+        ["wait", {}],
+        ...COMPARE_UNTRIED,
+        change(3),
+        ...COMPARE_UNTRIED,
+        ...IDLE,
+      ]),
+      examine: promoWriter,
+    });
+    expect(promoEnded.move).not.toBe("end");
+    expect(of(promoName, "harness.promoted")).toHaveLength(2);
+    expect(of(promoName, REPORTED)).toHaveLength(4);
+    expect(of(promoName, "campaign.ended")).toEqual([]);
+    expect(of(promoName, FINISHED)).toMatchObject([{ ended: "stopped" }]);
+    expect(of(promoName, "campaign.word")).toMatchObject([
+      { word: "pause", after: "ablation", why: "--ablation (2 promotions in 4 comparisons)" },
+    ]);
+  });
 });

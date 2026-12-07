@@ -33,6 +33,7 @@ import { runExamine } from "../eval/examine.ts";
 import { type AskedSetting, PROMOTED, recordedSetting, resolveCheckpoint, settingAsked } from "./campaign.ts";
 import {
   awaitsOperator,
+  checkAblationPause,
   CHOSE,
   comparisonOf,
   examinerRun,
@@ -472,7 +473,14 @@ const compareTool = (context: CampaignContext, bench: Bench, examineRun: ActionR
         ? "0/0"
         : `${String(errors)}/${String(calls)} (${String(Math.round((100 * errors) / calls))}%)`;
     const promoted = await applyPendingPromotions(context, bench);
-    if (promoted.length === 0) await releasePendingPractice(context, `comparison ${session} reported`, bench);
+    const ablated =
+      actionTurn(context).decided.move !== "end" && checkAblationPause(context.log, context.values) !== null;
+    if (ablated) {
+      if (context.examining != null) await awaitExam(context, bench, context.examining);
+      bench.halt.abort();
+    } else if (promoted.length === 0) {
+      await releasePendingPractice(context, `comparison ${session} reported`, bench);
+    }
     return {
       said: [
         ...(tallied ? [] : ["The comparison has no tally yet."]),
@@ -553,6 +561,7 @@ export function campaignTools(
         const result = await made.execute(args, api, execution);
         if (
           result.kind !== undefined ||
+          bench.halt.signal.aborted ||
           lastPromoted(read(context.log, TRACE_KINDS)) === before ||
           context.examining != null ||
           actionTurn(context).decided.move !== "examine"

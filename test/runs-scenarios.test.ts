@@ -71,13 +71,16 @@ describe.concurrent("fleet workflows", () => {
       join(codexHome, "auth.json"),
       JSON.stringify({ tokens: { access_token: `e30.${payload}.sig`, refresh_token: "r" } }),
     );
-    const fresh = (yes: boolean) =>
+    const fresh = (yes: boolean, extra: readonly string[] = []) =>
       made.runScriptAsync(
         CLI,
-        ["fresh", "sample", "--model", "gpt", "--host", "here", ...(yes ? ["--yes"] : [])],
+        ["fresh", "sample", "--model", "gpt", "--host", "here", ...extra, ...(yes ? ["--yes"] : [])],
         { CODEX_HOME: codexHome },
       );
     const planned = (out: string) => /would make (\S+) at/.exec(out)?.[1];
+    const dryAblation = await fresh(false, ["--ablation"]);
+    expect(dryAblation.code).toBe(0);
+    expect(dryAblation.out).toContain("--ablation");
     const tree = planned((await fresh(false)).out);
     expect(tree).toBeDefined();
     const refused = await fresh(true);
@@ -89,7 +92,7 @@ describe.concurrent("fleet workflows", () => {
   it("a batch sends its whole remote plan sequentially and stops on any failed launch exit", async () => {
     const made = fixture();
     const packs = ["sample", "domain"];
-    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
+    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, "--ablation", "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
     const env = {
       ANA_LOGINS: LOGINS.join(","),
       ANA_LOGIN_RUNS: "1",
@@ -100,9 +103,11 @@ describe.concurrent("fleet workflows", () => {
     expect(result.out.indexOf("fresh batch plan")).toBeLessThan(
       result.out.indexOf("prepare a detached controller"),
     );
-    expect(
-      made.recorded().filter((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),
-    ).toHaveLength(2);
+    const remoteFresh = made
+      .recorded()
+      .filter((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true);
+    expect(remoteFresh).toHaveLength(2);
+    expect(remoteFresh.every((call) => call.args.at(-1)?.includes("--ablation") === true)).toBe(true);
     const failed = await made.runAsync(command, {
       ...env,
       FAKE_FLEET: JSON.stringify({ [made.host.ssh]: { freshExit: 7 } }),

@@ -2,9 +2,12 @@ import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/l
 import { lastReports, referenceOf } from "../kernel/reports.ts";
 import { SEATS, traceKind } from "../kernel/trace.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
+import { plural } from "../meta/text.ts";
 import { epochsOf, revertOwed, starterIn, starterOwed } from "./climb.ts";
 
 export const PAUSE = "pause";
+export const ABLATION_AFTER = "ablation";
+const ABLATION = { comparisons: 4, promotions: 2 } as const;
 
 const PAUSE_AFTER = {
   next: ["solve.finished", ...CALL_KINDS],
@@ -64,12 +67,34 @@ export function pausePointReached(events: readonly LogEvent[], after: string, ba
   return !unpromotedStep(events) && !starterOwed(events) && !revertOwed(events);
 }
 
+export function ablationPause(events: readonly LogEvent[]): string | null {
+  const already = events.some(
+    ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
+  );
+  if (already || unpromotedStep(events) || starterOwed(events) || revertOwed(events)) return null;
+  const compared = lastReports(events).length;
+  const promoted = Math.max(
+    0,
+    eventsOf(events, "harness.promoted").length - eventsOf(events, "harness.reverted").length,
+  );
+  if (promoted >= ABLATION.promotions) {
+    return `--ablation (${plural(promoted, "promotion")} in ${plural(compared, "comparison")})`;
+  }
+  if (compared >= ABLATION.comparisons) {
+    return `--ablation (${plural(compared, "comparison")}, ${plural(promoted, "promotion")})`;
+  }
+  return null;
+}
+
 function pauseReachedAt(
   events: readonly LogEvent[],
   event: LogEvent,
   index: number,
-): { readonly reached: number; readonly bounded: boolean } | null {
+): { readonly reached: number; readonly bounded: boolean; readonly immediate?: true } | null {
   const { after, base } = event.data;
+  if (after === ABLATION_AFTER) {
+    return { reached: Date.parse(event.at), bounded: true, immediate: true };
+  }
   if (!isString(after) || after === "next" || !isNumber(base)) {
     return { reached: Date.parse(event.at), bounded: false };
   }
@@ -119,7 +144,7 @@ export function paused(
   wallSeconds: number,
 ): boolean {
   const found = latestReachedPause(events, since);
-  if (found === null) return false;
+  if (found === null || found.immediate === true) return false;
   const windowMs = found.bounded ? PAUSE_STOP_WINDOW_MS : pauseWaitMs(wallSeconds) + 60_000;
   return now - found.reached < windowMs;
 }

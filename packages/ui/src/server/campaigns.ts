@@ -34,7 +34,7 @@ import {
   stopIn,
   unsettledCount,
 } from "./folds.ts";
-import { harnessesIn, promotionsIn, spendIn } from "./lineage.ts";
+import { harnessesIn, promotionsIn, spendByRoleIn, spendIn } from "./lineage.ts";
 import {
   campaignAt,
   campaignsFound,
@@ -181,6 +181,7 @@ const coreIn = once((log) => {
     promotions: promotionsIn(log),
     harnesses: harnessesIn(log),
     spend: spendIn(log),
+    spendByRole: spendByRoleIn(log),
     counters: {
       withoutGain: sinceStep,
       patience: patienceOf(log.events),

@@ -148,10 +148,15 @@ export interface ComparisonBar {
   readonly outcomes: Outcomes | null;
   readonly leftOut: LeftOut | null;
   readonly valid: { readonly old: Share; readonly fresh: Share } | null;
+  readonly informative: { readonly old: number; readonly fresh: number } | null;
+  readonly billedPerSolve: { readonly old: number | null; readonly fresh: number | null } | null;
+  readonly medianTurns: { readonly old: number | null; readonly fresh: number | null } | null;
+  readonly detectable: number | null;
   readonly noise: {
     readonly tally: Tally;
     readonly p: number;
     readonly scores: readonly number[];
+    readonly flips: number | null;
   } | null;
   /** Its won and lost tasks by the measure that carried each (`carriedBy`): a headline of 28 won
    *  reads alike whether the new harness answered more tasks or as many more cheaply. Null before
@@ -212,7 +217,15 @@ export interface HarnessCard {
 export interface SpendPoint {
   readonly at: string;
   readonly move: string;
+  readonly moveIndex: number;
+  readonly step: Move["step"];
+  readonly billed: number;
   readonly cumulative: number;
+}
+
+export interface RoleSpend {
+  readonly role: string;
+  readonly dollars: number;
 }
 
 export interface Counters {
@@ -266,6 +279,7 @@ export interface CampaignReading extends Answer {
   readonly promotions: readonly Promotion[];
   readonly harnesses: readonly HarnessCard[];
   readonly spend: readonly SpendPoint[];
+  readonly spendByRole: readonly RoleSpend[];
   readonly counters: Counters;
 }
 

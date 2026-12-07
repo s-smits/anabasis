@@ -1,6 +1,14 @@
 import type { Carrier, Tally } from "../../../../src/kernel/compare.ts";
 import { short } from "../../../../src/campaign/move.ts";
-import type { Carried, ComparisonBar, Outcome, Outcomes } from "../models.ts";
+import type {
+  Carried,
+  ComparisonBar,
+  Outcome,
+  Outcomes,
+  Promotion,
+  RoleSpend,
+  SpendPoint,
+} from "../models.ts";
 import { OUTCOMES } from "./outcome.ts";
 
 // What the Campaign pane reads off its `CampaignReading` before it draws: the chart's slots, its axis
@@ -95,4 +103,208 @@ export function digestText(digest: string | null, names: Readonly<Record<string,
   const letter = names[digest];
   if (letter === STARTER_LETTER) return STARTER_NAME;
   return letter === undefined ? short(digest) : `${letter} (${short(digest)})`;
+}
+
+export interface SignalRow {
+  readonly key: string;
+  readonly move: number;
+  readonly net: number;
+  readonly noiseUntied: number | null;
+  readonly noiseBand: readonly [number, number] | null;
+  readonly step: boolean;
+  readonly quiet: boolean;
+  readonly wonValidity: number;
+  readonly wonCode: number;
+  readonly wonJudge: number;
+  readonly lostValidity: number;
+  readonly lostCode: number;
+  readonly lostJudge: number;
+  readonly bar: ComparisonBar;
+}
+
+export function signalRows(bars: readonly ComparisonBar[]): SignalRow[] {
+  return bars.flatMap((bar) => {
+    if (bar.tally === null) return [];
+    const { won, lost } = bar.carried ?? {
+      won: { validity: 0, code: 0, judge: 0 },
+      lost: { validity: 0, code: 0, judge: 0 },
+    };
+    const noise = bar.noise?.tally ?? null;
+    const noiseUntied = noise === null ? null : noise.wins + noise.losses;
+    return [
+      {
+        key: bar.id,
+        move: bar.move,
+        net: bar.tally.wins - bar.tally.losses,
+        noiseUntied,
+        noiseBand: noiseUntied === null ? null : noiseUntied === 0 ? [0, 0] : [-noiseUntied, noiseUntied],
+        step: bar.reading === "step",
+        quiet: bar.kind === "control",
+        wonValidity: won.validity,
+        wonCode: won.code,
+        wonJudge: won.judge,
+        lostValidity: lost.validity === 0 ? 0 : -lost.validity,
+        lostCode: lost.code === 0 ? 0 : -lost.code,
+        lostJudge: lost.judge === 0 ? 0 : -lost.judge,
+        bar,
+      },
+    ];
+  });
+}
+
+export function symmetricTicks(maxAbs: number): number[] {
+  const half = countTicks(Math.max(1, maxAbs));
+  const top = half.at(-1) ?? 1;
+  const step = Math.max(1, Math.ceil(top / 2));
+  const bound = step * 2;
+  return [-bound, -step, 0, step, bound];
+}
+
+export interface HeadroomRow {
+  readonly key: string;
+  readonly move: number;
+  readonly oldPct: number | null;
+  readonly freshPct: number | null;
+  readonly scored: number;
+  readonly headroomPct: number | null;
+  readonly saturated: boolean;
+  readonly quiet: boolean;
+  readonly bar: ComparisonBar;
+}
+
+export function headroomRows(bars: readonly ComparisonBar[]): HeadroomRow[] {
+  return bars.flatMap((bar) => {
+    if (bar.valid === null) return [];
+    const oldPct =
+      bar.valid.old.solves > 0 ? Math.round((bar.valid.old.valid / bar.valid.old.solves) * 100) : null;
+    const freshPct =
+      bar.valid.fresh.solves > 0 ? Math.round((bar.valid.fresh.valid / bar.valid.fresh.solves) * 100) : null;
+    const scored = bar.tally === null ? 0 : bar.tally.wins + bar.tally.losses + bar.tally.ties;
+    const headroomPct =
+      bar.informative !== null && scored > 0 ? Math.round((bar.informative.old / scored) * 100) : null;
+    return [
+      {
+        key: bar.id,
+        move: bar.move,
+        oldPct,
+        freshPct,
+        scored,
+        headroomPct,
+        saturated: bar.informative !== null && scored > 0 && bar.informative.old === 0,
+        quiet: bar.kind === "control",
+        bar,
+      },
+    ];
+  });
+}
+
+export interface EfficiencyRow {
+  readonly key: string;
+  readonly move: number;
+  readonly oldCost: number | null;
+  readonly freshCost: number | null;
+  readonly oldTurns: number | null;
+  readonly freshTurns: number | null;
+  readonly costDeltaPct: number | null;
+  readonly turnsDeltaPct: number | null;
+  readonly quiet: boolean;
+  readonly bar: ComparisonBar;
+}
+
+function deltaPct(oldValue: number | null, freshValue: number | null): number | null {
+  if (oldValue === null || freshValue === null || oldValue <= 0) return null;
+  return Math.round(((freshValue - oldValue) / oldValue) * 100);
+}
+
+export function efficiencyRows(bars: readonly ComparisonBar[]): EfficiencyRow[] {
+  return bars.flatMap((bar) => {
+    const oldCost = bar.billedPerSolve?.old ?? null;
+    const freshCost = bar.billedPerSolve?.fresh ?? null;
+    const oldTurns = bar.medianTurns?.old ?? null;
+    const freshTurns = bar.medianTurns?.fresh ?? null;
+    if (oldCost === null && freshCost === null && oldTurns === null && freshTurns === null) return [];
+    return [
+      {
+        key: bar.id,
+        move: bar.move,
+        oldCost,
+        freshCost,
+        oldTurns,
+        freshTurns,
+        costDeltaPct: deltaPct(oldCost, freshCost),
+        turnsDeltaPct: deltaPct(oldTurns, freshTurns),
+        quiet: bar.kind === "control",
+        bar,
+      },
+    ];
+  });
+}
+
+const ROLE_LABELS = new Map<string, string>([
+  ["solver", "Solves"],
+  ["examiner", "Examiner"],
+  ["builder", "Builder"],
+  ["referee", "Auditor"],
+  ["diagnoser", "Diagnoser"],
+]);
+
+interface RoleShare {
+  readonly role: string;
+  readonly label: string;
+  readonly dollars: number;
+  readonly pct: number;
+}
+
+export function spendRoles(roles: readonly RoleSpend[]): RoleShare[] {
+  const total = roles.reduce((sum, { dollars }) => sum + Math.max(0, dollars), 0);
+  if (total <= 0) return [];
+  return roles
+    .filter(({ dollars }) => dollars > 0)
+    .map(({ role, dollars }) => ({
+      role,
+      label: ROLE_LABELS.get(role) ?? role,
+      dollars,
+      pct: Math.round((dollars / total) * 100),
+    }));
+}
+
+export function signedPercentText(value: number | null): string {
+  if (value === null) return "";
+  if (value === 0) return "0%";
+  return `${value > 0 ? "+" : "−"}${String(Math.abs(value))}%`;
+}
+
+interface PromotionSpendMark {
+  readonly move: string;
+  readonly label: string;
+  readonly toStarter: boolean;
+}
+
+export function promotionSpendMarks(
+  spend: readonly SpendPoint[],
+  promotions: readonly Promotion[],
+  names: Readonly<Record<string, string>>,
+): PromotionSpendMark[] {
+  if (spend.length === 0) return [];
+  const byMove = new Map<string, { readonly labels: string[]; toStarter: boolean }>();
+  for (const promotion of promotions) {
+    const target =
+      (promotion.afterComparison === null
+        ? undefined
+        : spend.find((point) => point.move === promotion.afterComparison)) ??
+      spend.findLast((point) => point.moveIndex <= promotion.index);
+    if (target === undefined) continue;
+    const label = names[promotion.harness] ?? "?";
+    const held = byMove.get(target.move);
+    if (held === undefined) byMove.set(target.move, { labels: [label], toStarter: promotion.toStarter });
+    else {
+      held.labels.push(label);
+      held.toStarter ||= promotion.toStarter;
+    }
+  }
+  return [...byMove].map(([move, { labels, toStarter }]) => ({
+    move,
+    label: labels.join(", "),
+    toStarter,
+  }));
 }

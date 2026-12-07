@@ -9,10 +9,10 @@
  * and promoted inside one conversation would have no card.
  */
 import { comparedAs } from "../../../../src/kernel/reports.ts";
-import { billedAll } from "../../../../src/kernel/meter.ts";
+import { billedAll, spendOf } from "../../../../src/kernel/meter.ts";
 import { passed } from "../../../../src/kernel/solves.ts";
 import { isString } from "../../../../src/meta/json-shape.ts";
-import type { HarnessCard, Promotion, SpendPoint } from "../models.ts";
+import type { HarnessCard, Promotion, RoleSpend, SpendPoint } from "../models.ts";
 import { campaignIn, epochsIn, type Log, once, practiceIn, ranIn } from "./folds.ts";
 import { barsIn, endOf, movesIn, starterIn } from "./moves.ts";
 
@@ -132,11 +132,24 @@ export const harnessesIn = once((log): HarnessCard[] => {
 
 export const spendIn = once((log): SpendPoint[] => {
   const ended = movesIn(log)
-    .map((move) => ({ move: move.id, end: endOf(log, move) }))
+    .map((move) => ({
+      move: move.id,
+      moveIndex: move.index,
+      step: move.step,
+      billed: move.billed,
+      end: endOf(log, move),
+    }))
     .toSorted((one, other) => one.end - other.end);
-  return ended.map(({ move, end }) => ({
+  return ended.map(({ move, moveIndex, step, billed, end }) => ({
     at: log.events[end]?.at ?? "",
     move,
+    moveIndex,
+    step,
+    billed,
     cumulative: billedAll(log.events.slice(0, end + 1)),
   }));
 });
+
+export const spendByRoleIn = once((log): RoleSpend[] =>
+  spendOf(log.events).map(([role, dollars]) => ({ role, dollars })),
+);

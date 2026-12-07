@@ -50,7 +50,6 @@ packages/ui/build.ts	1
 packages/ui/serve.ts	4
 packages/ui/src/components/charts/comparisons-key.tsx	2
 packages/ui/src/components/charts/comparisons.tsx	12
-packages/ui/src/components/charts/small.tsx	4
 packages/ui/src/components/exam-side.tsx	2
 packages/ui/src/components/layout.tsx	2
 packages/ui/src/components/picker.tsx	18

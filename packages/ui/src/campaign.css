@@ -302,22 +302,9 @@
   font-size: var(--ana-text-xs);
 }
 
-/* The selected harness's detail and the small charts, two columns on a wide page; one alone takes
-   the row. The detail stacks its own two columns by its own width, which the slot measures. */
-.ana-harness-row {
-  align-items: start;
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-}
-
 .ana-harness-slot {
   container-type: inline-size;
   min-width: 0;
-}
-
-.ana-harness-row > .ana-campaign-pair {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .ana-harness-detail {
@@ -415,21 +402,105 @@
   white-space: pre-wrap;
 }
 
-/* The small charts, one above the other in their column beside the harness detail. */
-.ana-campaign-pair {
+/* Four diagnostic graphs: 1 column below 900px, fixed 2x2 grid on desktop (never a 3+1 orphan). */
+.ana-diagnostics-grid {
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .ana-campaign-small {
   display: grid;
   gap: 8px;
-  padding: 20px 20px 12px;
+  min-width: 0;
+  padding: 20px 20px 14px;
+}
+
+.ana-diag-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ana-diag-body .ana-section-head {
+  align-items: flex-start;
+  gap: 8px 12px;
+}
+
+.ana-diag-body .ana-section-head > .ana-diag-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 .ana-campaign-small .ana-climb-chart {
-  height: 190px;
+  height: 210px;
+}
+
+.ana-chart-toggle {
+  background: var(--ana-bg);
+  border: 1px solid var(--ana-border);
+  border-radius: var(--ana-radius-inner);
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+}
+
+.ana-chart-toggle button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--ana-radius-inner);
+  color: var(--ana-dim);
+  cursor: pointer;
+  font-size: var(--ana-text-xs);
+  min-height: 28px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+.ana-chart-toggle button:hover {
+  color: var(--ana-text);
+}
+
+.ana-chart-toggle button.is-active {
+  background: var(--ana-card-2);
+  color: var(--ana-text);
+  font-weight: 500;
+}
+
+.ana-diag-callout {
+  color: var(--ana-dim);
+  flex: none;
+  font-size: var(--ana-text-xs);
+  padding: 3px 8px;
+  border-radius: var(--ana-radius-inner);
+  background: var(--ana-card-2);
+  white-space: nowrap;
+}
+
+.ana-diag-callout.is-warn {
+  background: var(--ana-warn-bg);
+  color: var(--ana-warn);
+}
+
+.ana-role-mix {
+  display: grid;
+  gap: 6px;
+}
+
+.ana-role-bar {
+  background: var(--ana-card-2);
+  border-radius: var(--ana-radius-inner);
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+}
+
+.ana-role-bar span {
+  display: block;
+  min-width: 3px;
 }
 
 .ana-campaign-counters {
@@ -455,10 +526,6 @@
   .ana-comparisons-frame .ana-climb-chart {
     height: 300px;
   }
-
-  .ana-campaign-pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* The panel's two columns stack where the strip is narrow: on a phone, or beside the inspector. */
@@ -481,5 +548,9 @@
 @media (min-width: 900px) {
   .ana-campaign .ana-metric-grid {
     grid-template-columns: minmax(190px, 1fr) minmax(190px, 1fr) minmax(260px, 1.6fr);
+  }
+
+  .ana-diagnostics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

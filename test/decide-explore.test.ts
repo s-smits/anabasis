@@ -4,6 +4,7 @@ import { epochsOf } from "../src/campaign/climb.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignState, type Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
+import { sweepOf } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
 import {
@@ -51,8 +52,8 @@ const PLAN: Plan = {
   promotions: null,
 };
 const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
-  { reading: "step", tally: [5, 0, 3], old: [3, 3, 2], fresh: [0, 2, 6] },
-  { reading: "no-step", tally: [2, 2, 4], old: [3, 3, 2], fresh: [3, 3, 2] },
+  { reading: "step", tally: [5, 0, 3], old: [2, 4, 2], fresh: [0, 4, 4] },
+  { reading: "no-step", tally: [2, 2, 4], old: [2, 4, 2], fresh: [2, 4, 2] },
   { reading: "no-step", tally: [0, 0, 8], old: [0, 0, 8], fresh: [0, 0, 8] },
   { reading: "no-step", tally: [0, 0, 8], old: [8, 0, 0], fresh: [8, 0, 0] },
   { reading: "not-scored", tally: [0, 0, 0], old: [0, 0, 0], fresh: [0, 0, 0] },
@@ -60,8 +61,14 @@ const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
 const CONFIRMED_STARTER: Reading = {
   reading: "no-step",
   tally: [0, 5, 3],
+  old: [0, 4, 4],
+  fresh: [2, 4, 2],
+};
+const LOW_ROOM_STARTER: Reading = {
+  reading: "no-step",
+  tally: [0, 5, 3],
   old: [0, 2, 6],
-  fresh: [3, 3, 2],
+  fresh: [2, 4, 2],
 };
 const BUILDER_COMPARES = {
   move: "compare",
@@ -160,7 +167,8 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
       ];
     }
     case "compare": {
-      const readings = move.fresh === "starter" ? [CONFIRMED_STARTER, ...READINGS] : READINGS;
+      const readings =
+        move.fresh === "starter" ? [CONFIRMED_STARTER, LOW_ROOM_STARTER, ...READINGS] : READINGS;
       return compared(events, move, readings, plan.wanted.level);
     }
     case "promote": {
@@ -194,7 +202,8 @@ const reportsOf = (events: readonly LogEvent[]) =>
   );
 const roomFor = (data: JsonObject) => {
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
-  return !isNumber(informative) || informative > 0;
+  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? sweepOf(data.level) : 1;
+  return !isNumber(informative) || informative >= floor;
 };
 
 function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledAction): string | null {

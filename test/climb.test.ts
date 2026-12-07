@@ -779,7 +779,7 @@ describe("a campaign against its bars", () => {
         reading,
         versions: tasks6,
         scored: { differences: [...diffs] },
-        valid: { old: [2, 2, 2], fresh: [2, 2, 2], informative: { old: 2, fresh: 2 } },
+        valid: { old: [2, 2, 2], fresh: [2, 2, 2], informative: { old: 4, fresh: 4 } },
       }),
     ];
     const base: LogEvent[] = [

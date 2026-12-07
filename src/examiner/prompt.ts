@@ -20,7 +20,7 @@ export interface CheckRow {
 type Told = Parameters<typeof firstMessage>[3];
 
 export const TASK =
-  "A task has a general family name (shared across tasks), a public input and hidden values. Solvers read family and public input; checks and judged criteria receive hidden values.";
+  "A task has a family name naming its distinct structural problem archetype (shared across sibling tasks, not one domain-wide umbrella label), a public input and hidden values. Solvers read family and public input; checks and judged criteria receive hidden values.";
 
 export const FAIR =
   "Author original tasks from domain principles; never search for, fetch, or copy tasks from public benchmarks. Checks enforce only published rules, scope, conventions and cited standards, avoiding brittle markup comparisons. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
@@ -101,7 +101,7 @@ export function firstMessage(
 export function wakeMessage(tasks: ReturnType<typeof taskHistory>, told: Told): string {
   return [
     "The host asks for more tasks under the same exam.",
-    tasks.stood ?? "No comparison reported since the last ask.",
+    tasks.stood ?? "This is a new ask. No comparison reported since the last ask.",
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
     ...(tasks.groups.length === 0 ? [] : [`Newly compared tasks:\n${grouped(tasks.groups)}`]),
     ...(tasks.promoted === null ? [] : [tasks.promoted]),

@@ -1,10 +1,11 @@
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { countBy } from "../meta/tally.ts";
+import { countBy, mean } from "../meta/tally.ts";
 import {
   carriedBy,
   draw,
   GAP_FLOOR,
+  gainOver,
   gapAgainst,
   type Carrier,
   judgeIn,
@@ -12,6 +13,7 @@ import {
   type Paired,
   pairsOf,
   differenceOf,
+  sweepOf,
 } from "./compare.ts";
 import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
@@ -164,7 +166,8 @@ export function evalHeadroom(
 ): "none" | "too-hard" | "room" {
   const valid = asRecord(report.valid);
   const informativeCount = asRecord(valid?.informative)?.[side];
-  if (!isNumber(informativeCount) || informativeCount > 0) return "room";
+  const floor = isNumber(report.level) && report.level > 0 && report.level < 1 ? sweepOf(report.level) : 1;
+  if (!isNumber(informativeCount) || informativeCount >= floor) return "room";
   const anyValid = (counts: unknown) =>
     Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
   return anyValid(valid?.old) || anyValid(valid?.fresh) ? "none" : "too-hard";
@@ -482,19 +485,45 @@ export function firstComparisonDoa(
   bests: ReadonlyMap<string, number> = poolOf(events).bests,
 ) {
   const writers = writersOf(events);
-  const firstByTask = new Map<string, { readonly writer: string; readonly doa: boolean }>();
+  const firstByTask = new Map<
+    string,
+    { readonly writer: string; readonly doa: boolean; readonly room: number | null }
+  >();
   for (const { pairs } of reported) {
     for (const pair of pairs) {
       if (firstByTask.has(pair.task)) continue;
+      const best = bests.get(pair.task);
+      const obj = pair.objective;
+      const avg = mean(obj?.old.filter(isNumber) ?? []);
+      const ceiling = obj === undefined ? null : objectiveCeiling(obj, best);
+      const room =
+        obj === undefined || avg === null || ceiling === null
+          ? null
+          : Math.max(0, gainOver(obj, ceiling, avg));
       firstByTask.set(pair.task, {
         writer: writers.get(pair.task) ?? OPENING,
-        doa: isSaturatedOnReference(pair, bests.get(pair.task) ?? null),
+        doa: isSaturatedOnReference(pair, best ?? null),
+        room,
       });
     }
   }
-  const byWriter = new Map<string, { readonly doa: number; readonly total: number }>();
+  const byWriter = new Map<
+    string,
+    {
+      readonly doa: number;
+      readonly total: number;
+      readonly meanRoom: number | null;
+      readonly roomCount: number;
+    }
+  >();
   for (const [writer, rows] of Map.groupBy([...firstByTask.values()], ({ writer: who }) => who)) {
-    byWriter.set(writer, { doa: rows.filter(({ doa }) => doa).length, total: rows.length });
+    const rooms = rows.flatMap(({ room }) => (room === null ? [] : [room]));
+    byWriter.set(writer, {
+      doa: rows.filter(({ doa }) => doa).length,
+      total: rows.length,
+      meanRoom: mean(rooms),
+      roomCount: rooms.length,
+    });
   }
   return {
     totalFirst: firstByTask.size,

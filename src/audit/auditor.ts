@@ -9,7 +9,7 @@ import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, type Spent } from "../kernel/meter.ts";
-import { ranUnder, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
+import { ranUnder, rulingsOf, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
 import {
   applicableTruthChecks,
   blockingOf,
@@ -87,7 +87,7 @@ const SYSTEM_PROMPT = [
   "Your workspace holds read-only reference files under `case/` (`case/checks/` check source, `case/contract.json`, `case/task.json` with `hidden`, `case/input/` unpacked input files, `case/original/answer.json` and `case/original/deliverables/`, plus `case/accepted/` when recorded) and a writable scratch copy under `work/` (`work/answer.json` and `work/deliverables/`).",
   "- solver-fail: the answer breaks a public rule that a refusing check cites. Name that rule's id and the answer field or `file:<path>` where it is broken, and cite a `verify_dir` probe that changed that field/file and moved a check citing the rule off its refusal.\n- check-defect: a refusing check refuses what the public rules and task allow, or enforces an unstated requirement. Name the check and cite a `verify_dir` probe that moved it off its refusal.\n- unclear: the public text leaves the question open, or your probes do not settle it; state what would settle it.",
   `The host refuses a ruling without the evidence named above. The session has ${String(MODEL_TURN_LIMIT)} turns and ${String(DEADLINE_SECONDS / 60)} minutes.`,
-  "Inspect `case/checks/` and `case/original/` using `read`/`bash`, edit `work/answer.json` or `work/deliverables/` (including binary `.xlsx`/`.docx`/`.sqlite` via `python3`), and call `verify_dir` to test each mutation against the host's immutable check program (`work/` resets to original after each probe unless `keep: true`). A probe tells solver-fail from check-defect only where the public rules decide its changed side; shortening a file alone does not prove which removed lines violated a rule.",
+  "Inspect `case/checks/` and `case/original/` using `read`/`bash`, edit `work/answer.json` or `work/deliverables/` (including binary `.xlsx`/`.docx`/`.sqlite` via `python3`), and call `verify_dir` to test each mutation against the host's immutable check program (`work/` resets to original after each probe unless `keep: true`). Verify authored check formulas and edge cases independently against `case/contract.json` rules and conventions rather than treating `case/checks/` code as ground truth when declared values appear to satisfy the public rule. A probe tells solver-fail from check-defect only where the public rules decide its changed side; shortening a file alone does not prove which removed lines violated a rule.",
   "Record one ruling with `record_ruling`.",
 ].join("\n");
 
@@ -211,13 +211,46 @@ function reusedRuling(
   return null;
 }
 
+function priorCheckDefects(
+  events: readonly LogEvent[],
+  refusing: ReadonlyMap<string, Refusing>,
+  currentSolve: string,
+): readonly (readonly [string, number])[] {
+  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
+  const scoped = since === -1 ? events : events.slice(since + 1);
+  const rulings = rulingsOf(scoped);
+  const bySolve = new Map<string, string>();
+  for (const { event } of eventsOf(scoped, "referee.finding")) {
+    const { solve, check, reusedFrom, walled, error } = event.data;
+    if (
+      !isString(solve) ||
+      solve === currentSolve ||
+      !isString(check) ||
+      isString(reusedFrom) ||
+      walled === true ||
+      isString(error)
+    ) {
+      continue;
+    }
+    bySolve.set(solve, check);
+  }
+  const counts = new Map<string, number>();
+  for (const [solve, check] of bySolve) {
+    if (refusing.has(check) && rulings.get(solve) === "check-defect") {
+      counts.set(check, (counts.get(check) ?? 0) + 1);
+    }
+  }
+  return [...counts].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 function packet(given: {
   readonly fail: RefereeCase;
   readonly verdict: LoggedVerdict;
   readonly hasAccepted: boolean;
   readonly refusing: ReadonlyMap<string, Refusing>;
+  readonly priorDefects: readonly (readonly [string, number])[];
 }): string {
-  const { fail, verdict, hasAccepted, refusing } = given;
+  const { fail, verdict, hasAccepted, refusing, priorDefects } = given;
   const statements = new Map(fail.contract.rules.map((rule) => [rule.id, rule.statement]));
   const lines = [...refusing].map(
     ([id, { fields, rules }]) =>
@@ -232,6 +265,11 @@ function packet(given: {
     `Staged files: case/contract.json, case/checks/, case/task.json, case/input/, case/original/answer.json, case/original/${DELIVERABLES.folder}/ (${submitted})${hasAccepted ? ", case/accepted/" : ""}`,
     `Edit work/answer.json or work/${DELIVERABLES.folder}/ and call verify_dir.`,
     `Refusing checks:\n${lines.join("\n") || "(none named)"}`,
+    ...(priorDefects.length === 0
+      ? []
+      : [
+          `Prior check-defect rulings in this campaign on refusing checks (advisory leads; verify independently): ${priorDefects.map(([id, n]) => `${id} (${String(n)})`).join(", ")}.`,
+        ]),
   ].join("\n\n");
 }
 
@@ -556,7 +594,13 @@ export async function auditRejection(reader: Reader, fail: RefereeCase): Promise
           session: {
             reader,
             system: SYSTEM_PROMPT,
-            opening: packet({ fail, verdict, hasAccepted: accepted !== undefined, refusing }),
+            opening: packet({
+              fail,
+              verdict,
+              hasAccepted: accepted !== undefined,
+              refusing,
+              priorDefects: priorCheckDefects(events, refusing, fail.solve),
+            }),
             log: fail.log,
             over: () => found.length > 0,
             most: MODEL_TURN_LIMIT,

@@ -277,6 +277,6 @@ suite("rehearsal over a drafted exam", () => {
     expect((await rehearse(...terms, "--dry-run")).said).toContain(`next · ${tabled}`);
     const rehearsed = await rehearse(...terms);
     expect(rehearsed.code).toBe(0);
-    expect(rehearsed.said).toMatch(/next · campaign ends \(exam\)[^\n]*\nthe rehearsal went as scripted/u);
+    expect(rehearsed.said).toMatch(/next · campaign ends \(no-room\)[^\n]*\nthe rehearsal went as scripted/u);
   });
 });

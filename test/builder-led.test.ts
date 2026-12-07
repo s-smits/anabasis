@@ -853,7 +853,8 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
 
   it("reads starter while harness/ is reference, reverts unconfirmed reference, and enforces --promotions cap", async () => {
     const revertName = `${STEM}-revert-unconfirmed`;
-    await harnessBuilder([...(await prepared(revertName, MANY)), ...FLAGS, "--moves", "10"], {
+    let revertBatch = 0;
+    await harnessBuilder([...(await prepared(revertName, MANY)), ...FLAGS, "--moves", "11"], {
       seated: builderScript(winning(GRADED_MANY), [
         CHANGE_GUIDE,
         ...COMPARE_UNTRIED,
@@ -864,11 +865,16 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
         FINISH_IDLE,
         FINISH_IDLE,
       ]),
-      examine: writer,
+      examine: (request) => {
+        const from = revertBatch;
+        revertBatch += 6;
+        return examine({ ...request, ...scripted([proposing(6, from)]) });
+      },
     });
     const [first, starterComparison, second] = of(revertName, REPORTED);
     expect(starterComparison).toMatchObject({ fresh: first?.old, old: first?.fresh, reading: "no-step" });
     expect(of(revertName, "harness.reverted")).toMatchObject([{ harness: first?.old, from: first?.fresh }]);
+    expect(of(revertName, EXAM_STARTED)).toHaveLength(3);
     expect(said(revertName, "compare")[1]).toContain("the starter harness was read against it");
     expect(said(revertName, "compare")[1]).toContain("reverted the campaign's reference to");
     expect(second).toMatchObject({ old: first?.old });

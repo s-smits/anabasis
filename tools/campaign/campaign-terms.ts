@@ -1,5 +1,5 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
-import { starterOwed } from "#src/campaign/climb.ts";
+import { starterIn, starterOwed } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
   affords,
@@ -29,7 +29,14 @@ import {
   read,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { type Cap, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import {
+  type Cap,
+  evalHeadroom,
+  lastReports,
+  latestBuilt,
+  PATIENCE,
+  referenceOf,
+} from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -528,6 +535,15 @@ type CompareMove = Extract<ScheduledAction, { move: "compare" }>;
 export const readAgainst = (events: readonly LogEvent[], fresh: string, reference: string): boolean =>
   comparisonsOf(events).some((each) => each.fresh === fresh && each.old === reference);
 
+export function headroomStatus(
+  events: readonly LogEvent[],
+  reference = referenceOf(events) ?? starterIn(events),
+): "none" | "too-hard" | "room" {
+  const last = lastReports(events).findLast(({ data }) => data.old === reference || data.fresh === reference);
+  if (last === undefined) return "room";
+  return evalHeadroom(last.data, last.data.old === reference ? "old" : "fresh");
+}
+
 export function selectComparison(input: {
   readonly events: readonly LogEvent[];
   readonly plan: Plan;
@@ -575,12 +591,22 @@ export function selectComparison(input: {
     };
   }
   if (hasExaminer && supplyRun(events, plan) < plan.patience) {
+    const nextStep =
+      examiningSession === null
+        ? "Call examine to hold out fresh tasks before comparing another candidate."
+        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing another candidate.`;
+    if (decided.move === "examine" && decided.code === "no-room") {
+      const room = headroomStatus(events, reference);
+      if (room !== "room") {
+        const why =
+          room === "too-hard"
+            ? "The last comparison produced no valid answer on either harness."
+            : "The last comparison left too little scoring headroom for the reference harness.";
+        return { refused: `${why} ${nextStep}`, needsTasks: true };
+      }
+    }
     const repeat = frontierOverlap(events, plan.wanted.target, input.contractHash(), reference);
     if (repeat !== null && repeat.ratio >= OVERLAP_LIMIT) {
-      const nextStep =
-        examiningSession === null
-          ? "Call examine to hold out fresh tasks before comparing another candidate."
-          : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing another candidate.`;
       return {
         refused: `This comparison would draw ${String(repeat.overlap)} of ${String(repeat.total)} frontier tasks (${String(Math.round(repeat.ratio * 100))}%) already scored in comparison ${repeat.priorSession}. ${nextStep}`,
         needsTasks: true,

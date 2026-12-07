@@ -37,6 +37,7 @@ import {
   CHOSE,
   comparisonOf,
   examinerRun,
+  headroomStatus,
   idleOf,
   LED,
   MOVED,
@@ -715,8 +716,8 @@ export function formatCampaignStatus(
   const frontier = poolOf(turn.events).frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
   const idle = idleOf(turn.events) - 1;
-  const owedStarter =
-    writing === undefined && starterOwed(turn.events) ? nextAction(turn.events, turn.plan) : null;
+  const decided = writing === undefined ? nextAction(turn.events, turn.plan) : null;
+  const owedStarter = decided !== null && starterOwed(turn.events) ? decided : null;
   const starterNotice =
     owedStarter === null
       ? null
@@ -729,11 +730,22 @@ export function formatCampaignStatus(
     writing === undefined && starterNotice === null && isUnderpoweredPool(frontier, turn.plan.wanted.target)
       ? `Scorable frontier pool is thin (${plural(frontier, "task")}); examine writes in parallel before comparing.`
       : null;
+  const headroom =
+    starterNotice === null && thinPool === null && decided?.move === "examine" && decided.code === "no-room"
+      ? headroomStatus(turn.events)
+      : "room";
+  const lowHeadroom =
+    headroom === "room"
+      ? null
+      : headroom === "too-hard"
+        ? "Last comparison produced no valid answer on either harness; examine writes replacement tasks in parallel before comparing."
+        : "Last comparison left too little scoring headroom for the reference; examine writes fresh tasks in parallel before comparing.";
   const missingFiles = deliverableNotice(turn.events);
   return [
     `Campaign facts: ${plural(sets.held.length, "held-out task")}, ${plural(sets.released.length, "practice task")}.`,
     ...(starterNotice === null ? [] : [starterNotice]),
     ...(thinPool === null ? [] : [thinPool]),
+    ...(lowHeadroom === null ? [] : [lowHeadroom]),
     ...(missingFiles === null ? [] : [missingFiles]),
     ...(turn.plan.left == null
       ? []

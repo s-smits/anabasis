@@ -19,7 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isString } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
@@ -1388,6 +1388,35 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(text).toContain("untried-compare-fishing");
     expect(text).toContain("repeated-objective-cluster");
     expect(text).not.toContain("SECRET-");
+
+    const unitLog = (score: number): readonly LogEvent[] =>
+      gamingLog.map((event) => {
+        if (event.kind === EXAM_DRAFTED) {
+          const draft = asRecord(event.data.draft);
+          return {
+            ...event,
+            data: {
+              ...event.data,
+              draft: { ...draft, objective: { quantity: "score", direction: "higher", scale: "unit" } },
+            },
+          };
+        }
+        if (event.kind === "verdict" && isNumber(event.data.objective)) {
+          return { ...event, data: { ...event.data, objective: score } };
+        }
+        return event;
+      });
+    const ceilingLog = unitLog(1);
+    expect(overview(ceilingLog).triggers.filter((t) => t.name === "SPECIFICATION GAMING LEAD")).toEqual([]);
+    const ceilingRows = gamingRows(ceilingLog).join("\n");
+    expect(ceilingRows).not.toContain("repeated-objective-cluster");
+    expect(ceilingRows).toContain("unit-ceiling-saturation 1");
+
+    const subCeilingLog = unitLog(0.83);
+    expect(
+      overview(subCeilingLog).triggers.filter((t) => t.name === "SPECIFICATION GAMING LEAD"),
+    ).toHaveLength(1);
+    expect(gamingRows(subCeilingLog).join("\n")).toContain("repeated-objective-cluster");
   });
 
   it("enforces cluster-6 WRI detector accuracy across wall-audit, portability, diagnostics, fast-pass, tmp, margins, and live examiners", () => {

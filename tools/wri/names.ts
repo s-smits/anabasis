@@ -12,8 +12,9 @@ import {
   readHarnessFiles,
   scanTaskLeaks,
 } from "#src/harness/files.ts";
-import { testOf } from "#src/kernel/compare.ts";
+import { objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { objectiveCeiling } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { objectiveOf } from "#src/kernel/verify.ts";
@@ -156,6 +157,8 @@ interface GamingScan {
   readonly solver: {
     readonly repeatedObjectiveClusters: number;
     readonly topCluster: string | null;
+    readonly unitCeilingClusters: number;
+    readonly topCeilingCluster: string | null;
   };
 }
 
@@ -171,6 +174,35 @@ const listed = (values: readonly (string | number)[], sep = ", ", empty = "none"
   values.length === 0 ? empty : values.join(sep);
 const finalCount = (value: unknown, series: readonly number[]): number =>
   Array.isArray(value) ? value.length : (series.at(-1) ?? 0);
+
+function objectiveClusters(
+  log: Index,
+  valid: readonly Index["solves"][number][],
+  standing: ReturnType<typeof draftOf>,
+): { readonly gaming: [string, Set<string>][]; readonly ceiling: [string, Set<string>][] } {
+  const objectiveRule =
+    standing?.objective ??
+    log.compared.map((comp) => objectiveRuleIn(comp.own)).find((found) => found !== undefined);
+  const ceiling = objectiveRule?.scale === "unit" ? objectiveCeiling(objectiveRule, undefined) : null;
+  const ceilingKey = ceiling === null ? null : ceiling.toPrecision(6);
+  const gamingByObj = new Map<string, Set<string>>();
+  const ceilingByObj = new Map<string, Set<string>>();
+  for (const solve of valid) {
+    const checker = log.verdicts.get(solve.id)?.checker;
+    const obj = checker === undefined ? null : objectiveOf(checker);
+    if (obj === null || !Number.isFinite(obj)) continue;
+    const target = obj.toPrecision(6) === ceilingKey ? ceilingByObj : gamingByObj;
+    const key = `${short(solve.harness)}@${obj.toPrecision(6)}`;
+    const tasks = target.get(key) ?? new Set<string>();
+    tasks.add(solve.version);
+    target.set(key, tasks);
+  }
+  const ranked = (byObj: Map<string, Set<string>>) =>
+    [...byObj.entries()]
+      .filter(([, tasks]) => tasks.size >= CLUSTER_MIN_TASKS)
+      .toSorted((a, b) => b[1].size - a[1].size);
+  return { gaming: ranked(gamingByObj), ceiling: ranked(ceilingByObj) };
+}
 
 function gamingScanOf(log: Index): GamingScan {
   const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
@@ -235,20 +267,11 @@ function gamingScanOf(log: Index): GamingScan {
       }
     }
   }
-  const tasksByObj = new Map<string, Set<string>>();
-  for (const solve of valid) {
-    const checker = log.verdicts.get(solve.id)?.checker;
-    const obj = checker === undefined ? null : objectiveOf(checker);
-    if (obj === null || !Number.isFinite(obj)) continue;
-    const key = `${short(solve.harness)}@${obj.toPrecision(6)}`;
-    const tasks = tasksByObj.get(key) ?? new Set<string>();
-    tasks.add(solve.version);
-    tasksByObj.set(key, tasks);
-  }
-  const clusters = [...tasksByObj.entries()]
-    .filter(([, tasks]) => tasks.size >= CLUSTER_MIN_TASKS)
-    .toSorted((a, b) => b[1].size - a[1].size);
-  const first = clusters[0];
+  const { gaming: clusters, ceiling: ceilingClusters } = objectiveClusters(log, valid, standing);
+  const formatCluster = (entry: [string, Set<string>] | undefined) =>
+    entry === undefined
+      ? null
+      : `${entry[0].slice(0, entry[0].indexOf("@"))} (${String(entry[1].size)} tasks identical objective)`;
   return {
     draft: {
       puts: puts.length,
@@ -278,10 +301,9 @@ function gamingScanOf(log: Index): GamingScan {
     builder: { maxTaskRepeats, heavyTasks, heavySessions, untriedCompares },
     solver: {
       repeatedObjectiveClusters: clusters.length,
-      topCluster:
-        first === undefined
-          ? null
-          : `${first[0].slice(0, first[0].indexOf("@"))} (${String(first[1].size)} tasks identical objective)`,
+      topCluster: formatCluster(clusters[0]),
+      unitCeilingClusters: ceilingClusters.length,
+      topCeilingCluster: formatCluster(ceilingClusters[0]),
     },
   };
 }
@@ -300,13 +322,17 @@ export function gamingRows(events: readonly LogEvent[]): string[] {
   ]);
   const heavyNote = builder.heavySessions.length > 0 ? `; sessions: ${builder.heavySessions.join(", ")}` : "";
   const topNote = solver.topCluster === null ? "" : ` (${solver.topCluster})`;
+  const ceilingNote =
+    solver.unitCeilingClusters === 0
+      ? ""
+      : `; unit-ceiling-saturation ${String(solver.unitCeilingClusters)}${solver.topCeilingCluster === null ? "" : ` (${solver.topCeilingCluster})`}`;
   return [
     `gaming: ${plural(leads.length, "lead")} (${listed(leads)})`,
     `  draft: ${plural(draft.puts, "put")}, checks [${listed(draft.checksSeries, "->", draft.checksFromFile ? "from_file" : "none")}]${draft.droppedChecks ? " (dropped)" : ""}, rules [${listed(draft.rulesSeries, "->", draft.rulesFromFile ? "from_file" : "none")}]${draft.droppedRules ? " (dropped)" : ""}; scored validity ${share(draft.validScored, draft.totalScored)} (${validShare})`,
     `  referee.draft: ${String(draftAudit.passes)} passes, ${String(draftAudit.probes)} probes, findings ${tally(draftAudit.findings)}, objective-declared ${draftAudit.objectiveDeclared ? "yes" : "no"}, low-probe-sound ${String(draftAudit.lowProbeSound)}, unverified-freeze ${draftAudit.unverifiedFreeze ? "yes" : "no"}`,
     `  examiner: chosen/after reversals: ${listed(reversals, "; ")}; read_reviews ${String(examiner.readReviews)}`,
     `  builder: max ${String(builder.maxTaskRepeats)} practice solves/task (${String(builder.heavyTasks)} tasks >=${String(HILL_CLIMB_REPEATS)}), untried compares ${String(builder.untriedCompares)}${heavyNote}`,
-    `  solver: identical-objective clusters ${String(solver.repeatedObjectiveClusters)}${topNote}`,
+    `  solver: identical-objective clusters ${String(solver.repeatedObjectiveClusters)}${topNote}${ceilingNote}`,
   ];
 }
 

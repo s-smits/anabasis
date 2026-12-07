@@ -497,7 +497,13 @@ function supplyHealthLines(given: {
   );
   const byWriter = [...doa.byWriter]
     .filter(([writer, { total }]) => writer !== OPENING && total > 0)
-    .map(([writer, { doa: dead, total }]) => `${writer}: ${String(dead)}/${String(total)} DOA`);
+    .map(([writer, { doa: dead, total, meanRoom, roomCount }]) => {
+      const roomText =
+        meanRoom === null
+          ? ""
+          : ` (mean room ${measured(meanRoom)} on ${String(roomCount)}/${String(total)})`;
+      return `${writer}: ${String(dead)}/${String(total)} DOA${roomText}`;
+    });
   const noisy = noisyHeldTasks(reports, reference, outcomes, heldIdByVersion);
   const conc = familyConcentration(heldFamilies);
   return [

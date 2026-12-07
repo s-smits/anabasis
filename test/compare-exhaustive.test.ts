@@ -26,7 +26,14 @@ import {
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { PATIENCE, patienceOf, evalHeadroom } from "../src/kernel/reports.ts";
-import { EXAMINE_BATCH, howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
+import {
+  EXAMINE_BATCH,
+  howOftenValid,
+  MAX_OPENING_BATCH,
+  SIZE,
+  sizeLines,
+  smallestSteps,
+} from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
@@ -472,18 +479,24 @@ describe("the room a task leaves a harness", () => {
     }
   });
 
-  it("is room where the reference's side was informative on a task or the count is missing, else none where some solve was valid, else too hard", () => {
+  it("is room where the reference's side meets the sweep floor for the report level or the count is missing, else none where some solve was valid, else too hard", () => {
     const triples = [0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => [a, b, c])));
+    const levels = [undefined, 0, 0.1, 0.02] as const;
     const cases = (["old", "fresh"] as const).flatMap((side) =>
-      [undefined, 0, 1].flatMap((count) =>
-        triples.flatMap((old) => triples.map((fresh) => ({ side, count, old, fresh }))),
+      levels.flatMap((level) =>
+        [undefined, 0, 1, 3, 4, 5, 6].flatMap((count) =>
+          triples.flatMap((old) => triples.map((fresh) => ({ side, level, count, old, fresh }))),
+        ),
       ),
     );
-    for (const { side, count, old, fresh } of cases) {
-      const counts = { [side === "old" ? "fresh" : "old"]: 1, ...keyIfDefined(side, count) };
+    for (const { side, level, count, old, fresh } of cases) {
+      const counts = { [side === "old" ? "fresh" : "old"]: 6, ...keyIfDefined(side, count) };
       const someValid = [...old.slice(1), ...fresh.slice(1)].some((n) => n > 0);
-      const expected = count === undefined || count > 0 ? "room" : someValid ? "none" : "too-hard";
-      expect(evalHeadroom({ valid: { informative: counts, old, fresh } }, side)).toBe(expected);
+      const floor = level !== undefined && level > 0 && level < 1 ? sweepOf(level) : 1;
+      const expected = count === undefined || count >= floor ? "room" : someValid ? "none" : "too-hard";
+      expect(
+        evalHeadroom({ ...keyIfDefined("level", level), valid: { informative: counts, old, fresh } }, side),
+      ).toBe(expected);
     }
   });
 
@@ -624,10 +637,11 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ GAP_FLOOR, SIZE, EXAMINE_BATCH, PATIENCE }).toEqual({
+    expect({ GAP_FLOOR, SIZE, EXAMINE_BATCH, MAX_OPENING_BATCH, PATIENCE }).toEqual({
       GAP_FLOOR: 0.01,
       SIZE: { tasks: 20, solves: 2 },
       EXAMINE_BATCH: 12,
+      MAX_OPENING_BATCH: 24,
       PATIENCE: 6,
     });
     expect(patienceOf([])).toBe(PATIENCE);

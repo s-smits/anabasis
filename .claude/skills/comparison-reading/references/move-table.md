@@ -23,7 +23,7 @@ that matches, together with a rule code printed on the last line of `runs view`:
 6. `step`: a comparison reading produced a step naming a harness to promote; when several wait, the
    newest is promoted (`unpromoted` explains why others are skipped).
 7. `revert`: the current promotion's starter read did not confirm it (`unconfirmedRevert`); the reference returns to the last confirmed harness or the Starter Pack.
-8. `no-room`: the reference harness's last comparison left no improvement headroom, so the Examiner
+8. `no-room`: the reference harness's last comparison left fewer than `sweepOf(level)` informative tasks, so the Examiner
    must author tasks that challenge it. Following a promotion (which leaves room by construction),
    this row schedules an Examiner session for the new reference until one completes cleanly: a
    session ended by a provider crash or stop signal remains owed regardless of whether it admitted

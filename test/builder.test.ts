@@ -638,10 +638,11 @@ describe.concurrent("a Builder session", () => {
     );
   });
 
-  it("reports paired won/lost/tied against reference and reference repeat-split without raw objective values", async () => {
+  it("reports paired won/lost/tied only on repeated tasks (>=2 solves per arm), labels single-solve pairs as weak evidence, and hides raw objective values", async () => {
     const s = await setup([
       call("practice", { tasks: ["t-1", "t-2"] }),
       edit,
+      call("practice", { tasks: ["t-1", "t-2"] }),
       call("practice", { tasks: ["t-1", "t-2"] }),
       call("practice", { tasks: ["t-1"], under: "reference" }),
       finish,
@@ -662,12 +663,12 @@ describe.concurrent("a Builder session", () => {
     addSolve("s-ref-2a", "v2", "t-2", s.digest, 0.8);
     let runId = 0;
     let candIndex = 0;
-    const candScores = [0.76, 0.74];
+    const candScores = [0.76, 0.74, 0.79, 0.73];
     await session(
       {
         ...s.request,
         contract,
-        limits: { ...s.request.limits, practiceSolves: 6 },
+        limits: { ...s.request.limits, practiceSolves: 8 },
         practise: async (task, _dir, harness) => {
           runId += 1;
           const id = `s-run-${String(runId)}`;
@@ -679,17 +680,26 @@ describe.concurrent("a Builder session", () => {
       s,
       s.walled,
     );
-    const [refPractice, candPractice, underRefPractice] = s
+    const [refPractice, firstCandPractice, secondCandPractice, underRefPractice] = s
       .of(BUILD_CALL)
       .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
     expect(refPractice).not.toContain("Paired vs reference");
-    expect(candPractice).toContain("Paired vs reference: ahead.");
-    expect(candPractice).toContain("Paired vs reference: behind.");
-    expect(candPractice).toContain(
-      "Paired vs reference across 2 practised tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
+    expect(firstCandPractice).toContain(
+      "Paired vs reference: ahead (under 2 solves per arm; weak evidence).",
+    );
+    expect(firstCandPractice).toContain(
+      "Paired vs reference: behind (under 2 solves per arm; weak evidence).",
+    );
+    expect(firstCandPractice).toContain(
+      "Paired vs reference: no repeated pairs yet (2 tasks with under 2 solves per arm excluded); reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
+    );
+    expect(secondCandPractice).toContain("Paired vs reference: ahead.");
+    expect(secondCandPractice).toContain("Paired vs reference: behind.");
+    expect(secondCandPractice).toContain(
+      "Paired vs reference across 2 repeated tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
     );
     expect(underRefPractice).toContain("Harness/ as last practised vs reference: ahead.");
-    expect(candPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.8/);
+    expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/);
   });
 
   it("re-arms finish notices when harness/ changes to a new digest and opens read_trace on a disputed practice task removed from bench.tasks", async () => {

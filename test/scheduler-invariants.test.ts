@@ -292,11 +292,18 @@ describe("scheduler decision boundaries", () => {
     expect(spent.why).toStartWith("2 Examiner sessions in a row added no evaluation tasks");
   });
 
-  it("caps tasksToAskFor at EXAMINE_BATCH (12), pins post-promotion needed floor and interrupted examine, and checks practiceDue bounds", () => {
+  it("sizes opening and starterOwed tasksToAskFor above EXAMINE_BATCH up to 24, caps mid-campaign refills at 12, and checks practiceDue bounds", () => {
     const noTasks = [CHECKED];
     expect(
       tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(12);
+    ).toBe(19);
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 2), released("t-0")], {
+        ...PLAN,
+        wanted: { target: 20, level: 0.02, solves: 2 },
+        practice: 6,
+      }),
+    ).toBe(19);
     expect(
       tasksToAskFor([CHECKED, ...manyHeld("t", 5)], {
         ...PLAN,
@@ -304,7 +311,21 @@ describe("scheduler decision boundaries", () => {
         practice: null,
       }),
     ).toBe(4);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(5);
+    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(7);
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 6)], {
+        ...PLAN,
+        wanted: { target: 6, level: 0.02, solves: 2 },
+        practice: null,
+      }),
+    ).toBe(6);
+    expect(
+      nextAction([CHECKED, ...manyHeld("t", 6)], {
+        ...PLAN,
+        wanted: { target: 6, level: 0.02, solves: 2 },
+        practice: null,
+      }),
+    ).toMatchObject({ code: "tasks", move: "examine" });
     expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(6);
     expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(12);
     const comparedUnpromoted = [
@@ -328,7 +349,10 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 40, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(12);
+    ).toBe(24);
+    expect(
+      tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 6 }),
+    ).toBe(20);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 8, level: 0.1, solves: 2 }, practice: 2 }),
     ).toBe(8);
@@ -533,7 +557,7 @@ describe("scheduler decision boundaries", () => {
     expect(nextAction(starterSideNoRoom, PLAN)).toMatchObject({
       move: "examine",
       code: "no-room",
-      why: "harness starter- is the current reference and comparison g-2 left no scoring headroom for it: waking Examiner to write harder tasks",
+      why: "harness starter- is the current reference and comparison g-2 left too little scoring headroom for it: waking Examiner to write harder tasks",
     });
 
     const revertedWithRoom = [
@@ -699,12 +723,35 @@ describe("scheduler decision boundaries", () => {
       nextAction([...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomValid })], PLAN)
         .why,
     ).toContain("showed no significant step");
+    const lowRoomAt002 = [
+      ...defectLog,
+      ...compared("g-1", STARTER, "h-1", "no-step", {
+        level: 0.02,
+        valid: { old: [0, 5, 10], fresh: [0, 5, 10], informative: { old: 5, fresh: 5 } },
+      }),
+    ];
+    const lowAction = nextAction(lowRoomAt002, {
+      ...PLAN,
+      wanted: { target: 20, level: 0.02, solves: 2 },
+    });
+    expect(lowAction).toMatchObject({ code: "no-room", move: "examine" });
+    expect(lowAction.why).toContain("left too little scoring headroom for the reference harness");
+    const enoughRoomAt002 = [
+      ...defectLog,
+      ...compared("g-1", STARTER, "h-1", "no-step", {
+        level: 0.02,
+        valid: { old: [0, 6, 9], fresh: [0, 6, 9], informative: { old: 6, fresh: 6 } },
+      }),
+    ];
+    expect(
+      nextAction(enoughRoomAt002, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 } }),
+    ).toMatchObject({ code: "build", move: "build" });
     expect(
       tasksToAskFor([CHECKED, ...manyHeld("t", 4)], {
         ...PLAN,
         wanted: { ...PLAN.wanted, target: 20, level: 0.1 },
       }),
-    ).toBe(6);
+    ).toBe(13);
     expect(practiceDue(defectLog, null, 0.1)).toBeNull();
     expect(
       practiceDue(

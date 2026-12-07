@@ -476,6 +476,64 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       "Promoted reference owes its starter comparison on the new tasks; call compare to run it before building further.",
     );
     expect(starterReady).not.toContain("Scorable frontier pool is thin");
+
+    const noRoomPlan = { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 } };
+    const lowRoomReport = (valid: JsonObject): LogEvent[] => [
+      ev("checker.read", { contract: "c", checks: "k", faults: [] }),
+      ...manyHeld("r", 16),
+      ev("task.state", { version: "r-0", state: "released" }),
+      ev("comparison.started", { session: "g-1", old: STARTER, fresh: H1, starter: STARTER }),
+      ev("comparison.reported", {
+        session: "g-1",
+        old: STARTER,
+        fresh: H1,
+        starter: STARTER,
+        level: 0.02,
+        reading: "no-step",
+        versions: Array.from({ length: 15 }, (_, i) => `r-${String(i + 1)}`),
+        scored: { wins: 0, losses: 0, ties: 15 },
+        valid,
+      }),
+    ];
+    const lowHeadroomEvents = lowRoomReport({
+      old: [0, 2, 13],
+      fresh: [0, 2, 13],
+      informative: { old: 2, fresh: 2 },
+    });
+    const noRoomMove: ScheduledAction = { move: "examine", code: "no-room", why: "low headroom" };
+    const lowRefusal = pick(lowHeadroomEvents, { plan: noRoomPlan, decided: noRoomMove, working: H2 });
+    expect(lowRefusal).toMatchObject({ needsTasks: true });
+    expect(refusedOf(lowRefusal)).toContain("left too little scoring headroom for the reference harness");
+    expect(formatCampaignStatus({ events: lowHeadroomEvents, plan: noRoomPlan }, undefined, AT)).toContain(
+      "Last comparison left too little scoring headroom for the reference; examine writes fresh tasks in parallel before comparing.",
+    );
+    expect(formatCampaignStatus({ events: lowHeadroomEvents, plan: noRoomPlan }, "x-2", AT)).not.toContain(
+      "too little scoring headroom",
+    );
+
+    const tooHardEvents = lowRoomReport({
+      old: [15, 0, 0],
+      fresh: [15, 0, 0],
+      informative: { old: 0, fresh: 0 },
+    });
+    const tooHardRefusal = pick(tooHardEvents, { plan: noRoomPlan, decided: noRoomMove, working: H2 });
+    expect(tooHardRefusal).toMatchObject({ needsTasks: true });
+    expect(refusedOf(tooHardRefusal)).toContain("produced no valid answer on either harness");
+    expect(formatCampaignStatus({ events: tooHardEvents, plan: noRoomPlan }, undefined, AT)).toContain(
+      "Last comparison produced no valid answer on either harness; examine writes replacement tasks in parallel before comparing.",
+    );
+
+    const ampleRoomEvents = lowRoomReport({
+      old: [0, 8, 7],
+      fresh: [0, 8, 7],
+      informative: { old: 8, fresh: 8 },
+    });
+    expect(pick(ampleRoomEvents, { plan: noRoomPlan, decided: noRoomMove, working: H2 })).toMatchObject({
+      move: { move: "compare", fresh: H2 },
+    });
+    expect(formatCampaignStatus({ events: ampleRoomEvents, plan: noRoomPlan }, undefined, AT)).not.toContain(
+      "too little scoring headroom",
+    );
   });
 
   it("summarises aggregate starter origin splits and per-arm comparison tool-error rates", () => {

@@ -778,6 +778,24 @@ describe("a task the reference passed every attempt on", () => {
     expect(concTold.reviews).toContain(
       "Held-pool family concentration: alpha holds 6/8 held tasks across 2 families.",
     );
+
+    const roomLog = logged();
+    roomLog.add(PROPOSED, {
+      session: "x-2",
+      version: "v-r-1",
+      taskId: "r-1",
+      task: { taskId: "r-1", family: "alpha", publicInput: {}, hidden: null },
+    });
+    roomLog.add(TASK_ADMISSION, { version: "v-r-1", gate: 1, outcome: "passed" });
+    roomLog.solved("g-2", "r-1", "h1", [0.85, 0.85]);
+    roomLog.solved("g-2", "r-1", "h2", [0.95, 0.95]);
+    roomLog.reported("g-2", ["h1", "h2"], ["r-1"], {
+      objective: { quantity: "score", direction: "higher", scale: "unit" },
+    });
+    const roomTold = taskHistory(roomLog.events, [{ taskId: "r-1", family: "alpha" }]);
+    expect(roomTold.reviews).toContain(
+      "First-comparison DOA on reference: x-2: 0/1 DOA (mean room 0.15 on 1/1).",
+    );
   });
 
   it("surfaces reference-harness flagged reasons to Examiner while hiding candidate-harness flags", () => {

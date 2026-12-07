@@ -113,7 +113,11 @@ const CONTROL = {
   files: TEXT_FILES,
 };
 const TASK_FIELDS = {
-  family: Type.String({ pattern: "\\S" }),
+  family: Type.String({
+    pattern: "\\S",
+    description:
+      "Distinct structural problem archetype shared across sibling tasks (not one domain-wide umbrella label).",
+  }),
   public_input: Type.Unknown(),
   hidden: Type.Unknown({ description: "Null when the task has none." }),
 };

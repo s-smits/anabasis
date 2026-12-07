@@ -3,7 +3,7 @@ import { sweepOf } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { evalHeadroom, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
-import { EXAMINE_BATCH } from "../kernel/size.ts";
+import { EXAMINE_BATCH, MAX_OPENING_BATCH } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
@@ -154,7 +154,7 @@ function outOfPatience(ground: Ground, wants: "tasks" | "room", why: string): Mo
   const summary =
     ids.length === 0
       ? `${idle} in a row added no evaluation tasks`
-      : `${plural(run.length, "round")} in a row left no scoring headroom: ${ids.length === 1 ? "comparison" : "comparisons"} ${ids.join(", ")} left the reference no headroom${ids.length === run.length ? "" : ` and ${idle} added no evaluation tasks`}`;
+      : `${plural(run.length, "round")} in a row left too little scoring headroom: ${ids.length === 1 ? "comparison" : "comparisons"} ${ids.join(", ")} left the reference too little headroom${ids.length === run.length ? "" : ` and ${idle} added no evaluation tasks`}`;
   return wants === "tasks"
     ? end("exam", `${summary} (${why}): Examiner could not produce valid tasks`)
     : end("no-room", `${summary} (${why}): Examiner could not create tasks with scoring headroom`);
@@ -360,10 +360,13 @@ function tasks(ground: Ground): Move | null {
 }
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
-  const owed = shortBy(campaignState(events, plan));
-  const practice = starterOwed(events) ? 0 : (plan.practice ?? 0);
+  const state = campaignState(events, plan);
+  const owed = shortBy(state);
+  const starter = starterOwed(events);
+  const practice = starter ? 0 : (plan.practice ?? 0);
   const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level) + practice);
-  return Math.min(batch, EXAMINE_BATCH);
+  const cap = state.all.length === 0 || starter ? MAX_OPENING_BATCH : EXAMINE_BATCH;
+  return Math.min(batch, cap);
 }
 
 function shortBy({ plan, supply, all, events }: Ground): number {
@@ -374,7 +377,7 @@ function shortBy({ plan, supply, all, events }: Ground): number {
   const practice = Math.max(0, (plan.practice ?? 0) - releasedSince(events, promoted).length);
   const floor =
     all.length === 0
-      ? comparisonFloor(plan.wanted.level)
+      ? Math.max(comparisonFloor(plan.wanted.level), poweredFloor(plan.wanted.level, plan.wanted.target))
       : Math.max(plan.wanted.target, comparisonFloor(plan.wanted.level));
   return Math.max(0, practice + floor - supply.held);
 }
@@ -499,8 +502,8 @@ function noRoom(ground: Ground): Move | null {
     room === "too-hard"
       ? `comparison ${last.id} showed no improvement and neither harness produced a valid answer: waking Examiner to write replacement tasks`
       : side === "old"
-        ? `comparison ${last.id} showed no improvement and no task separated the arms for the reference harness: waking Examiner to write new tasks`
-        : `harness ${short(reference ?? "")} is the current reference${owed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left no scoring headroom for it: waking Examiner to write harder tasks`;
+        ? `comparison ${last.id} left too little scoring headroom for the reference harness: waking Examiner to write new tasks`
+        : `harness ${short(reference ?? "")} is the current reference${owed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left too little scoring headroom for it: waking Examiner to write harder tasks`;
   return examine(ground, "room", why);
 }
 
@@ -520,7 +523,7 @@ function uncomparedTasks(ground: Ground): Move | null {
     return compare(`comparison ${read.id} scored no tasks, ${later}`);
   }
   const whatItLeft = {
-    none: "left no scoring headroom",
+    none: "left too little scoring headroom",
     "too-hard": "produced no valid answers on either arm",
     room: null,
   }[evalHeadroom(read.report)];

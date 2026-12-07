@@ -656,7 +656,7 @@ describe("a round", () => {
     expect(s.of("build.started")[0]).toMatchObject({ parent: s.starter.digest });
     expect(s.asked).toHaveLength(16);
     expect(s.asked.every(({ side }) => side !== "old")).toBe(true);
-    expect(stopRule(read(s.log))).toEqual({ sinceStep: 1, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
     await expect(checkpoint(s.compare("aa", { fresh: { dir: s.parent, digest: s.old } }))).rejects.toThrow(
       "a comparison sets two harnesses against each other, and both sides are",
     );
@@ -1052,7 +1052,7 @@ describe("a round", () => {
       );
       expect(() => settleReading(defect.log, "b-1", new Map())).toThrow("is settled already");
       expect(defect.of(COMPARISON_REPORTED)).toHaveLength(2);
-      expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 1 });
+      expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 0 });
 
       const earned = await ruledOn();
       await earned.built("b-2");

@@ -401,10 +401,69 @@ describe("rejection adjudication and evidence gates", () => {
     ]);
     await auditRejection(peer.reader, peer.fail());
     expect(peer.sent[0]).not.toContain(", case/accepted/");
+    expect(peer.sent[0]).not.toContain("Prior check-defect rulings");
     peer.record("verdict", { solve: "s-0", task: "t-1", answer: { span: 9, members: [] }, kind: "pass" });
     peer.record("verdict", { solve: "s-9", task: "t-2", answer: { span: 1, members: [] }, kind: "pass" });
+    peer.record("referee.finding", {
+      solve: "s-prior-1",
+      task: "t-0",
+      ruling: "check-defect",
+      check: "span",
+    });
+    peer.record("referee.finding", {
+      solve: "s-reused",
+      task: "t-0",
+      ruling: "check-defect",
+      check: "span",
+      reusedFrom: "s-prior-1",
+    });
+    peer.record("referee.finding", {
+      solve: "s-changed",
+      task: "t-0",
+      ruling: "check-defect",
+      check: "span",
+    });
+    peer.record("referee.finding", {
+      solve: "s-changed",
+      task: "t-0",
+      ruling: "solver-fail",
+      check: "span",
+    });
+    peer.record("referee.finding", {
+      solve: "s-label-only",
+      task: "t-0",
+      ruling: "solver-fail",
+      check: "span",
+    });
+    peer.record("comparison.reported", {
+      session: "g-0",
+      settled: { labels: { "s-label-only": "check-defect" } },
+    });
+    peer.record("referee.finding", {
+      solve: "s-walled",
+      task: "t-0",
+      ruling: "check-defect",
+      check: "span",
+      walled: true,
+    });
+    peer.record("referee.finding", {
+      solve: "s-err",
+      task: "t-0",
+      ruling: "check-defect",
+      check: "span",
+      error: "boom",
+    });
+    peer.record("referee.finding", {
+      solve: "s-other-check",
+      task: "t-0",
+      ruling: "check-defect",
+      check: "other",
+    });
     await auditRejection(peer.reader, peer.fail());
     expect(peer.sent[1]).toContain(", case/accepted/");
+    expect(peer.sent[1]).toContain(
+      "Prior check-defect rulings in this campaign on refusing checks (advisory leads; verify independently): span (1).",
+    );
     expect(peer.sent[2]).toContain(String.raw`\"span\":9`);
     expect(peer.sent[2]).not.toContain(String.raw`\"span\":1`);
   });

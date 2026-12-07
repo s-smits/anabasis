@@ -351,7 +351,7 @@ function pairedSummary(
   const refDigest = bench.reference.harness.digest;
   const empty = { lineFor: () => "", summary: "" };
   if (candidate === null || candidate === refDigest) return empty;
-  const diffs = new Map<string, number>();
+  const diffs = new Map<string, { readonly diff: number; readonly repeated: boolean }>();
   const aaDiffs: number[] = [];
   for (const { version } of bench.tasks) {
     if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
@@ -359,14 +359,18 @@ function pairedSummary(
     const oldSolves = byHarness?.get(refDigest)?.solves ?? [];
     const freshSolves = byHarness?.get(candidate)?.solves ?? [];
     if (oldSolves.length === 0 || freshSolves.length === 0) continue;
-    diffs.set(version, differenceOf(practicePair(version, oldSolves, freshSolves, folded, rule)));
+    diffs.set(version, {
+      diff: differenceOf(practicePair(version, oldSolves, freshSolves, folded, rule)),
+      repeated: oldSolves.length >= 2 && freshSolves.length >= 2,
+    });
     if (oldSolves.length >= 2) {
       const even = oldSolves.filter((_, at) => at % 2 === 0);
       const odd = oldSolves.filter((_, at) => at % 2 === 1);
       aaDiffs.push(differenceOf(practicePair(version, even, odd, folded, rule)));
     }
   }
-  const scoredDiffs = [...diffs.values()];
+  const repeatedDiffs = [...diffs.values()].filter(({ repeated }) => repeated).map(({ diff }) => diff);
+  const singleCount = diffs.size - repeatedDiffs.length;
   const prefix = under === "reference" ? "Harness/ as last practised vs reference" : "Paired vs reference";
   const formatTally = (values: readonly number[]) => {
     const { wins, losses, ties } = testOf(values);
@@ -376,15 +380,24 @@ function pairedSummary(
     aaDiffs.length === 0
       ? ""
       : `; reference against itself on ${plural(aaDiffs.length, "repeated task")}: ${formatTally(aaDiffs)}`;
+  const excluded =
+    singleCount === 0 ? "" : ` (${plural(singleCount, "task")} with under 2 solves per arm excluded)`;
+  const summary =
+    diffs.size === 0
+      ? ""
+      : repeatedDiffs.length === 0
+        ? `${prefix}: no repeated pairs yet (${plural(singleCount, "task")} with under 2 solves per arm excluded)${aa}.`
+        : `${prefix} across ${plural(repeatedDiffs.length, "repeated task")}: ${formatTally(repeatedDiffs)}${excluded}${aa}.`;
   return {
     lineFor: (version) => {
-      const diff = diffs.get(version);
-      return diff === undefined ? "" : `${prefix}: ${diff > 0 ? "ahead" : diff < 0 ? "behind" : "tied"}.`;
+      const entry = diffs.get(version);
+      if (entry === undefined) return "";
+      const dir = entry.diff > 0 ? "ahead" : entry.diff < 0 ? "behind" : "tied";
+      return entry.repeated
+        ? `${prefix}: ${dir}.`
+        : `${prefix}: ${dir} (under 2 solves per arm; weak evidence).`;
     },
-    summary:
-      scoredDiffs.length === 0
-        ? ""
-        : `${prefix} across ${plural(scoredDiffs.length, "practised task")}: ${formatTally(scoredDiffs)}${aa}.`,
+    summary,
   };
 }
 
@@ -501,7 +514,7 @@ export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
     name: "practice",
-    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(GAP_FLOOR)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference. Broken harnesses spend nothing.`,
+    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(GAP_FLOOR)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference on tasks with at least 2 solves per arm (pairs with under 2 solves per arm are labeled weak evidence). Broken harnesses spend nothing.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(

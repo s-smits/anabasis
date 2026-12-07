@@ -1,13 +1,13 @@
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports, referenceOf } from "../kernel/reports.ts";
-import { SEATS, traceKind } from "../kernel/trace.ts";
+import { SEATS, traceKind, unfinished } from "../kernel/trace.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, revertOwed, starterIn, starterOwed } from "./climb.ts";
 
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
-const ABLATION = { comparisons: 4, promotions: 2 } as const;
+export const ABLATION = { comparisons: 4, promotions: 2 } as const;
 
 const PAUSE_AFTER = {
   next: ["solve.finished", ...CALL_KINDS],
@@ -84,6 +84,26 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
     return `--ablation (${plural(compared, "comparison")}, ${plural(promoted, "promotion")})`;
   }
   return null;
+}
+
+export function isAblationPaused(events: readonly LogEvent[]): boolean {
+  const ablationAt = events.findLastIndex(
+    ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
+  );
+  if (ablationAt === -1) return false;
+  const resumed = events
+    .slice(ablationAt + 1)
+    .some(
+      ({ kind }) =>
+        kind === "campaign.opened" ||
+        kind === "campaign.ended" ||
+        kind === "comparison.started" ||
+        kind === "build.started" ||
+        kind === "exam.started" ||
+        kind === "draft.started" ||
+        kind === "solve.started",
+    );
+  return !resumed && !unfinished(events).some(({ of }) => of === "build" || of === "exam");
 }
 
 function pauseReachedAt(

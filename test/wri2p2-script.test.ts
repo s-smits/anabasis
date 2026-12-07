@@ -1,13 +1,26 @@
-// WRI2P2's driver reads each run's per-promotion decision point (1..3) and ceiling (4), plus
-// non-promotion triggers (all-tied comparison, 12h clock, or closing), enforces exact-count
-// continuation deviations, auto-skips untriggered isolated lanes, supports zero-PR plans,
-// retires intentionally opposed predictions from carryOf, and chains until.ts `:next`.
+// WRI2P2's driver reads each run's per-promotion decision point (1..4) and ceiling (5),
+// ablation pauses, 4-comparison / 12h / all-tied triggers, domain circuit breakers,
+// 1-2 compartment PR plans, in-place predictions/<run>.md ledgers, and until.ts :next.
 import { afterAll, describe, expect, it } from "bun:test";
-import { deferredBy, dueLines, nextOf, openingOf } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
+import {
+  deferredBy,
+  domainBreakers,
+  dueLines,
+  nextOf,
+  openingOf,
+} from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
 import type { Run } from "#tools/runs/registry.ts";
 import { clockTurns, progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
-import { carryOf, outcomesOf, checkedStepsOf } from "#tools/wri/findings.ts";
+import {
+  carryOf,
+  carriedIn,
+  checkedStepsOf,
+  madeBy,
+  noPullOf,
+  outcomesOf,
+  pullsOf,
+} from "#tools/wri/findings.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -64,6 +77,41 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
   it("reads a comparison that scored nothing as no tie, since it tested nothing", () => {
     const unscored = [opening(), reported(2, 0, 0, 0, "not-scored")];
     expect(triggerOf(rowOf(live, unscored, OPENED + 3 * HOUR))).toBeNull();
+  });
+
+  it("opens on an ablation pause or 4 comparisons with 0 promotions", () => {
+    const now = OPENED + 5 * HOUR;
+    const fourNoStep = [
+      opening(),
+      reported(1, 2, 1, 5),
+      reported(2, 3, 2, 3),
+      reported(3, 1, 2, 5),
+      reported(4, 2, 2, 4),
+    ];
+    expect(triggerOf(rowOf(live, fourNoStep, now))).toBe("4 comparisons with 0 promotions");
+
+    const pausedLog = [
+      opening(),
+      event(1, "build.started", { session: "b-1" }),
+      event(2, "campaign.word", {
+        word: "pause",
+        why: "--ablation (4 comparisons, 0 promotions)",
+        after: "ablation",
+      }),
+      event(3, "build.finished", { session: "b-1", ended: "stopped" }),
+    ];
+    const pausedRow = rowOf(live, pausedLog, now);
+    expect(pausedRow.ablationPaused).toBe(true);
+    expect(triggerOf(pausedRow)).toBe("ablation pause");
+    expect(openingOf({ ...live, ablationPaused: true }, "ablation pause", [])[0]).toBe(
+      "step: open · ablation pause",
+    );
+
+    const endedAfterPause = [...pausedLog, event(4, "campaign.ended", { ending: "stop" })];
+    expect(rowOf({ ...live, live: false }, endedAfterPause, now).ablationPaused).toBe(false);
+    expect(triggerOf(rowOf({ ...live, live: false }, endedAfterPause, now))).toBeNull();
+    const draftedAfterPause = [...pausedLog, event(4, "draft.started", { session: "d-2" })];
+    expect(rowOf(live, draftedAfterPause, now).ablationPaused).toBe(false);
   });
 
   it("opens on a run that closed after a comparison, and not on one that never compared", () => {
@@ -216,14 +264,13 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
     expect(nextOf(quiet, { root: join(root, "quiet") })[0]).toStartWith("step: synthesise");
   });
 
-  it("closes cleanly with Pull request: none when vetting leaves no code repair", () => {
+  it("closes cleanly with Pull request: none without levers.md or cross-domain.md", () => {
     const root = scratch();
     const dir = seedIteration(root, {
       overview: "REFUSALS BY CHECK (lane 1): 0\n",
       plan: [
         "# Plan",
-        "Reads `cross-domain.md`; considers E1, B1, H3.",
-        "Pull request: none — all findings refuted",
+        "- Pull request: none — all findings refuted",
         "## Intentionally opposed",
         "- none",
       ].join("\n"),
@@ -231,6 +278,128 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
     expect(nextOf(dir, { root, campaigns: [], lengthOf: () => 10 })[0]).toBe(
       "step: done · no code change (see plan.md)",
     );
+  });
+
+  it("supports bulleted 1-2 compartment PRs, canonical predictions/<run>.md inline outcomes, and 0-promo jobstat outside skip", () => {
+    const planText = "# Plan\n- **Pull requests**: #101, #102\n## Intentionally opposed\n- none\n";
+    expect(pullsOf(planText)).toEqual([101, 102]);
+    expect(pullsOf("Pull request: none — superseded by #199\n")).toEqual([]);
+    expect(noPullOf("Pull request: none — superseded by #199\n")).toBe(true);
+    expect(noPullOf("```\nPull request: none — template\n```\n")).toBe(false);
+    expect(pullsOf("Pull request: #101 (reverts #88)\n")).toEqual([101]);
+    expect(madeBy(planText, "", "buffer-fresh-opus-forkedPR101-x")).toBe(false);
+    expect(madeBy(planText, "", "buffer-fresh-opus-forkedPR102-x")).toBe(true);
+
+    const root = scratch();
+    const dir = join(root, "2026-12-07-jobstat-demo");
+    const run = "jobstat-fresh-opus-forkedPR100-x";
+    mkdirSync(join(dir, "lanes"), { recursive: true });
+    mkdirSync(join(root, "predictions"), { recursive: true });
+    writeFileSync(join(dir, "iteration.json"), JSON.stringify({ opened: at(0), runs: [run], protocol: 2 }));
+    writeFileSync(join(dir, "investigation.json"), JSON.stringify({ logs: [`/tmp/${run}/log.jsonl`] }));
+    writeFileSync(
+      join(dir, "shared-instructions.md"),
+      "## Prior state\nfilled\n## Campaigns under review\nfilled\n## Notes\nfilled\n",
+    );
+    writeFileSync(
+      join(dir, "record.md"),
+      checkedStepsOf([run])
+        .map((words) => `## ${words.join(" ")}\nread at 2026-12-07T00:00Z, exit 0\n`)
+        .join("\n"),
+    );
+    writeFileSync(join(dir, "lanes", "01-report.md"), "Lane 1 report\nno finding\n");
+    writeFileSync(
+      join(dir, "launch.json"),
+      JSON.stringify({
+        sessions: [{ name: "s1", task: "t", ownedPaths: [join(dir, "lanes", "01-report.md")] }],
+      }),
+    );
+    writeFileSync(join(dir, "synthesis.md"), "# Synthesis\n");
+    writeFileSync(join(dir, "reports.md"), "# Reports\n");
+    writeFileSync(
+      join(root, "predictions", `${run}.md`),
+      [
+        "| id | PR | group | claim | refuted if | outcome |",
+        "| --- | --- | --- | --- | --- | --- |",
+        "| P1 | #100 | first | holds | fails | confirmed |",
+        "",
+        "Log events at resolution: 42",
+      ].join("\n"),
+    );
+    writeFileSync(join(root, "predictions", "outcomes-other.md"), "## Carried\n- other:P9\n");
+    expect(carriedIn(root, dir).some((entry) => entry.run.startsWith("outcomes-"))).toBe(false);
+    writeFileSync(
+      join(dir, "vetting.md"),
+      [
+        "| id | finding | lanes | standing | owner | importance | verdict | fate |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| vet-1 | P1 clean | 1 | new | `src/kernel/verify.ts` | I3 | refuted | none |",
+      ].join("\n"),
+    );
+    writeFileSync(join(dir, "plan.md"), planText);
+    const fork = "jobstat-fresh-opus-forkedPR102-x";
+    writeFileSync(
+      join(root, "predictions", `${fork}.md`),
+      "| id | PR | group | claim | refuted if | outcome |\n| --- | --- | --- | --- | --- | --- |\n| P2 | #102 | first | ok | fails | pending |\n",
+    );
+
+    expect(nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 0 })[0]).toBe(
+      `step: done · #101, #102 measured by ${fork}`,
+    );
+    expect(
+      nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 1 })[0],
+    ).toStartWith("step: outside ·");
+  });
+
+  it("raises domain circuit breaker only on >= 2 consecutive newest finished/ablation-paused 0-promo runs with >= 6 comparisons", () => {
+    const mk = (
+      name: string,
+      opened: number,
+      promotions: number,
+      compared: number,
+      opts: { live?: boolean; ending?: string | null; ablationPaused?: boolean } = {},
+    ) => ({
+      row: {
+        name,
+        host: "here",
+        live: opts.live ?? false,
+        promotions,
+        compared,
+        allTied: false,
+        ending: opts.ending ?? "stop",
+        hours: 8,
+        ablationPaused: opts.ablationPaused ?? false,
+      },
+      opened,
+    });
+    expect(
+      domainBreakers([
+        mk("jobstat-fresh-opus-r1-x", 1000, 1, 3),
+        mk("jobstat-fresh-opus-r2-x", 2000, 0, 3),
+        mk("jobstat-fresh-opus-r3-x", 3000, 0, 3, { live: true, ablationPaused: true }),
+        mk("buffer-fresh-opus-b1-x", 3000, 1, 2),
+      ]),
+    ).toEqual([
+      "breaker · jobstat · 0 promotions across newest 2 finished runs (6 comparisons): halt launches until structural overhaul or §3 decision",
+    ]);
+    expect(
+      domainBreakers([
+        mk("jobstat-fresh-opus-r2-x", 2000, 0, 3),
+        mk("jobstat-fresh-opus-r3-x", 3000, 0, 3, { live: true }),
+      ]),
+    ).toEqual([]);
+    expect(
+      domainBreakers([
+        mk("jobstat-fresh-opus-r2-x", 2000, 0, 3, { ending: "environment" }),
+        mk("jobstat-fresh-opus-r3-x", 3000, 0, 3),
+      ]),
+    ).toEqual([]);
+    expect(
+      domainBreakers([mk("jobstat-fresh-opus-r2-x", 2000, 0, 3), mk("jobstat-fresh-opus-r3-x", 3000, 1, 3)]),
+    ).toEqual([]);
+    expect(
+      domainBreakers([mk("jobstat-fresh-opus-r2-x", 2000, 0, 2), mk("jobstat-fresh-opus-r3-x", 3000, 0, 3)]),
+    ).toEqual([]);
   });
 
   it("excludes parent predictions retired under ## Intentionally opposed from carryOf and normalizes legacy outcomes", () => {

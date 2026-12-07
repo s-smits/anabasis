@@ -41,7 +41,7 @@ path	count
 .claude/skills/repository-practice/scripts/direction.ts	1
 .claude/skills/repository-practice/scripts/preflight.ts	7
 .claude/skills/run-improvement-campaign/scripts/until.ts	3
-.claude/skills/run-improvement-campaign/scripts/wri2p2.ts	34
+.claude/skills/run-improvement-campaign/scripts/wri2p2.ts	1
 .claude/skills/stack-pr/scripts/republish.ts	7
 .claude/skills/stack-pr/scripts/stack.ts	1
 .claude/skills/system-audit/scripts/recent.ts	4
@@ -258,7 +258,7 @@ test/wri-selection.test.ts	4
 test/wri-source-flags.test.ts	2
 test/wri-tasks.test.ts	5
 test/wri-walls.test.ts	16
-test/wri2p2-script.test.ts	9
+test/wri2p2-script.test.ts	8
 tools/eval/accept.ts	1
 tools/eval/draft.ts	1
 tools/eval/examine.ts	1

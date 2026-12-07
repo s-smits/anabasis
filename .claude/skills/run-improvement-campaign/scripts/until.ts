@@ -7,9 +7,8 @@
  */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
-import { ABLATION_AFTER, PAUSE } from "#src/campaign/signal.ts";
+import { isAblationPaused } from "#src/campaign/signal.ts";
 import { type EventKind, isKind, type LogEvent } from "#src/kernel/log.ts";
-import { unfinished } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { PROMOTED, REPORTED, TRIGGER_AT } from "#tools/runs/summary.ts";
@@ -47,21 +46,7 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
   const count = events.filter(({ kind }) => kind === bound?.kind).length;
   const opened = events.find(({ kind }) => kind === "campaign.opened")?.at;
   const since = opened === undefined ? null : (now - Date.parse(opened)) / HOUR_MS;
-  const ablationAt = events.findLastIndex(
-    ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
-  );
-  const ablationPaused =
-    ablationAt !== -1 &&
-    !events
-      .slice(ablationAt + 1)
-      .some(
-        ({ kind }) =>
-          kind === "campaign.opened" ||
-          kind === "comparison.started" ||
-          kind === "build.started" ||
-          kind === "exam.started",
-      ) &&
-    !unfinished(events).some(({ of }) => of === "build" || of === "exam");
+  const ablationPaused = isAblationPaused(events);
   const why = [
     bound !== null && count >= bound.count ? `${String(bound.count)} ${bound.kind}` : null,
     events.at(-1)?.kind === "campaign.ended" ? "an ending before any bound" : null,

@@ -472,8 +472,19 @@ export const rowsOf = (text: string, head: string): string[][] =>
 
 export const idsOf = (text: string): string[] => rowsOf(text, "id").map(([id = ""]) => id);
 
-export const outcomesOf = (text: string): Map<string, string> =>
-  new Map(rowsOf(text, "id").map(([id = "", outcome = ""]) => [id, normalizeOutcome(outcome)]));
+export function outcomesOf(text: string): Map<string, string> {
+  const entries = tablesOf(text)
+    .filter(({ header }) => header[0] === "id")
+    .flatMap(({ header, rows }) => {
+      const col = header.indexOf("outcome");
+      const at = col === -1 ? 1 : col;
+      return rows
+        .map((cells) => cells.map(stripTicks))
+        .filter(([first]) => first !== "")
+        .map(([id = "", ...rest]) => [id, normalizeOutcome(rest[at - 1] ?? "")] as const);
+    });
+  return new Map(entries);
+}
 
 const carriedOf = (predictions: string): ReadonlySet<string> =>
   new Set(
@@ -629,9 +640,32 @@ export function carryOf(
   return { owed: required, missing: required.filter((token) => !carried.has(token)) };
 }
 
+const PULL_LINE = /^[-*\s]*\*?\*?Pull requests?\*?\*?:\*?\*?\s*(.+)$/gmu;
+const LEADING_PULLS = /^#\d+(?:\s*,\s*#\d+)*/u;
+
+export function pullsOf(plan: string): number[] {
+  const nums: number[] = [];
+  for (const match of stripNonProse(plan).matchAll(PULL_LINE)) {
+    const rest = (match[1] ?? "").trim();
+    if (/^none\b/iu.test(rest)) continue;
+    const head = LEADING_PULLS.exec(rest)?.[0];
+    if (head === undefined) continue;
+    for (const [, digits] of head.matchAll(/#(\d+)/gu)) {
+      const value = Number(digits);
+      if (!nums.includes(value)) nums.push(value);
+    }
+  }
+  return nums;
+}
+
+export function noPullOf(plan: string): boolean {
+  return [...stripNonProse(plan).matchAll(PULL_LINE)].some((match) =>
+    /^none\b.*\S/iu.test((match[1] ?? "").trim()),
+  );
+}
+
 export function pullOf(plan: string): number | null {
-  const named = /^Pull request: #(\d+)/mu.exec(plan)?.[1];
-  return named === undefined ? null : Number(named);
+  return pullsOf(plan).at(-1) ?? null;
 }
 
 export function sectionOf(text: string, heading: string): string[] | null {
@@ -663,8 +697,24 @@ function ledgerFolders(root: string, dir: string): string[] {
   return [...new Set([dir, ...cycles])];
 }
 
-export const carriedIn = (root: string, dir: string): Carried[] =>
-  ledgerFolders(root, dir)
+export function predictionFiles(root: string, dir: string, run: string): string[] {
+  const canonical = join(root, "predictions", `${run}.md`);
+  const legacy = ledgerFiles(root, dir, `predictions-${run}.md`);
+  const direct = [...new Set([...(existsSync(canonical) ? [canonical] : []), ...legacy])];
+  if (direct.length > 0 || !existsSync(root)) return direct;
+  return readdirSync(root)
+    .filter((entry) => DATED.test(entry))
+    .map((entry) => join(root, entry, `predictions-${run}.md`))
+    .filter((path) => existsSync(path));
+}
+
+export function predictionOf(root: string, dir: string, run: string): string | null {
+  const found = predictionFiles(root, dir, run);
+  return found.length === 1 ? (found[0] ?? null) : null;
+}
+
+export const carriedIn = (root: string, dir: string): Carried[] => {
+  const fromLegacy = ledgerFolders(root, dir)
     .filter((folder) => existsSync(folder) && statSync(folder).isDirectory())
     .flatMap((folder) =>
       readdirSync(folder)
@@ -674,6 +724,18 @@ export const carriedIn = (root: string, dir: string): Carried[] =>
           tokens: carriedOf(readFileSync(join(folder, file), "utf8")),
         })),
     );
+  const shared = join(root, "predictions");
+  const fromShared =
+    existsSync(shared) && statSync(shared).isDirectory()
+      ? readdirSync(shared)
+          .filter((file) => file.endsWith(".md") && !file.startsWith("outcomes-"))
+          .map((file) => ({
+            run: file.replace(/^predictions-/u, "").slice(0, -".md".length),
+            tokens: carriedOf(readFileSync(join(shared, file), "utf8")),
+          }))
+      : [];
+  return [...fromLegacy, ...fromShared];
+};
 
 export function ledgerOf(root: string, dir: string, file: string): string | null {
   const found = ledgerFiles(root, dir, file);

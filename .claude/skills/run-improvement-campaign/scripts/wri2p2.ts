@@ -2,12 +2,8 @@
 /**
  * WRI2P2 iteration driver (`run-improvement-campaign/SKILL.md`): reads campaign logs and
  * investigation ledgers and prints one actionable step at a time; it never pauses, launches or
- * merges. With no verb or `due [<part>...] [--days 2]`, per-promotion checkpoints (`decide` at 1–4,
- * the `pause` ceiling at 5, non-promotion triggers at 0), honouring `pause:<run>` rows of cycle and
- * investigation `deviations.md` (`deferredBy`); `open <name>[,<name>...] [--out <dir>]` opens
- * campaigns as equals (`iteration.json`); `next <dir>` prints the first owed gate, skipping
- * untriggered isolated lanes and accepting `Pull request: none — <reason>`; `ledger <dir>` prints
- * the derived views (`tools/wri/findings.ts`).
+ * merges. Supports `due [<part>...] [--days 2]`, `open <name>[,<name>...] [--out <dir>]`,
+ * `next <dir>`, and `ledger <dir>`.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName, lastAt } from "#skills/main/logs.ts";
@@ -22,13 +18,14 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { CODE_TREES } from "#tools/campaign/campaign.ts";
-import { stillRunning, lastLaunch } from "#tools/runs/receipt.ts";
 import { envRunsFile } from "#tools/runs/host-config.ts";
+import { lastLaunch, stillRunning } from "#tools/runs/receipt.ts";
 import {
+  domainOf,
   HERE,
   isCampaign,
   logEvents,
@@ -50,15 +47,9 @@ import {
   triggerOf,
 } from "#tools/runs/summary.ts";
 import {
-  catalogueText,
-  confirmedIn,
-  lanesOf,
-  missingRecordSections,
-  RECORD,
-  recordStep,
-  vettingFaults,
   carriedIn,
   carryOf,
+  confirmedIn,
   cycleViewOf,
   droppedOf,
   idsOf,
@@ -66,41 +57,46 @@ import {
   ledgerFiles,
   ledgerOf,
   madeBy,
+  missingRecordSections,
   names,
+  noPullOf,
   notDoneOf,
   OUTSIDE,
   outsideOf,
   pendingOutsideReads,
-  pullOf,
+  predictionFiles,
+  predictionOf,
+  pullsOf,
+  RECORD,
+  recordStep,
   rowsOf,
   sectionOf,
   stillMissingOf,
+  tablesOf,
   unresolvedOf,
+  vettingFaults,
 } from "#tools/wri/findings.ts";
-import { INVESTIGATION, OVERVIEW, REPORTS, SHARED, SYNTHESIS, VETTING, WRI } from "#tools/wri/index.ts";
-import { blankSections, reportPath } from "#tools/wri/investigation.ts";
+import { INVESTIGATION, REPORTS, SHARED, SYNTHESIS, VETTING, WRI } from "#tools/wri/index.ts";
+import { blankSections } from "#tools/wri/investigation.ts";
 
-const ACROSS = "cross-domain.md";
 const MARKER = "iteration.json";
 const PLAN = "plan.md";
 const PROTOCOL = 2;
 const DEVIATIONS = "deviations.md";
-/** The row of `deviations.md` that passes every gate of the forks' ledgers at once. */
 const FORKS = "forks";
-const LEVERS = join(import.meta.dir, "..", "references", "levers.md");
+const BREAKER = { runs: 2, comparisons: 6 } as const;
 const USAGE = `usage: bun ${DRIVER} [due] [<part> ...] [--days 2] | open <name>[,<name>] [--out <dir>] | next <dir> | ledger <dir>`;
 const OPTIONS = { days: "int", out: "abs" } as const;
 const STEP = /^step: (?<name>[a-z]+)(?: · (?<rest>.*))?$/u;
 const QUIET = new Set(["", "run", "kept", "waits", "done"]);
 const OPPOSED =
-  '"## Intentionally opposed" with at least one line ("none" counts): what stays missing on purpose, each as a trade-off, what leaving it out buys, what it costs and why (a trade-off of AGENTS.md section 1, a principle or the operator\'s word)';
-/** A plan that explicitly closes with no code repair (`Pull request: none — <reason>`). */
-const NO_PULL = /^Pull request:\s*none\b.*\S/mu;
+  '"## Intentionally opposed" with at least one line ("none" counts): what stays missing on purpose, each as a trade-off, what leaving it out buys, what it costs and why';
 
 type Row = Progress & { readonly name: string; readonly host: string };
 
 interface Standing {
   readonly row: Row;
+  readonly opened: number;
   readonly last: number;
   readonly commit: string | null;
   readonly dir: string | null;
@@ -109,24 +105,19 @@ interface Standing {
 
 interface Gate {
   readonly step: string;
-  /** The one it is printed under first: its own (`<step>:<run>` for a gate of one run's ledgers),
-   *  its step's, then its group's. None passes `done`. */
   readonly keys: readonly string[];
-  /** Null once it is met; else what follows `step: <step> · `, then any lines after that one. */
   readonly owed: () => readonly string[] | null;
 }
 
-/** The cycles' folder (`.ana/wri/`), the campaigns this machine reads, among which a pull request's
- *  forks are found, and each run's log length, or null where this machine cannot read it. */
 interface Known {
   readonly root?: string;
   readonly campaigns?: readonly string[];
   readonly lengthOf?: (run: string) => number | null;
+  readonly promotionsOf?: (run: string) => number | null;
 }
 type Where = Required<Known> & { readonly dir: string };
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
-
 const marked = (dir: string) => existsSync(join(dir, MARKER));
 const fixed = (dir: string) =>
   marked(dir) && (parseJsonAs<{ protocol?: number }>(read(join(dir, MARKER))).protocol ?? 1) >= PROTOCOL;
@@ -138,8 +129,6 @@ function runsOf(dir: string): string[] {
 
 function investigations(root: string): { dir: string; names: string[] }[] {
   if (!existsSync(root)) return [];
-  // Folders are named `2026-11-07-…` and `20261101-…` alike, so a name's order is not its age, and a
-  // lane's own investigation never takes a run's step from the iteration that reads it.
   return readdirSync(root)
     .filter((entry) => existsSync(join(root, entry, INVESTIGATION)))
     .map((entry) => join(root, entry))
@@ -149,23 +138,6 @@ function investigations(root: string): { dir: string; names: string[] }[] {
 }
 
 const manifests = (dir: string) => readdirSync(dir).filter((file) => /^launch(-\d+)*\.json$/u.test(file));
-/** The lanes that run alone, from the catalogue, so a renumbering moves the gate with it. */
-const LONE_LANES = lanesOf(catalogueText()).filter(({ isolated }) => isolated);
-
-/** Isolated lanes triggered in `overview.md` (or every isolated lane where it is absent) that no
- *  manifest session in `dir` has claimed yet. */
-function missingIsolated(dir: string): readonly number[] {
-  const overview = read(join(dir, OVERVIEW));
-  const needed =
-    overview === ""
-      ? LONE_LANES.map(({ number }) => number)
-      : LONE_LANES.filter(({ number, triggers }) =>
-          triggers.some((name) => overview.includes(`${name} (lane ${String(number)}):`)),
-        ).map(({ number }) => number);
-  if (needed.length === 0) return [];
-  const ran = new Set(sessionsIn(dir).flatMap(({ ownedPaths = [] }) => ownedPaths));
-  return needed.filter((lane) => !ran.has(reportPath(dir, lane)));
-}
 
 const sessionsIn = (dir: string) =>
   manifests(dir).flatMap(
@@ -175,27 +147,31 @@ const sessionsIn = (dir: string) =>
       ).sessions,
   );
 
-/** "" for each it has not got, and for both where its predictions are in two folders, which its own
- *  predictions gate names. */
+const hasInlineOutcomes = (predictions: string) =>
+  tablesOf(predictions).some(({ header }) => header[0] === "id" && header.includes("outcome"));
+
+function outcomesTextFor(path: string, run: string, predictions: string): string {
+  if (path === "") return "";
+  const beside = join(dirname(path), `outcomes-${run}.md`);
+  if (existsSync(beside)) return read(beside);
+  return hasInlineOutcomes(predictions) ? predictions : "";
+}
+
 function ledgersOf(root: string, dir: string, name: string) {
-  const path = ledgerOf(root, dir, `predictions-${name}.md`);
-  const outcomes = path === null ? "" : read(join(dirname(path), `outcomes-${name}.md`));
-  return { name, predictions: read(path ?? ""), outcomes };
+  const path = predictionOf(root, dir, name) ?? "";
+  const predictions = read(path);
+  return { name, predictions, outcomes: outcomesTextFor(path, name, predictions) };
 }
 
-/** What the outcomes ledger of `run` has left to resolve (`unresolvedOf`), with its rows of the
- *  group `outside` against the run's row in `outside-reads.md`. */
 function outcomesOwed({ root, dir, lengthOf }: Where, run: string, path: string): string[] | null {
+  const predictions = read(path);
   const beside = path === "" ? "" : join(dirname(path), `outcomes-${run}.md`);
-  const ledgers = { predictions: read(path), outcomes: read(beside), events: lengthOf(run) };
+  const target = existsSync(beside) || !hasInlineOutcomes(predictions) ? beside : path;
+  const ledgers = { predictions, outcomes: outcomesTextFor(path, run, predictions), events: lengthOf(run) };
   const parts = unresolvedOf(ledgers, outsideOf(root, dir).get(run), path);
-  return parts.length === 0 ? null : [`${beside}: ${parts.join("; ")}`];
+  return parts.length === 0 ? null : [`${target}: ${parts.join("; ")}`];
 }
 
-/**
- * In its `## Carried` section, each id the iterations that made it (`madeBy`) did not hold, as
- * `<run>:<id>`. A run no iteration made owes nothing.
- */
 function carryOwed({ root }: Where, run: string, path: string): string[] | null {
   const parents = investigations(root)
     .filter(({ dir }) => madeBy(read(join(dir, PLAN)), read(join(dir, DEVIATIONS)), run))
@@ -211,36 +187,32 @@ function carryOwed({ root }: Where, run: string, path: string): string[] | null 
       ];
 }
 
-/** What an iteration's plan owes the predictions it writes itself: each id of its own `id` tables
- *  named in a fork's `predictions-<run>.md` or under its `## Not done`. */
 function planOwed({ root, dir }: Where, plan: string, forks: readonly string[]): string[] | null {
-  const taken = [
-    ...forks.map((fork) => read(ledgerOf(root, dir, `predictions-${fork}.md`) ?? "")),
-    ...notDoneOf(plan),
-  ].join("\n");
+  const taken = [...forks.map((fork) => read(predictionOf(root, dir, fork) ?? "")), ...notDoneOf(plan)].join(
+    "\n",
+  );
   const absent = idsOf(plan).filter((id) => !names(taken, id));
   return absent.length === 0
     ? null
     : [
-        `${join(dir, PLAN)} predicts ${absent.join(", ")}, which no fork's predictions file names: write each into a fork's predictions-<run>.md, or under the plan's "## Not done" with why no run reads it`,
+        `${join(dir, PLAN)} predicts ${absent.join(", ")}, which no fork's predictions file names: write each into a fork's predictions file, or under the plan's "## Not done" with why no run reads it`,
       ];
 }
 
 function runGates(where: Where, run: string, group: readonly string[] = []): Gate[] {
-  const file = `predictions-${run}.md`;
-  // Two copies of the ledger hold every gate of the run, so none reads a copy by listing order and a
-  // deviation passes the conflict only at the gate it names.
   const gate = (step: string, owed: (predictions: string) => readonly string[] | null): Gate => ({
     step,
     keys: [`${step}:${run}`, step, ...group],
     owed: () => {
-      const found = ledgerFiles(where.root, where.dir, file);
-      return found.length > 1 ? [`${file} is in ${found.join(" and ")}: keep one`] : owed(found[0] ?? "");
+      const found = predictionFiles(where.root, where.dir, run);
+      return found.length > 1
+        ? [`predictions for ${run} exist in ${found.join(" and ")}: keep one`]
+        : owed(found[0] ?? "");
     },
   });
   return [
     gate("predictions", (path) => {
-      const absent = `${run} has no ${file}: write it in its cycle's folder under ${where.root}, marked as written after its launch`;
+      const absent = `${run} has no predictions file: write ${join(where.root, "predictions", `${run}.md`)} (marked written after launch)`;
       const empty = `${path} holds no table whose first column is "id"`;
       return path !== "" && idsOf(read(path)).length > 0 ? null : [path === "" ? absent : empty];
     }),
@@ -249,11 +221,9 @@ function runGates(where: Where, run: string, group: readonly string[] = []): Gat
   ];
 }
 
-/** The outside read a jobstat run owes once it has stopped: a row naming it in a cycle's
- *  `outside-reads.md`, scored, skipped or still owed. */
-function outsideGate({ root, dir }: Where, run: string): Gate[] {
-  if (!run.startsWith("jobstat")) return [];
-  const owed = `${run} has no row in ${OUTSIDE} of its cycle's folder under ${root}: read its newest promoted reference on the eight tasks beside a fresh Starter (run-improvement-campaign/references/outside.md), then add the row whose first cell is the run's name, with its scores, "skipped" with lane 8's grade or no promotion, or "owed" with what the read waits for`;
+function outsideGate({ root, dir, promotionsOf }: Where, run: string): Gate[] {
+  if (!run.startsWith("jobstat") || promotionsOf(run) === 0) return [];
+  const owed = `${run} has no row in ${OUTSIDE}: evaluate its newest promoted reference on JobBench via runs bench (run-improvement-campaign/references/outside.md) and record scored, skipped (no promotion), or owed`;
   return [
     {
       step: "outside",
@@ -263,12 +233,9 @@ function outsideGate({ root, dir }: Where, run: string): Gate[] {
   ];
 }
 
-/** An id two runs share must be named as `<run>:<id>`, since one bare mention cannot backtrack both. */
 function unvetted({ root, dir }: Where, runs: readonly string[]): string[] | null {
   const text = read(join(dir, VETTING));
-  const ids = runs.map(
-    (run) => [run, idsOf(read(ledgerOf(root, dir, `predictions-${run}.md`) ?? ""))] as const,
-  );
+  const ids = runs.map((run) => [run, idsOf(read(predictionOf(root, dir, run) ?? ""))] as const);
   const shared = (id: string) => ids.filter(([, theirs]) => theirs.includes(id)).length > 1;
   const absent = ids.flatMap(([run, theirs]) =>
     theirs
@@ -282,27 +249,17 @@ function unvetted({ root, dir }: Where, runs: readonly string[]): string[] | nul
       ];
 }
 
-/**
- * Each confirmed vetting row named as `vet-<n>`, `cross-domain.md` named, three levers of
- * `references/levers.md` by id, and what it leaves out on purpose for each run it read. An
- * iteration whose every run kept that section in an older `still-missing-<run>.md` has said it
- * there.
- */
 function unanswered({ root, dir }: Where, runs: readonly string[]): string[] | null {
   const text = read(join(dir, PLAN));
-  const confirmed = confirmedIn(read(join(dir, VETTING)));
-  const levers = rowsOf(read(LEVERS), "#").filter(([id = ""]) => names(text, id)).length;
-  const absent = [...confirmed, ACROSS].filter((token) => !names(text, token));
+  const absent = confirmedIn(read(join(dir, VETTING))).filter((token) => !names(text, token));
   const opposed = (of: string) => (sectionOf(of, "Intentionally opposed") ?? []).length > 0;
   const kept =
     opposed(text) ||
     (runs.length > 0 &&
       runs.every((run) => opposed(read(ledgerOf(root, dir, `still-missing-${run}.md`) ?? ""))));
-  const parts = [
-    absent.length > 0 ? `name ${absent.join(", ")}` : "",
-    levers < 3 ? `name at least three levers by id (${String(levers)} named)` : "",
-    kept ? "" : `add ${OPPOSED}`,
-  ].filter((part) => part !== "");
+  const parts = [absent.length > 0 ? `name ${absent.join(", ")}` : "", kept ? "" : `add ${OPPOSED}`].filter(
+    (part) => part !== "",
+  );
   return parts.length === 0 ? null : [`${join(dir, PLAN)}: ${parts.join("; ")}`];
 }
 
@@ -317,8 +274,9 @@ function gatesOf(where: Where): Gate[] {
   const runs = runsOf(dir);
   const plan = read(at(PLAN));
   const deviations = read(at(DEVIATIONS));
-  const pull = String(pullOf(plan) ?? 0);
-  const noPull = pull === "0" && NO_PULL.test(plan);
+  const pulls = pullsOf(plan);
+  const topPull = pulls.at(-1);
+  const noPull = topPull === undefined && noPullOf(plan);
   const forks = [...new Set([...where.campaigns, ...launchForks(deviations)])].filter((name) =>
     madeBy(plan, deviations, name),
   );
@@ -346,16 +304,6 @@ function gatesOf(where: Where): Gate[] {
           ];
     }),
     gate("record", () => (record.length === 0 ? null : record)),
-    ...only([
-      gate("isolated", () => {
-        const missing = missingIsolated(dir);
-        return missing.length === 0
-          ? null
-          : [
-              `triggered isolated lane(s) (${missing.join(", ")}) run alone after the reports they wait on: build each where its \`Starts from\` paragraph opens it (isolated lane 20 only where lane 17 left a check undecided) with${wri("lanes", ` --lanes ${missing.join(",")}`).slice(1)} and launch it alone, or record why not in ${at(DEVIATIONS)} as "| isolated | <reason> |"`,
-            ];
-      }),
-    ]),
     present(
       "synthesise",
       SYNTHESIS,
@@ -374,23 +322,14 @@ function gatesOf(where: Where): Gate[] {
         const faults = fixed(dir) ? vettingFaults(read(at(VETTING)), read(at(REPORTS))) : [];
         return faults.length === 0 ? null : [`${at(VETTING)}: ${faults.join("; ")}`];
       }),
-      present(
-        "across",
-        ACROSS,
-        `one read-only wri-lane session reads the vetted investigations of the other domains (the newest 5 to 10, none from before the previous minor release) beside ${at(VETTING)}, and writes ${at(ACROSS)}: for each confirmed problem, whether those domains show it and whether an earlier investigation's fix for it should have held here; for each candidate fix, what it changes there and how to keep that intact`,
-      ),
     ]),
-    present(
-      "plan",
-      PLAN,
-      `repairs and tunings in ${at(PLAN)}, each lever of references/levers.md the run selects a row`,
-    ),
+    present("plan", PLAN, `keep-or-revert verdict plus 1-2 urgent compartment overhaul plan in ${at(PLAN)}`),
     ...only([gate("plan", () => unanswered(where, runs))]),
     gate("implement", () =>
-      pull !== "0" || noPull
+      topPull !== undefined || noPull
         ? null
         : [
-            `one pull request on the top of the stack, then name it in plan.md as "Pull request: #N" (or "Pull request: none — <reason>" when vetting leaves no code repair)`,
+            `land 1-2 stacked compartment PR(s) (or revert PR) at stack top and name them in plan.md as "Pull request: #N" / "Pull requests: #A, #B" (or "Pull request: none — <reason>")`,
           ],
     ),
     ...(noPull
@@ -399,10 +338,14 @@ function gatesOf(where: Where): Gate[] {
           gate("launch", () =>
             forks.length > 0
               ? null
-              : [
-                  `take each run's name from the dry run, write its predictions-<run>.md in the cycle's folder (a "## Carried" section for what this iteration did not hold), then fork at #${pull}'s head on the host and login with room`,
-                  `  bun run runs fresh <pack> --at <#${pull} head> --as forkedPR${pull} --yes`,
-                ],
+              : topPull === undefined
+                ? [
+                    `implement step was passed without a pull request number; record launch forks in ${DEVIATIONS}`,
+                  ]
+                : [
+                    `dry-run, write ${join(where.root, "predictions", "<run>.md")} with precondition-free keep-or-revert bars, then fork at #${String(topPull)}'s head with --ablation`,
+                    `  bun run runs fresh <pack> --ablation --at <#${String(topPull)} head> --as forkedPR${String(topPull)} --yes`,
+                  ],
           ),
           ...only(
             forks.flatMap((fork) => runGates(where, fork, [FORKS]).filter(({ step }) => step !== "outcomes")),
@@ -413,26 +356,25 @@ function gatesOf(where: Where): Gate[] {
       step: "done",
       keys: [],
       owed: () => [
-        noPull ? "no code change (see plan.md)" : `#${pull} is measured by ${forks.join(", ")}`,
+        noPull
+          ? "no code change (see plan.md)"
+          : `${pulls.map((num) => `#${String(num)}`).join(", ")} measured by ${forks.join(", ")}`,
         ...unread(),
       ],
     },
   ];
 }
 
-/** The first gate owed that no row of its `deviations.md` passes, then each deviation passed on the
- *  way, with its reason. */
 export function nextOf(dir: string, known: Known = {}): string[] {
   if (!existsSync(join(dir, INVESTIGATION))) return [`step: open · no investigation in ${dir}`];
-  const { root = dirname(dir), campaigns = [], lengthOf = () => null } = known;
+  const { root = dirname(dir), campaigns = [], lengthOf = () => null, promotionsOf = () => null } = known;
   const deviated = new Map(
     rowsOf(read(join(dir, DEVIATIONS)), "step").map(([step = "", reason = ""]) => [step, reason] as const),
   );
   const passed = new Set<string>();
-  for (const { step, keys, owed } of gatesOf({ root, campaigns, lengthOf, dir })) {
+  for (const { step, keys, owed } of gatesOf({ root, campaigns, lengthOf, promotionsOf, dir })) {
     const lines = owed();
     if (lines === null) continue;
-    // A row with no reason records no judgment, so it passes nothing.
     const key = keys.find((each) => (deviated.get(each) ?? "") !== "");
     if (key === undefined) {
       const [rest = "", ...more] = lines;
@@ -443,20 +385,34 @@ export function nextOf(dir: string, known: Known = {}): string[] {
   return [...passed];
 }
 
-/** How long each campaign `among` holds by a name is now, or null for one it does not hold or that
- *  may still write its log (`stillRunning`), whose log grows on every look and would reopen its
- *  unreached and pending rows at each `next`. */
-function lengthsIn(among: readonly Run[], running: () => readonly Running[] = processes): Where["lengthOf"] {
+function logMetricsIn(among: readonly Run[], running: () => readonly Running[] = processes) {
   const lengths = new Map<string, number | null>();
+  const promos = new Map<string, number | null>();
   let looked: readonly Running[] | undefined;
-  return (name) => {
-    if (!lengths.has(name)) {
-      const run = among.find((each) => isCampaign(each) && each.name === name);
-      looked ??= running();
-      const events = () => wholeLines(run?.path ?? "").split("\n").length - 1;
-      lengths.set(name, run === undefined || stillRunning(run, looked) ? null : events());
+  const readMetrics = (name: string) => {
+    if (lengths.has(name)) return;
+    const run = among.find((each) => isCampaign(each) && each.name === name);
+    looked ??= running();
+    if (run === undefined) {
+      lengths.set(name, null);
+      promos.set(name, null);
+      return;
     }
-    return lengths.get(name) ?? null;
+    const text = wholeLines(run.path);
+    lengths.set(name, stillRunning(run, looked) ? null : text.split("\n").length - 1);
+    const promoted = (text.match(/"kind":"harness\.promoted"/gu) ?? []).length;
+    const reverted = (text.match(/"kind":"harness\.reverted"/gu) ?? []).length;
+    promos.set(name, Math.max(0, promoted - reverted));
+  };
+  return {
+    lengthOf: (name: string) => {
+      readMetrics(name);
+      return lengths.get(name) ?? null;
+    },
+    promotionsOf: (name: string) => {
+      readMetrics(name);
+      return promos.get(name) ?? null;
+    },
   };
 }
 
@@ -465,18 +421,16 @@ const wriRoot = (repo: string) => join(mainTree(repo), ".ana", "wri");
 const knownIn = (repo: string, known: readonly Run[], running: () => readonly Running[] = processes) => {
   let looked: readonly Running[] | undefined;
   const once = () => (looked ??= running());
+  const metrics = logMetricsIn(known, once);
   return {
     root: wriRoot(repo),
     campaigns: known.filter(isCampaign).map(({ name }) => name),
-    lengthOf: lengthsIn(known, once),
+    ...metrics,
     liveOf: (name: string) =>
       known.some((run) => isCampaign(run) && run.name === name && stillRunning(run, once())),
   };
 };
 
-/** What `reader` says of the log at `path`, or null where the log has gone since the registry
- *  listed it, as a test suite's campaigns do within seconds. A log that is there and cannot be read
- *  throws. */
 function held<T>(path: string, reader: (path: string) => T): T | null {
   try {
     return reader(path);
@@ -494,7 +448,7 @@ const movedIn = (
   parts: readonly string[] = [],
 ) =>
   known
-    .filter((run) => isCampaign(run) && run.seed !== true)
+    .filter((run) => isCampaign(run) && run.seed !== true && !run.name.startsWith("test-"))
     .filter((run) => parts.length === 0 || parts.some((part) => run.name.includes(part)))
     .flatMap((run) => {
       const last = held(run.path, lastAt);
@@ -516,10 +470,14 @@ export const deferredBy = (
         step === `pause:${name}` && reason !== "" && (promotions === 0 || reason.includes(trigger)),
     )?.[1] ?? null;
 
-/** `run`, `decide` (promotions 1–4), `pause` (ceiling 5 or non-promotion), `waits`, `kept`, or
- *  `open` once stopped. */
 export function openingOf(
-  row: { readonly name: string; readonly host: string; readonly live: boolean; readonly promotions?: number },
+  row: {
+    readonly name: string;
+    readonly host: string;
+    readonly live: boolean;
+    readonly promotions?: number;
+    readonly ablationPaused?: boolean;
+  },
   trigger: string | null,
   running: readonly Running[],
   kept: string | null = null,
@@ -528,8 +486,9 @@ export function openingOf(
   if (trigger === null) {
     return [row.live && turns !== null ? `step: run · its clock trigger turns at ${turns}` : "step: run"];
   }
-  const command = `  ${openingCommand(row, row.host === HERE ? "" : `on ${row.host} `)}`;
-  if (!row.live) return [`step: open · ${trigger}`, command];
+  const rested = !row.live || row.ablationPaused === true;
+  const command = `  ${openingCommand({ name: row.name, live: !rested }, row.host === HERE ? "" : `on ${row.host} `)}`;
+  if (rested) return [`step: open · ${trigger}`, command];
   const waiting = waiters(row.name, running);
   const holders = running.filter(({ pid }) => waiting.includes(pid));
   if (holders.some(({ args }) => args.includes("pause"))) {
@@ -558,6 +517,34 @@ export function openingOf(
   return [`step: pause · ${trigger}; ${note}`, command];
 }
 
+export function domainBreakers(standing: readonly Pick<Standing, "row" | "opened">[]): string[] {
+  const byDomain = new Map<string, Pick<Standing, "row" | "opened">[]>();
+  for (const item of standing) {
+    const rested = !item.row.live || item.row.ablationPaused === true;
+    const clean = item.row.ending !== "environment" && item.row.ending !== "exam";
+    if (!rested || !clean || item.row.compared === 0) continue;
+    const domain = domainOf(item.row.name);
+    byDomain.set(domain, [...(byDomain.get(domain) ?? []), item]);
+  }
+  const lines: string[] = [];
+  for (const [domain, items] of byDomain) {
+    const ordered = items.toSorted((one, other) => other.opened - one.opened);
+    let streak = 0;
+    let comparisons = 0;
+    for (const { row } of ordered) {
+      if (row.promotions > 0) break;
+      streak += 1;
+      comparisons += row.compared;
+    }
+    if (streak >= BREAKER.runs && comparisons >= BREAKER.comparisons) {
+      lines.push(
+        `breaker · ${domain} · 0 promotions across newest ${String(streak)} finished runs (${String(comparisons)} comparisons): halt launches until structural overhaul or §3 decision`,
+      );
+    }
+  }
+  return lines;
+}
+
 function standings(args: CommandArgs, repo: string, known: readonly Run[], parts = args.positionals) {
   const now = Date.now();
   const days = args.int("days") ?? 2;
@@ -570,7 +557,6 @@ function standings(args: CommandArgs, repo: string, known: readonly Run[], parts
   ]);
   const deviations = [...deviationPaths].map((path) => read(path));
   const all = movedIn(known, running, now, days, parts).flatMap(({ run, live }): Standing[] => {
-    // A log can also go between the look at its tail and this read of it.
     const events = held(run.path, logEvents);
     if (events === null) return [];
     const row = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
@@ -587,7 +573,17 @@ function standings(args: CommandArgs, repo: string, known: readonly Run[], parts
           )
         : nextOf(folder.dir, iteration);
     const commit = lastLaunch(run.path)?.commit ?? null;
-    return [{ row, last: Date.parse(events.at(-1)?.at ?? ""), commit, dir: folder?.dir ?? null, step }];
+    const opened = Date.parse(events[0]?.at ?? "");
+    return [
+      {
+        row,
+        opened: Number.isNaN(opened) ? 0 : opened,
+        last: Date.parse(events.at(-1)?.at ?? ""),
+        commit,
+        dir: folder?.dir ?? null,
+        step,
+      },
+    ];
   });
   const shown = all.filter(({ row }) => row.live || row.compared > 0);
   return { shown, silent: all.length - shown.length, moved: all.length, days, now, root: iteration.root };
@@ -607,13 +603,6 @@ function rows(args: CommandArgs, repo: string, known: readonly Run[]): number {
   return 0;
 }
 
-/**
- * A head line, then one line a step owed, a live run's unread trigger first and then the
- * longest-standing, with the command that prints it whole; last, one line a live run still before
- * its trigger with the second its clock turns. Runs sharing a folder's step share its line. A step
- * is timed from the last write under its folder, a closed run's unread trigger from its last event,
- * and one standing `days` or more is only counted.
- */
 export function dueLines(
   standing: readonly Pick<Standing, "row" | "last" | "dir" | "step">[],
   writtenAt: (dir: string) => number,
@@ -627,8 +616,6 @@ export function dueLines(
     if (row.live && name === "run" && rest !== "") turning.push(`run · ${row.name} · ${rest}`);
     if (QUIET.has(name)) continue;
     const command = step.find((line) => line.startsWith("  "))?.trim() ?? `bun ${DRIVER} open ${row.name}`;
-    // A live run's trigger has stood for no time a clock here reads, so it is new: listed first, and
-    // never among those left standing.
     const unread = row.live ? Number.NEGATIVE_INFINITY : last;
     const [since, where] =
       dir === null ? [unread, `${rest} · ${command}`] : [writtenAt(dir), `bun ${DRIVER} next ${dir}`];
@@ -675,10 +662,7 @@ function changedAt(dir: string): number {
   );
 }
 
-/** The files of the code a solve runs (`CODE_TREES`, `package.json`, `bun.lock`) that differ at
- *  `head`, which no run has yet measured. The run's commit is its last launch's receipt, which a
- *  gathered copy carries beside its log. */
-export function unmeasured(repo: string, head: string, { row, commit }: Pick<Standing, "row" | "commit">) {
+function unmeasured(repo: string, head: string, { row, commit }: Pick<Standing, "row" | "commit">) {
   if (commit === null) return `measures · ${row.name} · no launch receipt names its commit`;
   const paths = [...CODE_TREES, "package.json", "bun.lock"];
   const moved = gitMaybe(repo, "diff", "--name-only", commit, head, "--", ...paths);
@@ -694,9 +678,16 @@ export function unmeasured(repo: string, head: string, { row, commit }: Pick<Sta
 
 function due(args: CommandArgs, repo: string, known: readonly Run[]): number {
   const { shown, days, now, root } = standings(args, repo, known, args.positionals.slice(1));
+  const allRecent = standings(args, repo, known, []).shown;
   const head = gitMaybe(repo, "rev-parse", "HEAD") ?? "HEAD";
   for (const line of dueLines(shown, changedAt, now, days)) console.log(line);
-  for (const line of pendingOutsideReads(outsideOf(root))) console.log(line);
+  for (const line of domainBreakers(allRecent)) console.log(line);
+  for (const line of pendingOutsideReads(
+    outsideOf(root),
+    shown.map(({ row }) => row.name),
+  )) {
+    console.log(line);
+  }
   for (const each of shown.filter(({ row }) => row.live)) console.log(unmeasured(repo, head, each));
   return 0;
 }
@@ -704,15 +695,11 @@ function due(args: CommandArgs, repo: string, known: readonly Run[]): number {
 function open(args: CommandArgs, repo: string): number {
   const runs = (args.positionals[1] ?? "").split(",").filter((name) => name !== "");
   if (runs.length === 0) args.die(USAGE);
-  // Each name is refused here if unknown, then handed to `wri.ts start` by name, not path, so a peer's
-  // campaign is fetched whole, states included (`logAcross`); the ten-minute gather copies its record
-  // alone, from which a reference reads as not kept.
   for (const name of runs) readNamed(name, repo);
   const root = wriRoot(repo);
   const hosts = envRunsFile(repo);
   const day = new Date().toISOString().slice(0, 10);
   const out = resolve(args.value("out") ?? join(root, `${day}-${runs.join("+")}`));
-  // The record first, so a crash before the start reads `step: open`, never a plain investigation.
   mkdirSync(out, { recursive: true });
   writeFileSync(
     join(out, MARKER),
@@ -728,11 +715,6 @@ function open(args: CommandArgs, repo: string): number {
   return 0;
 }
 
-/**
- * The cycle view of every run, the rows nothing took up (`droppedOf`), then each run's
- * still-missing view beside the plan of the iteration that read it. `liveOf` says which runs may
- * still write their logs, whose rows no plan is late for.
- */
 function ledgerViews(
   dir: string,
   root: string,
@@ -740,9 +722,16 @@ function ledgerViews(
   liveOf: (run: string) => boolean = () => false,
 ): string[] {
   const own = existsSync(join(dir, INVESTIGATION));
+  const shared = basename(dir) === "predictions";
   const runs = own
     ? runsOf(dir)
-    : readdirSync(dir).flatMap((file) => /^predictions-(.+)\.md$/u.exec(file)?.[1] ?? []);
+    : readdirSync(dir).flatMap((file) => {
+        const legacy = /^predictions-(.+)\.md$/u.exec(file)?.[1];
+        if (legacy !== undefined) return [legacy];
+        return shared && file.endsWith(".md") && !file.startsWith("outcomes-")
+          ? [file.slice(0, -".md".length)]
+          : [];
+      });
   const readers = own ? [] : investigations(root);
   const ledgers = runs.map((name) => {
     const iteration = own ? dir : readers.find(({ names: theirs }) => theirs.includes(name))?.dir;

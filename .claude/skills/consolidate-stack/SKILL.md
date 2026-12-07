@@ -38,7 +38,7 @@ Mark each member `keep` | `simplify` | `merge` | `rewrite` | `drop`; verify `mea
 ## 4. Order dependencies & trial on a detached worktree
 
 Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard edges (overriding tier defaults when needed):
-- **One unexercised seat-facing change per measured run**: a PR that changes what a seat or the runtime sees, and that no live run has exercised, stays its own PR. A fresh run launches at the head of the change it measures, never above a second unexercised one.
+- **At most 1–2 disjoint compartment overhauls per measured ablation**: keep each unexercised compartment overhaul as its own stacked PR on disjoint production files (with at most 1 speculative seat-prompt experiment per ablation), so a failing overhaul reverts cleanly without disturbing its neighbour (`run-improvement-campaign` §4–§5).
 - **Gates above judged sites**: violation fixes stay beneath the lint rule promoting them.
 - **Ledger rows (`tools/oxlint/not-slop.tsv`) above their rule**: rebuild reordered deltas via `formatLedger` (`tools/oxlint/not-slop-ledger.ts`) or `bun run not-slop -- prune`, holding rows until their rule arrives (`.gitattributes` `merge=union` silently creates stale rows without git conflicts).
 - **Exports with first external reader**: `bun run simplify -- --gate` (`tree/no-unused-export`) fails intermediate commits exporting symbols across `AUTHORED_ROOTS` before an external caller exists.

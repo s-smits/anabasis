@@ -3,6 +3,7 @@
  */
 import { comparisonFloor } from "#src/campaign/admission.ts";
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
@@ -37,6 +38,7 @@ export interface Progress {
   readonly allTied: boolean;
   readonly ending: string | null;
   readonly hours: number;
+  readonly ablationPaused?: boolean;
 }
 
 export const minutes = (ms: number) => `${String(Math.round(ms / 60_000))}m`;
@@ -243,6 +245,7 @@ export function progressOf<Run extends { readonly live: boolean }>(
       return data.reading !== "not-scored" && scored?.wins === 0 && scored.losses === 0;
     }),
     ending: endingOf(events),
+    ablationPaused: isAblationPaused(events),
     hours: Number.isNaN(opened)
       ? 0
       : ((seen.live ? now : Date.parse(events.at(-1)?.at ?? "")) - opened) / HOUR_MS,
@@ -250,8 +253,10 @@ export function progressOf<Run extends { readonly live: boolean }>(
 }
 
 export function triggerOf(row: Progress): string | null {
+  if (row.ablationPaused === true) return "ablation pause";
   if (row.promotions >= TRIGGER_AT.firstPromotion) return plural(row.promotions, "promotion");
   if (row.allTied) return "all tasks tied in comparison";
+  if (row.compared >= ABLATION.comparisons) return `${plural(row.compared, "comparison")} with 0 promotions`;
   if (row.hours >= TRIGGER_AT.hours) return `${row.hours.toFixed(1)} h since opening`;
   if (!row.live && row.compared > 0 && row.ending !== "revise") {
     return `closed${row.ending === null ? "" : ` (${row.ending})`}`;

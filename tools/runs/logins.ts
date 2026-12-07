@@ -103,12 +103,15 @@ export function seatModels(events: readonly LogEvent[], flags: readonly string[]
 export const billsLogin = (events: readonly LogEvent[], flags: readonly string[]): boolean =>
   Object.values(seatModels(events, flags)).some((m) => isString(m) && m.startsWith("claude/"));
 
-function subOf(env: Env, login: string): { readonly sub: string; readonly runs: string } | null {
-  const offered = SUBS[login === CODEX ? "codex" : "claude"];
-  const sub = (env.ANA_LOGIN_SUBS ?? "")
+const valueOf = (list: string | undefined, login: string): string | undefined =>
+  (list ?? "")
     .split(",")
     .map((e) => e.trim().split(":"))
     .find(([who]) => who === login)?.[1];
+
+function subOf(env: Env, login: string): { readonly sub: string; readonly runs: string } | null {
+  const offered = SUBS[login === CODEX ? "codex" : "claude"];
+  const sub = valueOf(env.ANA_LOGIN_SUBS, login);
   const runs = sub !== undefined && Object.hasOwn(offered, sub) ? offered[sub] : undefined;
   return sub === undefined || runs === undefined ? null : { sub, runs };
 }
@@ -458,7 +461,8 @@ function formatReading(
 ): string {
   const sub = subOf(env, reading.login);
   const cap = capOf(env, reading.login);
-  const own = reading.login === PLAIN ? `plain ${TOKEN}` : `login ${reading.login}`;
+  const account = valueOf(env.ANA_LOGIN_ACCOUNTS, reading.login);
+  const own = `${reading.login === PLAIN ? `plain ${TOKEN}` : `login ${reading.login}`}${account === undefined ? "" : ` (${account})`}`;
   const head = `${own}${sub === null ? "" : ` · ${sub.sub}`}${stateWords(reading, allowed, clock)} · ${String(on)}${cap === null ? "" : `/${cap}`} active${reading.plain && reading.login !== PLAIN ? `  (= plain ${TOKEN})` : ""}`;
   if ("error" in reading) return `${head}\n  ${reading.error}`;
   return `${head}${reading.fiveHour === null ? "" : `\n  5h    ${shown(reading.fiveHour, FIVE_HOURS, now)}`}\n  week  ${shown(reading.sevenDay, 7 * 1440, now)}${reading.notes.length > 0 ? `\n  ${reading.notes.join(" · ")}` : ""}`;

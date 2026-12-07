@@ -855,8 +855,10 @@ describe("a task the reference passed every attempt on", () => {
     const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }]);
     expect(promoTold.stood).toContain("Reference headroom: 0 of 1 task left scoring headroom.");
     expect(promoTold.stood).toContain("mean room 0");
-    expect(promoTold.reviews).not.toContain("First-comparison DOA on reference: x-1");
-    expect(promoTold.reviews).toContain("Saturated held tasks ready to retire (1): p-1.");
+    expect(promoTold.reviews).toBeNull();
+    expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).toContain(
+      "no code headroom (saturated)",
+    );
     expect(promoTold.promoted).toContain("challenge the new reference above the level it just solved");
   });
 

@@ -556,13 +556,13 @@ function collectTaskRows(given: {
     [],
   ];
   const heldIdByVersion = new Map<string, string>();
+  const frontier = new Set(pool.frontier);
   for (const task of tasks) {
     const version = proposals.get(task.taskId)?.version ?? "";
     const state = states.get(version);
-    if (state === "held") {
-      heldFamilies.push(task.family);
-      heldIdByVersion.set(version, task.taskId);
-    }
+    const inFrontier = state === "held" && frontier.has(version);
+    if (inFrontier || (frontier.size === 0 && state === "held")) heldFamilies.push(task.family);
+    if (inFrontier) heldIdByVersion.set(version, task.taskId);
     if (shouldSkipTask(state, task.taskId, version, calibrated, compared)) continue;
     const ans = answered.get(version);
     const row = formatTaskEntry({
@@ -576,7 +576,7 @@ function collectTaskRows(given: {
       starterTrace: starterTraces.get(version),
       budget,
     });
-    if (state === "held" && row.block === "reference-every" && ans?.saturated === true) {
+    if (inFrontier && row.block === "reference-every" && ans?.saturated === true) {
       saturatedHeld.push(task.taskId);
     }
     if (row.block !== "practice") listed.push(version);

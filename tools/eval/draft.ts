@@ -47,8 +47,8 @@ import { keepReading } from "./accept.ts";
 export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
-const MAX_FRESH_AUDITS = 2;
-const MAX_TOTAL_AUDITS = 4;
+const MAX_FRESH_AUDITS = 1;
+const MAX_TOTAL_AUDITS = 2;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -101,7 +101,6 @@ function draftAuditGate(given: {
       prior: priorReviews,
       auditedChecks,
       auditedItems,
-      lastAudited,
     } = persistedDraftDefects(read(given.log, TRACE_KINDS), given.session);
     const verifiedFixed: string[] = [];
     const unverified: string[] = [];
@@ -134,11 +133,8 @@ function draftAuditGate(given: {
     const newChecks = auditedChecks.size === 0 ? [] : seen.checkIds.filter((id) => !auditedChecks.has(id));
     const newItems = auditedChecks.size === 0 ? [] : itemIds.filter((id) => !auditedItems.has(id));
     if (sessionAudits >= MAX_TOTAL_AUDITS) return auditLimitFaults(unverified, newChecks, newItems);
-    const rewriteAfterDefects =
-      priorReviews.length > 0 && (lastAudited === null || lastAudited !== seen.checker.checks);
-    const needsTargeted =
-      newChecks.length > 0 || newItems.length > 0 || unverified.length > 0 || rewriteAfterDefects;
-    if (sessionAudits >= MAX_FRESH_AUDITS && !needsTargeted) return [];
+    const needsTargeted = newChecks.length > 0 || newItems.length > 0 || unverified.length > 0;
+    if (audits >= MAX_FRESH_AUDITS && !needsTargeted) return [];
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
       {
@@ -153,7 +149,6 @@ function draftAuditGate(given: {
         notes: [...seen.reading.notes],
         priorFindings: unverified,
         verifiedFixed,
-        audited: seen.checker.checks,
         auditedChecks: seen.checkIds,
         auditedItems: itemIds,
         auditedRules: seen.contract.rules.map(({ id }) => id),

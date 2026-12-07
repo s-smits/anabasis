@@ -730,7 +730,7 @@ describe("a task the reference passed every attempt on", () => {
 
   it("tags reference-every tasks with zero code headroom as saturated while leaving open-headroom tasks untagged", () => {
     const log = logged();
-    log.hold(["t-sat", "t-open"]);
+    log.hold(["t-sat", "t-open", "t-beaten-author", "t-quiet", "t-split"]);
     log.add("task.feasible", {
       version: "v-t-sat",
       objective: { measure: 1, direction: "higher" },
@@ -739,21 +739,49 @@ describe("a task the reference passed every attempt on", () => {
       version: "v-t-open",
       objective: { measure: 1, direction: "higher" },
     });
+    log.add("task.feasible", {
+      version: "v-t-beaten-author",
+      objective: { measure: 0.7, direction: "higher" },
+    });
+    log.add("task.feasible", {
+      version: "v-t-quiet",
+      objective: { measure: 1, direction: "higher" },
+    });
+    log.add("task.feasible", {
+      version: "v-t-split",
+      objective: { measure: 0.8, direction: "higher" },
+    });
     log.solved("g-1", "t-sat", "h1", [1, 1], [4, 4]);
     log.solved("g-1", "t-sat", "h2", [1, 1], [5, 5]);
     log.solved("g-1", "t-open", "h1", [0.5, 0.5], [6, 6]);
     log.solved("g-1", "t-open", "h2", [0.8, 0.8], [6, 6]);
-    log.reported("g-1", ["h1", "h2"], ["t-sat", "t-open"], {
+    log.solved("g-1", "t-beaten-author", "h1", [0.8, 0.8], [6, 6]);
+    log.solved("g-1", "t-beaten-author", "h2", [0.9, 0.9], [6, 6]);
+    log.solved("g-1", "t-quiet", "h1", [0.5, 0.5], [6, 6]);
+    log.solved("g-1", "t-quiet", "h2", [0.7, 0.7], [6, 6]);
+    log.solved("g-1", "t-split", "h1", [0.785, 0.799], [6, 6]);
+    log.solved("g-1", "t-split", "h2", [0.799, 0.799], [6, 6]);
+    log.reported("g-1", ["h1", "h2"], ["t-sat", "t-open", "t-beaten-author", "t-quiet", "t-split"], {
       objective: { direction: "higher", scale: "unit" },
-      noise: { differences: [10, 350] },
+      noise: { differences: [10, 100, 0, 99, 10] },
     });
-    const told = taskHistory(log.events, [fixture("t-sat"), fixture("t-open")]);
+    const told = taskHistory(log.events, [
+      fixture("t-sat"),
+      fixture("t-open"),
+      fixture("t-beaten-author"),
+      fixture("t-quiet"),
+      fixture("t-split"),
+    ]);
     expect(block(told, "Passed every")["t-sat"]).toContain("no code headroom (saturated)");
     expect(block(told, "Passed every")["t-open"]).not.toContain("no code headroom (saturated)");
+    expect(block(told, "Passed every")["t-beaten-author"]).not.toContain("no code headroom (saturated)");
+    expect(block(told, "Passed every")["t-split"]).not.toContain("no code headroom (saturated)");
     expect(told.reviews).toContain("Saturated held tasks ready to retire (1): t-sat.");
     expect(told.reviews).toContain(
       "High-noise held tasks ready to retire (wide reference A/A swings) (1): t-open.",
     );
+    expect(told.reviews).not.toContain("t-quiet");
+    expect(told.reviews).not.toContain("t-split");
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {
@@ -787,15 +815,49 @@ describe("a task the reference passed every attempt on", () => {
       task: { taskId: "r-1", family: "alpha", publicInput: {}, hidden: null },
     });
     roomLog.add(TASK_ADMISSION, { version: "v-r-1", gate: 1, outcome: "passed" });
-    roomLog.solved("g-2", "r-1", "h1", [0.85, 0.85]);
-    roomLog.solved("g-2", "r-1", "h2", [0.95, 0.95]);
+    roomLog.add("task.feasible", { version: "v-r-1", objective: { measure: 0.7776, direction: "higher" } });
+    roomLog.solved("g-2", "r-1", "h1", [0.7841, 0.7821]);
+    roomLog.solved("g-2", "r-1", "h2", [0.7937, 0.7939]);
     roomLog.reported("g-2", ["h1", "h2"], ["r-1"], {
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     const roomTold = taskHistory(roomLog.events, [{ taskId: "r-1", family: "alpha" }]);
     expect(roomTold.reviews).toContain(
-      "First-comparison DOA on reference: x-2: 0/1 DOA (mean room 0.15 on 1/1).",
+      "First-comparison DOA on reference: x-2: 0/1 DOA (mean room 0.0108 on 1/1).",
     );
+
+    const promoLog = logged();
+    promoLog.add(PROPOSED, {
+      session: "x-1",
+      version: "v-p-1",
+      taskId: "p-1",
+      task: { taskId: "p-1", family: "alpha", publicInput: {}, hidden: null },
+    });
+    promoLog.add(TASK_ADMISSION, { version: "v-p-1", gate: 1, outcome: "passed" });
+    promoLog.add("task.feasible", { version: "v-p-1", objective: { measure: 0.7, direction: "higher" } });
+    promoLog.solved("g-1", "p-1", "h1", [0.4, 0.4]);
+    promoLog.solved("g-1", "p-1", "h2", [0.7, 0.7]);
+    promoLog.add("comparison.reported", {
+      session: "g-1",
+      reading: "step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting: settingId(condition("any", "any")),
+      versions: ["v-p-1"],
+      aside: [],
+      scored: { differences: [300] },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 0 } },
+      objective: { quantity: "score", direction: "higher", scale: "unit" },
+    });
+    promoLog.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
+    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }]);
+    expect(promoTold.stood).toContain("Reference headroom: 0 of 1 task left scoring headroom.");
+    expect(promoTold.stood).toContain("mean room 0");
+    expect(promoTold.reviews).not.toContain("First-comparison DOA on reference: x-1");
+    expect(promoTold.reviews).toContain("Saturated held tasks ready to retire (1): p-1.");
+    expect(promoTold.promoted).toContain("challenge the new reference above the level it just solved");
   });
 
   it("surfaces reference-harness flagged reasons to Examiner while hiding candidate-harness flags", () => {

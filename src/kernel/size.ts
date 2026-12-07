@@ -7,8 +7,7 @@ interface Result {
 }
 
 export const SIZE = { tasks: 20, solves: 2 } as const;
-export const EXAMINE_BATCH = 12;
-export const MAX_OPENING_BATCH = 24;
+export const EXAMINE_BATCH = SIZE.tasks;
 
 const RESULTS_SHOWN = 3;
 

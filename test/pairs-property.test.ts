@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { pairsOf } from "../src/kernel/compare.ts";
+import { informative, pairsOf } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
@@ -498,8 +498,12 @@ describe("report folds over ladder reports, checkpoints, references and release 
       poolOf(singleFamLog).standings.has("sf3"),
     ]).toEqual([false, 10, { a: 0.5 }, [], "other", false]);
 
-    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, 0.5)).toBe(1);
-    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, 0.5)).toBe(0);
+    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, 0.5)).toBe(0.5);
+    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, 1.2)).toBe(1);
+    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, 0.5)).toBe(0.5);
+    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, -0.2)).toBe(0);
+    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, undefined)).toBe(1);
+    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, undefined)).toBe(0);
     expect(objectiveCeiling({ direction: "higher" }, 42)).toBe(42);
     expect(objectiveCeiling({ direction: "higher" }, undefined)).toBeNull();
     expect(
@@ -510,22 +514,44 @@ describe("report folds over ladder reports, checkpoints, references and release 
       }),
     ).toEqual([]);
 
-    const unitPair = (direction: "higher" | "lower", old: (number | null)[], valid = [true]) => ({
+    const unitPair = (
+      direction: "higher" | "lower",
+      old: (number | null)[],
+      fresh: (number | null)[] = old,
+      valid = old.map(() => true),
+    ) => ({
       task: "u",
       old: valid,
       fresh: valid,
-      objective: { direction, scale: "unit" as const, old, fresh: old },
+      objective: { direction, scale: "unit" as const, old, fresh },
     });
     expect(isSaturatedOnReference({ task: "u", old: [], fresh: [] }, null)).toBe(false);
     expect(isSaturatedOnReference({ task: "u", old: [false], fresh: [true] }, null)).toBe(false);
     expect(isSaturatedOnReference({ task: "u", old: [true], fresh: [true] }, null)).toBe(true);
+    expect(
+      isSaturatedOnReference(
+        {
+          task: "j",
+          old: [true],
+          fresh: [true],
+          judged: { weights: { code: 0, judge: 1 }, votes: [{ fresh: 0, old: 0, judge: 1, holistic: 0 }] },
+        },
+        null,
+      ),
+    ).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [null]), null)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [0.99]), null)).toBe(true);
-    expect(isSaturatedOnReference(unitPair("higher", [0.98]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [0.995]), null)).toBe(true);
+    expect(isSaturatedOnReference(unitPair("higher", [0.99]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [1]), 1.2)).toBe(true);
+    expect(informative(unitPair("higher", [1]), "old", new Set(), new Map([["u", 1.2]]))).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [0.5, 0.5]), null)).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.79)).toBe(true);
     expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.85)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("lower", [0.01]), null)).toBe(true);
-    expect(isSaturatedOnReference(unitPair("lower", [0.02]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [0.7841, 0.7821], [0.7937, 0.7939]), 0.7776)).toBe(
+      false,
+    );
+    expect(isSaturatedOnReference(unitPair("lower", [0.005]), null)).toBe(true);
+    expect(isSaturatedOnReference(unitPair("lower", [0.01]), null)).toBe(false);
     expect(isSaturatedOnReference(unitPair("lower", [0.5]), 0.5)).toBe(true);
     expect(isSaturatedOnReference(unitPair("lower", [0.5]), 0.4)).toBe(false);
     const nonUnit = {
@@ -553,7 +579,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
     expect(
       firstComparisonDoa(
         [],
-        [{ pairs: [unitPair("higher", [0.99])] }, { pairs: [unitPair("higher", [0.1])] }],
+        [{ pairs: [unitPair("higher", [0.995])] }, { pairs: [unitPair("higher", [0.1])] }],
         new Map(),
       ),
     ).toMatchObject({ totalFirst: 1, totalDoa: 1 });

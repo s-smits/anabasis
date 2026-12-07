@@ -217,7 +217,21 @@ export function objectiveRuleIn(data: JsonObject): ObjectiveRule | undefined {
   return { direction, ...keyIfDefined("scale", scale === "unit" ? "unit" : undefined) };
 }
 
-function judgedOpen(pair: Paired): boolean {
+export function objectiveCeiling(
+  rule: { readonly direction: "lower" | "higher"; readonly scale?: "unit" },
+  best: number | undefined,
+): number | null {
+  if (best !== undefined) {
+    return rule.scale === "unit"
+      ? rule.direction === "higher"
+        ? Math.min(1, best)
+        : Math.max(0, best)
+      : best;
+  }
+  return rule.scale === "unit" ? (rule.direction === "higher" ? 1 : 0) : null;
+}
+
+export function judgedOpen(pair: Paired): boolean {
   if (pair.judged === undefined) return false;
   if (pair.judged.weights.tieBreak === true) {
     if (!needsTieBreak(pair)) return false;
@@ -243,8 +257,12 @@ export function informative(
   const valid = pair[side].filter(Boolean).length;
   if (valid === 0) return knownValidAnswers.has(pair.task);
   if (valid < pair[side].length || judgedOpen(pair)) return true;
-  const other = pair.objective?.[side === "old" ? "fresh" : "old"] ?? [];
-  return gapAgainst(pair, side, [...other, bests.get(pair.task) ?? null]);
+  const rule = pair.objective;
+  if (rule === undefined) return false;
+  const other = rule[side === "old" ? "fresh" : "old"];
+  const best = bests.get(pair.task);
+  const ceiling = best === undefined ? null : objectiveCeiling(rule, best);
+  return gapAgainst(pair, side, [...other, ceiling]);
 }
 
 export function gapAgainst(

@@ -39,7 +39,6 @@ export interface DraftAuditCase {
   readonly notes: readonly string[];
   readonly priorFindings?: readonly string[];
   readonly verifiedFixed?: readonly string[];
-  readonly audited?: string;
   readonly auditedChecks?: readonly string[];
   readonly auditedItems?: readonly string[];
   readonly auditedRules?: readonly string[];
@@ -76,17 +75,14 @@ export function persistedDraftDefects(
   readonly prior: readonly PriorAudit[];
   readonly auditedChecks: ReadonlySet<string>;
   readonly auditedItems: ReadonlySet<string>;
-  readonly lastAudited: string | null;
 } {
   let [audits, sessionAudits, prior]: [number, number, PriorAudit[]] = [0, 0, []];
   let [auditedChecks, auditedItems] = [new Set<string>(), new Set<string>()];
-  let lastAudited: string | null = null;
   const stringsOf = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter(isString) : []);
   for (const event of events) {
     if (event.kind === "exam.drafted") {
       [audits, sessionAudits, prior] = [0, 0, []];
       [auditedChecks, auditedItems] = [new Set(), new Set()];
-      lastAudited = null;
       continue;
     }
     if (event.kind !== "referee.draft") continue;
@@ -94,13 +90,11 @@ export function persistedDraftDefects(
     if (data.verdict === "sound") {
       [audits, sessionAudits, prior] = [0, 0, []];
       [auditedChecks, auditedItems] = [new Set(), new Set()];
-      lastAudited = isString(data.audited) ? data.audited : null;
     } else if (data.verdict === "defects") {
       audits += 1;
       if (session === undefined || data.session === session) sessionAudits += 1;
       for (const id of stringsOf(data.auditedChecks)) auditedChecks.add(id);
       for (const id of stringsOf(data.auditedItems)) auditedItems.add(id);
-      lastAudited = isString(data.audited) ? data.audited : null;
       prior.push({
         // SAFETY: `reviewDraft` below writes every `referee.draft` with its findings and probeRows.
         findings: data.findings as PriorAudit["findings"],
@@ -109,7 +103,7 @@ export function persistedDraftDefects(
       });
     }
   }
-  return { audits, sessionAudits, prior, auditedChecks, auditedItems, lastAudited };
+  return { audits, sessionAudits, prior, auditedChecks, auditedItems };
 }
 
 const TURN_LIMIT = 36;
@@ -123,7 +117,7 @@ const SYSTEM_PROMPT = [
   "- `check-defect`: substitute a valid rule-compliant alternative and verify authored check formulas independently against `case/contract.json` rules and conventions; defect if a check refuses, miscalculates, or throws.",
   `- \`objective-defect\`: find a bug or gaming channel in the objective or score code itself (degenerate/constant/unresponsive scoring, wrong formula, flat items, rewarding empty/fabricated/hedged answers, or items only re-scoring error inside a tight validity cutoff); defect if it passes within ${String(GAP_FLOOR)} of original (or better). Do not fault an operator-stated scoring rule for assigning an equal score when you reuse the accept control's own bounds or widths around a slightly shifted estimate that still satisfies the rule; unverified skipped protocol steps or wrong counts are \`vacuous-pass\` if a rule requires checking them, not \`objective-defect\`.`,
   "- `sound`: no probe-verified structural defect found.",
-  'Cite a conclusive `verify_dir` probe for every finding. Skip style nits and do not demand deterministic checks for qualitative dimensions in pure `kind: "judge"` exams.',
+  'Cite a conclusive `verify_dir` probe for every finding. Focus on genuine domain formula bugs, missing core invariants, and trivial reward hacks; skip style nits, parser/encoding edge cases that real solvers do not produce (e.g. UTF-8 BOMs, optional XML/OOXML attributes or archive part renames, non-standard Markdown headings or comment-wrapped values), and do not demand deterministic checks for qualitative dimensions in pure `kind: "judge"` exams.',
   `Budget: ${String(TURN_LIMIT)} turns, ${String(PROBE_BUDGET)} probes, ${String(DEADLINE_SECONDS / 60)} min. End via \`record_draft_review\`.`,
 ].join("\n");
 
@@ -349,7 +343,6 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
   append(target.log, "referee.draft", {
     session: target.session,
     pass,
-    ...keyIfDefined("audited", target.audited),
     ...keyIfDefined(
       "auditedChecks",
       target.auditedChecks === undefined ? undefined : [...target.auditedChecks],

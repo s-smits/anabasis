@@ -23,4 +23,4 @@ Inspects reference solves only, so candidate wins never influence practice selec
 - `--reserve`: sits above observed single-solve bills (gates launch; never interrupts running solves; inspect with `scripts/bills.ts` before changing).
 - Selectors default to `--parent latest`, `--reference promoted`.
 - Builder gets 24 `--practice-solves` (trimmed by remaining budget via `practiceLeft`, `src/builder/tools.ts`). Examiner gets 240 min, 200 turns, 36 proposals (`tools/eval/examine.ts`).
-- Examiner ends on meeting `tasksToAskFor` (`src/campaign/scheduler.ts`: capped at `MAX_OPENING_BATCH` at opening and while a starter read is owed, else `EXAMINE_BATCH`, both in `src/kernel/size.ts`), calling `finish`, or hitting proposal cap. The first two endings suspend the session for the next wake.
+- Examiner ends on meeting `tasksToAskFor` (`src/campaign/scheduler.ts`: capped at `EXAMINE_BATCH` in `src/kernel/size.ts`), calling `finish`, or hitting proposal cap. The first two endings suspend the session for the next wake.

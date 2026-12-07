@@ -341,7 +341,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           tasks: request.tasks.map(({ taskId }) => taskId),
           minutes: request.budget?.minutes,
         });
-        const calls = sessions.length === 1 ? [proposing(12), proposing(12, 12)] : [proposing(12, 24)];
+        const calls = sessions.length === 1 ? [proposing(20), proposing(20, 20)] : [proposing(20, 40)];
         return examine({ ...request, ...scripted(calls), rest: request.rest }, wall);
       },
       host,
@@ -736,19 +736,19 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
           {
             ...request,
             ...scripted([
-              proposing(12, 0),
+              proposing(20, 0),
               {
                 wait: async () => {
                   await compareAsked.promise;
                   await Bun.sleep(50);
-                  return proposing(12, 12);
+                  return proposing(20, 20);
                 },
               },
               {
                 wait: async () => {
                   await postStarterExam.promise;
                   await Bun.sleep(50);
-                  return proposing(12, 24);
+                  return proposing(20, 40);
                 },
               },
               FINISH_IDLE,

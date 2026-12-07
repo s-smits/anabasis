@@ -4,11 +4,12 @@ import { countBy, mean } from "../meta/tally.ts";
 import {
   carriedBy,
   draw,
-  GAP_FLOOR,
   gainOver,
   gapAgainst,
   type Carrier,
   judgeIn,
+  judgedOpen,
+  objectiveCeiling,
   objectiveRuleIn,
   type Paired,
   pairsOf,
@@ -173,12 +174,26 @@ export function evalHeadroom(
   return anyValid(valid?.old) || anyValid(valid?.fresh) ? "none" : "too-hard";
 }
 
-export function objectiveCeiling(
-  rule: { readonly direction: "lower" | "higher"; readonly scale?: "unit" },
+export { objectiveCeiling };
+
+export function codeRoomFor(
+  pair: Paired,
+  side: "old" | "fresh" | null,
   best: number | undefined,
-): number | null {
-  if (rule.scale === "unit") return rule.direction === "higher" ? 1 : 0;
-  return best ?? null;
+): { readonly mean: number; readonly room: number | null } | null {
+  const obj = pair.objective;
+  const avg = mean(side === null ? [] : (obj?.[side].filter(isNumber) ?? []));
+  if (obj === undefined || avg === null) return null;
+  const observed = [...obj.old, ...obj.fresh].filter(isNumber);
+  const bestOf = obj.direction === "lower" ? Math.min : Math.max;
+  const known =
+    best === undefined
+      ? obj.scale === "unit" || observed.length === 0
+        ? undefined
+        : bestOf(...observed)
+      : bestOf(best, ...observed);
+  const ceiling = objectiveCeiling(obj, known);
+  return { mean: avg, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, avg)) };
 }
 
 export function patienceOf(events: readonly LogEvent[]): number {
@@ -450,20 +465,19 @@ function lastReading({ tallied, excludedAt }: TaskRecord): TaskReading | "aside"
   return excludedAt > last.index ? "aside" : last;
 }
 
-export function isSaturatedOnReference(pair: Paired, best: number | null): boolean {
-  if (pair.old.length === 0 || !pair.old.every(Boolean)) return false;
+export function isSaturatedOnReference(
+  pair: Paired,
+  best: number | null,
+  side: "old" | "fresh" = "old",
+): boolean {
+  if (pair[side].length === 0 || !pair[side].every(Boolean)) return false;
+  if (judgedOpen(pair)) return false;
   const rule = pair.objective;
   if (rule === undefined) return true;
-  const values = rule.old.filter(isNumber);
-  if (values.length !== pair.old.length) return false;
-  if (rule.scale === "unit") {
-    const atCeiling =
-      rule.direction === "higher"
-        ? values.every((value) => value >= 1 - GAP_FLOOR)
-        : values.every((value) => value <= GAP_FLOOR);
-    if (atCeiling) return true;
-  }
-  return best !== null && !gapAgainst(pair, "old", [best]);
+  if (rule[side].filter(isNumber).length !== pair[side].length) return false;
+  const other = rule[side === "old" ? "fresh" : "old"];
+  const ceiling = objectiveCeiling(rule, best ?? undefined);
+  return ceiling !== null && !gapAgainst(pair, side, [...other, ceiling]);
 }
 
 export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 8) {
@@ -493,17 +507,10 @@ export function firstComparisonDoa(
     for (const pair of pairs) {
       if (firstByTask.has(pair.task)) continue;
       const best = bests.get(pair.task);
-      const obj = pair.objective;
-      const avg = mean(obj?.old.filter(isNumber) ?? []);
-      const ceiling = obj === undefined ? null : objectiveCeiling(obj, best);
-      const room =
-        obj === undefined || avg === null || ceiling === null
-          ? null
-          : Math.max(0, gainOver(obj, ceiling, avg));
       firstByTask.set(pair.task, {
         writer: writers.get(pair.task) ?? OPENING,
         doa: isSaturatedOnReference(pair, best ?? null),
-        room,
+        room: codeRoomFor(pair, "old", best)?.room ?? null,
       });
     }
   }

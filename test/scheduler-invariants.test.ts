@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { nextAction, practiceDue, supplyRun, tasksToAskFor, unaudited } from "../src/campaign/scheduler.ts";
+import {
+  nextAction,
+  poweredFloor,
+  practiceDue,
+  supplyRun,
+  tasksToAskFor,
+  unaudited,
+} from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -186,6 +193,17 @@ describe("scheduler decision boundaries", () => {
       ]),
     ).toBe("draft audit recorded no verdict");
     expect(
+      unaudited([
+        ev("referee.draft", {
+          session: "d-2",
+          verdict: "skipped",
+          summary: "draft audit recorded no verdict",
+        }),
+        ev("exam.drafted", { session: "d-2" }),
+      ]),
+    ).toBeNull();
+    expect([poweredFloor(0.02, 20), poweredFloor(0.02, 12), poweredFloor(0.02, 6)]).toEqual([15, 12, 8]);
+    expect(
       nextAction(
         [...draftedLog, ev("referee.draft", { session: "d-2", error: "Provider is not configured" })],
         PLAN,
@@ -292,7 +310,7 @@ describe("scheduler decision boundaries", () => {
     expect(spent.why).toStartWith("2 Examiner sessions in a row added no evaluation tasks");
   });
 
-  it("sizes opening and starterOwed tasksToAskFor above EXAMINE_BATCH up to 24, caps mid-campaign refills at 12, and checks practiceDue bounds", () => {
+  it("sizes tasksToAskFor uniformly up to EXAMINE_BATCH (20) and checks practiceDue bounds", () => {
     const noTasks = [CHECKED];
     expect(
       tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 }),
@@ -327,7 +345,7 @@ describe("scheduler decision boundaries", () => {
       }),
     ).toMatchObject({ code: "tasks", move: "examine" });
     expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(6);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(12);
+    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(20);
     const comparedUnpromoted = [
       CHECKED,
       ...manyHeld("t", 8),
@@ -337,7 +355,7 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(comparedUnpromoted, { ...PLAN, wanted: { target: 40, level: 0.1, solves: 2 } }),
-    ).toBe(12);
+    ).toBe(20);
     const afterPromo = [
       CHECKED,
       ...manyHeld("t", 8),
@@ -349,7 +367,7 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 40, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(24);
+    ).toBe(20);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 6 }),
     ).toBe(20);

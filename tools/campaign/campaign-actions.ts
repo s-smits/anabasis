@@ -4,11 +4,17 @@ import { formatComparisonHistory } from "#src/builder/past.ts";
 import { type BuildRequest, layPractice } from "#src/builder/session.ts";
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT, waitTool } from "#src/builder/tools.ts";
-import { comparisonFloor, isUnderpoweredPool, Refused, stopRule } from "#src/campaign/admission.ts";
+import { isUnderpoweredPool, Refused, stopRule } from "#src/campaign/admission.ts";
 import { originSplitSummary, starterOwed, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
-import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
+import {
+  CRASHES_IN_A_ROW,
+  nextAction,
+  poweredFloor,
+  practiceDue,
+  supplyRun,
+} from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
@@ -412,7 +418,8 @@ async function topUpForCompare(
     writing != null &&
     ("needsTasks" in checked.named ||
       starterOwed(checked.turn.events) ||
-      poolOf(checked.turn.events).frontier.length < settingFor(context, checked.turn.events).target)
+      poolOf(checked.turn.events).frontier.length <
+        poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
   ) {
     await awaitExam(context, bench, writing);
     if (stopped()) return;
@@ -434,7 +441,7 @@ async function topUpForCompare(
     pendingSignals(turn.events).some(({ word }) => word === "tasks") ||
     (!("refused" in named) &&
       supplyRun(turn.events, turn.plan) < turn.plan.patience &&
-      poolOf(turn.events).frontier.length < comparisonFloor(turn.plan.wanted.level));
+      poolOf(turn.events).frontier.length < poweredFloor(turn.plan.wanted.level, turn.plan.wanted.target));
   if (!wantsMore) return;
   await runAction(context, bench, "examine", examineRun, signal);
   const started = context.examining;
@@ -694,7 +701,7 @@ function firstFacts({ practice, wanted }: Turn["plan"], released: number): strin
   if (practice === null) return "";
   const more =
     released > 0 && released < practice
-      ? `, and another only while more than ${String(comparisonFloor(wanted.level))} tasks stay held out`
+      ? `, and another only while more than ${String(poweredFloor(wanted.level, wanted.target))} tasks stay held out`
       : "";
   return ` Released for practice: ${String(released)} of the ${plural(practice, "task")} the campaign names${more}.`;
 }

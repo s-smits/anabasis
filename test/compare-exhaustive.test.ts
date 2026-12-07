@@ -26,14 +26,7 @@ import {
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { PATIENCE, patienceOf, evalHeadroom } from "../src/kernel/reports.ts";
-import {
-  EXAMINE_BATCH,
-  howOftenValid,
-  MAX_OPENING_BATCH,
-  SIZE,
-  sizeLines,
-  smallestSteps,
-} from "../src/kernel/size.ts";
+import { EXAMINE_BATCH, howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
@@ -637,11 +630,10 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ GAP_FLOOR, SIZE, EXAMINE_BATCH, MAX_OPENING_BATCH, PATIENCE }).toEqual({
+    expect({ GAP_FLOOR, SIZE, EXAMINE_BATCH, PATIENCE }).toEqual({
       GAP_FLOOR: 0.01,
       SIZE: { tasks: 20, solves: 2 },
-      EXAMINE_BATCH: 12,
-      MAX_OPENING_BATCH: 24,
+      EXAMINE_BATCH: 20,
       PATIENCE: 6,
     });
     expect(patienceOf([])).toBe(PATIENCE);

@@ -3,7 +3,7 @@ import { sweepOf } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { evalHeadroom, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
-import { EXAMINE_BATCH, MAX_OPENING_BATCH } from "../kernel/size.ts";
+import { EXAMINE_BATCH } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
@@ -237,7 +237,9 @@ export function unaudited(events: readonly LogEvent[]): string | null {
   );
   const last = lastIdx === -1 ? undefined : events[lastIdx]?.data;
   if (isString(last?.error)) return last.error;
-  if (last?.verdict === "skipped") return isString(last.summary) ? last.summary : "draft audit skipped";
+  if (lastIdx > draftedAt && last?.verdict === "skipped") {
+    return isString(last.summary) ? last.summary : "draft audit skipped";
+  }
   if (lastIdx > draftedAt && last?.verdict === "defects") return DEFECTS_AFTER_STANDING;
   return null;
 }
@@ -362,11 +364,9 @@ function tasks(ground: Ground): Move | null {
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
   const state = campaignState(events, plan);
   const owed = shortBy(state);
-  const starter = starterOwed(events);
-  const practice = starter ? 0 : (plan.practice ?? 0);
+  const practice = starterOwed(events) ? 0 : (plan.practice ?? 0);
   const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level) + practice);
-  const cap = state.all.length === 0 || starter ? MAX_OPENING_BATCH : EXAMINE_BATCH;
-  return Math.min(batch, cap);
+  return Math.min(batch, EXAMINE_BATCH);
 }
 
 function shortBy({ plan, supply, all, events }: Ground): number {
@@ -377,7 +377,7 @@ function shortBy({ plan, supply, all, events }: Ground): number {
   const practice = Math.max(0, (plan.practice ?? 0) - releasedSince(events, promoted).length);
   const floor =
     all.length === 0
-      ? Math.max(comparisonFloor(plan.wanted.level), poweredFloor(plan.wanted.level, plan.wanted.target))
+      ? poweredFloor(plan.wanted.level, plan.wanted.target)
       : Math.max(plan.wanted.target, comparisonFloor(plan.wanted.level));
   return Math.max(0, practice + floor - supply.held);
 }
@@ -448,8 +448,8 @@ function pendingPromotion(ground: Ground): Move | null {
       };
 }
 
-const poweredFloor = (level: number, target: number): number =>
-  Math.min(target, Math.max(comparisonFloor(level), UNDERPOWERED_MAX_TASKS + 1));
+export const poweredFloor = (level: number, target: number): number =>
+  Math.max(comparisonFloor(level), Math.min(target, UNDERPOWERED_MAX_TASKS + 1));
 
 function noRoom(ground: Ground): Move | null {
   const { reports, reference, events } = ground;

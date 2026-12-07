@@ -219,6 +219,7 @@ function priorCheckDefects(
   const since = events.findLastIndex(({ kind }) => kind === "checker.read");
   const scoped = since === -1 ? events : events.slice(since + 1);
   const rulings = rulingsOf(scoped);
+  const stands = standsOf(scoped);
   const bySolve = new Map<string, string>();
   for (const { event } of eventsOf(scoped, "referee.finding")) {
     const { solve, check, reusedFrom, walled, error } = event.data;
@@ -236,7 +237,11 @@ function priorCheckDefects(
   }
   const counts = new Map<string, number>();
   for (const [solve, check] of bySolve) {
-    if (refusing.has(check) && rulings.get(solve) === "check-defect") {
+    if (
+      refusing.has(check) &&
+      rulings.get(solve) === "check-defect" &&
+      stands.get(solve) === "check-defect"
+    ) {
       counts.set(check, (counts.get(check) ?? 0) + 1);
     }
   }

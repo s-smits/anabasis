@@ -435,9 +435,15 @@ describe("rejection adjudication and evidence gates", () => {
       ruling: "solver-fail",
       check: "span",
     });
+    peer.record("referee.finding", {
+      solve: "s-overturned",
+      task: "t-0",
+      ruling: "check-defect",
+      check: "span",
+    });
     peer.record("comparison.reported", {
       session: "g-0",
-      settled: { labels: { "s-label-only": "check-defect" } },
+      settled: { labels: { "s-label-only": "check-defect", "s-overturned": "solver-fail" } },
     });
     peer.record("referee.finding", {
       solve: "s-walled",
@@ -1227,7 +1233,6 @@ describe("adversarial draft audit", () => {
       prior: [],
       auditedChecks: new Set(),
       auditedItems: new Set(),
-      lastAudited: null,
     });
   });
 });

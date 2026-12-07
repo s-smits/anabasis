@@ -1,11 +1,12 @@
-import { carriedBy, GAP_FLOOR, gainOver, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
+import { carriedBy, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
+  codeRoomFor,
   familyConcentration,
   firstComparisonDoa,
+  isSaturatedOnReference,
   lastReports,
-  objectiveCeiling,
   type Outcome,
   pairsReported,
   poolOf,
@@ -27,7 +28,7 @@ interface Answered {
   readonly turns: readonly number[];
   readonly measures: readonly number[];
   readonly itemMeans: Readonly<Record<string, number>>;
-  readonly codeRoom: number | null;
+  readonly saturated: boolean;
 }
 
 const BLOCKS = {
@@ -60,11 +61,11 @@ function clausesOf(
   block: keyof typeof BLOCKS,
   pool: ReturnType<typeof poolOf>,
   version: string,
-  { turns, measures, itemMeans, codeRoom }: Answered = {
+  { turns, measures, itemMeans, saturated }: Answered = {
     turns: [],
     measures: [],
     itemMeans: {},
-    codeRoom: null,
+    saturated: false,
   },
   budget?: number,
 ): string[] {
@@ -79,7 +80,7 @@ function clausesOf(
       : `${id}=${measured(value)} (author ${measured(authorVal)})`;
   });
   const standing: Standing | undefined = pool.standings.get(version);
-  const saturated = block === "reference-every" && codeRoom !== null && codeRoom < GAP_FLOOR;
+  const isSaturated = block === "reference-every" && saturated;
   return [
     ...(answered && turns.length > 0
       ? [`in ${sorted(turns).join(", ")}${budget === undefined ? "" : ` of ${String(budget)}`} turns`]
@@ -89,7 +90,7 @@ function clausesOf(
     ...(answered && measures.length > 0 && best !== undefined
       ? [`the author's answer measured ${measured(best)}`]
       : []),
-    ...(saturated ? ["no code headroom (saturated)"] : []),
+    ...(isSaturated ? ["no code headroom (saturated)"] : []),
     ...(answered
       ? []
       : [pool.feasible.has(version) ? "a valid answer on record" : "no valid answer on record"]),
@@ -134,18 +135,6 @@ function meanByItem(entries: readonly (readonly [string, number])[]): Record<str
   );
 }
 
-function codeRoomOf(
-  pair: Paired,
-  side: "old" | "fresh" | null,
-  best: number | undefined,
-): { readonly mean: number; readonly room: number | null } | null {
-  const obj = pair.objective;
-  const avg = mean(side === null ? [] : (obj?.[side].filter(isNumber) ?? []));
-  if (obj === undefined || avg === null) return null;
-  const ceiling = objectiveCeiling(obj, best);
-  return { mean: avg, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, avg)) };
-}
-
 type RanSolve = ReturnType<typeof ranUnder>[number];
 type VerdictMap = ReturnType<typeof verdictsOf>;
 
@@ -178,7 +167,8 @@ function referenceAnswers(
         itemMeans: meanByItem(
           valid.flatMap((solve) => Object.entries(scoresOf(verdicts.get(solve)?.checker) ?? {})),
         ),
-        codeRoom: codeRoomOf(pair, side, bests.get(pair.task))?.room ?? null,
+        saturated:
+          pair.objective !== undefined && isSaturatedOnReference(pair, bests.get(pair.task) ?? null, side),
       });
     }
   }
@@ -212,7 +202,7 @@ function objectiveSummary(
   bests: ReadonlyMap<string, number>,
   answered: ReadonlyMap<string, Answered>,
 ): string | null {
-  const reads = pairs.flatMap((pair) => codeRoomOf(pair, side, bests.get(pair.task)) ?? []);
+  const reads = pairs.flatMap((pair) => codeRoomFor(pair, side, bests.get(pair.task)) ?? []);
   const avg = mean(reads.map((read) => read.mean));
   const room = mean(reads.flatMap((read) => (read.room === null ? [] : [read.room])));
   const parts: string[] = [];
@@ -252,10 +242,15 @@ function formatOutcomeLine(
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const objLine = objectiveSummary(pairs, side, ctx.bests, ctx.answered);
   const paceLine = pacingSummary(pairs, ctx.answered, ctx.budget);
+  const inf = asRecord(asRecord(report.data.valid)?.informative)?.[side];
+  const headroomLine = isNumber(inf)
+    ? `Reference headroom: ${String(inf)} of ${plural(pairs.length, "task")} left scoring headroom.`
+    : null;
   return [
     `${named}, scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
     `Largest family: ${String(largest)} tasks.`,
     `Where its tasks landed: ${landed("beyond")} beyond both harnesses, decided ${decided.join(", ")}, ${landed("even")} even; ${String(aside)} excluded pending review.`,
+    ...(headroomLine === null ? [] : [headroomLine]),
     ...(paceLine === null ? [] : [paceLine]),
     ...(objLine === null ? [] : [objLine]),
     ...(report.data.reading === "check-defects" ? ["Comparison stopped on check defects."] : []),
@@ -325,7 +320,7 @@ function promotedLine(events: readonly LogEvent[], since: number, listed: readon
       : `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}.`;
   const owed =
     promotion.kind === "harness.promoted" && starterOwed(events)
-      ? " Its confirmation comparison against the starter has not run yet and needs fresh unseen tasks written after the promotion."
+      ? " Its confirmation comparison against the starter has not run yet and needs fresh unseen tasks written after the promotion that challenge the new reference above the level it just solved."
       : "";
   return `${lead} ${String(before)} of the ${String(listed.length)} tasks listed were held out before then, under the harness it replaced.${owed} Files in your home from sessions before then were written while the harness it replaced was the reference.`;
 }
@@ -446,7 +441,7 @@ function shouldSkipTask(
   );
 }
 
-const HIGH_NOISE_MARGIN = 200;
+const HIGH_NOISE_MARGIN = 100;
 
 function noisyHeldTasks(
   reports: readonly Reported[],
@@ -490,9 +485,10 @@ function supplyHealthLines(given: {
     heldIdByVersion,
     heldFamilies,
   } = given;
+  const refReports = reference === null ? reports : reports.filter(({ data }) => data.old === reference);
   const doa = firstComparisonDoa(
     events,
-    reports.map((report) => ({ pairs: pairsOf(report) })),
+    refReports.map((report) => ({ pairs: pairsOf(report) })),
     bests,
   );
   const byWriter = [...doa.byWriter]
@@ -580,12 +576,7 @@ function collectTaskRows(given: {
       starterTrace: starterTraces.get(version),
       budget,
     });
-    if (
-      state === "held" &&
-      row.block === "reference-every" &&
-      ans?.codeRoom !== null &&
-      (ans?.codeRoom ?? 1) < GAP_FLOOR
-    ) {
+    if (state === "held" && row.block === "reference-every" && ans?.saturated === true) {
       saturatedHeld.push(task.taskId);
     }
     if (row.block !== "practice") listed.push(version);

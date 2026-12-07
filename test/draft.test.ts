@@ -1062,24 +1062,21 @@ describe.concurrent("campaign draft lifecycle", () => {
     }[] = [];
     const [replayed] = await Promise.all([
       draftCommand(
-        [...opened(replayName, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "5"],
-        // Five puts: audit 1 flags the first hole, and its repeat is blocked by the free probe replay;
-        // the second hole passes replay and audit 2 flags it; its repeat is blocked by replay; SOUND
-        // passes replay and stands only on audit 3, so no checker freezes unread.
-        putting(holeOne, holeOne, holeTwo, holeTwo, SOUND),
+        [...opened(replayName, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "3"],
+        // Three puts: audit 1 flags hole1, its repeat is blocked by free probe replay, and SOUND
+        // fixes hole1 deterministically so it stands immediately without a redundant second audit.
+        putting(holeOne, holeOne, SOUND),
         referee((target) => {
           replayCalls.push({
             pass: target.pass,
             verifiedFixed: target.verifiedFixed,
             prior: target.priorFindings,
           });
-          if (target.pass === 3) return SOUND_AUDIT;
-          const hole = target.pass === 1 ? "hole1" : "hole2";
           return {
             verdict: "defects",
-            findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: `${hole} passed` }],
-            summary: `${hole} vacuous`,
-            probes: [probeRow(hole)],
+            findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
+            summary: "hole1 vacuous",
+            probes: [probeRow("hole1")],
           };
         }),
       ),
@@ -1179,22 +1176,18 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(4);
+    expect(seenPasses).toHaveLength(2);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3, 4]);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2]);
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
-    expect(replayed).toMatchObject({ ended: "stands", puts: 5 });
-    expect(replayCalls).toHaveLength(3);
+    expect(replayed).toMatchObject({ ended: "stands", puts: 3 });
+    expect(replayCalls).toHaveLength(1);
     expect(replayCalls[0]).toEqual({ pass: 1, verifiedFixed: [], prior: [] });
-    expect(replayCalls[1]?.pass).toBe(2);
-    expect(replayCalls[1]?.prior).toEqual([]);
-    expect(replayCalls[1]?.verifiedFixed?.[0]).toContain("hole1 passed");
-    expect(replayCalls[2]?.pass).toBe(3);
     expect(draftOf(read(campaignLog(replayName)))).toEqual(SOUND);
 
     const addedCheckName = `${STEM}-audit-new-check`;
@@ -1212,22 +1205,21 @@ describe.concurrent("campaign draft lifecycle", () => {
         "--session",
         "d-1",
         "--tries",
-        "4",
+        "3",
       ],
-      putting(holeOne, holeTwo, withExtraCheck),
+      putting(holeOne, withExtraCheck),
       referee((target) => {
         addedCheckPasses.push(target.pass ?? 0);
-        if (target.pass === 3) return SOUND_AUDIT;
-        const hole = target.pass === 1 ? "hole1" : "hole2";
+        if (target.pass === 2) return SOUND_AUDIT;
         return {
           verdict: "defects",
-          findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: `${hole} passed` }],
-          summary: `${hole} vacuous`,
-          probes: [probeRow(hole)],
+          findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
+          summary: "hole1 vacuous",
+          probes: [probeRow("hole1")],
         };
       }),
     );
-    expect(addedCheckPasses).toEqual([1, 2, 3]);
+    expect(addedCheckPasses).toEqual([1, 2]);
     expect(draftOf(read(campaignLog(addedCheckName)))).toEqual(withExtraCheck);
 
     const restartName = `${STEM}-audit-restart`;
@@ -1258,7 +1250,7 @@ describe.concurrent("campaign draft lifecycle", () => {
         return SOUND_AUDIT;
       }),
     );
-    expect(restartAudits).toBe(1);
+    expect(restartAudits).toBe(0);
     expect(draftOf(read(restartLog))).toEqual(SOUND);
     const restartCalls = read(restartLog).filter(({ kind }) => kind === "draft.call");
     expect(
@@ -1559,7 +1551,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     });
     const unprobedPrior: (readonly string[] | undefined)[] = [];
     await draftCommand(
-      [...unprobedArgs, "--session", "d-1", "--tries", "1"],
+      [...unprobedArgs, "--session", "d-2", "--tries", "1"],
       putting(revisedSound),
       referee((target) => {
         unprobedPrior.push(target.priorFindings);
@@ -1602,7 +1594,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     };
     const swapPrior: (readonly string[] | undefined)[] = [];
     await draftCommand(
-      [...swapArgs, "--session", "d-1", "--tries", "1"],
+      [...swapArgs, "--session", "d-2", "--tries", "1"],
       putting(swappedSound),
       referee((target) => {
         swapPrior.push(target.priorFindings);

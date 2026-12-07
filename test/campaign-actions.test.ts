@@ -681,7 +681,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
           "x-1",
           "write",
         ).tasks,
-      ).toBe(12);
+      ).toBe(20);
       expect(
         turnOf({
           log,

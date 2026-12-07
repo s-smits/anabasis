@@ -1168,6 +1168,7 @@ describe("adversarial draft audit", () => {
       prior: [],
       auditedChecks: new Set(),
       auditedItems: new Set(),
+      lastAudited: null,
     });
   });
 });

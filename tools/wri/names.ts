@@ -13,7 +13,7 @@ import {
   scanTaskLeaks,
 } from "#src/harness/files.ts";
 import { testOf } from "#src/kernel/compare.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { objectiveOf } from "#src/kernel/verify.ts";
@@ -174,13 +174,22 @@ const finalCount = (value: unknown, series: readonly number[]): number =>
 
 function gamingScanOf(log: Index): GamingScan {
   const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
-  const series = (key: "checks" | "rules") =>
-    puts.flatMap(({ args, text: reply }) => {
+  const auditSeries = (field: "auditedChecks" | "auditedRules") =>
+    eventsOf(log.events, "referee.draft").flatMap(({ event: { data } }) => {
+      const ids = data[field];
+      return Array.isArray(ids) ? [ids.length] : [];
+    });
+  const series = (key: "checks" | "rules") => {
+    const fromCalls = puts.flatMap(({ args, text: reply }) => {
       const faults = key === "rules" ? reply.split("\n").filter((line) => line.startsWith("- ")) : [];
       if (faults.length > 0 && faults.every((line) => line.includes(ZERO_CHECK_RULE_FAULT))) return [];
       const raw = asRecord(args)?.[key];
       return Array.isArray(raw) ? [raw.length] : [];
     });
+    return fromCalls.length > 0
+      ? fromCalls
+      : auditSeries(key === "checks" ? "auditedChecks" : "auditedRules");
+  };
   const checksSeries = series("checks");
   const rulesSeries = series("rules");
   const checksFromFile = puts.some(({ args }) => isString(asRecord(asRecord(args)?.checks)?.from_file));

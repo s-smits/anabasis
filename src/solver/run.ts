@@ -5,7 +5,7 @@ import { resetOf } from "../agent/backends/claude.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { append } from "../kernel/log.ts";
+import { append, read } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import {
   Cancellation,
@@ -16,7 +16,7 @@ import {
 } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { join } from "../meta/path.ts";
@@ -110,6 +110,37 @@ export async function waiting(ms: number, kill?: AbortSignal, wait?: (ms: number
   }
 }
 
+const BARE_LIMIT =
+  /\b(?:usage limit has been reached|rate[\s_-]+limit(?:ed|[\s_-]+(?:exceeded|reached|error))|too many requests)\b/i;
+const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
+
+function consecutiveBareWaits(log: string): number {
+  let count = 0;
+  for (const event of read(log).toReversed()) {
+    const { kind, data } = event;
+    if (kind === "campaign.waited") {
+      if (data.for !== "provider") continue;
+      if (data.estimated === true) {
+        count += 1;
+        continue;
+      }
+      break;
+    }
+    if (
+      kind === "campaign.ended" ||
+      kind === "exam.drafted" ||
+      kind === "comparison.reported" ||
+      (kind === "referee.draft" && data.verdict !== "skipped") ||
+      (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
+      (isNumber(data.billed) && data.billed > 0) ||
+      (isNumber(asRecord(data.usage)?.totalTokens) && Number(asRecord(data.usage)?.totalTokens) > 0)
+    ) {
+      break;
+    }
+  }
+  return count;
+}
+
 export async function waitOut(
   log: string,
   said: unknown,
@@ -117,13 +148,25 @@ export async function waitOut(
   now = new Date(),
   kill?: AbortSignal,
 ): Promise<boolean> {
-  const reset = resetOf(errorMessage(said), now);
-  const ms = reset === null ? 0 : reset.getTime() - now.getTime() + 60_000;
-  if (reset === null || ms <= 0 || kill?.aborted === true) return false;
+  const text = errorMessage(said);
+  const reset = resetOf(text, now);
+  const bare = reset === null && BARE_LIMIT.test(text) && !nonRetryableProvider(text);
+  const bareAttempt = bare ? consecutiveBareWaits(log) : 0;
+  const bareMs = bare ? BARE_LIMIT_WAITS[bareAttempt] : undefined;
+  const until = bareMs === undefined ? reset : new Date(now.getTime() + bareMs);
+  const ms = bareMs ?? (until === null ? 0 : until.getTime() - now.getTime() + 60_000);
+  if (until === null || ms <= 0 || kill?.aborted === true) return false;
   console.log(
-    `the provider's limit resets at ${reset.toISOString()}: the campaign waits for it, then goes on`,
+    bareMs === undefined
+      ? `the provider's limit resets at ${until.toISOString()}: the campaign waits for it, then goes on`
+      : `the provider reported a limit with no reset time: waiting ${String(Math.round(ms / 60_000))}m before retrying (estimated ${String(bareAttempt + 1)}/${String(BARE_LIMIT_WAITS.length)})`,
   );
-  append(log, "campaign.waited", { for: "provider", until: reset.toISOString(), ms });
+  append(log, "campaign.waited", {
+    for: "provider",
+    until: until.toISOString(),
+    ms,
+    ...(bareMs === undefined ? {} : { estimated: true }),
+  });
   await waiting(ms, kill, wait);
   return true;
 }

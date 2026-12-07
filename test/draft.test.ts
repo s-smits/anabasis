@@ -939,6 +939,93 @@ describe.concurrent("campaign draft lifecycle", () => {
       expect(events.filter(({ kind }) => kind === "contract.frozen")).toHaveLength(0);
       expect(nextAction(events, PROMPTED)).toMatchObject(next);
     }
+    expect(draftOf(read(campaignLog(limited)))).toEqual(SOUND);
+    let examinerCalled = false;
+    const recovered = await draftCommand(
+      [...opened(limited, false, { model: SOLVER, effort: "medium" }), "--session", "d-2"],
+      async () => {
+        examinerCalled = true;
+        return { ended: "finished", puts: 0, held: [], refused: [] };
+      },
+      referee(() => SOUND_AUDIT),
+    );
+    expect(examinerCalled).toBe(false);
+    expect(recovered).toMatchObject({ ended: "stands", puts: 0 });
+    expect(read(campaignLog(limited)).some(({ kind }) => kind === "contract.frozen")).toBe(true);
+
+    const defective = `${STEM}-audit-recover-defects`;
+    await expect(audited(defective, "Codex error: The usage limit has been reached")).rejects.toThrow(
+      "usage limit",
+    );
+    const defectiveLog = campaignLog(defective);
+    const seenSessions: string[] = [];
+    await draftCommand(
+      [...opened(defective, false, { model: SOLVER, effort: "medium" }), "--session", "d-2", "--tries", "1"],
+      putting(SOUND),
+      referee((target) => {
+        seenSessions.push(target.session);
+        return target.session === "d-1"
+          ? {
+              verdict: "defects",
+              findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole" }],
+              summary: "defective on recovery",
+              probes: [],
+            }
+          : {
+              verdict: "skipped",
+              findings: [],
+              summary: "model is not supported",
+              probes: [],
+              error: "Codex error: The model is not supported when using Codex with a ChatGPT account",
+            };
+      }),
+    );
+    expect(seenSessions).toEqual(["d-1", "d-2"]);
+    expect(nextAction(read(defectiveLog), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
+    const silentDrop = `${STEM}-audit-recover-defects-silent`;
+    await expect(audited(silentDrop, "Codex error: The usage limit has been reached")).rejects.toThrow(
+      "usage limit",
+    );
+    await draftCommand(
+      [...opened(silentDrop, false, { model: SOLVER, effort: "medium" }), "--session", "d-2"],
+      async () => {
+        append(campaignLog(silentDrop), "draft.finished", {
+          session: "d-2",
+          ended: "finished",
+          stands: false,
+          tries: 0,
+        });
+        return { ended: "finished", puts: 0, held: [], refused: [] };
+      },
+      referee(() => ({
+        verdict: "defects",
+        findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole" }],
+        summary: "defective on recovery",
+        probes: [],
+      })),
+    );
+    expect(nextAction(read(campaignLog(silentDrop)), PROMPTED)).toMatchObject({ move: "draft" });
+
+    const capped = `${STEM}-audit-recover-capped`;
+    await expect(audited(capped, "Codex error: The usage limit has been reached")).rejects.toThrow(
+      "usage limit",
+    );
+    for (let retry = 2; retry <= 4; retry += 1) {
+      await expect(
+        draftCommand(
+          [...opened(capped, false, { model: SOLVER, effort: "medium" }), "--session", `d-${String(retry)}`],
+          putting(SOUND),
+          referee(() => ({
+            verdict: "skipped",
+            findings: [],
+            summary: "Codex error: The usage limit has been reached",
+            probes: [],
+            error: "Codex error: The usage limit has been reached",
+          })),
+        ),
+      ).rejects.toThrow("usage limit");
+    }
+    expect(nextAction(read(campaignLog(capped)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
   });
 
   it("audits every replay-clean draft using reviewer.effort, stops on sound/skipped, and skips when no reviewer is configured", async () => {
@@ -1102,11 +1189,12 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
     expect(replayed).toMatchObject({ ended: "stands", puts: 5 });
-    expect(replayCalls).toHaveLength(2);
+    expect(replayCalls).toHaveLength(3);
     expect(replayCalls[0]).toEqual({ pass: 1, verifiedFixed: [], prior: [] });
     expect(replayCalls[1]?.pass).toBe(2);
     expect(replayCalls[1]?.prior).toEqual([]);
     expect(replayCalls[1]?.verifiedFixed?.[0]).toContain("hole1 passed");
+    expect(replayCalls[2]?.pass).toBe(3);
     expect(draftOf(read(campaignLog(replayName)))).toEqual(SOUND);
 
     const addedCheckName = `${STEM}-audit-new-check`;

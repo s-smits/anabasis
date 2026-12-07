@@ -478,6 +478,24 @@ describe("the provider's named reset", () => {
       { for: "provider", until: "2026-10-12T13:50:00.000Z", ms: minutes },
       { for: "provider", until: "2026-10-19T13:30:00.000Z", ms: week },
     ]);
+    const bareLog = logIn("bare-limit");
+    const bareHost = hostOf(() => 0);
+    expect(
+      await waitOut(bareLog, "exceeded the context usage limit of this model", bareHost.sleep, NOW),
+    ).toBe(false);
+    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
+      true,
+    );
+    expect(await waitOut(bareLog, "rate_limit_error", bareHost.sleep, NOW)).toBe(true);
+    expect(await waitOut(bareLog, "too many requests", bareHost.sleep, NOW)).toBe(true);
+    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
+      false,
+    );
+    append(bareLog, "campaign.ended", { ending: "environment", why: "limit" });
+    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
+      true,
+    );
+    expect(bareHost.slept).toEqual([5 * 60_000, 10 * 60_000, 20 * 60_000, 5 * 60_000]);
   });
 
   it("starts the crash rule's count again, as an ending does, and a wait on the load does not", () => {

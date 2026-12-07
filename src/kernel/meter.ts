@@ -13,6 +13,7 @@ interface Price {
   readonly output: number;
   readonly cacheRead: number;
   readonly cacheWrite: number;
+  readonly tiered?: true;
 }
 
 export type PriceTable = Readonly<Record<string, Price>>;
@@ -87,8 +88,9 @@ export function freezePrices(models: readonly Model<Api>[]): PriceTable {
     Object.fromEntries(
       models.map((model) => {
         if (!priced(model)) throw new Error(`${priceKey(model)} has no list price to freeze`);
-        const { input, output, cacheRead, cacheWrite } = model.cost;
-        return [priceKey(model), Object.freeze({ input, output, cacheRead, cacheWrite })];
+        const { input, output, cacheRead, cacheWrite, tiers } = model.cost;
+        const tiered = tiers !== undefined && tiers.length > 0 ? ({ tiered: true } as const) : {};
+        return [priceKey(model), Object.freeze({ input, output, cacheRead, cacheWrite, ...tiered })];
       }),
     ),
   );
@@ -161,7 +163,7 @@ export function billOf(prices: PriceTable, ledger: Ledger): number {
   for (const [key, spend] of Object.entries(ledger)) {
     const price = prices[key];
     total +=
-      price === undefined
+      price === undefined || (price.tiered === true && spend.dollars > 0)
         ? spend.dollars
         : (spend.input * price.input +
             spend.output * price.output +

@@ -42,6 +42,7 @@ export interface DraftAuditCase {
   readonly audited?: string;
   readonly auditedChecks?: readonly string[];
   readonly auditedItems?: readonly string[];
+  readonly auditedRules?: readonly string[];
   readonly log: string;
   readonly wall?: ExamWall;
 }
@@ -75,14 +76,17 @@ export function persistedDraftDefects(
   readonly prior: readonly PriorAudit[];
   readonly auditedChecks: ReadonlySet<string>;
   readonly auditedItems: ReadonlySet<string>;
+  readonly lastAudited: string | null;
 } {
   let [audits, sessionAudits, prior]: [number, number, PriorAudit[]] = [0, 0, []];
   let [auditedChecks, auditedItems] = [new Set<string>(), new Set<string>()];
+  let lastAudited: string | null = null;
   const stringsOf = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter(isString) : []);
   for (const event of events) {
     if (event.kind === "exam.drafted") {
       [audits, sessionAudits, prior] = [0, 0, []];
       [auditedChecks, auditedItems] = [new Set(), new Set()];
+      lastAudited = null;
       continue;
     }
     if (event.kind !== "referee.draft") continue;
@@ -90,11 +94,13 @@ export function persistedDraftDefects(
     if (data.verdict === "sound") {
       [audits, sessionAudits, prior] = [0, 0, []];
       [auditedChecks, auditedItems] = [new Set(), new Set()];
+      lastAudited = isString(data.audited) ? data.audited : null;
     } else if (data.verdict === "defects") {
       audits += 1;
       if (session === undefined || data.session === session) sessionAudits += 1;
       for (const id of stringsOf(data.auditedChecks)) auditedChecks.add(id);
       for (const id of stringsOf(data.auditedItems)) auditedItems.add(id);
+      lastAudited = isString(data.audited) ? data.audited : null;
       prior.push({
         // SAFETY: `reviewDraft` below writes every `referee.draft` with its findings and probeRows.
         findings: data.findings as PriorAudit["findings"],
@@ -103,7 +109,7 @@ export function persistedDraftDefects(
       });
     }
   }
-  return { audits, sessionAudits, prior, auditedChecks, auditedItems };
+  return { audits, sessionAudits, prior, auditedChecks, auditedItems, lastAudited };
 }
 
 const TURN_LIMIT = 36;
@@ -349,6 +355,7 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
       target.auditedChecks === undefined ? undefined : [...target.auditedChecks],
     ),
     ...keyIfDefined("auditedItems", target.auditedItems === undefined ? undefined : [...target.auditedItems]),
+    ...keyIfDefined("auditedRules", target.auditedRules === undefined ? undefined : [...target.auditedRules]),
     verdict: result.verdict,
     findings: result.findings,
     summary: result.summary,

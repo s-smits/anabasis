@@ -15,7 +15,7 @@ import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { billedBetween, seatMeter } from "#src/kernel/meter.ts";
+import { activeClockOf, billedBetween, seatMeter } from "#src/kernel/meter.ts";
 import { endingOf, lastReports } from "#src/kernel/reports.ts";
 import { askedOf, type Seat, traced } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
@@ -33,7 +33,7 @@ import { firstComparisonDelay } from "#tools/runs/view.ts";
 import { campaignLogs, type Found, rehearsed } from "./logs.ts";
 import { MISSING } from "./print.ts";
 import { summed } from "./stats.ts";
-import { overloadOf, waitedMs, waitsOf } from "./time.ts";
+import { overloadOf } from "./time.ts";
 
 /** `draft.call` is kept for what a drafting session cut short had metered (`unfinished`,
  *  `src/kernel/trace.ts`). */
@@ -316,11 +316,13 @@ function runOf(
   const launch = receipts(found.path)[0];
   const launched = launch === undefined ? first : Date.parse(launch.at);
   const tag = tags.findLast(({ at }) => at <= launched);
-  const waits = waitsOf(events);
+  const clock = activeClockOf(events);
   const overload = overloadOf(events);
-  // Hours between two moments less the waits inside them, and less what an overloaded host cost.
-  const activeAt = (to: number, from = first) => hours(to - from - waitedMs(waits, from, to));
-  const unloadedAt = (to: number, from = first) => activeAt(to, from) - hours(overload(from, to));
+  // Hours between two moments less the waits and >=30m silences inside them, and less host overload.
+  const activeAt = (to: number, from = first) =>
+    Math.max(0, clock(new Date(to).toISOString()) - clock(new Date(from).toISOString()));
+  const unloadedAt = (to: number, from = first) =>
+    Math.max(0, activeAt(to, from) - hours(overload(from, to)));
   const comparisons = comparisonsOf(events);
   const indexes = eventsOf(events, "harness.promoted").map(({ index }) => index);
   const epochs = epochsOf(events);

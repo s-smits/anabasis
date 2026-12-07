@@ -550,7 +550,13 @@ function limitTriggers(log: Index): Trigger[] {
   const misses = (solves: readonly Solve[]) => solves.filter((solve) => solve.outcome === "fail");
   const detail = (missed: readonly Solve[]) => {
     const at = missed.filter(atALimit);
-    const told = [...new Set(at.flatMap((solve) => (solve.modelTurns === null ? [] : [solve.modelTurns])))];
+    const told = [
+      ...new Set(
+        at.flatMap((solve) =>
+          solve.limit === "turns" && solve.modelTurns !== null ? [solve.modelTurns] : [],
+        ),
+      ),
+    ];
     const bound = told.length === 0 ? "" : `; turns ${told.toSorted((a, b) => a - b).join(", ")}`;
     return { at: at.length, of: `(${tally(countBy(at, limitOf))}${bound})` };
   };

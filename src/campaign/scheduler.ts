@@ -185,12 +185,26 @@ function exam(ground: Ground): Move | null {
   if (refused.has("unread")) {
     const error = unaudited(events);
     if (error !== null) {
-      return nonRetryableProvider(error)
-        ? end(
-            "exam",
-            `the reviewer refused the drafted exam's audit in a way no retry clears (${error}): the exam is not frozen unaudited and no solve is paid for. Open the campaign again with a reviewer whose login answers`,
-          )
-        : drafting(events);
+      if (nonRetryableProvider(error)) {
+        return end(
+          "exam",
+          `the reviewer refused the drafted exam's audit in a way no retry clears (${error}): the exam is not frozen unaudited and no solve is paid for. Open the campaign again with a reviewer whose login answers`,
+        );
+      }
+      const bounded = bound(ground);
+      if (bounded !== null) return bounded;
+      if (error === DEFECTS_AFTER_STANDING) return drafting(events);
+      const retries = recoveryAttempts(events);
+      if (retries >= DRAFTS) {
+        return end(
+          "exam",
+          `the reviewer's audit of the standing draft failed ${plural(retries, "recovery attempt")} (${error}): the exam is not frozen unaudited`,
+        );
+      }
+      return {
+        move: "draft",
+        why: "re-auditing the standing draft after a retryable reviewer error",
+      };
     }
     return {
       move: "accept",
@@ -212,14 +226,35 @@ function exam(ground: Ground): Move | null {
   );
 }
 
+export const DEFECTS_AFTER_STANDING = "draft audit found defects after standing";
+
 export function unaudited(events: readonly LogEvent[]): string | null {
-  const session = events.findLast(({ kind }) => kind === "exam.drafted")?.data.session;
-  const last = events.findLast(
+  const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
+  if (draftedAt === -1) return null;
+  const session = events[draftedAt]?.data.session;
+  const lastIdx = events.findLastIndex(
     ({ kind, data }) => kind === "referee.draft" && data.session === session,
-  )?.data;
+  );
+  const last = lastIdx === -1 ? undefined : events[lastIdx]?.data;
   if (isString(last?.error)) return last.error;
   if (last?.verdict === "skipped") return isString(last.summary) ? last.summary : "draft audit skipped";
+  if (lastIdx > draftedAt && last?.verdict === "defects") return DEFECTS_AFTER_STANDING;
   return null;
+}
+
+function recoveryAttempts(events: readonly LogEvent[]): number {
+  const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
+  if (draftedAt === -1) return 0;
+  const session = events[draftedAt]?.data.session;
+  return events
+    .slice(draftedAt + 1)
+    .filter(
+      ({ kind, data }) =>
+        kind === "draft.finished" ||
+        (kind === "referee.draft" &&
+          data.session === session &&
+          (isString(data.error) || data.verdict === "skipped")),
+    ).length;
 }
 
 function drafting(events: readonly LogEvent[]): Move {

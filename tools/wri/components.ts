@@ -525,11 +525,14 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   auditRow.turns = auditPasses.reduce((sum, row) => sum + row.turns, 0);
   auditRow.anomalies = auditPasses.filter(({ verdict }) => verdict === "skipped").length;
   const spend = new Map(spendOf(events));
+  const examRuns = rowOf("examiner").runs;
+  const effectiveDraftBilled =
+    examRuns === 0 && rowOf("draft").runs > 0 ? (spend.get("examiner") ?? 0) : draftBilled;
   const pairRow = rowOf(REFEREE_PAIR);
   const billedBy: readonly (readonly [string, number])[] = [
-    ["draft", draftBilled],
+    ["draft", effectiveDraftBilled],
     [REFEREE_DRAFT, auditBilled],
-    ["examiner", Math.max(0, (spend.get("examiner") ?? 0) - draftBilled)],
+    ["examiner", Math.max(0, (spend.get("examiner") ?? 0) - effectiveDraftBilled)],
     ["builder", spend.get("builder") ?? 0],
     ["solver", spend.get("solver") ?? 0],
     [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled - pairBilled)],

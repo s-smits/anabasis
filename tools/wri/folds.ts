@@ -722,7 +722,7 @@ export function taskTriggers(log: Index): Trigger[] {
 
 export function heavyPracticeByBuild(log: Index, minRepeats: number) {
   return log.builds.map((build) => {
-    const practice = practiceOf(log, build);
+    const practice = practiceOf(log, build).filter((solve) => solve.harness !== build.parent);
     const entries = Object.entries(countBy(practice, (solve) => solve.version)).toSorted(
       ([, left], [, right]) => right - left,
     );

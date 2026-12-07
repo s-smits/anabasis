@@ -616,11 +616,14 @@ export function campaignTools(
       },
       unmeasured: async (digest) => {
         const reference = (await resolveCheckpoint(context.campaign, "--reference", PROMOTED)).digest;
+        const { decided } = actionTurn(context);
+        if (decided.move === "end" || (decided.move === "examine" && decided.code === "no-room")) {
+          return null;
+        }
         if (digest === reference) {
-          return actionTurn(context).decided.move === "end" ||
-            lastPromoted(read(context.log, TRACE_KINDS)) !== digest
-            ? null
-            : "harness/ is the harness last promoted, and no step past it has been tried.";
+          return lastPromoted(read(context.log, TRACE_KINDS)) === digest
+            ? "harness/ is the harness last promoted, and no step past it has been tried."
+            : null;
         }
         if (readAgainst(read(context.log, TRACE_KINDS), digest, reference)) return null;
         const writing = context.examining?.session;

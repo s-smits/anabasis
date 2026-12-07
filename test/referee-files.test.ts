@@ -245,6 +245,19 @@ describe("audit workspace staging and verify_dir file probes", () => {
     ]);
     expect(s.finding).toMatchObject({ ruling: "solver-fail", field: DATA, probes: [1] });
     expect(s.refused).toEqual([]);
+
+    const bare = await reading(
+      SUBMITTED,
+      ["rows", "span"],
+      [
+        call("write", { path: "work/answer.json", content: JSON.stringify({ span: 9 }) }),
+        call("verify_dir", {}),
+        ruling({ ruling: "solver-fail", rule: "R3", field: "span", reason: "Bad span.", probes: [1] }),
+      ],
+      taskWithFiles,
+    );
+    expect(bare.finding).toMatchObject({ ruling: "solver-fail", field: "$.span", probes: [1] });
+    expect(bare.refused).toEqual([]);
   });
 
   it("grounds a solver-fail ruling on a missing file once a probe adds it to work/deliverables/", async () => {

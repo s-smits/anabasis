@@ -291,13 +291,18 @@ function hasFile(answered: Pick<LoggedVerdict, "files">, rows: readonly ProbeRow
 }
 
 function normalizeField(
-  answered: Pick<LoggedVerdict, "files">,
+  answered: Pick<LoggedVerdict, "answer" | "files">,
   rows: readonly ProbeRow[],
   raw: string,
 ): string {
-  if (!raw.startsWith(DELIVERABLE_FILE) || hasFile(answered, rows, raw)) return raw;
-  const bare = `${FILE}${raw.slice(DELIVERABLE_FILE.length)}`;
-  return hasFile(answered, rows, bare) ? bare : raw;
+  if (raw.startsWith(FILE)) {
+    if (!raw.startsWith(DELIVERABLE_FILE) || hasFile(answered, rows, raw)) return raw;
+    const bare = `${FILE}${raw.slice(DELIVERABLE_FILE.length)}`;
+    return hasFile(answered, rows, bare) ? bare : raw;
+  }
+  if (raw === "" || raw.startsWith("$") || resolveJsonPath(answered.answer, raw).found) return raw;
+  const dotted = `$.${raw}`;
+  return resolveJsonPath(answered.answer, dotted).found ? dotted : raw;
 }
 
 function refusal(

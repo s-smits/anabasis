@@ -703,7 +703,38 @@ describe("scheduler decision boundaries", () => {
       }),
       ev("harness.reverted", { harness: STARTER, from: "h-1" }),
     ];
-    expect(practiceDue(revertedAfterWrittenEpoch, 3, 0.1)).toBeNull();
+    expect(practiceDue(revertedAfterWrittenEpoch, 3, 0.1)?.to).toBe(3);
+    expect(
+      practiceDue([...revertedAfterWrittenEpoch, released("n-0"), released("n-1"), released("n-2")], 3, 0.1),
+    ).toBeNull();
+    const releasedInsideRevertedEpoch = [
+      CHECKED,
+      ...manyHeld("t", 8),
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+      promotedH1(),
+      ...manyHeld("n", 4),
+      released("n-0"),
+      ev("harness.reverted", { harness: STARTER, from: "h-1" }),
+    ];
+    expect(practiceDue(releasedInsideRevertedEpoch, 3, 0.1)).toBeNull();
+    const revertedToConfirmedH1 = [
+      CHECKED,
+      ...manyHeld("t", 8),
+      checkpoint("b-1", "h-1"),
+      ...confirmedH1,
+      checkpoint("b-2", "h-2"),
+      ...compared("g-2", "h-1", "h-2", "step", { valid: roomStep() }),
+      ev("harness.promoted", { harness: "h-2", from: "h-1", rests: [] }),
+      ...manyHeld("m", 6),
+      ...compared("g-s2", "h-2", STARTER, "no-step", {
+        level: 0.1,
+        versions: ["m-0", "m-1", "m-2", "m-3"],
+        scored: { differences: [1, -1, 1, -1] },
+      }),
+      ev("harness.reverted", { harness: "h-1", from: "h-2" }),
+    ];
+    expect(practiceDue(revertedToConfirmedH1, 3, 0.1)?.to).toBe(3);
   });
 
   it("ends on the exam after a check-defects reading, over every tail of up to four Examiner sessions", () => {

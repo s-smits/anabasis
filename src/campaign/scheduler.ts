@@ -599,15 +599,14 @@ export function practiceDue(
       : Math.max(0, poolOf(events).frontier.length - reserve - nonFrontier);
   const last = events.findLastIndex(
     ({ kind, data }, at) =>
-      at <= since && (isReferenceChange(kind) || (kind === "task.state" && data.state === "released")),
+      at <= since && (kind === PROMOTED || (kind === "task.state" && data.state === "released")),
   );
   const written = tasksByEpoch(events.slice(last + 1))
     .flat()
     .filter(
       (version) => sets.states.get(version) === "held" || sets.states.get(version) === "released",
     ).length;
-  const lastEvent = events[last];
-  const baseline = lastEvent !== undefined && isReferenceChange(lastEvent.kind) ? 0 : 1;
+  const baseline = promotedAt >= Math.max(0, last) ? 0 : 1;
   const newTasksLimit = Math.max(0, Math.max(baseline, Math.floor(written / 2)) - count);
   const owed = Math.min(Math.max(0, practice - count), allowance, newTasksLimit);
   if (owed === 0) return null;

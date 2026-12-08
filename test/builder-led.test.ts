@@ -874,6 +874,23 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     const [first, starterComparison, second] = of(revertName, REPORTED);
     expect(starterComparison).toMatchObject({ fresh: first?.old, old: first?.fresh, reading: "no-step" });
     expect(of(revertName, "harness.reverted")).toMatchObject([{ harness: first?.old, from: first?.fresh }]);
+    const revertLog = read(join(REPO, ".ana", "d2", revertName, LOG_FILE));
+    const revertedAt = revertLog.findIndex((event) => event.kind === "harness.reverted");
+    const secondStart = revertLog.findIndex((event, at) => at > revertedAt && event.kind === COMPARED);
+    expect(secondStart).toBeGreaterThan(revertedAt);
+    expect(
+      revertLog
+        .slice(revertedAt + 1, secondStart)
+        .some(
+          (event) =>
+            event.kind === MOVED &&
+            event.data.move === "prepare" &&
+            event.data.code === "practice" &&
+            isString(event.data.why) &&
+            isString(starterComparison?.session) &&
+            event.data.why.includes(`comparison ${starterComparison.session} reported`),
+        ),
+    ).toBe(true);
     expect(of(revertName, EXAM_STARTED)).toHaveLength(3);
     expect(said(revertName, "compare")[1]).toContain("the starter harness was read against it");
     expect(said(revertName, "compare")[1]).toContain("reverted the campaign's reference to");

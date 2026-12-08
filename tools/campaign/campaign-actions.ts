@@ -481,7 +481,7 @@ const compareTool = (context: CampaignContext, bench: Bench, examineRun: ActionR
     if (ablated) {
       if (context.examining != null) await awaitExam(context, bench, context.examining);
       bench.halt.abort();
-    } else if (promoted.length === 0) {
+    } else {
       await releasePendingPractice(context, `comparison ${session} reported`, bench);
     }
     return {

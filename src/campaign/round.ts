@@ -91,15 +91,26 @@ const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
 const UNCOMPARED: ReadonlySet<string> = new Set(["session", "tasks", "retained"]);
 
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
-  const began = events.findLastIndex(({ kind }) => kind === STARTED);
+  const isScoredStart = ({ kind, data }: LogEvent) => kind === STARTED && data.ladder !== true;
+  const began = events.findLastIndex(isScoredStart);
   const since = new Set(tasksByEpoch(events.slice(began + 1)).flat());
+  const drawCounts = new Map<string, number>();
+  for (const { data } of events.filter(isScoredStart)) {
+    for (const version of Array.isArray(data.tasks) ? data.tasks.filter(isString) : []) {
+      drawCounts.set(version, (drawCounts.get(version) ?? 0) + 1);
+    }
+  }
   const held = new Set(poolOf(events).frontier);
   const count = Math.min(target, held.size);
+  const rank = (version: string) => (since.has(version) ? -1 : (drawCounts.get(version) ?? 0));
   const tiers = tasksByEpoch(events)
     .toReversed()
     .flatMap((epoch) => {
-      const own = epoch.filter((version) => held.has(version));
-      return [own.filter((version) => since.has(version)), own.filter((version) => !since.has(version))];
+      const byRank = Map.groupBy(
+        epoch.filter((version) => held.has(version)),
+        rank,
+      );
+      return [...byRank.keys()].toSorted((a, b) => a - b).map((key) => byRank.get(key) ?? []);
     });
   const families = familiesOf(events);
   const familyOf = (version: string) => families.get(version) ?? version;

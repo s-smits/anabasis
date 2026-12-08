@@ -20,7 +20,7 @@ Promotion decisions rest on paired comparisons of a candidate harness against th
    - Empirical A/A controls split the reference's own solves using a 4-element mirrored pattern (`0,3` vs `1,2` mod 4). An earlier chronological split exhibited order bias across 234 controls (446–363, `p = 0.004`), which balanced to 405–404 once mirrored.
 
 3. **Epoch-tiered, family-interleaved sampling with retained regression tasks (`src/campaign/round.ts`, `scoredSet`, `frontierOverlap`)**
-   - `scoredSet` draws up to `target` frontier tasks from the newest epoch backwards (and tasks written since the last comparison first within each epoch), interleaving task families round-robin and capping any single family at `FAMILY_SHARE = 0.4` when three or more families exist unless other families cannot fill the target.
+   - `scoredSet` draws up to `target` frontier tasks from the newest epoch backwards (and within each epoch, tasks written since the last non-ladder comparison first, then by ascending prior draw count), interleaving task families round-robin and capping any single family at `FAMILY_SHARE = 0.4` when three or more families exist unless other families cannot fill the target.
    - One retained task (exhausted or from prior epochs) is drawn per three frontier tasks using a comparison-rotated deterministic seed (`draw`), scored jointly with the frontier to catch regressions while reported separately (`UNMEASURED` when empty rather than zero regressions).
    - `frontierOverlap` caps projected overlap at `OVERLAP_LIMIT = 0.8` between consecutive `no-step` candidate comparisons on the same reference, reading pre-registered starts alone so candidate outcomes never cross the wall.
 

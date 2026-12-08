@@ -1632,17 +1632,49 @@ describe("the scored set", () => {
     expect(drawn(released, 4)).toEqual(["v7"]);
   });
 
-  it("takes the tasks held out since the last comparison began first within an epoch, then the rest by hash", () => {
+  it("takes tasks held out since the last comparison first, then least-drawn held tasks by hash, ignoring outcomes and ladder starts", () => {
     const first = drawn(heldOut(held), 4);
+    const undrawn = held.filter((version) => !first.includes(version));
     const started = { at, kind: "comparison.started", data: { session: "g-1", tasks: first } } as const;
+    const ladder = {
+      at,
+      kind: "comparison.started",
+      data: { session: "l-1", ladder: true, tasks: held },
+    } as const;
     const written = ["v7", "v8", "v9"];
-    const events: LogEvent[] = [...heldOut(held), started, ...heldOut(written)];
+    const events: LogEvent[] = [...heldOut(held), started, ladder, ...heldOut(written)];
     const next = drawn(events, 4);
     expect(next.slice(0, 3).toSorted()).toEqual(written);
-    expect(next.slice(3)).toEqual(drawn(heldOut(held), 1));
-    expect(drawn([...events, { ...started, data: { session: "g-2", tasks: next } }], 9)).toEqual(
-      drawn(heldOut([...held, ...written]), 9),
-    );
+    const fourth = next[3];
+    expect(fourth).toBeDefined();
+    expect(undrawn).toContain(fourth ?? "");
+    expect(first).not.toContain(fourth ?? "");
+    const withOutcome = [
+      ...events,
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: { session: "g-1", reading: NO_STEP, versions: first, scored: { wins: 1, losses: 1, ties: 2 } },
+      } as const,
+    ];
+    expect(drawn(withOutcome, 4)).toEqual(next);
+    const secondEvents: LogEvent[] = [...events, { ...started, data: { session: "g-2", tasks: next } }];
+    const afterTwo = drawn(secondEvents, 4);
+    expect(afterTwo[0]).toBe(undrawn.find((version) => version !== fourth));
+    const s1 = drawn(heldOut(held), 4);
+    const e1: LogEvent[] = [
+      ...heldOut(held),
+      { at, kind: "comparison.started", data: { session: "g-1", tasks: s1 } },
+    ];
+    const s2 = drawn(e1, 4);
+    const e2: LogEvent[] = [...e1, { at, kind: "comparison.started", data: { session: "g-2", tasks: s2 } }];
+    const s3 = drawn(e2, 4);
+    const twice = new Set(s1.filter((version) => s2.includes(version)));
+    const once = held.filter((version) => !twice.has(version));
+    expect(s3.toSorted()).toEqual(once.toSorted());
+    expect(
+      drawn([...secondEvents, { ...started, data: { session: "g-3", tasks: afterTwo } }], 9).toSorted(),
+    ).toEqual(drawn(heldOut([...held, ...written]), 9).toSorted());
   });
 
   it("takes the families in turn, one at most two in five of the set where three or more are held, unless the others cannot fill it", () => {
@@ -1691,13 +1723,20 @@ describe("the scored set", () => {
     } as const;
     const samePool: LogEvent[] = [...base, started, reportedNoStep];
     expect(frontierOverlap(samePool, 5, "contract-a", "S")).toEqual({
+      ratio: 0.8,
+      overlap: 4,
+      total: 5,
+      priorSession: "g-1",
+    });
+    const exactPool: LogEvent[] = [...heldOut(picked.tasks), started, reportedNoStep];
+    expect(frontierOverlap(exactPool, 5, "contract-a", "S")).toEqual({
       ratio: 1,
       overlap: 5,
       total: 5,
       priorSession: "g-1",
     });
     const withTwoFresh = frontierOverlap([...samePool, ...heldOut(["n1", "n2"])], 5, "contract-a", "S");
-    expect(withTwoFresh).toMatchObject({ overlap: 3, total: 5, priorSession: "g-1" });
+    expect(withTwoFresh).toMatchObject({ overlap: 2, total: 5, priorSession: "g-1" });
     expect(withTwoFresh?.ratio).toBeLessThan(OVERLAP_LIMIT);
     expect(
       frontierOverlap([...samePool, ...heldOut(["n1", "n2", "n3", "n4", "n5"])], 5, "contract-a", "S"),

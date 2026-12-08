@@ -1155,18 +1155,16 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
 
   it("tells the Builder the same whichever held-out task was won where the frontier falls below the target", async () => {
     const flags = [...FLAGS.slice(0, -LEVEL.length - 2), "--target", "8", ...LEVEL];
-    const tied = ["ex-002", "ex-003", "ex-004", "ex-006", "ex-009", "ex-010"];
-    const again = ["ex-003", "ex-004", "ex-006", "ex-010", "ex-011"];
     const same = await everythingRead(
       `${STEM}-short-one`,
-      { "g-1": tied, "g-2": ["ex-002", ...again] },
+      { "g-1": [0, 1, 2, 3, 4, 5], "g-2": [0, 1, 2, 3, 4, 5] },
       flags,
       { ending: "finished" },
       1,
     );
     const moved = await everythingRead(
       `${STEM}-short-two`,
-      { "g-1": tied, "g-2": [...again, "ex-012"] },
+      { "g-1": [0, 1, 2, 3, 4, 5], "g-2": [1, 2, 3, 4, 5, 6] },
       flags,
       { ending: "finished" },
       1,

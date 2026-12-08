@@ -2193,6 +2193,114 @@ describe("the hours between two events", () => {
       "first-comparison DOA (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
     );
     expect(aim).toContain("saturated redraws: 1/2 draws (50.0%), billed $1.20 (solves $0.60, judge $0.60)");
+    const crossRefEvents = logEvents.map((event) =>
+      event.kind === COMPARISON_REPORTED && event.data.session === "g-2"
+        ? { ...event, data: { ...event.data, old: "h-built", fresh: "h-starter" } }
+        : event,
+    );
+    expect(aimRows(crossRefEvents).join("\n")).toContain(
+      "saturated redraws: 0/2 draws (0.0%), billed $0.00 (solves $0.00, judge $0.00)",
+    );
+    const abaRedrawEvents: LogEvent[] = [
+      ...crossRefEvents,
+      {
+        at: t2,
+        kind: COMPARISON_STARTED,
+        data: { session: "g-3", old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
+      },
+      { at: t2, kind: SOLVE_STARTED, data: { solve: "s-old-3", comparison: "g-3", condition: cidOld } },
+      {
+        at: t2,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-old-3", turns: 4, billed: 0.25, ending: { outcome: "pass" } },
+      },
+      {
+        at: t2,
+        kind: "verdict",
+        data: { solve: "s-old-3", task: "v-sat", kind: "pass", objective: 1, scores: { m: 1 } },
+      },
+      { at: t2, kind: SOLVE_STARTED, data: { solve: "s-new-3", comparison: "g-3", condition: cidNew } },
+      {
+        at: t2,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-new-3", turns: 8, billed: 0.35, ending: { outcome: "pass" } },
+      },
+      {
+        at: t2,
+        kind: "verdict",
+        data: { solve: "s-new-3", task: "v-sat", kind: "pass", objective: 1, scores: { m: 1 } },
+      },
+      {
+        at: t2,
+        kind: "referee.pair",
+        data: {
+          comparison: "g-3",
+          task: "t-1",
+          solve: "s-new-3",
+          old: "s-old-3",
+          judge: 0,
+          holistic: 0,
+          criteria: { clarity: 0 },
+          disagreed: [],
+          billed: 0.6,
+        },
+      },
+      {
+        at: t2,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-3",
+          old: "h-starter",
+          fresh: "h-built",
+          starter: "h-starter",
+          setting: settingId(cOld),
+          solves: 1,
+          scored: {},
+          objective: { direction: "higher", scale: "unit" },
+          reading: "no-step",
+          versions: ["v-sat"],
+        },
+      },
+    ];
+    expect(aimRows(abaRedrawEvents).join("\n")).toContain(
+      "saturated redraws: 1/3 draws (33.3%), billed $1.20 (solves $0.60, judge $0.60)",
+    );
+    const bStart: LogEvent = { at: t1, kind: "build.started", data: { session: "b-1" } };
+    const bStop: LogEvent = {
+      at: t1,
+      kind: "build.finished",
+      data: { session: "b-1", ended: "stopped", broken: null, crash: null },
+    };
+    const cEnd: LogEvent = { at: t1, kind: "campaign.ended", data: { ending: "environment" } };
+    expect(seatSummaryRows([bStart, bStop, cEnd]).join("\n")).toContain(
+      "builder: 1 runs, 0 turns, 0 calls (0 err), 0 anomalies",
+    );
+    expect(seatSummaryRows([bStart, bStop]).join("\n")).toContain(
+      "builder: 1 runs, 0 turns, 0 calls (0 err), 1 anomalies",
+    );
+    expect(
+      seatSummaryRows([
+        bStart,
+        bStop,
+        { at: t1, kind: "build.started", data: { session: "b-2" } },
+        cEnd,
+      ]).join("\n"),
+    ).toContain("builder: 2 runs, 0 turns, 0 calls (0 err), 1 anomalies");
+    expect(
+      seatSummaryRows([
+        bStart,
+        bStop,
+        { at: t1, kind: "campaign.move", data: { move: "compare" } },
+        cEnd,
+      ]).join("\n"),
+    ).toContain("builder: 1 runs, 0 turns, 0 calls (0 err), 1 anomalies");
+    expect(
+      seatSummaryRows([
+        bStart,
+        { at: t1, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: "invalid" } },
+        cEnd,
+      ]).join("\n"),
+    ).toContain("builder: 1 runs, 0 turns, 0 calls (0 err), 1 anomalies");
     const spend = epochSpendLines(logEvents).join("\n");
     expect(spend).toContain("disjoint hours: cand 0.50, starter 0.00");
     expect(spend).toContain("h-starte starter: 2 solves, mean $0.23/solve");

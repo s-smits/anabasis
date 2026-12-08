@@ -609,18 +609,22 @@ function saturationLines(log: Index, reported: readonly PairedReport[], order: r
   }
   const previouslySaturated = new Set<string>();
   let [totalDraws, satRedraws, redrawSolveBilled, redrawJudgeBilled] = [0, 0, 0, 0];
-  const draws = reported.flatMap(({ session, pairs }) => pairs.map((pair) => ({ session, pair })));
-  for (const { session, pair } of draws) {
+  const draws = reported.flatMap(({ session, data, pairs }) => {
+    const reference = isString(data.old) ? data.old : "";
+    return pairs.map((pair) => ({ session, reference, pair }));
+  });
+  for (const { session, reference, pair } of draws) {
     totalDraws += 1;
+    const key = `${reference}:${pair.task}`;
     const saturated = isSaturatedOnReference(pair, bests.get(pair.task) ?? null);
-    if (previouslySaturated.has(pair.task)) {
+    if (previouslySaturated.has(key)) {
       satRedraws += 1;
       const ids = [...(pair.solves?.old ?? []), ...(pair.solves?.fresh ?? [])];
       redrawSolveBilled += ids.reduce((sum, id) => sum + (solveById.get(id)?.billed ?? 0), 0);
       const taskId = taskIdByVersion.get(pair.task);
       if (taskId !== undefined) redrawJudgeBilled += judgeByCompTask.get(`${session}:${taskId}`) ?? 0;
     }
-    if (saturated) previouslySaturated.add(pair.task);
+    if (saturated) previouslySaturated.add(key);
   }
   const rank = (writer: string) => (writer === OPENING ? -1 : order.indexOf(writer));
   const byWriter = [...doa.byWriter]

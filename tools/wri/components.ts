@@ -491,7 +491,19 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     (sum, { event: { data } }) => sum + (isNumber(data.billed) ? data.billed : 0),
     0,
   );
-  const roleSpecs: readonly [string, EventKind, EventKind, (data: LogEvent["data"]) => boolean][] = [
+  const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
+  const stopBoundaries = eventsOf(events, ["build.started", "campaign.move"]).map(({ index }) => index);
+  const stoppedByCampaignEnd = (index: number, data: LogEvent["data"]): boolean => {
+    if (text(data.ended) !== "stopped") return false;
+    const boundary = stopBoundaries.find((at) => at > index) ?? events.length;
+    return campaignEnded.some((at) => at > index && at < boundary);
+  };
+  const roleSpecs: readonly [
+    string,
+    EventKind,
+    EventKind,
+    (data: LogEvent["data"], index: number) => boolean,
+  ][] = [
     ["draft", "draft.started", "draft.finished", (d) => !CLEAN_DRAFT_ENDS.has(text(d.ended))],
     [
       "examiner",
@@ -499,7 +511,12 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
       EXAM_END,
       (d) => !CLEAN_EXAM_ENDS.has(text(d.ended)) || items(d.held).length === 0,
     ],
-    ["builder", "build.started", "build.finished", (d) => text(d.ended) !== "finished" || isString(d.broken)],
+    [
+      "builder",
+      "build.started",
+      "build.finished",
+      (d, index) => (text(d.ended) !== "finished" && !stoppedByCampaignEnd(index, d)) || isString(d.broken),
+    ],
     [
       "solver",
       SOLVE_FINISHED,
@@ -517,7 +534,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   for (const [role, start, end, bad] of roleSpecs) {
     const entry = rowOf(role);
     entry.runs += eventsOf(events, start).length;
-    entry.anomalies += eventsOf(events, end).filter(({ event: { data } }) => bad(data)).length;
+    entry.anomalies += eventsOf(events, end).filter(({ index, event: { data } }) => bad(data, index)).length;
   }
   rowOf(REFEREE_DRAFT).errors += eventsOf(events, "referee.draft.refused").length;
   const auditRow = rowOf(REFEREE_DRAFT);

@@ -8,8 +8,18 @@ interface Result {
 
 export const SIZE = { tasks: 20, solves: 2 } as const;
 export const EXAMINE_BATCH = SIZE.tasks;
+export const MIN_POWERED_TASKS = 15;
 
+const COMPARISON_MARGIN = 2;
 const RESULTS_SHOWN = 3;
+
+export const comparisonFloor = (level: number): number => sweepOf(level) + COMPARISON_MARGIN;
+
+export const poweredFloor = (level: number, target: number): number =>
+  Math.max(comparisonFloor(level), Math.min(target, MIN_POWERED_TASKS));
+
+export const isUnderpoweredPool = (tasks: number, target?: number): boolean =>
+  tasks > 0 && tasks < MIN_POWERED_TASKS && (target === undefined || tasks < target);
 
 export function howOftenValid(valid: readonly boolean[]): "every" | "some" | "none" {
   return valid.every(Boolean) ? "every" : valid.includes(true) ? "some" : "none";

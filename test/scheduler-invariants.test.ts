@@ -1,14 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import {
-  nextAction,
-  poweredFloor,
-  practiceDue,
-  supplyRun,
-  tasksToAskFor,
-  unaudited,
-} from "../src/campaign/scheduler.ts";
+import { nextAction, practiceDue, supplyRun, tasksToAskFor, unaudited } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { poweredFloor } from "../src/kernel/size.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
@@ -344,7 +338,14 @@ describe("scheduler decision boundaries", () => {
         practice: null,
       }),
     ).toMatchObject({ code: "tasks", move: "examine" });
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(6);
+    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(5);
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 12), released("t-0"), released("t-1"), released("t-2")], {
+        ...PLAN,
+        wanted: { target: 20, level: 0.02, solves: 2 },
+        practice: 6,
+      }),
+    ).toBe(9);
     expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(20);
     const comparedUnpromoted = [
       CHECKED,

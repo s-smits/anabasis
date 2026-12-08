@@ -1,13 +1,12 @@
 /**
  * Event formatting and checkpoint triggers for `runs status`, `runs pulse`, and `runs alerts`.
  */
-import { comparisonFloor } from "#src/campaign/admission.ts";
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
-import { smallestSteps, sizeLines } from "#src/kernel/size.ts";
+import { comparisonFloor, smallestSteps, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";

@@ -4,17 +4,11 @@ import { formatComparisonHistory } from "#src/builder/past.ts";
 import { type BuildRequest, layPractice } from "#src/builder/session.ts";
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT, waitTool } from "#src/builder/tools.ts";
-import { isUnderpoweredPool, Refused, stopRule } from "#src/campaign/admission.ts";
+import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { originSplitSummary, starterOwed, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
-import {
-  CRASHES_IN_A_ROW,
-  nextAction,
-  poweredFloor,
-  practiceDue,
-  supplyRun,
-} from "#src/campaign/scheduler.ts";
+import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
@@ -23,6 +17,7 @@ import { conversing, type Examined, examine } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { contractHash } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
 import { patienceOf, poolOf, promoted as lastPromoted } from "#src/kernel/reports.ts";
 import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.ts";

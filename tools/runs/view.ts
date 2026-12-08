@@ -4,7 +4,8 @@
  *   bun run runs view <name> [--level N] [--target N] [--practice N] [--past-stop "<why>"]
  *   bun run runs replay [<name> ...] [--holds <commit>]... [--has <text>]...
  */
-import { comparisonFloor, refusals, supplyOf } from "#src/campaign/admission.ts";
+import { refusals, supplyOf } from "#src/campaign/admission.ts";
+import { comparisonFloor } from "#src/kernel/size.ts";
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";

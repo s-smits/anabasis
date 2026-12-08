@@ -4,9 +4,8 @@
  * `size.ts [--level <n>] [--untied <n>] [--scores <s,s,...> [--unbilled <s,s,...>]]`.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { comparisonFloor } from "#src/campaign/admission.ts";
 import { detectable, power, isSignificant, sweepOf, testOf } from "#src/kernel/compare.ts";
-import { smallestSteps, SIZE, sizeLines } from "#src/kernel/size.ts";
+import { comparisonFloor, smallestSteps, SIZE, sizeLines } from "#src/kernel/size.ts";
 
 const USAGE = `usage:
   bun .claude/skills/comparison-reading/scripts/size.ts [--level <n>] [--untied <n>]

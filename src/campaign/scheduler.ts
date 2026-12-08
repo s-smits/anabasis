@@ -3,12 +3,11 @@ import { sweepOf } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { evalHeadroom, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
-import { EXAMINE_BATCH } from "../kernel/size.ts";
+import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
-import { comparisonFloor, UNDERPOWERED_MAX_TASKS } from "./admission.ts";
 import { epochsOf, starterOwed, tasksByEpoch } from "./climb.ts";
 import { crashedRun, cutShort, campaignState, heldOut, type Plan, sessionEnded } from "./state.ts";
 import { type ScheduledAction, type Ending, short } from "./move.ts";
@@ -362,10 +361,8 @@ function tasks(ground: Ground): Move | null {
 }
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
-  const state = campaignState(events, plan);
-  const owed = shortBy(state);
-  const practice = starterOwed(events) ? 0 : (plan.practice ?? 0);
-  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level) + practice);
+  const owed = shortBy(campaignState(events, plan));
+  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level));
   return Math.min(batch, EXAMINE_BATCH);
 }
 
@@ -448,8 +445,44 @@ function pendingPromotion(ground: Ground): Move | null {
       };
 }
 
-export const poweredFloor = (level: number, target: number): number =>
-  Math.max(comparisonFloor(level), Math.min(target, UNDERPOWERED_MAX_TASKS + 1));
+function postPromotionSupply(
+  events: readonly LogEvent[],
+  reference: string | null,
+  owed: boolean,
+  needed: number,
+): Move | null {
+  const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+  if (promotedAt === -1 || events[promotedAt]?.kind === "harness.reverted") return null;
+  const since = events.slice(promotedAt);
+  const interrupted = new Set(
+    since
+      .filter((event) => sessionEnded(event) && INTERRUPTED.has(event.data.ended))
+      .map(({ data }) => data.session),
+  );
+  const examSessions = new Set(
+    since.flatMap((event) =>
+      (event.kind === "exam.started" || event.kind === "exam.finished") &&
+      !interrupted.has(event.data.session) &&
+      isString(event.data.session)
+        ? [event.data.session]
+        : [],
+    ),
+  );
+  if (examSessions.size === 0) {
+    return {
+      move: "examine",
+      why: `harness ${short(reference ?? "")} was promoted: waking Examiner to write new, harder tasks before re-testing it against the Starter Pack`,
+    };
+  }
+  const writtenAfter = heldOutAfter(events, promotedAt);
+  if (owed && writtenAfter < needed && examSessions.size < MAX_REPAIR_ATTEMPTS) {
+    return {
+      move: "examine",
+      why: `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`,
+    };
+  }
+  return null;
+}
 
 function noRoom(ground: Ground): Move | null {
   const { reports, reference, events } = ground;
@@ -464,40 +497,7 @@ function noRoom(ground: Ground): Move | null {
   }
   const side = last.old === reference ? "old" : "fresh";
   const room = evalHeadroom(last.report, side);
-  if (room === "room") {
-    const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
-    if (promotedAt !== -1 && events[promotedAt]?.kind !== "harness.reverted") {
-      const since = events.slice(promotedAt);
-      const interrupted = new Set(
-        since
-          .filter((event) => sessionEnded(event) && INTERRUPTED.has(event.data.ended))
-          .map(({ data }) => data.session),
-      );
-      const examSessions = new Set(
-        since.flatMap((event) =>
-          (event.kind === "exam.started" || event.kind === "exam.finished") &&
-          !interrupted.has(event.data.session) &&
-          isString(event.data.session)
-            ? [event.data.session]
-            : [],
-        ),
-      );
-      if (examSessions.size === 0) {
-        return {
-          move: "examine",
-          why: `harness ${short(reference ?? "")} was promoted: waking Examiner to write new, harder tasks before re-testing it against the Starter Pack`,
-        };
-      }
-      const writtenAfter = heldOutAfter(events, promotedAt);
-      if (owed && writtenAfter < needed && examSessions.size < MAX_REPAIR_ATTEMPTS) {
-        return {
-          move: "examine",
-          why: `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`,
-        };
-      }
-    }
-    return null;
-  }
+  if (room === "room") return postPromotionSupply(events, reference, owed, needed);
   const why =
     room === "too-hard"
       ? `comparison ${last.id} showed no improvement and neither harness produced a valid answer: waking Examiner to write replacement tasks`

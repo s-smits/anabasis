@@ -1,5 +1,4 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
-import { sweepOf } from "../kernel/compare.ts";
 import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import {
   activePromotionAt,
@@ -10,7 +9,7 @@ import {
   poolOf,
 } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
-import { sizeLines } from "../kernel/size.ts";
+import { comparisonFloor, sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber } from "../meta/json-shape.ts";
 
@@ -56,10 +55,6 @@ interface Admission {
 }
 
 export const EXAMINE = "tools/eval/examine.ts";
-export const UNDERPOWERED_MAX_TASKS = 14;
-export const isUnderpoweredPool = (tasks: number, target?: number): boolean =>
-  tasks > 0 && tasks <= UNDERPOWERED_MAX_TASKS && (target === undefined || tasks < target);
-const MARGIN = 2;
 const STARTED = "comparison.started";
 const UNREAD =
   "the campaign's checker has never been read: run tools/eval/accept.ts, which puts every control and the do-nothing answer to the checks and says what each check has been seen to do";
@@ -102,8 +97,6 @@ export function stopRule(events: readonly LogEvent[]) {
   const sinceStep = candidates.size + (lastStep === -1 ? reverts.length : 0);
   return { sinceStep, stop: sinceStep >= patienceOf(events) };
 }
-
-export const comparisonFloor = (level: number): number => sweepOf(level) + MARGIN;
 
 function sizeOf(supply: Supply, wanted: Pick<Wanted, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);

@@ -4,7 +4,6 @@
  * Examiner yield/concentration, underpowered no-steps, tool errors, and billing residuals.
  */
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
-import { isUnderpoweredPool, UNDERPOWERED_MAX_TASKS } from "#src/campaign/admission.ts";
 import { short } from "#src/campaign/move.ts";
 import { ANSWERED, PAUSE, pendingSignals } from "#src/campaign/signal.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
@@ -12,6 +11,7 @@ import { COMPACTED_OPENING_CUE } from "#src/builder/tools.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from "#src/kernel/meter.ts";
 import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";
+import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/size.ts";
 import { deliverablesSummary } from "#src/kernel/solves.ts";
 import {
   type Call,
@@ -283,7 +283,7 @@ function underpoweredTriggers(log: Index): Trigger[] {
   return emitIf(
     small.length >= UNDERPOWERED_MIN_RUNS,
     "UNDERPOWERED NO-STEPS",
-    `${plural(small.length, "candidate no-step")} scored <= ${String(UNDERPOWERED_MAX_TASKS)} tasks: ${small.join("; ")}`,
+    `${plural(small.length, "candidate no-step")} scored <= ${String(MIN_POWERED_TASKS - 1)} tasks: ${small.join("; ")}`,
   );
 }
 

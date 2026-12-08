@@ -4,7 +4,7 @@
  * <log.jsonl | campaign name> [--target <n>] [--level <n>]`.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { comparisonFloor, refusals, supplyOf } from "#src/campaign/admission.ts";
+import { refusals, supplyOf } from "#src/campaign/admission.ts";
 import { askedOf } from "#src/campaign/state.ts";
 import { tasksByEpoch } from "#src/campaign/climb.ts";
 import { scoredSet } from "#src/campaign/round.ts";
@@ -13,7 +13,7 @@ import { familySizes } from "#src/kernel/history.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { lastReports, poolOf } from "#src/kernel/reports.ts";
-import { sizeLines } from "#src/kernel/size.ts";
+import { comparisonFloor, sizeLines } from "#src/kernel/size.ts";
 import { plural } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";

@@ -429,15 +429,37 @@ describe("audit workspace staging and verify_dir file probes", () => {
 });
 
 describe("ruling reuse", () => {
-  it("reuses same-check check-defect rulings within one comparison and task version while failing closed and excluding reused rows from agreement", async () => {
+  it("reuses same-check check-defect rulings across comparisons for the same task, checks, and contract while failing closed on overturns and excluding reused rows from agreement", async () => {
     const log = join(scratch, `reading-reuse-${String(++readings)}.jsonl`);
     const task: Task = { taskId: "t-reuse", family: "ledger", publicInput: { summary: false }, hidden: {} };
     const condV1 = conditionOf("v-reuse-1", "h-1");
     const condV2 = conditionOf("v-reuse-2", "h-1");
+    const condContract2 = { ...condV1, contract: "contract-2" };
+    const condTools2 = { ...condV1, verifierTools: "tools-2" };
+    const condWalled = conditionOf("v-reuse-walled", "h-1");
+    const condSup = conditionOf("v-reuse-sup", "h-1");
+    const condReaudit = conditionOf("v-reuse-reaudit", "h-1");
+    const condDual = conditionOf("v-reuse-dual", "h-1");
     const cidV1 = conditionId(condV1);
     const cidV2 = conditionId(condV2);
-    append(log, "condition.recorded", { id: cidV1, condition: requireJsonValue(condV1) });
-    append(log, "condition.recorded", { id: cidV2, condition: requireJsonValue(condV2) });
+    const cidContract2 = conditionId(condContract2);
+    const cidTools2 = conditionId(condTools2);
+    const cidWalled = conditionId(condWalled);
+    const cidSup = conditionId(condSup);
+    const cidReaudit = conditionId(condReaudit);
+    const cidDual = conditionId(condDual);
+    for (const [id, cond] of [
+      [cidV1, condV1],
+      [cidV2, condV2],
+      [cidContract2, condContract2],
+      [cidTools2, condTools2],
+      [cidWalled, condWalled],
+      [cidSup, condSup],
+      [cidReaudit, condReaudit],
+      [cidDual, condDual],
+    ] as const) {
+      append(log, "condition.recorded", { id, condition: requireJsonValue(cond) });
+    }
     const recordSolve = (
       solve: string,
       comparison: string | undefined,
@@ -471,11 +493,13 @@ describe("ruling reuse", () => {
     recordSolve("s-2", "g-1", ["span"]);
     recordSolve("s-3", "g-1", ["rows"]);
     recordSolve("s-v2", "g-1", ["span"], cidV2);
+    recordSolve("s-contract2", "g-2", ["span"], cidContract2);
+    recordSolve("s-tools2", "g-2", ["span"], cidTools2);
     recordSolve("s-nocond", "g-1", ["span"], "missing-cond");
     recordSolve("s-4", "g-2", ["span"]);
     recordSolve("s-5", undefined, ["span"]);
 
-    recordSolve("s-walled", "g-walled", ["span"]);
+    recordSolve("s-walled", "g-walled", ["span"], cidWalled);
     append(log, "referee.finding", {
       solve: "s-walled",
       task: task.taskId,
@@ -484,23 +508,9 @@ describe("ruling reuse", () => {
       walled: true,
       probes: [],
     });
-    recordSolve("s-after-walled", "g-walled", ["span"]);
+    recordSolve("s-after-walled", "g-walled", ["span"], cidWalled);
 
-    recordSolve("s-settled", "g-settled", ["span"]);
-    append(log, "referee.finding", {
-      solve: "s-settled",
-      task: task.taskId,
-      ruling: "check-defect",
-      check: "span",
-      probes: [1],
-    });
-    append(log, "comparison.reported", {
-      session: "g-settled",
-      settled: { labels: { "s-settled": "solver-fail" } },
-    });
-    recordSolve("s-after-settled", "g-settled", ["span"]);
-
-    recordSolve("s-superseded", "g-sup", ["span"]);
+    recordSolve("s-superseded", "g-sup", ["span"], cidSup);
     append(log, "referee.finding", {
       solve: "s-superseded",
       task: task.taskId,
@@ -516,7 +526,49 @@ describe("ruling reuse", () => {
       field: "$.span",
       probes: [1],
     });
-    recordSolve("s-after-sup", "g-sup", ["span"]);
+    recordSolve("s-after-sup", "g-sup", ["span"], cidSup);
+
+    recordSolve("c-1", "g-re1", ["span"], cidReaudit);
+    append(log, "referee.finding", { solve: "c-1", task: task.taskId, ruling: "unclear", probes: [] });
+    recordSolve("c-2", "g-re1", ["span"], cidReaudit);
+    append(log, "referee.finding", {
+      solve: "c-2",
+      task: task.taskId,
+      ruling: "solver-fail",
+      rule: "R3",
+      field: "$.span",
+      probes: [1],
+    });
+    append(log, "referee.finding", {
+      solve: "c-1",
+      task: task.taskId,
+      ruling: "check-defect",
+      check: "span",
+      probes: [1],
+    });
+    recordSolve("c-3", "g-re2", ["span"], cidReaudit);
+
+    recordSolve("b-1", "g-d1", ["span"], cidDual);
+    append(log, "referee.finding", {
+      solve: "b-1",
+      task: task.taskId,
+      ruling: "check-defect",
+      check: "span",
+      probes: [1],
+    });
+    recordSolve("b-2", "g-d2", ["span"], cidDual);
+    append(log, "referee.finding", {
+      solve: "b-2",
+      task: task.taskId,
+      ruling: "check-defect",
+      check: "span",
+      probes: [1],
+    });
+    append(log, "comparison.reported", {
+      session: "g-d1",
+      settled: { labels: { "b-1": "solver-fail" } },
+    });
+    recordSolve("b-3", "g-d3", ["span"], cidDual);
 
     let llmCalls = 0;
     const faux = fauxProvider({
@@ -529,7 +581,7 @@ describe("ruling reuse", () => {
       ],
     });
     faux.setResponses(
-      Array.from({ length: 8 }, () => () => {
+      Array.from({ length: 12 }, () => () => {
         llmCalls += 1;
         return ruling({ ruling: "unclear", reason: "Fresh session.", probes: [] });
       }),
@@ -548,30 +600,58 @@ describe("ruling reuse", () => {
       });
 
     expect(await run("s-2", ["span"])).toMatchObject({ ruling: "check-defect", check: "span", probes: [] });
+    expect(await run("s-4", ["span"])).toMatchObject({
+      ruling: "check-defect",
+      check: "span",
+      probes: [],
+      reason: containing("from earlier solve s-1 in comparison g-1"),
+    });
+    expect(await run("c-3", ["span"])).toMatchObject({
+      ruling: "check-defect",
+      check: "span",
+      probes: [],
+      reason: containing("from earlier solve c-1 in comparison g-re1"),
+    });
     expect(llmCalls).toBe(0);
 
     for (const [solve, blk] of [
       ["s-3", ["rows"]],
       ["s-v2", ["span"]],
+      ["s-contract2", ["span"]],
+      ["s-tools2", ["span"]],
       ["s-nocond", ["span"]],
-      ["s-4", ["span"]],
       ["s-5", ["span"]],
       ["s-after-walled", ["span"]],
-      ["s-after-settled", ["span"]],
       ["s-after-sup", ["span"]],
+      ["b-3", ["span"]],
     ] as const) {
       expect((await run(solve, blk)).ruling).toBe("unclear");
     }
-    expect(llmCalls).toBe(8);
-    recordSolve("s-3b", "g-1", ["rows"]);
+    expect(llmCalls).toBe(9);
+    recordSolve("s-3b", "g-2", ["rows"]);
     expect(await run("s-3b", ["rows"])).toMatchObject({ ruling: "unclear", check: null });
     recordSolve("s-3c", "g-1", ["rows", "span"]);
     expect(await run("s-3c", ["rows", "span"])).toMatchObject({ ruling: "check-defect", check: "span" });
-    expect(llmCalls).toBe(8);
+    expect(llmCalls).toBe(9);
+
+    append(log, "comparison.reported", {
+      session: "g-2",
+      settled: { labels: { "s-4": "solver-fail" } },
+    });
+    recordSolve("s-after-reused-settled", "g-3", ["span"]);
+    expect((await run("s-after-reused-settled", ["span"])).ruling).toBe("unclear");
+    expect(llmCalls).toBe(10);
+
+    append(log, "checker.read", { checks: "reloaded" });
+    recordSolve("c-after-reload", "g-re3", ["span"], cidReaudit);
+    expect((await run("c-after-reload", ["span"])).ruling).toBe("unclear");
+    expect(llmCalls).toBe(11);
 
     const events = read(log);
     const reusedRow = events.find(({ kind, data }) => kind === "referee.finding" && data.solve === "s-2");
+    const crossCompRow = events.find(({ kind, data }) => kind === "referee.finding" && data.solve === "s-4");
     expect(reusedRow?.data.reusedFrom).toBe("s-1");
+    expect(crossCompRow?.data.reusedFrom).toBe("s-1");
     expect(reusedRow?.data.reader).toBeUndefined();
     const agree = agreement(
       events,

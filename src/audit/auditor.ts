@@ -9,7 +9,7 @@ import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, type Spent } from "../kernel/meter.ts";
-import { ranUnder, rulingsOf, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
+import { labelsIn, ranUnder, rulingsOf, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
 import {
   applicableTruthChecks,
   blockingOf,
@@ -169,41 +169,79 @@ function reusedRuling(
   taskId: string,
   blocking: readonly string[],
 ): { readonly finding: AuditFinding; readonly from: string } | null {
+  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
+  const scoped = since === -1 ? events : events.slice(since + 1);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
-  const comp = current?.start.comparison;
-  if (!isString(comp) || current === undefined) return null;
-  const [stands, verdicts, blockingKey] = [standsOf(events), verdictsOf(events), blocking.join("\n")];
-  const latest = new Map(
-    eventsOf(events, "referee.finding").flatMap(({ event: { data } }) =>
-      isString(data.solve) ? [[data.solve, data] as const] : [],
-    ),
-  );
-  for (const [prior, data] of latest) {
+  if (current === undefined || !isString(current.start.comparison)) return null;
+  const sameScope = (prior: string) => {
     const match = ran.get(prior);
     if (
       prior === solve ||
-      data.task !== taskId ||
-      match?.start.comparison !== comp ||
-      match.under.task !== current.under.task
+      match === undefined ||
+      match.started <= since ||
+      !isString(match.start.comparison) ||
+      match.under.task !== current.under.task ||
+      match.under.contract !== current.under.contract ||
+      match.under.verifierTools !== current.under.verifierTools ||
+      match.under.side !== current.under.side
     ) {
+      return null;
+    }
+    return match;
+  };
+  const [labels, stands, verdicts, blockingKey] = [
+    labelsIn(scoped),
+    standsOf(scoped),
+    verdictsOf(scoped),
+    blocking.join("\n"),
+  ];
+  const clearedChecks = new Set<string>();
+  let clearedExact = false;
+  const clearVerdict = (prior: string) => {
+    const priorChecker = verdicts.get(prior)?.checker ?? null;
+    if (priorChecker?.kind !== "fail") return;
+    for (const check of priorChecker.blocking) clearedChecks.add(check);
+    if (priorChecker.blocking.join("\n") === blockingKey) clearedExact = true;
+  };
+  for (const [prior, label] of labels) {
+    if (label === "solver-fail" && verdicts.get(prior)?.task === taskId && sameScope(prior) !== null) {
+      clearVerdict(prior);
+    }
+  }
+  const latest = new Map<string, LogEvent["data"]>();
+  for (const {
+    event: { data },
+  } of eventsOf(scoped, "referee.finding")) {
+    if (!isString(data.solve)) continue;
+    latest.delete(data.solve);
+    latest.set(data.solve, data);
+  }
+  for (const [prior, data] of [...latest].toReversed()) {
+    if (data.task !== taskId) continue;
+    const match = sameScope(prior);
+    const priorComp = match?.start.comparison;
+    if (match === null || !isString(priorComp)) continue;
+    const ruled = stands.get(prior);
+    if (
+      ruled === "solver-fail" &&
+      !isString(data.reusedFrom) &&
+      data.walled !== true &&
+      !isString(data.error)
+    ) {
+      clearVerdict(prior);
       continue;
     }
-    const found = priorReuseMatch(
-      data,
-      stands.get(prior),
-      verdicts.get(prior)?.checker ?? null,
-      blocking,
-      blockingKey,
-    );
+    const found = priorReuseMatch(data, ruled, verdicts.get(prior)?.checker ?? null, blocking, blockingKey);
     if (found === null) continue;
+    if (found.check === null ? clearedExact : clearedChecks.has(found.check)) continue;
     return {
       from: prior,
       finding: {
         ...found,
         rule: null,
         field: null,
-        reason: `reused ${found.check === null ? "unclear ruling" : `check-defect on ${found.check}`} from earlier solve ${prior} in comparison ${comp}`,
+        reason: `reused ${found.check === null ? "unclear ruling" : `check-defect on ${found.check}`} from earlier solve ${prior} in comparison ${priorComp}`,
         probes: [],
       },
     };

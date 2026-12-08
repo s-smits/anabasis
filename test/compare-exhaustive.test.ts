@@ -10,6 +10,7 @@ import {
   gapAgainst,
   spreadApart,
   informative,
+  judgedOpen,
   objectiveRuleIn,
   objectiveRuleOf,
   type Paired,
@@ -769,6 +770,12 @@ describe("the protocol's measured constants", () => {
     };
     expect(codeRoomFor(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.4 });
     expect(codeRoomFor(relPair, "old", undefined)).toEqual({ mean: 6, room: 0.25 });
+    expect(
+      judgedOpen({
+        ...unitPair,
+        judged: { weights: { code: 1, judge: 0, tieBreak: true }, votes: [] },
+      }),
+    ).toBe(false);
 
     const ev = (kind: LogEvent["kind"], data: LogEvent["data"]): LogEvent => ({
       at: "2026-10-01T00:00:00.000Z",

@@ -273,7 +273,6 @@ export function spreadApart(pair: Paired, side: "old" | "fresh"): boolean {
   const rule = pair.objective;
   if (rule === undefined) return false;
   const own = rule[side].filter(isNumber);
-  if (own.length < 2) return false;
   const [low, high] = [Math.min(...own), Math.max(...own)];
   return (
     gainOver(rule, rule.direction === "lower" ? low : high, rule.direction === "lower" ? high : low) >=
@@ -289,7 +288,6 @@ export function gapAgainst(
   const rule = pair.objective;
   if (rule === undefined) return false;
   const avg = meanOf(rule[side]);
-  if (avg === null) return false;
   return against.filter(isNumber).some((other) => gainOver(rule, other, avg) >= GAP_FLOOR);
 }
 

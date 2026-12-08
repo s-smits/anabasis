@@ -5,6 +5,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
+  activeClockOf,
   billedFor,
   billedParts,
   billOf,
@@ -19,6 +20,7 @@ import {
   reportedShare,
   seatMeter,
   sessionLedger,
+  solveEconomyOf,
   spansOf,
   spendOf,
   unionMs,
@@ -473,8 +475,29 @@ describe("what a log holds billed", () => {
     const lost = overloadOf([
       at(0, "solve.started", { load: 8, cores: 0 }),
       at(5, "solve.started", { load: 8, cores: 4 }),
+      at(10, "solve.started", { load: 4, cores: 4 }),
       at(30, "solve.finished", { load: 4 }),
     ]);
-    expect(lost(m(0), m(30))).toBe(0.5 * 15 * 60_000);
+    expect(lost(m(0), m(30))).toBe(0.5 * 5 * 60_000);
+    expect(
+      overloadOf([at(5, "solve.started", { load: 8, cores: 4 }), at(30, "solve.finished", { load: 4 })])(
+        m(0),
+        m(30),
+      ),
+    ).toBe(0.5 * 15 * 60_000);
+
+    expect(activeClockOf([])(new Date(m(10)).toISOString())).toBe(0);
+    const clock = activeClockOf([at(5, "build.started", { session: "b-1" })]);
+    expect(clock("not-a-date")).toBe(0);
+    expect(clock(new Date(m(5)).toISOString())).toBe(0);
+
+    expect(
+      solveEconomyOf([
+        { outcome: "fail", turns: 99, modelTurns: 20, billed: 1 },
+        { outcome: "pass", turns: 4, modelTurns: null, billed: 3 },
+        { outcome: "pass", turns: 6, modelTurns: 10, billed: null },
+        { outcome: "pass", turns: null, modelTurns: 20, billed: 2 },
+      ]),
+    ).toEqual({ meanBill: 2, validTurnsMedian: 5, turnCaps: [10, 20] });
   });
 });

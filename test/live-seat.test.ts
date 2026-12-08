@@ -1,6 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { newsOf, readingOf, told } from "#skills/system-path-simulation/scripts/live-seat.ts";
+import {
+  forkCatalog,
+  formatTraceDiff,
+  resolveCutEvent,
+  traceReadingOf,
+} from "#skills/system-path-simulation/scripts/trace-forks.ts";
+import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { append, read, type LogEvent } from "../src/kernel/log.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import {
   cpSync,
   existsSync,
@@ -229,5 +237,130 @@ describe("live-seat draft visibility", () => {
     expect(refused.stderr).toContain("seat a stretch alone");
     expect(existsSync(`${seat}.stopped`)).toBe(false);
     expect(read(log)).toHaveLength(1);
+  });
+
+  it("discovers pre-compaction smart forks, resolves aligned cuts, and diffs paired traces", () => {
+    const camp = join(tmp, "camp-fork");
+    mkdirSync(join(camp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    const sid = "11111111-2222-3333-4444-555555555555";
+    const row = (type: string, uuid: string, extra: JsonObject = {}) =>
+      JSON.stringify({ type, uuid, sessionId: sid, ...extra });
+    const turn = (n: number, thought: string, tool: string) => [
+      row("assistant", `a${String(n)}`, {
+        message: {
+          id: `m_${String(n)}`,
+          model: "claude-opus-5-5",
+          content: [
+            { type: "thinking", thinking: thought },
+            { type: "tool_use", id: `tu_${String(n)}`, name: `mcp__custom-tools__${tool}` },
+          ],
+        },
+      }),
+      row("user", `u${String(n)}`, {
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: `tu_${String(n)}`, content: "ok" }],
+        },
+      }),
+    ];
+    writeFileSync(
+      join(camp, CLAUDE_SESSIONS_DIR, "b-1.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...turn(1, "Checking harness before practice", "check_harness"),
+        ...turn(2, "Running shell check", "bash"),
+        row("system", "cb-1", { subtype: "compact_boundary" }),
+        ...turn(3, "Ready to compare now", "compare"),
+      ].join("\n")}\n`,
+    );
+    const events: LogEvent[] = [
+      { at: "2026-12-08T00:00:00Z", kind: "build.started", data: { session: "b-1", parent: "aaaa11112222" } },
+      {
+        at: "2026-12-08T00:01:00Z",
+        kind: "build.turn",
+        data: { session: "b-1", turn: 1, usage: { cost: { total: 0.1 } } },
+      },
+      {
+        at: "2026-12-08T00:01:05Z",
+        kind: "build.call",
+        data: { session: "b-1", turn: 1, tool: "check_harness", isError: false, text: "ok", ms: 200 },
+      },
+      {
+        at: "2026-12-08T00:02:00Z",
+        kind: "build.turn",
+        data: { session: "b-1", turn: 2, usage: { cost: { total: 0.2 } } },
+      },
+      {
+        at: "2026-12-08T00:02:45Z",
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 2,
+          tool: "bash",
+          isError: true,
+          text: "FileNotFoundError: x",
+          ms: 45_000,
+        },
+      },
+      {
+        at: "2026-12-08T00:03:00Z",
+        kind: "build.checkpoint",
+        data: { session: "b-1", harness: "bbbb33334444" },
+      },
+      {
+        at: "2026-12-08T00:04:00Z",
+        kind: "build.turn",
+        data: { session: "b-1", turn: 3, usage: { cost: { total: 0.15 } } },
+      },
+      {
+        at: "2026-12-08T00:05:00Z",
+        kind: "build.call",
+        data: { session: "b-1", turn: 3, tool: "compare", isError: false, text: "no-step", ms: 600_000 },
+      },
+      { at: "2026-12-08T00:06:00Z", kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+    ];
+    const catalog = forkCatalog(camp, events, "build");
+    expect(catalog.sessions).toEqual([
+      {
+        seat: "build",
+        session: "b-1",
+        root: "b-1",
+        turns: 3,
+        forkable: 3,
+        compactions: [2],
+        preCompactionUnlockable: 2,
+      },
+    ]);
+    expect(catalog.candidates.some((c) => c.kind === "friction" && c.atTurn === 1 && c.preCompaction)).toBe(
+      true,
+    );
+    expect(
+      catalog.candidates.some(
+        (c) => c.kind === "pivot" && c.atTurn === 2 && c.stateNote === "harness clean @bbbb3333",
+      ),
+    ).toBe(true);
+    const cut = resolveCutEvent(camp, events, "b-1", 2);
+    expect(cut).toMatchObject({
+      seat: "build",
+      cutEvents: 6,
+      preCompaction: true,
+      stateNote: "harness clean @bbbb3333",
+    });
+    expect(resolveCutEvent(camp, events, "b-1", 3).cutEvents).toBe(8);
+
+    const beforeTrace = traceReadingOf(camp, events, 0, "b-1");
+    expect(beforeTrace.totalErrors).toBe(1);
+    expect(beforeTrace.slowCalls).toHaveLength(1);
+    expect(beforeTrace.slowCalls[0]?.tool).toBe("bash");
+    expect(beforeTrace.billed).toBeCloseTo(0.45, 6);
+    expect(beforeTrace.rows[0]?.thinking).toContain("Checking harness");
+    const midSession = traceReadingOf(camp, events, 3, "b-1");
+    expect(midSession.rows[0]?.thinking).toContain("Running shell check");
+    expect(midSession.rows[1]?.thinking).toContain("Ready to compare now");
+    const afterEvents: LogEvent[] = events.map((e, i) =>
+      i === 4 ? { ...e, data: { ...e.data, tool: "read_trace", isError: false, ms: 120 } } : e,
+    );
+    const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "b-1"));
+    expect(diff.join("\n")).toContain("first divergence: post-cut turn +2");
   });
 });

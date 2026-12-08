@@ -35,6 +35,7 @@ import { opened as openedInput, type PublicTask, publicView, taskFiles } from ".
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { type SolveRequest, solve } from "../solver/run.ts";
 import { type AgentRun, type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
@@ -210,6 +211,46 @@ export function layPractice(home: string, tasks: readonly PracticeTask[]): void 
   rmSync(old, { recursive: true, force: true });
 }
 
+function makeBench(
+  request: BuildRequest,
+  parent: string,
+  reference: HarnessSnapshot,
+  home: string,
+  opts: {
+    readonly clock?: BuildClock;
+    readonly halt?: AbortController;
+    readonly end?: AbortController;
+  } = {},
+): Bench {
+  const halt = opts.halt ?? new AbortController();
+  return {
+    request,
+    modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
+    tasks: request.tasks,
+    reference,
+    home,
+    parent,
+    tree: null,
+    opened: null,
+    told: new Map(),
+    spent: 0,
+    faulty: new Set(),
+    faults: [],
+    halt,
+    kill: AbortSignal.any([
+      ...(opts.clock === undefined ? [] : [opts.clock.signal]),
+      halt.signal,
+      ...(opts.end === undefined ? [] : [opts.end.signal]),
+      ...(request.kill === undefined ? [] : [request.kill]),
+    ]),
+    practising: Promise.resolve(),
+    steer: async () => undefined,
+    fatal: null,
+    note: null,
+    within: opts.clock === undefined ? async (action) => await action() : opts.clock.within,
+  };
+}
+
 export async function session(
   request: BuildRequest,
   dirs: Pick<SolveDirs, "home" | "host">,
@@ -250,32 +291,8 @@ export async function session(
   });
   const clock = sessionClock(began, limits.wallSeconds);
   const [halt, end] = [new AbortController(), new AbortController()];
-  const bench: Bench = {
-    request,
-    modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
-    tasks: request.tasks,
-    reference: { dir: request.reference, harness: await openHarness(request.reference) },
-    home: dirs.home,
-    parent: parent.digest,
-    tree: null,
-    opened: null,
-    told: new Map(),
-    spent: 0,
-    faulty: new Set(),
-    faults: [],
-    halt,
-    kill: AbortSignal.any([
-      clock.signal,
-      halt.signal,
-      end.signal,
-      ...(request.kill === undefined ? [] : [request.kill]),
-    ]),
-    practising: Promise.resolve(),
-    steer: async () => undefined,
-    fatal: null,
-    note: null,
-    within: clock.within,
-  };
+  const reference = { dir: request.reference, harness: await openHarness(request.reference) };
+  const bench = makeBench(request, parent.digest, reference, dirs.home, { clock, halt, end });
   return await converse(bench, { host: dirs.host, clock, end }, walled, env);
 }
 
@@ -286,9 +303,11 @@ function openingFor(bench: Bench): string {
   const began = recorded.findLastIndex(
     ({ kind, data }) => kind === BUILD_STARTED && data.session === request.id,
   );
-  const moved = recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
-    ? " The reference harness has changed since this conversation began."
-    : "";
+  const prior = began === -1 ? recorded : recorded.slice(0, began);
+  const moved =
+    began !== -1 && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
+      ? " The reference harness has changed since this conversation began."
+      : "";
   return firstMessage(
     request.contract,
     listedPractice(
@@ -312,14 +331,60 @@ function openingFor(bench: Bench): string {
       comparisons: formatComparisonHistory(campaign.steps),
       memory: builderMemoryBlock(
         request.memory,
-        recorded
-          .slice(0, began)
-          .flatMap(({ kind, data }) =>
-            kind === BUILD_STARTED && isString(data.session) ? [data.session] : [],
-          ),
+        prior.flatMap(({ kind, data }) =>
+          kind === BUILD_STARTED && isString(data.session) ? [data.session] : [],
+        ),
       ),
     },
   );
+}
+
+export async function building(request: BuildRequest) {
+  const [parent, reference] = await Promise.all([
+    openHarness(request.parent),
+    openHarness(request.reference),
+  ]);
+  const bench = makeBench(request, parent.digest, { dir: request.reference, harness: reference }, "");
+  const campaign = request.campaign?.(bench);
+  const first = openingFor(bench);
+  const dirs = sessionDirs(request.log, request.id);
+  const wall: CommandSandbox = {
+    base: {
+      profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
+      policyHash: "",
+      deniedReadRoots: [],
+      allowedReadRoots: [],
+      mechanismPath: "",
+      mechanismId: "",
+      network: true,
+    },
+    dirs,
+    toolTree: join(dirs.home, HOME_TOOL_TREE),
+    limits: request.limits,
+  };
+  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
+  const tools = [
+    ...walledTools(bench, wall, "uv"),
+    ...(!servedByClaude(request.model.provider) && hasText(tavilyKey) ? [webSearchTool(tavilyKey)] : []),
+    practiceTool(bench),
+    traceTool(bench),
+    openingTool(() => first, bench.modePrompts.opening),
+    finishTool(bench, campaign?.unmeasured),
+    ...(campaign?.tools ?? []),
+  ];
+  return {
+    system: systemPrompt(bench.modePrompts, request.contract.objective),
+    opening: request.resumeWith ?? [first, campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n"),
+    tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    nudge: continuation(
+      { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves, practised: null },
+      request.limits,
+      parent.digest,
+      bench.modePrompts,
+      "uncounted",
+    ),
+    finish: bench.modePrompts.finish,
+  };
 }
 
 async function converse(

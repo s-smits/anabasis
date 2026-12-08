@@ -47,7 +47,14 @@ import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
-import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
+import {
+  FORK_OPTIONS,
+  openCampaign,
+  PACK_OPTIONS,
+  packNamed,
+  projectOf,
+  SETTING_OPTIONS,
+} from "./campaign.ts";
 import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
@@ -282,6 +289,12 @@ const FLAG_SPECS = {
     "the operator in the loop: freezing, admitting and promoting wait for the operator's word; kept until --no-hitl",
   ],
   "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
+  "fork-from": [
+    FORK_OPTIONS["fork-from"],
+    "simulation seed only: Builder session or Claude .jsonl transcript to fork from",
+  ],
+  "at-turn": [FORK_OPTIONS["at-turn"], "simulation seed only: 1-based complete assistant turn to fork at"],
+  nudge: [FORK_OPTIONS.nudge, "simulation seed only: opening message sent into the forked Builder"],
 } as const;
 
 type FlagOptions = { [K in keyof typeof FLAG_SPECS]: (typeof FLAG_SPECS)[K][0] };

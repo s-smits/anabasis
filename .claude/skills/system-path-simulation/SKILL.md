@@ -21,13 +21,13 @@ Keep plumbing parity compact (**1–2 `$0` angles**) and spend remaining angles 
 1. **Paired counterfactual escape and regression control (`before` vs `after`):** Pick an archived cut where a seat stalled, looped, wrote shallow or DOA tasks, missed a defect, or misread feedback, *plus* a matched cut where `before` already behaved well (positive control). On live pairs, require `before` to reproduce the failure before reading an `after` escape as a lead (if `before` escapes too, mark the failure `unreached`).
 2. **Adversarial and second-order backfire:** State the strongest objection before running — how could a clever, lazy, or literal-minded seat game this change, overreact to a new signal, or route around it? Provoke that failure strictly by choosing the source run, cut point, or hostile input; never alter prompts, add `--nudge`, or hand-edit state (`AGENTS.md` §5, [live-seat](cases/live-seat.md#rules-of-this-case)).
 3. **Artifact substance and headroom:** Inspect actual produced artifacts (rubric items, checks, tasks, harness diffs, Auditor findings) blind to arm against domain reality rather than schema or admission counts alone — separate genuine capability or exam headroom from surface box-ticking.
-4. **Trace friction and simpler-lever check:** Before writing verdicts, inspect the seat's raw records (summarised thinking in `claude-sessions/` for Claude Examiner/draft/Builder seats, `live-seat.ts calls` for Examiner failed-call kinds, and `log.jsonl` turn/call events for solves, Auditor, judge, or non-Claude seats). Surface unpredicted interface confusion, retries, or pacing sinks, and ask whether deleting a constraint or fixing an upstream seam beats the proposed addition for frontier models (`AGENTS.md` §2, rule 13).
+4. **Trace friction and simpler-lever check:** Before writing verdicts, run `live-seat.ts trace` (single seat or paired `<before> <after>` divergence diff) and `live-seat.ts calls --role <seat|all>` to inspect summarised thinking (`claude-sessions/` for Claude Examiner/draft/Builder), error streaks, and shell sinks (`log.jsonl` for solves, Auditor, judge, or non-Claude seats). Surface unpredicted interface confusion, retries, or pacing sinks, and ask whether deleting a constraint or fixing an upstream seam beats the proposed addition for frontier models (`AGENTS.md` §2, rule 13).
 
 ## Proposing and launching bounded live angles
 
 Size to blast radius: **1–2** angles for a small PR, **4–8** for a large PR/stack; **at most 2 concurrent live sims** on a quiet host, strictly bounded (`--cap`, `--minutes`, `--tries`, `--proposals`, `--moves`). Live simulations spend budget and run only on explicit operator approval naming the backend. Write proposals to `.ana/wri/sim-<date>-<topic>/predictions.md` before launch:
 1. **Behavioural hypothesis and strongest objection:** State which failure the change should escape or which judgement it should sharpen — not merely that a branch executes — alongside the backfire, regression, or null shift that would refute it.
-2. **Tight paired cuts from real traces:** `runs seed --from <run> --before <id>` in detached worktrees at `before` and `after`. When the change lives in the system prompt or tool definitions and falls after the transcript's last compaction, prefer paired mid-session forks (`--fork-from <session> --at-turn <k>`) right before a recorded failure or control turn; when the change alters earlier tool-result facts or home files, cut with `--before <session>` ([live-seat](cases/live-seat.md#mid-session-forking-seed-only)). If code refuses a seat combination on the named backend, state that in one line and choose an angle running cleanly on it.
+2. **Tight paired cuts from real traces:** Run `live-seat.ts forks <run>` to surface curated `friction`, `sink`, `pivot`, and `control` turns across `d-1`, `x-*`, and `b-1` (pre-compaction turns are unlocked via prefix truncation, and each row reports harness/home snapshot drift). Use `live-seat.ts cut --from <run> --tree <worktree> --name sim-<what> --session <id> --at-turn <k>` to cut aligned `before`/`after` seeds right after turn `k` (or `--before <session>` when the change alters earlier tool-result facts or home files; [live-seat](cases/live-seat.md#mid-session-forking-seed-only)). If code refuses a seat combination on the named backend, state that in one line and choose an angle running cleanly on it.
 3. **Noise floor, reach, and bounds:** Name the overturning count beside the matching A/A or control figure, confirm seam reach (`live-seat.ts read --log <source> --from <cut>`), and state per-angle dollar/minute bounds and ETA.
 
 Once approved, probe the named login first, launch Wave 1, **inspect running seats at +3 minutes** (`live-seat.ts read` / `log.jsonl` tail; stop wedged or already-settled seats via `live-seat.ts stop`), and wait via exit/smart hook (never a polling loop).
@@ -37,18 +37,19 @@ Once approved, probe the named login first, launch Wave 1, **inspect running sea
 ```sh
 bun run runs replay [<name> ...]                                        # log schema & fold parity
 bun .claude/skills/promotion-tuner/scripts/replay.ts --tree <abs>       # comparison reading parity
-bun run runs seed --from <campaign> --points                            # list cut points
-bun run runs seed --from <campaign> --name sim-<what> --before <id>     # cut seed from real log
+bun .claude/skills/system-path-simulation/scripts/live-seat.ts forks <run>             # smart fork points & angles
+bun .claude/skills/system-path-simulation/scripts/live-seat.ts cut --from <run> --tree <abs> --name sim-<what> --session <id> --at-turn <k>
+bun .claude/skills/system-path-simulation/scripts/live-seat.ts trace <before> <after>  # paired divergence diff
 bun run runs rehearse --name sim-<what> [--id g-sim --new latest]       # scripted rehearsal
 ```
 
 | Agent | Seed cut | Command (`live-seat.ts start ... -- <cmd>`) | Reader |
 | --- | --- | --- | --- |
-| Draft | `--before d-1` | `tools/eval/draft.ts --session d-1 --examiner <m> [--reviewer <r>] [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `live-seat.ts read`, `compare`, `prompt` |
-| Examiner | `--before x-<n>` | `tools/eval/examine.ts --session x-<n> --examiner <m> --examiner-effort <e> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `live-seat.ts read`, `compare`, `pairs`, `prompt` |
-| Builder | `--before b-<n>` | `tools/campaign/session.ts --session b-<n> --builder <m> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `live-seat.ts read`, `compare` |
-| Comparison | `--before g-<n>` | `tools/campaign/checkpoint.ts --id g-<n> --new latest ...` | `live-seat.ts read`, comparison report |
-| Full loop | `--before b-<n>` | `tools/campaign/harness-builder.ts` (models via `live-seat.ts start --model`) | `live-seat.ts read`, log readers |
+| Draft | `--before d-1` or `cut` | `tools/eval/draft.ts --session d-1 --examiner <m> [--reviewer <r>] [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `prompt` |
+| Examiner | `--before x-<n>` or `cut` | `tools/eval/examine.ts --session x-<n> --examiner <m> --examiner-effort <e> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `pairs`, `prompt` |
+| Builder (current) | `cut --session b-1` | `tools/campaign/harness-builder.ts --moves 1 [--fork-from b-1 --at-turn <k>] [--nudge <text>]` (models via `--model`) | `read`, `trace`, `compare`, `prompt` |
+| Builder (standalone) | `--before b-<n>` | `tools/campaign/session.ts --session b-<n> --builder <m> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `prompt` |
+| Comparison | `--before g-<n>` | `tools/campaign/checkpoint.ts --id g-<n> --new latest ...` | `read`, `trace`, comparison report |
 
 ## Verdict and reporting
 

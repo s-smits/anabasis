@@ -1,12 +1,16 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
-import type { EventKind } from "../src/kernel/log.ts";
+import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
+import { join, resolve } from "../src/meta/path.ts";
+import { runtimeProcess } from "../src/meta/process.ts";
 import { modelNamed, seatFork } from "../tools/campaign/campaign.ts";
+import { flagsOf } from "../tools/campaign/campaign-terms.ts";
+import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
+import { scriptedSeats } from "../tools/runs/rehearse.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-seat-fork-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -78,5 +82,59 @@ describe("seatFork", () => {
     expect(() => seatFork(sim.log, "exam", codex, { "fork-from": "x-1", "at-turn": "1" })).toThrow(
       "Claude seat",
     );
+  });
+
+  it("exposes fork flags on harness-builder.ts and refuses non-Builder cuts before running moves", async () => {
+    const parsed = flagsOf([
+      "--name",
+      "sim-fork",
+      "--fork-from",
+      "b-1",
+      "--at-turn",
+      "12",
+      "--nudge",
+      "Check trace first.",
+    ]);
+    expect(parsed["fork-from"]).toBe("b-1");
+    expect(parsed["at-turn"]).toBe("12");
+    expect(parsed.nudge).toBe("Check trace first.");
+
+    const repo = resolve(import.meta.dir, "..");
+    const simName = `sim-hb-fork-${String(runtimeProcess.pid)}`;
+    const simDir = join(repo, ".ana", "d2", simName);
+    const srcDir = join(root, "hb-src");
+    mkdirSync(join(srcDir, CLAUDE_SESSIONS_DIR), { recursive: true });
+    mkdirSync(simDir, { recursive: true });
+    try {
+      writeFileSync(join(srcDir, CLAUDE_SESSIONS_DIR, "b-1.jsonl"), "{}\n");
+      writeFileSync(join(srcDir, "log.jsonl"), `${line("build.started", { session: "b-1" })}\n`);
+      writeFileSync(join(simDir, SEED_FILE), JSON.stringify({ from: srcDir, events: 1 }));
+      const simLog = join(simDir, "log.jsonl");
+      append(simLog, "campaign.opened", {
+        project: "p",
+        prompt: "Test prompt.",
+        judged: false,
+        seats: {
+          builder: { model: "claude/claude-opus-5-5", effort: "medium" },
+          examiner: { model: "claude/claude-opus-5-5", effort: "medium" },
+          reviewer: { model: "claude/claude-opus-5-5", effort: "medium" },
+        },
+        solver: { model: "claude/claude-opus-5-5", effort: "medium" },
+      });
+      await expect(
+        harnessBuilder(["--name", simName, "--moves", "1", "--fork-from", "b-1", "--at-turn", "1"], {
+          seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "pass" }, [], []),
+        }),
+      ).rejects.toThrow("--fork-from needs a Builder move, not draft");
+      expect(read(simLog)).toHaveLength(1);
+      await expect(
+        harnessBuilder(["--name", simName, "--moves", "0", "--fork-from", "b-1", "--at-turn", "1"], {
+          seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "pass" }, [], []),
+        }),
+      ).rejects.toThrow("--fork-from requires --moves of at least 1");
+      expect(read(simLog)).toHaveLength(1);
+    } finally {
+      rmSync(simDir, { recursive: true, force: true });
+    }
   });
 });

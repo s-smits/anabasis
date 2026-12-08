@@ -32,6 +32,7 @@ import {
   openCampaign,
   packNamed,
   REPO,
+  seatFork,
   sweepOptions,
   treeFault,
   type AskedSetting,
@@ -208,6 +209,7 @@ async function closeOut(
 async function converse(
   context: CampaignContext,
   named: Exclude<ScheduledAction, { move: "end" }>,
+  fork?: Parameters<typeof seatFork>[3],
 ): Promise<ScheduledAction | null> {
   const { log, values, seats } = context;
   const turn = turnOf(context);
@@ -225,11 +227,12 @@ async function converse(
   );
   try {
     const startExaminer =
-      named.move === "examine" ||
-      (named.move === "build" &&
-        (seats.seated === solved || seats.examine !== undefined) &&
-        isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
-        supplyRun(turn.events, turn.plan) < turn.plan.patience);
+      fork === undefined &&
+      (named.move === "examine" ||
+        (named.move === "build" &&
+          (seats.seated === solved || seats.examine !== undefined) &&
+          isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
+          supplyRun(turn.events, turn.plan) < turn.plan.patience));
     await runSession({
       campaign: context.campaign,
       setting: context.setting ?? settingAsked(values, recordedSetting(turn.events)),
@@ -241,10 +244,12 @@ async function converse(
       turns: Number(values.turns ?? SESSION_OPTIONS.turns.default),
       practiceSolves: Number(SESSION_OPTIONS["practice-solves"].default),
       pastStop,
+      fork,
       seated: context.held,
       campaignTools: campaignTools(context, startExaminer ? "starts-examiner" : "starts-nothing"),
     });
   } catch (error) {
+    if (fork !== undefined) throw error;
     if (context.failed === null && (await goesOn(log, turn.events.length, asError(error), seats.host))) {
       return null;
     }
@@ -262,6 +267,11 @@ async function converse(
   const idle = WHOLE.has(how) ? idleOf(after) : 0;
   const table = nextAction(after, turnOf(context).plan);
   if (idle < IDLE || table.move === "promote" || table.move === "compare") {
+    if (fork !== undefined && how !== "finished") {
+      throw new Error(
+        `forked Builder ended (${isString(how) ? how : "unknown"}); refusing to retry unforked`,
+      );
+    }
     return how === "finished" || (AGAIN.has(how) && context.used < context.maxMoves) ? null : table;
   }
   if (table.move === "end") return table;
@@ -394,6 +404,40 @@ async function runLockedCampaign(
   }
 }
 
+function forkFlagsOf(
+  log: string,
+  opening: Opening,
+  given: Values,
+  most: number,
+  seats: Seats,
+): Parameters<typeof seatFork>[3] | undefined {
+  if (given["fork-from"] === undefined && given["at-turn"] === undefined && given.nudge === undefined) {
+    return undefined;
+  }
+  const builderModel = opening.seats.builder?.model;
+  if (builderModel === undefined) throw new Error("--fork-from needs a Builder seat");
+  seatFork(log, "build", modelNamed(builderModel), given);
+  if (!given["dry-run"]) {
+    if (most < 1) throw new Error("--fork-from requires --moves of at least 1");
+    const raw = read(log);
+    const projected: LogEvent[] = [
+      ...raw,
+      ...cutSessions(raw).map(({ of, session, ...spent }) => ({
+        at: raw.at(-1)?.at ?? new Date().toISOString(),
+        kind: `${of}.finished` as const,
+        data: { session, ended: "killed", crash: null, ...spent },
+      })),
+    ];
+    const values: Values = { ...given, ...opening.terms };
+    const { plan } = turnOf({ log, values, opening, seats, held: seats.seated, campaign: null });
+    const next = nextAction(projected, plan);
+    if (next.move !== "build" && next.move !== "examine") {
+      throw new Error(`--fork-from needs a Builder move, not ${next.move}`);
+    }
+  }
+  return given;
+}
+
 export async function harnessBuilder(
   args: readonly string[],
   seats: Seats = { seated: solved },
@@ -405,6 +449,8 @@ export async function harnessBuilder(
   return await runLockedCampaign(log, name, given["dry-run"], async (lockNow) => {
     let campaign: Campaign | null = null;
     const setting = settingOf(log, given);
+    const preview = opened(log, { ...given, "dry-run": true }, paid);
+    let pendingFork = forkFlagsOf(log, preview, given, most, seats);
     let opening = await served(opened(log, given, paid), paid, given.solver);
     lockNow();
     const began = read(log).length;
@@ -480,7 +526,9 @@ export async function harnessBuilder(
           failed: null,
           began,
         };
-        const left = await converse(context, decided);
+        const fork = pendingFork;
+        pendingFork = undefined;
+        const left = await converse(context, decided, fork);
         [made, { opening }] = [context.used, context];
         if (left === null) {
           await waitCrashed(log, seats.host);
@@ -490,6 +538,7 @@ export async function harnessBuilder(
         if (left.move === "end") await closeOut(log, values, campaign, left);
         return left;
       }
+      if (pendingFork !== undefined) throw new Error(`--fork-from needs a Builder move, not ${decided.move}`);
       if (decided.move === "promote" && opening.attended) {
         console.log(awaitsOperator(name, decided.harness));
         return decided;

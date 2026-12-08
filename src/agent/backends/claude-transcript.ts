@@ -27,16 +27,39 @@ export interface ClaudeFork {
   readonly atTurn: number;
 }
 
-interface Turn {
-  end: string;
-  readonly open: Set<string>;
+interface TranscriptTurn {
+  readonly turn: number;
+  readonly endUuid: string;
+  readonly endLine: number;
+  readonly open: readonly string[];
+  readonly tools: readonly string[];
+  readonly thinking: string;
+  readonly compactedInside: boolean;
 }
 
-function entriesOf(jsonl: string): readonly JsonObject[] {
+export interface ParsedTranscript {
+  readonly sessionId: string | null;
+  readonly lines: readonly string[];
+  readonly turns: readonly TranscriptTurn[];
+  readonly compactions: readonly number[];
+}
+
+interface TurnAcc {
+  end: string;
+  endLine: number;
+  readonly open: Set<string>;
+  readonly tools: string[];
+  thinking: string;
+  compactedInside: boolean;
+}
+
+const TOOL_PREFIX = "mcp__custom-tools__";
+
+function parsedLines(jsonl: string): readonly (readonly [string, JsonObject])[] {
   const lines = jsonl.split("\n").filter((line) => line.trim() !== "");
   return lines.flatMap((line, index) => {
     try {
-      return [asRecord(capturedJsonParse(line)) ?? {}];
+      return [[line, asRecord(capturedJsonParse(line)) ?? {}] as const];
     } catch (error) {
       if (index === lines.length - 1 && error instanceof SyntaxError) return [];
       throw error;
@@ -51,32 +74,62 @@ function idsOf(blocks: readonly JsonObject[], type: string, key: string): readon
   });
 }
 
-function forkPoint(jsonl: string, atTurn: number): { readonly resume: string; readonly at: string } {
-  const entries = entriesOf(jsonl);
-  const resume = entries.map(({ sessionId }) => sessionId).find((id) => isString(id) && UUID.test(id));
-  if (!isString(resume)) throw new Error("the Claude transcript records no valid sessionId UUID");
-  const turns: Turn[] = [];
-  let current: Turn | null = null;
+const shortTool = (name: string) => (name.startsWith(TOOL_PREFIX) ? name.slice(TOOL_PREFIX.length) : name);
+
+function thinkingHead(blocks: readonly JsonObject[]): string {
+  for (const block of blocks) {
+    if (block.type === "thinking" && isString(block.thinking)) {
+      const clean = block.thinking.replaceAll(/\s+/gu, " ").trim();
+      if (clean !== "") return clean;
+    }
+  }
+  return "";
+}
+
+export function transcriptTurns(jsonl: string): ParsedTranscript {
+  const rows = parsedLines(jsonl);
+  const sessionId =
+    rows.map(([, entry]) => entry.sessionId).find((id): id is string => isString(id) && UUID.test(id)) ??
+    null;
+  const turns: TurnAcc[] = [];
+  const compactions: number[] = [];
+  let current: TurnAcc | null = null;
   let messageId: string | null = null;
-  let compactedAfter = 0;
-  for (const entry of entries) {
-    if (entry.subtype === "compact_boundary") compactedAfter = turns.length;
+  for (const [lineIndex, [, entry]] of rows.entries()) {
+    if (entry.subtype === "compact_boundary") {
+      compactions.push(turns.length);
+      if (current !== null && current.open.size > 0) current.compactedInside = true;
+    }
     if (!isString(entry.uuid) || entry.isSidechain === true || entry.teamName !== undefined) continue;
     const message = asRecord(entry.message);
     const blocks = Array.isArray(message?.content) ? message.content.filter(isRecord) : [];
     if (entry.type === "assistant" && message !== null && message.model !== "<synthetic>") {
       const id = isString(message.id) ? message.id : null;
       if (current === null || id === null || id !== messageId) {
-        current = { end: entry.uuid, open: new Set() };
+        current = {
+          end: entry.uuid,
+          endLine: lineIndex,
+          open: new Set(),
+          tools: [],
+          thinking: "",
+          compactedInside: false,
+        };
         turns.push(current);
       }
       messageId = id;
       current.end = entry.uuid;
-      for (const use of idsOf(blocks, "tool_use", "id")) current.open.add(use);
+      current.endLine = lineIndex;
+      if (current.thinking === "") current.thinking = thinkingHead(blocks);
+      for (const block of blocks) {
+        if (block.type !== "tool_use" || !isString(block.id)) continue;
+        current.open.add(block.id);
+        if (isString(block.name)) current.tools.push(shortTool(block.name));
+      }
     } else if (current === null) {
       continue;
     } else if (entry.type === "attachment") {
       current.end = entry.uuid;
+      current.endLine = lineIndex;
     } else if (
       entry.type === "user" &&
       blocks.length > 0 &&
@@ -84,37 +137,63 @@ function forkPoint(jsonl: string, atTurn: number): { readonly resume: string; re
     ) {
       for (const answered of idsOf(blocks, "tool_result", "tool_use_id")) current.open.delete(answered);
       current.end = entry.uuid;
+      current.endLine = lineIndex;
     } else if (entry.type === "user") {
       current = null;
     }
   }
-  const turn = turns[atTurn - 1];
+  return {
+    sessionId,
+    lines: rows.map(([line]) => line),
+    compactions,
+    turns: turns.map((turn, index) => ({
+      turn: index + 1,
+      endUuid: turn.end,
+      endLine: turn.endLine,
+      open: [...turn.open],
+      tools: turn.tools,
+      thinking: turn.thinking,
+      compactedInside: turn.compactedInside,
+    })),
+  };
+}
+
+function forkPoint(
+  parsed: ParsedTranscript,
+  atTurn: number,
+): { readonly resume: string; readonly at: string; readonly endLine: number } {
+  if (parsed.sessionId === null) throw new Error("the Claude transcript records no valid sessionId UUID");
+  const turn = parsed.turns[atTurn - 1];
   if (turn === undefined) {
     throw new Error(
-      `turn ${String(atTurn)} is out of range: the transcript holds ${String(turns.length)} turns`,
+      `turn ${String(atTurn)} is out of range: the transcript holds ${String(parsed.turns.length)} turns`,
     );
   }
-  if (turn.open.size > 0) {
-    throw new Error(`turn ${String(atTurn)} has unanswered tool calls (${[...turn.open].join(", ")})`);
+  if (turn.open.length > 0) {
+    throw new Error(`turn ${String(atTurn)} has unanswered tool calls (${turn.open.join(", ")})`);
   }
-  if (atTurn <= compactedAfter) {
-    throw new Error(`turn ${String(atTurn)} precedes the compaction after turn ${String(compactedAfter)}`);
+  if (turn.compactedInside) {
+    throw new Error(`turn ${String(atTurn)} was split by a compaction before its tool results landed`);
   }
-  return { resume, at: turn.end };
+  return { resume: parsed.sessionId, at: turn.endUuid, endLine: turn.endLine };
 }
 
 function unpinned(line: string): string {
-  const entry = entriesOf(line)[0];
+  const entry = parsedLines(line)[0]?.[1];
   const { systemPrompt: _pinned, ...attachment } = asRecord(entry?.attachment) ?? {};
   return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;
 }
 
 export function stageFork(configDir: string, fork: ClaudeFork) {
-  const raw = readFileSync(fork.transcript, "utf8").split("\n").map(unpinned).join("\n");
-  const { resume, at } = forkPoint(raw, fork.atTurn);
+  const parsed = transcriptTurns(readFileSync(fork.transcript, "utf8"));
+  const { resume, at, endLine } = forkPoint(parsed, fork.atTurn);
+  const staged = `${parsed.lines
+    .slice(0, endLine + 1)
+    .map(unpinned)
+    .join("\n")}\n`;
   const projectDir = join(configDir, "projects", CLAUDE_PROJECT_DIR);
   mkdirSync(projectDir, { recursive: true });
-  writeFileSync(join(projectDir, `${resume}.jsonl`), raw);
+  writeFileSync(join(projectDir, `${resume}.jsonl`), staged);
   return { resume, resumeSessionAt: at };
 }
 

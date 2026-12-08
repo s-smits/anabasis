@@ -41,11 +41,24 @@ bun .claude/skills/system-path-simulation/scripts/live-seat.ts read --seat <scra
 - `stop <prefix>...` terminates active seats' full process trees, releases their leftover
   sandboxes, and marks unstarted prefixes closed so waiting launch scripts do not start them. On
   remote hosts, prefer `stop` over `pkill -f` over SSH.
-- `prompt --tree <worktree> --name sim-<what> -- tools/eval/examine.ts|draft.ts <its flags>`
+- `prompt --tree <worktree> --name sim-<what> -- tools/eval/examine.ts|draft.ts|tools/campaign/harness-builder.ts|session.ts <its flags>`
   renders the exact system prompt, opening, tool descriptions, tool parameter schemas (`=== SCHEMA`),
-  and nudges without launching a model or writing log events.
-- `compare <prefix>... [--gates N]`, `pairs <control>,<arm>...`, and `calls <log or folder>...`
-  aggregate paired arm rounds ([optimize](optimize.md)).
+  and nudges for Examiner, draft, Builder-led (`harness-builder.ts`, including `examine`, `compare`,
+  `wait`, and `campaign_status`), or standalone Builder (`session.ts`) without launching a model or
+  writing log events.
+- `forks <run or log> [--role draft|exam|build|all] [--all]` scans real `claude-sessions/` and
+  `log.jsonl` turns across `d-1`, persistent `x-*`, and Builder-led `b-1`, curating `friction`,
+  `sink`, `pivot`, and `control` candidates with exact `--events` cuts and harness/home snapshot
+  drift notes.
+- `cut --from <run or dir> --tree <worktree> --name sim-<what> --session <id> --at-turn <k>` cuts
+  an aligned seed immediately after turn `k` (validating the transcript fail-closed via
+  `transcriptTurns` first) and prints the ready-to-run `live-seat.ts start` command.
+- `trace (--seat <prefix> | --log <path> [--from <event>]) [--session <id>]` prints turn-by-turn
+  tool calls, error streaks, slow shell calls (`>= 30s`, excluding wait/compare tools), and
+  summarised thinking headlines; `trace <before> <after>` aligns two seats side-by-side and flags
+  the first diverging post-cut turn.
+- `compare <prefix>... [--gates N]`, `pairs <control>,<arm>...`, and `calls [--role exam|draft|build|referee|solve|all] <log or folder>...`
+  aggregate paired arm rounds ([optimize](optimize.md)) and multi-seat call/slow-call censuses.
 
 Two arms of an ablation use two seeds cut at the identical event (`sim-<what>-before` and
 `sim-<what>-after`), either in separate worktrees differing by one commit or in one worktree
@@ -54,41 +67,49 @@ override a seed's recorded draft reviewer explicitly.
 
 ## Mid-session forking (seed-only)
 
-`tools/eval/examine.ts`, `tools/eval/draft.ts`, and `tools/campaign/session.ts` take
-`--fork-from <session|path.jsonl> --at-turn <k> [--nudge <text>]`, refused outside a `sim-<what>` seed
-and off a Claude seat. Examiner, draft and Builder sessions save their Claude Code transcripts after
-every turn as `<campaign>/claude-sessions/<session>.jsonl` (a session continuing a conversation saves
-under the conversation's first session; solves and Referee votes save none). A fork reads the
-transcript from the seed or, failing that, its source campaign, stages it under the seat's
-`CLAUDE_CONFIG_DIR` (`CLAUDE_CODE_PROJECT_DIR_NAME=seat`) and resumes it with `forkSession: true` at
-the last entry of assistant turn `k` (1-based within the named session, its `tool_result` entries
-included). A turn with unanswered tool calls, or one before the transcript's last compaction, is
-refused, since Claude Code cannot resume there. The new worktree's system prompt and tools apply
-from turn `k + 1`, which opens with `--nudge` (or `"Continue from where you left off."`); inspect it
-at `$0` with `live-seat.ts prompt`. Keep `--nudge` out of ablations unless the nudge is the variable.
-The Examiner's home is snapshotted per session under `examiner-homes/` (content-deduped by SHA-256),
-so `--before x-2` restores the home `x-1` left; edits made inside turns `1..k` of `x-2` are not.
+`tools/campaign/harness-builder.ts`, `tools/eval/examine.ts`, `tools/eval/draft.ts`, and
+`tools/campaign/session.ts` take `--fork-from <session|path.jsonl> --at-turn <k> [--nudge <text>]`,
+refused outside a `sim-<what>` seed and off a Claude seat. For the current Builder-led campaign
+structure (`b-1`), prefer `harness-builder.ts --moves 1 --fork-from b-1 --at-turn <k>` over
+standalone `session.ts` so `examine`, `compare`, `wait`, and `campaign_status` stay in the seat's
+tool schema; `harness-builder.ts` validates the fork and checks that the next move opens Builder
+(`build` or `examine`) before `endCut`, refuses `--moves 0` and non-Builder cuts, refuses to retry
+unforked on crash, suppresses auto-starting a background Examiner on the forked turn, and consumes
+the fork on the first conversation only. Examiner, draft, and Builder sessions save their
+Claude Code transcripts after every turn as `<campaign>/claude-sessions/<session>.jsonl` (continued
+sessions save under the conversation's first session; solves and Referee votes save none). A fork
+reads the transcript from the seed or its source campaign, truncates the staged copy at the last
+entry of complete assistant turn `k` (stripping pinned `prompt_snapshot` system prompts and any
+later `compact_boundary`, so pre-compaction turns fork cleanly too), and resumes it with
+`forkSession: true`. A turn with unanswered tool calls or split mid-turn by a compaction is refused.
+The new worktree's system prompt and tools apply from turn `k + 1`, opening with `--nudge` (or
+`"Continue from where you left off."`); inspect at `$0` with `live-seat.ts prompt`. Keep `--nudge`
+out of ablations unless the nudge is the variable. `live-seat.ts forks` and `cut` report whether
+`harness/` or `examiner-home` had uncheckpointed writes since the last snapshot (`states/` or
+`examiner-homes/`).
 
 **Paired failure-turn forks and positive controls.** When an archived run stalled, looped,
 miscalibrated difficulty, or missed a defect at turn `k + 1` — and the tested change lives in the
-system prompt or tool definitions after the last compaction — forking both `before` and `after` at
-turn `k` runs only the next few turns (while still replaying the cached transcript prefix through
-turn `k`). Require `before` to reproduce the failure first: if `before` escapes on its own, mark
-the failure `unreached` rather than crediting `after`. Pair failure cuts with a matched positive
-control where `before` behaved well so regressions on healthy seats are visible. One matched pair is
-a lead (`AGENTS.md` rule 6); repeated pairs and A/A noise floors go through [optimize](optimize.md).
+system prompt or tool definitions — cutting with `live-seat.ts cut` and forking both `before` and
+`after` at turn `k` runs only the next few turns (while still replaying the cached transcript prefix
+through turn `k`). Require `before` to reproduce the failure first: if `before` escapes on its own,
+mark the failure `unreached` rather than crediting `after`. Pair failure cuts with a matched
+positive control where `before` behaved well so regressions on healthy seats are visible. One
+matched pair is a lead (`AGENTS.md` rule 6); repeated pairs and A/A noise floors go through
+[optimize](optimize.md).
 
 ## Post-run trace and artifact inspection
 
 `live-seat.ts read` reports counts, not reasoning quality. Before writing the behavioural reading
-for an angle, inspect the raw records produced by the seated role:
+for an angle, run `live-seat.ts trace` (or `trace <before> <after>` on paired arms) and inspect raw
+records:
 
-- **Thinking and retry traces:** For Claude Examiner, draft, and Builder seats, inspect summarised
-  thinking (`"thinking-display": "summarized"`, `src/agent/backends/claude.ts`) and tool-error
-  retries in `<seed>/claude-sessions/<first-session>.jsonl` (continued and forked sessions append to
-  the conversation's first session file). Use `live-seat.ts calls` for Examiner failed-call kinds.
-  For solves, Auditor rulings, pairwise judge votes, and non-Claude seats (which write no
-  `claude-sessions/` transcript), inspect `log.jsonl` events and turn/call traces.
+- **Thinking and retry traces:** `live-seat.ts trace` reads summarised thinking
+  (`"thinking-display": "summarized"`, `src/agent/backends/claude.ts`) from
+  `<seed>/claude-sessions/<first-session>.jsonl` for Claude Examiner, draft, and Builder seats, plus
+  error streaks and turn-level tool errors across every seat (`log.jsonl` for solves, Auditor,
+  judge, and non-Claude seats). Use `live-seat.ts calls --role <seat|all>` for failed-call kinds and
+  slow shell calls across logs.
 - **Time and spend sinks:** Check long-running shell calls and turn-level cost across both arms.
   Attribute a cap hit (`unreached`) from a compute or generation loop to the change only when the
   matched `before` arm at the same cut does not hit it (`AGENTS.md` §10).

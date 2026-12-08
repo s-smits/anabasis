@@ -1,5 +1,10 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { CLAUDE_PROJECT_DIR, saveTranscript, stageFork } from "../src/agent/backends/claude-transcript.ts";
+import {
+  CLAUDE_PROJECT_DIR,
+  saveTranscript,
+  stageFork,
+  transcriptTurns,
+} from "../src/agent/backends/claude-transcript.ts";
 import {
   existsSync,
   mkdirSync,
@@ -56,17 +61,26 @@ const transcript = `${[
   }),
 ].join("\n")}\n`;
 const compacted = `${transcript}${row("system", "cb", { subtype: "compact_boundary" })}\n${row("user", "u4")}\n${done("a4", "msg_4")}\n`;
+const splitTurn = `${[
+  row("user", "u0", { message: { role: "user", content: "Open." } }),
+  assistant("a1-open", "msg_1", [{ type: "tool_use", id: "tu_1", name: "mcp__custom-tools__bash" }]),
+  row("system", "cb-mid", { subtype: "compact_boundary" }),
+  row("user", "u1-res", {
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "ok" }] },
+  }),
+].join("\n")}\n`;
 
 describe.concurrent("Claude transcript forks and saves", () => {
-  it("forks at the last entry of a complete turn and refuses unanswered, absent and pre-compaction turns", () => {
+  it("forks at the truncated prefix of any complete turn (including pre-compaction) and refuses unanswered, split, or absent turns", () => {
     const cases: readonly [string, number, string][] = [
       [transcript, 1, "snapshot-1"],
       [`${transcript}{"torn`, 2, "a2-text"],
       [transcript, 3, "unanswered tool calls (tu_orphan)"],
       [transcript, 4, "out of range: the transcript holds 3 turns"],
       [transcript, 0, "out of range"],
-      [compacted, 2, "precedes the compaction after turn 3"],
+      [compacted, 2, "a2-text"],
       [compacted, 4, "a4"],
+      [splitTurn, 1, "split by a compaction"],
       [`${row("user", "u0")}\n`.replaceAll(sid, "no-uuid"), 1, "no valid sessionId UUID"],
       [`{"broken\n${transcript}`, 1, "JSON"],
     ];
@@ -80,11 +94,30 @@ describe.concurrent("Claude transcript forks and saves", () => {
         });
       if (/^a[0-9]|^snapshot/u.test(expected)) {
         expect(stage()).toEqual({ resume: sid, resumeSessionAt: expected });
-        expect(
-          readFileSync(join(dir, "config", "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`), "utf8"),
-        ).toBe(raw.replace(',"systemPrompt":"Old prompt."', ""));
+        const staged = readFileSync(
+          join(dir, "config", "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`),
+          "utf8",
+        );
+        expect(staged).toContain(`"uuid":"${expected}"`);
+        expect(staged).not.toContain('"systemPrompt":"Old prompt."');
+        if (raw === compacted && atTurn === 2) {
+          expect(staged).not.toContain("compact_boundary");
+          expect(staged).not.toContain('"uuid":"a4"');
+        }
+        if (raw === compacted && atTurn === 4) {
+          expect(staged).toContain("compact_boundary");
+          expect(staged).toContain('"uuid":"a4"');
+        }
       } else expect(stage).toThrow(expected);
     }
+    const parsed = transcriptTurns(compacted);
+    expect(parsed.compactions).toEqual([3]);
+    expect(parsed.turns[0]).toMatchObject({
+      turn: 1,
+      thinking: "hmm",
+      tools: ["bash"],
+    });
+    expect(parsed.turns[3]).toMatchObject({ turn: 4, endUuid: "a4" });
   });
 
   it("saves only the named session's transcript, under a safe seat name", () => {

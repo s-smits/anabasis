@@ -679,7 +679,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(told.stood).toContain("Reference item means: accuracy=0.9, calibration=0.4.");
   });
 
-  it("shows one baseStarter solve as starterTrace, a valid one where any passed, and no Builder harness solve", () => {
+  it("shows one current-reference solve as referenceTrace, a valid one where any passed, and no unpromoted Builder candidate solve", () => {
     const log = logged();
     log.hold(["t1", "t2"]);
     log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
@@ -702,7 +702,7 @@ describe("a task the reference passed every attempt on", () => {
     log.add("solve.finished", { solve: "t-practice", ending: PASS, turns: 2 });
     const told = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
     const [first, second] = told.metrics.tasks;
-    expect([first?.starterTrace, second?.starterTrace]).toEqual([
+    expect([first?.referenceTrace, second?.referenceTrace]).toEqual([
       { valid: true, turns: 3, tools: { bash: 1 }, firstCommands: ["python3 solve.py"] },
       {
         valid: false,
@@ -722,10 +722,23 @@ describe("a task the reference passed every attempt on", () => {
         measures: [],
         bestAuthor: null,
         itemMeans: {},
-        starterTrace: second?.starterTrace ?? null,
+        referenceTrace: second?.referenceTrace ?? null,
       },
     ]);
     expect(JSON.stringify([first, second])).not.toContain("SECRET_BUILDER_CMD");
+    log.add("harness.promoted", { harness: "h-built", from: "h1", rests: [{ comparison: "g-1" }] });
+    log.solved("g-2", "t1", "h-cand2", [true], [1]);
+    log.add("solve.call", { solve: "t-7", tool: "bash", args: { command: "UNPROMOTED_CAND2_CMD" } });
+    const afterPromo = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
+    expect(afterPromo.metrics.tasks[0]?.referenceTrace).toEqual({
+      valid: true,
+      turns: 1,
+      tools: { bash: 1 },
+      firstCommands: [],
+    });
+    expect(afterPromo.metrics.tasks[1]?.referenceTrace).toEqual(second?.referenceTrace);
+    expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("SECRET_BUILDER_CMD");
+    expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("UNPROMOTED_CAND2_CMD");
   });
 
   it("tags reference-every tasks with zero code headroom as saturated while leaving open-headroom tasks untagged", () => {

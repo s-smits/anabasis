@@ -262,20 +262,34 @@ function formatOutcomeLine(
   ].join(" ");
 }
 
-function starterTracesOf(
+function referenceTracesOf(
   events: readonly LogEvent[],
+  reference: string | null,
   starter: string | null,
   ran: readonly RanSolve[],
   verdicts: VerdictMap,
 ): Map<string, JsonObject> {
   const passed = (id: string): boolean => verdicts.get(id)?.checker?.kind === "pass";
-  const latest = new Map<string, RanSolve>();
-  for (const solve of ran) {
-    const held = latest.get(solve.under.task);
-    if (solve.under.harness !== starter || solve.under.side !== "test" || solve.end === null) continue;
-    if (held === undefined || passed(solve.id) || !passed(held.id)) latest.set(solve.under.task, solve);
+  const pick = (harness: string | null): Map<string, RanSolve> => {
+    const latest = new Map<string, RanSolve>();
+    if (harness === null) return latest;
+    for (const solve of ran) {
+      const held = latest.get(solve.under.task);
+      if (solve.under.harness !== harness || solve.under.side !== "test" || solve.end === null) continue;
+      if (held === undefined || passed(solve.id) || !passed(held.id)) latest.set(solve.under.task, solve);
+    }
+    return latest;
+  };
+  const starterOnly = reference === null || reference === starter;
+  const chosen = new Map<string, { readonly solve: RanSolve; readonly isStarter: boolean }>();
+  if (!starterOnly) {
+    for (const [task, solve] of pick(starter)) chosen.set(task, { solve, isStarter: true });
   }
-  const wanted = new Set([...latest.values()].map(({ id }) => id));
+  for (const [task, solve] of pick(reference ?? starter)) chosen.set(task, { solve, isStarter: starterOnly });
+  const wanted = new Set([...chosen.values()].map(({ solve }) => solve.id));
+  const starterWanted = new Set(
+    [...chosen.values()].flatMap(({ solve, isStarter }) => (isStarter ? [solve.id] : [])),
+  );
   const tools = new Map<string, Record<string, number>>();
   const cmds = new Map<string, string[]>();
   for (const {
@@ -287,7 +301,7 @@ function starterTracesOf(
     const counts = tools.get(id) ?? {};
     counts[name] = (counts[name] ?? 0) + 1;
     tools.set(id, counts);
-    if (name === "bash") {
+    if (name === "bash" && starterWanted.has(id)) {
       const cmd = asRecord(data.args)?.command;
       const list = cmds.get(id) ?? [];
       if (isString(cmd) && list.length < 4) list.push(cmd.replaceAll(/\s+/gu, " ").trim().slice(0, 120));
@@ -295,7 +309,7 @@ function starterTracesOf(
     }
   }
   return new Map(
-    [...latest].map(([task, solve]) => [
+    [...chosen].map(([task, { solve }]) => [
       task,
       {
         valid: passed(solve.id),
@@ -366,10 +380,10 @@ function formatTaskEntry(given: {
   readonly ans: Answered | undefined;
   readonly fault: ReadonlySet<string> | undefined;
   readonly flaggedReason: string | undefined;
-  readonly starterTrace: JsonObject | undefined;
+  readonly referenceTrace: JsonObject | undefined;
   readonly budget: number | undefined;
 }) {
-  const { task, version, state, pool, ans, fault, flaggedReason, starterTrace, budget } = given;
+  const { task, version, state, pool, ans, fault, flaggedReason, referenceTrace, budget } = given;
   const block = blockOf(state, pool.outcomes.get(version));
   const plain = block === "practice" || block === "earlier-reference" || block === "faulted";
   const heading = BLOCKS[block];
@@ -389,7 +403,7 @@ function formatTaskEntry(given: {
     measures: ans?.measures ?? [],
     bestAuthor: pool.bests.get(version) ?? null,
     itemMeans: ans?.itemMeans ?? {},
-    starterTrace: starterTrace ?? null,
+    referenceTrace: referenceTrace ?? null,
     ...keyIfDefined("flaggedReason", flaggedReason),
   };
   return { block, heading, line, metric };
@@ -530,7 +544,7 @@ function collectTaskRows(given: {
   readonly answered: ReadonlyMap<string, Answered>;
   readonly faulted: ReadonlyMap<string, ReadonlySet<string>>;
   readonly flagged: ReadonlyMap<string, string>;
-  readonly starterTraces: ReadonlyMap<string, JsonObject>;
+  readonly referenceTraces: ReadonlyMap<string, JsonObject>;
   readonly calibrated: ReadonlySet<string>;
   readonly compared: ReadonlySet<string> | null;
   readonly budget: number | undefined;
@@ -543,7 +557,7 @@ function collectTaskRows(given: {
     answered,
     faulted,
     flagged,
-    starterTraces,
+    referenceTraces,
     calibrated,
     compared,
     budget,
@@ -573,7 +587,7 @@ function collectTaskRows(given: {
       ans,
       fault: faulted.get(task.taskId),
       flaggedReason: flagged.get(version),
-      starterTrace: starterTraces.get(version),
+      referenceTrace: referenceTraces.get(version),
       budget,
     });
     if (inFrontier && row.block === "reference-every" && ans?.saturated === true) {
@@ -626,7 +640,7 @@ export function taskHistory(
     answered,
     faulted: faultedOf(events),
     flagged: flaggedOf(ran, reference ?? starter),
-    starterTraces: starterTracesOf(events, starter, ran, verdicts),
+    referenceTraces: referenceTracesOf(events, reference, starter, ran, verdicts),
     calibrated: calibratedTasks(events),
     compared: comparedVersions(currentReports, after),
     budget,

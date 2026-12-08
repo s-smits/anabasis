@@ -360,7 +360,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     ]);
     expect(readdirSync(keep)).toEqual(["metrics.json"]);
     const metrics = parseJsonAs<{ tasks: JsonObject[] }>(readFileSync(join(keep, "metrics.json"), "utf8"));
-    expect(metrics.tasks[0]?.starterTrace).toEqual({
+    expect(metrics.tasks[0]?.referenceTrace).toEqual({
       valid: false,
       turns: 2,
       tools: { bash: 1 },

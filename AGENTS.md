@@ -66,7 +66,7 @@ Close gaming channels structurally in code, never with bans:
 
 ## 3. The agents
 
-- **Examiner** (`src/examiner/`): edits its home freely, drafts exam specs/weights, retires easy tasks (`retire_tasks`), writes tasks (`propose_tasks`); reads `taskHistory`, `metrics.json` (`starterTrace`), and `read_reviews` without targets or Builder info.
+- **Examiner** (`src/examiner/`): edits its home freely, drafts exam specs/weights, retires easy tasks (`retire_tasks`), writes tasks (`propose_tasks`); reads `taskHistory`, `metrics.json` (`referenceTrace`), and `read_reviews` without targets or Builder info.
 - **Builder** (`src/builder/`): edits `harness/` freely, reads practice traces and paged extracts (`read_trace`), chooses actions and snapshots candidates (`store.ts`), seeing only §1's five items, `MEMORY.md` and saved checkpoints.
 - **Solver** (`src/solver/`): solves a task via `read`, `bash`, `edit`, `write`, `submit` and installed programs.
 - **Verifier** (`src/kernel/verify.ts`): runs offline checks and `[0, 1]` code items in a fresh offline sandbox.

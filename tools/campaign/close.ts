@@ -17,7 +17,7 @@ import { copyHarness } from "#src/builder/store.ts";
 import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
-import { gapAgainst, upperBound } from "#src/kernel/compare.ts";
+import { upperBound, spreadApart } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
@@ -148,7 +148,7 @@ function repeatLine(events: readonly LogEvent[], reports: readonly Reported[]): 
     return [
       {
         session: report.session,
-        measured: pairs.every((pair) => !gapAgainst(pair, "old", []) && !gapAgainst(pair, "fresh", [])),
+        measured: pairs.every((pair) => !spreadApart(pair, "old") && !spreadApart(pair, "fresh")),
       },
     ];
   });

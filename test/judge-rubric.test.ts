@@ -262,7 +262,7 @@ describe("referee.pair extract telemetry", () => {
         const expected = Math.abs(v) >= 1 ? Math.sign(v) * JUDGE_STEP * 1000 : 0;
         expect(pf).toBeCloseTo(expected, 9);
         expect(carriedBy(forward)).toBe(expected === 0 ? null : "judge");
-        expect(informative(forward, "old", new Set(["t-1"]))).toBe(v !== 0);
+        expect(informative(forward, "old", new Set(["t-1"]))).toBe(expected !== 0);
       }
     }
     const multiCodeWin: Paired = {

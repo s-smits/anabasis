@@ -538,6 +538,17 @@ describe("report folds over ladder reports, checkpoints, references and release 
         },
         null,
       ),
+    ).toBe(true);
+    expect(
+      isSaturatedOnReference(
+        {
+          task: "j",
+          old: [true],
+          fresh: [true],
+          judged: { weights: { code: 0, judge: 1 }, votes: [{ fresh: 0, old: 0, judge: 1, holistic: 1 }] },
+        },
+        null,
+      ),
     ).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [null]), null)).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [0.995]), null)).toBe(true);

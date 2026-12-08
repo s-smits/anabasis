@@ -8,6 +8,7 @@ import {
   GAP_FLOOR,
   gainOver,
   gapAgainst,
+  spreadApart,
   informative,
   objectiveRuleIn,
   objectiveRuleOf,
@@ -275,8 +276,21 @@ describe("a task's score", () => {
       "objective",
       pair.objective && {
         direction: pair.objective.direction,
+        ...keyIfDefined("scale", pair.objective.scale),
         old: pair.objective.fresh,
         fresh: pair.objective.old,
+      },
+    ),
+    ...keyIfDefined(
+      "judged",
+      pair.judged && {
+        weights: pair.judged.weights,
+        votes: pair.judged.votes.map(({ fresh, old, judge, holistic }) => ({
+          fresh: old,
+          old: fresh,
+          judge: -judge,
+          holistic: -holistic,
+        })),
       },
     ),
   });
@@ -333,6 +347,8 @@ describe("a task's score", () => {
       for (const sign of [-1, 0, 1]) {
         const votes = [{ fresh, old, judge: sign, holistic: sign }];
         const judged = { ...pair, judged: { weights: { code: 1, judge: 1 }, votes } };
+        const judgedScore = differenceOf(judged);
+        expect(differenceOf(swap(judged))).toBe(judgedScore === 0 ? 0 : -judgedScore);
         const by = carriedBy(judged);
         if (sign === 0) expect(by).not.toBe("judge");
         if (pair.objective === undefined && wholePoints(pointsOf(judged).validity) === 0 && by !== null) {
@@ -454,7 +470,7 @@ describe("the room a task leaves a harness", () => {
   const RULE = { direction: "higher" } as const;
   const room = sidesOf(2, [10, 10.05, 12, 99]);
   const others = [null, 10, 12, 30, 100];
-  it("is room on the objective where another answer known beats one of the side's own by the floor", () => {
+  it("is room on the objective where an external reference beats the side's mean by the floor, while spreadApart measures self-variance separately", () => {
     for (const { measured } of room) {
       for (const against of others) {
         const pair: Paired = {
@@ -464,10 +480,14 @@ describe("the room a task leaves a harness", () => {
           objective: { ...RULE, old: measured, fresh: [] },
         };
         const own = measured.filter((one) => one !== null);
-        const known = [...own, ...(against === null ? [] : [against])];
-        const expected = own.some((mine) => known.some((other) => gainOver(RULE, other, mine) >= GAP_FLOOR));
+        const avg = own.length === 0 ? null : own.reduce((acc, one) => acc + one, 0) / own.length;
+        const expected = avg !== null && against !== null && gainOver(RULE, against, avg) >= GAP_FLOOR;
         expect(gapAgainst(pair, "old", [against])).toBe(expected);
         expect(gapAgainst({ task: pair.task, old: [], fresh: [] }, "old", [against])).toBe(false);
+        const selfExpected = own.some((mine) =>
+          own.some((other) => gainOver(RULE, other, mine) >= GAP_FLOOR),
+        );
+        expect(spreadApart(pair, "old")).toBe(selfExpected);
       }
     }
   });
@@ -509,10 +529,13 @@ describe("the room a task leaves a harness", () => {
         objective: { ...RULE, old: mine.measured, fresh: theirs.measured },
       };
       const count = mine.valid.filter(Boolean).length;
+      const theirNums = theirs.measured.filter((one) => one !== null);
+      const theirMean =
+        theirNums.length === 0 ? null : theirNums.reduce((acc, one) => acc + one, 0) / theirNums.length;
       const expected =
         count === 0
           ? onRecord
-          : count < mine.valid.length || gapAgainst(pair, "old", [...theirs.measured, best ?? null]);
+          : count < mine.valid.length || gapAgainst(pair, "old", [theirMean, best ?? null]);
       const bests = new Map(best === undefined ? [] : [["t", best]]);
       expect(informative(pair, "old", new Set(onRecord ? ["t"] : []), bests)).toBe(expected);
     }

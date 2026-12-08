@@ -137,10 +137,19 @@ describe("judged points", () => {
     const missingVote = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [] } };
     const split = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [vote(0.5, 0)] } };
     const holisticSplit = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [vote(0, -1)] } };
+    const unanimous = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [vote(1, 1)] } };
+    const cancelling = {
+      ...pureProse,
+      fresh: [true, true],
+      old: [true, true],
+      judged: { weights: { code: 0, judge: 1 }, votes: [vote(1, 1), vote(-1, -1)] },
+    };
     expect(informative(tied, "old", new Set())).toBe(false);
     expect(informative(missingVote, "old", new Set())).toBe(true);
-    expect(informative(split, "old", new Set())).toBe(true);
-    expect(informative(holisticSplit, "old", new Set())).toBe(true);
+    expect(informative(split, "old", new Set())).toBe(false);
+    expect(informative(holisticSplit, "old", new Set())).toBe(false);
+    expect(informative(unanimous, "old", new Set())).toBe(true);
+    expect(informative(cancelling, "old", new Set())).toBe(false);
 
     const saturatedCode: Paired = {
       task: "t-code",
@@ -186,6 +195,14 @@ describe("judged points", () => {
     expect(
       informative(
         tbPair([true], [true], [0.8], [0.8], [vote(0, 1)]),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.8]]),
+      ),
+    ).toBe(false);
+    expect(
+      informative(
+        tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]),
         "old",
         new Set(),
         new Map([["t-tb", 0.8]]),

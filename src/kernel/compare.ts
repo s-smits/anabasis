@@ -231,22 +231,26 @@ export function objectiveCeiling(
   return rule.scale === "unit" ? (rule.direction === "higher" ? 1 : 0) : null;
 }
 
+function hasScoredJudgeVote(weights: JudgeWeights, votes: readonly Vote[]): boolean {
+  return !isZeroGain(orderFreeSum(votes.map((vote) => floored(judgedGain(weights, 0, vote)))));
+}
+
 export function judgedOpen(pair: Paired): boolean {
   if (pair.judged === undefined) return false;
-  if (pair.judged.weights.tieBreak === true) {
+  const { weights, votes } = pair.judged;
+  if (weights.tieBreak === true) {
     if (!needsTieBreak(pair)) return false;
-    return (
-      pair.judged.votes.length === 0 ||
-      pair.judged.votes.some(({ judge, holistic }) => judge !== 0 || holistic !== 0)
-    );
+    return votes.length === 0 || hasScoredJudgeVote(weights, votes);
   }
   if (pair.objective !== undefined) return false;
   const expected = Math.min(pair.old.filter(Boolean).length, pair.fresh.filter(Boolean).length);
-  return (
-    pair.judged.votes.length < expected ||
-    pair.judged.votes.some(({ judge, holistic }) => judge !== 0 || holistic !== 0)
-  );
+  return votes.length < expected || hasScoredJudgeVote(weights, votes);
 }
+
+const meanOf = (values: readonly (number | null)[]): number | null => {
+  const nums = values.filter(isNumber);
+  return nums.length === 0 ? null : sumOf(nums) / nums.length;
+};
 
 export function informative(
   pair: Paired,
@@ -259,10 +263,22 @@ export function informative(
   if (valid < pair[side].length || judgedOpen(pair)) return true;
   const rule = pair.objective;
   if (rule === undefined) return false;
-  const other = rule[side === "old" ? "fresh" : "old"];
+  const other = meanOf(rule[side === "old" ? "fresh" : "old"]);
   const best = bests.get(pair.task);
   const ceiling = best === undefined ? null : objectiveCeiling(rule, best);
-  return gapAgainst(pair, side, [...other, ceiling]);
+  return gapAgainst(pair, side, [other, ceiling]);
+}
+
+export function spreadApart(pair: Paired, side: "old" | "fresh"): boolean {
+  const rule = pair.objective;
+  if (rule === undefined) return false;
+  const own = rule[side].filter(isNumber);
+  if (own.length < 2) return false;
+  const [low, high] = [Math.min(...own), Math.max(...own)];
+  return (
+    gainOver(rule, rule.direction === "lower" ? low : high, rule.direction === "lower" ? high : low) >=
+    GAP_FLOOR
+  );
 }
 
 export function gapAgainst(
@@ -272,9 +288,9 @@ export function gapAgainst(
 ): boolean {
   const rule = pair.objective;
   if (rule === undefined) return false;
-  const own = rule[side].filter(isNumber);
-  const known = [...own, ...against.filter(isNumber)];
-  return own.some((mine) => known.some((other) => gainOver(rule, other, mine) >= GAP_FLOOR));
+  const avg = meanOf(rule[side]);
+  if (avg === null) return false;
+  return against.filter(isNumber).some((other) => gainOver(rule, other, avg) >= GAP_FLOOR);
 }
 
 export function gainOver(

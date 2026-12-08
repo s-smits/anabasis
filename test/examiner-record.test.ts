@@ -775,13 +775,12 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Passed every")["t-sat"]).toContain("no code headroom (saturated)");
     expect(block(told, "Passed every")["t-open"]).not.toContain("no code headroom (saturated)");
     expect(block(told, "Passed every")["t-beaten-author"]).not.toContain("no code headroom (saturated)");
-    expect(block(told, "Passed every")["t-split"]).not.toContain("no code headroom (saturated)");
-    expect(told.reviews).toContain("Saturated held tasks ready to retire (1): t-sat.");
+    expect(block(told, "Passed every")["t-split"]).toContain("no code headroom (saturated)");
+    expect(told.reviews).toContain("Saturated held tasks ready to retire (2): t-sat, t-split.");
     expect(told.reviews).toContain(
       "High-noise held tasks ready to retire (wide reference A/A swings) (1): t-open.",
     );
     expect(told.reviews).not.toContain("t-quiet");
-    expect(told.reviews).not.toContain("t-split");
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {

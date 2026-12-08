@@ -10,7 +10,7 @@ import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { gainOver, gapAgainst, type Paired } from "#src/kernel/compare.ts";
+import { gainOver, GAP_FLOOR, type Paired } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { firstComparisonDoa, isSaturatedOnReference, poolOf } from "#src/kernel/reports.ts";
@@ -536,8 +536,7 @@ function tick(row: Measured, pair: Paired, side: "old" | "fresh", best: number |
   for (const measure of rule[side]) {
     if (measure === null || best === null) continue;
     row.againstBest += 1;
-    const alone: Paired = { ...pair, objective: { ...rule, [side]: [measure] } };
-    if (!gapAgainst(alone, side, [best])) row.atBest += 1;
+    if (gainOver(rule, best, measure) < GAP_FLOOR) row.atBest += 1;
     if (rule.scale === "unit") row.ratios.push(1 - gainOver(rule, best, measure));
     else if (best > 0 && measure >= 0) row.ratios.push(measure / best);
   }

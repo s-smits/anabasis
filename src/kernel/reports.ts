@@ -475,9 +475,9 @@ export function isSaturatedOnReference(
   const rule = pair.objective;
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
-  const other = rule[side === "old" ? "fresh" : "old"];
+  const other = mean(rule[side === "old" ? "fresh" : "old"].filter(isNumber));
   const ceiling = objectiveCeiling(rule, best ?? undefined);
-  return ceiling !== null && !gapAgainst(pair, side, [...other, ceiling]);
+  return ceiling !== null && !gapAgainst(pair, side, [other, ceiling]);
 }
 
 export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 8) {

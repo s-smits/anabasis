@@ -12,7 +12,7 @@ import {
   differenceOf,
   flipP,
   gainOver,
-  gapAgainst,
+  spreadApart,
   GAP_FLOOR,
   isSignificant,
   type Paired,
@@ -139,7 +139,7 @@ function repeatOf(pair: Paired, side: "old" | "fresh"): string {
   const known = measures.filter(isNumber);
   if (known.length < 2 || known.length !== pair[side].length) return NONE;
   if (Math.max(...known) - Math.min(...known) <= EXACTLY) return "exact";
-  return gapAgainst(pair, side, []) ? "apart" : "within";
+  return spreadApart(pair, side) ? "apart" : "within";
 }
 
 /** The spread of a task's measures over both sides: raw on a unit scale, else as a share of the
@@ -620,7 +620,7 @@ function repeatLine(pairs: readonly Paired[], verdicts: ReadonlyMap<string, Judg
     if (measures.length >= 2 && measures.length === pair[side].length) {
       into.measured += 1;
       if (Math.max(...measures) - Math.min(...measures) <= EXACTLY) into.exact += 1;
-      if (!gapAgainst(pair, side, [])) into.near += 1;
+      if (!spreadApart(pair, side)) into.near += 1;
     }
     return digests;
   };

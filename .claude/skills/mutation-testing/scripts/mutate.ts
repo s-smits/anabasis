@@ -296,6 +296,7 @@ async function baseline(
   const queue = [...suites];
   const times = new Map<string, number | null>();
   const failed: string[] = [];
+  let unavailable: string | null = null;
   await Promise.all(
     seats.map(async (seat) => {
       for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
@@ -306,6 +307,12 @@ async function baseline(
         rmSync(dir, { recursive: true, force: true });
         const began = Date.now();
         const said = await verdict(seat, paths, seconds, flags);
+        if (said === "elsewhere") {
+          queue.length = 0;
+          const at = seat.place.remote === undefined ? "" : ` on ${seat.place.remote}`;
+          unavailable = `baseline suite "${name}" did not pass unmutated (no verdict)${at}`;
+          return;
+        }
         times.set(name, said === false ? Date.now() - began : null);
         if (said === false && covered && existsSync(join(dir, "lcov.info"))) {
           idle.set(name, idleLines(readFileSync(join(dir, "lcov.info"), "utf8")));
@@ -318,7 +325,7 @@ async function baseline(
       }
     }),
   );
-  return { times, failed };
+  return { times, failed, unavailable };
 }
 
 export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
@@ -348,13 +355,10 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   let read = 0;
   const { unrun, refused } = await spread(places, tasks, {
     qualify: async ({ place }) => {
-      const { times, failed } = await baseline(
-        workers.filter((w) => w.place === place),
-        suites,
-        settings.seconds,
-        idle,
-      );
+      const seats = workers.filter((w) => w.place === place);
+      const { times, failed, unavailable } = await baseline(seats, suites, settings.seconds, idle);
       took.set(place, times);
+      if (unavailable !== null) return unavailable;
       if (failed.length === suites.size) return failed[0] ?? null;
       for (const why of failed) console.error(`${why}; ${place.remote ?? "here"} skips it`);
       return null;

@@ -27,7 +27,15 @@ import {
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { PATIENCE, patienceOf, evalHeadroom } from "../src/kernel/reports.ts";
-import { EXAMINE_BATCH, howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
+import {
+  EXAMINE_BATCH,
+  howOftenValid,
+  isUnderpoweredPool,
+  MIN_POWERED_TASKS,
+  SIZE,
+  sizeLines,
+  smallestSteps,
+} from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
@@ -647,6 +655,15 @@ describe("a comparison's size, said before it runs", () => {
     for (const { valid } of sidesOf(3, [1])) {
       const count = valid.filter(Boolean).length;
       expect(howOftenValid(valid)).toBe(count === 3 ? "every" : count === 0 ? "none" : "some");
+    }
+  });
+
+  it("flags an underpowered pool only between 1 and min(MIN_POWERED_TASKS, target) - 1", () => {
+    for (const target of [undefined, 10, MIN_POWERED_TASKS, 20]) {
+      const cap = target === undefined ? MIN_POWERED_TASKS : Math.min(MIN_POWERED_TASKS, target);
+      for (let tasks = 0; tasks <= 22; tasks += 1) {
+        expect(isUnderpoweredPool(tasks, target)).toBe(tasks > 0 && tasks < cap);
+      }
     }
   });
 });

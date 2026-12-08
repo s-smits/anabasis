@@ -88,7 +88,6 @@ export function calibratedTasks(events: readonly LogEvent[]): Set<string> {
       isString(data.id) && asRecord(data.condition)?.side === "calibrate" ? [data.id] : [],
     ),
   );
-  if (calibrated.size === 0) return new Set();
   return new Set(
     eventsOf(events, "solve.started").flatMap(({ event: { data } }) =>
       isString(data.condition) && calibrated.has(data.condition) && isString(data.task) ? [data.task] : [],
@@ -255,13 +254,12 @@ export function deliverablesSummary(
   } of eventsOf(events, "verdict")) {
     if (solveIds !== undefined && (!isString(data.solve) || !solveIds.has(data.solve))) continue;
     verdicts += 1;
-    if (data.files === undefined) continue;
     const files = manifestOf(data.files);
     if (files.length === 0) continue;
     withFiles += 1;
     totalFiles += files.length;
     const bytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
-    if (bytes > maxBytes) maxBytes = bytes;
+    maxBytes = Math.max(maxBytes, bytes);
     if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) atBound += 1;
   }
   return { verdicts, withFiles, totalFiles, maxBytes, atBound };

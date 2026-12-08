@@ -59,6 +59,15 @@ const isSqlite = (bytes: Buffer): boolean =>
 
 const lastLine = (text: string): string => text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
 
+function throwHostExit(
+  tool: string,
+  ran: { readonly exitCode: number | null; readonly signal: string | null },
+): void {
+  if (ran.exitCode !== null) return;
+  const why = ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`;
+  throw new HostExtractorError(`${tool} ${why}`);
+}
+
 function pyExtract(
   mode: "xlsx" | "docx" | "pptx" | "sqlite",
   bytes: Buffer,
@@ -79,10 +88,7 @@ function pyExtract(
     throw new HostExtractorError(`python3 extractor exceeded ${String(ran.cappedAt)} bytes of output`);
   }
   if (ran.exitCode !== 0) {
-    if (ran.exitCode === null && ran.signal === null) {
-      throw new HostExtractorError("python3 is not installed on this host");
-    }
-    if (ran.signal !== null) throw new HostExtractorError(`python3 extractor timed out (${ran.signal})`);
+    throwHostExit("python3", ran);
     throw new Error(lastLine(decodeOutput(ran.stderr)) || `python3 extractor exited ${String(ran.exitCode)}`);
   }
   return parseJsonAs<Pick<Extracted, "text" | "formulas">>(decodeOutput(ran.stdout));
@@ -107,16 +113,13 @@ function notebookOf(text: string): string {
     .join("\n\n");
 }
 
-function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault" | "hostFault"> {
+function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault"> {
   const ran = runSync([toolBin("pdftotext"), "-q", "-layout", "fd://0", "-"], {
     input: bytes,
     timeout: EXTRACT.pdfMs,
   });
   if (ran.exitCode === 0) return { text: decodeOutput(ran.stdout), fault: null };
-  if (ran.exitCode === null && ran.signal === null) {
-    return { text: "", fault: "pdftotext is not installed on this host", hostFault: true };
-  }
-  if (ran.signal !== null) return { text: "", fault: `pdftotext timed out (${ran.signal})`, hostFault: true };
+  throwHostExit("pdftotext", ran);
   return { text: "", fault: `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}` };
 }
 

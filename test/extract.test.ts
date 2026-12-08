@@ -117,7 +117,9 @@ describe("the offline file extractor", () => {
   });
 
   it("names a fault instead of throwing, and reads a binary file as empty", () => {
-    expect(extract(plain("bad.ipynb", "{not json")).fault).toContain("could not read bad.ipynb");
+    const bad = extract(plain("bad.ipynb", "{not json"));
+    expect(bad.fault).toContain("could not read bad.ipynb");
+    expect(bad.text).toBe("{not json");
     expect(
       extract({ path: "chart.png", base64: Buffer.from([0x89, 0x50]).toString("base64") }),
     ).toMatchObject({
@@ -127,6 +129,18 @@ describe("the offline file extractor", () => {
     });
     const pdf = extract({ path: "report.pdf", base64: Buffer.from("not a pdf").toString("base64") });
     expect([pdf.kind, pdf.text, pdf.fault === null]).toEqual(["pdf", "", false]);
+    const validPdf = [
+      "%PDF-1.4",
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+      "4 0 obj << /Length 44 >> stream\nBT /F1 12 Tf 10 100 Td (Hello PDF) Tj ET\nendstream endobj",
+      "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+      "trailer << /Root 1 0 R >>",
+      "%%EOF",
+    ].join("\n");
+    const okPdf = extract({ path: "ok.pdf", base64: Buffer.from(validPdf).toString("base64") });
+    expect([okPdf.kind, okPdf.fault, okPdf.text.trim()]).toEqual(["pdf", null, "Hello PDF"]);
   });
 
   it("heads a reading with its size, words and prose-to-numeric ratio, its formulas and any fault", () => {

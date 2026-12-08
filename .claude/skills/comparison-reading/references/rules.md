@@ -46,7 +46,7 @@ additional commentary are omitted.
 - **13. Machinery on evidence.** Every admission guard must justify its existence by changing
   decisions accurately, so removing or widening an existing guard is preferred to adding a new one.
   A repair rewrites the owning module and any neighbouring code distorted by the old design, and an
-  overhaul should leave the subsystem simpler as measured by `reduce-complexity`.
+  overhaul should leave the subsystem simpler as measured by `simplify` (`measure.py`, `git complexity`).
 
 - **14. Stop when nothing can be learned.** A comparison dominated by non-results reflects an
   operational outage rather than harness quality.

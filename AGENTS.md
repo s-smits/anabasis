@@ -4,10 +4,10 @@ Repository invariants and map; read the owning skill before editing or answering
 
 | Scope | Read first | Related skills | Verify with |
 | --- | --- | --- | --- |
-| Agents, prompts, sandbox, starter | `design-and-seats` (§1–3) | `examiner-complexity`, `harness-audit`, `system-path-simulation` | `seat-view.ts`, sandbox tests |
-| Campaign loop, admission, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `decision-points`, `run-improvement-campaign`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
-| Comparisons, scoring, sampling, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner`, `attribution-and-proof`, `comparison-review`, `compare-systems` | `promotion-tuner` replay |
-| Commits, PRs, checks, claims, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `reduce-complexity`, `commit-r`, `mutation-testing`, `local-checks`, `system-audit`, `codex-gpt-swarm` | `bun run gate`, `preflight.ts` |
+| Agents, prompts, sandbox, starter | `design-and-seats` (§1–3) | `system-path-simulation`, `system-audit` | `seat-view.ts`, sandbox tests |
+| Campaign loop, admission, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `run-improvement-campaign`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
+| Comparisons, scoring, sampling, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner`, `comparison-review` | `promotion-tuner` replay |
+| Commits, PRs, checks, claims, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `commit-r`, `mutation-testing`, `codex-gpt-swarm` | `bun run gate`, `preflight.ts` |
 
 Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`; v1: `docs/v1.md`, `docs/transfer.md`, `studies/`; nudges: `tools/runtime/moments.ts`.
 
@@ -149,7 +149,7 @@ Check conditions before blaming a harness; react to `runs alerts`/`runs pulse`, 
 
 ## 11. Working in the repository
 
-Use pinned Bun (`package.json`), keep hooks on, run `bun run test -- <paths>` while iterating and `bun run gate` at top (`local-checks`). GitHub Actions runs only `ci.yml`, once per landing (under $100/month).
+Use pinned Bun (`package.json`), keep hooks on, run `bun run test -- <paths>` while iterating and `bun run gate` at top (`repository-practice`). GitHub Actions runs only `ci.yml`, once per landing (under $100/month).
 
 **Never touch**: `.ana/` (except `.ana/wri/`), `data/runs/`, packs, checks, kept harnesses, `.env`, credentials, deps, shell profiles or SSH. `vendor/` needs verbatim upstream provenance and documented local edits.
 
@@ -166,7 +166,7 @@ Label PRs by category (`CATEGORIES`, `land.ts`) and highest importance: `I0` inv
 
 Zero strict-lint findings, never disable rules (`bun run not-slop` for single-site false positives; fix systematic ones in rule source), import `node:` only via `src/meta`, files ≤800 nonblank lines, functions ≤115 lines, export only imported symbols.
 
-**Comments** (`ana/no-comments`, `delete-comment`): delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, encode constraints as types/checks/tests/lint, keep only provable `SAFETY:` or external invariants.
+**Comments** (`ana/no-comments`, `simplify`): delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, encode constraints as types/checks/tests/lint, keep only provable `SAFETY:` or external invariants.
 
 ### Tests
 

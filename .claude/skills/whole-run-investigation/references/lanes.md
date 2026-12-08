@@ -24,7 +24,7 @@ Run read-only as `bun <path> ...`:
 - `tools/wri/log.ts kinds|events|solves --log <log> ...` (`solve.<column>` joins events to solve rows)
 - `.claude/skills/oracle-handover/scripts/grab-traces.ts <log> '<Role>:<id>'` (`--count`, `--whole`)
 - `tools/wri/rejections.ts <log> --solve <id>` · `tools/wri/tasks.ts <log> --task <id>` · `tools/wri/calls.ts --log <log> --list (--command <re> | --output <re>)`
-- `.claude/skills/harness-audit/scripts/harness-versions.ts <log> --diff <d>` · `.claude/skills/comparison-reading/scripts/starter-reads.ts <log> --tasks`
+- `.claude/skills/design-and-seats/scripts/harness-versions.ts <log> --diff <d>` · `.claude/skills/comparison-reading/scripts/starter-reads.ts <log> --tasks`
 - `tools/wri/wri.ts grade --log <log> (--solve <id> | --task <id> --answer <f> | --answers <dir>) [--set <path>=<json>]...` (lane 2)
 - `tools/wri/wri.ts report --out <dir> --lanes <N>` (validate own report before finishing)
 

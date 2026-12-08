@@ -37,10 +37,9 @@ const ROUTES: readonly Route[] = [
     skill: "stack-pr",
     also: [
       ["whole-stack regrouping", "consolidate-stack"],
-      ["source cleanup", "simplify"],
+      ["source cleanup & complexity deltas", "simplify"],
       ["compartment rewrite", "commit-r"],
-      ["complexity deltas", "reduce-complexity"],
-      ["evidence claims", "attribution-and-proof"],
+      ["evidence claims", "comparison-reading"],
     ],
   },
   {
@@ -50,9 +49,8 @@ const ROUTES: readonly Route[] = [
     said: "Paid runs (AGENTS.md §10): obtain authorisation for the named run, launch in a dedicated clean worktree (never main), prove the path model-free and record one falsifiable prediction before solving. Never print `--env-file`; account limits follow rule 15.",
     skill: "run-management",
     also: [
-      ["pausing, evicting or forking", "decision-points"],
-      ["WRI2P2 cycles or runs bench", "run-improvement-campaign"],
-      ["kept-harness audit or handover", "harness-audit"],
+      ["lifecycle thresholds, WRI2P2 cycles or runs bench", "run-improvement-campaign"],
+      ["kept-harness audit or handover", "design-and-seats"],
     ],
   },
   {
@@ -62,11 +60,9 @@ const ROUTES: readonly Route[] = [
     said: "Run evidence (AGENTS.md §9): a run proves only its own commit (`bun run runs source --has <text>`). Prefer owning folds (`runs view`, `table.ts`, `reading.ts`, `starter-reads.ts`, `harness-versions.ts`, or `src/kernel/log.ts:read`, where log events wrap payloads under `{ at, kind, data }`); separate outcome counts with denominators.",
     skill: "whole-run-investigation",
     also: [
-      ["claims", "attribution-and-proof"],
-      ["WRI2P2 steps", "run-improvement-campaign"],
-      ["pause or eviction thresholds", "decision-points"],
-      ["comparison or external-bench diagnosis", "comparison-review"],
-      ["cross-solver evaluation", "compare-systems"],
+      ["claims & transfer framing", "comparison-reading"],
+      ["WRI2P2 steps, pause or eviction thresholds", "run-improvement-campaign"],
+      ["comparison, external-bench or cross-solver diagnosis", "comparison-review"],
       ["archiving a run or an external review bundle", "oracle-handover"],
     ],
   },
@@ -77,14 +73,14 @@ const ROUTES: readonly Route[] = [
     skill: "system-path-simulation",
     also: [
       ["archive scoring or decision replay", "promotion-tuner"],
-      ["cross-solver seed comparison", "compare-systems"],
+      ["cross-solver seed comparison", "comparison-review"],
     ],
   },
   {
     id: "suite",
     command: /\bbun (run (test|gate)|test)\b/u,
     said: "Checks (AGENTS.md §11): run owning tests via `bun run test -- <paths>` (not bare `bun test`, so the router places runs) and `bun run gate` at the top. Missing-userns wall failures count as real failures.",
-    skill: "local-checks",
+    skill: "repository-practice",
   },
   {
     id: "credentials",
@@ -98,11 +94,7 @@ const ROUTES: readonly Route[] = [
     path: /(^|\/)src\/(builder|examiner|solver|audit|harness)\/|(^|\/)tools\/campaign\/(campaign-actions|campaign-status|campaign-terms|harness-builder)\.ts$/u,
     said: "Seat wall (rule 3; AGENTS.md §2–3): perturbing hidden values, checks or held-out winners must leave Builder and solver messages byte-identical (`test/builder.test.ts`, `test/builder-led.test.ts`). Verify with `bun .claude/skills/design-and-seats/scripts/seat-view.ts` (`builder-view.ts <name>` inspects Builder openings). Give models facts, not directives.",
     skill: "design-and-seats",
-    also: [
-      ["Examiner difficulty calibration", "examiner-complexity"],
-      ["harness layout or HARNESS.md audit", "harness-audit"],
-      ["path rehearsal", "system-path-simulation"],
-    ],
+    also: [["path rehearsal", "system-path-simulation"]],
   },
   {
     id: "measurement",
@@ -112,7 +104,6 @@ const ROUTES: readonly Route[] = [
     also: [
       ["archive decision or scoring replay", "promotion-tuner"],
       ["comparison diagnosis", "comparison-review"],
-      ["evidence claims", "attribution-and-proof"],
     ],
   },
   {
@@ -123,7 +114,7 @@ const ROUTES: readonly Route[] = [
     also: [
       ["model-free rehearsal", "system-path-simulation"],
       ["live fleet ops", "run-management"],
-      ["pause or eviction thresholds", "decision-points"],
+      ["pause or eviction thresholds", "run-improvement-campaign"],
     ],
   },
   {
@@ -149,10 +140,7 @@ const ROUTES: readonly Route[] = [
     path: /(^|\/)studies\/harness2\//u,
     said: "External benchmarks (AGENTS.md §1 & §10): measure out-of-distribution transfer rather than gating promotions; verify experimental conditions and Starter rollout variance before attributing deficits to a harness.",
     skill: "comparison-review",
-    also: [
-      ["WRI2P2 external evaluation", "run-improvement-campaign"],
-      ["cross-solver comparison", "compare-systems"],
-    ],
+    also: [["WRI2P2 external evaluation", "run-improvement-campaign"]],
   },
   {
     id: "code",
@@ -160,8 +148,7 @@ const ROUTES: readonly Route[] = [
     said: "Code (AGENTS.md §12): read `tools/oxlint/HABITS.md`; keep strict lint, `bun run simplify -- --gate` and `tools/loc/source-policy.ts` at zero. Import `node:` only through `src/meta`, never import helpers from production (`direction.ts`), and test observable behaviour.",
     skill: "repository-practice",
     also: [
-      ["cleanup", "simplify"],
-      ["complexity deltas", "reduce-complexity"],
+      ["cleanup & complexity deltas", "simplify"],
       ["compartment rewrite", "commit-r"],
       ["full repo audit", "system-audit"],
     ],
@@ -182,8 +169,8 @@ const ROUTES: readonly Route[] = [
   {
     id: "checks",
     path: /(^|\/)(\.github\/|\.githooks\/)/u,
-    said: "Checks & CI (AGENTS.md §11): GitHub Actions runs only `ci.yml` (dispatched by `land --merge`). Keep other checks local and count Actions runs with `bun .claude/skills/local-checks/scripts/actions.ts`.",
-    skill: "local-checks",
+    said: "Checks & CI (AGENTS.md §11): GitHub Actions runs only `ci.yml` (dispatched by `land --merge`). Keep other checks local and count Actions runs with `bun .claude/skills/repository-practice/scripts/actions.ts`.",
+    skill: "repository-practice",
   },
   {
     id: "ui",

@@ -40,9 +40,9 @@ import { logAcross } from "#tools/runs/snapshots.ts";
 import { diffOf as lineDiff, madeOf, writtenIn } from "#tools/wri/trajectory.ts";
 
 const USAGE = `usage:
-  bun .claude/skills/harness-audit/scripts/harness-versions.ts <log | campaign folder | name> [--blind] [--json]
-  bun .claude/skills/harness-audit/scripts/harness-versions.ts <log | campaign folder | name> --diff <harness> [--against <harness>] [--files | --lines]
-  bun .claude/skills/harness-audit/scripts/harness-versions.ts <log | campaign folder | name> --chain [--lines]
+  bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log | campaign folder | name> [--blind] [--json]
+  bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log | campaign folder | name> --diff <harness> [--against <harness>] [--files | --lines]
+  bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log | campaign folder | name> --chain [--lines]
 
 <harness> is starter, promoted, latest, a whole digest, a prefix of 8 or more of its characters, or its
 unambiguous letter. --against defaults to the parent the log records. --files adds a line a written file

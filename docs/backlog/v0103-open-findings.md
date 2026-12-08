@@ -150,7 +150,7 @@ left plausible, and what is confirmed but sits in source a live run is proving.
 34. **The alerts look checks a peer's row by a hand copy of its shape** (reported, `readsRow`,
     `tools/runs/alerts.ts`): a field the fold starts to read later is not added there by itself.
 35. **compare-systems spells the A/A's halves beside `pairsOf`** (read,
-    `.claude/skills/compare-systems/scripts/systems.ts`). It follows the same mirror since this
+    `.claude/skills/comparison-review/scripts/systems.ts`). It follows the same mirror since this
     review, in its own words, because `src` could not move under the run proving it; one exported
     predicate would leave one reader.
 

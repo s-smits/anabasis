@@ -434,7 +434,17 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
   if (tool === "bun") {
     // Flag values such as `--cwd <dir>` may precede the script name, so every positional is checked.
     if (plain.some((word) => CAMPAIGN.has(basename(word)))) return "a campaign command";
-    if (plain.some((word) => word.includes("compare-systems") || basename(word) === "gpt-sessions.ts")) {
+    if (
+      plain.some((word) => {
+        const base = basename(word).replace(/\.ts$/u, "");
+        return (
+          word.includes("compare-systems") ||
+          word.includes("comparison-review/scripts/systems") ||
+          base === "systems" ||
+          base === "gpt-sessions"
+        );
+      })
+    ) {
       return "a paid session";
     }
     const runs = plain.findIndex((word) => word === "runs" || word.endsWith("runs/cli.ts"));

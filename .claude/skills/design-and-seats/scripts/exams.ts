@@ -5,7 +5,7 @@
 import { proposalsOf } from "#src/kernel/history.ts";
 import { type LogEvent, read } from "#src/kernel/log.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import { referenceAt, STARTS } from "#skills/examiner-complexity/scripts/ambition.ts";
+import { referenceAt, STARTS } from "#skills/design-and-seats/scripts/ambition.ts";
 import { runCommand } from "#skills/main/cli.ts";
 import { namedLogs } from "#skills/main/logs.ts";
 

@@ -1,57 +1,35 @@
 ---
 name: repository-practice
-description: "Use before preparing commits or PRs, writing PR descriptions, comments, or prompts, choosing tests or checks, citing evidence rungs, or working near .ana/, .env, vendor/, or src/sandbox/. Explains evidence levels (present in source, proved without a model, exercised live), repository terminology, and directory ownership (AGENTS.md sections 9 to 14). preflight.ts reports required checks and labels; direction.ts detects forbidden production-to-helper and skill-main-to-skill imports. Procedures belong to stack-pr, run-management, and attribution-and-proof; coding habits live in tools/oxlint/HABITS.md."
+description: "Check repo rules (`AGENTS.md` §9–14), evidence rungs, protected paths, local/fleet check routing, GitHub Actions budget (`actions.ts`), `preflight.ts`, and `direction.ts`."
 ---
 
-# Repository practice
+# Repository practice & check placement
 
-This skill expands `AGENTS.md` sections 9 to 14. Whenever a reference disagrees with the source
-code, the source code is authoritative and the reference must be updated in the same change.
+Expands `AGENTS.md` §9–14 and governs where checks run (local hooks, fleet router, or `ci.yml`). Source code is authoritative; update diverging references in the same change.
 
-| Section | Reference | What it explains |
+| Area | Reference | What it explains |
 | --- | --- | --- |
-| 9. Status, evidence and claims | `references/evidence-and-claims.md` | Evidence required for each rung of the ladder and what claims a sentence may make |
-| 10. Runs with a real model | `references/real-model-runs.md` | The nine run conditions, `/goal`, OS sandbox isolation on each platform, seat roots, and network policy |
-| 11. Working in the repository | `references/working-in-the-repository.md` | Commands, Git hooks and CI, protected paths, stacked PRs and labels, reviews, and subagents |
-| 12. Code that passes the first time | `references/code-and-writing.md` | Strict linting, dependency direction, and fact-based tests |
-| 13. Writing | `references/code-and-writing.md` | Complete prose and comment style rules |
-| 14. Terms and map | `references/terms-and-map.md` | Canonical terminology, the definition of a sed, and directory ownership |
+| 9. Evidence & claims | [references/evidence-and-claims.md](references/evidence-and-claims.md) | Evidence rungs (`planned` → `shown in an outcome`) and claim limits |
+| 10. Real-model runs | [references/real-model-runs.md](references/real-model-runs.md) | Nine run conditions, `/goal`, macOS/Linux OS sandboxes, seat roots, network |
+| 11. Working in repo | [references/working-in-the-repository.md](references/working-in-the-repository.md) | Commands, hooks, protected paths, PR labels, reviews, subagents |
+| 11. Checks & CI | [references/local-checks.md](references/local-checks.md) | Local vs fleet router (`ANA_CHECK_HOST`) vs `ci.yml` (<\$100/mo budget) |
+| 12–13. Code & writing | [references/code-and-writing.md](references/code-and-writing.md) | Strict linting, dependency direction, space-based tests, prose rules |
+| 14. Terms & map | [references/terms-and-map.md](references/terms-and-map.md) | Canonical terminology, seed definition, and directory ownership |
 
-Operational procedures live in separate skills: branching, pushing, and landing in [stack-pr](../stack-pr/SKILL.md) (whole-stack consolidation in [consolidate-stack](../consolidate-stack/SKILL.md)); launching and managing runs in [run-management](../run-management/SKILL.md); phrasing experimental claims in [attribution-and-proof](../attribution-and-proof/SKILL.md); code simplification and compartment rewrites in [simplify](../simplify/SKILL.md) and [commit-r](../commit-r/SKILL.md); coding conventions in `tools/oxlint/HABITS.md` (read in full before writing code); and seat reachability analysis in [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts`).
+Read `tools/oxlint/HABITS.md` in full before writing code.
 
-## What a change requires: `scripts/preflight.ts`
+## Scripts
 
-```text
+```sh
 bun .claude/skills/repository-practice/scripts/preflight.ts [--base <rev> | --commit <rev>] [--stack]
-```
-
-This script inspects the working tree relative to `HEAD` (including untracked files), relative to
-`--base`, or a single commit relative to its parent via `--commit`, and queries each owner to
-determine what the diff requires:
-
-- whether the diff is documentation-only (`DOCUMENTATION`, `tools/runtime/gate.ts`);
-- tests within one import hop of changed files, formatted as a `bun run test -- ...` command
-  (`nearbyTests`);
-- whether `bun run ui:gate` is needed due to changes in `packages/ui` or its configuration;
-- each area of `tools/runtime/moments.ts` touched by the diff and its associated obligation (rule 3
-  wall tests for `seats`, historical replay for `measurement`, rehearsal for `campaign`, and
-  cross-platform verification for `wall`);
-- source files exceeding 800 nonblank lines or functions exceeding 115 lines
-  (`tools/loc/source-policy.ts`);
-- `AGENTS.md` section 13 prose findings in changed Markdown (`PROSE` in `scripts/preflight.ts`);
-- whether Git hooks are enabled, whether a paid run may launch from the current worktree
-  (`treeFault`), and with `--stack`, where the branch sits on the open stack
-  (`stack-pr/scripts/stack.ts`);
-- a suggested `importance:` label and category inferred from changed paths (`CATEGORIES`,
-  `tools/runtime/land.ts`), which the section 11 definitions and the operator confirm.
-
-The script reads no campaign logs and executes no checks; `bun run commit:check` and `bun run gate`
-perform actual validation. Its test suite lives in `test/repository-practice-script.test.ts`.
-
-## Dependency direction: `scripts/direction.ts`
-
-```text
 bun .claude/skills/repository-practice/scripts/direction.ts [--file <path>]...
+bun .claude/skills/repository-practice/scripts/actions.ts [--hours 720]
 ```
 
-`AGENTS.md` section 12 enforces one-way dependencies, gated in `tools/loc/source-policy.ts` (`commit:check`, `gate`, `ci.yml`). This script wraps that check for targeted `--file` runs, flagging any import from production code (`src/`, `vendor/`, `packages/`, and `tools/` outside `tools/wri/`) into `.claude/`, `tools/wri/`, `studies/`, or `test/`, or from `.claude/skills/main/` into other helper trees (`.claude/` outside `main/`, `tools/wri/`, `studies/`) or `test/`, exiting with status 1 if any violation is found. Its tests live in `test/repository-practice-script.test.ts`.
+- **`preflight.ts`** (`test/repository-practice-script.test.ts`): inspects working tree, `--base`, or `--commit` and reports doc-only status (`DOCUMENTATION`), one-hop `nearbyTests`, `ui:gate` need, touched `moments.ts` obligations (Rule 3 wall, historical replay, rehearsal, cross-OS check), `source-policy.ts` length limits (`800` lines/file, `115` lines/fn), §13 prose findings, hook/worktree readiness (`treeFault`), `--stack` position, and suggested `importance:` + category labels. Read-only; `bun run commit:check` and `bun run gate` perform actual validation.
+- **`direction.ts`**: wraps `tools/loc/source-policy.ts` one-way import enforcement for targeted `--file` checks — flags production (`src/`, `vendor/`, `packages/`, `tools/` outside `tools/wri/`) importing `.claude/`, `tools/wri/`, `studies/`, or `test/`, and `.claude/skills/main/` importing individual skills, `tools/wri/`, `studies/`, or `test/`.
+- **`actions.ts`**: counts GitHub Actions workflow runs and runner-minutes before and after any check-relocation change (budget: 1 `ci.yml` run per stack landing, under \$100/month; see [references/local-checks.md](references/local-checks.md)).
+
+## Related skills
+
+- [stack-pr](../stack-pr/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [run-management](../run-management/SKILL.md)

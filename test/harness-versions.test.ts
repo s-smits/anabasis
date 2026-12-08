@@ -3,7 +3,7 @@
 // it does not open as, which the listing must name. A shared tool tree (`tree-*`) beside them is no
 // harness.
 import { afterAll, describe, expect, it } from "bun:test";
-import type { Version } from "#skills/harness-audit/scripts/harness-versions.ts";
+import type { Version } from "#skills/design-and-seats/scripts/harness-versions.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   cpSync,
@@ -28,7 +28,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const log = join(root, "log.jsonl");
 const states = join(root, "states");
 mkdirSync(states);
-const script = join(import.meta.dir, "../.claude/skills/harness-audit/scripts/harness-versions.ts");
+const script = join(import.meta.dir, "../.claude/skills/design-and-seats/scripts/harness-versions.ts");
 
 /** Write a harness, and keep it under the digest it opens as, as a session's freeze does. */
 async function keep(write: (dir: string) => void, into = states): Promise<string> {

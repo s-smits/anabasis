@@ -38,9 +38,9 @@ export const noCommentsRule = defineRule({
       bannedComment:
         "Prose comments are banned in this file. Delete tautologies and stale notes, log excuses in docs/backlog/comment-excuses.md, or move real decisions into docs/adr/.",
       aboveRatchet:
-        "File has {{actual}} non-exempt comments, exceeding its ratchet ceiling of {{ceiling}} in {{ratchet}}. Remove the added comment(s) or use /delete-comment.",
+        "File has {{actual}} non-exempt comments, exceeding its ratchet ceiling of {{ceiling}} in {{ratchet}}. Remove the added comment(s) or use /simplify.",
       staleRatchet:
-        "File now has {{actual}} non-exempt comments, below its ratchet ceiling of {{ceiling}} in {{ratchet}}. Tighten the ratchet with `bun .claude/skills/delete-comment/scripts/ratchet.ts --write`.",
+        "File now has {{actual}} non-exempt comments, below its ratchet ceiling of {{ceiling}} in {{ratchet}}. Tighten the ratchet with `bun .claude/skills/simplify/scripts/ratchet.ts --write`.",
     },
   },
   createOnce(context) {

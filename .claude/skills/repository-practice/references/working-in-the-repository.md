@@ -1,6 +1,6 @@
 # 11. Working in the repository
 
-Expands `AGENTS.md` §11. Publication procedures live in `stack-pr`; remote check routing in `local-checks`.
+Expands `AGENTS.md` §11. Publication procedures live in `stack-pr`; remote check routing in `references/local-checks.md`.
 
 ## Runtime & commands
 

@@ -11,8 +11,8 @@ import { campaignEnding, endingLines } from "#skills/campaign-mechanics/scripts/
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { examinerEach } from "#skills/design-and-seats/scripts/examiner-view.ts";
-import { ambitionLines } from "#skills/examiner-complexity/scripts/ambition.ts";
-import { csvLines, draftRows as examRows, EXAMS_HEADER } from "#skills/examiner-complexity/scripts/exams.ts";
+import { ambitionLines } from "#skills/design-and-seats/scripts/ambition.ts";
+import { csvLines, draftRows as examRows, EXAMS_HEADER } from "#skills/design-and-seats/scripts/exams.ts";
 import { lastHost } from "#src/kernel/condition.ts";
 import { type EventKind, type LogEvent, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
@@ -477,7 +477,7 @@ export const READERS: readonly Reader[] = [
   {
     name: "versions",
     answers: "each kept harness, its parent, and what moved between them",
-    args: (log) => [`${SKILLS}/harness-audit/scripts/harness-versions.ts`, log],
+    args: (log) => [`${SKILLS}/design-and-seats/scripts/harness-versions.ts`, log],
   },
   {
     name: "history",

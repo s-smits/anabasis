@@ -6,7 +6,7 @@ Editable surfaces: Examiner prompt (`src/examiner/prompt.ts`), tool-result facts
 
 ## 1. Fix primary count, graded loss & guards
 
-Freeze one primary count, direction, threshold, denser **graded loss**, and non-regression **guards** before round 1 (changing primary count starts a new series). Size arms so outcomes separate by ≥2 events. Under v0.14 `TASK_ADMISSION` (`src/examiner/write.ts`), `pairs` counts package-valid `held` drafts while pre-v0.14 reference-probe columns (`room on validity`, `gap >= 1%`, `median turns`) read 0/none on current logs; actual difficulty headroom appears once comparisons run (`examiner-complexity`'s `ambition.ts`).
+Freeze one primary count, direction, threshold, denser **graded loss**, and non-regression **guards** before round 1 (changing primary count starts a new series). Size arms so outcomes separate by ≥2 events. Under v0.14 `TASK_ADMISSION` (`src/examiner/write.ts`), `pairs` counts package-valid `held` drafts while pre-v0.14 reference-probe columns (`room on validity`, `gap >= 1%`, `median turns`) read 0/none on current logs; actual difficulty headroom appears once comparisons run (`design-and-seats`'s `ambition.ts`).
 
 | Seat | Primary count | Graded loss | Guards |
 | --- | --- | --- | --- |
@@ -38,6 +38,6 @@ Fix positions, models/efforts, cap, time limit, admission horizon `N`, and host 
 
 Pre-register each round in `.ana/wri/<date>-<what>/` (`series`, `variable`, `why`, `arms`, `size`, `intent`, `outcomes` `O1`–`O3`, `delivery`, `guards`, `result`, `next`). Admit to a PR only from a decision-sized round showing either:
 - **Gain**: variable delivered, beat control beyond noise floor, guards held, replicated on held-out position (rule 6); or
-- **Simpler parity**: no regression beyond noise floor, cost guard held, net removal of prompt/tools/code (`reduce-complexity`).
+- **Simpler parity**: no regression beyond noise floor, cost guard held, net removal of prompt/tools/code (`simplify`).
 
 Revert otherwise; stop after 3 flat rounds. Claim only `"the count moved on two seeds from two campaigns"` (`AGENTS.md` §10), and trash round seeds/worktrees once recorded.

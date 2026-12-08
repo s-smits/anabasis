@@ -80,27 +80,33 @@ const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
   [/^src\/kernel\/(?:log|task|trace|reports)\.ts$|^packages\/ui\//u, "log"],
   [/^tools\/campaign\/(?:close|host)\.ts$|^src\/agent\/session\.ts$|^src\/kernel\/meter\.ts$/u, "economy"],
   [
-    /^src\/kernel\/(?:compare|size|condition)\.ts$|^src\/campaign\/(?:comparison|round|admission)\.ts$|^tools\/campaign\/checkpoint\.ts$|^\.claude\/skills\/(?:comparison-reading|compare-systems|promotion-tuner)\//u,
+    /^src\/kernel\/(?:compare|size|condition)\.ts$|^src\/campaign\/(?:comparison|round|admission)\.ts$|^tools\/campaign\/checkpoint\.ts$|^\.claude\/skills\/(?:comparison-reading|comparison-review|promotion-tuner)\//u,
     "comparison",
   ],
   [
     /^src\/campaign\/(?:climb|scheduler|state)\.ts$|^tools\/campaign\/(?:promote|campaign-actions)\.ts$/u,
     "climb",
   ],
-  [/^src\/(?:builder|harness)\/|^\.claude\/skills\/harness-audit\//u, "harness"],
+  [
+    /^src\/(?:builder|harness)\/|^\.claude\/skills\/design-and-seats\/scripts\/harness-versions\.ts$/u,
+    "harness",
+  ],
   [
     /^src\/examiner\/draft\.ts$|^src\/kernel\/(?:verify|acceptance|contract|check-child)\.ts$|^tools\/eval\/accept\.ts$/u,
     "exam",
   ],
   [
-    /^src\/examiner\/|^tools\/eval\/|^tools\/campaign\/(?:prepare|exam)\.ts$|^\.claude\/skills\/examiner-complexity\//u,
+    /^src\/examiner\/|^tools\/eval\/|^tools\/campaign\/(?:prepare|exam)\.ts$|^\.claude\/skills\/design-and-seats\/scripts\/(?:ambition|answers|exams|grades)\.ts$/u,
     "supply",
   ],
   [/^src\/audit\/|^tools\/campaign\/settle\.ts$/u, "verdicts"],
   [/^src\/(?:solver|agent|sandbox|tools)\/|^src\/kernel\/solve\.ts$|^vendor\//u, "solve"],
   [/^src\/campaign\/|^tools\/campaign\//u, "climb"],
   [/^tools\/runs\/|^\.claude\/skills\/(?:run-management|system-path-simulation)\//u, "runs"],
-  [/^tools\/runtime\/|^\.githooks\/|^\.github\/|^\.claude\/skills\/(?:stack-pr|local-checks)\//u, "landing"],
+  [
+    /^tools\/runtime\/|^\.githooks\/|^\.github\/|^\.claude\/skills\/stack-pr\/|^\.claude\/skills\/repository-practice\/scripts\/actions\.ts$/u,
+    "landing",
+  ],
   [/^tools\/(?:oxlint|loc)\/|^biome\.json$|^\.oxlintrc\.json$/u, "quality"],
 ];
 /** The category that names a subject only where no other does: prose beside code is the code's, and

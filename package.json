@@ -26,7 +26,7 @@
     "wri": "bun tools/wri/wri.ts",
     "commit:check": "sh tools/runtime/commit-check.sh",
     "gate": "bun tools/runtime/gate.ts",
-    "hooks:install": "git config core.hooksPath .githooks && git config alias.complexity '!python3 .claude/skills/reduce-complexity/scripts/stack-complexity.py'",
+    "hooks:install": "git config core.hooksPath .githooks && git config alias.complexity '!python3 .claude/skills/simplify/scripts/stack-complexity.py'",
     "land": "bun tools/runtime/land.ts",
     "split": "bun tools/runtime/split.ts",
     "follow": "bun tools/runtime/follow.ts",

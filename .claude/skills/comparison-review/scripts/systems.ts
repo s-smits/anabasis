@@ -58,7 +58,7 @@ import { checkTrial, trialTerms, unruledIn } from "./trial.ts";
 
 const USAGE = `compare-systems: solve a campaign's held-out tasks under two or more systems, and read them
 
-  bun .claude/skills/compare-systems/scripts/systems.ts --seed <seed> \\
+  bun .claude/skills/comparison-review/scripts/systems.ts --seed <seed> \\
     --baseline <name>=<model>:<effort>@<harness> --candidate <name>=<model>:<effort>@<harness> \\
     [--candidate ...] [--tasks <all>] [--solves 1] [--level 0.02] [--login N] [--read | --cap <dollars> --reviewer <model>]
 

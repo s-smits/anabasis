@@ -3,7 +3,7 @@
 // blind grades against outcomes with non-results counted nowhere, and the ladder's rungs re-rated
 // blind.
 import { describe, expect, it } from "bun:test";
-import { compareLines, packetOf } from "#skills/examiner-complexity/scripts/grades.ts";
+import { compareLines, packetOf } from "#skills/design-and-seats/scripts/grades.ts";
 
 describe("rungs", () => {
   it("hides each rung's grade from the grader and flags a rung graded below it", () => {

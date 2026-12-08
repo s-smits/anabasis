@@ -30,7 +30,7 @@ const camp = join(root, "camp");
 const log = join(camp, "log.jsonl");
 const states = join(camp, "states");
 mkdirSync(states, { recursive: true });
-const script = join(import.meta.dir, "../.claude/skills/harness-audit/scripts/harness-versions.ts");
+const script = join(import.meta.dir, "../.claude/skills/design-and-seats/scripts/harness-versions.ts");
 
 async function keep(write: (dir: string) => void): Promise<string> {
   const dir = join(root, "scratch");

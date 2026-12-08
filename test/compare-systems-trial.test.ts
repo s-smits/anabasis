@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { checkTrial, unruledIn } from "#skills/compare-systems/scripts/trial.ts";
+import { checkTrial, unruledIn } from "#skills/comparison-review/scripts/trial.ts";
 import { conditionId, settingId } from "#src/kernel/condition.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { requireJsonValue } from "#src/meta/stable-json.ts";
@@ -18,7 +18,7 @@ const record = (value: typeof condition): LogEvent => ({
 
 describe("a comparison system's trial log", () => {
   it("refuses unusable terms before opening the seed", () => {
-    const script = join(import.meta.dir, "../.claude/skills/compare-systems/scripts/systems.ts");
+    const script = join(import.meta.dir, "../.claude/skills/comparison-review/scripts/systems.ts");
     for (const [flag, value] of [
       ["--tasks", "-1"],
       ["--solves", "0"],

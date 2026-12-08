@@ -74,7 +74,7 @@ bun tools/campaign/close.ts --name your-campaign --to data/harnesses/your-campai
 
 - `--to` must be under `data/harnesses/` or outside the repo (`--harness <letter|digest>` picks another kept Harness; `.toolchain/` trees >100 MB deduplicate under `data/harnesses/.trees/`).
 - Prefer released practice tasks for `--solve` sanity checks (output writes to `handover/log.jsonl`, excluded from campaign stats; single rollouts are diagnostic only). Handovers omit checks, hidden values and task names.
-- For larger cross-system evaluations, use the `compare-systems` skill.
+- For larger cross-system evaluations, use the `comparison-review` skill (`scripts/systems.ts`).
 
 ## Contributing
 

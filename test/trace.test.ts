@@ -5,10 +5,13 @@ import {
   callList,
   callText,
   closingOf,
+  comparisonToolErrors,
   cutSessions,
+  isHighToolErrorRate,
   traceOf,
   tracesIn,
   unfinished,
+  unpricedCompactions,
 } from "../src/kernel/trace.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -142,7 +145,38 @@ describe("a trace", () => {
     append(log, "referee.compacted", { reader: "r-1", usages: [{ cost: { total: 0.5 } }] });
     expect(traceOf(read(log), "referee", "r-1").turns).toHaveLength(1);
     expect(unfinished(read(log))).toMatchObject([{ of: "referee", id: "r-1", turns: 1, dollars: 0.5 }]);
+    expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(0);
+    append(log, "referee.compacted", { reader: "r-1", usages: [{ cost: { total: 0 } }] });
+    expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(1);
     append(log, "referee.finding", { reader: "r-1", session: "b-1", solve: "s-1", ruling: "solver-fail" });
     expect(unfinished(read(log))).toEqual([]);
+    expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(0);
+  });
+
+  it("pins isHighToolErrorRate boundaries and isolates comparisonToolErrors by session and solve", () => {
+    for (const [errors, calls, high] of [
+      [3, 9, false],
+      [2, 10, false],
+      [3, 10, true],
+      [3, 15, false],
+      [4, 15, true],
+    ] as const) {
+      expect(isHighToolErrorRate(errors, calls)).toBe(high);
+    }
+    const log = join(home, "tool-errors.jsonl");
+    append(log, "condition.recorded", { id: "c-old", condition: { harness: "h-old" } });
+    append(log, "condition.recorded", { id: "c-new", condition: { harness: "h-new" } });
+    append(log, "comparison.started", { session: "g-1", old: "h-old", fresh: "h-new" });
+    append(log, "solve.started", { solve: "s-old", comparison: "g-1", condition: "c-old" });
+    append(log, "solve.started", { solve: "s-new", comparison: "g-1", condition: "c-new" });
+    append(log, "solve.started", { solve: "s-other", comparison: "g-2", condition: "c-old" });
+    append(log, "solve.call", { solve: "s-old", tool: "bash", isError: true });
+    append(log, "solve.call", { solve: "s-new", tool: "bash", isError: false });
+    append(log, "solve.call", { solve: "s-other", tool: "bash", isError: true });
+    append(log, "solve.call", { solve: "s-practice", tool: "bash", isError: true });
+    expect(comparisonToolErrors(read(log), "g-1")).toEqual({
+      reference: { calls: 1, errors: 1 },
+      candidate: { calls: 1, errors: 0 },
+    });
   });
 });

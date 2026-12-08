@@ -13,6 +13,7 @@ import {
   readChecker,
   unadmitted,
 } from "../src/kernel/acceptance.ts";
+import { GAP_FLOOR } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import {
@@ -698,6 +699,98 @@ describe("the edges each probe turns on", () => {
       "fault hidden",
       "fault unbound ex-001",
     ]);
+
+    const oneItemBrief: Brief = {
+      correctnessContract: "check-program/v1",
+      truthChecks: BRIEF.truthChecks.slice(0, 1),
+      objective: {
+        quantity: "score",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "q", weight: 1 }],
+      },
+    };
+    const twoTasks: Task[] = [1, 2].map((id) => ({
+      taskId: `ex-00${String(id)}`,
+      family: "f",
+      publicInput: { id },
+      hidden: { k: id },
+    }));
+    const atFloor = await readChecker({
+      brief: oneItemBrief,
+      contract: {
+        answerFormat: { type: "object", required: ["n"], properties: { n: { type: "number" } } },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: async (task) => {
+        const value = asRecord(task.hidden)?.k === 1 ? 0 : GAP_FLOOR;
+        return { kind: "pass", objective: value, items: { q: value } };
+      },
+      tasks: twoTasks,
+      controls: [{ taskId: "ex-001", answer: { n: 4 }, refusedBy: null }],
+      found: () => true,
+      width: 2,
+    });
+    expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
+
+    const singleTask = await readChecker({
+      brief: oneItemBrief,
+      contract: {
+        answerFormat: { type: "object", required: ["n"], properties: { n: { type: "number" } } },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: async () => ({ kind: "pass", objective: 0.5, items: { q: 0.5 } }),
+      tasks: twoTasks.slice(0, 1),
+      controls: [{ taskId: "ex-001", answer: { n: 4 }, refusedBy: null }],
+      found: () => true,
+      width: 2,
+    });
+    expect(singleTask.faults.some((f) => f.includes("passed every other example task"))).toBe(false);
+    expect(singleTask.notes.some((n) => n.includes("code rubric item q"))).toBe(true);
+
+    const zeroAccepted = await readChecker({
+      brief: oneItemBrief,
+      contract: {
+        answerFormat: { type: "object", required: ["n"], properties: { n: { type: "number" } } },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: async () => ({ kind: "fail", blocking: ["mass"] }),
+      tasks: twoTasks,
+      controls: [{ taskId: "ex-001", answer: { n: 4 }, refusedBy: null }],
+      found: () => true,
+      width: 2,
+    });
+    expect(zeroAccepted.notes.some((n) => n.includes("code rubric item q"))).toBe(false);
+
+    const dupFaulty = await readChecker({
+      brief: oneItemBrief,
+      contract: {
+        answerFormat: { type: "object", required: ["n"], properties: { n: { type: "number" } } },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: async (task, answer) =>
+        asRecord(answer)?.own === task.taskId
+          ? { kind: "pass", objective: 0.5, items: { q: 0.5 } }
+          : { kind: "faulty", check: "mass", reason: "boom" },
+      tasks: [1, 2, 3].map((id) => ({
+        taskId: `ex-00${String(id)}`,
+        family: "f",
+        publicInput: { id },
+        hidden: null,
+      })),
+      controls: [{ taskId: "ex-001", answer: { own: "ex-001", n: 4 }, refusedBy: null }],
+      found: () => true,
+      width: 2,
+    });
+    expect(dupFaulty.faults.filter((f) => f.includes("Check mass faulted during task-swap"))).toHaveLength(1);
   });
 });
 

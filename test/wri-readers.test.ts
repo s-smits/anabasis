@@ -8,6 +8,7 @@ import {
   REPORTED as COMPARISON_REPORTED,
   STARTED as COMPARISON_STARTED,
 } from "../src/campaign/comparison.ts";
+import { detectable } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { lastReports, referenceOf } from "../src/kernel/reports.ts";
@@ -618,6 +619,53 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(byName("INTERRUPTED HANDOVER")[0]?.detail).toContain("b-4 after b-3 (killed)");
     expect(byName("UNDERPOWERED NO-STEPS")[0]).toMatchObject({ lane: TRIGGERS["UNDERPOWERED NO-STEPS"] });
     expect(byName("BILLING RESIDUAL")[0]).toMatchObject({ lane: TRIGGERS["BILLING RESIDUAL"] });
+  });
+
+  it("fires UNDERPOWERED NO-STEPS on detectable > 0.86 or null even on 15-20 task pools, and stays silent on full 20-task equal-margin pools", () => {
+    const comp = (
+      session: string,
+      scored: { wins: number; losses: number; ties: number; detectable: number | null },
+    ) => [
+      {
+        at: AT,
+        kind: "comparison.started" as const,
+        data: { session, old: "h0", fresh: `h-${session}`, starter: "h0" },
+      },
+      {
+        at: AT,
+        kind: "comparison.reported" as const,
+        data: { session, old: "h0", fresh: `h-${session}`, starter: "h0", reading: "no-step", scored },
+      },
+    ];
+    const distinct = (n: number) =>
+      detectable(
+        Array.from({ length: n }, (_, i) => i + 1),
+        0.02,
+      );
+    const equal = (n: number) =>
+      detectable(
+        Array.from({ length: n }, () => 100),
+        0.02,
+      );
+    const det15 = distinct(15);
+    const det16 = distinct(16);
+    const det3 = distinct(3);
+    const det20Equal = equal(20);
+    const det20Distinct = distinct(20);
+    const underpowered = overview([
+      ...comp("g-1", { wins: 9, losses: 6, ties: 0, detectable: det15 }),
+      ...comp("g-2", { wins: 10, losses: 6, ties: 4, detectable: det16 }),
+      ...comp("g-3", { wins: 2, losses: 1, ties: 17, detectable: det3 }),
+    ]).triggers.find((trigger) => trigger.name === "UNDERPOWERED NO-STEPS");
+    expect(underpowered).toMatchObject({ lane: TRIGGERS["UNDERPOWERED NO-STEPS"] });
+    expect(underpowered?.detail).toContain("g-1 (detectable 89.0%, 15/15 untied)");
+    expect(underpowered?.detail).toContain("g-2 (detectable 87.0%, 16/20 untied)");
+    expect(underpowered?.detail).toContain("g-3 (unpowered, 3/20 untied)");
+    const powered = overview([
+      ...comp("g-1", { wins: 11, losses: 9, ties: 0, detectable: det20Equal }),
+      ...comp("g-2", { wins: 12, losses: 8, ties: 0, detectable: det20Distinct }),
+    ]).triggers.find((trigger) => trigger.name === "UNDERPOWERED NO-STEPS");
+    expect(powered).toBeUndefined();
   });
 
   it("fires NO DELIVERABLES CAPTURED when a draft reads files, and ignores unused type declarations", () => {

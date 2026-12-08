@@ -8,9 +8,10 @@ import {
   dueLines,
   nextOf,
   openingOf,
+  promptDriftWarnings,
 } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
-import type { Run } from "#tools/runs/registry.ts";
+import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
 import { clockTurns, progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
 import {
   carryOf,
@@ -400,6 +401,31 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
     expect(
       domainBreakers([mk("jobstat-fresh-opus-r2-x", 2000, 0, 2), mk("jobstat-fresh-opus-r3-x", 3000, 0, 3)]),
     ).toEqual([]);
+
+    expect(
+      promptDriftWarnings([
+        { name: "jobstat-fresh-opus-v12-x", opened: 1000, promotions: 2, promptHash: "a6d0e5a62d1111" },
+        { name: "jobstat-fresh-opus-r2-x", opened: 2000, promotions: 0, promptHash: "f0654d4a532222" },
+        { name: "buffer-fresh-opus-r1-x", opened: 1000, promotions: 2, promptHash: "0f37ae3f5c0000" },
+        { name: "buffer-fresh-opus-r2-x", opened: 2000, promotions: 0, promptHash: "0f37ae3f5c0000" },
+        { name: "truss-fresh-opus-r1-x", opened: 1000, promotions: 0, promptHash: "bdb05c1cb00000" },
+      ]),
+    ).toEqual([
+      "prompt-drift · jobstat · jobstat-fresh-opus-r2-x prompt f0654d4a53 differs from newest promoted run jobstat-fresh-opus-v12-x (a6d0e5a62d): verify intended change before launching",
+    ]);
+    expect(
+      promptDriftWarnings([
+        { name: "jobstat-fresh-opus-v12-x", opened: 1000, promotions: 2, promptHash: "a6d0e5a62d1111" },
+        { name: "jobstat-fresh-opus-v13-x", opened: 2000, promotions: 1, promptHash: "f0654d4a532222" },
+      ]),
+    ).toEqual([]);
+
+    const bigLog = join(scratch(), "big.jsonl");
+    const bigPrompt = "x".repeat(70_000);
+    writeFileSync(bigLog, `${JSON.stringify(event(0, "campaign.opened", { prompt: bigPrompt }))}\n`);
+    const parsed = promptOpeningOf(bigLog);
+    expect(parsed?.opened).toBe(OPENED);
+    expect(parsed?.promptHash).toMatch(/^[0-9a-f]{64}$/u);
   });
 
   it("excludes parent predictions retired under ## Intentionally opposed from carryOf and normalizes legacy outcomes", () => {

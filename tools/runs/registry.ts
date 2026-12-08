@@ -10,11 +10,15 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readHeadSync,
   readlinkSync,
   renameSync,
   statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
+import { sha256 } from "#src/meta/digest.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
 import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
@@ -246,6 +250,26 @@ export function runNamed(name: string, among: readonly Run[] = runs()): Run {
 export function wholeLines(path: string): string {
   const text = readFileSync(path, "utf8");
   return text.slice(0, text.lastIndexOf("\n") + 1);
+}
+
+const PROMPT_HEAD_BYTES = 65_536;
+
+export function promptOpeningOf(
+  path: string,
+): { readonly opened: number; readonly promptHash: string } | null {
+  if (!existsSync(path)) return null;
+  const raw = readHeadSync(path, PROMPT_HEAD_BYTES).toString("utf8");
+  const nl = raw.indexOf("\n");
+  const line = nl === -1 ? (wholeLines(path).split("\n", 1)[0] ?? "") : raw.slice(0, nl);
+  if (line === "") return null;
+  try {
+    const first = parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(line);
+    if (first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
+    const opened = Date.parse(first.at ?? "");
+    return { opened: Number.isNaN(opened) ? 0 : opened, promptHash: sha256(first.data.prompt) };
+  } catch {
+    return null;
+  }
 }
 
 export function logEvents(path: string): LogEvent[] {

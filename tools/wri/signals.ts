@@ -62,6 +62,7 @@ const MAX_SHOWN = 6;
 const MIN_FAMILY_POOL = 8;
 const MIN_SESSION_FAMILY_POOL = 6;
 const UNDERPOWERED_MIN_RUNS = 2;
+const UNDERPOWERED_DETECTABLE = 0.86;
 const RESIDUAL_PCT = 5;
 const RESIDUAL_RE = /\(([+-]\d+(?:\.\d+)?)%\)$/u;
 
@@ -277,13 +278,20 @@ function underpoweredTriggers(log: Index): Trigger[] {
     if (text(last.reading) !== "no-step" || own.fresh === own.starter || own.old === own.fresh) return [];
     const scored = tallyOf(last.scored);
     if (scored === null) return [];
+    const raw = asRecord(last.scored);
+    const det = raw !== null && "detectable" in raw ? raw.detectable : undefined;
     const tasks = scored.wins + scored.losses + scored.ties;
-    return isUnderpoweredPool(tasks) ? [`${session} (${String(tasks)} tasks)`] : [];
+    if (det === undefined) return isUnderpoweredPool(tasks) ? [`${session} (${String(tasks)} tasks)`] : [];
+    const untied = `${String(scored.wins + scored.losses)}/${String(tasks)} untied`;
+    if (det === null) return [`${session} (unpowered, ${untied})`];
+    return isNumber(det) && det > UNDERPOWERED_DETECTABLE
+      ? [`${session} (detectable ${percent(det)}, ${untied})`]
+      : [];
   });
   return emitIf(
     small.length >= UNDERPOWERED_MIN_RUNS,
     "UNDERPOWERED NO-STEPS",
-    `${plural(small.length, "candidate no-step")} scored <= ${String(MIN_POWERED_TASKS - 1)} tasks: ${small.join("; ")}`,
+    `${plural(small.length, "candidate no-step")} underpowered (detectable > ${percent(UNDERPOWERED_DETECTABLE)}, unpowered, or legacy <= ${String(MIN_POWERED_TASKS - 1)} tasks): ${small.join("; ")}`,
   );
 }
 

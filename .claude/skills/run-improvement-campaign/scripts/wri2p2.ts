@@ -30,6 +30,7 @@ import {
   isCampaign,
   logEvents,
   processes,
+  promptOpeningOf,
   type Run,
   type Running,
   readable,
@@ -517,6 +518,60 @@ export function openingOf(
   return [`step: pause · ${trigger}; ${note}`, command];
 }
 
+interface PromptRecord {
+  readonly name: string;
+  readonly opened: number;
+  readonly promotions: number;
+  readonly promptHash: string | null;
+}
+
+export function promptDriftWarnings(runs: readonly PromptRecord[]): string[] {
+  const byDomain = Map.groupBy(
+    runs.filter(({ promptHash }) => promptHash !== null),
+    ({ name }) => domainOf(name),
+  );
+  return [...byDomain.entries()]
+    .toSorted(([a], [b]) => a.localeCompare(b))
+    .flatMap(([domain, items]) => {
+      const ordered = items.toSorted((one, other) => other.opened - one.opened);
+      const [latest] = ordered;
+      const anchor = ordered.find(({ promotions }) => promotions > 0);
+      if (latest === undefined || anchor === undefined || latest.promptHash === anchor.promptHash) return [];
+      return [
+        `prompt-drift · ${domain} · ${latest.name} prompt ${(latest.promptHash ?? "").slice(0, 10)} differs from newest promoted run ${anchor.name} (${(anchor.promptHash ?? "").slice(0, 10)}): verify intended change before launching`,
+      ];
+    });
+}
+
+function promptDriftIn(known: readonly Run[], domains: ReadonlySet<string>): string[] {
+  if (domains.size === 0) return [];
+  const candidates = known.filter(
+    (run) =>
+      isCampaign(run) &&
+      run.seed !== true &&
+      !run.name.startsWith("test-") &&
+      !run.name.startsWith("sim-") &&
+      domains.has(domainOf(run.name)),
+  );
+  const { promotionsOf } = logMetricsIn(candidates, () => []);
+  const byDomain = Map.groupBy(
+    candidates.flatMap((run) => {
+      const head = held(run.path, promptOpeningOf);
+      return head === null ? [] : [{ name: run.name, ...head }];
+    }),
+    ({ name }) => domainOf(name),
+  );
+  const records: PromptRecord[] = [];
+  for (const items of byDomain.values()) {
+    for (const item of items.toSorted((one, other) => other.opened - one.opened)) {
+      const promotions = promotionsOf(item.name) ?? 0;
+      records.push({ ...item, promotions });
+      if (promotions > 0) break;
+    }
+  }
+  return promptDriftWarnings(records);
+}
+
 export function domainBreakers(standing: readonly Pick<Standing, "row" | "opened">[]): string[] {
   const byDomain = new Map<string, Pick<Standing, "row" | "opened">[]>();
   for (const item of standing) {
@@ -682,6 +737,8 @@ function due(args: CommandArgs, repo: string, known: readonly Run[]): number {
   const head = gitMaybe(repo, "rev-parse", "HEAD") ?? "HEAD";
   for (const line of dueLines(shown, changedAt, now, days)) console.log(line);
   for (const line of domainBreakers(allRecent)) console.log(line);
+  const activeDomains = new Set(allRecent.map(({ row }) => domainOf(row.name)));
+  for (const line of promptDriftIn(known, activeDomains)) console.log(line);
   for (const line of pendingOutsideReads(
     outsideOf(root),
     shown.map(({ row }) => row.name),

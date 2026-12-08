@@ -38,7 +38,6 @@ src/kernel/compare.ts	1 -> 2	const chances = new Float64Array(sumOf(sizes) + 1);
 src/kernel/compare.ts	0 -> 1	const chance = chances[at] ?? 0;	equivalent	0 <= at <= top <= sumOf(sizes) always indexes a defined Float64Array slot
 src/kernel/compare.ts	0 -> 1	chances[at + size] = (chances[at + size] ?? 0) + chance * share;	equivalent	at + size <= sumOf(sizes) always indexes a defined Float64Array slot
 src/kernel/compare.ts	< -> <=	if (chanceOfAtLeast(plusTotalChances(units, mid), hits + 1) < 1 - BOUND_TAIL) lo = mid;	equivalent	40-halving bisection on [0, 1] converges within 2^-40 < 1e-12 under < or <=
-src/kernel/reports.ts	1 -> 2	awaitingReviewAt: -1,	equivalent	awaitingReviewAt is compared only against heldAt and tallied indices >= 0, so -1 and -2 agree
 src/kernel/reports.ts	1 -> 2	current = installed.get(data.harness) ?? -1;	equivalent	taskSets compares event indices >= 0 against activePromotionAt, so -1 and -2 both precede all events
 src/campaign/scheduler.ts	< -> <=	const passed = wrote ? lastGate < read : cutShort(event);	equivalent	lastGate is a task.gate or exam.finished index and read is a comparison.reported index, so the two are never equal
 src/campaign/scheduler.ts	> -> >=	at > promotedAt && fresh === harness && old === reference && report.reading === "step",	equivalent	at is a comparison.reported index and promotedAt is a reference-change index, so the two are never equal

@@ -14,7 +14,7 @@ Evaluates scoring and promotion rules off-policy against archived solves (`AGENT
 | Validity & objective weights | unweighted sum in `differenceOf` / `pointsOf`, `src/kernel/compare.ts` | `validity=`, `objective=` |
 | Resource metric as gain or guard | none in production | `bill=`, `turns=`, `seconds=` (`when=`, `side=`, `lead=`, `floor=`); `mostBill=`, `mostTurns=`, `mostSeconds=` |
 | Objective gap floor & gain curve | `GAP_FLOOR`, `gainOver`, `pointsOf` (code gain floored before `judgedGain`, `JUDGE_STEP`, equal-weight `holistic`) | `room=`, `gain=` |
-| Test, unit & inclusion | `flipP` (exact Wilcoxon signed-rank), one-sided `isSignificant`, `pairsOf` | `test=` (`rank`\|`flip`\|`sign`), `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
+| Test, unit & inclusion | `wilcoxonP` (exact Wilcoxon signed-rank), one-sided `isSignificant`, `pairsOf` | `test=` (`rank`\|`flip`\|`sign`), `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
 | Custom rule or worktree | — | `--mechanism <file>`, `--against <worktree>` |
 
 ## Commands

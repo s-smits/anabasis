@@ -1,5 +1,5 @@
 import { plural } from "../meta/text.ts";
-import { isSignificant, sweepOf } from "./compare.ts";
+import { isSignificant, minSweep } from "./compare.ts";
 
 interface Result {
   readonly wins: number;
@@ -13,7 +13,7 @@ export const MIN_POWERED_TASKS = 15;
 const COMPARISON_MARGIN = 2;
 const RESULTS_SHOWN = 3;
 
-export const comparisonFloor = (level: number): number => sweepOf(level) + COMPARISON_MARGIN;
+export const comparisonFloor = (level: number): number => minSweep(level) + COMPARISON_MARGIN;
 
 export const poweredFloor = (level: number, target: number): number =>
   Math.max(comparisonFloor(level), Math.min(target, MIN_POWERED_TASKS));
@@ -46,7 +46,7 @@ export function sizeLines(tasks: number, level: number): string[] {
   const scored = `${tasks === 0 ? "no held-out task" : plural(tasks, "held-out task")} can be scored`;
   if (results.length === 0) {
     return [
-      `${scored}, and at --level ${String(level)} a step takes ${String(sweepOf(level))}, all won: this comparison cannot read a step`,
+      `${scored}, and at --level ${String(level)} a step takes ${String(minSweep(level))}, all won: this comparison cannot read a step`,
     ];
   }
   const said = results

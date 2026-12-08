@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { drawLines } from "#skills/comparison-reading/scripts/draw.ts";
-import { flipP } from "../src/kernel/compare.ts";
+import { wilcoxonP } from "../src/kernel/compare.ts";
 import { LOG_FILE, type LogEvent } from "../src/kernel/log.ts";
 import { mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
@@ -30,7 +30,7 @@ function set(differences: readonly number[], unbilled: readonly number[] | null)
     wins: count(1),
     losses: count(-1),
     ties: count(0),
-    p: flipP(differences),
+    p: wilcoxonP(differences),
     differences: [...differences],
     ...keyIfNotNull("unbilled", unbilled === null ? null : [...unbilled]),
   };

@@ -25,7 +25,7 @@ import { HARNESS_DIR } from "../shared/bundle.ts";
 const TOOLCHAIN_PATHS = [join(HARNESS_DIR, TOOL_TREE_DIR), "scripts/toolchain"] as const;
 
 const SUFFIX = "judge.json";
-/** `flipP` reads whole units, so a task's difference goes in hundredths of a point. */
+/** `wilcoxonP` reads whole units, so a task's difference goes in hundredths of a point. */
 const UNITS = 100;
 
 interface Rubric {

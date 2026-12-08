@@ -152,7 +152,7 @@ it("uses a candidate tree's own stepOf without requiring a isSignificant export"
     const won = CHEAP.map((pair) => ({ ...pair, old: [false, false] }));
     for (const [rule, steps] of [
       ['() => "no-step"', 0],
-      ['(report, level) => real.flipP(report.frontier.differences) <= level ? "step" : "no-step"', 1],
+      ['(report, level) => real.wilcoxonP(report.frontier.differences) <= level ? "step" : "no-step"', 1],
     ] as const) {
       const tree = mkdtempSync(join(home, "tree-"));
       mkdirSync(join(tree, "src", "kernel"), { recursive: true });
@@ -165,7 +165,7 @@ it("uses a candidate tree's own stepOf without requiring a isSignificant export"
       writeFileSync(
         join(tree, "src", "kernel", "compare.ts"),
         `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-          "export const { flipP, pairsOf, pointsOf } = real;\n" +
+          "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
           `export const stepOf = ${rule};\n`,
       );
       execTextSync("git", ["-C", tree, "init", "-q"]);
@@ -205,7 +205,7 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
     writeFileSync(
       join(tree, "src", "kernel", "compare.ts"),
       `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-        "export const { flipP, pairsOf, pointsOf } = real;\n" +
+        "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
         "export const readsStep = real.isSignificant;\n",
     );
     execTextSync("git", ["-C", tree, "init", "-q"]);

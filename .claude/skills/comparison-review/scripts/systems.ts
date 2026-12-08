@@ -16,7 +16,7 @@ import {
   carriedBy,
   detectable,
   draw,
-  flipP,
+  wilcoxonP,
   type Paired,
   isSignificant,
   scored,
@@ -243,7 +243,7 @@ export function pairLines(
   return [
     heading,
     `  ${x} won ${String(wins)}, lost ${String(losses)}, tied ${String(ties)}; untied tasks carried by validity ${String(by("validity"))}, by the code items ${String(by("code"))}, by judged criteria ${String(by("judge"))}`,
-    `  one-sided sign-flip p for ${x} over ${y} is ${p.toFixed(3)}, and for ${y} over ${x} is ${flipP(other).toFixed(3)}; ${reading}`,
+    `  one-sided Wilcoxon p for ${x} over ${y} is ${p.toFixed(3)}, and for ${y} over ${x} is ${wilcoxonP(other).toFixed(3)}; ${reading}`,
     aside,
   ];
 }

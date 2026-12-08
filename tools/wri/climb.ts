@@ -15,7 +15,7 @@ import {
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
-  flipP,
+  wilcoxonP,
   isSignificant,
   type Paired,
   pointsOf,
@@ -178,7 +178,7 @@ const climbTable = (campaigns: readonly Campaign[]): string =>
 export function safeguardTriggers(log: Index): Trigger[] {
   const reported = new Map(log.compared.map((compared) => [compared.session, compared] as const));
   const formatDiff = (differences: readonly number[]) =>
-    `${String(differences.filter((one) => one > 0).length)}-${String(differences.filter((one) => one < 0).length)} p ${formatPValue(flipP(differences))}`;
+    `${String(differences.filter((one) => one > 0).length)}-${String(differences.filter((one) => one < 0).length)} p ${formatPValue(wilcoxonP(differences))}`;
   const promotions = epochsOf(log.events).flatMap(({ data }) => {
     const rests = items(data.rests).flatMap((rest) => reported.get(text(asRecord(rest)?.comparison)) ?? []);
     const level = count(rests[0]?.last.level);

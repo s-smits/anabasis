@@ -25,7 +25,7 @@ import {
 import type { Reading } from "./context.ts";
 import {
   campaignIn,
-  doubtedIn,
+  awaitingReviewIn,
   epochsIn,
   type Log,
   once,
@@ -171,7 +171,7 @@ const coreIn = once((log) => {
     prompt: openingIn(log)?.prompt ?? null,
     terms: openingIn(log)?.terms ?? {},
     attended: openingIn(log)?.attended ?? false,
-    supply: { ...campaign.supply, doubted: doubtedIn(log).size },
+    supply: { ...campaign.supply, awaitingReview: awaitingReviewIn(log).size },
     reference: campaign.reference,
     starter: starterIn(log),
     names: Object.fromEntries(namesOf(log.events)),

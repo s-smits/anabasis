@@ -271,7 +271,7 @@ read.
   so its uncertainty is read by keeping each stream whole, and its three streams are reported one
   by one.
 - **Paired test.** Each task's difference in mean score between two arms, read with the one-sided
-  paired sign-flip test a campaign uses (`flipP`, `src/kernel/compare.ts`). `flipP` builds its
+  paired sign-flip test a campaign uses (`wilcoxonP`, `src/kernel/compare.ts`). `wilcoxonP` builds its
   distribution over integer margins, so each difference is first put in whole units: hundredths of
   a task's score, summed over its three streams, and read at a campaign's level, 0.02. S scored
   twice, in two sets of streams, is the A/A: it should read no step either way, and its spread is

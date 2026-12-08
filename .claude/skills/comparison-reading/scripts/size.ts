@@ -4,7 +4,7 @@
  * `size.ts [--level <n>] [--untied <n>] [--scores <s,s,...> [--unbilled <s,s,...>]]`.
  */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { detectable, power, isSignificant, sweepOf, testOf } from "#src/kernel/compare.ts";
+import { detectable, power, isSignificant, minSweep, testOf } from "#src/kernel/compare.ts";
 import { comparisonFloor, smallestSteps, SIZE, sizeLines } from "#src/kernel/size.ts";
 
 const USAGE = `usage:
@@ -22,7 +22,7 @@ export function sizeOf(untied: number, level: number) {
   // Every untied task won or lost by one margin: the sign of each plays no part at one half.
   const equal = Array.from({ length: untied }, () => 1);
   return {
-    sweep: sweepOf(level),
+    sweep: minSweep(level),
     floor: comparisonFloor(level),
     falseRate: power(equal, 0.5, level),
     detectable: detectable(equal, level),
@@ -53,7 +53,7 @@ function percent(share: number): string {
 function sizeTold(untied: number, level: number): string[] {
   const { sweep, floor } = sizeOf(untied, level);
   return [
-    `level ${String(level)}: the smallest scored set that can read a step is ${String(sweep)} tasks, all won (sweepOf)`,
+    `level ${String(level)}: the smallest scored set that can read a step is ${String(sweep)} tasks, all won (minSweep)`,
     `comparison admission asks for ${String(floor)} frontier tasks (comparisonFloor: a sweep plus one set aside and one tie)`,
     ...sizeLines(untied, level),
     `every tally that clears with equal margins on ${String(untied)} untied tasks: ${

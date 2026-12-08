@@ -65,7 +65,7 @@ export function outcomeOf(outcome: Outcome): { readonly label: string; readonly 
 }
 
 export function drawWords(draw: TaskDraw | null): string[] {
-  return draw?.place === "doubted" ? ["quarantined"] : [];
+  return draw?.place === "awaitingReview" ? ["quarantined"] : [];
 }
 
 function taskNote(row: TaskRow): string {

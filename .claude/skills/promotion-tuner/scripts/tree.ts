@@ -38,7 +38,7 @@ export interface Tree {
     solves: number,
   ) => Paired[];
   points: (pair: Paired) => Points;
-  flipP: (differences: readonly number[]) => number;
+  wilcoxonP: (differences: readonly number[]) => number;
   isSignificant: (
     differences: readonly number[],
     unbilled: readonly number[] | null,
@@ -88,7 +88,7 @@ export async function loadTree(path: string): Promise<Tree> {
     pairsReported: (events, report) => reports.pairsReported(events, report),
     pairsOf: (events, versions, sides, solves) => compare.pairsOf(events, versions, sides, solves).pairs,
     points: (pair) => ({ bill: 0, ...compare.pointsOf(pair) }),
-    flipP: (differences) => compare.flipP(differences),
+    wilcoxonP: (differences) => compare.wilcoxonP(differences),
     // The tree's own rule: `stepOf` where it exports one, else `isSignificant` (or pre-#1192 `readsStep`).
     isSignificant: (differences, unbilled, level) => {
       if (!isFunction(stepOf)) {

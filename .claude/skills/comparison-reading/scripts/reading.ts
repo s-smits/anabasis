@@ -17,7 +17,7 @@ import { billedRate } from "#src/campaign/admission.ts";
 import { calledBy, type Called, namesOf } from "#src/campaign/names.ts";
 import {
   carriedBy,
-  flipP,
+  wilcoxonP,
   type Paired,
   isSignificant,
   scoresIn,
@@ -186,7 +186,7 @@ function nearOf(scores: readonly number[], level: number): Pick<Row, "reverse" |
   const losses = scores.filter((one) => one < 0).length;
   const untied = scores.filter((one) => one !== 0).length;
   return {
-    reverse: flipP(scores.map((one) => -one)),
+    reverse: wilcoxonP(scores.map((one) => -one)),
     margin: isSignificant(scores, level)
       ? { spare: spareOf(scores, level) }
       : { short: shortOf(scores, level) },

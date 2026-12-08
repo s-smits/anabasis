@@ -243,7 +243,7 @@ describe("scheduler decision boundaries", () => {
     expect(nextAction(finishedZero, draftPlan)).toMatchObject({ move: "end", ending: "exam" });
   });
 
-  it("tracks fruitlessRun across reference switches, pre-comparison gates, order, and wantsTasks patience", () => {
+  it("tracks stalledRounds across reference switches, pre-comparison gates, order, and wantsTasks patience", () => {
     const base = [CHECKED, ...manyHeld("t", 8), released("t-0")];
     const earlierRef = [
       ...base,

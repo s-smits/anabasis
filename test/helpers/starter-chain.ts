@@ -2,7 +2,7 @@
 // against the starter on the tasks that chose it and on tasks written after it, and a step carried
 // by the objective alone beside its own A/A.
 import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
-import { flipP } from "../../src/kernel/compare.ts";
+import { wilcoxonP } from "../../src/kernel/compare.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
 import { roundSolves } from "./logged-round.ts";
@@ -46,7 +46,7 @@ function tested(differences: readonly number[]): JsonObject {
     wins: count(1),
     losses: count(-1),
     ties: count(0),
-    p: flipP(differences),
+    p: wilcoxonP(differences),
     differences: [...differences],
   };
 }

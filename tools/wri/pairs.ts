@@ -10,7 +10,7 @@ import { manifestOf } from "#src/kernel/answer-files.ts";
 import {
   carriedBy,
   differenceOf,
-  flipP,
+  wilcoxonP,
   gainOver,
   spreadApart,
   GAP_FLOOR,
@@ -553,7 +553,7 @@ function recountOf(report: JsonObject, pairs: readonly Paired[]) {
 
 function stepLines(scores: readonly number[], level: number): string[] {
   const wins = scores.flatMap((score, at) => (score > 0 ? [at] : []));
-  const ps = wins.map((at) => flipP(scores.filter((_, other) => other !== at)));
+  const ps = wins.map((at) => wilcoxonP(scores.filter((_, other) => other !== at)));
   const withoutEach =
     wins.length === 0
       ? "no win to remove"

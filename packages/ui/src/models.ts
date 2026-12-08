@@ -268,7 +268,7 @@ export interface CampaignReading extends Answer {
   /** Whether the freeze and a promotion wait for the operator's word (`Opening.attended`,
    *  `--hitl`). The table names such a move all the same, and the campaign command waits. */
   readonly attended: boolean;
-  readonly supply: Supply & { readonly doubted: number };
+  readonly supply: Supply & { readonly awaitingReview: number };
   readonly reference: string | null;
   readonly starter: string | null;
   readonly names: Readonly<Record<string, string>>;
@@ -421,9 +421,9 @@ export interface TaskRow {
   readonly proposedAt: string | null;
 }
 
-/** A held-out task's one place in the draw (`poolOf`): the frontier, or out of it as doubted. */
+/** A held-out task's one place in the draw (`poolOf`): the frontier, or out of it as awaitingReview. */
 export interface TaskDraw {
-  readonly place: "frontier" | "doubted";
+  readonly place: "frontier" | "awaitingReview";
 }
 
 export interface TaskCell {

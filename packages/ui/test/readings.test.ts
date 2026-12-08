@@ -587,10 +587,10 @@ describe("where each task and harness stands", () => {
     const { rows } = (await ask("tasks", { key: KEY }, "default")).answer;
     const placed = (place: string) =>
       rows.filter(({ draw }) => draw?.place === place).map(({ version }) => version);
-    expect([placed("frontier"), placed("doubted")].map((each) => each.toSorted())).toEqual(
-      [pool.frontier, pool.doubted].map((each) => each.toSorted()),
+    expect([placed("frontier"), placed("awaitingReview")].map((each) => each.toSorted())).toEqual(
+      [pool.frontier, pool.awaitingReview].map((each) => each.toSorted()),
     );
-    expect(placed("doubted").length).toBeGreaterThan(0);
+    expect(placed("awaitingReview").length).toBeGreaterThan(0);
     expect(rows.filter(({ state }) => state !== "held").every(({ draw }) => draw === null)).toBe(true);
     const { harnesses } = (await ask("campaign", { key: KEY }, "default")).answer;
     expect(harnesses.map(({ by }) => by).filter((by) => by === "starter")).toEqual(["starter"]);

@@ -1,5 +1,5 @@
 import { unadmitted } from "../kernel/acceptance.ts";
-import { sweepOf } from "../kernel/compare.ts";
+import { minSweep } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { evalHeadroom, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
@@ -105,7 +105,7 @@ function heldOutAfter(events: readonly LogEvent[], after: number): number {
 function enoughWrittenSince(
   ground: Ground,
   reading: Reading,
-  floor = sweepOf(ground.plan.wanted.level),
+  floor = minSweep(ground.plan.wanted.level),
 ): boolean {
   const { events } = ground;
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
@@ -113,7 +113,7 @@ function enoughWrittenSince(
   return since >= floor && !wantsTasks(ground);
 }
 
-function fruitlessRun({ events, reports, reference }: Ground) {
+function stalledRounds({ events, reports, reference }: Ground) {
   const read = Math.max(...reports.map(({ at }) => at));
   const compared = reports.map(({ id, old, report, reported }) => ({
     at: reported,
@@ -137,16 +137,16 @@ function fruitlessRun({ events, reports, reference }: Ground) {
   return readings.slice(readings.findLastIndex(({ gain }) => gain) + 1);
 }
 
-function attemptsIn(run: ReturnType<typeof fruitlessRun>): number {
+function attemptsIn(run: ReturnType<typeof stalledRounds>): number {
   return run.length - (run[0]?.id == null ? 0 : 1);
 }
 
 export function supplyRun(events: readonly LogEvent[], plan: Plan): number {
-  return attemptsIn(fruitlessRun(campaignState(events, plan)));
+  return attemptsIn(stalledRounds(campaignState(events, plan)));
 }
 
 function outOfPatience(ground: Ground, wants: "tasks" | "room", why: string): Move | null {
-  const run = fruitlessRun(ground);
+  const run = stalledRounds(ground);
   if (attemptsIn(run) < ground.plan.patience) return null;
   const ids = run.flatMap(({ id }) => (id === null ? [] : [id]));
   const idle = plural(run.length - ids.length, "Examiner session");
@@ -362,7 +362,7 @@ function tasks(ground: Ground): Move | null {
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
   const owed = shortBy(campaignState(events, plan));
-  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, sweepOf(plan.wanted.level));
+  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, minSweep(plan.wanted.level));
   return Math.min(batch, EXAMINE_BATCH);
 }
 
@@ -491,7 +491,7 @@ function noRoom(ground: Ground): Move | null {
   const needed = poweredFloor(ground.plan.wanted.level, ground.plan.wanted.target);
   if (
     last === undefined ||
-    enoughWrittenSince(ground, last, owed ? needed : sweepOf(ground.plan.wanted.level))
+    enoughWrittenSince(ground, last, owed ? needed : minSweep(ground.plan.wanted.level))
   ) {
     return null;
   }

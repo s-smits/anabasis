@@ -414,10 +414,11 @@ function Readouts({ reading }: { reading: CampaignReading }) {
 function NoComparison({ reading }: { reading: CampaignReading }) {
   const { supply } = reading;
   const target = reading.target === null ? "" : ` A comparison scores ${String(reading.target)}.`;
-  const doubted = supply.doubted === 0 ? "" : `, ${String(supply.doubted)} doubted`;
+  const awaitingReview =
+    supply.awaitingReview === 0 ? "" : `, ${String(supply.awaitingReview)} awaiting review`;
   return (
     <NoSignal title="No comparison yet">
-      {`${plural(supply.held, "held-out task")} can be scored, ${String(supply.released)} released for practice${doubted}.${target}`}
+      {`${plural(supply.held, "held-out task")} can be scored, ${String(supply.released)} released for practice${awaitingReview}.${target}`}
     </NoSignal>
   );
 }
@@ -436,7 +437,7 @@ function SetUp({ reading }: { reading: CampaignReading }) {
     <Disclosure title="Set-up">
       {prompt === null ? null : <p className="ana-campaign-prompt">{prompt}</p>}
       <p className="ana-campaign-setup">
-        {`${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(supply.doubted)} quarantined · ${checker}`}
+        {`${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(supply.awaitingReview)} awaiting review · ${checker}`}
       </p>
       <dl className="ana-facts ana-facts--row">
         {seated.map(([seat, said]) => (

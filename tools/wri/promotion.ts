@@ -9,7 +9,7 @@ import { epochsOf as epochsRead, ORIGINS, type Origin, starterReads } from "#src
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
-  flipP,
+  wilcoxonP,
   gainOver,
   GAP_FLOOR,
   isSignificant,
@@ -233,7 +233,7 @@ function restTriggers(log: Index, { at, until, data }: Epoch, since: number, rul
   const together =
     rests.length < 2 || joined.length === 0
       ? ""
-      : `; joined ${String(wins)}-${String(losses)}-${String(joined.length - wins - losses)} p ${formatPValue(flipP(joined))}`;
+      : `; joined ${String(wins)}-${String(losses)}-${String(joined.length - wins - losses)} p ${formatPValue(wilcoxonP(joined))}`;
   const bare = rests.flatMap(({ session, last }) => {
     const old = validOf(asRecord(last.valid)?.old);
     const fresh = validOf(asRecord(last.valid)?.fresh);

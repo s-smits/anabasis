@@ -283,7 +283,7 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
 }
 
 const toldReading = (tree: Tree, reading: Reading) =>
-  `${reading.session} ${formatTally(reading.differences)} p ${tree.flipP(reading.differences).toFixed(4)}; without the bill ${reading.unbilled === null ? "unread" : `${formatTally(reading.unbilled)} p ${tree.flipP(reading.unbilled).toFixed(4)}`}`;
+  `${reading.session} ${formatTally(reading.differences)} p ${tree.wilcoxonP(reading.differences).toFixed(4)}; without the bill ${reading.unbilled === null ? "unread" : `${formatTally(reading.unbilled)} p ${tree.wilcoxonP(reading.unbilled).toFixed(4)}`}`;
 
 const aaLine = (reading: Reading) =>
   reading.aa === null

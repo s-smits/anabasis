@@ -10,7 +10,7 @@ Expands `AGENTS.md` §7–9: how solves become a comparison reading, what move f
 | Area | Reference | Covers |
 | --- | --- | --- |
 | 7. Draw & solves | [references/draw-and-solves.md](references/draw-and-solves.md) | Pre-logged terms, `poolOf`, `scoredSet`, arm mirroring, solve outcomes |
-| 7. Tally & test | [references/tally-and-test.md](references/tally-and-test.md) | `pointsOf`, `GAP_FLOOR`, `flipP`, `isSignificant`, A/A, reading kinds |
+| 7. Tally & test | [references/tally-and-test.md](references/tally-and-test.md) | `pointsOf`, `GAP_FLOOR`, `wilcoxonP`, `isSignificant`, A/A, reading kinds |
 | 7. Limits & room | [references/limits-and-room.md](references/limits-and-room.md) | Auditor rulings, budget/cap, `evalHeadroom`, `stopRule`, promotion |
 | 7. Move table | [references/move-table.md](references/move-table.md) | Rows of `nextAction` (`scheduler.ts`), supply patience (`supplyRun`) |
 | 8. Rules | [references/rules.md](references/rules.md) | Rationale & edge cases per evaluation rule |

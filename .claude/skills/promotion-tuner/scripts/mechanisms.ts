@@ -5,7 +5,7 @@
  * `pointsOf` reweighted, and only `room` and `gain` read the objective again, by `gainOver`; a
  * judged task keeps production's objective under them.
  */
-import { flipP, GAP_FLOOR, gainOver, pointsOf, rawFlipP, wholePoints } from "#src/kernel/compare.ts";
+import { wilcoxonP, GAP_FLOOR, gainOver, pointsOf, signFlipP, wholePoints } from "#src/kernel/compare.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { paired, type Solve, type Task } from "./record.ts";
 
@@ -203,8 +203,8 @@ function unitsOf(scores: readonly number[], tasks: readonly Task[], unit: Knobs[
 
 export function knobbed(knobs: Knobs, name: string): Mechanism {
   const pOf = (scores: readonly number[]) => {
-    if (knobs.test === "sign") return flipP(scores.map(Math.sign));
-    return knobs.test === "flip" ? rawFlipP(scores) : flipP(scores);
+    if (knobs.test === "sign") return wilcoxonP(scores.map(Math.sign));
+    return knobs.test === "flip" ? signFlipP(scores) : wilcoxonP(scores);
   };
   return {
     name,

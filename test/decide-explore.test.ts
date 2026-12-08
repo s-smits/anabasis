@@ -4,7 +4,7 @@ import { epochsOf } from "../src/campaign/climb.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignState, type Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
-import { sweepOf } from "../src/kernel/compare.ts";
+import { minSweep } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
 import {
@@ -202,7 +202,7 @@ const reportsOf = (events: readonly LogEvent[]) =>
   );
 const roomFor = (data: JsonObject) => {
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
-  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? sweepOf(data.level) : 1;
+  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? minSweep(data.level) : 1;
   return !isNumber(informative) || informative >= floor;
 };
 
@@ -481,7 +481,7 @@ describe("the decision table, searched", () => {
       const promotedAt = activePromotionAt(events);
       const inherited = new Set(taskSets(events.slice(0, Math.max(0, promotedAt))).held);
       expect(pool.frontier).toEqual(
-        held.filter((task) => !inherited.has(task) && !pool.doubted.includes(task)),
+        held.filter((task) => !inherited.has(task) && !pool.awaitingReview.includes(task)),
       );
       const order = releaseOrder(events, pool.frontier, held.length, "seed").map(([task]) => task);
       seen.longOrder += order.length >= 2 ? 1 : 0;
@@ -574,13 +574,13 @@ describe("the decision table, searched", () => {
       }),
     ];
     const lists = (labels: JsonObject) => {
-      const { frontier, doubted } = poolOf(aside(labels));
-      return { frontier, doubted };
+      const { frontier, awaitingReview } = poolOf(aside(labels));
+      return { frontier, awaitingReview };
     };
     expect([lists({}), lists({ "o-d-1": "check-defect" }), lists({ "o-d-1": "solver-fail" })]).toEqual([
-      { frontier: [], doubted: ["d-1"] },
-      { frontier: [], doubted: ["d-1"] },
-      { frontier: ["d-1"], doubted: [] },
+      { frontier: [], awaitingReview: ["d-1"] },
+      { frontier: [], awaitingReview: ["d-1"] },
+      { frontier: ["d-1"], awaitingReview: [] },
     ]);
   });
 

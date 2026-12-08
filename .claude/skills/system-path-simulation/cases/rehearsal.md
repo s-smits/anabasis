@@ -26,7 +26,7 @@ bun run runs rehearse --name sim-<what> [--held old:new] [--starter pass|fail|no
 - **Examiner**: `scriptedExaminer` proposes subsequent tasks from the source campaign followed by up to `--supply N` copies of answered tasks.
 - **Judge**: on judged contracts, `scriptedJudge` deterministically votes by answer digest so swapped orders agree.
 
-Assuming four frontier tasks, two solves per side, `--level 0.10`, and no objective difference (`test/round.test.ts`; at the default 0.02 level a `step` requires at least six untied wins via `sweepOf`, `src/kernel/compare.ts`):
+Assuming four frontier tasks, two solves per side, `--level 0.10`, and no objective difference (`test/round.test.ts`; at the default 0.02 level a `step` requires at least six untied wins via `minSweep`, `src/kernel/compare.ts`):
 
 | script | reading | why |
 | --- | --- | --- |

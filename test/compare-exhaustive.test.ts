@@ -4,7 +4,7 @@ import {
   detectable,
   differenceOf,
   draw,
-  flipP,
+  wilcoxonP,
   GAP_FLOOR,
   gainOver,
   gapAgainst,
@@ -15,13 +15,13 @@ import {
   type Paired,
   pointsOf,
   power,
-  rawFlipP,
+  signFlipP,
   isSignificant,
   isSignificantTwoSided,
   scored,
   scoresIn,
   upperBound,
-  sweepOf,
+  minSweep,
   testOf,
   wholePoints,
 } from "../src/kernel/compare.ts";
@@ -98,13 +98,13 @@ function talliedP(scores: readonly number[]): number {
 describe("the sign-flip p", () => {
   it("equals the share of sign patterns at least as favourable, on every multiset of up to eight small scores", () => {
     for (const scores of upTo([-3, -2, -1, 0, 1, 2, 3], 8)) {
-      expect(Math.abs(flipP(scores) - countedP(scores))).toBeLessThan(CLOSE);
+      expect(Math.abs(wilcoxonP(scores) - countedP(scores))).toBeLessThan(CLOSE);
     }
   });
 
   it("equals it on every multiset of up to five scores at the scale of real thousandths", () => {
     for (const scores of upTo([-900, -600, -300, -60, -3, 0, 3, 60, 300, 600, 900], 5)) {
-      expect(Math.abs(flipP(scores) - countedP(scores))).toBeLessThan(CLOSE);
+      expect(Math.abs(wilcoxonP(scores) - countedP(scores))).toBeLessThan(CLOSE);
     }
   });
 
@@ -129,7 +129,7 @@ describe("the sign-flip p", () => {
           return alphabet[at] ?? 0;
         });
         const exact = talliedP(scores);
-        expect(Math.abs(flipP(scores) - exact)).toBeLessThanOrEqual(1e-9 * exact);
+        expect(Math.abs(wilcoxonP(scores) - exact)).toBeLessThanOrEqual(1e-9 * exact);
       }
     }
   });
@@ -138,8 +138,8 @@ describe("the sign-flip p", () => {
     for (const scores of upTo([-3, -1, 0, 2, 3], 6)) {
       const reversed = scores.toReversed();
       const rotated = [...scores.slice(1), ...scores.slice(0, 1)];
-      expect(flipP(reversed)).toBe(flipP(scores));
-      expect(flipP(rotated)).toBe(flipP(scores));
+      expect(wilcoxonP(reversed)).toBe(wilcoxonP(scores));
+      expect(wilcoxonP(rotated)).toBe(wilcoxonP(scores));
     }
   });
 
@@ -158,10 +158,10 @@ describe("the sign-flip p", () => {
     }
     expect(mixed).toBeGreaterThan(0);
     const outlier = [10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, -300];
-    expect(flipP(outlier)).toBeLessThanOrEqual(0.02);
-    expect(rawFlipP(outlier)).toBeGreaterThan(0.5);
-    expect(rawFlipP([1, 1, 1, 1, 1])).toBeCloseTo(1 / 32, 12);
-    expect(flipP([1, 1, 2, 3, 4, 5])).toBeCloseTo(1 / 64, 12);
+    expect(wilcoxonP(outlier)).toBeLessThanOrEqual(0.02);
+    expect(signFlipP(outlier)).toBeGreaterThan(0.5);
+    expect(signFlipP([1, 1, 1, 1, 1])).toBeCloseTo(1 / 32, 12);
+    expect(wilcoxonP([1, 1, 2, 3, 4, 5])).toBeCloseTo(1 / 64, 12);
   });
 });
 
@@ -218,7 +218,7 @@ describe("the test's power", () => {
 
   it("names as the sweep the fewest tasks, every one won, that read a step", () => {
     for (const level of [...LEVELS, 0.01, 0.2, 0.5]) {
-      const sweep = sweepOf(level);
+      const sweep = minSweep(level);
       expect(
         isSignificant(
           Array.from({ length: sweep }, () => 1),
@@ -505,7 +505,7 @@ describe("the room a task leaves a harness", () => {
     for (const { side, level, count, old, fresh } of cases) {
       const counts = { [side === "old" ? "fresh" : "old"]: 6, ...keyIfDefined(side, count) };
       const someValid = [...old.slice(1), ...fresh.slice(1)].some((n) => n > 0);
-      const floor = level !== undefined && level > 0 && level < 1 ? sweepOf(level) : 1;
+      const floor = level !== undefined && level > 0 && level < 1 ? minSweep(level) : 1;
       const expected = count === undefined || count >= floor ? "room" : someValid ? "none" : "too-hard";
       expect(
         evalHeadroom({ ...keyIfDefined("level", level), valid: { informative: counts, old, fresh } }, side),
@@ -561,10 +561,10 @@ describe("a comparison's tally", () => {
       wins: signs(1),
       losses: signs(-1),
       ties: signs(0),
-      p: flipP(differences),
+      p: wilcoxonP(differences),
       differences,
     });
-    expect(testOf([3, -1, 0, 0])).toEqual({ wins: 1, losses: 1, ties: 2, p: flipP([3, -1, 0, 0]) });
+    expect(testOf([3, -1, 0, 0])).toEqual({ wins: 1, losses: 1, ties: 2, p: wilcoxonP([3, -1, 0, 0]) });
     expect(() => scored([{ task: "t", old: [true, true], fresh: [true] }])).toThrow("task t has 2 solve(s)");
     expect(() => scored([{ task: "t", old: [], fresh: [] }])).toThrow("task t has 0 solve(s)");
   });
@@ -632,7 +632,7 @@ describe("a comparison's size, said before it runs", () => {
         expect(lines).toHaveLength(1);
         if (steps.length === 0) {
           expect(lines[0]).toContain(
-            `a step takes ${String(sweepOf(level))}, all won: this comparison cannot read a step`,
+            `a step takes ${String(minSweep(level))}, all won: this comparison cannot read a step`,
           );
           continue;
         }

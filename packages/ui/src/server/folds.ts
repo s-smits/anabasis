@@ -43,12 +43,12 @@ export const verdictsIn = once(({ events }) => verdictsOf(events));
 export const conditionsIn = once(({ events }) => conditionsOf(events));
 /** The one place each held-out task has (`poolOf`). */
 const poolIn = once(({ events }) => poolOf(events));
-export const doubtedIn = once((log) => new Set(poolIn(log).doubted));
+export const awaitingReviewIn = once((log) => new Set(poolIn(log).awaitingReview));
 export const drawsIn = once((log): ReadonlyMap<string, TaskDraw> => {
-  const { frontier, doubted } = poolIn(log);
+  const { frontier, awaitingReview } = poolIn(log);
   return new Map<string, TaskDraw>([
     ...frontier.map((task) => [task, { place: "frontier" }] as const),
-    ...doubted.map((task) => [task, { place: "doubted" }] as const),
+    ...awaitingReview.map((task) => [task, { place: "awaitingReview" }] as const),
   ]);
 });
 export const stopIn = once(({ events }) => stopRule(events));

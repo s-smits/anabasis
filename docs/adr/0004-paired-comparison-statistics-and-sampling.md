@@ -13,7 +13,7 @@ Promotion decisions rest on paired comparisons of a candidate harness against th
 1. **Validity-first paired scoring with exact antisymmetry (`src/kernel/compare.ts`, `pointsOf`, `orderFreeSum`, `wholePoints`)**
    - Strictly hierarchical scoring: validity differences strictly outrank objective differences (`POINTS_SCALE = 1000`, `GAP_FLOOR = 0.01`, `ZERO_FLOOR = 1e-12` preventing near-zero floating-point dust from reading as a 100% objective gain). When a contract declares a judged item (`hasJudge`), `judgePair` casts two swapped `AB/BA` holistic votes (with the domain criterion folded as `Domain focus`) and unanimous swapped agreement adds `JUDGE_STEP = 0.15` (breaking exact code ties on mixed rubrics via `tieBreak: true`).
    - `orderFreeSum` sums positive and negative terms separately from smallest magnitude to largest, and `wholePoints` rounds halves away from zero without `-0`, guaranteeing that swapping reference and candidate arms negates every task score identically.
-   - `flipP` runs an exact one-sided Wilcoxon signed-rank dynamic program over untied task scores; `rawFlipP` is retained for off-policy replay (`test=flip`).
+   - `wilcoxonP` runs an exact one-sided Wilcoxon signed-rank dynamic program over untied task scores; `signFlipP` is retained for off-policy replay (`test=flip`).
 
 2. **Time-mirrored solve scheduling and mirrored A/A splits (`src/campaign/round.ts`, `unsolvedJobs`; `src/kernel/compare.ts`, `pairsOf`)**
    - Comparison solves alternate arm order across slots and tasks so provider drift over time affects both arms symmetrically.

@@ -4,7 +4,7 @@ Frame every empirical claim strictly from the campaign log: owning mechanism fir
 
 ## 1. What a `step` does not establish
 
-A `step` (`isSignificant`, `flipP` in `src/kernel/compare.ts`) is one statistical draw under one fixed condition. It does not establish:
+A `step` (`isSignificant`, `wilcoxonP` in `src/kernel/compare.ts`) is one statistical draw under one fixed condition. It does not establish:
 - generalisation to a different deadline, budget, solver, reasoning effort, or host codebase;
 - which harness component drove the gain (only an ablation against `programs-of:<digest>`, via `resolveCheckpoint` in `tools/campaign/campaign.ts`, separates installed programs from guide and tools);
 - improved solver reasoning (pre-installed engines save setup time under a wall-clock cap);

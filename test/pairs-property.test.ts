@@ -493,7 +493,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
       folded.feasible.has("z"),
       folded.bests.get("m"),
       folded.bestScores.get("m"),
-      folded.doubted,
+      folded.awaitingReview,
       poolOf(failedLog).standings.get("f1")?.won,
       poolOf(singleFamLog).standings.has("sf3"),
     ]).toEqual([false, 10, { a: 0.5 }, [], "other", false]);

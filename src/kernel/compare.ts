@@ -144,18 +144,18 @@ function stepThreshold(sizes: readonly number[], level: number): number {
   return 0;
 }
 
-export function rawFlipP(differences: readonly number[]): number {
+export function signFlipP(differences: readonly number[]): number {
   const sizes = differences.flatMap((one) => (one === 0 ? [] : [Math.abs(one)]));
   const from = Math.ceil((sumOf(differences) + sumOf(sizes)) / 2);
   return Math.min(1, chanceOfAtLeast(plusTotalChances(sizes, 0.5), from));
 }
 
-export function flipP(differences: readonly number[]): number {
-  return rawFlipP(signedRanks(differences));
+export function wilcoxonP(differences: readonly number[]): number {
+  return signFlipP(signedRanks(differences));
 }
 
 export function isSignificant(scores: readonly number[], level: number): boolean {
-  return flipP(scores) <= level;
+  return wilcoxonP(scores) <= level;
 }
 
 export function isSignificantTwoSided(scores: readonly number[], level: number): boolean {
@@ -188,7 +188,7 @@ export function detectable(differences: readonly number[], level: number): numbe
   return null;
 }
 
-export function sweepOf(level: number): number {
+export function minSweep(level: number): number {
   let sweep = 1;
   while (0.5 ** sweep > level) sweep += 1;
   return sweep;
@@ -432,7 +432,7 @@ export function unsolved({ old, fresh }: Paired): boolean {
 
 export function testOf(differences: readonly number[]): Tally & { readonly p: number } {
   const count = (sign: number) => differences.filter((one) => Math.sign(one) === sign).length;
-  return { wins: count(1), losses: count(-1), ties: count(0), p: flipP(differences) };
+  return { wins: count(1), losses: count(-1), ties: count(0), p: wilcoxonP(differences) };
 }
 
 export function scored(pairs: readonly Paired[]) {

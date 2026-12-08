@@ -5,7 +5,7 @@ import { stepCount } from "#skills/comparison-reading/scripts/selection.ts";
 import { epochsOf, starterReads } from "../src/campaign/climb.ts";
 import { OPENING } from "../src/kernel/history.ts";
 import { scoredSet } from "../src/campaign/round.ts";
-import { flipP, isSignificant } from "../src/kernel/compare.ts";
+import { wilcoxonP, isSignificant } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
@@ -61,7 +61,7 @@ describe("how many sign draws of the tasks written after read a step", () => {
     // Six fixed wins of 100 read a step alone (1 in 64), but beside one large task lost they do not.
     const fixed = [100, 100, 100, 100, 100, 100];
     expect(isSignificant(fixed, 0.02)).toBe(true);
-    expect(flipP([...fixed, -900])).toBeGreaterThan(0.02);
+    expect(wilcoxonP([...fixed, -900])).toBeGreaterThan(0.02);
     expect(stepCount(fixed, [900], 0.02).confirm).toBe(1n);
   });
 

@@ -97,7 +97,7 @@ tasks wanted, so the production draw takes them:
 
 **The reading.** `studies/transitivity/read.ts` reads each comparison from its log by production
 owners alone: the pairs (`pairsReported`), each task's points by measure (`pointsOf`), their
-rounding (`wholePoints`), the one-sided paired sign-flip test (`flipP`), and the epochs
+rounding (`wholePoints`), the one-sided paired sign-flip test (`wilcoxonP`), and the epochs
 (`tasksByEpoch`). Without the bill a task's score is its validity and objective points, the
 tree's weights of 0.6 and 0.3. The tuner is
 not used because it tests the frontier and the retained set together and leaves seeds out. The
@@ -153,7 +153,7 @@ epoch 5, drawn as above. Their versions are distinct from every task of v065-a, 
 
 Frozen with this file, before the first solve, each settled by the counts `read.ts` prints. For
 P-B and P-C, a reading with fewer than six untied tasks, the least a step at 0.02 can be read on
-(`sweepOf`), settles nothing and is reported as no room. A comparison that reads `not-scored`
+(`minSweep`), settles nothing and is reported as no room. A comparison that reads `not-scored`
 settles nothing.
 
 - **P-A** (comparison r-1, "together without the bill"): `6a42fac4` wins at most 2 of the 24

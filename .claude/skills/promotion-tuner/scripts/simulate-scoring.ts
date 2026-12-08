@@ -15,7 +15,7 @@ const USAGE = `usage:
 --seed    the generator's seed, 1 by default
 
 How often a comparison reads a step, per scenario and per judge step, scored by the production
-folds in src/kernel/compare.ts (judgedGain, judgedPairs, pointsOf, flipP) on synthetic solves from
+folds in src/kernel/compare.ts (judgedGain, judgedPairs, pointsOf, wilcoxonP) on synthetic solves from
 a seeded generator. A judge pass votes -1, 0 or +1 with a slot-1 primacy; each pair is judged in
 both orientations and the two votes averaged. Model-free: it starts no solve and calls no model.`;
 const OPTIONS = {

@@ -14,7 +14,7 @@ import {
   type Paired,
   pairsOf,
   differenceOf,
-  sweepOf,
+  minSweep,
 } from "./compare.ts";
 import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
@@ -58,7 +58,7 @@ interface TaskRecord {
   bestScores: Readonly<Record<string, number>> | null;
   readonly tallied: TaskReading[];
   excludedAt: number;
-  doubtedAt: number;
+  awaitingReviewAt: number;
 }
 
 export interface Cap {
@@ -167,7 +167,7 @@ export function evalHeadroom(
 ): "none" | "too-hard" | "room" {
   const valid = asRecord(report.valid);
   const informativeCount = asRecord(valid?.informative)?.[side];
-  const floor = isNumber(report.level) && report.level > 0 && report.level < 1 ? sweepOf(report.level) : 1;
+  const floor = isNumber(report.level) && report.level > 0 && report.level < 1 ? minSweep(report.level) : 1;
   if (!isNumber(informativeCount) || informativeCount >= floor) return "room";
   const anyValid = (counts: unknown) =>
     Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
@@ -277,7 +277,7 @@ function taskRecords(events: readonly LogEvent[]) {
       bestScores: null,
       tallied: [],
       excludedAt: -1,
-      doubtedAt: -1,
+      awaitingReviewAt: -1,
     };
     records.set(version, made);
     return made;
@@ -338,7 +338,7 @@ function addReportReadings(
       const record = recordOf(task);
       record.excludedAt = index;
       const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
-      if (own.some((solve) => stands.get(solve) !== "solver-fail")) record.doubtedAt = index;
+      if (own.some((solve) => stands.get(solve) !== "solver-fail")) record.awaitingReviewAt = index;
     }
   }
 }
@@ -346,14 +346,16 @@ function addReportReadings(
 export function poolOf(events: readonly LogEvent[]) {
   const { records, held } = taskRecords(events);
   const heldRecords = records.filter((record) => record.held);
-  const doubted = orderedBy(heldRecords, ({ doubtedAt, heldAt, tallied }) =>
-    doubtedAt > heldAt && doubtedAt > (tallied.at(-1)?.index ?? -1) ? doubtedAt : undefined,
+  const awaitingReview = orderedBy(heldRecords, ({ awaitingReviewAt, heldAt, tallied }) =>
+    awaitingReviewAt > heldAt && awaitingReviewAt > (tallied.at(-1)?.index ?? -1)
+      ? awaitingReviewAt
+      : undefined,
   );
   const prior = new Set(beforePromotion(events).held);
-  const doubtedSet = new Set(doubted);
+  const awaitingReviewSet = new Set(awaitingReview);
   return {
-    frontier: held.filter((task) => !prior.has(task) && !doubtedSet.has(task)),
-    doubted,
+    frontier: held.filter((task) => !prior.has(task) && !awaitingReviewSet.has(task)),
+    awaitingReview,
     feasible: new Set(records.flatMap(({ version, validAnswer }) => (validAnswer ? [version] : []))),
     bests: new Map(records.flatMap(({ version, best }) => (best === null ? [] : [[version, best] as const]))),
     bestScores: new Map(

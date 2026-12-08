@@ -9,7 +9,7 @@ import {
   TODAY,
 } from "#skills/promotion-tuner/scripts/mechanisms.ts";
 import { paired, type Solve, type Task } from "#skills/promotion-tuner/scripts/record.ts";
-import { differenceOf, flipP } from "../src/kernel/compare.ts";
+import { differenceOf, wilcoxonP } from "../src/kernel/compare.ts";
 
 const LEVEL = 0.02;
 const solve = (billed: number, measure: number | null = null, valid = true): Solve => ({
@@ -78,7 +78,7 @@ describe("knobs at today's values", () => {
   it("read a step where the sign-flip test does, and nowhere else", () => {
     const today = knobbed(TODAY, "today");
     const won = Array.from({ length: 6 }, () => validOnlyNew(1));
-    expect(steps(today, won)).toBe(flipP(won.map(today.score)) <= LEVEL);
+    expect(steps(today, won)).toBe(wilcoxonP(won.map(today.score)) <= LEVEL);
     expect(steps(today, won)).toBe(true);
     expect(steps(today, won.slice(1))).toBe(false);
   });

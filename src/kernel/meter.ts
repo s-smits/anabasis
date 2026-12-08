@@ -406,11 +406,9 @@ export function unionMs(windows: readonly { readonly from: number; readonly unti
 export function waitsOf(events: readonly LogEvent[]): { from: number; until: number; kind: string }[] {
   const waits: { from: number; until: number; kind: string }[] = [];
   let boundary = Date.parse(events.at(-1)?.at ?? "");
-  const hits = eventsOf(events, WAIT_SCAN_KINDS);
-  for (let i = hits.length - 1; i >= 0; i -= 1) {
-    const hit = hits[i];
-    if (hit === undefined) continue;
-    const { at, kind, data } = hit.event;
+  for (const {
+    event: { at, kind, data },
+  } of eventsOf(events, WAIT_SCAN_KINDS).toReversed()) {
     const from = Date.parse(at);
     if (ONWARD.has(kind)) {
       boundary = from;
@@ -426,13 +424,7 @@ export function waitsOf(events: readonly LogEvent[]): { from: number; until: num
 }
 
 export const waitedMs = (waits: readonly { from: number; until: number }[], from: number, to: number) =>
-  unionMs(
-    waits.flatMap((wait) =>
-      wait.until > from && wait.from < to
-        ? [{ from: Math.max(wait.from, from), until: Math.min(wait.until, to) }]
-        : [],
-    ),
-  );
+  unionMs(waits.map((wait) => ({ from: Math.max(wait.from, from), until: Math.min(wait.until, to) })));
 
 export function overloadOf(events: readonly LogEvent[]): (from: number, to: number) => number {
   const waits = waitsOf(events);

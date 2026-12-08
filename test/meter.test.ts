@@ -15,10 +15,15 @@ import {
   ledgerOf,
   minus,
   NOTHING_SPENT,
+  overloadOf,
   reportedShare,
   seatMeter,
   sessionLedger,
+  spansOf,
   spendOf,
+  unionMs,
+  waitedMs,
+  waitsOf,
 } from "../src/kernel/meter.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
@@ -98,6 +103,29 @@ describe("prices", () => {
   it("refuses to freeze a model with no input or no output price", () => {
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/);
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/);
+    expect(() =>
+      freezePrices([{ ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: -1 } }]),
+    ).toThrow(/no list price/);
+    const localZero = freezePrices([
+      { ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: 0, tiers: [] } },
+    ]);
+    expect(localZero["local/claude-opus-5-5"]?.tiered).toBeUndefined();
+    const tiered = freezePrices([
+      {
+        ...opus,
+        cost: {
+          ...opus.cost,
+          tiers: [{ inputTokensAbove: 200_000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }],
+        },
+      },
+    ]);
+    expect(tiered["claude/claude-opus-5-5"]?.tiered).toBe(true);
+    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 0 } })).toEqual(
+      nearly(4, 10),
+    );
+    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 9 } })).toEqual(
+      nearly(9, 10),
+    );
   });
 });
 
@@ -393,5 +421,60 @@ describe("what a log holds billed", () => {
     ];
     expect(billedParts(events, "b-1")).toEqual({ session: 1.5, span: 5.5, comparison: 2.25 });
     expect(billedFor(events, "b-1")).toBe(5.5 + 2.25);
+  });
+
+  it("closes prior draft spans, sorts overlapping unions, bounds waits, and caps overload samples", () => {
+    const at = (minute: number, kind: EventKind, data: JsonObject): LogEvent => ({
+      at: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString(),
+      kind,
+      data,
+    });
+    const m = (minute: number) => Date.UTC(2026, 10, 1, 0, minute);
+
+    const spans = spansOf([
+      at(0, "draft.started", { session: "d-1" }),
+      at(5, "draft.started", { session: "d-2" }),
+      at(12, "build.turn", { session: "b-1" }),
+    ]);
+    expect(spans).toEqual([
+      { part: "examiner", id: "d-1", from: m(0), until: m(5) },
+      { part: "examiner", id: "d-2", from: m(5), until: m(12) },
+    ]);
+
+    expect(
+      unionMs([
+        { from: 10, until: 20 },
+        { from: 0, until: 15 },
+      ]),
+    ).toBe(20);
+    expect(
+      waitedMs(
+        [
+          { from: 0, until: 5 },
+          { from: 8, until: 14 },
+          { from: 20, until: 30 },
+        ],
+        10,
+        18,
+      ),
+    ).toBe(4);
+
+    const waits = waitsOf([
+      at(10, "campaign.waited", { ms: 60_000 }),
+      at(12, "campaign.waited", { for: "network", ms: 600_000 }),
+      at(13, "campaign.waited", { for: "other", ms: 60_000 }),
+      at(15, "build.turn", { session: "b-1" }),
+    ]);
+    expect(waits).toEqual([
+      { from: m(12), until: m(15), kind: "network" },
+      { from: m(9), until: m(10), kind: "load" },
+    ]);
+
+    const lost = overloadOf([
+      at(0, "solve.started", { load: 8, cores: 0 }),
+      at(5, "solve.started", { load: 8, cores: 4 }),
+      at(30, "solve.finished", { load: 4 }),
+    ]);
+    expect(lost(m(0), m(30))).toBe(0.5 * 15 * 60_000);
   });
 });

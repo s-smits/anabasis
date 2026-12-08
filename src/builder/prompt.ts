@@ -1,5 +1,5 @@
 import { GAP_FLOOR, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
-import { type Contract, objectiveLine } from "../kernel/contract.ts";
+import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
@@ -153,8 +153,10 @@ export function firstMessage(
   told: SessionLimits,
   past: Past,
 ): string {
-  const names = [contract.objective?.quantity ?? ""];
-  const name = () => names.shift() ?? "the objective";
+  const judged = hasJudge(contract.objective);
+  const label = judged ? "the code objective" : "the objective";
+  const names = judged ? [] : [contract.objective?.quantity ?? ""];
+  const name = () => names.shift() ?? label;
   const listed = tasks.map(({ taskId, family, solves, passed, measures, left, reference }) => {
     if (left) {
       return `- ${taskId} (family ${family}): no longer a practice task, since the Referee ruled a check defect on a practice answer to it; read_trace still opens its solves.`;

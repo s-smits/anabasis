@@ -4,7 +4,7 @@ import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "
 import { callPrograms } from "../kernel/call-programs.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
-import { codeObjective, type Contract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import { callList, callText, closingOf, isHighToolErrorRate, traceOf } from "../kernel/trace.ts";
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
 import { answerImages, type Extracted, extract, headOf } from "../kernel/extract.ts";
@@ -468,8 +468,9 @@ function formatPracticeResults(
     [under === "reference" ? candidateDigest : null, "harness/ as last practised"],
     [bench.parent, "the harness you started from"],
   ] as const;
-  const label = "the objective";
-  const names = [`${label} (${request.contract.objective?.quantity ?? ""})`];
+  const judged = hasJudge(request.contract.objective);
+  const label = judged ? "the code objective" : "the objective";
+  const names = judged ? [] : [`${label} (${request.contract.objective?.quantity ?? ""})`];
   const name = () => names.shift() ?? label;
   const againstFor = againstOf(events, request.contract);
   const stands = standsOf(events);

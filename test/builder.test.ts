@@ -1391,6 +1391,62 @@ describe.concurrent("a Builder session", () => {
     expect(await told([["v3", 7]])).toBe(none);
   });
 
+  it("labels practice bands as the code objective without quantity on judged contracts while keeping judge criteria hidden", async () => {
+    const criterion = "Check executive narrative clarity and methodological soundness thoroughly.";
+    const judgedContract = {
+      ...CONTRACT,
+      objective: {
+        quantity: "holistic quality and accuracy",
+        direction: "higher" as const,
+        scale: "unit" as const,
+        items: [
+          { id: "accuracy", weight: 0.5, kind: "code" as const },
+          { id: "narrative", weight: 0.5, kind: "judge" as const, criterion },
+        ],
+      },
+    };
+    const s = await setup(
+      [call(READ_OPENING, {}), call("practice", { tasks: ["t-1"] }), finish],
+      [],
+      false,
+      CHECK,
+      judgedContract,
+    );
+    const { log } = s.request;
+    append(log, "verdict", { solve: "s-1", answer: { answer: "1" }, kind: "pass", objective: 0.6 });
+    append(log, FEASIBLE, {
+      version: "v1",
+      session: "x-1",
+      answer: { answer: "1" },
+      objective: { quantity: "holistic quality and accuracy", direction: "higher", measure: 0.9 },
+    });
+    await session(
+      {
+        ...s.request,
+        practise: async (task, _dir, harness) => {
+          const solve = "s-judged-1";
+          const condition = recordCondition(log, s.condition(task.version, harness));
+          append(log, SOLVE_STARTED, { solve, condition, task: "t-1" });
+          append(log, "verdict", { solve, answer: { answer: "1" }, kind: "pass", objective: 0.7 });
+          append(log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
+          return { solve, ending: { outcome: "pass" } };
+        },
+      },
+      s,
+      s.walled,
+    );
+    const calls = s.of(BUILD_CALL);
+    const opening = calls.find(({ tool: name }) => name === READ_OPENING)?.text;
+    const practised = calls.find(({ tool: name }) => name === "practice")?.text;
+    expect(opening).toContain(", the code objective against the author's answer: 10 to 50% worse.");
+    expect(opening).not.toContain("holistic quality and accuracy against the author's answer");
+    expect(practised).toContain(
+      "Measured the code objective against the author's answer on record: 10 to 50% worse.",
+    );
+    expect(practised).not.toContain("the code objective (holistic quality and accuracy)");
+    expect(s.sent.join("\n")).not.toContain(criterion);
+  });
+
   it("is not given the correctness model a v1 state carries, whose exam holds hidden values", async () => {
     const s = await setup([finish]);
     const kept = ["correctness-model", ".bundle-snapshots/4cc4dd31/correctness-model"];

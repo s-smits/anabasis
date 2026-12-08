@@ -38,7 +38,7 @@ Name target factor and empirical count (`docs/plan.md`):
 ### Trade-offs to keep in view
 
 - **Multi-domain generality & lane autonomy**: one Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains. Verifiable domains stay offline (`$0` judge); when judging is admitted, Examiner picks the lane (`code`, `judge` or mixed).
-- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and, where needed, `judge` criteria with equal-weight `holistic` (§2.3). Near-100% pass with lagging transfer flags weak grounding (`GAP_FLOOR` trades noise vs supply).
+- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and, where needed, swapped holistic judging with domain `judge` focus (§2.3). Near-100% pass with lagging transfer flags weak grounding (`GAP_FLOOR` trades noise vs supply).
 - **Promotion, confirmation & transfer**: a promotion beats predecessor and `baseStarter` on unseen `written-after` tasks, not only `chosen` ones, and lifts native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`); claim gain only after both reads (`starter-reads.ts`)—in-loop promotions alone are leads. Owed starter reads run next (`starterOwed`); reading ahead stays unconfirmed (`decide-explore.test.ts`).
 - **External benchmarks**: keep queries natural (never fit to benchmarks); verify copyability and separate OS/runtime porting from workspace coupling.
 
@@ -52,7 +52,7 @@ Code owns protocol, walls, limits, verification, pairing, swaps, weights, statis
 
 1. **Supply facts, frame positively, omit numeric targets.** Describe good work, not "do not X" bans or targets (Examiner never sees targets/pass rates); treat each prompt edit as an experiment naming its target failure and the read that would revert it; prune lines without effect.
 2. **Design for frontier models; trust judgement inside clean walls.** When in doubt, grant more freedom: refuse only measurement-breaking or wasted-compute actions, keep structural notes advisory, and tighten only once a log shows reward hacking. Give seats clean primitives and freedom in their own homes (editing files with `bash`/`jq`, choosing lanes, retiring easy tasks), not count floors, heuristics, or wrapper tools; host snapshots/probes on finish or comparison. Forbid only naming a task, copying its text or embedding its answer.
-3. **Code validates schemas**, enforces `FIRST_PARTY_VENDORS` and owns limits/identity. Draft audits reuse a seat and block on probes. Any first-party reviewer casts two swapped AB/BA calls (`referee.pair`, `judgePair`: all criteria + equal-weight `holistic`) on blinded valid pairs via `$0` extracts (`compare.ts`).
+3. **Code validates schemas**, enforces `FIRST_PARTY_VENDORS` and owns limits/identity. Draft audits reuse a seat and block on probes. Any first-party reviewer casts two swapped AB/BA calls (`referee.pair`, `judgePair`: single `holistic` vote with any `judge` criterion as `Domain focus`) on blinded valid pairs via `$0` extracts (`compare.ts`).
 4. **Permit full workspace when in doubt** (hiding only hidden values, credentials and other seats' files: `SolveDirs`, `command.ts`).
 5. **Keep designs as simple as honesty allows**; every extra line carries cost.
 
@@ -62,7 +62,7 @@ Close gaming channels structurally in code, never with bans:
 - **Practice memorisation** (task IDs, rare codes, verbatim prompts): overfitting blocked by held-out comparisons; `check_harness` (`files.ts`) and WRI `names.ts` flag leaks.
 - **Oracle / hidden-value inversion**: closed by coarse bands (`bandOf`, `GAP_FLOOR`), keeping raw digits in logs.
 - **Measurement softening & fishing** (dropped checks, `vacuous-pass` like `Number("") === 0`, hedgable metrics, noisy re-compares): prevented by mechanical probes (`referee.draft`, `doNothing`, hidden-swap), host-gated fresh comparisons (`decide`, `written-after`) and WRI `gaming.ts`.
-- **Rubric & judge gaming** (bloat, cosmetic fluff, checklist farming): reduced by blinding (both arms share one solver), swapped AB/BA pairwise mean (position) and equal-weight `holistic`; length is only prompted and capped (`fairCap`), unmeasured.
+- **Rubric & judge gaming** (bloat, cosmetic fluff, checklist farming): reduced by blinding (both arms share one solver) and unanimous swapped AB/BA `holistic` votes; length is only prompted and capped (`fairCap`), unmeasured.
 
 ## 3. The agents
 
@@ -99,7 +99,7 @@ Logs hold hidden exam values—keep out of prompts, PRs and transcripts; copied 
 
 ## 7. How a comparison is read
 
-Comparisons pre-register terms, solve both arms afresh on tasks written since the active promotion (newest epoch first) and pair rollouts. **Outcomes** (`solve.ts`): pass = valid; failure = `solver-fail` rejection, limit expiry, `no-answer`, `broken-harness`, `malformed`; excluded = unruled, `check-defect`, `unclear`; non-result (retried, excluded) = `provider`, `sandbox-crash`, `killed`, `moved-files`, `check`, `verifier`. **Scoring** (`pointsOf`, unweighted): validity first, then unified objective (`[0, 1]` code items, plus swapped `judge` criteria and equal-weight `holistic` via `JUDGE_STEP` when `hasJudge`); cost never enters scores. Exact one-sided paired sign-flip test (`isSignificant`) registers `step`, `no-step`, `not-scored`, `check-defects` or `no-change`. `nextAction` (`scheduler.ts`) picks actions; 6 comparisons that left room, or reverts, without a step trigger `stopRule`.
+Comparisons pre-register terms, solve both arms afresh on tasks written since the active promotion (newest epoch first) and pair rollouts. **Outcomes** (`solve.ts`): pass = valid; failure = `solver-fail` rejection, limit expiry, `no-answer`, `broken-harness`, `malformed`; excluded = unruled, `check-defect`, `unclear`; non-result (retried, excluded) = `provider`, `sandbox-crash`, `killed`, `moved-files`, `check`, `verifier`. **Scoring** (`pointsOf`, unweighted): validity first, then unified objective (`[0, 1]` code items, plus unanimous swapped `holistic` judging via `JUDGE_STEP` when `hasJudge`, breaking exact code ties on mixed rubrics); cost never enters scores. Exact one-sided paired Wilcoxon signed-rank test (`isSignificant`) registers `step`, `no-step`, `not-scored`, `check-defects` or `no-change`. `nextAction` (`scheduler.ts`) picks actions; 6 comparisons that left room, or reverts, without a step trigger `stopRule`.
 
 ## 8. Rules
 

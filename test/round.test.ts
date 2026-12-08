@@ -1893,4 +1893,21 @@ describe("a judged comparison", () => {
     );
     expect(resumed.reading).toBe("step");
   });
+
+  it("skips judge pairs on tieBreak comparisons when code scores already separate the arms", async () => {
+    const s = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] ? (side === "old" ? 0.2 : 0.8) : 0.5,
+    }));
+    const req = s.paired("g-tiebreak");
+    const fresh = req.fresh.digest;
+    const judge = judging(s.log, fresh);
+    const report = await checkpoint({
+      ...req,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judge, weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(report.reading).toBe("step");
+    expect(pairs(s.log)).toBe((HELD.length - 1) * 3 + 1);
+  });
 });

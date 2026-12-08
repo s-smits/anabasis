@@ -86,23 +86,22 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
   return null;
 }
 
+const RESUMED_KINDS: ReadonlySet<EventKind> = new Set([
+  "campaign.opened",
+  "campaign.ended",
+  "comparison.started",
+  "build.started",
+  "exam.started",
+  "draft.started",
+  "solve.started",
+]);
+
 export function isAblationPaused(events: readonly LogEvent[]): boolean {
   const ablationAt = events.findLastIndex(
     ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
   );
   if (ablationAt === -1) return false;
-  const resumed = events
-    .slice(ablationAt + 1)
-    .some(
-      ({ kind }) =>
-        kind === "campaign.opened" ||
-        kind === "campaign.ended" ||
-        kind === "comparison.started" ||
-        kind === "build.started" ||
-        kind === "exam.started" ||
-        kind === "draft.started" ||
-        kind === "solve.started",
-    );
+  const resumed = events.slice(ablationAt + 1).some(({ kind }) => RESUMED_KINDS.has(kind));
   return !resumed && !unfinished(events).some(({ of }) => of === "build" || of === "exam");
 }
 

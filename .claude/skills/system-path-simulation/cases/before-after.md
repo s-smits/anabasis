@@ -32,7 +32,14 @@ Cut matching seeds with distinct names `sim-<what>-before` / `sim-<what>-after` 
 
 Run each reader twice per arm to filter jitter and ignore the host-code digest line (solve-path edits change `host` digest while keeping `sandbox` unchanged, `codeOf` in `tools/campaign/campaign.ts`). `runs pulse` writes `.ana/runs-pulse.json` in the target tree; clean it if testing a scratch tree. If the source run already executed at `before`, it can serve as baseline while seeding only `after` (note effort/login differences).
 
-Pre-register intended effect, null effect, and side-effect checks before running (rule 1); unmentioned shifts are findings and unchanged expected lines are `unreached`. Report commits, layer, input, and matched outcome in the PR's **Validation and limits**.
+Pre-register intended effect, null effect, strongest objection, and side-effect checks before running (`AGENTS.md` §8 rule 4, §2.1); unmentioned shifts are findings and unchanged expected lines are `unreached`. Report commits, layer, input, and matched outcome in the PR's **Validation and limits**.
+
+## Beyond parity: `$0` counterfactuals and prompt walkthrough
+
+Zero flips across the archive proves compatibility, not behavioural improvement. Separate what `$0` checks can settle from what stays a hypothesis:
+
+- **Code-owned decisions (scoring, supply floors, admission, diagnostics):** Replay the full archive (`promotion-tuner`, `wri`, `--dry-run`) and report exact trigger and flip counts with denominators (`k/N`), checking both failure cases (stalls, reverts, underpowered comparisons) and healthy positive-control runs where `before` already climbed cleanly. Note `AGENTS.md` §9 bounds (`0/N` on a small slice bounds rate only at `<= 3/N`).
+- **Model-owned behaviour (prompts, tool schemas, home files):** Walk the exact `live-seat.ts prompt` diff cold under the seat's information wall (`AGENTS.md` §1) to flag: (1) mismatches between prompt wording and code-checked interface shapes (without padding prose, `AGENTS.md` §2.1), (2) new signals likely to provoke pacing overreactions or literal gaming, and (3) guardrails that constrain frontier models (`AGENTS.md` §2). Record these as falsifiable hypotheses (agent account, lowest §9 rung) to test with a paired live seat rather than model-free proof.
 
 ## Before landing
 

@@ -110,16 +110,16 @@ function scanPublicFiles(publicInput: JsonValue): {
   };
   for (const each of raw) {
     const row = asRecord(each);
-    const path = row?.path;
-    if (isString(path) && path.startsWith(`${TASK_FILES}/`)) {
-      note(`file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`);
-    }
-    if (isString(path) && isReservedWorkspacePath(path)) {
-      note(`file ${path} collides with a reserved workspace host path`);
-    }
-    if (row === null || !isString(path)) {
+    if (row === null || !isString(row.path)) {
       note("publicInput.files entry (unnamed) has an invalid path or unreadable content");
       continue;
+    }
+    const { path } = row;
+    if (path.startsWith(`${TASK_FILES}/`)) {
+      note(`file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`);
+    }
+    if (isReservedWorkspacePath(path)) {
+      note(`file ${path} collides with a reserved workspace host path`);
     }
     if (!("text" in row || "base64" in row || "entries" in row)) {
       note(`publicInput.files entry "${path}" must carry text, base64, or entries`);

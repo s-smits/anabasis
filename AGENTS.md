@@ -13,7 +13,7 @@ Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`
 
 **Approach.** Carry authorised work through WRI, structural repairs, checks, unanchored review and draft PR:
 1. **Commit to a hypothesis and falsifier first.** Reason from primary sources (`.ana/wri/`, raw logs, folds, §9) before summaries; name the overturning count, brief reviews unanchored, verify findings at source, and drop refuted priors.
-2. **Fix owners structurally from shared primitives.** Rewrite brittle owners upstream using proven upstream/OS primitives (`pi`, Bun, Seatbelt/Bubblewrap) and centralized `src/meta` primitives (`recordOf`, `asString`, `replaceFile`)—never shims, leaf glue, or regex cages; weigh rebase cost before touching low-stack files.
+2. **Fix owners structurally from small primitives.** Rewrite brittle owners upstream using verbatim upstream/OS primitives (`@earendil-works/chord`, `pi`, Bun, Seatbelt/Bubblewrap) and small, unfused `src/meta/` primitives (`recordOf`, `asString`, `replaceFile`)—never shims, leaf glue, regex cages or fused meta blobs; weigh rebase cost before touching low-stack files.
 3. **Subtract, reuse and check the whole.** Add no new seat or narrow read tool; exhaust existing owners (rule 12) and plain home files first. Take ~80–90% of the gain at ~20–30% of the code, hold stack prod lines net-zero or falling (`git complexity`), and judge edits by unseen transfer over proxies.
 4. **Sweep archives, simulate and predict before spending.** Replay rule edits over `data/runs/` (`promotion-tuner`) proving real triggers (never `0/N`) and near-zero false positives; prove slices model-free (`system-path-simulation`) against the strongest objection; pre-register count predictions before solve 1 and backtrack honestly.
 5. **Finish active work, then close the loop.** Checkpoint before switching; new requests queue unless dropped. When a campaign pauses or ends (not scrubbed), run WRI (`wri2p2.ts`), vet findings, fix proved non-§3 defects, gate, review and open a stacked draft PR (`land --sanitize`), escalating only §3 decisions with a recommendation. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
@@ -22,9 +22,9 @@ Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`
 
 From a domain prompt alone—no external benchmark tasks or grades—Anabasis builds a **Built Harness** (`.toolchain/` engines/tools + lean `BUILT_AGENTS.md`) for a fixed **solver**, aiming to match task-adapted systems like Harness² on unseen real tasks:
 
-1. **Grounded exams:** Examiner stages real OSS domain engines (compilers, simulators, solvers, libraries) into `.toolchain/` where one exists, and authors realistic multi-file datasets, checks and rubrics verified through them.
-2. **Engine-backed harnesses:** Builder installs and wraps real OSS engines and reusable tools in `harness/.toolchain/` beside a concise portable guide, so the Solver solves tasks *through* those engines rather than ad-hoc scripts.
-3. **Held-out causal isolation:** Paired comparisons (§7) solve unseen held-out tasks afresh on both arms, verify validity, adjudicate rejections, score the rubric and test for a **step**:
+1. **Grounded exams:** Examiner stages real OSS engines (compilers, simulators, solvers, libraries) into `.toolchain/` where available, authoring multi-file datasets, checks and rubrics verified through them.
+2. **Engine-backed harnesses:** Builder installs and wraps OSS engines/tools in `harness/.toolchain/` beside a lean portable guide so Solver works *through* them rather than ad-hoc scripts.
+3. **Held-out causal isolation:** Paired comparisons (§7) solve held-out tasks afresh on both arms, verify validity, adjudicate rejections, score the rubric and test for a **step**:
 
 > Is the candidate harness better than the reference harness, for this solver, on held-out tasks that neither was built on?
 
@@ -39,9 +39,9 @@ Name target factor and empirical count (`docs/plan.md`):
 
 ### Trade-offs to keep in view
 
-- **Grounding & generality**: ground exams and harnesses in real OSS engines and multi-file datasets over toy checks. One Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains (`$0` offline checks; Examiner picks `code`, `judge` or mixed when judging is admitted).
-- **Validity, empirical headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with domain `judge` focus (§2.3). Keep display headroom (`codeRoomFor`) empirical (no phantom `1.0` default) without injecting heuristic noise-floor damping into `informative` or saturation decision gates.
-- **Confirmation & blind transfer**: promotions must beat predecessor and `baseStarter` on unseen `written-after` tasks and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) without seeing benchmark tasks or grades; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`starterOwed`). Keep queries natural and verify cross-OS portability.
+- **Grounding & generality**: ground exams/harnesses in real OSS engines and multi-file datasets over toy checks. One Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains (`$0` offline checks; Examiner picks `code`, `judge` or mixed when admitted).
+- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with `judge` focus (§2.3). Keep display headroom (`codeRoomFor`) empirical (no phantom `1.0` default) without heuristic damping inside `informative` or saturation gates.
+- **Confirmation & blind transfer**: promotions must beat predecessor and `baseStarter` on `written-after` tasks and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) without seeing benchmarks; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`starterOwed`). Keep queries natural and verify cross-OS portability.
 
 ### Two sides and the isolation boundary
 
@@ -77,9 +77,7 @@ A content-addressed **harness** (`.toolchain/`, optional `BUILT_AGENTS.md` and `
 
 ### What waits for the operator
 
-Seven decisions need approval (`operator-and-harness.md`; unattended launch pre-authorises freeze, `--admit-authored`, first-party judged items and promotion unless `--hitl`): freezing/rejecting contract/checks or admitting authored/judged instruments (`accept.ts --freeze`, `--admit`, `--admit-judge`); blind labels; cap/payer; infeasible tasks; manual promotion (`promote.ts --harness <digest> --yes`, `--despite`); solver inputs/limits (`baseStarter`, env, limits); stopping a live run.
-
-Recommend with evidence while continuing other work. Approval covers only what it names ("keep going" grants none; a cycle covers runs, pauses, stack patches). Host says "a person" solely for these seven.
+Seven decisions need approval (`operator-and-harness.md`; unattended launch pre-authorises freeze, `--admit-authored`, first-party judged items and promotion unless `--hitl`): freezing/rejecting contract/checks or admitting authored/judged instruments (`accept.ts --freeze`, `--admit`, `--admit-judge`); blind labels; cap/payer; infeasible tasks; manual promotion (`promote.ts --harness <digest> --yes`, `--despite`); solver inputs/limits (`baseStarter`, env, limits); stopping a live run. Recommend with evidence while continuing other work; approval covers only what it names ("keep going" grants none; a cycle covers runs, pauses, stack patches). Host says "a person" solely for these seven.
 
 ## 4. The Harness Builder
 
@@ -156,17 +154,17 @@ Use pinned Bun (`package.json`), keep hooks on, run `bun run test -- <paths>` wh
 
 ### The stack and pull requests
 
-Releases land a full stack: **small** (`0.x.y+1`) after automated proof; **big** (`0.x+1.0`) when exercised live at head and a factor shifts past inter-run spread. Compare by commit (`runs source`), not version. Consolidate deeply before release (`consolidate-stack`): compartment rewrites at top over adjacent folds.
+Releases land a full stack via `land --merge --tag vX.Y.Z`, enforcing fresh `--proof` logs at `top` for **both** Claude and Codex (`0` A/A false steps, `0` reverts, `0` unadmitted instruments; patch `0.x.y+1`: ≥1 confirmed promo/family; minor `0.x+1.0`: ≥2/family + factor shift; major `1.0`: ≥6 across ≥2 domains) plus 3 reviewers—waivable only via operator `--waive-proof "<why>"`. Compare by commit (`runs source`), not version. Consolidate deeply before release (`consolidate-stack`): compartment rewrites at top over adjacent folds.
 
-Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR or stack a draft (`bun run land -- <top> --sanitize`, `--from` needs approval); one worktree/PR, no `git stash`, every commit passes checks; never edit another session's PR/worktree/run (replaying unchanged on restack is fine); push only your branch (`--force-with-lease`), verify remote, leave merging to operator. Label PRs by category (`CATEGORIES`, `land.ts`) and importance (`I0`–`I3`); no title prefixes.
+Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR or stack a draft (`land -- <top> --sanitize`, `--from` needs approval); one worktree/PR, no `git stash`, every commit passes checks; never edit another session's PR/worktree/run (replaying unchanged on restack is fine); push only your branch (`--force-with-lease`), verify remote, leave merging to operator. Label PRs by category (`CATEGORIES`, `land.ts`) and importance (`I0`–`I3`); no title prefixes.
 
-**Dependency upgrades** (`pi-*`, Bun, `oxlint`, `vendor/`): read changelog/exports to delete superseded code; migrate renames in the same PR and list adopted/declined candidates.
+**Dependency upgrades** (`pi-*`, Bun, `oxlint`, `vendor/`): read changelog/exports, delete superseded code, migrate renames in the same PR and list adopted/declined cuts.
 
 ## 12. Code that passes the first time
 
 Zero strict-lint findings, never disable rules (`bun run not-slop` for single-site false positives; fix systematic ones in rule source), import `node:` only via `src/meta`, files ≤800 nonblank lines, functions ≤115 lines, export only imported symbols.
 
-- **Shared primitives over leaf glue:** Centralize recurring JSON data-block decoding (`recordOf`, `asString`, `asNumber` in `src/meta/json-shape.ts`) and atomic file replacement (`replaceFile` in `src/meta/filesystem.ts`) instead of hand-rolling `asRecord`/`Object.entries`/`rmSync+writeFileSync` loops across leaf callers; rewrite brittle constrained owners from scratch.
+- **Small unfused primitives & upstream reuse:** Keep `src/meta/` small, orthogonal and clear in two months (never fuse meta modules for micro-perf); reuse verbatim upstream primitives (`@earendil-works/chord`, `pi`, Bun) and `recordOf`/`asString`/`asNumber`/`replaceFile` over leaf glue; rewrite brittle owners from scratch.
 - **Comments** (`ana/no-comments`, `simplify`): delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, keep only provable `SAFETY:` or external invariants.
 - **Tests** (`HABITS.md` §12.12): state outcomes over an input space—prefer bounded exhaustive checks (`compare-exhaustive`), reachable-log / seeded-LCG generators (`decide-explore`, `pairs-property`), shared perturbation walls (`wri-walls`, `wall-practice`) and view-model tables; use named examples only at process/OS/provider boundaries, refusals or regressions. Pin each §6 default once; avoid mocks, sleeps and test-only exports; kill mutant survivors by deleting/simplifying code first (`commit-r`). Check full unmasked exit codes.
 - **Readers/helpers** (one-way via `source-policy.ts`, call folds): production (`src/`, `vendor/`, `packages/`, `tools/` not `wri/`) · single-run (`tools/wri/`) · ≥2 skills (`.claude/skills/main/`) · 1 skill (`scripts/`).

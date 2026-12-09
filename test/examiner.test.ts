@@ -171,7 +171,8 @@ describe("a session of any mode", () => {
 
       const slow: FauxResponseStep = () =>
         new Promise((resolve) => {
-          setTimeout(() => resolve(finish), 600);
+          const timer = setTimeout(() => resolve(finish), 5000);
+          timer.unref();
         });
       const walled = seat(mode, [slow, finish]);
       expect(await examine({ ...walled.request, limits: { ...limits, wallSeconds: 0.2 } })).toMatchObject({
@@ -450,11 +451,11 @@ describe("a session that drafts an exam", () => {
   it("keeps its turns after a reading that outlasts its wall, since the host's reading is not its time", async () => {
     const s = seat("draft", [PUT.draft, finish]);
     const reading = async () => {
-      await Bun.sleep(400);
+      await Bun.sleep(500);
       return { faults: ["a fault"], notes: [] };
     };
     const { limits } = s.request;
-    const examined = await examine({ ...s.request, reading, limits: { ...limits, wallSeconds: 0.3 } });
+    const examined = await examine({ ...s.request, reading, limits: { ...limits, wallSeconds: 0.4 } });
     expect(examined).toMatchObject({ ended: "finished", puts: 1 });
     expect(s.of("draft.finished")).toMatchObject([{ ended: "finished", stands: false, tries: 1 }]);
   });

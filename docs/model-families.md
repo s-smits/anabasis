@@ -93,11 +93,11 @@ Whenever both Claude and Codex have quota headroom, evaluate substantive seat, p
    - **Shared structural defect** (wall, contract, billing, scheduler, thread contention) -> fix upstream at the single owner.
    - **Single-family-exposed latent defect** (GPT schema/DOA trap; Opus fragile CLI or family collapse) -> fix structurally so both families benefit.
    - **Genuine behavioural divergence** (wake throughput vs generator density; turn horizon vs early submit) -> resolve via neutral host mechanics, never provider-branched prompts.
-3. **Dual-family Keep-or-Revert parity:** A PR keeps only if it improves at least one family on its target factor and trips no hard revert trigger (`run-improvement-campaign` §4) on the other family.
+3. **Dual-family Keep-or-Revert parity and release gate:** A PR keeps only if it improves at least one family on its target factor and trips no hard revert trigger (`run-improvement-campaign` §4) on the other family. Tagged releases (`bun run land -- <top> --merge --tag vX.Y.Z`) mechanically enforce fresh `--proof` runs at `top` for **both** `claude` and `openai-codex` (`0` A/A false steps, `0` reverts, `0` unadmitted instruments; patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family; operator-only `--waive-proof "<why>"`).
 
-### Mode B: Asymmetric propagation (when one family is quota-capped)
+### Mode B: Asymmetric propagation (intermediate draft PRs when one family is quota-capped)
 
-When only Family A has active headroom:
+When only Family A has active headroom during development (never silently bypassing a tagged release without operator `--waive-proof`):
 
 1. **Neutrality gate before PR:** Confirm the edit introduces no provider branch or Family-A prompt crutch and fixes a structural contract, grounding, or diagnostic owner.
 2. **Pre-registered Family-B prediction:** Record a short **Cross-family propagation** block in the simulation or run prediction ledger citing §2–§3 above: what transfers automatically, the strongest Family-B backfire risk, and the overturning count.

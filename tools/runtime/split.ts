@@ -15,7 +15,7 @@ import {
   stackHolding,
   trunkOf,
 } from "./pulls.ts";
-import { leasedPush } from "./landing.ts";
+import { leasedPush } from "./restack.ts";
 
 const USAGE = "usage: bun run split -- <pull request> [--yes]";
 

@@ -58,11 +58,11 @@ bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--yes]
 
 Merging/tagging require explicit operator approval:
 ```sh
-bun run land -- <top> [--watch] [--sanitize [--from <pr>] | --merge [--alone] [--tag vX.Y.Z]]
+bun run land -- <top> [--watch] [--sanitize [--from <pr>] | --merge [--alone] [--tag vX.Y.Z [--proof <run>]... [--waive-proof "<why>"]]]
 bun run split -- <pr> --yes   # split stack prefix (operator approval)
 ```
 
-Before `--merge`: (1) fresh proof run at top reaching 2 promotions ([run-improvement-campaign/references/lifecycle-policy.md](../run-improvement-campaign/references/lifecycle-policy.md)); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`).
+Before `--merge --tag vX.Y.Z`: (1) `land.ts` mechanically enforces fresh dual-family `--proof` logs at `top` for **both** Claude (`Opus 5.5`) and Codex (`gpt-6.2-sol`) (`0` A/A false steps, `0` reverts, `0` unadmitted instruments; patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family; operator-only `--waive-proof "<why>"`, [lifecycle-policy.md](../run-improvement-campaign/references/lifecycle-policy.md)); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`).
 
 Release notes (`gh release edit vX.Y.Z --notes-file <file>`): 550–800 words — opening sentences (what changed, small vs big release, proof run), `Includes **N PRs from #a to #b**, merged at \`<sha>\`.`, 3–4 subject groups with counts/PRs, and **Validation and limits** (zero host/login/account names). Open every stack status report with PR number/base/head, bodies read (`n of N`), proof status, ETA, armed hooks, and net prod lines for consolidations.
 

@@ -698,8 +698,9 @@ describe("rejection adjudication and evidence gates", () => {
       return stopped.promise;
     };
     expect(
-      (await auditRejection({ ...wall.reader, wallSeconds: 0.05 }, wall.fail({ verify: slow }))).ruling,
+      (await auditRejection({ ...wall.reader, wallSeconds: 0.25 }, wall.fail({ verify: slow }))).ruling,
     ).toBe("unclear");
+    expect(runs).toBe(2);
     expect(read(wall.log).at(-1)?.data).toMatchObject({ walled: true, ruling: "unclear" });
     expect(signals.at(-1)?.aborted).toBe(true);
 

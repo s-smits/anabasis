@@ -15,7 +15,11 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
+import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
+import { append, type LogEvent } from "../src/kernel/log.ts";
+import { SEED_FILE } from "../tools/runs/registry.ts";
+import { roundSolves } from "./helpers/logged-round.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";
 
@@ -550,6 +554,258 @@ describe("the tests a change is near", () => {
       expect((await runCaptured(["git", "init", "-q"], { cwd: root })).exitCode).toBe(0);
       expect(testsNear(root, new Set(["src/b.ts"]))).toEqual(["test/a.test.ts"]);
       expect(testsNear(root, new Set(["src/c.ts"]))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("dual-family release proof gate", () => {
+  const HEAD = "a".repeat(40);
+  const OTHER = "b".repeat(40);
+  const STARTER = "1".repeat(64);
+  const AT = "2026-12-09T00:00:00.000Z";
+
+  function writeProofRun(
+    dir: string,
+    opts: {
+      readonly family: "claude" | "openai-codex";
+      readonly commit?: string;
+      readonly dirty?: boolean;
+      readonly seeded?: boolean;
+      readonly mixedReviewer?: boolean;
+      readonly confirmed?: number;
+      readonly project?: string;
+      readonly domain?: string;
+      readonly aaFalse?: boolean;
+      readonly reverted?: boolean;
+      readonly unadmittedCheck?: boolean;
+    },
+  ): string {
+    mkdirSync(dir, { recursive: true });
+    const log = join(dir, "log.jsonl");
+    const model = opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol";
+    const eff =
+      opts.family === "claude" ? ["high", "high", "medium", "medium"] : ["xhigh", "xhigh", "high", "high"];
+    const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
+    append(log, "campaign.opened", {
+      project: opts.project ?? opts.domain ?? "buffer",
+      prompt: opts.domain ?? "buffer",
+      seats: {
+        builder: { model, effort: eff[0] ?? "high" },
+        examiner: { model, effort: eff[1] ?? "high" },
+        reviewer: { model: revModel, effort: eff[2] ?? "high" },
+      },
+      solver: { model, effort: eff[3] ?? "high" },
+    });
+    if (opts.unadmittedCheck === true) {
+      append(log, "checker.read", { rows: [{ id: "c1", instrument: "author" }], admitted: [] });
+    }
+    const pushEvent = (e: LogEvent) => append(log, e.kind, e.data);
+    let prev = STARTER;
+    for (let p = 1; p <= (opts.confirmed ?? 1); p += 1) {
+      const next = String(p + 1).repeat(64);
+      const t = `p-${String(p)}`;
+      pushEvent({
+        at: AT,
+        kind: "task.proposed",
+        data: { version: t, taskId: t, task: { taskId: t, family: "f", publicInput: {}, hidden: null } },
+      });
+      pushEvent({ at: AT, kind: "task.gate", data: { version: t, gate: 1, outcome: "passed" } });
+      const promo = roundSolves(`g-${String(p)}a`, [prev, next], { [t]: "FF PP" });
+      pushEvent({
+        at: AT,
+        kind: "comparison.started",
+        data: { session: `g-${String(p)}a`, old: prev, fresh: next, starter: STARTER },
+      });
+      for (const e of promo.events) pushEvent(e);
+      pushEvent({
+        at: AT,
+        kind: "comparison.reported",
+        data: {
+          session: `g-${String(p)}a`,
+          old: prev,
+          fresh: next,
+          starter: STARTER,
+          reading: "step",
+          level: 0.02,
+          noise: opts.aaFalse === true ? { differences: [1000, 1000, 1000, 1000, 1000, 1000] } : null,
+          scored: {},
+          ...promo.terms,
+        },
+      });
+      pushEvent({ at: AT, kind: "harness.promoted", data: { harness: next, from: prev, rests: [] } });
+      const tasks = Array.from({ length: 6 }, (_, i) => `c-${String(p)}-${String(i)}`);
+      for (const version of tasks) {
+        pushEvent({
+          at: AT,
+          kind: "task.proposed",
+          data: {
+            version,
+            taskId: version,
+            session: `x-${String(p)}`,
+            task: { taskId: version, family: "f", publicInput: {}, hidden: null },
+          },
+        });
+        pushEvent({ at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } });
+      }
+      const conf = roundSolves(
+        `g-${String(p)}s`,
+        [next, STARTER],
+        Object.fromEntries(tasks.map((version) => [version, "PP FF"])),
+      );
+      pushEvent({
+        at: AT,
+        kind: "comparison.started",
+        data: { session: `g-${String(p)}s`, old: next, fresh: STARTER, starter: STARTER },
+      });
+      for (const e of conf.events) pushEvent(e);
+      pushEvent({
+        at: AT,
+        kind: "comparison.reported",
+        data: {
+          session: `g-${String(p)}s`,
+          old: next,
+          fresh: STARTER,
+          starter: STARTER,
+          reading: "no-step",
+          level: 0.02,
+          noise: null,
+          scored: { differences: tasks.map(() => -600) },
+          ...conf.terms,
+        },
+      });
+      prev = next;
+    }
+    if (opts.reverted === true) pushEvent({ at: AT, kind: "harness.reverted", data: { harness: STARTER } });
+    if (opts.seeded === true) writeFileSync(join(dir, SEED_FILE), JSON.stringify({ from: "old", events: 1 }));
+    writeFileSync(
+      join(dir, "launch-run-1.json"),
+      JSON.stringify({
+        at: AT,
+        commit: opts.commit ?? HEAD,
+        dirty: opts.dirty ?? false,
+        command: [],
+        load: 1,
+        cores: 8,
+        payer: "test",
+      }),
+    );
+    return dir;
+  }
+
+  it("requires fresh clean Claude and Codex proofs at top commit, scales by semver tier, and honours explicit waivers", () => {
+    const root = mkdtempSync(join(tmpdir(), "ana-release-proof-"));
+    try {
+      const claudeOne = writeProofRun(join(root, "claude-one"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const codexOne = writeProofRun(join(root, "codex-one"), {
+        family: "openai-codex",
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const claudeTwo = writeProofRun(join(root, "claude-two"), {
+        family: "claude",
+        confirmed: 2,
+        domain: "truss",
+      });
+      const codexTwo = writeProofRun(join(root, "codex-two"), {
+        family: "openai-codex",
+        confirmed: 2,
+        domain: "truss",
+      });
+
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: null }).ok).toBe(false);
+      expect(
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [codexOne], waive: null }),
+      ).toMatchObject({
+        ok: false,
+        reasons: [expect.stringContaining("missing fresh claude proof")],
+      });
+      const patchOk = checkReleaseProofs({
+        tag: "v0.15.1",
+        headSha: HEAD,
+        proofs: [claudeOne, codexOne],
+        waive: null,
+      });
+      expect(patchOk.ok).toBe(true);
+      expect(patchOk.lines.join("\n")).toContain("claude/claude-opus-5-5 hhmm");
+      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.2-sol xxhh");
+
+      expect(
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeOne, codexOne], waive: null }).ok,
+      ).toBe(false);
+      expect(
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, codexTwo], waive: null }).ok,
+      ).toBe(true);
+
+      const claudeSixA = writeProofRun(join(root, "claude-six-a"), {
+        family: "claude",
+        confirmed: 6,
+        project: "buffer-run-a",
+        domain: "buffer",
+      });
+      const claudeSixB = writeProofRun(join(root, "claude-six-b"), {
+        family: "claude",
+        confirmed: 6,
+        project: "buffer-run-b",
+        domain: "buffer",
+      });
+      const codexSixA = writeProofRun(join(root, "codex-six-a"), {
+        family: "openai-codex",
+        confirmed: 6,
+        project: "buffer-run-c",
+        domain: "buffer",
+      });
+      const codexSixB = writeProofRun(join(root, "codex-six-b"), {
+        family: "openai-codex",
+        confirmed: 6,
+        project: "truss-run-a",
+        domain: "truss",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeSixA, claudeSixB, codexSixA, codexSixB],
+          waive: null,
+        }),
+      ).toMatchObject({
+        ok: false,
+        reasons: [expect.stringContaining("claude proofs cover 1 domain; v1.0.0 requires >= 2")],
+      });
+
+      const hostile: readonly [string, Parameters<typeof writeProofRun>[1], RegExp][] = [
+        ["seeded", { family: "claude", seeded: true }, /seeded run/],
+        ["dirty", { family: "claude", dirty: true }, /uncommitted changes/],
+        ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/],
+        ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/],
+        ["aa", { family: "claude", aaFalse: true }, /A\/A false step/],
+        ["reverted", { family: "claude", reverted: true }, /revert/],
+        ["unadmitted", { family: "claude", unadmittedCheck: true }, /unadmitted instrument/],
+      ];
+      for (const [name, opts, pattern] of hostile) {
+        const bad = writeProofRun(join(root, name), opts);
+        const res = checkReleaseProofs({
+          tag: "v0.15.1",
+          headSha: HEAD,
+          proofs: [bad, codexOne],
+          waive: null,
+        });
+        expect(res.ok).toBe(false);
+        expect(res.reasons.join("\n")).toMatch(pattern);
+      }
+
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "   " }).ok).toBe(false);
+      expect(
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "operator emergency patch" }),
+      ).toMatchObject({
+        ok: true,
+        lines: ["release proof gate waived for v0.15.1: operator emergency patch"],
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

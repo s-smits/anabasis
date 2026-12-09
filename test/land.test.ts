@@ -263,12 +263,10 @@ function sandbox() {
     ANA_FAKE_STACK_SHA: upper,
     ...env,
   });
-  const runLandRaw = async (args: readonly string[], env: Record<string, string | undefined> = {}) => {
+  const runLand = async (args: readonly string[], env: Record<string, string | undefined> = {}) => {
     const result = await runCaptured([capturedExecPath, land, ...args], { cwd: work, env: landEnv(env) });
     return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   };
-  const runLand = (args: readonly string[], env: Record<string, string | undefined> = {}) =>
-    runLandRaw([...args, "--whole"], env);
   const stackMerge = (end: string, more: Record<string, string> = {}) =>
     runLand(["12", "--merge"], {
       ANA_FAKE_STACK: "7 11,12,14",
@@ -292,7 +290,6 @@ function sandbox() {
     publish,
     landEnv,
     runLand,
-    runLandRaw,
     stackMerge,
     ciStates,
     statuses: (context: string) => statusesOf(ghLog, context),
@@ -335,19 +332,6 @@ describe.concurrent("bun run land", () => {
     expect(statuses("mergeable")).toEqual([`success ${lowerDocs}`, `success ${upper}`]);
     expect(writes().filter((line) => !/context=(ana\/commit|mergeable) /u.test(line))).toEqual([]);
     expect(logLines(ghLog).some((line) => line.startsWith("run list"))).toBe(false);
-  });
-
-  it("proves the top as every other commit, by its nearby tests, unless it merges or --whole is named", async () => {
-    const { runLand, runLandRaw, gateLog, described } = sandbox();
-    const result = await runLandRaw(["12", "--sanitize"]);
-    expect(result.status).toBe(0);
-    expect(gatesRun(gateLog)).toEqual([`${lower} -`, `${lowerMore} test/owner.test.ts`, `${upper} -`]);
-    expect(described(COMMIT)).toContain(
-      `${upper} its static steps and nearby tests passed on its own checkout`,
-    );
-    rmSync(gateLog, { force: true });
-    expect((await runLand(["12", "--merge"])).status).toBe(0);
-    expect(gatesRun(gateLog)).toEqual([`${upper} suite`]);
   });
 
   it("merges over the passes a sanitize left, running no gate again", async () => {
@@ -914,9 +898,14 @@ describe.concurrent("bun run land", () => {
     expect(logLines(ghLog).filter((line) => line.startsWith("pr edit"))).toEqual(["pr edit 15 --base main"]);
   });
 
-  it("cuts the release at the merge it made with --tag, with notes GitHub writes, and refuses a tag origin holds before gating", async () => {
+  it("cuts the release at the merge it made with --tag, enforces dual-family proof unless waived, and refuses a tag origin holds before gating", async () => {
     const { dir, origin, git, runLand, ghLog, writes } = await provedSandbox();
-    const result = await runLand(["12", "--merge", "--tag", "v9.9.9"], {
+    const refused = await runLand(["12", "--merge", "--tag", "v9.9.9"]);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("release proof gate for v9.9.9 failed");
+    expect(writes()).toEqual([]);
+
+    const result = await runLand(["12", "--merge", "--tag", "v9.9.9", "--waive-proof", "fixture test"], {
       ANA_FAKE_STACK: "7 11,12,14",
       ANA_FAKE_STACK_END: "merged",
       ANA_FAKE_STACK_UUID: "u1",

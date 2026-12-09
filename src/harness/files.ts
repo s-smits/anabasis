@@ -12,7 +12,7 @@ import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, relative } from "../meta/path.ts";
 import { hasWholeToken } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { portableGuide, STARTER_GUIDE } from "./starter.ts";
+import { portableGuide } from "./starter.ts";
 
 const INSTALLED = /(^|\/)(site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(\/|$)/;
 const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/;
@@ -30,7 +30,6 @@ export const CAMPAIGN_FILE_RE =
   /public\/(?:task\.json|files\/|resources\/)|\banswer-format\.json\b|\banswer\.json\b|\bpublicInput\b/gu;
 export const PROGRAMS_OF = "programs-of:";
 const HOST_REF_RE = new RegExp(`${CAMPAIGN_FILE_RE.source}|\\bsubmit\\b`, "gu");
-const STARTER_PORTABLE = portableGuide(STARTER_GUIDE);
 const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
@@ -216,7 +215,7 @@ export function readHarnessFiles(
   ruleIds: readonly string[],
 ) {
   const { written, brokenLinks, treeFiles, size } = writtenFiles(stateDir);
-  const examKeys = answerKeys.filter((key) => !hasWholeToken(STARTER_PORTABLE, key));
+  const examKeys = answerKeys;
   let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const campaignRefFiles: string[] = [];
   const coupledBins: string[] = [];

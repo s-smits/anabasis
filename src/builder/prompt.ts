@@ -46,7 +46,6 @@ const GOAL =
 export interface ModePrompts {
   readonly closing: string;
   readonly frozen: string;
-  readonly opening: string;
   readonly finish: string;
   readonly broken: { readonly unpractised: string; readonly practised: string };
   readonly untried: string;
@@ -56,7 +55,6 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   host: {
     closing: "",
     frozen: "frozen and measured",
-    opening: "Return this session's opening record and limits unchanged.",
     finish:
       "End the session and freeze harness/ for measurement. State what changed and why. Call finish again to acknowledge any notice.",
     broken: {
@@ -67,9 +65,8 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "Drive the campaign with its tools. A promotion advances the reference and continues the climb until budget, patience, no-room, check defects, operator stop or three idle conversations.",
+      "Call compare when ready to measure harness/ against the reference; the host handles task supply, promotions and practice releases automatically.",
     frozen: "frozen",
-    opening: "Read the current public rules, practice record, failures, comparisons and session limits.",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",
     broken: {
@@ -97,7 +94,7 @@ function tried(harness: string | Error, practice: "counted" | "uncounted"): stri
 }
 
 export const shellWalls = (network: NetworkReach): string =>
-  ` Runs in your home (harness/, practice/, resources.json, HARNESS.md, kept/; only harness/ is frozen). ${
+  ` Runs in your home (harness/, practice/, opening.md, resources.json, HARNESS.md, kept/; only harness/ is frozen). ${
     network === "unreached"
       ? "No network access."
       : `Network reachable for installs under harness/.toolchain.${INSTALLER_TOLD[network]}`
@@ -108,11 +105,10 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "You are the Builder. Build and refine a Built Harness (programs and operating guide) for a separate solving model in one domain. The host owns verification, acceptance and scoring.",
     `${GOAL} Measured tasks include unseen families; never name a task, copy its text or embed its answer in harness/.`,
     [
-      'Use practice tasks to diagnose general gaps in method, tooling, and deliverable verification: run `practice` (including `under: "reference"`) and inspect both tool calls AND delivered files side-by-side via `read_trace(solve, file=...)` (checking deliverable integrity, diagnostics, sensitivity, clarity, and omitted requirements). Single solves are noisy; narrow practice-fitted recipes fail to transfer.',
-      "Install and wrap established open-source domain packages under `.toolchain/`, building general file-argument CLIs in `.toolchain/bin/` (and reusable modules on `PYTHONPATH` via `.toolchain/env.sh`) for input profiling, domain computation/diagnostics, and independently reopening produced deliverables to verify completeness. Keep tools and library modules practice solves actually use and prune unused ones. Keep `agent/BUILT_AGENTS.md` lean and non-prescriptive—one-line situational triggers for programs and on-demand `.toolchain/docs/` notes, plus requirement-sweep and deliverable-reopen habits—never prescribing rigid report templates or naming campaign task or answer JSON.",
-      "See `HARNESS.md` for harness/ layout and portability constraints. You may revise or rewrite from scratch, `kept/`, or starter; the solver always decides what it writes and submits.",
+      'Use practice tasks to diagnose general gaps in method, tooling, and deliverables: run `practice` (including `under: "reference"`) and inspect traces and delivered files side-by-side via `read_trace(solve, file=...)`. Single solves are noisy; narrow practice-fitted recipes fail to transfer.',
+      "Install or write general domain tools under `harness/.toolchain/` and keep `harness/agent/BUILT_AGENTS.md` lean and situational (detailed reference notes belong under `.toolchain/docs/` for on-demand reading). See `HARNESS.md` for layout and portability. You may revise or rewrite from scratch, `kept/`, or starter; the solver always decides what it writes and submits.",
     ].join("\n"),
-    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(GAP_FLOOR * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading so you can spot prompt bloat or rushed solves; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
+    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(GAP_FLOOR * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
     "Use read, edit and write with paths relative to home (e.g. harness/agent/BUILT_AGENTS.md), and bash for everything else.",
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
@@ -148,7 +144,7 @@ export function continuation(
     `You have not called finish, and the session goes on: ending a turn does not end it. It ends when you call finish or at its limits, and what harness/ holds then is ${modePrompts.frozen}.`,
     `The goal, unchanged: ${GOAL}`,
     `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")} and ${budget}. ${tried(harness, practice)}`,
-    "read_opening returns the opening message again.",
+    "opening.md in your home holds the current opening record.",
   ].join("\n\n");
 }
 

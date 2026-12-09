@@ -537,7 +537,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     expect(sent[0]).toContain("1 file");
     expect(sent[0]).toContain("public/resources/");
     for (const seconds of [30, 60]) expect(sent[0]).toContain(`${String(seconds)} seconds`);
-    expect(sent[0]).toContain("<project_context>");
+    expect(sent[0]).not.toContain("<project_context>");
   }, 120_000);
 
   it.concurrent("nudges a model that stops, up to the host's prompts whatever the harness asks", async () => {

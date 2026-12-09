@@ -18,8 +18,10 @@ import {
   build,
   building,
   layPractice,
+  openingFor,
   type PracticeTask,
   session,
+  writeOpening,
 } from "../src/builder/session.ts";
 import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
 import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
@@ -68,7 +70,7 @@ const SOLVE_STARTED = "solve.started";
 const SOLVE_FINISHED = "solve.finished";
 const FEASIBLE = "task.feasible";
 const READ_TRACE = "read_trace";
-const READ_OPENING = "read_opening";
+const READ_FILE = "read";
 const WRITE_FILE = "write";
 const GUIDE_PATH = "harness/agent/BUILT_AGENTS.md";
 
@@ -243,6 +245,12 @@ async function setup(
   };
   const walled = (bench: Bench) => [
     tool({
+      name: READ_FILE,
+      description: "Reads a file in the home.",
+      parameters: Type.Object({ path: Type.String() }),
+      execute: async (args) => text(readFileSync(join(bench.home, args.path), "utf8")),
+    }),
+    tool({
       name: WRITE_FILE,
       description: "Writes a file in the home.",
       parameters: Type.Object({ path: Type.String(), content: Type.String() }),
@@ -328,7 +336,7 @@ describe.concurrent("the Builder running its campaign", () => {
     const s = await setup([
       edit,
       call("examine", {}),
-      call(READ_OPENING, {}),
+      call(READ_FILE, { path: "opening.md" }),
       call("practice", { tasks: [late.task.taskId] }),
       finish,
     ]);
@@ -356,6 +364,7 @@ describe.concurrent("the Builder running its campaign", () => {
                 append(s.request.log, "task.state", { version: late.version, state: "released" });
                 bench.tasks = [...bench.tasks, late];
                 guidance = "Advice: compare";
+                writeOpening(bench.home, openingFor(bench));
                 return text("Examiner returned; practice was refreshed.");
               },
             }),
@@ -579,22 +588,27 @@ describe.concurrent("a Builder session", () => {
     );
   });
 
-  it("re-serves a first session's opening without the notes it has written since", async () => {
+  it("writes opening.md without notes written later in the session", async () => {
     const note = "A table of factors did not help.";
     const s = await setup([
       call(WRITE_FILE, { path: "MEMORY.md", content: `# Builder memory\n\n${note}\n` }),
-      call(READ_OPENING, {}),
+      call(READ_FILE, { path: "opening.md" }),
       finish,
     ]);
     await session({ ...s.request, campaign: () => ({ hook: () => "", tools: [] }) }, s, s.walled);
-    const opening = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_OPENING)?.text;
+    const opening = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_FILE)?.text;
     expect(opening).toContain("Public rules of the domain:");
     expect(opening).not.toContain(note);
   });
 
   it("shows objective measures, author best and current reference practice records in openings and after a promotion", async () => {
     const promoted = "f".repeat(64);
-    const s = await setup([call(READ_OPENING, {}), call("promote", {}), call(READ_OPENING, {}), finish]);
+    const s = await setup([
+      call(READ_FILE, { path: "opening.md" }),
+      call("promote", {}),
+      call(READ_FILE, { path: "opening.md" }),
+      finish,
+    ]);
     const contract = {
       ...s.request.contract,
       objective: { quantity: "interval width", direction: "lower" as const },
@@ -620,6 +634,7 @@ describe.concurrent("a Builder session", () => {
           append(log, "harness.promoted", { harness: promoted });
           const { dir, harness } = bench.reference;
           bench.reference = { dir, harness: { ...harness, digest: promoted } };
+          writeOpening(bench.home, openingFor(bench));
           return text("Promoted.");
         },
       });
@@ -630,7 +645,7 @@ describe.concurrent("a Builder session", () => {
     );
     const [before, after] = s
       .of(BUILD_CALL)
-      .flatMap(({ tool: name, text: told }) => (name === READ_OPENING && isString(told) ? [told] : []));
+      .flatMap(({ tool: name, text: told }) => (name === READ_FILE && isString(told) ? [told] : []));
     const moved = "The reference harness has changed since this conversation began.";
     expect(before).not.toContain(moved);
     expect(before).not.toContain("Under the reference harness (ffffffff)");
@@ -788,7 +803,7 @@ describe.concurrent("a Builder session", () => {
         [
           call("practice", { tasks: ["t-2"] }),
           call(READ_TRACE, { solve: "s-3" }),
-          call(READ_OPENING, {}),
+          call(READ_FILE, { path: "opening.md" }),
           call("practice", { tasks: ["t-2"] }),
           finish,
         ],
@@ -1208,7 +1223,11 @@ describe.concurrent("a Builder session", () => {
         items: [{ id: "clarity", weight: 1, kind: "judge", criterion }],
       },
     };
-    const steps = [call("practice", { tasks: ["t-1", "t-1"] }), call(READ_OPENING, {}), finish];
+    const steps = [
+      call("practice", { tasks: ["t-1", "t-1"] }),
+      call(READ_FILE, { path: "opening.md" }),
+      finish,
+    ];
     const s = await setup(steps, [], false, CHECK, contract);
     append(s.request.log, FEASIBLE, {
       version: "v1",
@@ -1224,9 +1243,7 @@ describe.concurrent("a Builder session", () => {
     expect(s.sent.join("\n")).not.toContain(criterion);
     const [opening] = s
       .of(BUILD_CALL)
-      .flatMap(({ tool: toolName, text: told }) =>
-        toolName === READ_OPENING && isString(told) ? [told] : [],
-      );
+      .flatMap(({ tool: toolName, text: told }) => (toolName === READ_FILE && isString(told) ? [told] : []));
     expect(opening).not.toContain(criterion);
   });
 
@@ -1433,7 +1450,7 @@ describe.concurrent("a Builder session", () => {
       },
     };
     const s = await setup(
-      [call(READ_OPENING, {}), call("practice", { tasks: ["t-1"] }), finish],
+      [call(READ_FILE, { path: "opening.md" }), call("practice", { tasks: ["t-1"] }), finish],
       [],
       false,
       CHECK,
@@ -1463,7 +1480,7 @@ describe.concurrent("a Builder session", () => {
       s.walled,
     );
     const calls = s.of(BUILD_CALL);
-    const opening = calls.find(({ tool: name }) => name === READ_OPENING)?.text;
+    const opening = calls.find(({ tool: name }) => name === READ_FILE)?.text;
     const practised = calls.find(({ tool: name }) => name === "practice")?.text;
     expect(opening).toContain(", the code objective against the author's answer: 10 to 50% worse.");
     expect(opening).not.toContain("holistic quality and accuracy against the author's answer");
@@ -1836,7 +1853,7 @@ describe.concurrent("what crosses to the Builder", () => {
         call("practice", { tasks: ["t-1", "t-2"], under: "reference" }),
         call(READ_TRACE, { solve: "s-3" }),
         call(READ_TRACE, { solve: "s-3", call: leak === "leaking" ? 2 : 1 }),
-        call(READ_OPENING, {}),
+        call(READ_FILE, { path: "opening.md" }),
         stop,
         finish,
       ],
@@ -2242,7 +2259,7 @@ describe.concurrent("what a practice solve used", () => {
       [
         call("practice", { tasks: ["t-1"] }),
         call("practice", { tasks: ["t-2"] }),
-        call(READ_OPENING, {}),
+        call(READ_FILE, { path: "opening.md" }),
         call("practice", { tasks: ["t-1"] }),
         finish,
       ],
@@ -2291,17 +2308,15 @@ describe.concurrent("what a practice solve used", () => {
     );
     const texts = s.of(BUILD_CALL).map(({ text: body }) => (isString(body) ? body : ""));
     const cue = "Context compacted. Opening record and limits for this ask:";
-    const opening = texts[2]?.split("\n[Session:")[0] ?? "";
+    const opening = (texts[2]?.split("\n[Session:")[0] ?? "").trimEnd();
     expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
     expect(texts[0]).toContain(opening);
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain(
-      "Install and wrap established open-source domain packages under `.toolchain/`",
-    );
-    expect(s.sent[0]).toContain("naming campaign task or answer JSON");
+    expect(s.sent[0]).toContain("Install or write general domain tools under `harness/.toolchain/`");
+    expect(s.sent[0]).toContain("See `HARNESS.md` for layout and portability.");
   });
 });
 

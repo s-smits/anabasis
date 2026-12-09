@@ -1,4 +1,4 @@
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports } from "../kernel/reports.ts";
 import { ranUnder, solvesIn, standsOf } from "../kernel/solves.ts";
 import { boundText } from "../meta/bounded-text.ts";
@@ -6,12 +6,6 @@ import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shap
 import { plural } from "../meta/text.ts";
 
 type Source = "pair" | "finding" | "draft";
-
-interface ReviewQuery {
-  readonly source?: Source | undefined;
-  readonly outcome?: string | undefined;
-  readonly limit?: number | undefined;
-}
 
 interface Review {
   readonly source: Source;
@@ -21,7 +15,7 @@ interface Review {
 
 const [PAIR, FINDING, DRAFT] = ["referee.pair", "referee.finding", "referee.draft"] as const;
 
-const [DEFAULT_LIMIT, MAX_LIMIT, REASON_BYTES] = [10, 20, 600];
+const REASON_BYTES = 600;
 const HOLISTIC = "holistic";
 
 const num = (value: unknown): number => (isNumber(value) ? value : 0);
@@ -163,7 +157,7 @@ function draftReview(data: JsonObject): Review {
   };
 }
 
-function reviewsOf(events: readonly LogEvent[]): Review[] {
+export function reviewsOf(events: readonly LogEvent[]): Review[] {
   const reported = new Set(lastReports(events, "all").map(({ session }) => session));
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, str(start.comparison)]));
@@ -232,27 +226,5 @@ export function reviewInventoryLine(events: readonly LogEvent[]): string | null 
   });
   return chunks.length === 0
     ? null
-    : `Reported reviews in read_reviews (newest first): ${chunks.join(", ")}.`;
-}
-
-export function readReviews(log: string, query: ReviewQuery = {}): string {
-  const filters = (["source", "outcome"] as const).flatMap((key) =>
-    query[key] === undefined || query[key] === "" ? [] : [`${key}=${query[key]}`],
-  );
-  const matched = reviewsOf(read(log, TRACE_KINDS)).filter(
-    (one) =>
-      (query.source === undefined || one.source === query.source) &&
-      (query.outcome === undefined || query.outcome === "" || one.outcomes.includes(query.outcome)),
-  );
-  if (matched.length === 0) {
-    return filters.length === 0
-      ? "No reported review records exist yet."
-      : `No review records match (${filters.join(", ")}).`;
-  }
-  const cap = Math.min(Math.max(1, Math.floor(query.limit ?? DEFAULT_LIMIT)), MAX_LIMIT);
-  const page = matched.slice(0, cap).map(({ text }) => text);
-  return [
-    `Showing 1-${String(page.length)} of ${String(matched.length)} matching review records`,
-    ...page,
-  ].join("\n\n");
+    : `Reported reviews in reviews.json (newest first): ${chunks.join(", ")}.`;
 }

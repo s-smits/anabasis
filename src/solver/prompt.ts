@@ -1,4 +1,3 @@
-import type { AgentTool } from "../agent/session.ts";
 import { isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { INLINE_INPUT_BYTES, opened, seededPath, taskFiles } from "../kernel/task.ts";
@@ -12,7 +11,6 @@ import { dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
 import { INSTALLER_TOLD, type NetworkReach, reserveSeconds } from "../tools/command.ts";
-import type { CODING_TOOLS } from "../tools/coding.ts";
 import type { HarnessDoc } from "../harness/programs.ts";
 
 export interface PublicTask {
@@ -22,7 +20,6 @@ export interface PublicTask {
 }
 
 interface PromptEnvelope {
-  readonly tools: readonly AgentTool[];
   readonly home: string;
   readonly guide: string | null;
   readonly addendum: string;
@@ -30,7 +27,6 @@ interface PromptEnvelope {
 }
 
 export interface Told {
-  readonly tools: readonly AgentTool[];
   readonly home: string;
   readonly guide: string | null;
   readonly wallSeconds: number;
@@ -46,17 +42,6 @@ export interface Told {
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
 
 const LISTED_PROGRAMS = 20;
-const TOOL_RULES = new Map<string, readonly string[]>(
-  Object.entries({
-    bash: ["Use bash for file operations like ls, rg, find"],
-    read: ["Use read to examine files instead of cat or sed."],
-    edit: [
-      "Use edit for precise changes. When changing multiple separate locations in one file, use one edit call with multiple entries in edits[] instead of multiple edit calls; each edits[].oldText is matched against the original file, not after earlier edits are applied.",
-      "Keep edits[].oldText as small as possible while still being unique in the file.",
-    ],
-    write: ["Use write only for new files or complete rewrites."],
-  } satisfies Record<(typeof CODING_TOOLS)[number], readonly string[]>),
-);
 
 function duty({ wallSeconds, limits, resources, files, guide }: Told): string {
   const minutes = `${String(Math.round(wallSeconds / 60))} minutes of solve time`;
@@ -121,26 +106,9 @@ function environment({ limits, programs, docs = [], docsDir, wallSeconds, networ
     .join("\n");
 }
 
-export function promptEnvelope({
-  tools: seatTools,
-  home,
-  guide,
-  addendum,
-  environment: env,
-}: PromptEnvelope): string {
-  const tools = seatTools.map(
-    ({ name, description }) => `- ${name}: ${description.replaceAll(/\s+/g, " ").trim()}`,
-  );
-  const rules = [
-    ...(seatTools.some(({ name }) => name === "bash") ? (TOOL_RULES.get("bash") ?? []) : []),
-    ...seatTools.flatMap(({ name }) => (name === "bash" ? [] : (TOOL_RULES.get(name) ?? []))),
-    "Be concise in your responses",
-    "Show file paths clearly when working with files",
-  ];
+export function promptEnvelope({ home, guide, addendum, environment: env }: PromptEnvelope): string {
   return [
-    "You are an expert coding assistant operating inside pi, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.",
-    `<tools>\n${tools.length === 0 ? "(none)" : tools.join("\n")}\n</tools>`,
-    `<rules>\n${rules.map((rule) => `- ${rule}`).join("\n")}\n</rules>`,
+    "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}\n</addendum>`,
     ...(guide === null
       ? []
@@ -154,7 +122,6 @@ export function promptEnvelope({
 
 export function systemPrompt(told: Told): string {
   return promptEnvelope({
-    tools: told.tools,
     home: told.home,
     guide: told.guide,
     addendum: duty(told),

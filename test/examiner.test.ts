@@ -300,13 +300,28 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     writeFileSync(join(keep, "kept.txt"), "kept\n");
     await examine(s.request, { ...WALL, keep });
     await examine({ ...s.request, id: "x-2" }, { ...WALL, keep });
-    expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe("half.txt\nmetrics.json");
-    expect(readdirSync(keep).toSorted()).toEqual(["half.txt", "metrics.json"]);
+    expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe(
+      "half.txt\nmetrics.json\nopening.md\nreviews.json\ntasks",
+    );
+    expect(readdirSync(keep).toSorted()).toEqual([
+      "half.txt",
+      "metrics.json",
+      "opening.md",
+      "reviews.json",
+      "tasks",
+    ]);
 
     const drafted = seat("draft", [bash("ls; echo gen > generate.py"), PUT.draft, finish]);
     await examine(drafted.request, { ...WALL, keep });
-    expect(drafted.of("draft.call")[0]?.text).toBe("half.txt\nmetrics.json");
-    expect(readdirSync(keep).toSorted()).toEqual(["generate.py", "half.txt", "metrics.json"]);
+    expect(drafted.of("draft.call")[0]?.text).toBe("half.txt\nmetrics.json\nopening.md\nreviews.json\ntasks");
+    expect(readdirSync(keep).toSorted()).toEqual([
+      "generate.py",
+      "half.txt",
+      "metrics.json",
+      "opening.md",
+      "reviews.json",
+      "tasks",
+    ]);
   });
 
   it("replaces a metrics.json link in the home with its own file, holding the starter's tool calls, and leaves the link's target as it was", async () => {
@@ -316,6 +331,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     mkdirSync(keep);
     writeFileSync(outside, "host\n");
     symlinkSync(outside, join(keep, "metrics.json"));
+    mkdirSync(join(keep, "opening.md"));
     const ran = condition("v-e", "h1");
     append(s.log, "task.proposed", {
       version: "v-e",
@@ -352,7 +368,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
       "host\n",
       true,
     ]);
-    expect(readdirSync(keep)).toEqual(["metrics.json"]);
+    expect(readdirSync(keep).toSorted()).toEqual(["metrics.json", "opening.md", "reviews.json", "tasks"]);
     const metrics = parseJsonAs<{ tasks: JsonObject[] }>(readFileSync(join(keep, "metrics.json"), "utf8"));
     expect(metrics.tasks[0]?.referenceTrace).toEqual({
       valid: false,
@@ -378,7 +394,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
       },
       { ...WALL, keep },
     );
-    expect(atRest).toEqual([["first.txt", "metrics.json"]]);
+    expect(atRest).toEqual([["first.txt", "metrics.json", "opening.md", "reviews.json", "tasks"]]);
     expect(existsSync(join(dirname(s.log), EXAMINER_HOMES, `${s.request.id}.json`))).toBe(true);
   });
 });
@@ -491,12 +507,12 @@ describe("a session that writes tasks", () => {
   });
 
   it("is given the contract, the checks and the campaign's tasks, and nothing of a solver", async () => {
-    const s = seat("write", [
-      call("read_example", { task: "e-1" }),
-      fauxAssistantMessage("Hm."),
-      finish,
-      finish,
-    ]);
+    const s = seat("write", [fauxAssistantMessage("Hm."), finish, finish]);
+    const home = join(dirname(s.log), "write-home");
+    mkdirSync(home);
+    const mode = writing(s.request, undefined, { home });
+    expect(readFileSync(join(home, "tasks", "e-1.json"), "utf8")).toContain('"seed": 5');
+    expect(mode.opening).toContain("- e-1 (fixture); no valid answer on record");
     await examine(s.request);
     const opening = s.sent[0] ?? "";
     for (const said of [
@@ -520,8 +536,7 @@ describe("a session that writes tasks", () => {
       expect(opening).not.toContain(unsaid);
     }
     expect(opening.replaceAll(/"timestamp":\d+/g, "")).not.toContain("24");
-    expect(s.sent[1]).toContain(String.raw`\"seed\":5`);
-    expect(s.sent[2]).toContain("You have not called finish. Propose further tasks, or call finish.");
+    expect(s.sent[1]).toContain("You have not called finish. Propose further tasks, or call finish.");
     expect(s.of("exam.started")).toMatchObject([
       {
         session: "x-1",
@@ -679,18 +694,19 @@ describe("a session that writes tasks", () => {
     expect(examined.held).toEqual([s.versionOf("x-1-003", 2)]);
   });
 
-  it("serves a draft of this session by its id once the gate has read it", async () => {
+  it("writes a draft of this session into tasks/ once the gate has read it", async () => {
     const s = seat("write", []);
     append(s.log, "exam.started", { session: s.request.id });
-    const mode = writing(s.request, undefined);
+    const home = join(dirname(s.log), "draft-home");
+    mkdirSync(home);
+    const mode = writing(s.request, undefined, { home });
     await invoke(toolOf(mode), "put", { tasks: [instance(2)] });
     const [draft] = writtenTasks(read(s.log));
     if (draft === undefined) throw new Error("the draft was not written");
     expect(mode.result().held).toEqual([s.versionOf(draft.taskId, 2)]);
-    const example = await invoke(toolOf(mode, "read_example"), "own", {
-      task: draft.taskId,
-    });
-    expect(example.output).toEqual([{ type: "text", text: JSON.stringify(draft) }]);
+    expect(
+      parseJsonAs<typeof draft>(readFileSync(join(home, "tasks", `${draft.taskId}.json`), "utf8")),
+    ).toEqual(draft);
   });
 
   it("holds a task out on its package's shape alone, starts no solve of it, and is told of no room solve", async () => {
@@ -706,13 +722,7 @@ describe("a session that writes tasks", () => {
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
-    expect(mode.tools.map(({ name }) => name)).toEqual([
-      PROPOSE,
-      "retire_tasks",
-      "read_example",
-      "read_reviews",
-      "try_answer",
-    ]);
+    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "retire_tasks", "try_answer"]);
     expect(mode.tools[0]?.description).toContain("No solver is put to it there.");
     for (const unsaid of [
       "try_task",
@@ -991,19 +1001,23 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(s.of("exam.started").map(({ session }) => session)).toEqual(["x-1"]);
   });
 
-  it("serves at `read_opening` what the current ask was told: its record and its limits, whose wake a compaction would drop", async () => {
-    const reread = call("read_opening", {});
-    const s = seat("write", [reread, propose(2), reread, finish, finish]);
+  it("writes opening.md with the current ask's record and limits, updating across wakes", async () => {
+    const s = seat("write", [bash("cat opening.md"), propose(2), bash("cat opening.md"), finish, finish]);
+    const keep = join(dirname(s.log), "opening-home");
+    mkdirSync(keep);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1, limits: { ...s.request.limits, turns: 7 } }];
-    await examine({
-      ...s.request,
-      wanted: 1,
-      rest: async () => {
-        append(s.log, "harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
-        return asks.shift() ?? null;
+    await examine(
+      {
+        ...s.request,
+        wanted: 1,
+        rest: async () => {
+          append(s.log, "harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
+          return asks.shift() ?? null;
+        },
       },
-    });
-    const served = s.of(CALLED).flatMap(({ tool, text }) => (tool === "read_opening" ? [text] : []));
+      { ...WALL, keep },
+    );
+    const served = s.of(CALLED).flatMap(({ tool, text }) => (tool === "bash" ? [text] : []));
     expect(served).toHaveLength(2);
     const [first, second] = served.map((text) => (isString(text) ? text : ""));
     const promotion = "The reference harness was promoted on the step of comparison c-1";
@@ -1078,8 +1092,7 @@ describe("one Examiner conversation across the host's asks", () => {
       [fauxToolCall(PROPOSE, { tasks: [instance(3)] }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
       { stopReason: "toolUse" },
     );
-    const reread = call("read_opening", {});
-    const s = seat("write", [propose(2), propose(5), reread, multiSupplyThenTrailing, finish, finish]);
+    const s = seat("write", [propose(2), propose(5), multiSupplyThenTrailing, finish, finish]);
     const baseModels = s.request.models();
     // SAFETY: the inherited instance supplies every method; streamSimple alone attaches compaction diagnostics on turn 1.
     const compactedModels = Object.create(baseModels) as typeof baseModels;
@@ -1119,17 +1132,12 @@ describe("one Examiner conversation across the host's asks", () => {
     });
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     const cue = "Context compacted. Opening record and limits for this ask:";
-    const opening = texts[2]?.split("\nTurn ")[0] ?? "";
-    expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
     expect(texts[0]).toContain("## Frozen Contract");
     expect(texts[0]).toContain("- x-1-001 (fixture)");
-    expect(opening).toContain("- x-1-001 (fixture)");
-    expect(opening).toContain("- x-1-002 (fixture)");
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
-    expect(texts[3]).not.toContain(cue);
-    expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");
+    expect(texts[3]).toContain("The previous ask ended and the host moved to a new ask");
   });
 
   it("skips trailing calls in a multi-tool turn when rest closes the conversation", async () => {
@@ -1210,11 +1218,13 @@ describe("one Examiner conversation across the host's asks", () => {
 
     const retiring = seat("write", [
       propose(2),
-      call("read_opening", {}),
+      bash("cat opening.md"),
       call("retire_tasks", { tasks: ["t-stale"], reason: "redundant" }),
-      call("read_opening", {}),
+      bash("cat opening.md"),
       finish,
     ]);
+    const retireKeep = join(dirname(retiring.log), "retire-home");
+    mkdirSync(retireKeep);
     append(retiring.log, "task.proposed", {
       version: "v-stale",
       taskId: "t-stale",
@@ -1222,10 +1232,10 @@ describe("one Examiner conversation across the host's asks", () => {
     });
     append(retiring.log, TASK_ADMISSION, { version: "v-stale", gate: 1, outcome: "passed" });
     append(retiring.log, "task.state", { version: "v-stale", state: "held" });
-    await examine({ ...retiring.request, wanted: 2 });
+    await examine({ ...retiring.request, wanted: 2 }, { ...WALL, keep: retireKeep });
     const reads = retiring
       .of(CALLED)
-      .filter(({ tool }) => tool === "read_opening")
+      .filter(({ tool }) => tool === "bash")
       .map(({ text }) => (isString(text) ? text : ""));
     expect(reads).toHaveLength(2);
     expect(reads[0]).toContain("t-stale");

@@ -323,7 +323,16 @@ function rereadAfter(
   }
   const firstTurn = next[0]?.turn ?? null;
   const win = next.filter((c, i) => i < REREAD_WINDOW || (firstTurn !== null && c.turn === firstTurn));
-  return win.some((c) => c.tool === "read_opening" || c.text.includes(COMPACTED_OPENING_CUE)) ? "yes" : "no";
+  return win.some((c) => {
+    const readPath = asRecord(c.args)?.path;
+    return (
+      c.tool === "read_opening" ||
+      c.text.includes(COMPACTED_OPENING_CUE) ||
+      (c.tool === "read" && isString(readPath) && /(?:^|\/)opening\.md$/u.test(readPath))
+    );
+  })
+    ? "yes"
+    : "no";
 }
 
 function annotatedCompactions(traces: readonly Traced[]) {

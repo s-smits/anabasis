@@ -18,7 +18,7 @@ import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
 import { ownedBy } from "../kernel/trace.ts";
 import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import { existsSync, mkdirSync, renameSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -74,7 +74,6 @@ import {
   finishTool,
   hasPractice,
   listedPractice,
-  openingTool,
   practiceLeft,
   practiceTool,
   traceTool,
@@ -303,7 +302,11 @@ export async function session(
   return await converse(bench, { host: dirs.host, clock, end }, walled, env);
 }
 
-function openingFor(bench: Bench): string {
+export function writeOpening(home: string, content: string): void {
+  if (home !== "") replaceFile(join(home, "opening.md"), `${content}\n`);
+}
+
+export function openingFor(bench: Bench): string {
   const { request } = bench;
   const recorded = read(request.log, CALL_KINDS);
   const campaign = campaignOf(recorded);
@@ -353,7 +356,6 @@ type CampaignHooks = ReturnType<NonNullable<BuildRequest["campaign"]>>;
 function builderTools(
   bench: Bench,
   baseTools: readonly AgentTool[],
-  readOpening: () => string,
   campaign: CampaignHooks | undefined,
 ): AgentTool[] {
   const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
@@ -364,7 +366,6 @@ function builderTools(
       : []),
     practiceTool(bench),
     traceTool(bench),
-    openingTool(readOpening, bench.modePrompts.opening),
     finishTool(bench, campaign?.unmeasured),
     ...(campaign?.tools ?? []),
   ];
@@ -397,7 +398,7 @@ export async function building(request: BuildRequest) {
     toolTree: join(dirs.home, HOME_TOOL_TREE),
     limits: request.limits,
   };
-  const tools = builderTools(bench, walledTools(bench, wall, "uv"), () => first, campaign);
+  const tools = builderTools(bench, walledTools(bench, wall, "uv"), campaign);
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
     opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
@@ -447,15 +448,7 @@ async function converse(
     compacted = false;
     return `${usedLine(used("during-tools"), limits)}${cue}`;
   };
-  const tools = builderTools(
-    bench,
-    walled(bench),
-    () => {
-      compacted = false;
-      return campaign === undefined ? first : opening();
-    },
-    campaign,
-  ).map((each) => endingWith(each, footer));
+  const tools = builderTools(bench, walled(bench), campaign).map((each) => endingWith(each, footer));
   const halted = () => {
     campaign?.halts?.();
     if (
@@ -468,6 +461,8 @@ async function converse(
     if (bench.halt.signal.aborted) throw new Error("The session has ended at a bound.");
   };
   const started = (await campaign?.start?.()) ?? "";
+  const fullOpening = joinSections(first, started, campaign?.hook());
+  writeOpening(bench.home, fullOpening);
   const sat = await runAgent({
     models: request.models,
     home: join(host, "model"),
@@ -476,7 +471,7 @@ async function converse(
     model,
     effort: request.effort,
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: request.resumeWith ?? joinSections(first, started, campaign?.hook()),
+    opening: request.resumeWith ?? fullOpening,
     tools,
     ...keyIfDefined("env", env),
     trace: { log, of: "build" },

@@ -272,7 +272,6 @@ async function play(
     });
     const docs = installedDocs(harness.toolTree);
     const prompt = systemPrompt({
-      tools: defined,
       home: dirs.home,
       guide: harness.guide,
       wallSeconds: limits.wallSeconds,

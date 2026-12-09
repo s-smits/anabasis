@@ -5,9 +5,8 @@ import type { Contract } from "../src/kernel/contract.ts";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { openDesk, publicResource, submitTool } from "../src/tools/answer.ts";
-import { codingTools } from "../src/tools/coding.ts";
-import { type CommandSandbox, type NetworkReach, solveDirs } from "../src/tools/command.ts";
+import { publicResource } from "../src/tools/answer.ts";
+import type { NetworkReach } from "../src/tools/command.ts";
 import { firstTurn, seedHome, systemPrompt, taskFiles, type Told } from "../src/solver/prompt.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 
@@ -19,15 +18,7 @@ const CONTRACT: Contract = {
 };
 const HOME = "/scratch/solve-s1/home";
 
-const wall: CommandSandbox = {
-  // SAFETY: no command runs in these tests, so the policy is never read.
-  base: undefined as never,
-  dirs: { ...solveDirs("s1"), home: HOME },
-  toolTree: null,
-  limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 },
-};
 const TOLD: Told = {
-  tools: [...codingTools(wall, ["read", "bash", "edit", "write"]), submitTool(openDesk(), CONTRACT)],
   home: HOME,
   guide: null,
   wallSeconds: 7200,
@@ -57,7 +48,7 @@ describe("the solver's system prompt", () => {
     expect(told("unreached")).not.toMatch(/\buv\b|\bpip\b/u);
   });
 
-  it("states the role, tools, duty, working directory and wall facts under the Starter", () => {
+  it("states the role, duty, working directory and wall facts without duplicating tool schemas or micro-rules", () => {
     const prompt = systemPrompt(TOLD);
     expect(prompt).toContain("coding assistant operating inside pi");
     for (const fact of ["answer.json", "public/answer-format.json", "public/task.json", "120 minutes"]) {
@@ -68,45 +59,9 @@ describe("the solver's system prompt", () => {
     expect(prompt).toContain("$TMPDIR");
     expect(prompt).toContain("Commands have network access");
     expect(commandLimits(prompt)).toEqual([300, 900, 60]);
-    for (const { name, description } of TOLD.tools) expect(prompt).toContain(`- ${name}: ${description}`);
-    expect(prompt).toContain("matched against the original file, not after earlier edits are applied");
-    expect(prompt).toContain("as small as possible while still being unique");
-    // The edit rules leave to pi's edit description what it states: unique, non-overlapping matches,
-    // nearby changes merged, and no unchanged padding.
-    const edit = TOLD.tools.find(({ name }) => name === "edit")?.description ?? "";
-    for (const fact of [
-      "unique, non-overlapping region",
-      "merge them into one edit",
-      "large unchanged regions",
-    ]) {
-      expect(edit).toContain(fact);
-    }
-    expect(prompt).toContain("Use write only for new files or complete rewrites");
-  });
-
-  it("lists every tool by its own description in one line and selects the rules with the tools", () => {
-    const { 0: read, 1: bash, 4: submit } = TOLD.tools;
-    if (read === undefined || bash === undefined || submit === undefined) {
-      throw new Error("the starter's tools");
-    }
-    const advisor = { ...read, name: "screen_design", description: "Screen a design." };
-    const lister = {
-      ...advisor,
-      name: "list_staff",
-      description: "List this task's staff.\nInclude their hours.",
-    };
-    const prompt = systemPrompt({ ...TOLD, tools: [bash, advisor, lister, submit] });
-    expect(prompt).toContain(`- bash: ${bash.description}`);
-    expect(prompt).toContain("- screen_design: Screen a design.");
-    expect(prompt).toContain("- list_staff: List this task's staff. Include their hours.");
-    expect(prompt).toContain(`- submit: ${submit.description}`);
-    expect(prompt).toContain("Use bash for file operations");
-    expect(prompt).toContain("Be concise");
-    expect(prompt).toContain("Show file paths");
-    expect(prompt).not.toContain("Use read");
-    expect(prompt).not.toContain("edits[].oldText");
-    expect(prompt).not.toContain("Use write");
-    expect(systemPrompt({ ...TOLD, tools: [] })).not.toContain("Use bash");
+    expect(prompt).not.toContain("<tools>");
+    expect(prompt).not.toContain("<rules>");
+    expect(prompt).not.toContain("instead of cat or sed");
   });
 
   it("states the command limits and the installed programs as the host has them", () => {

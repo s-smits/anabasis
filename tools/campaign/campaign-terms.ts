@@ -574,8 +574,8 @@ export function selectComparison(input: {
   if (starterOwed(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
     const nextStep =
       examiningSession === null
-        ? "Call examine to write more post-promotion tasks before comparing."
-        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing.`;
+        ? "More post-promotion tasks are needed before comparing."
+        : `Examiner session ${examiningSession} is still writing post-promotion tasks.`;
     return {
       refused: `The promoted reference still owes a starter comparison before another candidate can be compared. ${nextStep}`,
       needsTasks: true,
@@ -606,8 +606,8 @@ export function selectComparison(input: {
   if (hasExaminer && supplyRun(events, plan) < plan.patience) {
     const nextStep =
       examiningSession === null
-        ? "Call examine to hold out fresh tasks before comparing another candidate."
-        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing another candidate.`;
+        ? "Fresh tasks are needed before comparing another candidate."
+        : `Examiner session ${examiningSession} is still writing tasks.`;
     if (decided.move === "examine" && decided.code === "no-room") {
       const room = headroomStatus(events, reference);
       if (room !== "room") {

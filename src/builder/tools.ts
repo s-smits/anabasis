@@ -40,7 +40,7 @@ import {
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isFunction, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
 import { mean } from "../meta/tally.ts";
@@ -762,22 +762,6 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
 }
 
 export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
-
-export const openingTool = (opening: string | (() => string), description: string): AgentTool =>
-  tool({
-    name: "read_opening",
-    description,
-    parameters: Type.Object({}),
-    execute: async () => text(isFunction(opening) ? opening() : opening),
-  });
-
-export const waitTool = (description: string, next: () => Promise<string>): AgentTool =>
-  tool({
-    name: "wait",
-    description,
-    parameters: Type.Object({}),
-    execute: async () => text(await next()),
-  });
 
 export function endingWith(each: AgentTool, line: (id: string) => string): AgentTool {
   return {

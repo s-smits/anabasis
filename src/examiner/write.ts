@@ -7,22 +7,15 @@ import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-fi
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { activePromotionAt, poolOf } from "../kernel/reports.ts";
-import {
-  append,
-  CALL_KINDS,
-  type EventKind,
-  eventsOf,
-  type LogEvent,
-  read,
-  TRACE_KINDS,
-} from "../kernel/log.ts";
+import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import { objectiveOf, scoresOf, type Task, type Verdict, type Verifier } from "../kernel/verify.ts";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
+import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -31,7 +24,7 @@ import { ending, text, tool } from "../tools/answer.ts";
 import { TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { taskHistory, measured } from "./record.ts";
-import { readReviews } from "./reviews.ts";
+import { reviewsOf } from "./reviews.ts";
 import { fromHome, type Walls } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
@@ -253,26 +246,6 @@ function proposeTool(desk: Desk): AgentTool {
   );
 }
 
-function exampleTool(tasks: () => readonly Task[]): AgentTool {
-  return tool({
-    name: "read_example",
-    description:
-      "Return one task whole: its family, its public input and its hidden values. It serves the exam's tasks and every instance proposed in this campaign, this session's and those a gate refused among them.",
-    parameters: Type.Object({
-      task: Type.String({ description: "A task's or a draft's id." }),
-    }),
-    execute: async (args) => {
-      const examples = new Map(tasks().map((task) => [task.taskId, task]));
-      const example = examples.get(args.task);
-      if (example === undefined) {
-        throw new Error(`${args.task} is not one of the tasks: ${[...examples.keys()].join(", ")}`);
-      }
-      const { taskId, family, publicInput, hidden } = example;
-      return text(capturedJsonStringify({ taskId, family, publicInput, hidden }));
-    },
-  });
-}
-
 function retireTool(desk: Desk): AgentTool {
   return tool({
     name: "retire_tasks",
@@ -342,34 +315,6 @@ function retireTool(desk: Desk): AgentTool {
         ].join("\n"),
       );
     },
-  });
-}
-
-function reviewsTool(desk: Desk): AgentTool {
-  return tool({
-    name: "read_reviews",
-    description:
-      "Read reported Reviewer outputs for this campaign (newest first): pairwise judge votes per criterion, rejection audit rulings and probe summaries, and draft audit history. Unfinished comparisons are omitted, and internal solve/harness identifiers and raw answer patches are stripped.",
-    parameters: Type.Object(
-      {
-        source: Type.Optional(
-          Type.Union([Type.Literal("pair"), Type.Literal("finding"), Type.Literal("draft")], {
-            description: "Restrict to pairwise judge votes, rejection findings, or draft audits.",
-          }),
-        ),
-        outcome: Type.Optional(
-          Type.String({
-            description:
-              "Filter by ruling, verdict, or flag (solver-fail, check-defect, unclear, disagreed, holistic-oppose, incomplete, skipped).",
-          }),
-        ),
-        limit: Type.Optional(
-          Type.Integer({ minimum: 1, maximum: 20, description: "Most records returned (default 10)." }),
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    execute: async (args) => text(readReviews(desk.request.log, args)),
   });
 }
 
@@ -469,20 +414,40 @@ export function writing(
 ) {
   const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
+  const syncHome = (
+    asked: Terms,
+    events: readonly LogEvent[],
+    history: ReturnType<typeof taskHistory>,
+    opening: string,
+  ) => {
+    if (home === undefined) return;
+    replaceFile(join(home, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
+    replaceFile(join(home, "reviews.json"), `${capturedJsonStringify(reviewsOf(events), null, 2)}\n`);
+    replaceFile(join(home, "opening.md"), `${opening}\n`);
+    const tasksDir = join(home, "tasks");
+    rmSync(tasksDir, { recursive: true, force: true });
+    mkdirSync(tasksDir, { recursive: true });
+    const allTasks = new Map(
+      [...asked.tasks, ...writtenTasks(events)].map((task) => [task.taskId, task] as const),
+    );
+    for (const { taskId, family, publicInput, hidden } of allTasks.values()) {
+      if (!isSafePathSegment(taskId)) continue;
+      writeFileSync(
+        join(tasksDir, `${taskId}.json`),
+        `${capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2)}\n`,
+      );
+    }
+  };
   const openedOn = (asked: Terms, events: readonly LogEvent[]) => {
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
     const history = taskHistory(events, tasks);
-    if (home !== undefined) {
-      const fresh = mkdtempSync(join(home, ".metrics-"));
-      writeFileSync(join(fresh, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
-      renameSync(join(fresh, "metrics.json"), join(home, "metrics.json"));
-      rmSync(fresh, { recursive: true });
-    }
-    return firstMessage(asked.contract, asked.checks, history, asked.limits, {
+    const opening = firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
     });
+    syncHome(asked, events, history, opening);
+    return opening;
   };
   let told = openedOn(request, before);
   const desk: Desk = {
@@ -523,13 +488,7 @@ export function writing(
         engines: (walls?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
       };
     },
-    tools: [
-      proposeTool(desk),
-      retireTool(desk),
-      exampleTool(() => [...writtenTasks(read(desk.request.log, TRACE_KINDS)), ...desk.request.tasks]),
-      reviewsTool(desk),
-      ...(verify === null ? [] : [tryTool(desk, verify)]),
-    ],
+    tools: [proposeTool(desk), retireTool(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],
     enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
     nudge: "Propose further tasks",
     finish: "End the session, with a sentence or two for the log on what you wrote.",

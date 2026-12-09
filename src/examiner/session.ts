@@ -2,7 +2,8 @@ import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earen
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
-import { COMPACTED_OPENING_CUE, endingWith, openingTool } from "../builder/tools.ts";
+import { COMPACTED_OPENING_CUE, endingWith } from "../builder/tools.ts";
+import { replaceFile } from "../meta/filesystem.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
@@ -79,9 +80,6 @@ interface Said {
   note: string | null;
   environmentNotes?: readonly string[];
 }
-
-const REREAD =
-  "The session's opening message as it read when the host last asked: the record of the campaign's tasks and the limits of that ask. Read it after your context was compacted.";
 
 const ENDINGS = ["stands", "finished", "supplied", "killed", "wall", "crashed", "turns"] as const;
 function withinBudget(log: string, spent: AbortController): boolean {
@@ -222,11 +220,13 @@ async function examining(
       delete said.environmentNotes;
       clock = clocked();
       const woken = asking(next);
+      if (walls !== undefined) replaceFile(join(walls.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
       start();
       next.opened?.();
       return woken;
     };
     const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action), rest);
+    if (walls !== undefined) replaceFile(join(walls.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
     start();
     request.opened?.();
     let lastCall: string | undefined;
@@ -241,12 +241,8 @@ async function examining(
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
     const shell = await examinerShell(walls?.shell, mode.enters);
-    const reread = openingTool(() => {
-      compacted = false;
-      return mode.opening;
-    }, REREAD);
     const tools = [
-      ...[...mode.tools, ...shell, reread].map((each) => endingWith(each, used)),
+      ...[...mode.tools, ...shell].map((each) => endingWith(each, used)),
       finishTool(mode, said, rest),
     ].map((each) =>
       guardAsk(each, () => {

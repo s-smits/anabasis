@@ -201,7 +201,6 @@ async function solve(ask: Asked) {
       ? ""
       : `\n- Programs this harness installed run by name: ${listedPrograms(visiblePrograms)}.`;
   const prompt = promptEnvelope({
-    tools: defined,
     home: cwd,
     guide: harness.guide,
     addendum: duty(ask, harness.guide),

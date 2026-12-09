@@ -1,12 +1,13 @@
 import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOLS_SPEC_FILE, TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { sha256, sha256OfFile } from "../meta/digest.ts";
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "../meta/filesystem.ts";
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isRecord, isString } from "../meta/json-shape.ts";
 import { join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
+import { CODING_TOOLS } from "../tools/coding.ts";
 import { portableGuide } from "./starter.ts";
 
 export interface Harness {
@@ -18,6 +19,7 @@ export interface Harness {
 
 const NO_TOOLS_MODULE =
   "// @bun\n\nvar createDomainHarness = () => ({\n  tools: []\n});\nexport {\n  createDomainHarness\n};\n";
+const DEFAULT_SPEC = { presets: [...CODING_TOOLS], tools: [] };
 const FILE_HASH_CAP = 50_000;
 const RACY_MS = 2000;
 const FILE_HASHES = new Map<string, string>();
@@ -25,6 +27,11 @@ const TREES = new Map<string, { stamp: string; content: ReturnType<typeof treeCo
 
 export async function openHarness(dir: string): Promise<Harness> {
   const root = realpathSync(dir);
+  const hasAgent = statSync(join(dir, AGENT_DIR), { throwIfNoEntry: false })?.isDirectory() === true;
+  const hasTree = lstatSync(join(dir, TOOL_TREE_DIR), { throwIfNoEntry: false }) !== undefined;
+  if (!hasAgent && !hasTree) {
+    throw new Error(`${dir} holds neither ${AGENT_DIR} nor ${TOOL_TREE_DIR}`);
+  }
   const guideName = `${AGENT_DIR}${GUIDE_FILE}`;
   for (const name of [guideName, TOOLS_SPEC_FILE]) {
     const file = join(dir, name);
@@ -34,7 +41,8 @@ export async function openHarness(dir: string): Promise<Harness> {
   }
   const guideFile = join(dir, guideName);
   const guide = existsSync(guideFile) ? await Bun.file(guideFile).text() : null;
-  const spec = capturedJsonParse(await Bun.file(join(dir, TOOLS_SPEC_FILE)).text());
+  const specFile = join(dir, TOOLS_SPEC_FILE);
+  const spec = existsSync(specFile) ? capturedJsonParse(await Bun.file(specFile).text()) : DEFAULT_SPEC;
   const fields = asRecord(spec);
   const presets = Array.isArray(fields?.presets) && fields.presets.every(isString) ? fields.presets : null;
   const declared = Array.isArray(fields?.tools) ? fields.tools : null;

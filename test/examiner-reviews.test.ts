@@ -1,17 +1,17 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { taskHistory } from "../src/examiner/record.ts";
-import { readReviews, reviewInventoryLine } from "../src/examiner/reviews.ts";
-import { examine } from "../src/examiner/session.ts";
+import { reviewInventoryLine, reviewsOf } from "../src/examiner/reviews.ts";
+import { writing } from "../src/examiner/write.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { call, condition, finish, seat, sweep } from "./helpers/examiner-seat.ts";
+import { condition, finish, seat, sweep } from "./helpers/examiner-seat.ts";
 
 const ROOTS: string[] = [];
 afterAll(() => {
@@ -273,9 +273,10 @@ describe("Examiner review projection (read_reviews)", () => {
     });
     log.report("c-1", HARNESS_OLD, HARNESS_FRESH, ["v-t-1", "v-t-2"], { "s-fail-1": "solver-fail" });
 
-    const all = readReviews(log.file());
+    const reviews = reviewsOf(log.events);
+    const all = reviews.map(({ text }) => text).join("\n\n");
+    expect(reviews).toHaveLength(7);
     const shown = [
-      "Showing 1-7 of 7 matching review records",
       "[pair] c-1 | task=t-1 | cross | judge-gap=1 holistic-gap=1 (opposed)",
       "check=check-unseen-primary",
       "extracts: 4 files (1 empty, 1 faults, 2 truncated)",
@@ -313,18 +314,26 @@ describe("Examiner review projection (read_reviews)", () => {
     ]) {
       expect([forbidden, all.includes(forbidden)]).toEqual([forbidden, false]);
     }
-    const filtered: readonly [Parameters<typeof readReviews>[1], string][] = [
-      [{ source: "pair", outcome: "holistic-oppose" }, "Showing 1-1 of 1"],
-      [{ source: "pair", outcome: "disagreed" }, "| mirror |"],
-      [{ source: "finding", outcome: "solver-fail" }, "standing=solver-fail"],
-      [
-        { source: "finding", outcome: "check-defect" },
-        "No review records match (source=finding, outcome=check-defect).",
-      ],
-      [{ source: "draft", outcome: "skipped" }, "draft audit skipped"],
-      [{ source: "draft", limit: 1 }, "Showing 1-1 of 2"],
-    ];
-    for (const [query, expected] of filtered) expect(readReviews(log.file(), query)).toContain(expected);
+    expect(reviews.filter((r) => r.source === "pair" && r.outcomes.includes("holistic-oppose"))).toHaveLength(
+      1,
+    );
+    expect(reviews.find((r) => r.source === "pair" && r.outcomes.includes("disagreed"))?.text).toContain(
+      "| mirror |",
+    );
+    expect(
+      reviews.some(
+        (r) =>
+          r.source === "finding" &&
+          r.outcomes.includes("solver-fail") &&
+          r.text.includes("standing=solver-fail"),
+      ),
+    ).toBe(true);
+    expect(reviews.filter((r) => r.source === "finding" && r.outcomes.includes("check-defect"))).toHaveLength(
+      0,
+    );
+    expect(reviews.find((r) => r.source === "draft" && r.outcomes.includes("skipped"))?.text).toContain(
+      "draft audit skipped",
+    );
     log.add("referee.finding", {
       solve: "s-orphan-without-start",
       task: "t-2",
@@ -332,7 +341,11 @@ describe("Examiner review projection (read_reviews)", () => {
       check: "check-orphan",
       reason: "orphan truncated finding",
     });
-    expect(readReviews(log.file())).not.toContain("check-orphan");
+    expect(
+      reviewsOf(log.events)
+        .map(({ text }) => text)
+        .join("\n"),
+    ).not.toContain("check-orphan");
   });
 
   it("is byte-identical under perturbations of stripped identifiers, raw probe payloads, and A/B arm mapping", () => {
@@ -394,7 +407,7 @@ describe("Examiner review projection (read_reviews)", () => {
         ],
       });
       log.report("c-1", variant.harnessOld, variant.harnessFresh, ["v-t-1"]);
-      return readReviews(log.file());
+      return JSON.stringify(reviewsOf(log.events));
     };
 
     const baseline = build({
@@ -434,11 +447,10 @@ describe("Examiner review projection (read_reviews)", () => {
         probeRows: [],
       });
     }
-    const file = big.file();
-    expect(readReviews(file)).toContain("Showing 1-10 of 20 matching review records");
-    const two = readReviews(file, { limit: 2 });
-    expect(two).toContain("Showing 1-2 of 20");
-    expect(two.indexOf("[draft] d-big-20 ")).toBeLessThan(two.indexOf("[draft] d-big-19 "));
+    const all = reviewsOf(big.events);
+    expect(all).toHaveLength(20);
+    expect(all[0]?.text).toContain("[draft] d-big-20 ");
+    expect(all[1]?.text).toContain("[draft] d-big-19 ");
   });
 
   it("summarises cross-arm review telemetry on taskHistory lines and omits practice and mirror pairs", () => {
@@ -534,7 +546,9 @@ describe("Examiner review projection (read_reviews)", () => {
     });
     log.report("c-1", HARNESS_OLD, HARNESS_FRESH, ["v-graded", "v-tied"]);
 
-    const halfzero = readReviews(log.file(), { limit: 20 });
+    const halfzero = reviewsOf(log.events)
+      .map(({ text }) => text)
+      .join("\n\n");
     expect(halfzero).toContain("task=halfzero | cross | judge-gap=0 holistic-gap=1 (tie)");
     expect(halfzero).toContain("clarity: tie, swap-consistent, holistic=tie");
 
@@ -545,7 +559,7 @@ describe("Examiner review projection (read_reviews)", () => {
     const allLines = told.groups.flatMap((group) => group.lines);
     expect(allLines.find((line) => line.startsWith("prac "))).toBe("prac (fixture)");
     expect(told.reviews).toBe(
-      "Reported reviews in read_reviews (newest first): 8 pairs (1 swap-disagreed, 1 holistic-opposed).",
+      "Reported reviews in reviews.json (newest first): 8 pairs (1 swap-disagreed, 1 holistic-opposed).",
     );
     expect(reviewInventoryLine([])).toBeNull();
   });
@@ -582,22 +596,19 @@ describe("Examiner review projection (read_reviews)", () => {
       scored: { differences: [] },
       noise: null,
     });
-    const out = readReviews(log.file());
+    const out = reviewsOf(log.events)
+      .map(({ text }) => text)
+      .join("\n\n");
     expect(out.indexOf("[finding] c-1")).toBeLessThan(out.indexOf("[draft] d-1"));
     const told = taskHistory(log.events, [{ taskId: "t-1", family: "fixture" }]);
     expect(told.stood).toContain("Comparison stopped on check defects.");
     expect(told.reviews).toBe(
-      "Reported reviews in read_reviews (newest first): 1 finding (1 check-defect), 1 draft audit.",
+      "Reported reviews in reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.",
     );
   });
 
-  it("exposes read_reviews inside live Examiner writing sessions and refuses unknown fields", async () => {
-    const s = seat("write", [
-      call("read_reviews", { source: "draft" }),
-      call("read_reviews", { query: "probes" }),
-      finish,
-      finish,
-    ]);
+  it("writes blinded reviews.json into Examiner home and retires read_reviews", async () => {
+    const s = seat("write", [finish, finish]);
     append(s.log, "referee.draft", {
       session: "d-1",
       pass: 1,
@@ -606,12 +617,14 @@ describe("Examiner review projection (read_reviews)", () => {
       findings: [],
       probeRows: [],
     });
-    append(s.log, "solve.call", { solve: "s-noise", tool: "bash", args: { command: "echo hi" }, text: "hi" });
-    await examine(s.request);
-    const [reviewCall, stale] = s.of("exam.call").filter((entry) => entry.tool === "read_reviews");
-    expect(reviewCall?.isError).toBe(false);
-    expect(isString(reviewCall?.text) && reviewCall.text).toContain("All code and judge probes checked out.");
-    expect(stale?.isError).toBe(true);
-    expect(isString(stale?.text) && stale.text).toContain("query: unknown field");
+    const home = mkdtempSync(join(tmpdir(), "ana-exam-reviews-home-"));
+    try {
+      const mode = writing(s.request, undefined, { home });
+      expect(mode.tools.map(({ name }) => name)).not.toContain("read_reviews");
+      const raw = readFileSync(join(home, "reviews.json"), "utf8");
+      expect(raw).toContain("All code and judge probes checked out.");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

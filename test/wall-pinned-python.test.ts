@@ -1,6 +1,3 @@
-// The Python `bun run runs sync` keeps on a host is the first `python3` a seat's command finds, and the
-// home it lies in stays closed. Each case is a child with its own home, since the wall reads the home
-// as a process starts; the pin is a stand-in.
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,

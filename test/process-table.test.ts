@@ -1,6 +1,3 @@
-// Darwin's process table as libproc reads it (`src/meta/process-table.ts`): a process's working
-// directory and program by their real paths, its parent and group, and a program removed after it
-// started, which `proc_pidpath` no longer names, still named by its first mapped region.
 import { describe, expect, it } from "bun:test";
 import {
   chmodSync,

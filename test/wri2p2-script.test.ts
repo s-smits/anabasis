@@ -1,6 +1,3 @@
-// WRI2P2's driver reads each run's per-promotion decision point (1..4) and ceiling (5),
-// ablation pauses, 4-comparison / 12h / all-tied triggers, domain circuit breakers,
-// 1-2 compartment PR plans, in-place predictions/<run>.md ledgers, and until.ts :next.
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   deferredBy,
@@ -71,7 +68,6 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
     }
     const tied = rowOf(live, [opening(), reported(2, 0, 0, 8)], now);
     expect(triggerOf(tied)).toBe("all tasks tied in comparison");
-    // A live run is timed to now, so one in a long wait still reaches the hours.
     expect(triggerOf(rowOf(live, short, OPENED + 13 * HOUR))).toBe("13.0 h since opening");
   });
 
@@ -187,7 +183,6 @@ describe("a run's step at promotions 1..5 and exact-count deferredBy", () => {
 
 describe("the clock trigger", () => {
   it("says the second a live run's clock trigger turns, which a timer set to the minute would miss", () => {
-    // Opened 46.5 s past the minute: at twelve hours past that minute the trigger has not turned.
     const opened = [event(46.5 / 3600, "campaign.opened")];
     const minute = OPENED + 12 * HOUR;
     const early = rowOf({ name: "r1", host: "here", live: true }, opened, minute);
@@ -444,7 +439,6 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
     );
     const child = "## Carried\n- parent-run:P1\n";
     expect(carryOf(child, [parent])).toEqual({ owed: ["parent-run:P1"], missing: [] });
-    // Hostile: omitting non-opposed P1 is still caught as missing.
     expect(carryOf("## Carried\n", [parent])).toEqual({
       owed: ["parent-run:P1"],
       missing: ["parent-run:P1"],
@@ -468,7 +462,6 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     expect(l1.said.join("\n")).toContain("⚠ decision point, 1 promotion:");
     expect(l1.seen.due).toBe("1 promotion");
 
-    // Repeating at same promotion emits no duplicate due warning.
     const l1Repeat = pulse(run, e1, life, l1.seen, { now: OPENED + 3 * HOUR });
     expect(l1Repeat.said.join("\n")).not.toContain("decision point");
 
@@ -527,7 +520,6 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     });
     const nextOut = await new Response(nextHit.stdout).text();
     expect(await nextHit.exited).toBe(0);
-    // `:next` targeted 2 promotions (initial 1 + 1), so the existing 1 promotion did not satisfy it.
     expect(nextOut).toContain("reached an ending before any bound; 1 harness.promoted");
 
     const ablatedLog = join(dir, "ablated.jsonl");

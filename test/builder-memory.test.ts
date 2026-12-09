@@ -1,5 +1,3 @@
-// A session's notes are kept in its own campaign's store and open the sessions after it, newest
-// first and bounded; another campaign's notes, a link and a session the log did not start never do.
 import { describe, expect, it } from "bun:test";
 import { builderMemoryBlock, keepMemory, MEMORY_FILE, MEMORY_LIMIT } from "../src/builder/memory.ts";
 import {
@@ -46,8 +44,6 @@ describe("the notes a campaign keeps", () => {
     expect(builderMemoryBlock(one.root, ["b-1"])).toContain("one: units are kN");
     expect(builderMemoryBlock(one.root, ["b-1"])).not.toContain("other:");
     expect(builderMemoryBlock(other.root, ["b-1"])).not.toContain("one:");
-    // Only the sessions the campaign's log started before this one are read: a folder no listed session
-    // names, such as a later or foreign session's, is not.
     one.end("b-9", "not of this opening\n");
     expect(builderMemoryBlock(one.root, ["b-1"])).not.toContain("not of this opening");
   });
@@ -108,7 +104,6 @@ describe("the notes a campaign keeps", () => {
     symlinkSync(join(outside, "hidden.json"), join(home, MEMORY_FILE));
     keepMemory(home, root, "b-1");
     expect(existsSync(join(root, "b-1"))).toBe(false);
-    // A link inside a kept folder, or a kept folder that is itself a link, is read no further.
     mkdirSync(join(root, "b-2"), { recursive: true });
     symlinkSync(join(outside, "hidden.json"), join(root, "b-2", MEMORY_FILE));
     symlinkSync(outside, join(root, "b-3"));

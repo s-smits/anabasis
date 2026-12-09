@@ -1,8 +1,3 @@
-/**
- * What fixes a JobBench comparison's terms and reads its result: a draw from unread professions,
- * sides no reader can name, terms written once, an A/A beside each reading, and a further judging
- * with no rollout. No model is called.
- */
 import { afterAll, describe, expect, it } from "bun:test";
 import { chmodSync } from "node:fs";
 import {
@@ -438,10 +433,6 @@ describe("a derived tree", () => {
   });
 });
 
-/**
- * The whole path on stand-ins: `claude` writes one report and bills half a dollar, and the judge
- * takes the benchmark's rubric file.
- */
 describe("a comparison run through the scorer, on stand-ins", () => {
   const COMPARE = new URL("../studies/harness2/compare.ts", import.meta.url).pathname;
   const place = join(root, "whole");

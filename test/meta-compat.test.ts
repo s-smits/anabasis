@@ -38,8 +38,6 @@ describe("owned runtime value types", () => {
 });
 
 describe("isObject", () => {
-  // `typeof null` is "object", so a predicate without this exclusion asks each caller to add `value !==
-  // null`, and callers that forget throw a TypeError on null.
   it("excludes null while admitting every other object", () => {
     for (const value of [null, undefined, "", 0]) expect(isObject(value)).toBe(false);
     for (const value of [{}, [], new Date(0)]) expect(isObject(value)).toBe(true);

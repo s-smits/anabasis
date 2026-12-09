@@ -1,8 +1,3 @@
-// A solve's ending, read from what an attempt left, in every order the runner settles it; then solves
-// end to end on the faux provider under the real command wall: trace and meter read back from the log,
-// the hidden value reaching nothing the solver reads, the Starter with pi's file tools, host limits
-// over the harness's, no answer, reruns of a failed turn and of moved files, and a stop on the
-// verifier's non-result.
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   createModels,
@@ -330,7 +325,6 @@ describe.concurrent("a solve's ending precedence", () => {
     const all = { crash: "the model process died", moved: true, submitted: { answer: "42" } };
     expect(await attemptEnding(all, { kill })).toMatchObject({ kind: "killed" });
     expect(await attemptEnding(all)).toMatchObject({ kind: "moved-files" });
-    // Once the host holds the answer, what failed after it is cleanup and voids nothing.
     expect(await attemptEnding({ ...all, moved: false })).toEqual({ outcome: "pass" });
     expect(
       await attemptEnding({ submitted: { answer: "42" }, wallEnded: true, flagged: "malformed" }),
@@ -488,21 +482,16 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     for (const fact of ["t-1", "fixture", "base"]) expect(looked).toContain(fact);
     expect(looked.match(/\b\d+:\d\d\b/g)).toEqual([expect.stringMatching(/^0:\d\d$/), "10:00"]);
     const [done] = finished();
-    // Five model turns answered one prompt: the two are counted apart, and a budget is read from its
-    // own count (`src/kernel/compare.ts`).
     expect(done?.data.turns).toBe(5);
     expect(done?.data.prompts).toBe(1);
     expect(done?.data.billed).toBeGreaterThan(0);
     expect(done?.data.harness).toMatch(/^[0-9a-f]{64}$/);
-    // A solve's end holds no CPU figure: the meter reads zero under Bubblewrap.
     expect(done?.data).not.toHaveProperty("cpu");
     const record = (kind: string) => events().find((event) => event.kind === kind)?.data;
     expect(record("solve.started")?.condition).toBe("c-fixture");
     expect(record("solve.started")).not.toHaveProperty("comparison");
     expect(record("verdict")?.answer).toEqual({ answer: "42" });
 
-    // The hidden value reaches nothing the solver reads: the prompt, the tool rows, every tool result,
-    // and its home.
     expect(sent.join("\n")).not.toContain(CANARY);
     expect(sent[0]).not.toContain("Role: ");
     expect(sent[0]).toContain("answer.json");
@@ -645,8 +634,6 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
   }, 120_000);
 
   it.concurrent("cuts a command before the solve's end, so the solver can still answer", async () => {
-    // A 48-second solve reserves six seconds for an answer after its command is cut; at 24 and three, a
-    // gate on a loaded host could end it before its answer.
     const long = fauxAssistantMessage(
       fauxToolCall("bash", { command: "echo began; sleep 50", timeout: 60 }),
       toolUse,
@@ -774,8 +761,6 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
   }, 120_000);
 
   it.concurrent("reruns a solve that rewrote a harness file under its old size and time", async () => {
-    // `cp -p` and `tar` put the modification time back, so the stamp holds each file's change time too
-    // (`treeStamp`), or this rewrite would go unseen.
     let harness = "";
     const move: FauxResponseStep = () => {
       const guide = join(harness, "agent", "BUILT_AGENTS.md");

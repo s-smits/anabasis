@@ -1,7 +1,3 @@
-/**
- * Route matching for Claude Code and Codex inputs, once-per-session delivery, silence for unrelated
- * calls and a clean exit on unreadable input.
- */
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { isRecord, isString } from "../src/meta/json-shape.ts";
@@ -115,7 +111,6 @@ describe("the hook", () => {
 
   it("exits successfully on unreadable input and stores no state for unsafe session ids", () => {
     expect(hook("{ torn")).toEqual({ status: 0, said: "" });
-    // A session id that could name a path keeps no state: the area is said each time.
     const astray = { session_id: "../../etc", tool_input: { command: "git push" } };
     expect(hook(astray).said).toContain("stack-pr");
     expect(hook(astray).said).toContain("stack-pr");

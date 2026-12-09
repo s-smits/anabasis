@@ -1,5 +1,3 @@
-// A value given by `from_file` from a writing session's home to `try_answer`: what it reads, and the
-// paths and texts it refuses.
 import { afterAll, describe, expect, it } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { writing } from "../src/examiner/write.ts";
@@ -32,7 +30,6 @@ describe("a value given from a file in the Examiner's home", () => {
   afterAll(() => {
     for (const dir of [home, outside]) rmSync(dir, { recursive: true, force: true });
   });
-  // An instance of about 50 KB, the size a jobstat Examiner wrote with a program of its own.
   const large = {
     ...spelled(7),
     public_input: { base: 7, rows: Array.from({ length: 10_000 }, (_, n) => n * 1.5) },
@@ -57,8 +54,6 @@ describe("a value given from a file in the Examiner's home", () => {
       join(home, "misshapen.json"),
       JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
     );
-    // pi checks a call's arguments against the tool's schema once they are prepared, so the file is
-    // read before that check, which would otherwise refuse it in place of the list.
     const byFile = { ...large, answer: ANSWER, files: { from_file: "files.json" } };
     const tool = trying();
     const check = (args: JsonObject) => {

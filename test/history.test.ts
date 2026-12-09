@@ -1,5 +1,3 @@
-// A person's wrong label must remove a passing answer from the exam side's valid examples.
-// acceptedAnswers would otherwise read only the checker's verdict.
 import { expect, it } from "bun:test";
 import { acceptedAnswers, writtenTasks } from "../src/kernel/history.ts";
 import { type TaskPackage, taskVersion } from "../src/kernel/task.ts";

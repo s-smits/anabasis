@@ -1,12 +1,3 @@
-/**
- * Every `claude` process Harness² starts on JobBench, and the reader of what one wrote: the rollout
- * (`jb_claude_runner.py`, `ClaudeCodeSubstrate.exec_argv` and `exec_env`), the improver session
- * (`Proposer._claude_cli` and `call`) and the stream-json renderer (`render_events`, `summarize`),
- * all Apache-2.0, Google LLC, at 1cfe254 with the fork's Claude Code commits. Local changes: a
- * rollout reports what it billed; the runner's outer wall is left out, since each attempt has its
- * own; no session is served from the audit cache, so every call is a fresh draw; and a timed-out
- * session's whole process group is ended.
- */
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import {
   appendFileSync,
@@ -53,15 +44,8 @@ export interface Reply {
   readonly workspace: string | null;
 }
 
-/**
- * The subtype for a result the API ended in error (a usage or session limit or a provider failure),
- * where `error_max_budget` and `error_max_turns` are the arm's own limits. Scoring reads it as a
- * non-result (`rolloutLog`, `score.ts`), never as the arm's zero.
- */
 export const REFUSED = "refused";
 
-/** `stage` fills the workspace, `argv` writes the trajectory and `seen` reads what the attempt left
- *  (`claudeCode`; `piAgent`, score.ts). */
 export interface Agent {
   readonly stage?: (treeDir: string, workspace: string) => void;
   readonly argv: (ask: Readonly<Record<"prompt" | "treeDir" | "workspace" | "traj", string>>) => string[];
@@ -84,7 +68,6 @@ const IMPROVER_SCRUB = new Set([
   "SLACK_WEBHOOK_URL",
   "JIRA_API_TOKEN",
 ]);
-/** Set when Harness² itself runs inside Claude Code; a child CLI must not inherit them. */
 const NESTED = new Set(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"]);
 const TASK_FOLDER = "task_folder";
 const OBS_TRUNC = 50_000;
@@ -92,7 +75,6 @@ const MAX_CHARS = 8_000_000;
 const ARGS_TRUNC = 2000;
 const ROLLOUT_ATTEMPTS = 2;
 const GRACE_MS = 30_000;
-/** `jb_opencode_runner.PROMPT`, verbatim. */
 const ROLLOUT_PROMPT = `=== TASK FOLDER ===
 {task_folder}
 
@@ -153,7 +135,6 @@ function toolArgs(name: string, input: JsonValue | undefined): string {
   return input === undefined || input === null ? "" : pyDumps(input, { ascii: "raw" });
 }
 
-/** `parse_events`: every JSON line with a string `type`, junk lines tolerated. */
 export function parseEvents(path: string): JsonObject[] {
   const events: JsonObject[] = [];
   for (const raw of splitLines(readFileSync(path, "utf8").replaceAll("\0", ""))) {
@@ -223,7 +204,6 @@ function resultLines(event: JsonObject): string[] {
   return [line, `[ERROR] ${clip(truthy(event.result) ? event.result : event.subtype, 1000)}`];
 }
 
-/** `render_events`: a stream as the tagged lines a later session reads. */
 export function renderEvents(path: string): string {
   let events: JsonObject[];
   try {
@@ -279,10 +259,6 @@ async function exitedWithin(child: Bun.Subprocess, ms: number): Promise<boolean>
   return child.exitCode !== null || child.signalCode !== null;
 }
 
-/**
- * `run_in_group`: on timeout TERM the group, wait out the grace, KILL what is left, and report 124
- * as timeout(1) does.
- */
 export async function inGroup(
   argv: readonly string[],
   options: {
@@ -322,8 +298,6 @@ function stamp(at: Date, form: "file" | "clock"): string {
 
 function claudeCode(claude: Claude): Agent {
   return {
-    // Straight into the workspace: a copy from a staged folder would write each kept link as an
-    // absolute path into a folder deleted before the solve.
     stage: installTree,
     argv: ({ prompt, workspace }) => [
       claude.bin,
@@ -348,11 +322,6 @@ function claudeCode(claude: Claude): Agent {
   };
 }
 
-/**
- * `run_one` behind `execute`: run the agent up to twice (again only when the first was refused or
- * left no deliverable, and did not spend its budget), and copy, never rename, its output to
- * `model_output/<label>`, since the store can be another filesystem. Returns the dollars billed.
- */
 export async function rollout(
   place: RolloutPlace,
   treeDir: string,
@@ -371,8 +340,6 @@ export async function rollout(
   mkdirSync(join(place.store, ".harness2-logs"), { recursive: true });
   const log = (line: string): void => appendFileSync(logFile, `${line}\n`);
   mkdirSync(trajDir, { recursive: true });
-  // The prompt and every command's working directory spell this path, so it names the task alone, never
-  // the arm's label.
   mkdirSync(join(tmpdir(), "hevo_ws_cc"), { recursive: true });
   const workspace = mkdtempSync(join(tmpdir(), "hevo_ws_cc", `${name}_`));
   const output = join(workspace, "output");
@@ -396,8 +363,6 @@ export async function rollout(
       const code = await inGroup(agent.argv({ prompt, treeDir, workspace, traj }), {
         cwd: workspace,
         env: {
-          // Claude Code otherwise opens every prompt with a memory folder of its own, which no
-          // campaign's solver reads.
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
           DISABLE_AUTOUPDATER: "1",
@@ -454,7 +419,6 @@ export class ProposerError extends Error {
   }
 }
 
-/** `_parse_json`: the CLI's one JSON object, tolerating banners and trailing noise around it. */
 function parsePayload(stdout: string): JsonObject {
   const text = pyStrip(stdout);
   if (text === "") return {};
@@ -478,8 +442,6 @@ function parsePayload(stdout: string): JsonObject {
   return { result: text };
 }
 
-/** `_call_fingerprint`: over the label, the mission, the evidence's real path and its bytes, each
- *  part closed by a NUL, so a call's audit files carry Harness²'s own name. */
 export function callKey(label: string, mission: string, contextDir: string): string {
   const parts: (string | Uint8Array)[] = [label, mission, "", realpathSync(contextDir)];
   for (const rel of walkFiles(contextDir, ["__pycache__"])) {

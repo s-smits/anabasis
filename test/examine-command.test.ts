@@ -1,4 +1,3 @@
-// The Examiner command, `tools/eval/examine.ts`, with a scripted session. No paid model runs here.
 import { afterAll, describe, expect, it } from "bun:test";
 import { readdirSync, rmSync } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";

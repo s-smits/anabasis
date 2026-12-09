@@ -1,10 +1,3 @@
-/**
- * The evidence tree an improver session reads, and the only way evidence reaches it
- * (`harness2/core/context.py`, Apache-2.0, Google LLC, at 1cfe254). Evidence is served as files and
- * the mission is a short pointer to them, so nothing is cut to fit a prompt; two tripwires refuse a
- * tree that holds an answer-key path or a grader's verdict. Only what JobBench on Claude Code
- * reaches is ported: deliverables served as contents, no raw assets, JobBench's own leak globs.
- */
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import {
   copyFileSync,
@@ -76,7 +69,6 @@ export function described(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : `Error: ${String(error)}`;
 }
 
-/** `PurePath.suffix`: the last dot of the last component, unless it leads or ends the name. */
 function suffix(rel: string): string {
   const name = basename(rel);
   const dot = name.lastIndexOf(".");
@@ -90,7 +82,6 @@ function leaks(rel: string): boolean {
   });
 }
 
-/** `assert_no_leak_paths`: refuse a tree holding a benchmark-declared answer-key path. */
 export function noLeakPaths(root: string): void {
   const hits = walkFiles(root).filter((rel) => leaks(rel));
   if (hits.length > 0) {
@@ -105,7 +96,6 @@ function around(body: string, marker: string): [number, string] {
   return [where, pyRepr(pySlice(body, Math.max(0, where - 60), where + 120))];
 }
 
-/** `assert_no_grader_verdicts`: refuse a tree holding the grader's output, by name or content. */
 export function noGraderVerdicts(root: string): void {
   const tail =
     "The tripwire in core.context fired -- this is a leak, not a false positive to widen around. Find the read path that produced it.";
@@ -127,7 +117,6 @@ export function noGraderVerdicts(root: string): void {
   }
 }
 
-/** `assert_tree_has_no_grader_verdicts`: the same tripwire on a harness before it is rolled or kept. */
 export function treeHasNoGraderVerdicts(tree: ReadonlyMap<string, string>): void {
   const tail = "files carrying these strings cannot be served as evidence to later tasks";
   for (const rel of [...tree.keys()].toSorted()) {
@@ -181,7 +170,6 @@ function copySource(src: string | null, root: string): number {
   return copied;
 }
 
-/** `_write_rollout`: one rollout's trajectory and deliverables; "" or the failure. */
 function writeRollout(dest: string, run: RunView, evidence: Evidence): string {
   let failure = "";
   try {
@@ -225,7 +213,6 @@ function writeRollout(dest: string, run: RunView, evidence: Evidence): string {
   return failure;
 }
 
-/** `_write_pool`: each candidate's harness, its diff from the tree being edited, and its rollout. */
 function writePool(dest: string, pool: readonly Candidate[], evidence: Evidence): void {
   for (const [label, harnessDir, roll] of pool) {
     const dir = join(dest, "pool", label);

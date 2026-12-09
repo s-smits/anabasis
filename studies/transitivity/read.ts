@@ -1,15 +1,3 @@
-/**
- * The transitivity study's reading of its comparisons (`studies/transitivity/README.md`): each
- * tallied task's score without the bill and as the tree scores it, for the frontier and retained
- * sets apart and together, with the one-sided paired sign-flip test on each, and tasks counted by
- * the epoch each was held out in. Run `bun studies/transitivity/read.ts --log <campaign
- * folder>/log.jsonl --id <comparison> [--id ...]`. The study's predictions are read on the frontier
- * alone and without the bill, which no other reader gives. Every fact is a production owner's:
- * `pairsReported`, `differenceOf`, `wilcoxonP`, `isSignificantTwoSided` and `tasksByEpoch`. The scores
- * with the bill are the differences the report stored, since the tree no longer scores the bill. It
- * prints counts, digests and comparison ids, never a task's content, answer or measure: the log is
- * on the exam side (AGENTS.md, section 5).
- */
 import { tasksByEpoch } from "#src/campaign/climb.ts";
 import { fixedIn } from "#src/campaign/comparison.ts";
 import {
@@ -43,8 +31,6 @@ function tallyLine(scores: readonly number[]): string {
   return `${wlt(scores)}, untied ${String(untied)}, p ${wilcoxonP(scores).toFixed(4)}`;
 }
 
-/** A set's tasks in the order of its differences, each scored again without the bill and with the
- *  bill as stored. */
 function scoredIn(
   set: JsonValue | undefined,
   pairs: ReadonlyMap<string, Paired>,
@@ -82,7 +68,6 @@ function readingOf(events: readonly LogEvent[], log: string, id: string): string
   const noise = asRecord(data.noise)?.differences;
   const level = isNumber(data.level) ? data.level : Number.NaN;
   const named = (value: JsonValue | undefined) => (isString(value) ? value : "?");
-  // A report keeps no retained task it excluded.
   const fixed = fixedIn(events, id)?.tasks ?? [];
   const aaStep = Array.isArray(noise) && isSignificantTwoSided(noise.filter(isNumber), level);
   const control = Array.isArray(noise) ? `reads ${aaStep ? "a step" : "no step"} either way` : "none stored";

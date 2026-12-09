@@ -1,11 +1,3 @@
-/**
- * The bun router (`tools/runtime/router/`) installed by its own `install.ts` into a scratch home
- * and run as `bun` over a real Git tree. The stand-in ssh models only transport and hosts: a host
- * is a folder, a master its socket file, and each command runs under bash with HOME and PATH alone,
- * as ssh carries no environment. Each host's pinned Bun records how task.sh called it; a task holds
- * or exits through its arguments (`hold:<path>`, `exit:<n>`). A stand-in `ps` lists no other
- * process, so no case can reap an orphan of the machine running the suite.
- */
 import {
   chmodSync,
   cpSync,

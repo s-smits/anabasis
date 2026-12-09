@@ -55,16 +55,12 @@ describe("the resolver an open network needs", () => {
       environment: {},
     });
 
-  // Opening egress is not reaching a name: Ubuntu points /etc/resolv.conf into the closed /run, so a
-  // wall binding only /etc leaves the resolver a dangling symlink.
   it("binds nothing extra while the network stays closed", () => {
     const args = commandArgs(false);
     expect(args).toContain("--unshare-net");
     expect(args.filter((arg) => arg.endsWith("resolv.conf"))).toEqual([]);
   });
 
-  // A resolver that is a file under /etc already reads through the root bind, as on GitHub's Ubuntu
-  // runner.
   it.if(runtimeProcess.platform === "linux")(
     "binds the resolved resolver over the closed /run when the network is open",
     () => {
@@ -87,9 +83,6 @@ describe("the runtime prefix a wall reopens", () => {
       value: join(tmpdir(), "ana-absent-runtime", "bin", "bun"),
     });
     try {
-      // The controller launches `capturedExecPath`, captured before any generated module ran; read from
-      // the live global, the reopened roots would lose the runtime's own prefix and a walled command
-      // could not start it.
       expect(nodeRuntimeReadRoots()).toEqual(honest);
     } finally {
       if (descriptor) Object.defineProperty(runtimeProcess, "execPath", descriptor);
@@ -109,13 +102,10 @@ describe("the runtime prefix a wall reopens", () => {
     symlinkSync(targetDir, dirLink);
 
     const args = bwrapTmpfsDenies([fileLink, dirLink]);
-    // A symlink to a file is masked with --ro-bind /dev/null (--tmpfs fails ENOTDIR on Linux), and so
-    // is its canonical target outside denied roots.
     expect(args).toContain("/dev/null");
     expect(args.join(" ")).toContain(`--ro-bind /dev/null ${fileLink}`);
     expect(args.join(" ")).toContain(`--ro-bind /dev/null ${realpathSync.native(targetFile)}`);
     expect(args.join(" ")).not.toContain(`--tmpfs ${fileLink}`);
-    // Symlink to a directory mounts --tmpfs on both the link and its external target.
     expect(args.join(" ")).toContain(`--tmpfs ${dirLink}`);
     expect(args.join(" ")).toContain(`--tmpfs ${realpathSync.native(targetDir)}`);
   });

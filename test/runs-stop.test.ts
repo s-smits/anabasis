@@ -1,5 +1,3 @@
-// A stop ends the run's own process and what it started, and no sibling, and releases what the
-// run's unfinished solves and sessions left on the host.
 import { afterAll, describe, expect, it } from "bun:test";
 import { keepCutNotes, sessionDirs } from "../src/builder/session.ts";
 import { builderMemoryBlock, MEMORY_FILE } from "../src/builder/memory.ts";
@@ -24,8 +22,6 @@ const root = mkdtempSync(join(tmpdir(), "ana-runs-stop-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("a stop", () => {
-  // A Builder's root named for its session id alone, left mounted, would refuse that id to every
-  // campaign on the host with a bare EEXIST.
   it("names what a run's unfinished solves and sessions left, and nothing of a seed's source", () => {
     const path = join(root, "r1", "log.jsonl");
     mkdirSync(dirname(path));
@@ -69,8 +65,6 @@ describe("a stop", () => {
     expect(left({ path: copy, seed: true })).toEqual(["solve-build-sim-r1-b-2", "solve-s-3"]);
   });
 
-  // A stop releases a cut Builder's root, and its home with it, so the next session does not open
-  // on the starter's notes after its predecessor was stopped.
   it("keeps a cut Builder's notes for the next session before its home goes", () => {
     const path = join(root, basename(root), "log.jsonl");
     const cut = sessionDirs(path, "b-1");

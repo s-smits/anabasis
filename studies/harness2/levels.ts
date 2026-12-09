@@ -1,17 +1,3 @@
-/**
- * A rubric-graded benchmark's result for two arms at each grain, with a sealed half of the tasks
- * withheld, run as `compare.ts levels`. It calls no model and prints ids, weights and counts, never
- * a rubric's text or a grader's reasons, so its output may go into a ledger or a pull request. It
- * reads JobBench's layout (`<dataset>/<group>/<task>/eval_result/eval_<arm>__<group>__<task>/`, one
- * `*judge.json`, the trajectory under `model_traj/`). Every grain prints side by side whichever
- * side leads, and every split rubric both ways, so reading only the losses takes extra work. Each
- * block counts the commands that name the export's program folder or start a program the arm's tree
- * (`<store>/trees/<arm>`) lists, and those that only look; the count reads a shell line without a
- * parser and proves no use. `--salt` orders tasks by a hash of salt and task and withholds the
- * second half until `--unseal`, so a pattern cannot confirm itself; the salt is the review ledger's
- * first digest (comparison-review, step 2). The tests are the comparison's own (`testOf`), each
- * read both ways.
- */
 import { programsOf } from "#src/harness/programs.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { testOf } from "#src/kernel/compare.ts";
@@ -25,7 +11,6 @@ import { HARNESS_DIR } from "../shared/bundle.ts";
 const TOOLCHAIN_PATHS = [join(HARNESS_DIR, TOOL_TREE_DIR), "scripts/toolchain"] as const;
 
 const SUFFIX = "judge.json";
-/** `wilcoxonP` reads whole units, so a task's difference goes in hundredths of a point. */
 const UNITS = 100;
 
 interface Rubric {
@@ -35,16 +20,12 @@ interface Rubric {
   readonly passed: number;
   readonly criteria: number;
 }
-/** Shell commands that name the exported harness's program folder or start one of its programs by
- *  name, and those of them that only look; the rest may have used a program, so looking is the
- *  count kept sure. `listed` is false where no tree listed the programs. */
 interface Shell {
   readonly commands: number;
   readonly named: number;
   readonly looks: number;
   readonly listed: boolean;
 }
-/** Programs that read a path and run nothing found at it. `cd` is left out: what follows it may run. */
 const LOOKS = new Set([
   "ls",
   "cat",
@@ -64,13 +45,11 @@ const LOOKS = new Set([
   "test",
   "[",
 ]);
-/** Where one command of a shell line ends and the next begins; a shell line has no parser here. */
 const NEXT_COMMAND = /&&|\|\||[;|\n]/u;
 export interface Graded {
   readonly points: number;
   readonly most: number;
   readonly rubrics: readonly Rubric[];
-  /** `null` where the dataset holds no trajectory of the rollout: unknown, which is not none. */
   readonly shell: Shell | null;
 }
 type Arm = ReadonlyMap<string, Graded>;
@@ -82,7 +61,6 @@ interface Asked {
   readonly unseal: boolean;
 }
 
-/** A grading with a field missing is refused: read as zero, it would pass for a score. */
 function numberAt(record: JsonObject, key: string): number {
   const value = record[key];
   if (!isNumber(value)) throw new Error(`a grading has no number at ${key}`);
@@ -107,8 +85,6 @@ const headOf = (part: string): string =>
     .split(/\s+/u)
     .find((word) => !/^\w+=/u.test(word)) ?? "";
 
-/** A task rolled again starts at attempt 1, so the name's own order would put an older second
- *  attempt last. */
 const stampOf = (name: string): string => name.replace(/^.*_attempt\d+_/u, "");
 
 function commandsIn(path: string): string[] {
@@ -141,7 +117,6 @@ function commandsIn(path: string): string[] {
   return out;
 }
 
-/** The newest attempt left the deliverable the grading read. */
 function shellIn(folder: string, programs: ReadonlySet<string> | null): Shell | null {
   const newest = existsSync(folder)
     ? readdirSync(folder)
@@ -187,8 +162,6 @@ function foldersIn(folder: string): string[] {
     .toSorted();
 }
 
-/** A task graded twice is refused, since which of the two counts is a choice no reader should make
- *  silently. */
 export function armOf(dataset: string, arm: string, treeOverride?: string): Map<string, Graded> {
   const graded = new Map<string, Graded>();
   const tree = treeOverride ?? join(dirname(dataset), "trees", arm);
@@ -215,7 +188,6 @@ export function armOf(dataset: string, arm: string, treeOverride?: string): Map<
   return graded;
 }
 
-/** A task neither arm was graded on is refused: a mistyped name would otherwise read as a smaller part. */
 export function partOf(a: Arm, b: Arm, only: readonly string[]): { a: Arm; b: Arm } {
   const absent = only.filter((task) => !a.has(task) && !b.has(task));
   if (absent.length > 0) throw new Error(`graded for neither arm: ${absent.join(", ")}`);
@@ -223,9 +195,6 @@ export function partOf(a: Arm, b: Arm, only: readonly string[]): { a: Arm; b: Ar
   return { a: kept(a), b: kept(b) };
 }
 
-/** Each task's half by a hash of the salt and its own name, so no task's half depends on the
- *  others: a cut at half the tasks graded so far would move a sealed task into the open half as
- *  gradings arrived. */
 export function sealOf(tasks: readonly string[], salt: string) {
   const sealed = (task: string) => Number.parseInt(sha256(`${salt}\n${task}`).slice(0, 1), 16) >= 8;
   const sorted = tasks.toSorted();
@@ -236,7 +205,6 @@ export const passedAll = (graded: Graded) => graded.rubrics.reduce((sum, rubric)
 const criteriaAll = (graded: Graded) => graded.rubrics.reduce((sum, rubric) => sum + rubric.criteria, 0);
 const oneShort = (graded: Graded) =>
   graded.rubrics.filter((rubric) => rubric.score === 0 && rubric.criteria - rubric.passed === 1).length;
-/** Rubrics scored neither at nothing nor at their weight: zero where a rubric is all or nothing. */
 const partial = (graded: Graded) =>
   graded.rubrics.filter((rubric) => rubric.score !== 0 && rubric.score !== rubric.weight).length;
 
@@ -319,7 +287,6 @@ function blockLines(label: { a: string; b: string }, tasks: readonly string[], a
   ];
 }
 
-/** A sealed task appears by name alone until it is unsealed. */
 export function levelLines({ label, a, b, salt, unseal }: Asked): string[] {
   const both = [...a.keys()].filter((task) => b.has(task)).toSorted();
   const short = [...new Set([...a.keys(), ...b.keys()])].filter((task) => !both.includes(task)).toSorted();

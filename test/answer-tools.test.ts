@@ -1,6 +1,3 @@
-// The answer side of a solve: the answer is a file in the solver's working directory, and submit reads
-// it through pi-durable's ExecutionEnv (`api.env`), refusing a file that is missing, is not JSON, does
-// not follow the format or is too large.
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -37,7 +34,6 @@ import { sandboxBase, solveDirs } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
 
-/** A workbook's sheet, an empty member and a folder, as Python's `zipfile` streams them. */
 const PYTHON_ZIP =
   "UEsDBBQACAAIAKyMcl0AAAAAAAAAAAAAAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1ssynOSE0tcUksSbSzKcovVyiyVTJSsrNJBjGcQKw0u+BQXw1HQytHS00b/TQ7mzI7QyM9Uxv9Mjsb/WQgBuoCkghjAFBLBwgiyBpNQwAAAFIAAABQSwMEFAAIAAgArIxyXQAAAAAAAAAAAAAAAAwAAAB4bC9lbXB0eS54bWwDAFBLBwgAAAAAAgAAAAAAAABQSwMEFAAIAAAAAAAhAAAAAAAAAAAAAAAAAAkAAAB4bC9tZWRpYS9QSwcIAAAAAAAAAAAAAAAAUEsBAhQDFAAIAAgArIxyXSLIGk1DAAAAUgAAABgAAAAAAAAAAAAAAIABAAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLAQIUAxQACAAIAKyMcl0AAAAAAgAAAAAAAAAMAAAAAAAAAAAAAACAAYkAAAB4bC9lbXB0eS54bWxQSwECFAMUAAgAAAAAACEAAAAAAAAAAAAAAAAACQAAAAAAAAAAAAAAgAHFAAAAeGwvbWVkaWEvUEsFBgAAAAADAAMAtwAAAPwAAAAAAA==";
 
@@ -88,7 +84,6 @@ describe("submit", () => {
     writeFileSync(join(s.home, "deliverables", "copy.txt"), "résultat\n");
     writeFileSync(join(s.home, "deliverables", "book.bin"), Buffer.from([0xff, 0, 0xfe]));
     expect((await s.submit()).terminate).toBe(true);
-    // A live solve's checks read the captured files, so they carry their text as a replay's do.
     expect(s.desk.files?.find((file) => file.path === "reports/a.txt")?.text).toBe("résultat\n");
     const kept = keepAnswerFiles(s.log, s.desk.files ?? []);
     const files = readAnswerFiles(s.log, kept);
@@ -179,7 +174,6 @@ describe("submit", () => {
     expect(capturedFiles([{ path: "cut.xlsx", base64: cut }])[0]?.entries).toBeUndefined();
     const csv = Buffer.from("a,b").toString("base64");
     expect(capturedFiles([{ path: "a.csv", base64: csv }])[0]?.entries).toBeUndefined();
-    // Python's own writer, streamed, so each member's sizes follow it in a data descriptor.
     const streamed = capturedFiles([{ path: "book.xlsx", base64: PYTHON_ZIP }])[0]?.entries;
     expect(streamed?.map(({ path }) => path)).toEqual(["xl/worksheets/sheet1.xml", "xl/empty.xml"]);
     expect(streamed?.[0]?.text).toContain("<f>SUM(A1:A9)</f><v>12.5</v>");
@@ -218,7 +212,6 @@ describe("submit", () => {
       { path: "a.xlsx", entries: [sheet] },
       { path: "b.md", base64: Buffer.from("# B").toString("base64"), text: "# B" },
     ]);
-    // A member that leaves its folder, or is named twice, is no archive a control may carry.
     for (const path of ["../a.xml", "a.xml"]) {
       expect(() =>
         textFiles([{ path: "a.xlsx", entries: [sheet, { path, text: "" }, { path: "a.xml", text: "" }] }]),
@@ -244,8 +237,6 @@ describe("submit", () => {
       "import sys, zipfile\nz = zipfile.ZipFile(sys.argv[1])\nprint(z.testzip(), [(n.encode(), z.read(n)) for n in z.namelist()][1:])",
       book,
     ]);
-    // `testzip` finds every member under its checksum; the last two read back by name and text, each as
-    // UTF-8.
     expect(opened.stdout.toString().trim()).toBe(
       String.raw`None [(b'docProps/caf\xc3\xa9.xml', b''), (b'xl/sharedStrings.xml', b'<t>caf\xc3\xa9</t>')]`,
     );

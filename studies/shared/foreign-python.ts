@@ -1,20 +1,3 @@
-/**
- * A tool tree a campaign built on one machine, made to run on another: a tree built on a Mac holds
- * a CPython and compiled extension modules for the Mac, whose programs die at the first exec or
- * import on Linux. Each foreign program `foreignFiles` names is put down to its owner. A file a
- * distribution's `RECORD` lists: that distribution is installed again for this machine, same name
- * and version, without dependencies. Otherwise a file inside a CPython prefix (one holding
- * `lib/pythonX.Y/os.py` or a `pyvenv.cfg`, the tree's root included): that interpreter is replaced
- * by the place's CPython of the same version, foreign shared libraries dropped and its missing
- * `libpython`, `lib-dynload` and `_sysconfigdata` added. A compiled distribution in a flat
- * `--target` folder is reinstalled for the place's minor (`Place.python`), since wheels of 3.14
- * import only some of their modules under 3.12. Pure-Python distributions and the harness's own
- * programs keep their bytes. A program no owner accounts for, a version or distribution with no
- * build for the place, or a compiled file no reinstall puts back is refused whole
- * (`PlatformRefusal`) before anything moves. The place is the machine that will roll the tree, not
- * the exporter; `uv` does both jobs (`uvPython`), as it pins a host's Python (`pinScript`,
- * `tools/runs/sync.ts`), and a test stands in for it through `PythonFor`.
- */
 import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "#src/meta/filesystem.ts";
 import { TOOL_TREE_ENV } from "#src/meta/bundle-layout.ts";
 import { hostTool } from "#src/meta/host-tool.ts";
@@ -27,8 +10,6 @@ import { AARCH64, foreignFiles, foreignPrograms, type Place } from "#src/harness
 
 export interface PythonFor {
   readonly interpreter: (version: string) => string | null;
-  /** Installs `requirement` for Python `python` into `target` without its dependencies; returns why
-   *  it could not, or null once installed. */
   readonly install: (target: string, requirement: string, python: string) => string | null;
 }
 
@@ -44,15 +25,12 @@ interface Distribution {
   readonly named: boolean;
 }
 
-/** No machine loads a shared library under another's suffix, so one dropped breaks nothing. */
 const SHARED_LIBRARY = /\.(?:so(?:\.\d+)*|dylib|dll|pyd)$/u;
 
 const RECORD_PATH = /^(?:"((?:[^"]|"")*)"|([^,]*))/u;
 
 export class PlatformRefusal extends Error {}
 
-/** Makes the tool tree `tree` run on `place`, in place; returns what it replaced, or null where
- *  nothing needed it. */
 export async function rebuildForeignPython(
   tree: string,
   place: Place,
@@ -71,7 +49,6 @@ export async function rebuildForeignPython(
     named || own === null || carried.has(own) ? own : (place.python ?? own);
   const retargeted = [...new Set(owners.values())].filter((one) => minorOf(one) !== one.python);
   if (foreign.length === 0 && retargeted.length === 0) return null;
-  // One for each folder that holds it: `distributionsIn` makes one record a `RECORD`.
   const distributions = new Set<Distribution>(retargeted);
   const prefixes = new Map<string, string[]>();
   const unowned: string[] = [];
@@ -90,7 +67,6 @@ export async function rebuildForeignPython(
         : `${entry}, which no Python distribution or interpreter in the tree installed`,
     ),
     ...interpreters.flatMap(({ refused: why }) => why),
-    // A reinstall writes a distribution's packages into its folder, and nothing beside it or under `bin`.
     ...foreign.flatMap((path) => {
       const owner = owners.get(path);
       if (owner === undefined) return [];
@@ -117,12 +93,9 @@ export async function rebuildForeignPython(
     if (missing.length > 0) throw refusal(place, missing);
     for (const one of interpreters) one.apply();
     for (const { one, into } of staged) {
-      // Its files for another machine or minor go; those under `bin` stay, as the copy leaves `bin` out.
       for (const [path, owner] of owners) {
         if (owner === one && inFolder(path, one)) rmSync(join(tree, path), { force: true });
       }
-      // A console script `--target` writes under its own `bin` names the installer's interpreter, and a
-      // harness's programs never called one there.
       cpSync(into, join(tree, one.site), {
         recursive: true,
         verbatimSymlinks: true,
@@ -139,15 +112,11 @@ export async function rebuildForeignPython(
   }
 }
 
-/** Whether `path` lies in the package folders of `site`, which a reinstall writes: inside it and not
- *  under its `bin`. `site` is `.` for a folder at the tree's root. */
 function inFolder(path: string, { site }: Distribution) {
   const inside = relative(site, path);
   return !inside.startsWith("../") && !inside.startsWith("bin/");
 }
 
-/** The tree's package folders with the Python minors they were built for: what an export tells a
- *  solver whose own interpreter reads none of them. */
 export async function packageFolders(tree: string) {
   const folders = new Map<string, Set<string>>();
   for (const { site, python } of new Set((await distributionsIn(tree)).values())) {
@@ -188,14 +157,12 @@ async function distributionsIn(tree: string): Promise<Map<string, Distribution>>
 }
 
 function prefixOf(tree: string, path: string): string | null {
-  // The tree's own root among them: a Builder's `python -m venv .toolchain` makes it one.
   for (let dir = dirname(path); ; dir = dirname(dir)) {
     if (libraryOf(join(tree, dir)) !== null || venvOf(join(tree, dir)) !== null) return dir;
     if (dir === "." || dir === "/") return null;
   }
 }
 
-/** `version_info` as uv writes it, `version` as `venv` does. */
 function venvOf(prefix: string): string | null {
   const cfg = join(prefix, "pyvenv.cfg");
   if (!existsSync(cfg)) return null;
@@ -209,9 +176,6 @@ function libraryOf(prefix: string): string | null {
 
 function interpreterFor(tree: string, prefix: string, files: readonly string[], python: PythonFor) {
   const at = join(tree, prefix);
-  // A virtual environment (uv's or `venv`'s) links its interpreter to the machine it was made on;
-  // given the place's CPython whole and its `pyvenv.cfg` dropped, it is a prefix of its own, whose
-  // `site-packages` are the environment's.
   const lib = libraryOf(at);
   const venv = lib === null ? venvOf(at) : null;
   const library = lib ?? `python${(venv ?? "").split(".").slice(0, 2).join(".")}`;
@@ -229,8 +193,6 @@ function interpreterFor(tree: string, prefix: string, files: readonly string[], 
       apply: () => undefined,
     };
   }
-  // Each foreign file's stand-in is the host's executable of its name, or none, which only the
-  // interpreter's own shared libraries may lack: those beside its `lib` and in `lib-dynload`.
   const modules = `${join(prefix, "lib", library)}/`;
   const own = (file: string) =>
     SHARED_LIBRARY.test(file) && (!file.startsWith(modules) || file.startsWith(`${modules}lib-dynload/`));
@@ -243,7 +205,6 @@ function interpreterFor(tree: string, prefix: string, files: readonly string[], 
     for (const { file } of standIns) rmSync(join(tree, file));
     if (venv !== null) rmSync(join(at, "pyvenv.cfg"));
     const theirs = join(host, "lib", library, "site-packages");
-    // Only what the tree lacks: a file of the same path, the stdlib's own sources, keeps its bytes.
     cpSync(join(host, "lib"), join(at, "lib"), {
       recursive: true,
       force: false,
@@ -274,8 +235,6 @@ export function uvPython(place: Place): PythonFor {
   const uv = hostTool("uv");
   const arch = place.machine === AARCH64 ? "aarch64" : "x86_64";
   const platform = `${arch}-${place.mac ? "apple-darwin" : "unknown-linux-gnu"}`;
-  // Beside the Python a host is pinned to (`pinScript`), one folder a build. Taken by its folder, since
-  // `uv python find` returns no interpreter this machine cannot run.
   const store = join(pinnedPythonDir(homedir()), "..", "versions");
   return {
     interpreter: (version) => {

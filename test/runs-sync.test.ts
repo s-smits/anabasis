@@ -1,6 +1,3 @@
-// `bun run runs sync` and the settings every remote verb carries, against a fake ssh running each
-// script in a temporary peer, with stand-in `uv` and Python. Most cases hold what it must never do: try
-// ssh with no host, carry a credential, or move a Python under a live campaign.
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -108,8 +105,6 @@ function fixture() {
 }
 
 describe.concurrent("settings", () => {
-  /** What a verb on the peer finds in its environment, where the peer's own value is `its own`,
-   *  printed by a stand-in Bun through the path every remote verb takes. */
   async function sent(host: Partial<Host>, env: Record<string, string>) {
     const made = fixture();
     const bun = join(made.root, "print-env");
@@ -211,7 +206,6 @@ describe.concurrent("python", () => {
     expect(dry.out).toContain("refused: 1 live: live-one");
     expect(yes.out).toContain("refused: 1 live: live-one");
     expect(yes.code).toBe(1);
-    // A live count it cannot read refuses as a live campaign does.
     expect([unread.code, unread.out.includes("could not be counted")]).toEqual([1, true]);
     expect(existsSync(pinnedPythonDir(made.peerHome))).toBe(false);
     const forced = await made.run(["--yes", "--force"], { env: pin, fleet });

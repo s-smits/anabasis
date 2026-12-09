@@ -1,7 +1,3 @@
-// The Examiner's one session, `examine`, in its two modes on the faux provider: what both modes
-// share (an id, a wall, a shell, an ending, a bill), what a drafting session that puts one whole
-// draft is told, what a writing session's gate and tools hold, and what a task's author hears of it,
-// carried to a later session from the log alone.
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   createAssistantMessageEventStream,
@@ -280,8 +276,6 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   });
 
   it("carries a relative link as it stands, into the home and out of it", async () => {
-    // A venv's `python` names `python3.14` beside it, read through the session's root, which goes when
-    // the session ends.
     const s = seat("write", []);
     const keep = join(dirname(s.log), "examiner-home");
     mkdirSync(keep);
@@ -525,7 +519,6 @@ describe("a session that writes tasks", () => {
     ]) {
       expect(opening).not.toContain(unsaid);
     }
-    // How many tasks are wanted is not the Examiner's to know: no prompt and no tool text says 24.
     expect(opening.replaceAll(/"timestamp":\d+/g, "")).not.toContain("24");
     expect(s.sent[1]).toContain(String.raw`\"seed\":5`);
     expect(s.sent[2]).toContain("You have not called finish. Propose further tasks, or call finish.");
@@ -541,8 +534,6 @@ describe("a session that writes tasks", () => {
     expect(s.of("exam.started")[0]?.tried).toBeUndefined();
     expect(s.of(EXAM_FINISHED)).toMatchObject([{ proposed: 0, held: [], refused: [] }]);
 
-    // The budget every solve is held to, as a fact and no target; the next session sees each earlier
-    // draft, with no account by its author.
     const writer = seat("write", [propose(7), finish, finish]);
     await examine(writer.request);
     const next = seat("write", [finish, finish]);
@@ -563,8 +554,6 @@ describe("a session that writes tasks", () => {
     }
   });
 
-  // An Examiner session can be cut at its wall while still proposing, even in a command, when its
-  // limits are told at its opening alone.
   it("ends when the host has its tasks or when finish is called", async () => {
     const both = fauxAssistantMessage(
       [
@@ -586,8 +575,6 @@ describe("a session that writes tasks", () => {
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
-    // A hidden value sent as JSON text is read as the JSON it encodes: a try may send "null" where its
-    // proposal sends null.
     const s = seat("write", [
       tried(7),
       tried(8, { answer: "1", unit: "N" }),
@@ -739,8 +726,6 @@ describe("a session that writes tasks", () => {
   });
 
   it("takes again no content an earlier log's gate read, a gate that refused it unmeasured among them", async () => {
-    // No gate refuses a draft before its room solves decide anything, so no draft is handed to
-    // the next author to propose again.
     const s = seat("write", []);
     const task = { taskId: "x-1-001", family: "fixture", publicInput: { base: 7 }, hidden: { seed: 1 } };
     const version = s.versionOf(task.taskId, 7);
@@ -958,8 +943,6 @@ describe("one Examiner conversation across the host's asks", () => {
       wanted: 1,
       rest: async (ask) => {
         rested.push(ask.ended);
-        // A promotion while the conversation rests is an opening's to tell: the host ends a resting
-        // conversation at the next ask (`examineAction`), so a wake says nothing of it.
         append(s.log, "harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
         return asks.shift() ?? null;
       },
@@ -975,8 +958,6 @@ describe("one Examiner conversation across the host's asks", () => {
       ["x-1", "supplied", 1],
       ["x-2", "finished", 2],
     ]);
-    // An ask closed at a rest still writes `reportedCost`, null where the backend reports none, so the
-    // cost check does not read past it.
     expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
     expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
     expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
@@ -1145,7 +1126,6 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(texts[0]).toContain("- x-1-001 (fixture)");
     expect(opening).toContain("- x-1-001 (fixture)");
     expect(opening).toContain("- x-1-002 (fixture)");
-    // Opening record is delivered once on the first post-compaction turn and not repeated afterwards.
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);

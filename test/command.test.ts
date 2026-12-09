@@ -1,5 +1,3 @@
-// A solve's commands under the real wall in a claimed root: the home persists, host-only trees stay
-// unreadable, and no command outlives the shell limits.
 import { describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -62,8 +60,6 @@ async function run(wall: CommandSandbox, command: string, stage?: (into: string)
 const beating = (name: string) =>
   `sh -c 'i=0; while :; do i=$((i+1)); echo $i > "$HOME/${name}"; sleep 0.05; done'`;
 
-/** Whether the loop `beating` started still runs, read from the host by its count: Bubblewrap
- *  numbers a command's processes in a namespace of their own, so a printed pid is no evidence. */
 async function stillBeats(beat: string): Promise<boolean> {
   const count = () => (existsSync(beat) ? readFileSync(beat, "utf8") : "");
   await Bun.sleep(100);
@@ -105,8 +101,6 @@ describe.concurrent("a solve's walled commands", () => {
             const read = await run(wall, `cat ${JSON.stringify(join(reader, "session"))} 2>&1; true`);
             expect(read.output).toContain(CLOSED);
 
-            // The shell around the wall leads the command's group; read by its own pid, the group would
-            // be empty and a solver's loop would outlive its command.
             for (const [name, command] of [
               ["left", `nohup ${beating("left")} >/dev/null 2>&1 &`],
               ["apart", `set -m; ${beating("apart")} >/dev/null 2>&1 &`],
@@ -120,8 +114,6 @@ describe.concurrent("a solve's walled commands", () => {
 
             await expect(run(wall, "sleep 5")).rejects.toThrow("timeout:1");
             await expect(run(wall, "sleep 5", undefined, 60)).rejects.toThrow("timeout:2");
-            // A command the wall cuts is killed by its group, so a child in a group of its own, as
-            // under an inner `timeout`, would outlive it too.
             await expect(run(wall, `set -m; ${beating("cut")} & wait`)).rejects.toThrow("timeout:1");
             expect(await stillBeats(join(dirs.home, "cut"))).toBe(false);
           },
@@ -135,8 +127,6 @@ describe.concurrent("a solve's walled commands", () => {
     60_000,
   );
 
-  // Two campaigns on one host: every wall closes the two parents seats lie in and opens the running
-  // seat's root alone, so no name has to be guessed right.
   it.skipIf(!osIsolationSupport().ok)(
     "read, list and write nothing of another campaign's seat running beside them, nor a verifier's cell",
     async () => {
@@ -217,8 +207,6 @@ describe.concurrent("a solve's walled commands", () => {
   }, 60_000);
 
   it("refuse a command a signal to a process outside its wall, and let it signal its own", async () => {
-    // Under Seatbelt's `(allow default)` a command could `kill` any of the operator's processes; Linux
-    // gives it a pid namespace.
     const repoRoot = toolchainTemp("ana-command-signal-repo");
     const outside = Bun.spawn(["sleep", "60"], { stdout: "ignore", stderr: "ignore" });
     try {
@@ -257,8 +245,6 @@ describe.concurrent("a solve's walled commands", () => {
           return (await run({ ...wall, base }, `cat ${hidden} 2>/dev/null || echo pack-refused`)).output;
         };
         expect(await readUnder([pack, bundle])).toBe("pack-refused\n");
-        // Left out of the policy, the file is read on Darwin in a folder named as `mktemp` names one,
-        // which the wall grants a toolchain; Linux hides the whole temporary directory.
         if (runtimeProcess.platform === "darwin") expect(await readUnder([])).toBe("pack-canary\n");
       });
     } finally {
@@ -300,8 +286,6 @@ describe.concurrent("a solve's walled commands", () => {
     60_000,
   );
 
-  // Linux hides the seats' parent under an empty tmpfs; Seatbelt closes it by rule
-  // (`darwinCommandProfile`). Either closure alone passes this.
   it.skipIf(!osIsolationSupport().ok)(
     "keep a seat's temporary directory across its commands, and close it to every other seat",
     async () => {
@@ -315,8 +299,6 @@ describe.concurrent("a solve's walled commands", () => {
             expect(first.output).toBe(`${own.dirs.temp}\n`);
             expect(own.dirs.temp.startsWith(`${own.dirs.root}/`)).toBe(true);
             expect((await run(own, 'cat "$TMPDIR/left"')).output).toBe("own-canary\n");
-            // The other seat finds nothing of the first's by its path, and no name of it in the seats'
-            // parent.
             const refused = await run(
               other,
               [
@@ -356,8 +338,6 @@ describe.concurrent("a solve's walled commands", () => {
     "close the host's /tmp and /var/tmp to a command: what another seat left there is neither read nor run, and a command leaves nothing there",
     async () => {
       const repoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-command-closed-tmp-")));
-      // What another campaign's Builder might leave in /tmp: a file, and a program a later solve of
-      // a third campaign could run.
       const canary = join("/tmp", `ana-h1-canary-${String(runtimeProcess.pid)}`);
       const program = join("/tmp", `ana-h1-program-${String(runtimeProcess.pid)}`);
       const left = join("/tmp", `ana-h1-left-${String(runtimeProcess.pid)}`);
@@ -419,8 +399,6 @@ describe.concurrent("a solve's walled commands", () => {
         await inSeat(repoRoot, async (wall) => {
           const { dirs } = wall;
           const own = join(basename(dirs.root), "tmp");
-          // `/usr/bin/python3` and `/usr/bin/make` are xcrun shims that reset TMPDIR to the user
-          // temporary directory, outside every solve's root.
           const pythonTemp = await run(wall, "python3 -c 'import tempfile; print(tempfile.mkdtemp())'");
           expect(pythonTemp.output).toContain(own);
           expect(existsSync(pythonTemp.output.trim())).toBe(true);
@@ -431,8 +409,6 @@ describe.concurrent("a solve's walled commands", () => {
             String.raw`printf '#include <stdio.h>\nint main(void){puts("built");return 0;}\n' > h.c && cc h.c -o h && ./h`,
           );
           expect(built.output).toBe("built\n");
-          // A Bun child might fall back from the seat's TMPDIR to a folder the wall closes; the
-          // command's `bun` is the host's own, which reads the environment.
           const probe = String.raw`const os = require("os"); const fs = require("fs"); const path = require("path");
 const made = fs.mkdtempSync(path.join(os.tmpdir(), "p-")); fs.writeFileSync(path.join(made, "f"), "x");
 console.log(JSON.stringify({ probe: process.argv.at(-1), said: process.env.TMPDIR, taken: os.tmpdir(), made }));`;
@@ -477,8 +453,6 @@ describe.concurrent("a wall's network reach", () => {
   it.skipIf(!osIsolationSupport().ok)(
     "probes again once an unreached reading is ten minutes old, and keeps a reached one",
     async () => {
-      // One unreached probe does not stand for the process's life: a provider's blip at an opening
-      // would tell a 24-hour session it had no network.
       const repoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-command-reach-")));
       try {
         await inSeat(repoRoot, async (wall) => {

@@ -1,5 +1,3 @@
-// Durable registrations run against the real OS wall. The fake invocation API only records
-// output and diagnostics; every file and shell operation uses the seat's walled environment.
 import { describe, expect, it } from "bun:test";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -97,8 +95,6 @@ async function stopped(path: string) {
 
 describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () => {
   it("runs Bash and literal file operations in one home while refusing forbidden paths", async () => {
-    // Process substitution, `[[ ]]` and an indexed array: `/bin/sh` refuses the first on both
-    // hosts, and Linux's dash all three.
     await withSeat(async (wall, call, repo) => {
       const command = 'a=(x y); [[ $(cat <(echo "${a[1]}")) == y ]] && echo bash-ok';
       const result = await call("bash", { command });
@@ -140,7 +136,6 @@ describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () 
       await expect(call("bash", { command })).rejects.toThrow("timed out");
       await stopped(join(wall.dirs.home, "beat"));
       const abort = new AbortController();
-      // A marker proves the command began before the abort.
       const running = call("bash", { command: command.replaceAll("beat", "abort-beat") }, abort.signal);
       const marker = join(wall.dirs.home, "abort-beat");
       const deadline = performance.now() + 1000;

@@ -1,5 +1,3 @@
-// `trend.ts` sets the newest window's runs against earlier windows', and `outside.ts` sets a
-// benchmark's scores beside their promotions; both describe the record and decide nothing.
 import { afterAll, expect, it } from "bun:test";
 import { loadRuns, type Promotion, type Run } from "#skills/main/runs.ts";
 import { outsideLines, type Score, scoresOf } from "#skills/promotion-tuner/scripts/outside.ts";
@@ -120,12 +118,10 @@ it("refuses a verdict where the windows are too small, however far apart they ar
   const few = (active: number) => Array.from({ length: 3 }, () => run({ active }));
   expect(changeOf(HOURS, few(100), few(1)).verdict).toBe("too few runs");
   expect(changeOf(HOURS, [], few(1)).verdict).toBe("no value");
-  // Three against four has thirty-five deals and no mirror, so the record alone can read a step.
   expect(changeOf(HOURS, few(100), [...few(1), run({ active: 1 })]).verdict).toBe("moved, better");
 });
 
 it("reads too few runs where only the runs holding a denominator can be dealt apart", () => {
-  // Three of eight runs hold a starter read: seventy deals exist, but none falls below a third.
   const read = (confirmed: number) => run({ reads: 1, confirmed });
   const then = [read(1), run({}), run({}), run({})];
   const now = [read(0), read(0), run({}), run({})];
@@ -166,14 +162,11 @@ const outsideRows = (scores: readonly Score[], runs: readonly Run[]) =>
   );
 
 it("bounds an arm by the sums of whole Starter rollouts, never by the Starter's worst and best of each task", () => {
-  // Two Starter rollouts trade places on two tasks: each sums to 50, where the per-task lower sums to
-  // 20 and the higher to 80, a spread no rollout had.
   const starter = [
     score("starter-a", "t1", 10, "starter"),
     score("starter-a", "t2", 40, "starter"),
     score("starter-b", "t1", 40, "starter"),
     score("starter-b", "t2", 10, "starter"),
-    // A Starter arm that holds one of the two tasks has no sum over both, so its nought bounds neither.
     score("starter-void", "t1", 0, "starter"),
     score("starter-other", "t3", 30, "starter"),
     score("starter-crash", "t3", 0, "starter", { delivered: false }),
@@ -188,7 +181,6 @@ it("bounds an arm by the sums of whole Starter rollouts, never by the Starter's 
       ...arm("level", ["t1", "t2"], 25),
       ...arm("single", ["t1"], 5),
       ...arm("lone", ["t3"], 30),
-      // No Starter arm holds these two tasks together, so nothing bounds their sum.
       ...arm("apart", ["t1", "t3"], 15),
     ],
     [],

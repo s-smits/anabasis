@@ -1,4 +1,3 @@
-// Ruling prose is bounded for display after evidence passes; the call retains the full explanation.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { Contract } from "../src/kernel/contract.ts";

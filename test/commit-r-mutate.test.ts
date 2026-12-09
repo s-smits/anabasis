@@ -1,8 +1,3 @@
-// The mutation oracle (`.claude/skills/mutation-testing/scripts/mutate.ts`) records a kill for a
-// mutant its suite fails on (including Bun 1.4 `--bail` runs that print no pass/fail counts),
-// skips a suite failing unmutated at a place (refusing the place when none passes), spreads over
-// check hosts, and supports both comparative (`--old`) and solo reporting; the nightly pass
-// (`nightly.ts`) picks owners, suites and changed-line mutants and keeps its marks in `done.json`.
 import { afterAll, describe, expect, it } from "bun:test";
 import { LEDGER } from "../.claude/skills/mutation-testing/scripts/mutate.ts";
 import { planOf } from "../.claude/skills/mutation-testing/scripts/nightly.ts";
@@ -71,8 +66,6 @@ describe("the mutation oracle", () => {
   });
 
   it("records bailed kills, solo and comparative reports, survivor IDs, and answers above a tenth of the earlier pass's survivors", () => {
-    // `above` is pinned at its bound and on both sides of it, so every mutant of it fails the first
-    // test it reaches and the run bails; `label` is read by no test, so every mutant of it survives.
     const tree = join(root, "tree");
     mkdirSync(tree);
     writeFileSync(
@@ -112,7 +105,6 @@ describe("the mutation oracle", () => {
     const soloSurvivors = reportIn("report", out, "--survivors");
     expect(soloSurvivors.exitCode).toBe(1);
     expect(soloSurvivors.stdout.toString().trim().split("\n")).toStrictEqual(onLine(5).map((row) => row.id));
-    // One `*` row answers every mutant on its source line, and with none left open the report passes.
     mkdirSync(join(tree, dirname(LEDGER)), { recursive: true });
     writeFileSync(
       join(tree, LEDGER),

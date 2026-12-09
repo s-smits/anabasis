@@ -1,9 +1,3 @@
-// The investigation's two walls, each as a perturbation. What may never be quoted (task text,
-// answers, hidden values, check reasons, prompts, traces, reviewer prose) is changed in a synthetic
-// log, and every derived file and lane prompt must come out byte-identical. A lane that runs alone or
-// grades blind is given the campaigns and the hard rules, and an isolated one its own trigger, and
-// nothing that could lead it: changing the orientation, the moved variable or another lane's trigger
-// leaves its prompt byte-identical, and it refuses to open without its trigger.
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonValue } from "../src/meta/json-shape.ts";
@@ -19,11 +13,8 @@ import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regress
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 
 type Secret = (tag: string) => string;
-/** The one quote allowed: `tasks.txt` prints each task's public input, which the Builder is shown too. */
 const PUBLIC = /^ {2}public: .*$/gmu;
-/** `drafted.txt` tells prompts apart by a digest, which names a text without quoting it. */
 const DIGEST = /digest [0-9a-f]{12}/gu;
-/** What each reader may print that differs with the secrets, put back to one form. */
 const ALLOWED = new Map([
   ["tasks", (text: string) => text.replaceAll(PUBLIC, "  public: <input>")],
   ["drafted", (text: string) => text.replaceAll(DIGEST, "digest <digest>")],
@@ -36,8 +27,6 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const catalogue = catalogueText();
 const lanes = lanesOf(catalogue);
 const owners = ownersOf(catalogue);
-// Each word's letters rotated but the ids' (`x-1-002`, `s3`), which are public, so a reader that counts
-// characters, words or identifiers it does not already know counts alike under both.
 const rotated = (text: string) =>
   text
     .split(" ")
@@ -51,7 +40,6 @@ const rotated = (text: string) =>
     .join(" ");
 const SECRETS: readonly [Secret, Secret] = [(tag) => `CANARY ${tag}`, (tag) => `XQZPWM ${rotated(tag)}`];
 
-/** Every derived file a reader writes from the campaign under `secret`, the temporary folder named alike. */
 async function derived(secret: (tag: string) => string, at: string) {
   const dir = join(base, at);
   mkdirSync(join(dir, "camp"), { recursive: true });
@@ -95,7 +83,6 @@ describe("the no-quote wall", () => {
   it("writes every derived file byte for byte alike, whatever the log's hidden values and texts", async () => {
     const [one, two] = [await derived(SECRETS[0], "one"), await derived(SECRETS[1], "two")];
     expect(Object.keys(one).length).toBeGreaterThan(20);
-    // The nearest hostile case: the statement the tasks reader quotes is one the perturbation reaches.
     expect(one.tasks).toContain("CANARY statement");
     expect(two.tasks).not.toEqual(one.tasks);
     expect(new Set(one.tasks?.match(/CANARY \w+/gu))).toEqual(new Set(["CANARY statement"]));
@@ -210,7 +197,6 @@ describe("the isolated-lane wall", () => {
   const ISOLATED = [synthIsolated];
   const BLIND = [synthBlind];
   const extended = [...lanes, synthIsolated, synthBlind];
-  // Another lane's trigger, which only that lane and the open lanes' shared file may read.
   const other: Trigger = { lane: 2, name: "RULINGS REFUSED", detail: "LEAD 3 of 3" };
 
   it("gives a lane that runs alone or grades blind the same prompt, whatever leads the others are given", () => {
@@ -222,7 +208,6 @@ describe("the isolated-lane wall", () => {
       `${shared("LEAD the Builder won", "LEAD the level moved", "LEAD read")}\n\n${asked}`,
       [other],
     );
-    /** The leads, with every trigger but the lane's own given another count. */
     const led = (number: number) => ({
       ...leading,
       campaigns: leading.campaigns.map((campaign) => {
@@ -243,7 +228,6 @@ describe("the isolated-lane wall", () => {
       expect(prompt).not.toContain("Why the step.");
       expect(prompt).not.toContain("the gap floor");
     }
-    // The nearest hostile case: an open lane is handed the leads, so the change is one it would show.
     expect(sharedPrompt(leading)).toContain("LEAD the Builder won");
     expect(sharedPrompt(leading)).toContain("LEAD 3 of 3");
     expect(sharedPrompt(led(21))).toContain("REFUSED UNREAD (lane 2): LEAD ");

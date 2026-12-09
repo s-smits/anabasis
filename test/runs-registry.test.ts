@@ -1,4 +1,3 @@
-// Which run a name is, which process writes it, and what each of its launches kept beside its log.
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

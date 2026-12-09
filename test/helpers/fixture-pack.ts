@@ -1,6 +1,3 @@
-// The fixture exam a scripted campaign runs over: tasks whose answer is the base times six, one
-// authored check, and a control of each kind, as the campaign's log drafted it. Shared by the
-// campaign tests and the climb simulation.
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { Draft } from "../../src/examiner/draft.ts";
 import { append, LOG_FILE } from "../../src/kernel/log.ts";
@@ -21,13 +18,10 @@ export const OPENED_FROM = [
 ] as const;
 const SOLVER = { model: "claude/claude-opus-5-5", effort: "medium" };
 
-/** One call of a scripted model: a tool and its arguments, or what makes them when the model is
- *  asked, which may wait on the test. */
 export type Step =
   | readonly [string, JsonObject]
   | { readonly wait: () => Promise<readonly [string, JsonObject]> };
 
-/** A fixture task: its answer is six times its base, under the id its place in the draft gives it. */
 export interface FixtureTask {
   readonly taskId: string;
   readonly family: "fixture";
@@ -50,9 +44,6 @@ export const gradedOf = (tasks: readonly FixtureTask[]) =>
     refusedBy: null,
   }));
 
-/** A model that makes `calls` in order, a turn each, then says it holds no further call `asked`
- *  times: a faux provider asked past its responses waits. It takes no `rest`, so an Examiner seated
- *  on one ends where its work is done (`conversing`). */
 export function scriptedModel(calls: readonly Step[], asked = 0) {
   const faux = fauxProvider({
     models: [
@@ -75,8 +66,6 @@ export function scriptedModel(calls: readonly Step[], asked = 0) {
   return { model: faux.getModel(), models: () => models, rest: undefined };
 }
 
-/** The exam a fixture campaign drafted: one check, the tasks as its examples, an accept control
- *  for each of the first `answered` and one reject control. */
 export const fixtureDraft = (tasks: readonly FixtureTask[], answered = tasks.length): Draft => ({
   domain: "Fixture products",
   scope: "A task gives a base and asks for six times it.",
@@ -94,8 +83,6 @@ export const fixtureDraft = (tasks: readonly FixtureTask[], answered = tasks.len
   reject: [{ task: 0, answer: { answer: "13" }, check: "check-product" }],
 });
 
-/** A campaign's folder holding the fixture exam its log drafted, as a campaign that opened from
- *  `OPENED_FROM` holds one once its first draft stood: its opening, then the draft. */
 export function layOutPack(folder: string, tasks: readonly FixtureTask[], answered?: number): void {
   layOutDraft(folder, fixtureDraft(tasks, answered));
 }

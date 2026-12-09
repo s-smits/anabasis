@@ -287,7 +287,6 @@ describe.concurrent("campaign snapshots", () => {
         .length;
     const sealedKept = here("runner", "sealed", "own/kept.py");
     const sealedModules = here("runner", "sealed", "node_modules");
-    // The five same-env `syncRuns` calls run in one process, to spare Bun cold starts.
     const batch = `
 import { existsSync, readFileSync } from "node:fs";
 import { syncRuns } from "REPOSITORY/tools/runs/snapshots.ts";
@@ -471,7 +470,6 @@ describe.concurrent("a take-over of a campaign that installed packages", () => {
     const snapshots = 'import { takeRetired, syncRuns } from "REPOSITORY/tools/runs/snapshots.ts";';
     expect((await made.runAsync(`${snapshots} await syncRuns([]);`, env)).code).toBe(0);
     expect(existsSync(here("runner", "over", "tree/lib/pkg"))).toBe(false);
-    // Removing one unlisted file inside the installed package must keep the original on its host.
     rmSync(here("runner", "apart", "tree/lib/pkg/extra.py"));
     const taken = await made.runAsync(
       `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "take");`,

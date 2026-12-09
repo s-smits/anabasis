@@ -41,7 +41,6 @@ describe("a condition", () => {
       expect(ids).toEqual([conditionId(condition), conditionId(strong), conditionId(condition)]);
       expect(read(log).map((event) => event.kind)).toEqual(["condition.recorded", "condition.recorded"]);
       expect(conditionsOf(read(log)).get(conditionId(strong))).toEqual(strong);
-      // A record edited under another's id: the strong record with its harness changed.
       const edited = requireJsonValue({ ...strong, harness: "h2" });
       append(log, "condition.recorded", { id: conditionId(condition), condition: edited });
       expect(() => conditionsOf(read(log))).toThrow("does not hash to its id");

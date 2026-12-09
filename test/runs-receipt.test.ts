@@ -1,4 +1,3 @@
-// Source selectors must mean the same for a named run and for a collection of runs.
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";

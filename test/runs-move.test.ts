@@ -24,7 +24,6 @@ function seedMove() {
   roots.push(made.root);
   const folder = join(made.main, ".ana", "d2", "seed");
   mkdirSync(folder, { recursive: true });
-  // No opening and no receipt, as a seed cut before the campaign's first launch.
   writeFileSync(join(folder, "log.jsonl"), "");
   writeFileSync(join(folder, "seed.json"), "{}");
   writeFileSync(join(folder, "notes.txt"), "keep the whole folder");
@@ -90,7 +89,6 @@ describe.concurrent("moving a campaign to another machine", () => {
     const refused = await made.move([]);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("login 3 must be carried");
-    // A login the destination holds is still refused at its live-run cap.
     const capped = await made.move(["--hold", "--login", "2"], { ANA_LOGIN_RUNS: "2:0" });
     expect(capped.code).toBe(1);
     expect(capped.err).toContain("login 2 is at its live-run cap");
@@ -103,7 +101,6 @@ describe.concurrent("moving a campaign to another machine", () => {
     const made = seedMove();
     const tree = join(made.folder, "states", "a".repeat(64), ".toolchain");
     mkdirSync(tree, { recursive: true });
-    // A Mach-O header, as a toolchain a Builder built on a Mac holds.
     writeFileSync(join(tree, "tool"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]));
     writeFileSync(join(made.root, "bin", "uname"), `#!/bin/sh\necho "\${FAKE_UNAME:-Darwin arm64}"\n`, {
       mode: 0o755,

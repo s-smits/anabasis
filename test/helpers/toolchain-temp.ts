@@ -1,9 +1,3 @@
-/**
- * A folder in the host's per-user temporary directory named as `mktemp` names one. The Darwin
- * command wall closes that directory but for toolchain folders of that shape (`userTempRules`,
- * `src/sandbox/policy.ts`), so a fixture a walled command must reach without a policy naming it is
- * made here; elsewhere it is the suite's root.
- */
 import { mkdirSync, realpathSync } from "../../src/meta/filesystem.ts";
 import { tmpdir } from "../../src/meta/os.ts";
 import { join } from "../../src/meta/path.ts";

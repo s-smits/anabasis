@@ -1,7 +1,3 @@
-// The Starter Pack: the Starter Built Harness, which has no program of its own and the starter
-// instructions as its guide, and the account of a harness's files a Builder is handed. The account
-// gives each part one purpose, and its worked harness opens and runs as it is printed: its
-// computation is a program the solver runs from its shell.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -71,30 +67,22 @@ describe("the Starter and its worked harness", () => {
     expect(starter.presets).toEqual([...CODING_TOOLS]);
     expect(selectedCodingTools(starter.presets)).toEqual(["read", "bash", "edit", "write"]);
     expect(starter.toolTree).toBeNull();
-    // The account prints the starter guide as its file holds it, so a Builder reads what it starts from.
     const headings = (guide: string | null) => guide?.split("\n").filter((line) => line.startsWith("#"));
     expect(headings(starter.guide)).toEqual(headings(EXAMPLE.guide));
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${STARTER_GUIDE.trimEnd()}\n\`\`\``);
-    // Solvers read it up to its empty heading, as an export does.
     expect(starter.guide).toBe(portableGuide(STARTER_GUIDE));
-    // Its two files are the whole of it, so it is one harness wherever it is written.
     const again = join(dir, "again");
     writeStarter(again);
     expect((await openHarness(again)).digest).toBe(starter.digest);
-    // It is the harness it was while a harness held a tool module, so the baseline of every campaign on
-    // record keeps its name.
     expect(starter.digest).toBe("26cefa2d376237cb521a8a312989495ed972ebc1fba098bc906a8a13ff14fc7f");
     expect(existsSync(join(dir, "agent", "tools.ts"))).toBe(false);
-    // The worked example is one guide everywhere: it names no campaign file and is read whole.
     expect(portableGuide(EXAMPLE.guide)).toBe(EXAMPLE.guide);
     expect(EXAMPLE.guide).not.toContain("public/task.json");
-    // portableGuide strips HOST_ONLY at line start, mid-file, or EOF, without cutting prefix headings.
     expect(portableGuide(`${HOST_ONLY}\nhidden\n`)).toBe("");
     expect(portableGuide(`# Guide\n\nKeep\n\n${HOST_ONLY}`)).toBe("# Guide\n\nKeep\n");
     expect(portableGuide(`# Guide\n\n${HOST_ONLY} notes\nKeep\n`)).toBe(
       `# Guide\n\n${HOST_ONLY} notes\nKeep\n`,
     );
-    // Tolerates CRLF, trailing spaces, heading level variants, and title-case variants.
     expect(portableGuide("# Guide\r\n\r\nKeep\r\n\r\n## Validity and score  \r\nhidden\r\n")).toBe(
       "# Guide\r\n\r\nKeep\r\n",
     );
@@ -154,10 +142,8 @@ describe("the Starter and its worked harness", () => {
           return { ...result, output: result.output ?? [{ type: "text" as const, text: chunks.join("") }] };
         };
         const within = "ann: 8 of 12 hours, ok\nbo: 6 of 8 hours, ok\n";
-        // The program reads only the workspace files it is named.
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
         expect(said(await run("check-rota rota.json limits.json"))).toContain(within);
-        // It opens no file it was not named: without the limits it does not run.
         expect(said(await run("check-rota rota.json"))).toEndWith("Command exited with code 2");
         const over = await run("check-rota over.json limits.json");
         expect(said(over)).toContain("ann: 14 of 12 hours, over by 2\nbo: 6 of 8 hours, ok");

@@ -1,7 +1,3 @@
-// The harness-versions script of the harness-audit skill, over a campaign written with the log's own
-// `append`: the starter, a child one session froze from it, and a copy of the child kept under a digest
-// it does not open as, which the listing must name. A shared tool tree (`tree-*`) beside them is no
-// harness.
 import { afterAll, describe, expect, it } from "bun:test";
 import type { Version } from "#skills/design-and-seats/scripts/harness-versions.ts";
 import { append } from "../src/kernel/log.ts";
@@ -30,7 +26,6 @@ const states = join(root, "states");
 mkdirSync(states);
 const script = join(import.meta.dir, "../.claude/skills/design-and-seats/scripts/harness-versions.ts");
 
-/** Write a harness, and keep it under the digest it opens as, as a session's freeze does. */
 async function keep(write: (dir: string) => void, into = states): Promise<string> {
   const dir = join(root, "scratch");
   write(dir);

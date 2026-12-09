@@ -1,5 +1,3 @@
-// Stopped comparisons keep their observed coverage and blind review packets without acquiring a test
-// when labels arrive; later solves cannot enlarge the original experiment.
 import { afterAll, expect, it, spyOn } from "bun:test";
 import * as comparison from "../src/campaign/comparison.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
@@ -269,7 +267,6 @@ it("keeps a winning completed prefix unscored after earned labels for both defec
     const first = await checkpoint(s.request);
     const fixed = present(comparison.fixedIn(read(s.log), ID));
     const labels = new Map([...s.labels.keys()].map((solve) => [solve, "solver-fail"] as const));
-    // The dangerous counterfactual: the selected prefix would clear the fixed level.
     expect(comparison.compared(read(s.log), fixed, labels).reading).toBe("step");
     const settled = settleReading(s.log, ID, labels);
     unscored(settled, stop === "cap" ? "not-scored" : STOPPED, stop === "cap");
@@ -327,8 +324,6 @@ it("uses the promotion reader's settled wrong passes in safeguard nine", async (
       .solvesUnder(read(s.log), present(comparison.fixedIn(read(s.log), ID)))
       .flatMap(({ id, under }) => (under.harness === "old" ? [id] : [])),
   );
-  // Every answer is valid and the new harness's measure a fifth of the reference's, so the step is the
-  // objective's alone and outweighs the one wrong pass.
   const billed = read(s.log).map((event) =>
     event.kind === comparison.STARTED
       ? { ...event, data: { ...event.data, objective: { direction: "lower" } } }
@@ -362,7 +357,6 @@ it("reads a settled flip against this tree's unlabelled reading, apart from the 
   const s = fixture({ complete: ["PPPR", "PPPP"] });
   const report = await checkpoint(s.request);
   settleReading(s.log, ID, s.labels);
-  // The first report as an older rule would have recorded it: another reading of the same solves.
   const other = report.reading === "step" ? "no-step" : "step";
   let first = true;
   const older = read(s.log).map((event) => {

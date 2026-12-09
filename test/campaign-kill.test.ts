@@ -1,9 +1,3 @@
-// A campaign ended with SIGKILL and run again by the same command (`tools/campaign/harness-builder.ts`), as a
-// killed process or an evicted host leaves a run's keeper to do; the command runs in a process of its
-// own (`helpers/killed-campaign.ts`), so the kill is real. Each case holds the run after the kill to
-// what no kill may change, and names a stretch wide enough for a kill that lands some time after its
-// point.
-
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { REPORTED } from "../src/campaign/comparison.ts";
 import { LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
@@ -87,9 +81,6 @@ function preparedFolder(): Promise<string> {
   })());
 }
 
-/** A campaign run until the kill at `point`, with a torn line left after it where `torn`, and then
- *  run again for `again` moves: the log as the kill left it and as the second run did. With `waits`,
- *  an Examiner session of the first run waits inside its first request, where the kill finds it. */
 async function killedAt(point: Point, again: number, torn: boolean, waits = false, fromPrepared = true) {
   const name = `${STEM}-${point.kind.replace(".", "-")}-${String(point.count)}`;
   names.push(name);

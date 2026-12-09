@@ -1,6 +1,3 @@
-// What the run tools decide from pure state: each login's live runs against its cap on every host, the
-// pack a run's name reads as, and where a kept harness's programs run. The check host choice and a
-// foreign-harness move refusal are held end to end in `router.test.ts` and `runs-move.test.ts`.
 import { describe, expect, it } from "bun:test";
 import { foreignHead, placeOf, UNAME_PLACES } from "#src/harness/place.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
@@ -125,7 +122,6 @@ describe("each login's live runs, on every host", () => {
       [kept, "a", null],
       [kept, "b", null],
       [kept, "c", cap],
-      // A run nothing kept takes no kept run's slot, and a kept run first by name none of a writer's.
       [kept.slice(1), "a", cap],
       [[...kept, ...writing], "a", cap],
     ];
@@ -187,7 +183,6 @@ describe("the machine a fresh campaign is placed on", () => {
       { host: c, live: 1, capacity: 2, load: 0.6 },
     ];
     const rows: [string, Row[], Host][] = [
-      // b's 0.9 counts as 0.45 with no run there, below a's 0.5 and the familiar pack there.
       ["halved", loads, b],
       ["b carries a run", loads.map((row) => (row.host === b ? { ...row, live: 1 } : row)), a],
       ["b is full", loads.map((row) => (row.host === b ? { ...row, capacity: 0 } : row)), a],
@@ -202,7 +197,6 @@ describe("the machine a fresh campaign is placed on", () => {
       [
         "a load did not come",
         [
-          // Read as idle, b's missing load would beat a's 0.9; unread, a's familiar pack decides.
           { host: a, live: 1, capacity: 2, load: 0.9, familiar: true },
           { host: b, live: 1, capacity: 2 },
         ],
@@ -226,8 +220,6 @@ describe("a run's name", () => {
     const round = campaign("r1", "/wt");
     const listed = [
       round,
-      // A live solve of the same name is no campaign, and a campaign of the name in another
-      // worktree is a second one, since two campaigns can run under one name.
       { ...round, path: "/wt/.ana/live/r1.jsonl", end: "solve.finished" as const },
       campaign("r2", "/wt"),
       campaign("r2", "/other"),
@@ -270,7 +262,6 @@ describe("the machines a kept harness's programs run on", () => {
       ["linux-arm64", elf(62), "an ELF binary for machine 62"],
       ["linux-arm64", elf(183), null],
       ["darwin-arm64", elf(183), "an ELF binary for machine 183"],
-      // Outside a container a script's interpreter is the machine's own concern.
       ["linux-x64", SCRIPT, null],
     ];
     for (const [place, head, why] of rows) {
@@ -297,7 +288,6 @@ describe("the machines a kept harness's programs run on", () => {
     ] as const;
     expect(planOn(events).unprepared).toBe(false);
     expect(decidedOn(events).move).toBe("examine");
-    // A stored-pack opening (no prompt) still reports unprepared before tasks are proposed.
     const packEvents = events.slice(1);
     expect(planOn(packEvents).unprepared).toBe(true);
     expect(decidedOn(packEvents).move).toBe("prepare");

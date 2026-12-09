@@ -1,7 +1,3 @@
-// A campaign over the exam its log drafted, as far as it goes without a model or a wall: it opens,
-// `prepare.ts`, run in this process as the operator runs it, takes the draft's tasks in, releases the
-// practice tasks once and takes a person's label of a task, a task a session wrote stands beside the
-// draft's own, and the campaign keeps its harnesses by name: the starter and the latest a session left.
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { append, read } from "../src/kernel/log.ts";
 import { latestBuilt, PATIENCE, promoted } from "../src/kernel/reports.ts";
@@ -67,7 +63,6 @@ const PACK = ["--name", NAME];
 const folderOf = (name: string) => join(REPO, ".ana", "d2", name);
 for (const name of [NAME, FRESH, UNRECORDED]) layOutPack(folderOf(name), TASKS, 1);
 
-// Each start reads the host's source tree whole, over a second, so three pass Bun's own five.
 setDefaultTimeout(60_000);
 
 async function said(command: (args: readonly string[]) => Promise<number>, args: readonly string[]) {
@@ -100,7 +95,6 @@ afterAll(() => {
 });
 
 describe("the code a solve's condition records", () => {
-  // `typebox`, which builds the solver's bash schema, must not change under one setting id.
   const tree = realpathSync(mkdtempSync(join(tmpdir(), "ana-code-of-")));
   afterAll(() => rmSync(tree, { recursive: true, force: true }));
   const pinned = { typebox: "1.3.27", "cross-spawn": "7.0.6" };
@@ -160,7 +154,6 @@ describe("the code a solve's condition records", () => {
 });
 
 describe("the trees a paid seat refuses", () => {
-  // A live solve must not run from the main checkout, which a job keeps at the stack's top.
   const trees = realpathSync(mkdtempSync(join(tmpdir(), "ana-tree-fault-")));
   afterAll(() => rmSync(trees, { recursive: true, force: true }));
   const main = join(trees, "main");
@@ -208,7 +201,6 @@ describe("a campaign", () => {
     append(campaign.log, "task.gate", { version: extra, gate: 1, outcome: "passed" });
 
     const versions = TASKS.map((task) => taskVersion(campaign.pack(task)));
-    // Killed between its two appends, a task is still owed the gate, or it would never be held out.
     for (const cut of TASKS.slice(3, 4)) {
       const { taskId, family } = cut;
       append(campaign.log, "task.proposed", { version: taskVersion(campaign.pack(cut)), taskId, family });
@@ -232,8 +224,6 @@ describe("a campaign", () => {
     const packages = campaign.packages();
     expect(packages.get(extra)).toMatchObject({ taskId: "x-1-001", hidden: { seed: 1 }, ruleIds: ["R1"] });
     expect(versions.every((version) => packages.has(version))).toBe(true);
-    // The lookup does not hold the map of its start, or a practice solve of this task would crash the
-    // Builder.
     expect(packageOf(extra)).toMatchObject({ taskId: "x-1-001" });
     const events = read(campaign.log).length;
     expect(await prepare()).toBe(summary);
@@ -263,7 +253,6 @@ describe("a campaign", () => {
         },
       },
     ]);
-    // A run that labels releases nothing, whatever --practice it carries: a release cannot be taken back.
     expect(await prepare("--practice", "4", "--infeasible", idOf(gone))).toContain("is no held-out task");
     expect(taskSets(read(campaign.log)).released).toHaveLength(2);
     expect(await prepare("--infeasible", idOf(sets.released[0] ?? ""))).toContain("is no held-out task");
@@ -361,7 +350,6 @@ describe("a campaign", () => {
   });
 
   it("refuses a harness whose programs link outside the folder it lies in", async () => {
-    // The import copies a link's target outside every wall: a link to the operator's home hands it over.
     await openCampaign({ ...ARGS, name: FRESH });
     const handed = join(root, "linked", "harness");
     cpSync(FIXTURE, handed, { recursive: true });
@@ -528,7 +516,6 @@ describe("a campaign", () => {
       "--solve-minutes 5 names another setting than the campaign's, which was recorded as --solve-minutes 8";
     await expect(sessionCommand([...flags, "--solve-minutes", "5"], seats)).rejects.toThrow(other);
     await expect(checkpoint("--solve-minutes", "5")).rejects.toThrow(other);
-    // No word changes it: `--new-setting` is no flag, and another setting is another campaign.
     await expect(sessionCommand([...flags, "--solve-minutes", "5", "--new-setting"], seats)).rejects.toThrow(
       "--new-setting",
     );

@@ -1,5 +1,3 @@
-// What a Harness² rollout (`studies/harness2/h2/claude.ts`) makes of the session it ran: the
-// ending it reads from the trajectory, and the deliverable it moves into the store.
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -39,8 +37,6 @@ describe("a rollout's result", () => {
   });
 
   it("reaches the store with its files and folders, on another filesystem where one is at hand", async () => {
-    // Linux keeps /dev/shm on a filesystem of its own, where a rename out of the workspace is refused;
-    // elsewhere the store is beside the workspace.
     const apart = existsSync("/dev/shm") && statSync("/dev/shm").dev !== statSync(tmpdir()).dev;
     const store = mkdtempSync(join(apart ? "/dev/shm" : root, "delivery-"));
     try {

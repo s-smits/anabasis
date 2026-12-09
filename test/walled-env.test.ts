@@ -1,4 +1,3 @@
-// The durable environment must enforce the same wall for file operations and shell commands.
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ExecutionEnv, Result, FileError } from "@earendil-works/pi-durable/env";
@@ -135,7 +134,6 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
 
   it("keeps the spilled output of a command held to the wall's maximum", async () => {
     await withSeat(async (env) => {
-      // Asked past the 2 s maximum: durable's timer ends it at 2 s, and the backstop waits a second more.
       const shell = await env.exec(
         ["/bin/sh", "-c", String.raw`printf 'before the end\n'; sleep 10`],
         {

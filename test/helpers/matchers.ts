@@ -1,8 +1,3 @@
-/**
- * Bun types its asymmetric matchers (`expect.any`, `expect.stringContaining`, ...) as `any`, which
- * the type-aware lint reports at each use; each returns `never` so the cast is written once, here.
- * `present` replaces a `!` on a lookup the test has just arranged.
- */
 import { expect } from "bun:test";
 
 export function present<T>(value: T | null | undefined, what = "a value the test arranged"): T {

@@ -25,8 +25,6 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const look = fauxAssistantMessage([fauxToolCall("look", {})], TOOL_USE);
 
-/** A seat on the faux provider answering `responses` in order, with one tool, `look`, whose calls
- *  are pushed to `looked` with their signal; `sent` holds each context. */
 function seated(responses: readonly FauxResponseStep[], over: Partial<AgentSpec> = {}, provider = "faux") {
   const faux = fauxProvider({
     provider,
@@ -177,8 +175,6 @@ describe("durable session boundaries", () => {
     expect(read(log).map(({ kind }) => kind)).toEqual(["build.turn", "build.call", "build.turn"]);
   });
 
-  // pi-durable records every assistant entry in `pi.usage`, retried attempts included, so the session's
-  // bill is that ledger's and no turn carries another's tokens or dollars.
   it("bills a retried attempt in the session's bill once, without a turn and without the next turn's dollars", async () => {
     const log = join(scratch, "retry.jsonl");
     const failed = fauxAssistantMessage("charged partial", {
@@ -206,7 +202,6 @@ describe("durable session boundaries", () => {
   });
 
   it("prices each turn, and the session, at the model that served it where the seat's catalogue lists it, and at its own otherwise", async () => {
-    // Claude Code may answer claude-opus-5-5's requests as claude-opus-5.
     const served = (responseModel: string | undefined) => (): AssistantMessage => ({
       ...fauxAssistantMessage([fauxToolCall("look", {})], TOOL_USE),
       ...keyIfDefined("responseModel", responseModel),
@@ -220,7 +215,6 @@ describe("durable session boundaries", () => {
     const sat = await runAgent(s.seat);
     const prices = freezePrices(s.faux.models);
     const at = (key: string, turn: AssistantMessage) => billOf(prices, ledgerOf([[key, turn.usage]]));
-    // pi-durable files every turn under the model asked for; the session's bill keeps the served one.
     const turnsBill = s.seat.turns.reduce((sum, turn) => sum + turn.usage.cost.total, 0);
     expect(sat.spent.billed).toBeCloseTo(turnsBill, 10);
     const [first, second, third] = s.seat.turns;
@@ -233,9 +227,6 @@ describe("durable session boundaries", () => {
 });
 
 describe("refused durable tool calls", () => {
-  // Durable runs `afterTool` on the error results it writes itself, but writes an aborted round's
-  // pending calls with no hook, so the committed message records them once. A malformed call reaches
-  // `prepareArguments` as `{}`.
   it("traces an unavailable tool and invalid arguments once each, in call order, as the model read them", async () => {
     const log = join(scratch, "refused-calls.jsonl");
     const phases: string[] = [];

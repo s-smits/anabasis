@@ -62,8 +62,6 @@ describe("going on with a campaign", () => {
       event("comparison.started", { session: "g-2" }),
       event("comparison.reported", { session: "g-2", reading: "no-step" }),
     ];
-    // A pause cuts the Builder's open conversation, so the campaign run again opens a new one on its
-    // notes.
     expect(restsAfter(reported, "reported", 0)).toBe(true);
     expect(restsAfter(reported, "reported", 1)).toBe(false);
     expect(restsAfter(reported, "reported|promoted", 0)).toBe(true);
@@ -102,9 +100,6 @@ describe("going on with a campaign", () => {
     });
     const own = report("g-2", "c", { reading: "no-step", scored: { differences: [1] } });
     const newer = [...report("g-4", "c", { reading: "step" }), event("harness.promoted", { harness: "c" })];
-    // A step promoted in the move the pause waited for is unread against the starter; neither the
-    // Builder's own comparison nor an empty starter one is that read, an unconfirmed starter read
-    // waits for its revert, and an earlier promotion's read stands for no newer one.
     for (const [events, after, base, rests] of [
       [promoted.slice(0, -1), "reported", 0, false],
       [promoted, "reported", 0, false],

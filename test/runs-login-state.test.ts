@@ -1,5 +1,3 @@
-// A login reads open or closed from one reading. A picker rechecks once the reset or cache expiry
-// arrives, and any later reading of the login overrules what was kept.
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

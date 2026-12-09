@@ -1,4 +1,3 @@
-// The operator's fleet workflows through public verbs. Every transport is a temporary executable.
 import { afterAll, describe, expect, it } from "bun:test";
 import { append } from "../src/kernel/log.ts";
 import {
@@ -58,7 +57,6 @@ function catalogue(made: ReturnType<typeof fixture>, packs: readonly string[]) {
 
 describe.concurrent("fleet workflows", () => {
   it("a local fresh refused after its worktree is made removes that worktree, so the next fresh takes the plain name", async () => {
-    // The install fails, the tree holding no package.json, before any campaign folder is made.
     const made = fixture();
     mkdirSync(join(made.root, "anabasis-prompts"));
     writeFileSync(join(made.root, "anabasis-prompts", "sample-prompt.txt"), "fixture prompt\n");
@@ -142,8 +140,6 @@ describe.concurrent("fleet workflows", () => {
   });
 
   it("continue refuses --after next with another commit before it pauses anything", async () => {
-    // `next` may stop a run inside a comparison, which the start at another commit then refuses,
-    // leaving the run stopped.
     const made = fixture();
     const source = campaign(made, "local", made.main);
     const before = readFileSync(source.log, "utf8");
@@ -198,7 +194,6 @@ describe.concurrent("fleet workflows", () => {
     const made = fixture();
     campaign(made, "local", made.main);
     const order = join(made.root, "order");
-    // Each stands in for its process and says when it is ended.
     const role = (name: string) =>
       Bun.spawn(
         ["sh", "-c", `trap 'echo ${name} >> "$0"; exit 0' TERM; while :; do sleep 0.05; done`, order],

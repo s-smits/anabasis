@@ -1,5 +1,3 @@
-// Every seat's own tool shares the result cap. Inject the environment's temporary-file transport
-// to prove complete, separate spills inside one seat without a model, an OS wall or live hosts.
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
@@ -28,7 +26,6 @@ afterAll(() => {
   for (const home of homes) rmSync(home, { recursive: true, force: true });
 });
 
-/** The seat's file transport, with a hostile link in place of its freshly created file. */
 class SeatEnv extends NodeExecutionEnv {
   readonly files: string[] = [];
   readonly target: string | undefined;

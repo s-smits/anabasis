@@ -1,10 +1,3 @@
-/**
- * The before-and-after pairs every rule and tree scan shows after its findings
- * (`tools/oxlint/rule-examples.ts`), linted rather than trusted since an agent copies them. A
- * `before` must be a shape its own rule reports; an `after` must pass every rule under
- * `.oxlintrc.json`'s options, or the pair hands over a repair another rule refuses. Each pair is a
- * file in a folder that is its package root, so its `path` climbs as in the tree.
- */
 import { beforeAll, describe, expect, it } from "bun:test";
 import config from "../.oxlintrc.json" with { type: "json" };
 import manifest from "../package.json" with { type: "json" };
@@ -19,7 +12,6 @@ import { TREE_FINDING_EXAMPLES } from "../tools/oxlint/tree-findings.ts";
 const REPO = resolve(import.meta.dirname, "..");
 const NAMES = [...PLUGINS.keys()];
 const DEFAULT_PATH = "src/example.ts";
-/** A pair is a glance, not a fixture. */
 const MOST_LINES = 6;
 
 const RULES = ruleExamples();
@@ -45,7 +37,6 @@ async function reportsIn(texts: ReadonlyMap<string, string>): Promise<Map<string
     const file = join(directory, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `${text}\n`);
-    // Each pair's folder is a package root of its own, so a `path` climbs as it would in the tree.
     const root = join(directory, ...path.split("/").slice(0, 3));
     writeFileSync(join(root, "package.json"), JSON.stringify({ imports: manifest.imports }));
     return file;
@@ -74,7 +65,6 @@ async function reportsIn(texts: ReadonlyMap<string, string>): Promise<Map<string
   return reported;
 }
 
-/** Every pair's snippet, under a numbered folder so two pairs naming one path stay apart. */
 function snippets(
   owners: readonly (readonly [string, readonly RuleExample[]])[],
   side: "before" | "after",

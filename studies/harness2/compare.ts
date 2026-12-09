@@ -1,29 +1,4 @@
 #!/usr/bin/env bun
-/**
- * A whole comparison of harnesses on JobBench, on terms fixed before the first rollout: `score.ts`
- * solves and judges one arm (an arm is what it takes as `--arm`); this says which arms, on which
- * tasks, how often and in what order, and reads the result. Verbs: `plan` (`--out --id --jb --arm
- * --arm --salt --predict [--count | --tasks] [--burned] [--repeats]`), `run` (`--out --id --jb
- * --api-base [--judge-log] [--dry-run] --yes`), `read` (`--out --id [--unblind]`), `rejudge` (`--out
- * --jb --api-base --of --of --times [--tasks] [--split] [--cap] [--judge-log] --salt --yes`), `agree`
- * (`--out --of --of --times [--cap]`),
- * `derive` (`--from --guide --into`) and `levels` (`--dataset --of --of [--tasks] [--salt
- * [--unseal]]`). `read`, `agree`, `derive` and `levels` start nothing and call no model, and print
- * ids, weights and counts, never a rubric's text or a judge's reasons. `plan` draws whole
- * professions of two tasks or more (Harness² runs each as one stream, its held-out arm solving task
- * N under the harness of task N-1), at least 30% of the benchmark rounded up to a multiple of five,
- * from professions no burned task belongs to; `--tasks` names them instead. `--repeats 2` gives
- * every arm two sides solved alike, so `read` prints their A/A beside the comparison. `plan` fixes
- * the benchmark's own points as the primary measure, with its level and test, and `run` solves
- * block by block in the salt's order. `rejudge` judges existing deliverables again without a
- * rollout, for tens of dollars where rollouts cost thousands, and `agree` reads what moved; with
- * `--cap` it judges under a wider cut than judge.py's 200,000 characters a file, as a second
- * reading beside the official one. Sides carry neutral labels (`x<hash>r<n>`), held apart from
- * their arms in `key.json`, so a reader sees a result before knowing which arm led; a judge's
- * prompt never holds the label. `derive` makes a proposed arm (an exported tree under another
- * guide) as a copy beside the store and edits no kept harness; a solver under a changed guide still
- * takes the operator's word (`AGENTS.md`, section 3).
- */
 import { minSweep } from "#src/kernel/compare.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
@@ -123,7 +98,6 @@ const inHashOrder = <T>(items: readonly T[], keyed: (item: T) => string): T[] =>
 const professionOf = (task: string): string => task.split("/")[0] ?? "";
 const armTag = (side: string): string => side.replace(/r\d+$/u, "");
 const folderOf = (out: string, id: string): string => join(out, "comparisons", id);
-/** The held-out arm solves under the harness of the task before, so a stream's first task is not its. */
 const owes = (arm: string | undefined, task: string): boolean => arm !== "heldout" || hasOneBefore(task);
 
 export function benchmarkTasks(jb: string): string[] {
@@ -139,7 +113,6 @@ export function benchmarkTasks(jb: string): string[] {
 
 export const defaultCount = (tasks: number): number => Math.ceil((tasks * 3) / 50) * 5;
 
-/** A profession that would leave one task to find is passed over, since one task cannot be a stream. */
 export function drawTasks(
   all: readonly string[],
   burned: readonly string[],
@@ -171,7 +144,6 @@ export function sidesOf(arms: readonly string[], repeats: number, salt: string) 
   return { sides, key };
 }
 
-/** One task's sides together, so no arm runs on a day of its own. */
 export function blocksOf(terms: Pick<Terms, "tasks" | "sides" | "salt">) {
   return inHashOrder(terms.tasks, (task) => `${terms.salt}\n${task}`).flatMap((task) =>
     inHashOrder(terms.sides, (side) => `${terms.salt}\n${task}\n${side}`).map((side) => ({ task, side })),
@@ -211,7 +183,6 @@ function recordSealed(out: string, professions: readonly string[]): void {
   renameSync(part, target);
 }
 
-/** A second plan under one id is refused, since terms move before a result only. */
 export function fixTerms(planned: Planned): string[] {
   const { out, id, arms, repeats, salt, prediction, tasks, burned, baseline, minGain, confirm } = planned;
   const folder = folderOf(out, id);
@@ -442,7 +413,6 @@ export function readLines(out: string, id: string, { unblind }: { readonly unbli
   return lines;
 }
 
-/** Rubrics the two labels scored differently, by task, with their indexes in the task's own file. */
 export function splitRubrics(dataset: string, a: string, b: string): Map<string, number[]> {
   const [one, other] = [armOf(dataset, a), armOf(dataset, b)];
   const split = new Map<string, number[]>();
@@ -460,16 +430,11 @@ const capName = (values: Options): string | undefined => {
   const cap = capOf(isString(values.cap) ? values.cap : undefined);
   return cap === undefined ? undefined : String(cap);
 };
-/** One under a wider cut names the cut, so it never stands for one under judge.py's. */
 const againOf = (label: string, time: number, cap: string | undefined): string =>
   cap === undefined ? `${label}-j${String(time)}` : `${label}-c${cap}-j${String(time)}`;
 const indexFile = (out: string, name: string, task: string): string =>
   join(out, "rejudged", name, `${keyOf(task)}.json`);
 
-/**
- * A file in the benchmark's shape with `indexes` beside it, since a judge numbers what it is handed
- * from nothing, and `agree` reads the two together.
- */
 export function prepareAgain(place: {
   out: string;
   jb: string;
@@ -614,7 +579,6 @@ const paidWith = (values: Options): Pick<Values, "out" | "jb" | "api-base" | "ye
   };
 };
 
-/** Every side's preflight, then the rollouts in block order, then one judge at a time in the same order. */
 async function runTerms(values: Options): Promise<void> {
   const out = resolve(named(values, "out"));
   const terms = termsIn(out, named(values, "id"));
@@ -625,7 +589,6 @@ async function runTerms(values: Options): Promise<void> {
     return arm;
   };
   const base = paidWith(values);
-  // A dry run writes each side's tree where it has none, so no two workers export one tree at once.
   for (const side of terms.sides) {
     const tasks = terms.tasks.filter((task) => owes(armFor(side), task)).join(",");
     await score({ ...base, arm: armFor(side), name: side, tasks, "dry-run": true });

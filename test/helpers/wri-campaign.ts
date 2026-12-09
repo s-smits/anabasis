@@ -1,8 +1,3 @@
-// A synthetic campaign for the investigation's tests: every prompt, statement, hidden value, answer,
-// check failure text, note, ruling reason and seat's prose, call and result is `secret(tag)`, so two
-// secrets give two logs differing only in what may never be quoted. Round one reads no step over a
-// ruled check defect and two answers cut at the wall; round two a promoted step beside an unclear
-// ruling, a provider non-result and a check fault.
 import { conditionId, settingId } from "../../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
 import type { JsonObject } from "../../src/meta/json-shape.ts";
@@ -14,7 +9,6 @@ const START = Date.parse("2026-10-09T12:00:00Z");
 const TASKS = ["v1", "v2", "v3", "v4"];
 type Outcome = "pass" | "rejected" | "late" | "provider" | "faulty";
 
-/** How a solve of each outcome ends, and the verdict its answer drew, given the check's failure text. */
 const ENDINGS: Record<Outcome, (failure: string) => JsonObject> = {
   pass: () => ({ outcome: "pass" }),
   rejected: () => ({ outcome: "fail", kind: "rejected" }),

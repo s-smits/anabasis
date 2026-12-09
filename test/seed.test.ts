@@ -1,6 +1,3 @@
-// A seed placed under the code its run ran: a run launched at one commit and continued at another
-// stands at the second, so a seed cut inside the first stretch goes to a tree at the first commit, and
-// one cut inside the second to the run's own tree.
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -45,12 +42,9 @@ function commitCode(text: string): { commit: string; host: string } {
 }
 const a = commitCode("a");
 const b = commitCode("b");
-// The run's own tree, which `runs continue --at` left at B.
 const own = join(root, "anabasis-run");
 git(main, "worktree", "add", "-q", "--detach", own, b.commit);
 
-/** A run in `own` launched at A, continued at B, with one condition in each stretch; `host`
- *  replaces the first stretch's code. */
 function run(name: string, host = a.host): string {
   const folder = join(own, ".ana", "d2", name);
   mkdirSync(folder, { recursive: true });

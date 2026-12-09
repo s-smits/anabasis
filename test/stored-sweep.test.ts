@@ -1,5 +1,3 @@
-// A bundle's check program staged for regrading: it leaves the battery behind, and a copy cut short
-// leaves nothing where the program would stand.
 import { afterAll, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -25,8 +23,6 @@ it("copies a bundle's check program without its battery, and nothing of a copy c
       existsSync(join(checks, file)),
     ),
   ).toEqual([true, true, true, false, false]);
-  // A FIFO stops the copy part-way whoever runs the suite: a file of mode 0 does not stop root, as the
-  // Linux job and a container run.
   runTextSyncOrThrow(["mkfifo", join(model, "zz-pipe.ts")]);
   const to = join(root, "cut-checks");
   expect(() => checkProgram(join(root, "bundle"), to)).toThrow();

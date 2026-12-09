@@ -1,16 +1,3 @@
-/**
- * `bun run land` over a real two-pull-request stack in a fixture repository with its own origin,
- * GitHub and the gate's steps replaced at their command boundaries: the fake `gh` answers from the
- * environment and logs every call, and the fake `bun` (`test/helpers/fake-bun.ts`) logs each gate's
- * steps. ANA_FAKE_PULLS are the open pull requests; `ci.yml` has passed on the top's head unless
- * ANA_FAKE_CI says otherwise or ANA_FAKE_CI_AFTER names a file only a dispatch creates;
- * ANA_FAKE_CI_STATES answers successive run reads (`none`, `down`). ANA_FAKE_STACK is the native
- * stack the top is in (default stack 7 of #11 and #12), ANA_FAKE_LINKED answers after `gh stack
- * link`, and the top's merge runs under ANA_FAKE_STACK_UUID, ends as ANA_FAKE_STACK_END says, at
- * ANA_FAKE_STACK_SHA. ANA_FAKE_SHOWN lists statuses GitHub already shows, `sha context state
- * description` tab-separated. Nothing reaches GitHub, and pushes go only to the fixture's bare
- * origin.
- */
 import {
   chmodSync,
   copyFileSync,
@@ -204,9 +191,6 @@ const writesOf = (ghLog: string): string[] =>
 const linkCallsOf = (ghLog: string): string[] =>
   logLines(ghLog).filter((line) => line.startsWith("stack link"));
 
-/** An isolated copy of the template repository and origin, with its own logs and async `runLand`,
- *  so tests run concurrently without contending on `.git/ana-land.lock`. Post-gating tests pass
- *  `"proved"` to start from the `.git/ana-gate-passed` cache a prior `land` wrote. */
 let provedPasses: Promise<string> | null = null;
 function rememberedPasses(): Promise<string> {
   if (provedPasses !== null) return provedPasses;
@@ -269,7 +253,6 @@ function sandbox() {
     ANA_CI_POLL_MS: "10",
     ...fake,
     ANA_FAKE_LOG: gateLog,
-    // No host list, and the fixture's main worktree holds no `.env.runs`, so every proof stays here.
     ANA_HOSTS: "",
     ANA_RUNNER_SPARE_HELD: undefined,
     ANA_GH_LOG: ghLog,
@@ -284,8 +267,6 @@ function sandbox() {
     const result = await runCaptured([capturedExecPath, land, ...args], { cwd: work, env: landEnv(env) });
     return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   };
-  /** One landing, with the top's whole gate as at a merge (`--whole`); the default one-import pass
-   *  and `--watch` are each proved on their own. */
   const runLand = (args: readonly string[], env: Record<string, string | undefined> = {}) =>
     runLandRaw([...args, "--whole"], env);
   const stackMerge = (end: string, more: Record<string, string> = {}) =>
@@ -364,7 +345,6 @@ describe.concurrent("bun run land", () => {
     expect(described(COMMIT)).toContain(
       `${upper} its static steps and nearby tests passed on its own checkout`,
     );
-    // A merge gives the top the whole gate, which the sanitize's nearby tests do not stand in for.
     rmSync(gateLog, { force: true });
     expect((await runLand(["12", "--merge"])).status).toBe(0);
     expect(gatesRun(gateLog)).toEqual([`${upper} suite`]);
@@ -496,7 +476,6 @@ describe.concurrent("bun run land", () => {
 
   it("proves only the commits from the pull request --from names, and turns no head green", async () => {
     const { runLand, gateLog, statuses } = sandbox();
-    // The commits beneath #12 would fail, so a partial proof that reached them would fail too.
     const result = await runLand(["12", "--sanitize", "--from", "12"], { ANA_FAKE_FAIL: `${lower} lint` });
     expect(result.status).toBe(0);
     expect(gatesRun(gateLog)).toEqual([`${upper} suite`]);
@@ -621,7 +600,6 @@ describe.concurrent("bun run land", () => {
     const result = await runLand(["12", "--sanitize"], { ANA_HOSTS: hosts, ANA_CHECK_HOST: "here" });
     expect(result.status).toBe(0);
     expect(result.stdout).not.toContain("proving on");
-    // Every pass inherits the caller's ANA_CHECK_HOST, which the runner reads as this machine.
     const ran = wherePassesRan(gateLog);
     expect(ran.length).toBeGreaterThan(0);
     expect(ran.filter((line) => !line.endsWith(" here"))).toEqual([]);
@@ -683,7 +661,6 @@ describe.concurrent("bun run land", () => {
     publish();
     const result = await runLand(["12", "--sanitize"]);
     expect(result.status).toBe(1);
-    // Its replay onto main's head conflicts with the hotfix, so nothing is pushed.
     expect(result.stderr).toContain(`#11 does not replay cleanly onto ${short(moved)}`);
     expect(gatesRun(gateLog)).toEqual([]);
   });
@@ -815,7 +792,6 @@ describe.concurrent("bun run land", () => {
     expect(writes()).toEqual([]);
   });
 
-  /** `bun run split` left #15 in a native stack of its own, above stack 7 of #11 and #12. */
   const divided = { ...opened, ANA_FAKE_TOP_STACK: "15 8 15" };
 
   it("proves every native stack of a divided chain from the trunk, marking each head, and links nothing", async () => {
@@ -834,7 +810,6 @@ describe.concurrent("bun run land", () => {
     ]);
   });
 
-  /** `bun run split` left #11 and #12 in native stacks of their own, and #15 was opened on #12 since. */
   const openedAbove = { ...opened, ANA_FAKE_STACK: "7 11", ANA_FAKE_TOP_STACK: "12 8 12" };
 
   it("refuses to merge the upper of divided stacks before the lower, gating nothing", async () => {
@@ -1146,7 +1121,6 @@ describe.concurrent("bun run land", () => {
         `darwin\t${step}\t2026-11-07T10:00:00.2Z test/far.test.ts:`,
         `linux\t${step}\t2026-11-07T10:00:00.3Z (fail) the owner > holds one [1.00ms]`,
         `darwin\t${step}\t2026-11-07T10:00:00.4Z (pass) far > stays [1.00ms]`,
-        // A file that fails between its tests, or as it loads, prints no `(fail)` line.
         `darwin\t${step}\t2026-11-07T10:00:00.46Z # Unhandled error between tests`,
         `linux\t${step}\t2026-11-07T10:00:00.5Z test/far.test.ts:`,
         `linux\t${step}\t2026-11-07T10:00:00.6Z 1 tests failed:`,
@@ -1322,7 +1296,6 @@ const REFUSED: readonly (readonly [
     `no ci.yml run exists on #15's head ${short(noDispatch)}, and ci.yml there takes no workflow_dispatch`,
   ],
   [
-    // GitHub fails every try; a run follows, so code that read the failed list as "none" dispatches and passes.
     "a ci.yml run list GitHub failed to give",
     ["12", "--merge"],
     (ciStates) => ({

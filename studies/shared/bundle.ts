@@ -1,17 +1,3 @@
-/**
- * What a benchmark's container is given of an Anabasis arm: one folder, bind-mounted read-only,
- * holding the container solver compiled to one executable and the harness it solves inside. The arm
- * is the Starter or a harness a campaign kept, found and copied with the owners the campaign's own
- * handover uses (`closeCommand`): `logAcross` finds the log on any host, `resolveCheckpoint` names the kept
- * state (`promoted` by default) and refuses one that no longer opens as its digest, `copyHarness`
- * copies it, and the copy must open as the same digest. The mount also records how the campaign
- * ended and whether the harness's epoch was confirmed (`epochsOf`), so a score is tied to a
- * campaign and a digest. A campaign that has not ended can still promote, so its reference is taken
- * only when named by digest or letter; `programs-of:` builds the starter-guide + `.toolchain`
- * control directly in the staging directory so nothing is written under a campaign's folder. The
- * solver is `pi-solve.ts` compiled with Bun's runtime for the container's platform, so the container
- * needs no Bun of its own.
- */
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { read } from "#src/kernel/log.ts";
@@ -34,12 +20,10 @@ import { resolveCheckpoint, PROMOTED } from "#tools/campaign/campaign.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { packageFolders } from "./foreign-python.ts";
 
-/** The names the Harbor agent gives these inside the mount (`harbor/pi_agent.py`). */
 export const SOLVER_FILE = "pi-solve";
 export const HARNESS_DIR = "harness";
 export const MOUNT_RECORD = "mount.json";
 
-/** The baseline build runs on any x86-64 processor. */
 const TARGET = "bun-linux-x64-baseline";
 
 const SOLVER = join(import.meta.dir, "pi-solve.ts");
@@ -59,8 +43,6 @@ export const HERE = placeOf(
 interface Origin {
   readonly campaign: string | null;
   readonly ending: string | null;
-  /** False until a starter comparison of it tallied a task, null where it led no epoch
-   *  (`confirmed`, `src/campaign/climb.ts`). */
   readonly confirmed: boolean | null;
   readonly programsOf?: string;
 }
@@ -100,8 +82,6 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
     );
   }
   const campaign = basename(dirname(log));
-  // The starter, asked for or still the reference, is written as itself: `resolveCheckpoint` would keep a copy of
-  // it among the campaign's states.
   const resolvesToStarter =
     target === "starter" ||
     (target === PROMOTED && promoted(events) === null) ||
@@ -135,8 +115,6 @@ export async function bundleArm(
   source: "base" | "starter" | Source,
 ): Promise<{ digest: string; origin: Origin }> {
   if (existsSync(into)) throw new Error(`${into} is there already; an arm's mount is made once`);
-  // Built beside its place and renamed into it whole, so a failure leaves no half-made mount that would
-  // refuse every later one.
   const part = `${into}.part-${String(process.pid)}-${String(Date.now())}`;
   mkdirSync(part, { recursive: true });
   const origin = await placeHarness(join(part, HARNESS_DIR), source);

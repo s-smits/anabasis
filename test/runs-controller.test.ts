@@ -25,8 +25,6 @@ describe.concurrent("remote controller lifecycle", () => {
         const made = fixture();
         const lock = join(made.root, "git", "ana-code", `${made.commit}.lock`);
         mkdirSync(lock, { recursive: true });
-        // The holder is orphaned at once and touches `released` as it ends, so a run that waited for it
-        // finds the file, where a bound of seconds could be overrun on a loaded host.
         const released = join(made.root, "released");
         const live = kind.startsWith("live");
         const holder = live
@@ -34,7 +32,6 @@ describe.concurrent("remote controller lifecycle", () => {
               .stdout.toString()
               .trim()
           : "99999999";
-        // A lock that names no holder, left by a shell killed before it wrote one, lapses by its age.
         if (kind !== "unnamed") writeFileSync(join(lock, "pid"), holder);
         if (kind !== "live" && kind !== "dead") utimesSync(lock, new Date(0), new Date(0));
         const result = await made.runAsync(PREPARE, { FAKE_EXECUTE: "1" });

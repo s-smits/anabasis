@@ -1,6 +1,3 @@
-// What a campaign runs by (`src/campaign/opening.ts`): its opening as the log records it, and the plan
-// (`planOf`) read beside the log.
-
 import { describe, expect, it } from "bun:test";
 import { openingOf, planOf } from "../src/campaign/opening.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";

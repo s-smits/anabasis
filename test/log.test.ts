@@ -58,20 +58,16 @@ describe("the log", () => {
     const path = fresh();
     const whole = append(path, "verdict", { pass: true });
     const kept = readFileSync(path, "utf8");
-    // A kill inside a write leaves a line without its newline, here longer than one block read back.
     const left = `{"at":"2026-10-07T00:00:00.000Z","kind":"solve.call","data":{"text":"${"é".repeat(40_000)}`;
     appendFileSync(path, left);
     expect(read(path)).toEqual([whole]);
     expect(read(path, new Set(["solve.call"] as const))).toEqual([whole]);
-    // A read cuts nothing: only an append, which holds the lock, knows no writer is in flight.
     expect(readFileSync(path, "utf8")).toBe(kept + left);
     const next = append(path, "solve.started", { task: "t1" });
     expect(readFileSync(path, "utf8")).toBe(`${kept}${JSON.stringify(next)}\n`);
     appendFileSync(path, left);
     const proposed = append(path, "task.proposed", { version: "v1" });
     expect(read(path)).toEqual([whole, next, proposed]);
-    // A whole line that is no event still refuses, and a log of one cut line alone is an empty history
-    // that takes its first event.
     appendFileSync(path, '{"at":"2026-10-07T00:00:00.000Z","kind":"verd\n');
     expect(() => read(path)).toThrow(`${path}:4 is not a log event`);
     const only = fresh();
@@ -97,8 +93,6 @@ describe("the log", () => {
       }
     `,
     );
-    // The file size limit, its signal ignored, makes the second append's write come up short, as a full
-    // disk would.
     const limited = Bun.spawnSync(
       ["/bin/sh", "-c", `trap '' XFSZ; ulimit -f 2; exec "$0" "$@"`, process.execPath, script, path],
       {

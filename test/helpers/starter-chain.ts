@@ -1,14 +1,9 @@
-// Logs for the readers of what a climb rests on (lanes 7 and 17): two promotions, each read
-// against the starter on the tasks that chose it and on tasks written after it, and a step carried
-// by the objective alone beside its own A/A.
 import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
 import { wilcoxonP } from "../../src/kernel/compare.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
 import { roundSolves } from "./logged-round.ts";
 
-/** The reference's measures on its first and second valid answer of each task (or of `tasks`), and
- *  the new side's, lower being better. */
 interface Measures {
   readonly old: readonly [number, number];
   readonly fresh: number | readonly [number, number];
@@ -51,9 +46,6 @@ function tested(differences: readonly number[]): JsonObject {
   };
 }
 
-/** Comparison `session` of `sides` on `outcomes` ("FF PP": the new side valid on both solves, the
- *  reference on neither), read `reading`, with each valid answer's objective where `measures` is
- *  given. */
 function compared(
   session: string,
   sides: readonly [string, string],
@@ -100,11 +92,6 @@ function compared(
   ];
 }
 
-/**
- * Two promotions, each chosen on seven tasks it won and read against the starter: it wins those
- * seven again, and of the three tasks written since the starter's promotion loses all three in the
- * first read and, as `later` says, all or none in the second.
- */
 export function chainLog(later: "lost" | "won"): LogEvent[] {
   const [opening, before, after, since] = [named("c", 7), named("e", 7), named("a", 3), named("b", 3)];
   return [
@@ -131,13 +118,6 @@ export function chainLog(later: "lost" | "won"): LogEvent[] {
   ];
 }
 
-/**
- * A step on six tasks every solve answered validly, the new side measuring `1 - margin` against the
- * reference's 1 and 0.93, so its A/A differs by 21 points a task (a margin of 0.05 scores 4, and
- * 0.5 scores 144). "split" has the reference miss one solve of the first task; "flip" has both
- * sides miss their second solve of the last task, tying it in the comparison and splitting it at
- * 600 points in the A/A. `byTask` gives the reference other measures on the tasks it names.
- */
 export function objectiveLog(
   margin: number | readonly [number, number],
   validity: "tied" | "split" | "flip" = "tied",

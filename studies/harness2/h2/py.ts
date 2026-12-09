@@ -1,10 +1,3 @@
-/**
- * The few Python behaviours the port has to repeat byte for byte, because Harness²'s evidence trees
- * and missions are built from them: f-string and `!r` printing, `json.dumps`, `str.strip` and
- * `str.splitlines`, code-point `len` and slices, `sorted(Path.rglob("*"))` order, `fnmatch`, and
- * `difflib`'s unified diff with `SequenceMatcher`'s autojunk rule. Each is CPython's behaviour for
- * the inputs Harness² gives it; where the port knowingly falls short, the function says so.
- */
 import { readdirSync, statSync } from "#src/meta/filesystem.ts";
 import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
@@ -12,17 +5,14 @@ import { join } from "#src/meta/path.ts";
 type Tag = "equal" | "replace" | "delete" | "insert";
 type Opcode = readonly [tag: Tag, i1: number, i2: number, j1: number, j2: number];
 
-/** Python's `str.isspace` set, which `strip` removes; JavaScript's `trim` differs at six code points. */
 const SPACE = String.raw`\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000`;
 const STRIP = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, "gu");
 const LSTRIP = new RegExp(`^[${SPACE}]+`, "u");
-/** Every line boundary `str.splitlines` breaks on; the three separators U+001C to U+001E among them. */
 const LINE_END = new RegExp(
   String.raw`\r\n|[\n\r\v\f\x85\u2028\u2029${String.fromCodePoint(0x1c, 0x1d, 0x1e)}]`,
   "gu",
 );
 const SURROGATE = /[\uD800-\uDFFF]/u;
-/** What `repr` escapes beyond the quote and the backslash: the categories Python calls unprintable. */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
 const SHORT_ESCAPES = new Map([
   ["\n", String.raw`\n`],
@@ -57,7 +47,6 @@ export function splitLines(text: string, keep: "keep" | "drop" = "drop"): string
   return lines;
 }
 
-/** `len(text)`: code points, not UTF-16 units. */
 export function pyLen(text: string): number {
   return SURROGATE.test(text) ? Array.from(text).length : text.length;
 }
@@ -73,10 +62,6 @@ export function truthy(value: JsonValue | undefined): boolean {
   return !isRecord(value) || Object.keys(value).length > 0;
 }
 
-/**
- * JSON's `1.0` and `1` both arrive as 1, so a whole number prints as Python prints the int: the one
- * place the port can differ from a float Python held.
- */
 function pyNumber(value: number): string {
   if (!Number.isFinite(value)) return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
   if (Number.isInteger(value) && Math.abs(value) < 1e16) return String(value);
@@ -86,7 +71,6 @@ function pyNumber(value: number): string {
   return `${mantissa}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
 }
 
-/** `repr(str)`: single quotes unless the text holds one and no double quote. */
 function reprString(text: string): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
   let out = "";
@@ -125,10 +109,6 @@ export function pyStr(value: JsonValue | undefined): string {
   return isNumber(value) ? pyNumber(value) : pyRepr(value);
 }
 
-/**
- * `json.dumps(value)`: `", "` and `": "` on one line, or `indent` spaces a level, and non-ASCII
- * escaped as `ensure_ascii` does unless `ascii` is `"raw"`.
- */
 export function pyDumps(
   value: JsonValue,
   options: { indent?: number; ascii?: "escape" | "raw" } = {},
@@ -172,11 +152,6 @@ function byParts(left: string, right: string): number {
   return a.length - b.length;
 }
 
-/**
- * In `sorted(root.rglob("*"))` order, with `skip` naming directory parts never entered
- * (`__pycache__`). A link to a file counts, as `is_file()` follows it; a link to a directory is not
- * entered.
- */
 export function walkFiles(root: string, skip: readonly string[] = []): string[] {
   const out: string[] = [];
   const visit = (rel: string): void => {
@@ -196,10 +171,6 @@ export function walkFiles(root: string, skip: readonly string[] = []): string[] 
   return out.toSorted(byParts);
 }
 
-/**
- * `fnmatch.fnmatch` on POSIX: case-sensitive, `*` crosses `/`. Bracket classes are left out, since
- * no pattern Harness² declares for JobBench holds one.
- */
 export function fnmatch(name: string, pattern: string): boolean {
   const source = Array.from(pattern)
     .map((char) => {
@@ -210,7 +181,6 @@ export function fnmatch(name: string, pattern: string): boolean {
   return new RegExp(`^(?:${source})$`, "su").test(name);
 }
 
-/** `SequenceMatcher(None, a, b).find_longest_match`, over `b2j` with autojunk's popular lines out. */
 function longestMatch(
   lines: { a: readonly string[]; b: readonly string[]; b2j: ReadonlyMap<string, readonly number[]> },
   [alo, ahi, blo, bhi]: readonly [number, number, number, number],
@@ -238,7 +208,6 @@ function longestMatch(
   return [bestI, bestJ, bestSize];
 }
 
-/** `get_matching_blocks()`: the longest matches found recursively, adjacent ones merged. */
 function matchingBlocks(a: readonly string[], b: readonly string[]): [number, number, number][] {
   const b2j = new Map<string, number[]>();
   for (const [index, line] of b.entries()) b2j.set(line, [...(b2j.get(line) ?? []), index]);
@@ -270,7 +239,6 @@ function matchingBlocks(a: readonly string[], b: readonly string[]): [number, nu
   return merged;
 }
 
-/** `get_opcodes()` cut into `get_grouped_opcodes(3)`'s hunks. */
 function groupedOpcodes(a: readonly string[], b: readonly string[]): Opcode[][] {
   const codes: Opcode[] = [];
   let [i, j] = [0, 0];
@@ -323,7 +291,6 @@ function unifiedRange(start: number, stop: number): string {
   return `${length === 0 ? start : start + 1},${length}`;
 }
 
-/** `"".join(difflib.unified_diff(a, b, fromfile, tofile))` over `splitlines(keepends=True)` lists. */
 export function unifiedDiff(
   a: readonly string[],
   b: readonly string[],

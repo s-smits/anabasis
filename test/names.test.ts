@@ -1,6 +1,3 @@
-// The names people read for a campaign's harnesses (`src/campaign/names.ts`): the Starter A by role,
-// the rest a letter each in the order the log first names them, kept whatever is appended after.
-
 import { describe, expect, it } from "bun:test";
 import { namesOf } from "../src/campaign/names.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";

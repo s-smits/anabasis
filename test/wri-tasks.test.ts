@@ -1,6 +1,3 @@
-// The scored tasks as lane 14 grades them, and the three blind views of them: one line a task of
-// its public input's structure, one task's input whole up to `VALUE_BYTES`, and the skeleton of
-// lane 14's grade rows. None may print an outcome, a tally, a reading, a hidden value or an unscored task.
 import { describe, expect, it } from "bun:test";
 import { append } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -13,7 +10,6 @@ import { siblingRows } from "../tools/wri/drafted.ts";
 import { inputPaths, VALUE_BYTES } from "../tools/wri/tasks.ts";
 
 const TRIS = { volume_L: 1, systems: ["Tris"] };
-/** What a blind view may never print: a reading, a tally, an outcome or a hidden value. */
 const BLIND = [/step/u, /wins/u, /\b7\b/u, /pass/u, /HIDDEN-VALUE/u];
 const SCORED = "b".repeat(64);
 const PRACTISED = "e".repeat(64);
@@ -26,7 +22,6 @@ const tasksOf = (log: string, ...args: string[]) => {
   const ran = runSync([capturedExecPath, resolve(import.meta.dir, "../tools/wri/tasks.ts"), log, ...args]);
   return { code: ran.exitCode, out: decodeOutput(ran.stdout) };
 };
-/** A task an Examiner wrote, holding one hidden value no view may print. */
 const task = (taskId: string, publicInput: JsonObject, family = "near-neutral buffer") => ({
   taskId,
   family,

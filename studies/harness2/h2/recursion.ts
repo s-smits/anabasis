@@ -1,14 +1,3 @@
-/**
- * One task of Harness²'s k=1 parallel recursion on JobBench, and one profession's stream of them
- * (`recursion.py`, `selection.py`, `schedule.py` and `ledger.py`; Apache-2.0, Google LLC, at
- * 1cfe254 with the fork's Claude Code commits). A task rolls the base harness (base1), runs an
- * INVARIANT and a DOMAIN editor side by side on that evidence (inv1, dom1), lets one aggregator
- * compose a final from both (agg1), delivers agg1 without a selector, and has one experience
- * session write the library's lesson: R = 4 rollouts and P = 3 sessions. Local changes: each
- * rollout's dollars enter the ledger; a task whose summary reads `ok` is skipped on a second sweep,
- * and the summary is written whole; `inputs` and `harness_fingerprint` are sha256 digests, never
- * equal to a recorded sha1; no rollout is reused from a completion mark.
- */
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -62,7 +51,6 @@ interface Stage {
   readonly label: string;
   readonly dim: "INV" | "DOM" | "AGG";
   readonly tree: Tree;
-  /** `kept-base` where the edit changed nothing; the other two fall back to the base. */
   readonly outcome: "edited" | "kept-base" | "fell-back" | "execution-failed";
   readonly error: string;
   readonly usd: number;
@@ -103,7 +91,6 @@ export class DeadRollout extends Error {
   }
 }
 
-/** `Ledger.to_dict`, once `assert_identity` has held: R = 4 and P = 3 with no label twice. */
 function ledgerOf(task: string, entries: readonly Entry[]): JsonObject {
   const of = (kind: Entry["kind"]): Entry[] => entries.filter((entry) => entry.kind === kind);
   const rollouts = of("rollout").map((entry) => entry.label);
@@ -143,7 +130,6 @@ function ledgerOf(task: string, entries: readonly Entry[]): JsonObject {
   };
 }
 
-/** `_accept_tree`: repair then validate a proposed tree; whether it kept the base, and the refusal. */
 function accept(tree: Tree, fallback: Tree): [boolean, string] {
   autotrigger(tree);
   const kept = !changedFrom(fallback, tree);
@@ -189,7 +175,6 @@ function refusalOf(
   return { tree, keptBase, error };
 }
 
-/** `_run_stage`: build the evidence, ask for an edit, and retry a refused one once. */
 async function runStage(
   bench: Bench,
   stage: { label: string; dim: Stage["dim"]; job: Job; fallback: Tree; contextDir: string; task: string },
@@ -256,7 +241,6 @@ async function runStage(
   return { ...base, error: pySlice(error, 0, 400), usd, attempts };
 }
 
-/** `_roll`: a dead rollout is recorded, never thrown. */
 async function roll(
   bench: Bench,
   task: string,
@@ -394,7 +378,6 @@ function persist(task: string, selection: Selection, workDir: string, runDir: st
   writeFileSync(join(workDir, "selection", "agg1", "selection.json"), pyDumps(record, { indent: 2 }));
 }
 
-/** `trivial_selection` over `_render_pool`: deliver the one final unless it left nothing readable. */
 function trivialSelection(bench: Bench, task: string, final: RunView, workDir: string): Selection {
   const selection = failedSelection(
     "no candidate produced an artifact (finals-only pool has no base fallback)",
@@ -413,7 +396,6 @@ function trivialSelection(bench: Bench, task: string, final: RunView, workDir: s
   return selection;
 }
 
-/** `_distil`'s reading of the reply: the edit rows, and the lesson only when its three fields hold. */
 function lessonOf(reply: string, root: string): Experience {
   const edits = /<edits>([\s\S]*?)<\/edits>/u.exec(reply)?.[1];
   if (edits !== undefined) writeFileSync(join(root, "edits.md"), `${pyStrip(edits)}\n`);
@@ -479,7 +461,6 @@ async function reflect(
   persist(task, selection, workDir, run.final.runDir);
 }
 
-/** `runmark`'s digest walk (a name, then its content), with sha256 in place of sha1. */
 function digestOf(parts: readonly (readonly [name: string, content: string | Uint8Array])[]): string {
   return sha256(parts.map(([name, content]) => `${name}\0${sha256(content)}\0`).join("")).slice(0, 16);
 }
@@ -530,7 +511,6 @@ async function runMode(
   }
 }
 
-/** `_merged_status`: ok only when the mode and its selection both are, and nothing erred. */
 function mergedStatus(summary: Summary): string {
   const holds = (value: JsonValue | undefined, key: string): boolean => {
     const field = isRecord(value) ? value[key] : undefined;
@@ -596,7 +576,6 @@ async function runTask(
   return { status, errors: summary.errors };
 }
 
-/** `run_domain`: each task reads only the library of those before it. */
 export async function runDomain(
   bench: Bench,
   domain: string,

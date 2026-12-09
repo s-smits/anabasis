@@ -1,6 +1,3 @@
-// An Examiner session in either mode on the faux provider, shared by the `examine` suites
-// (`test/examiner.test.ts`, `test/draft.test.ts`): a temporary campaign with a check program and log,
-// and canonical tool calls for each mode.
 import {
   createModels,
   fauxAssistantMessage,
@@ -33,9 +30,7 @@ const TOOL_USE = { stopReason: "toolUse" } as const;
 export const MODES = ["draft", "write"] as const;
 export const KIND = { draft: "draft", write: "exam" } as const;
 export const NOTE = "Stacked two requirements.";
-/** Repository root under test, which the sandbox boundary blocks from Examiner shell commands. */
 export const REPO = resolve(import.meta.dir, "..", "..");
-/** Budget footer on the final tool result of each Examiner turn (`src/examiner/session.ts`). */
 export const USED = /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used\.$/;
 export const WALL: Wall = { repoRoot: REPO, packRoots: [] };
 export const CONTRACT: Contract = {
@@ -85,7 +80,6 @@ export const call = (name: string, args: JsonObject) =>
 export const finish = call("finish", { note: NOTE });
 export const failed = (said: string) => fauxAssistantMessage("", { stopReason: "error", errorMessage: said });
 export const bash = (command: string) => call("bash", { command });
-/** Task payload formatted for `propose_tasks`; passing a `null` base produces a malformed task that the admission gate refuses. */
 export const instance = (base: number | null) => ({
   family: "fixture",
   public_input: base === null ? null : { base },
@@ -144,10 +138,6 @@ export function toolOf(opened: { readonly tools: readonly AgentTool[] }, named?:
   );
 }
 
-/**
- * Invokes an Examiner host tool directly, its arguments prepared as pi prepares them (`fromHome`);
- * an asynchronous gate may outlive the call.
- */
 export function invoke(tool: AgentTool, callId: string, spelled: JsonObject) {
   const args = tool.prepareArguments?.(spelled) ?? spelled;
   // SAFETY: these host tools use no API operations. Refuse any accidental access beyond `callId`.
@@ -167,11 +157,6 @@ export function sweep(): void {
   for (const dir of scratches.splice(0)) rmSync(dir, { recursive: true, force: true });
 }
 
-/**
- * One Examiner session in `mode` in a temporary campaign, on a faux model that replays `responses`
- * and records each request in `sent`; its check program multiplies by seven where the answer is six
- * times the base.
- */
 export function seat<M extends Mode>(mode: M, responses: readonly FauxResponseStep[]) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ana-examiner-")));
   scratches.push(scratch);
@@ -256,7 +241,6 @@ export function seat<M extends Mode>(mode: M, responses: readonly FauxResponseSt
     log,
     program,
     sent,
-    /** Logged events of `kind`, less the turn-budget footer (`USED`), which is tested apart. */
     of: (kind: EventKind) =>
       read(log)
         .filter((event) => event.kind === kind)

@@ -66,7 +66,6 @@ describe("runs bench", () => {
     const { host: _, ...local } = STATS;
     expect(settingsOf(RUN, benches(local)).runner).toBeUndefined();
     expect(() => settingsOf("other-fresh-opus-builder", ENV)).toThrow(/no benchmark reads pack other/u);
-    // A pack listed reads the packs named from it, and no pack that merely starts with its letters.
     expect(settingsOf("stats-v2-fresh-opus-builder", ENV).bench).toBe("statbench");
     expect(() => settingsOf("statsx-fresh-opus-builder", ENV)).toThrow(/no benchmark reads pack statsx/u);
     const two = benches(STATS, { ...STATS, name: "second", packs: ["stats", "other"] });
@@ -102,7 +101,6 @@ describe("runs bench", () => {
       ...Array.from({ length: 6 }, () => false),
       true,
     ]);
-    // The export runs where the campaign is, and the sitting where the store is.
     expect(steps[1]).toContain("you@builder");
     expect(steps[1]).toContain(String.raw`--arm '\''pi:stats-fresh-opus-builder'\''`);
     expect(steps[1]).toContain(String.raw`--for '\''linux-x64'\'' --python '\''3.12'\''`);
@@ -111,7 +109,6 @@ describe("runs bench", () => {
     expect(steps[6]).toContain("you@bench");
     expect(steps[6]).toContain(`pi:${RUN}`);
     expect(steps[6]).toContain("pi:base");
-    // Reference must succeed before the paired baseline rolls.
     expect(steps[6]).toContain("--yes && ");
     expect(steps[6]).not.toContain("--yes; ");
     const low = text(planOf({ judged: " --judge-effort low" }));

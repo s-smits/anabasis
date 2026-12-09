@@ -1,6 +1,3 @@
-// pi-durable's own environment conformance suite, run against the walled environment. Its `watch` cases
-// are skipped: a walled command lives only for one operation, so the environment answers
-// `not_supported`, and no durable tool calls `env.watch`.
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { registerEnvConformance } from "@earendil-works/pi-durable/testing";

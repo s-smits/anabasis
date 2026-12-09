@@ -1,6 +1,3 @@
-// Phase C's commands, run as the operator runs them over a campaign's drafted exam: two tasks and
-// one check, with the draft's controls. The verifier runs behind its wall, so those suites are
-// skipped where the host has none.
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
@@ -24,8 +21,6 @@ const DIGITS = {
 const NAME = `test-check-${String(runtimeProcess.pid)}`;
 const TASKS = fixtureTasks(2);
 const ACCEPTED = `${NAME}-accepted`;
-/** Campaigns whose drafts hold something wrong: a reject control that is a right answer, and an
- *  accept control gone stale. */
 const MISLABELLED = `${NAME}-mislabelled`;
 const STALE = `${NAME}-stale`;
 const UNFORMED = `${NAME}-unformed`;
@@ -55,8 +50,6 @@ layOutDraft(folder(STALE), {
 layOutDraft(folder(UNFORMED), { ...DRAFT, answerFormat: DIGITS });
 layOutDraft(folder(SOURCE), DRAFT);
 
-/** A command as the operator runs it: its exit code and everything it printed. `bare` are flags
- *  that take no value. */
 async function command(file: string, flags: Record<string, string>, ...bare: string[]) {
   const args = Object.entries(flags).flatMap(([flag, value]) => [`--${flag}`, value]);
   const child = capturedSpawn([capturedExecPath, file, ...args, ...bare], {
@@ -99,15 +92,12 @@ suite("acceptance and freezing over a drafted exam", () => {
     const unadmitted = await accept(ACCEPTED, {});
     expect(unadmitted.said).toMatch(/fault: check-product.*--admit check-product/u);
     expect(unadmitted.code).toBe(1);
-    // A campaign without `--hitl` gives that word for every check its author decides.
     expect((await accept(ACCEPTED, {}, "--admit-authored")).code).toBe(0);
     expect(held(ACCEPTED, "checker.read").at(-1)).toMatchObject({ admitted: ["check-product"], faults: [] });
     expect((await accept(ACCEPTED, { admit: "check-nobody" })).said).toMatch(
       /--admit.*check-nobody.*no such check/u,
     );
 
-    // A reject control whose answer is still right: the check it names lets it pass, and the
-    // operator's word does not freeze a checker read so.
     const fault = /Reject control.*ex-001.*check-product.*pass/u;
     expect(mislabelled.said).toMatch(fault);
     expect(mislabelled.said).toContain("not frozen");
@@ -197,9 +187,6 @@ suite("acceptance and freezing over a drafted exam", () => {
 });
 
 suite("rehearsal over a drafted exam", () => {
-  // A checkpoint as its commands walk it: two Builder sessions, each with no comparison after it,
-  // and then one comparison of what the second left, since a session runs outside a round too. A
-  // script sits in every seat.
   it.concurrent("rehearses two sessions and then one checkpoint over a seed", async () => {
     const seeded = folder(SEED);
     const taken = await command("tools/campaign/prepare.ts", { name: SOURCE, practice: "1" });
@@ -225,8 +212,6 @@ suite("rehearsal over a drafted exam", () => {
     const rehearse = (...more: string[]) => cli("rehearse", "--name", SEED, ...more);
     const of = (kind: string) => held(SEED, kind);
 
-    // A comparison refused on its own terms leaves the log as it was, so a corrected command is not
-    // refused as another setting.
     const lines = () => read(join(seeded, LOG)).length;
     const before = lines();
     expect((await rehearse("--id", "g-0", "--target", "0")).said).toMatch(/--target 0.*at least one/u);
@@ -255,8 +240,6 @@ suite("rehearsal over a drafted exam", () => {
     expect(again.said).toContain(isString(two?.harness) ? two.harness : "missing harness");
     expect(of("build.started")).toHaveLength(2);
 
-    // The campaign's view prints each step's handover. Of the moves, it names the table's alone.
-    // It takes the campaign command's flags and no other, not a launch's.
     const viewed = (await cli("view", SEED, "--level", "0.02")).said;
     expect(
       viewed.split("\n").filter((line) => line.includes("Builder session (finished): from")),
@@ -264,8 +247,6 @@ suite("rehearsal over a drafted exam", () => {
     expect(viewed).toMatch(/1 task.*2 rollouts per arm.*0\.02.*1 won.*0 lost.*0 tied.*no-step/u);
     expect(viewed).not.toContain("  a round");
     expect((await cli("view", SEED, "--cap", "100")).said).toContain("Unknown option '--cap'");
-    // The view's last line is the move the decision table names, and the rehearsed campaign command
-    // names the same; a view from an unpushed head warns after it.
     const tabled = (
       viewed
         .slice(viewed.indexOf("Next step\n") + "Next step\n".length)

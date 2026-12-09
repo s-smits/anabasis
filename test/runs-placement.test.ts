@@ -101,8 +101,6 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(named.code).toBe(1);
     expect(named.err).toContain("runner carries 1 live codex run(s), at most 1 per host");
     expect(r4.out).toContain("nothing is launched without --yes");
-    // A Claude Builder over a GPT solver on the plain login is counted as a Codex run once live
-    // (`payerOf`, `liveHere`), so placement holds it to the same cap before it starts.
     expect(r5.err).toContain("runner carries 1 live codex run(s)");
     expect(r6.out).toContain("nothing is launched without --yes");
     expect(r7.out).toContain("nothing is launched without --yes");

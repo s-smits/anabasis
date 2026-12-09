@@ -2,18 +2,14 @@ import { describe, expect, it } from "bun:test";
 import { scanText } from "../tools/secrets/rules.ts";
 import { refusedPath } from "../tools/secrets/scan.ts";
 
-// Assemble credential fixtures below scanner thresholds; only the runtime value is a secret.
 const join = (...parts: string[]): string => parts.join("");
 const b64url = (value: string): string =>
   new TextEncoder().encode(value).toBase64({ alphabet: "base64url", omitPadding: true });
-// Scheme, user, password, and host never sit on one continuous source token.
 const URL_CREDS = join("post", "gres", "://", "user", ":", "p4", "ss", "@", "db.host:5432/app");
-// No classic JWT header/payload/signature literals: each segment is base64url of plain JSON.
 const JWT = [b64url('{"alg":"HS256","typ":"JWT"}'), b64url('{"sub":"1234"}'), b64url("sig-fixture")].join(
   ".",
 );
 const GITHUB_PAT = ["ghp", "16C7e42F292c6912E7710c838347Ae178B4a"].join("_");
-// Short stand-in (u:p): our rules and remote scanners treat it as non-credential.
 const SHORT_URL = join("post", "gres", "://", "u", ":", "p", "@", "example.test/db");
 
 const MUST_FIRE: readonly (readonly [string, string])[] = [
@@ -26,8 +22,6 @@ const MUST_FIRE: readonly (readonly [string, string])[] = [
   ["secret-assignment", `const apiKey = ${JSON.stringify(join("9f8c2b1e4d7a", "6f3c0b5e8d1a", "2c4f6b9e"))}`],
 ];
 
-// Each of these is a false positive a scanner must not fire on: one that fires on names, markers and
-// declared fixtures is one people learn to skip.
 const MUST_NOT_FIRE: readonly string[] = [
   'apiKeyEnv: "OPENROUTER_API_KEY",',
   'ANTHROPIC_API_KEY: "ambient-key",',
@@ -56,7 +50,6 @@ describe("secret scan rules", () => {
   });
 
   it("redacts before it bounds, so a credential across the display bound leaves no part behind", () => {
-    // The credential starts five bytes before the 200-byte bound, so a cut first keeps its prefix.
     const [hit] = scanText("fixture.ts", `const token = "${"a ".repeat(90)}${GITHUB_PAT}"`);
     expect(hit?.masked).not.toContain(GITHUB_PAT.slice(0, 4));
     expect(hit?.masked).toContain("bytes omitted]");

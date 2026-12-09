@@ -195,6 +195,27 @@ describe("control tallies, faults, and instruments", () => {
     expect(unrun.faults.some((f) => f.includes("mass has refused nothing"))).toBe(false);
     expect(unrun.faults.some((f) => f.includes("mass has let nothing pass"))).toBe(false);
     expect(unrun.faults.some((f) => f.includes("span has let nothing pass"))).toBe(true);
+
+    const emptyDeliverable = await reading({
+      tasks: [ROOF],
+      width: 1,
+      controls: [
+        {
+          taskId: "roof-1",
+          answer: { mass: 5 },
+          files: [
+            { path: "report.md", base64: "", text: "" },
+            { path: "notes.md", base64: Buffer.from("ok").toString("base64"), text: "ok" },
+          ],
+          refusedBy: null,
+        },
+        { taskId: "roof-1", answer: { mass: 50 }, refusedBy: "span" },
+      ],
+    });
+    expect(emptyDeliverable.notes).toContainEqual(
+      matching(/\[deliverable:roof-1:report\.md\].*empty extract/u),
+    );
+    expect(emptyDeliverable.notes.some((n) => n.includes("notes.md"))).toBe(false);
   });
 
   it("names instruments from declared tools, enforces operator admission, and tracks checker departure", async () => {

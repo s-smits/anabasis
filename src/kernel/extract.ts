@@ -221,7 +221,7 @@ export function answerImages(file: AnswerFile): { readonly path: string; readonl
   return file.base64 === "" ? [] : [{ path: file.path, bytes }];
 }
 
-function deliverableAnomalies(file: AnswerFile): string[] {
+export function deliverableAnomalies(file: AnswerFile): string[] {
   const extracted = extract(file);
   if (extracted.hostFault === true) return [];
   if (extracted.fault !== null) return ["extract fault"];

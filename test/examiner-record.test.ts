@@ -739,6 +739,19 @@ describe("a task the reference passed every attempt on", () => {
     expect(afterPromo.metrics.tasks[1]?.referenceTrace).toEqual(second?.referenceTrace);
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("SECRET_BUILDER_CMD");
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("UNPROMOTED_CAND2_CMD");
+    log.add("verdict", {
+      solve: "t-3",
+      files: [
+        { path: "secret-tool-output.csv", bytes: 42, sha256: "a".repeat(64) },
+        { path: "blank.txt", bytes: 0, sha256: "b".repeat(64) },
+      ],
+    });
+    const withFiles = taskHistory(log.events, [fixture("t1")]);
+    expect(withFiles.metrics.tasks[0]?.referenceTrace).toMatchObject({
+      deliveredFiles: 2,
+      emptyDeliverables: 1,
+    });
+    expect(JSON.stringify(withFiles.metrics.tasks)).not.toContain("secret-tool-output.csv");
   });
 
   it("tags reference-every tasks with zero code headroom as saturated while leaving open-headroom tasks untagged", () => {

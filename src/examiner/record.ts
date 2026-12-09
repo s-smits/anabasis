@@ -309,15 +309,21 @@ function referenceTracesOf(
     }
   }
   return new Map(
-    [...chosen].map(([task, { solve }]) => [
-      task,
-      {
-        valid: passed(solve.id),
-        turns: isNumber(solve.end?.turns) ? solve.end.turns : null,
-        tools: tools.get(solve.id) ?? {},
-        firstCommands: cmds.get(solve.id) ?? [],
-      },
-    ]),
+    [...chosen].map(([task, { solve }]) => {
+      const files = verdicts.get(solve.id)?.files ?? [];
+      const empty = files.filter(({ bytes }) => bytes === 0).length;
+      return [
+        task,
+        {
+          valid: passed(solve.id),
+          turns: isNumber(solve.end?.turns) ? solve.end.turns : null,
+          tools: tools.get(solve.id) ?? {},
+          firstCommands: cmds.get(solve.id) ?? [],
+          ...keyIfDefined("deliveredFiles", files.length > 0 ? files.length : undefined),
+          ...keyIfDefined("emptyDeliverables", empty > 0 ? empty : undefined),
+        },
+      ];
+    }),
   );
 }
 

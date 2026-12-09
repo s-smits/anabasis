@@ -168,9 +168,13 @@ describe("the solve isolation's policy", () => {
     if ("unsupported" in base) throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
     expect(base.allowedReadRoots).toContain(runtimeRoot);
     await inSeat(repoRoot, [], async (wall, run) => {
-      const output = await run(`cat ${homeCanary} 2>&1; cat ${runtimeCanary} 2>&1`, { ...wall, base });
+      const output = await run(
+        `cat ${homeCanary} 2>&1; cat ${runtimeCanary} 2>&1; printf "THREADS=%s/%s/%s\\n" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$VECLIB_MAXIMUM_THREADS"`,
+        { ...wall, base },
+      );
       expect(output).not.toContain("HOME-CANARY");
       expect(output).toContain("RUNTIME-CANARY");
+      expect(output).toContain("THREADS=1/1/1");
     });
   }, 60_000);
 

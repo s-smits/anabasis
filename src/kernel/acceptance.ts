@@ -3,6 +3,7 @@ import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
+import { deliverableAnomalies } from "./extract.ts";
 import { gainOver, GAP_FLOOR, objectiveRuleOf } from "./compare.ts";
 import { answerFormatFault, codeObjective, type Contract, hasJudge } from "./contract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
@@ -394,6 +395,23 @@ function acceptance(
   return { checks: [...checks, ...judged], faults };
 }
 
+function deliverableControlNotes(runs: readonly ControlAnswerRun[]): Finding[] {
+  return runs.flatMap(({ taskId, refusedBy, files = [] }) => {
+    if (refusedBy !== null || files.length === 0) return [];
+    return files.flatMap((file) => {
+      const issues = deliverableAnomalies(file);
+      return issues.length === 0
+        ? []
+        : [
+            {
+              key: `deliverable:${taskId}:${file.path}`,
+              text: `Accept control deliverable ${file.path} for ${taskId} has ${issues.join(", ")}. Verify deliverable integrity and checks before freezing.`,
+            },
+          ];
+    });
+  });
+}
+
 export async function readChecker(given: Read) {
   const { verify, brief, tasks, width } = given;
   const byId = new Map(tasks.map((task) => [task.taskId, task]));
@@ -435,6 +453,7 @@ export async function readChecker(given: Read) {
         `the do-nothing answer ${capturedJsonStringify(idle)} does not follow the answer format (${String(unformed)}), so the format refuses it before any check reads it: the host builds it from the schema's types, required properties, minimums, least lengths and counts, first enumerated or constant values, first choices and local references, and reads no other keyword`,
       ),
       ...probed.notes.map(tagged),
+      ...deliverableControlNotes(runs).map(tagged),
     ],
     idle,
     unformed,

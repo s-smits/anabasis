@@ -558,7 +558,15 @@ export function formatCriteria(
 
 export function conditionOf(raw: JsonObject): string {
   const runtime = isString(raw.runtime) ? raw.runtime : "claude-code";
-  return isString(raw.judgeEffort) ? `${runtime}, judged at ${raw.judgeEffort}` : runtime;
+  const solver = isString(raw.solver)
+    ? isString(raw.effort)
+      ? `${raw.solver}@${raw.effort}`
+      : raw.solver
+    : isString(raw.effort)
+      ? `@${raw.effort}`
+      : "";
+  const base = solver === "" ? runtime : `${runtime} (${solver})`;
+  return isString(raw.judgeEffort) ? `${base}, judged at ${raw.judgeEffort}` : base;
 }
 
 export function uniformRuntime(records: readonly Pick<BenchRecord, "runtime">[]): string | null {

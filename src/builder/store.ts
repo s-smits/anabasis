@@ -24,10 +24,17 @@ import {
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { plural } from "../meta/text.ts";
 import { toolTreeEnv } from "../sandbox/isolation.ts";
-import { formatKeys, harnessPortabilitySummary, namedTasks, readHarnessFiles } from "../harness/files.ts";
+import {
+  formatKeys,
+  harnessPortabilitySummary,
+  namedTasks,
+  ownFiles,
+  readHarnessFiles,
+} from "../harness/files.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault } from "../harness/place.ts";
 import { installedPrograms } from "../harness/programs.ts";
@@ -280,6 +287,74 @@ function countPhrases(rows: readonly (readonly [number, string, string?, (readon
   });
 }
 
+const PY_MODULE = /^[A-Za-z_]\w*$/u;
+
+function ownPythonModules(dir: string): string[] {
+  const names = new Set<string>();
+  for (const path of ownFiles(dir).paths) {
+    if (!path.endsWith(".py") || path.startsWith("bin/") || path.startsWith(`${TOOL_HOST_DIR}/`)) continue;
+    const base = basename(path, ".py");
+    const name = base === "__init__" ? basename(dirname(path)) : base === "__main__" ? "" : base;
+    if (name !== "" && !name.startsWith("_") && PY_MODULE.test(name)) names.add(name);
+  }
+  return [...names].toSorted();
+}
+
+function callTexts(calls: readonly ReturnType<typeof traceOf>["calls"][number][]): string[] {
+  return calls.flatMap(({ tool: name, args }) => {
+    const record = asRecord(args);
+    if (record === null) return [];
+    if (name === "bash" && isString(record.command)) return [record.command];
+    if (name === "write" && isString(record.content)) return [record.content];
+    if (name === "edit" && Array.isArray(record.edits)) {
+      return record.edits.flatMap((entry) => {
+        const textValue = asRecord(entry)?.newText;
+        return isString(textValue) ? [textValue] : [];
+      });
+    }
+    return [];
+  });
+}
+
+function binSourcesOf(tree: string, called: ReadonlySet<string>): string[] {
+  const binDir = join(tree, "bin");
+  if (!existsSync(binDir)) return [];
+  const texts: string[] = [];
+  for (const name of called) {
+    const file = join(binDir, name);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (stat?.isFile() === true && stat.size <= 256 * 1024) texts.push(readFileSync(file, "utf8"));
+  }
+  return texts;
+}
+
+function practiceModuleUsage(
+  events: readonly LogEvent[],
+  states: string,
+  reference: string,
+  modules: readonly string[],
+): string | null {
+  if (modules.length === 0) return null;
+  const runs = practiceRan(events)
+    .filter(({ under }) => under.harness !== reference)
+    .map(({ id, under }) => {
+      const state = join(states, under.harness);
+      const calls = traceOf(events, "solve", id).calls;
+      const called = new Set(calls.flatMap((call) => callPrograms(call).programs));
+      const sources = [...callTexts(calls), ...binSourcesOf(join(state, TOOL_TREE_DIR), called)];
+      return { present: new Set(ownPythonModules(state)), sources };
+    });
+  if (runs.length === 0) return null;
+  const unused = modules.flatMap((name) => {
+    const eligible = runs.filter(({ present }) => present.has(name));
+    if (eligible.length === 0) return [];
+    const importRe = new RegExp(`(?:\\b(?:import|from)\\s+${name}\\b|-m\\s+${name}\\b)`, "u");
+    const used = eligible.filter(({ sources }) => sources.some((source) => importRe.test(source))).length;
+    return used === 0 ? [`${name} 0/${String(eligible.length)}`] : [];
+  });
+  return unused.length === 0 ? null : `Unused Python modules in practice: ${unused.join(", ")}.`;
+}
+
 function practiceProgramUsage(
   events: readonly LogEvent[],
   states: string,
@@ -318,7 +393,7 @@ function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string
   const guideLine =
     harness.guide === null
       ? "Guide: none."
-      : `Guide: ${plural(guide, "line")}${info.hasSplit ? `, of which solvers read the ${String(info.keptLines)} before its "Validity and score" heading` : ""} (${ratio}).`;
+      : `Guide: ${plural(guide, "line")}${info.hasSplit ? `, of which solvers read only the ${String(info.keptLines)} before its "Validity and score" heading (text after it is ignored)` : ""} (${ratio}).`;
   const fileIssues = countPhrases([
     [info.hostPaths, "path", " to this machine"],
     [info.hostShebangs, "host-specific shebang"],
@@ -335,17 +410,25 @@ function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string
     info.written,
     bench.tasks.map(({ task }) => task),
   );
+  const traceEvents = read(bench.request.log, (kind) => kind.endsWith(".turn"));
   const usageLine = practiceProgramUsage(
-    read(bench.request.log, (kind) => kind.endsWith(".turn")),
+    traceEvents,
     bench.request.states,
     bench.reference.harness.digest,
     programs,
+  );
+  const moduleUsageLine = practiceModuleUsage(
+    traceEvents,
+    bench.request.states,
+    bench.reference.harness.digest,
+    ownPythonModules(dir),
   );
   return [
     "The harness opens.",
     `pi's tools: ${presets.join(", ") || "none"}.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     ...(usageLine === null ? [] : [usageLine]),
+    ...(moduleUsageLine === null ? [] : [moduleUsageLine]),
     guideLine,
     ...(toolFiles > 0
       ? [`Your files under .toolchain/: ${plural(toolFiles, "file")}, ${plural(toolLines, "line")}.`]

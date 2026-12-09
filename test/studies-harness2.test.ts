@@ -413,10 +413,11 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "PATH",
       "CLAUDE_CODE_OAUTH_TOKEN",
       "CLAUDE_CODE_OAUTH_TOKEN3",
+      "CODEX_AUTH_TOKEN_JSON",
       "ANTHROPIC_API_KEY",
       "HOME",
     ];
-    expect(Object.keys(keyless(names))).toStrictEqual(names.slice(1, 4));
+    expect(Object.keys(keyless(names))).toStrictEqual(names.slice(1, 5));
     const said = async (shellEnv: Record<string, undefined>) => {
       let out = "";
       await new NodeExecutionEnv({ cwd: root, shellEnv }).exec(
@@ -562,6 +563,32 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(readExport("pi-bare")).toMatchObject({ mode: "pi", toolchain: null });
     expect(score(...piStarter, "--dry-run").exitCode).toBe(0);
     expect(score("--arm", "pi:base", "--name", "base-pi-tooled", "--dry-run").exitCode).toBe(0);
+    const codexDry = score(
+      "--arm",
+      "pi:base",
+      "--name",
+      "base-codex-dry",
+      "--solver",
+      "openai-codex/gpt-6.2-sol",
+      "--effort",
+      "high",
+      "--dry-run",
+    );
+    expect(codexDry.exitCode).toBe(0);
+    expect(decodeOutput(codexDry.stdout)).toContain("openai-codex/gpt-6.2-sol at high on pi-durable");
+    const badSolverArm = score(
+      "--arm",
+      "base",
+      "--name",
+      "bad-codex",
+      "--solver",
+      "openai-codex/gpt-6.2-sol",
+      "--dry-run",
+    );
+    expect(badSolverArm.exitCode).not.toBe(0);
+    expect(decodeOutput(badSolverArm.stderr)).toContain(
+      "--solver and --effort apply only to native pi: arms",
+    );
     expect(readExport("base-pi-tooled")).toMatchObject({ mode: "pi", toolchain: null });
     expect(readFileSync(join(out, "trees", "base-pi-tooled.build.json"), "utf8")).toBe(
       '{"of":"base","usd":0}\n',

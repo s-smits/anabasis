@@ -2271,8 +2271,10 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain("Build general, composable CLIs in `.toolchain/bin/`");
-    expect(s.sent[0]).toContain("never campaign task or answer JSON");
+    expect(s.sent[0]).toContain(
+      "Install and wrap established open-source domain packages under `.toolchain/`",
+    );
+    expect(s.sent[0]).toContain("naming campaign task or answer JSON");
   });
 });
 
@@ -2378,7 +2380,11 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       });
     const s = await setup(
       [
-        install("run", String.raw`#!/bin/sh\n# json.loads answer\n`),
+        install("run", String.raw`#!/bin/sh\n# json.loads answer\n# import usedmod\n`),
+        call("bash", {
+          command:
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py"',
+        }),
         call("practice", { tasks: ["t-1"] }),
         install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
         call("bash", {
@@ -2386,7 +2392,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
             'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py"',
         }),
         call("check_harness", {}),
-        call("bash", { command: 'rm "$HOME"/harness/.toolchain/bin/*' }),
+        call("bash", { command: 'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py' }),
         call("check_harness", {}),
         finish,
         finish,
@@ -2410,6 +2416,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).toContain(
       "Practice use: run 1/1. Unused in practice: hello 0/1, late (unpractised).\n",
     );
+    expect(checked?.text).toContain("Unused Python modules in practice: deadmod 0/1.\n");
+    expect(checked?.text).not.toContain("usedmod");
     expect(checked?.text).toContain(
       "Programs parsing campaign answer keys (bin/late): exported harnesses run without this exam's schema.",
     );
@@ -2417,6 +2425,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).not.toContain("bin/run");
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).not.toContain("Practice use");
+    expect(emptied?.text).not.toContain("Unused Python modules");
   }, 120_000);
 });
 

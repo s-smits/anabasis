@@ -66,7 +66,7 @@ Home holds task input files directly in the working directory (\`./\`), matching
 
 ## Designing tools that transfer (.toolchain/)
 
-Build small, general, verb-first CLIs in \`.toolchain/bin/\` (and reusable Python modules exposed on \`PYTHONPATH\` via \`.toolchain/env.sh\`) for recurring domain work: profiling native workspace files, running standard domain computations/diagnostics, and independently reopening produced deliverables to verify integrity. Each CLI takes relative workspace paths, supports \`--help\`, writes results to stdout and diagnostics to stderr, and uses exit codes 0/1/2—never reading campaign task or answer JSON. Practice and comparisons refuse a harness whose programs or guide name campaign files (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`), since exported workspaces carry none of them. Wrap established open-source packages under \`.toolchain/\` rather than re-implementing them.
+Install and wrap established open-source domain packages, engines, and parsers under \`.toolchain/\` rather than re-implementing approximations from scratch. Build small, general, verb-first CLIs in \`.toolchain/bin/\` (and reusable Python modules exposed on \`PYTHONPATH\` via \`.toolchain/env.sh\`) for three recurring jobs: profiling native workspace inputs, running standard domain computations and diagnostics, and independently reopening produced deliverables (spreadsheets, documents, databases, charts, scripts) to verify structure, values, and completeness. Each CLI takes relative workspace paths, supports \`--help\`, writes results to stdout and diagnostics to stderr, and uses exit codes 0/1/2—never reading campaign task or answer JSON. Practice and comparisons refuse a harness whose programs or guide name campaign files (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`), since exported workspaces carry none of them. Prune executables or library modules that practice solves never invoke.
 
 ## Designing agent/BUILT_AGENTS.md
 
@@ -76,7 +76,7 @@ Campaigns start from the Starter guide:
 ${STARTER.guide.trimEnd()}
 \`\`\`
 
-- **Lean and portable**: campaign solves and exported workspaces read the same guide, up to a \`${HOST_ONLY}\` heading (the starter's holds nothing): no solver reads the text after it. Keep it concise—one-line trigger per program (when to run it, on which files) plus high-leverage verification habits, putting detailed reference notes under \`.toolchain/\` to read on demand. Name no campaign paths, answer fields, or rule IDs.
+- **Lean, portable, non-prescriptive**: campaign solves and exported workspaces read the exact same guide; every solver ignores text after a \`${HOST_ONLY}\` heading, so keep one clean portable guide with no host-only section. Put one-line situational triggers in \`BUILT_AGENTS.md\` (when to run each program or read an on-demand reference note under \`.toolchain/docs/\`) plus concise verification habits (check every stated task requirement against written files and reopen generated deliverables before submitting). Keep detailed domain notes under \`.toolchain/docs/\` for on-demand reading rather than bloating every solve's context or prescribing rigid report formats or brevity. Name no campaign paths, answer fields, or rule IDs.
 
 Worked guide:
 

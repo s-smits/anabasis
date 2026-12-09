@@ -1,10 +1,3 @@
-/**
- * Import a harness built elsewhere into a campaign's states, under its digest, on the operator's
- * word, so a session may start from it (`--parent`), a comparison may name it, and `promote.ts
- * --despite "<why>"` may promote it.
- *
- *   bun tools/campaign/import.ts --name r-1 --harness ~/handover/t-4/harness [--note "<why>"]
- */
 import { append } from "#src/kernel/log.ts";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -20,7 +13,7 @@ const OPTIONS = {
   note: { type: "string" },
 } as const;
 
-export async function importHarness(
+async function importHarness(
   log: string,
   harness: string,
   note?: string,
@@ -39,9 +32,6 @@ export async function importHarness(
     console.log(`harness ${digest} is one the campaign keeps already; nothing is recorded`);
     return { digest, dir };
   }
-  // The programs are kept as a session keeps them, in a tree beside the state named by a link (a link
-  // under the source is followed to the tree). The states folder is made first: a campaign opened and
-  // not yet run has none.
   const own = parentToolTree(source);
   mkdirSync(states, { recursive: true });
   const tree = own === null ? null : mkdtempSync(join(states, "tree-"));
@@ -61,8 +51,6 @@ export async function importHarness(
     if (tree !== null) rmSync(tree, { recursive: true, force: true });
     throw error;
   }
-  // The origin by its last two path segments, which the closing report prints and which leaves the
-  // host.
   const from = join(basename(dirname(source)), basename(source));
   append(log, "harness.imported", { harness: digest, from, ...keyIfDefined("note", note) });
   console.log(

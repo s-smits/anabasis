@@ -14,8 +14,9 @@ first solve launches; resuming a comparison refuses any change to these terms.
 ## The scored draw
 
 The draw (`poolOf`) selects `--target` held-out tasks, prioritising the newest epoch first and,
-within an epoch, tasks admitted since the previous comparison started, ordered deterministically by
-the contract's hash. Sibling tasks from the same authoring family are included; per-family tallies
+within an epoch, tasks admitted since the previous comparison started followed by fewer prior
+non-ladder draws ascending, ordered deterministically by the contract's hash. Sibling tasks from
+the same authoring family are included; per-family tallies
 are printed alongside the test (`families` in the report, and `promotion-tuner` replays single-task
 family subsampling via `unit=first`), though family tallies do not gate decisions. The draw excludes
 doubted tasks (`poolOf`, `src/kernel/reports.ts`) and tasks the Examiner retired (`retire_tasks`,

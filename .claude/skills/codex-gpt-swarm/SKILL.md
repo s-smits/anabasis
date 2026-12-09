@@ -1,11 +1,11 @@
 ---
 name: codex-gpt-swarm
-description: "Use only when the operator names Codex or GPT: Luna or Sol sessions (`gpt-6-luna` or `gpt-6.1-sol`), a Codex swarm, a Codex subagent from Claude Code, or collecting such reports later. Parallel work on another backend does not trigger it. Owns the Codex execution transport (single manifest, detached launcher, one report per session, incremental draining, targeted retries) whenever another skill defines the questions; distinguish launch from wait-and-collect requests."
+description: "Use only when the operator names Codex or GPT (`gpt-6-luna`, `gpt-6.1-sol`, Codex swarm/subagent): owns `gpt-sessions.ts` manifests, detached launch, draining, and retries."
 ---
 
 # Codex GPT swarm
 
-Runs independent Codex sessions in parallel from one manifest (`scripts/gpt-sessions.ts` header documents all flags; never loads `.env` so credentials never leak).
+Runs independent Codex sessions in parallel from one manifest (`scripts/gpt-sessions.ts` header lists all flags; never loads `.env` so credentials never leak). Parallel work on another backend does not trigger this skill.
 
 ```sh
 bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts --manifest <json> --output-dir <new dir> [options]
@@ -15,37 +15,24 @@ bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts --retry <output dir> 
 
 ## Model, effort & execution receipts
 
-Verify `summary.json` before trusting any report; a failed session is missing work, not work absorbed elsewhere. Credit exhaustion is a typed non-result (`AGENTS.md` rule 15).
+Verify `summary.json` before trusting any report; a failed session is missing work. Credit exhaustion is a typed non-result (`AGENTS.md` rule 15).
 
-| Independent questions | Default model & effort (overridden by operator) |
+| Independent questions | Default model & effort (operator overrides) |
 | --- | --- |
-| 2–5 | `--model gpt-6.1-sol --reasoning-effort medium` |
-| ≥6 | `--model gpt-6-luna --reasoning-effort xhigh` (all in one launch) |
+| `2–5` | `--model gpt-6.1-sol --reasoning-effort medium` |
+| `>= 6` | `--model gpt-6-luna --reasoning-effort xhigh` (one launch) |
 
-Always pass explicit flags (launcher defaults to `gpt-6-luna` at `max`). Supported `MODELS`: `gpt-6-luna` (`high`\|`xhigh`\|`max`, default `max`) and `gpt-6.1-sol` (`low`\|`medium`\|`high`\|`xhigh`, default `medium`), all on `priority` tier (`SERVICE_TIER`). Size batches to genuine unsettled questions.
-
-**Stopping criteria**: for "launch"/"spawn", return once `gpt_sessions.started` appears in the log; for "wait"/"collect"/"summarise", drain completed reports and synthesise.
+Always pass explicit flags (launcher defaults to `gpt-6-luna` at `max`). Supported `MODELS`: `gpt-6-luna` (`high`|`xhigh`|`max`) and `gpt-6.1-sol` (`low`|`medium`|`high`|`xhigh`), on `priority` tier (`SERVICE_TIER`). Return once `gpt_sessions.started` logs for "launch"/"spawn" requests; drain and synthesise for "wait"/"collect" requests.
 
 ## Manifest & shared instructions
 
-Put shared context (pinned commit, evidence rules, scope limits, report format, inspection commands) in `instructionsFile`; give each row one bounded question with scope, pointers, authority and deliverable. Causal questions test ≥3 hypotheses (including an innocent one). Default sandbox is read-only; `workspace-write` rows must declare `ownedPaths` and spawn no child sessions. Respect wall boundaries (`AGENTS.md` §1, §3), omit private host/account info, and verify reports before acting (§11).
+Place shared context (pinned commit, evidence rules, scope limits, report format, inspection commands) in `instructionsFile`; give each row one bounded question, scope, pointers, authority, and deliverable. Causal questions test `>= 3` hypotheses (including an innocent one). Default sandbox is `read-only`; `workspace-write` rows must declare `ownedPaths` and spawn no children. Respect wall boundaries (`AGENTS.md` §1, §3), omit private host/account info, and verify every report at source (§11).
 
-```json
-{
-  "workdir": "/absolute/worktree",
-  "instructionsFile": "/absolute/shared-instructions.md",
-  "sessions": [
-    { "name": "readers", "task": "List every reader of comparison.reported and any two that disagree." },
-    { "name": "fixture", "task": "Write the hostile case.", "sandbox": "workspace-write", "ownedPaths": ["test/compare-exhaustive.test.ts"] }
-  ]
-}
-```
-
-Row fields: `name` (`^[a-z][a-z0-9_]{0,47}$`), distinct `task`, `workdir`, `sandbox`, `ownedPaths` (required for `workspace-write`), `effort` (persisted for `--retry`), `search` (must be `false` when inspecting campaign logs; enabled sessions query public concepts only and cite URLs).
+Row fields: `name` (`^[a-z][a-z0-9_]{0,47}$`), distinct `task`, `workdir`, `sandbox`, `ownedPaths` (required for `workspace-write`), `effort` (persisted for `--retry`), `search` (`false` when reading campaign logs; enabled sessions query public concepts only and cite URLs).
 
 ## Launch, drain & retry
 
-Launch detached into a fresh dir outside any campaign folder (`--codex-bin` overrides binary):
+Launch detached into a fresh dir outside any campaign folder:
 
 ```sh
 nohup bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts \
@@ -54,13 +41,8 @@ nohup bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts \
   > <scratch>/gpt.log 2>&1 &
 ```
 
-Drain incrementally with `--drain` (`reports.md` persists if the launcher dies); after `gpt_sessions.completed`, check `summary.json` (`failureKind`: `spawn` \| `rate-limit` \| `null`; `--retries` default 1, max 5). Verify exact model from each session's event log when claims depend on it. If every session fails immediately with `rate-limit` and zero spend, Codex quota is exhausted: stop scheduling Codex, say so in one line, and wait for the operator to name the backend instead of moving the work to another one yourself. For sporadic limits, let the batch settle and retry incomplete rows:
-
-```sh
-bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts --retry <output dir> --max-active 4 --start-interval-ms 5000
-```
+Drain incrementally with `--drain` (`reports.md` persists if launcher exits); after `gpt_sessions.completed`, inspect `summary.json` (`failureKind`: `spawn` | `rate-limit` | `null`; `--retries` default `1`, max `5`). If every session fails immediately with `rate-limit` and `$0` spend, stop scheduling Codex, state that in one line, and wait for the operator to name the backend instead of switching yourself. For sporadic limits, retry incomplete rows via `--retry <output dir> --max-active 4 --start-interval-ms 5000`.
 
 ## Related skills
 
-- WRI lanes (`launch.json`, dependent `launch-NN.json`, `wri.ts collect`): [whole-run-investigation](../whole-run-investigation/SKILL.md)
-- Parallel audit/review callers: [system-audit](../system-audit/SKILL.md), [consolidate-stack](../consolidate-stack/SKILL.md), [stack-pr](../stack-pr/SKILL.md), [comparison-review](../comparison-review/SKILL.md), [harness-audit](../harness-audit/SKILL.md)
+- [whole-run-investigation](../whole-run-investigation/SKILL.md) · [system-audit](../system-audit/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [comparison-review](../comparison-review/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md)

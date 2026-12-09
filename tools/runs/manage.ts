@@ -1,64 +1,245 @@
-/**
- * Start a campaign, go on with one, and pause one at a clean point. `continue` reruns on the flags the
- * last run kept, less its name and total. `pause` stops the run once the log gains one more of the
- * named event and nothing but the Builder's conversation is open; `next`, the default, also waits for
- * open solves, since a cut solve is paid again. A run on a numbered login gets a keeper where another
- * login is allowed (`ANA_KEEP=off` disables it). Without `--yes` a verb only says what it would do.
- *
- *   bun --env-file=<file> run runs launch <name> [--login N] [--yes]
- *     -- <the campaign command's flags but --name>
- *   bun --env-file=<file> run runs continue <name> [--at <commit>] [--login N] [--budget N]
- *     [--after <word>[|<word>...]] [--yes] [-- <flags>]
- *   bun run runs pause <name> [--after <word>[|<word>...]] [--eval] [--yes]
- */
-import { unfinished } from "#src/kernel/trace.ts";
-import { append, type LogEvent } from "#src/kernel/log.ts";
+import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
+import { EXAMINE } from "#src/campaign/admission.ts";
+import { epochsOf, revertOwed, starterOwed } from "#src/campaign/climb.ts";
 import {
   PAUSE,
   pauseCountOf,
   pauseKindsOf,
   pausePointReached,
+  pauseSince,
   pauseWaitMs,
   unpromotedStep,
 } from "#src/campaign/signal.ts";
-import { starterOwed } from "#src/campaign/climb.ts";
-import { existsSync, mkdirSync, openSync, statSync } from "#src/meta/filesystem.ts";
+import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
+import { lastHost } from "#src/kernel/condition.ts";
+import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { endedData, endingOf, lastReports } from "#src/kernel/reports.ts";
+import { examinerSessions } from "#src/kernel/solves.ts";
+import { taskSets } from "#src/kernel/task.ts";
+import { unfinished } from "#src/kernel/trace.ts";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
+import { gitMaybe, mainTree } from "#src/meta/git.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
-import { dirname, join } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { decodeOutput, processGroupExists, runSync } from "#src/meta/subprocess.ts";
-import { lastLaunch, launchRun } from "./receipt.ts";
-import { payerOf } from "./live.ts";
-import { LIMITS } from "../campaign/campaign.ts";
-import { recordedSetting } from "../campaign/setting.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import {
+  decodeOutput,
+  processGroupExists,
+  runSync,
+  runTextSyncOrThrow,
+  terminateAndReapProcessGroupId,
+} from "#src/meta/subprocess.ts";
+import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
+import { type SolveDirs, solveDirs } from "#src/tools/command.ts";
+import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
+import { rawLocalForRoot } from "./host-config.ts";
 import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
+import { GOES_ON, lastLaunch, launchedIn, launchRun, payerOf, receipts, runState } from "./receipt.ts";
 import {
   BUILDER,
+  CAMPAIGNS,
   campaignOf,
+  DRAFT,
   everyRun,
+  flagOf,
+  installAt,
   isCampaign,
+  keeperLogPath,
+  keepers,
   KEEPING,
   logEvents,
-  keepers,
-  keeperLogPath,
   Misused,
   openComparisons,
   processes,
+  publishedAt,
   type Run,
   runNamed,
+  type Running,
+  runsAs,
+  SEED_FILE,
   standing,
+  treeAt,
   waiters,
+  wholeLines,
   writers,
 } from "./registry.ts";
-import { stop } from "./stop.ts";
-import { GOES_ON, runState } from "./state.ts";
-import { installAt, publishedAt } from "./code.ts";
+import { logAcross } from "./snapshots.ts";
 
 export const WAIT_HOURS = "0.25";
+export type Started = "writing" | "running" | "gone";
 
 const DROPPED = ["--name", "--budget"];
 const LOOK_MS = 5000;
 const STEP_MS = 1000;
+const SEED_SESSION_STARTS = new Set<unknown>(["build.started", "exam.started", "draft.started"]);
+const SEED_CUT_BEFORE = new Set<unknown>([...SEED_SESSION_STARTS, "comparison.started"]);
+const SEED_HOME_ENDS = new Set<unknown>(["exam.finished", "draft.finished"]);
+
+interface SeedCut {
+  readonly before?: string | undefined;
+  readonly events?: string | undefined;
+}
+
+export function family(table: string, pid: number): number[] {
+  const started = new Map<number, number[]>();
+  for (const row of table.trim().split("\n")) {
+    const [child = 0, parent = 0] = row.trim().split(/\s+/).map(Number);
+    started.set(parent, [...(started.get(parent) ?? []), child]);
+  }
+  const found = [pid];
+  for (const next of found) found.push(...(started.get(next) ?? []));
+  return found;
+}
+
+export function unreleasedSandboxes(run: Pick<Run, "path" | "seed">): (SolveDirs & { build?: string })[] {
+  const events = logEvents(run.path).slice(run.seed === true ? seedCut(dirname(run.path)) : 0);
+  const seats = unfinished(events).flatMap(({ of, id }) => {
+    if (!isString(id)) return [];
+    return of === "solve"
+      ? [solveDirs(id)]
+      : of === "build"
+        ? [{ ...sessionDirs(run.path, id), build: id }]
+        : [];
+  });
+  return [
+    ...seats,
+    ...[...examinerSessions(events)].filter(isString).map((id) => examinerDirs(run.path, id)),
+  ];
+}
+
+function afterStop(run: Run, ran: readonly string[]): string {
+  if (runsAs(ran, [EXAMINE, DRAFT])) {
+    return "An Examiner session's id names one session: the next takes another --session";
+  }
+  if (runsAs(ran, [BUILDER])) {
+    return "A campaign goes on from its log under the same name, and the session it was inside has spent its id";
+  }
+  const session = flagOf(ran, "--session");
+  return (
+    (session === undefined ? null : spent(logEvents(run.path), session)) ??
+    "A round or a standalone comparison goes on from it when started again under the same id"
+  );
+}
+
+export async function stopProcessTree(pid: number, table?: string): Promise<number> {
+  const rows = table ?? runTextSyncOrThrow(["ps", "-axo", "pid=,ppid="]);
+  let left = 0;
+  for (const each of family(rows, pid)) left += (await terminateAndReapProcessGroupId(each)) ? 0 : 1;
+  return left;
+}
+
+async function endWriters(
+  run: Run,
+  running: readonly Running[],
+  yes: boolean,
+): Promise<{ readonly count: number; readonly controller: boolean }> {
+  const table = runTextSyncOrThrow(["ps", "-axo", "pid=,ppid="]);
+  const found = writers(run, running);
+  let controller = false;
+  for (const { pid, args } of found) {
+    console.log(
+      `${run.name} in ${run.tree}: pid ${String(pid)} and the ${String(family(table, pid).length - 1)} it started`,
+    );
+    if (!yes) continue;
+    const left = await stopProcessTree(pid, table);
+    if (left > 0) console.log(`  ⚠ ${String(left)} of them would not end`);
+    console.log(`  stopped. ${afterStop(run, args)}`);
+    controller ||= runsAs(args, [BUILDER]);
+  }
+  return { count: found.length, controller };
+}
+
+export function recordStop(run: Run): boolean {
+  const events = logEvents(run.path);
+  if (
+    events.length === 0 ||
+    endingOf(events) !== null ||
+    pauseSince(events, launchedIn(run, events)) !== undefined
+  ) {
+    return false;
+  }
+  append(run.path, "campaign.ended", endedData(events, { ending: "stop", why: "runs stop" }));
+  return true;
+}
+
+export async function release(
+  run: Run,
+  running: readonly Running[],
+  act: "release" | "describe",
+  open = unreleasedSandboxes(run),
+): Promise<number> {
+  if (writers(run, running).length > 0) return 0;
+  const left = open.filter(({ root }) => existsSync(root));
+  if (left.length === 0) return 0;
+  console.log(
+    `${run.name} in ${run.tree}: ${String(left.length)} root(s) its solves and sessions left behind`,
+  );
+  if (act === "describe") return left.length;
+  let kept = 0;
+  for (const { root, build } of left) {
+    try {
+      if (build !== undefined) keepCutNotes(run.path, build);
+      await releaseRoot(root);
+    } catch (error) {
+      kept++;
+      console.log(`  ⚠ ${errorMessage(error)}`);
+    }
+  }
+  console.log(kept === 0 ? "  released" : `  released but ${String(kept)}`);
+  return left.length;
+}
+
+export async function stop(args: readonly string[], { record = false } = {}): Promise<void> {
+  const { values, positionals: names } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { yes: { type: "boolean", default: false } },
+  });
+  if (names.length === 0) throw new Misused();
+  const named = names.map((name) => runNamed(name));
+  const running = processes();
+  let acted = 0;
+  for (const run of named) {
+    for (const pid of keepers(run.name, running)) {
+      acted += 1;
+      if (values.yes) {
+        await terminateAndReapProcessGroupId(pid);
+        console.log(`  its keeper, pid ${String(pid)}, ended`);
+      } else {
+        console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+      }
+    }
+  }
+  const stoppedControllers = new Set<string>();
+  for (const run of named) {
+    const ended = await endWriters(run, running, values.yes);
+    acted += ended.count;
+    if (record && values.yes && ended.controller) stoppedControllers.add(run.name);
+  }
+  if (acted === 0) console.log("none of these is running");
+  const left = processes();
+  for (const run of named) {
+    if (stoppedControllers.has(run.name) && writers(run, left).length === 0 && recordStop(run)) {
+      console.log(`  ${run.name}: recorded campaign.ended (stop)`);
+    }
+    acted += await release(run, left, values.yes ? "release" : "describe");
+  }
+  if (acted > 0 && !values.yes) console.log("nothing is ended or released without --yes");
+}
 
 export function rerun(flags: readonly string[], budget: string | undefined): string[] {
   const kept = flags.filter(
@@ -90,13 +271,15 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
     `one more ${kinds.join(" or ")}, past ${String(base)}`,
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
-  const pendingStep = after === "reported" && unpromotedStep(events);
-  const unread = after === "reported" && starterOwed(events);
   const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
   return [
     ...more,
-    ...held(pendingStep, "the promotion of a reported step"),
-    ...held(unread, "a starter comparison that tallies a task under the newest promotion"),
+    ...held(after === "reported" && unpromotedStep(events), "the promotion of a reported step"),
+    ...held(
+      after === "reported" && starterOwed(events),
+      "a starter comparison that tallies a task under the newest promotion",
+    ),
+    ...held(after === "reported" && revertOwed(events), "the revert of an unconfirmed promotion"),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),
@@ -105,7 +288,6 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
 
 async function pauseAt(run: Run, after: string, by: string, ready?: () => Promise<boolean>): Promise<void> {
   const kinds = pauseKindsOf(after);
-  // One waiter a run, or a `continue --after` would restart a run another's pause had stopped.
   const waiting = waiters(run.name);
   if (waiting.length > 0) {
     throw new Error(`${run.name} already waits to stop in process ${waiting.join(", ")}`);
@@ -137,16 +319,14 @@ async function pauseAt(run: Run, after: string, by: string, ready?: () => Promis
   };
   if (preArm) armLive();
   const patience = Date.now() + allowed;
-  // A log runs to tens of megabytes, and one that did not grow says what it said.
   let size = -1;
   const waits = () =>
     writers(run, processes()).length > 0 || (after !== "next" && keepers(run.name).length > 0);
   while (waits()) {
     if (preArm) armLive();
     const grown = statSync(run.path).size;
-    const late = after === "next" && Date.now() > patience;
     const rests = () => heldBy(logEvents(run.path), after, base).length === 0;
-    if (late || (grown !== size && rests())) {
+    if ((after === "next" && Date.now() > patience) || (grown !== size && rests())) {
       if (after === "next") return stop([run.name, "--yes"]);
       if (ready !== undefined && !(await ready())) return;
       const stillRests = rests();
@@ -158,7 +338,6 @@ async function pauseAt(run: Run, after: string, by: string, ready?: () => Promis
     size = grown;
     await Bun.sleep(after === "next" ? STEP_MS : LOOK_MS);
   }
-  // A keeper starts a run no process writes again, so it must not outlive the pause.
   if (keepers(run.name).length > 0) return stop([run.name, "--yes"]);
   console.log(`${run.name} is not running`);
 }
@@ -175,6 +354,12 @@ async function startable(
   return { commit, target };
 }
 
+function runEnv(login: string | undefined) {
+  const base = loginEnv(runtimeProcess.env, login);
+  const local = (base.ANA_LOCAL ?? "").trim() === "" ? rawLocalForRoot(runtimeProcess.cwd()) : undefined;
+  return local === undefined ? base : { ...base, ANA_LOCAL: local };
+}
+
 export async function checkStart(
   run: Run,
   flags: readonly string[],
@@ -185,10 +370,8 @@ export async function checkStart(
     at,
     stands: "nothing was stopped or started",
   });
-  if (target === commit) dryRun(run, flags, loginEnv(runtimeProcess.env, login), commit);
+  if (target === commit) dryRun(run, flags, runEnv(login), commit);
 }
-
-export type Started = "writing" | "running" | "gone";
 
 export async function start(
   run: Run,
@@ -196,10 +379,9 @@ export async function start(
   login: string | undefined,
   at: string | undefined,
 ): Promise<Started> {
-  const env = loginEnv(runtimeProcess.env, login);
+  const env = runEnv(login);
   if (writers(run, processes()).length > 0) return "writing";
-  const kept = keepers(run.name).length > 0 ? "and its keeper goes on" : "and has no keeper";
-  const stands = `${run.name} is not running ${kept}; nothing was started`;
+  const stands = `${run.name} is not running ${keepers(run.name).length > 0 ? "and its keeper goes on" : "and has no keeper"}; nothing was started`;
   const { commit, target } = await startable(run, flags, { login, at, stands });
   const open = target === commit ? [] : openComparisons(logEvents(run.path));
   if (open.length > 0) {
@@ -264,9 +446,8 @@ export function leaveKeeper(run: Run, logins: readonly string[] | undefined, wai
   console.log(`${run.name}: kept by pid ${String(child.pid)}; ${out}`);
 }
 
-export function keepsItself(env: Env, login: string | undefined): boolean {
-  return env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
-}
+export const keepsItself = (env: Env, login: string | undefined): boolean =>
+  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
 
 async function launchRunKeeper(
   run: Run,
@@ -293,16 +474,12 @@ export async function launch(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
-    options: {
-      login: { type: "string" },
-      yes: { type: "boolean", default: false },
-    },
+    options: { login: { type: "string" }, yes: { type: "boolean", default: false } },
   });
   const [name, ...flags] = positionals;
   if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name="))) {
     throw new Misused();
   }
-  // By case too: on macOS's file system names differing only by case are the same folder.
   const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase() && isCampaign(run));
   if (held !== undefined) {
     throw new Error(`${name} names a campaign in ${dirname(held.path)}: go on with it by runs continue`);
@@ -325,9 +502,7 @@ export async function continueRun(args: readonly string[]): Promise<void> {
     },
   });
   const [name, ...given] = positionals;
-  if (name === undefined) {
-    throw new Misused();
-  }
+  if (name === undefined) throw new Misused();
   if (values.after !== undefined) pauseKindsOf(values.after);
   const run = runNamed(name);
   const flags = rerun(given.length > 0 ? given : lastRun(run).flags, values.budget);
@@ -340,10 +515,8 @@ export async function continueRun(args: readonly string[]): Promise<void> {
       `would go on ${after}at ${values.at ?? "its commit"} on ${payer} with ${flags.join(" ")}`,
     );
   }
-  // A commit no remote holds is refused before the pause, which would leave the run stopped.
   const target = values.at === undefined ? undefined : publishedAt(run.tree, values.at);
   const { commit } = standing(run.tree);
-  // `next` may stop the run inside a comparison, which `start` then refuses at another commit.
   if (values.after === "next" && target !== undefined && target !== commit) {
     throw new Error(
       "--after next can stop the run inside a comparison, which --at another commit refuses: name reported or finished",
@@ -358,8 +531,8 @@ export async function continueRun(args: readonly string[]): Promise<void> {
       const state = runState(run, events, running);
       const ending = state.kind === "ended" ? state.ending : GOES_ON;
       if (ending !== GOES_ON && events.length > armed) return `ended on ${ending} during the wait`;
-      const asked = kept?.commit === (target ?? commit) && kept.login === login;
-      return asked &&
+      return kept?.commit === (target ?? commit) &&
+        kept.login === login &&
         rerun(kept.flags, undefined).join(" ") === flags.join(" ") &&
         writers(run, running).length > 0
         ? `already runs on ${payer} at ${kept.commit.slice(0, 9)}`
@@ -383,9 +556,7 @@ export async function pause(args: readonly string[]): Promise<void> {
     options: { after: { type: "string" }, yes: { type: "boolean", default: false } },
   });
   const [name] = positionals;
-  if (name === undefined) {
-    throw new Misused();
-  }
+  if (name === undefined) throw new Misused();
   const after = values.after ?? "next";
   pauseKindsOf(after);
   const run = runNamed(name);
@@ -398,4 +569,186 @@ export async function pause(args: readonly string[]): Promise<void> {
     );
   }
   await pauseAt(run, after, "runs pause");
+}
+
+function prefixLineCount(lines: readonly string[], cut: SeedCut): number {
+  if (cut.before !== undefined && cut.events !== undefined) {
+    throw new Error("name --before or --events, not both");
+  }
+  if (cut.events !== undefined) {
+    const count = Number(cut.events);
+    if (!Number.isInteger(count) || count < 0 || count > lines.length) {
+      throw new Error(`--events ${cut.events}: the log holds ${String(lines.length)} events`);
+    }
+    return count;
+  }
+  if (cut.before === undefined) return lines.length;
+  const cutStart = lines.findIndex((line) => {
+    const event = asRecord(capturedJsonParse(line));
+    return SEED_CUT_BEFORE.has(event?.kind) && asRecord(event?.data)?.session === cut.before;
+  });
+  if (cutStart === -1) throw new Error(`the log holds no session or comparison ${cut.before}`);
+  return cutStart;
+}
+
+export const seedCut = (folder: string): number =>
+  parseJsonAs<{ events: number }>(readFileSync(join(folder, SEED_FILE), "utf8")).events;
+
+function seedLinesOf(from: string): string[] {
+  const source = join(from, LOG_FILE);
+  if (!existsSync(source)) throw new Error(`${from} holds no ${LOG_FILE}: name a campaign's folder`);
+  return wholeLines(source).split("\n").slice(0, -1);
+}
+
+export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
+  const lines = seedLinesOf(from);
+  const events = lines.slice(0, prefixLineCount(lines, cut)).map((line) => parseJsonAs<LogEvent>(line));
+  const host = lastHost(events);
+  const at = events.at(-1)?.at ?? "";
+  const launches = receipts(join(from, LOG_FILE));
+  const matched = launches.findLast((each) => compareCodeUnits(each.at, at) <= 0) ?? launches[0];
+  const fits = (tree: string) =>
+    host === undefined
+      ? matched?.dirty === false && gitMaybe(tree, "rev-parse", "HEAD") === matched.commit
+      : hostOf(tree) === host;
+  const own = resolve(from, "..", "..", "..");
+  const trees = new Set([
+    ...(resolve(from, "..") === join(own, CAMPAIGNS) && own !== mainTree(repo) ? [own] : []),
+    join(dirname(mainTree(repo)), `anabasis-${basename(from)}`),
+  ]);
+  const found = [...trees].find(fits) ?? (matched === undefined ? null : treeAt(repo, matched.commit));
+  if (found !== null && fits(found)) return found;
+  throw new Error(
+    `no tree holds the code ${basename(from)} ran by event ${String(events.length)}, ${host?.slice(0, 8) ?? "before any condition"}`,
+  );
+}
+
+export const hostOf = (tree: string): string | undefined =>
+  ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
+    ? codeOf(tree).host
+    : undefined;
+
+function seedPointsOf(events: readonly LogEvent[]): string[] {
+  const starterReads = new Set<unknown>(epochsOf(events).flatMap(({ starter_read }) => starter_read ?? []));
+  const reports = new Map(lastReports(events).map((report) => [report.index, report.data.reading]));
+  const solveOf = new Map(
+    events.flatMap(({ kind, data }) => (kind === "referee.finding" ? [[data.reader, data.solve]] : [])),
+  );
+  const readers = new Set<unknown>();
+  return events.flatMap(({ kind, data }, index) => {
+    const row = (...parts: unknown[]) => [[index, kind, ...parts].map(String).join(" ")];
+    if (SEED_SESSION_STARTS.has(kind) || kind === "build.finished") return row(data.session);
+    if (kind === "build.checkpoint") return row(data.session, data.harness);
+    if (kind === "harness.promoted") return row(data.harness);
+    if (kind === "harness.reverted") return row("reverted", data.harness);
+    if (kind === "comparison.started") {
+      return row(data.session, ...(starterReads.has(data.session) ? ["starter read"] : []));
+    }
+    if (reports.has(index)) return row(data.session, reports.get(index));
+    if (kind !== "referee.turn" || readers.has(data.reader)) return [];
+    readers.add(data.reader);
+    return row("solve", solveOf.get(data.reader) ?? "with no finding");
+  });
+}
+
+export function codeLine(tree: string, folder: string): string {
+  const here = hostOf(tree);
+  const ran = lastHost(read(join(folder, LOG_FILE)));
+  if (here === undefined) return `code: ${tree} holds no host code to read`;
+  if (ran === undefined) return `code: ${here.slice(0, 8)} here; the seed records no condition by its cut`;
+  return `code: ${here.slice(0, 8)} here, ${ran === here ? "the code" : `not the ${ran.slice(0, 8)}`} its source ran at the cut`;
+}
+
+export function seedCampaign(from: string, to: string, cut: SeedCut) {
+  if (existsSync(to)) throw new Error(`${to} is there already: a seed takes a name of its own`);
+  const lines = seedLinesOf(from);
+  const kept = prefixLineCount(lines, cut);
+  mkdirSync(to, { recursive: true });
+  try {
+    writeFileSync(
+      join(to, LOG_FILE),
+      lines
+        .slice(0, kept)
+        .map((line) => `${line}\n`)
+        .join(""),
+    );
+    const copy = (part: string) => {
+      if (existsSync(join(from, part))) {
+        cpSync(join(from, part), join(to, part), { recursive: true, verbatimSymlinks: true });
+      }
+    };
+    for (const part of ["exams", "states"]) copy(part);
+    const events = read(join(to, LOG_FILE));
+    for (const { kind, data } of events) {
+      if (kind === "build.started" && isString(data.session)) copy(join("memory", data.session));
+    }
+    const last = events.findLast(
+      ({ kind, data }) => SEED_HOME_ENDS.has(kind) && !(data.ended === "crashed" && Number(data.running) > 0),
+    )?.data.session;
+    const restored =
+      isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"));
+    if (
+      !restored &&
+      !lines.slice(kept).some((line) => SEED_HOME_ENDS.has(asRecord(capturedJsonParse(line))?.kind))
+    ) {
+      copy("examiner-home");
+    }
+    const origin = { from: resolve(from), events: kept, of: lines.length, before: cut.before ?? null };
+    writeFileSync(join(to, SEED_FILE), `${capturedJsonStringify(origin, null, 2)}\n`);
+    return { ...origin, sets: taskSets(events) };
+  } catch (error) {
+    rmSync(to, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function snapshotCampaign(from: string, to: string) {
+  const [source, target] = [resolve(from), resolve(to)];
+  if (containsPath(source, target) || containsPath(target, source)) {
+    throw new Error(`${to} holds the campaign ${from} or lies inside it: snapshot it elsewhere`);
+  }
+  rmSync(target, { recursive: true, force: true });
+  const made = seedCampaign(from, to, {});
+  for (const { session } of receipts(join(from, LOG_FILE))) {
+    cpSync(join(from, `launch-${session}.json`), join(to, `launch-${session}.json`));
+  }
+  return made;
+}
+
+export async function seed(args: readonly string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: [...args],
+    options: {
+      from: { type: "string" },
+      name: { type: "string" },
+      before: { type: "string" },
+      events: { type: "string" },
+      "as-ran": { type: "boolean", default: false },
+      points: { type: "boolean", default: false },
+    },
+  });
+  const { from, name, before, events, points } = values;
+  if (from === undefined) throw new Misused();
+  const sourceOf = async (depth: "record" | "whole") =>
+    existsSync(from) ? from : dirname(await logAcross(from, depth));
+  if (points) {
+    console.log(seedPointsOf(logEvents(join(await sourceOf("record"), LOG_FILE))).join("\n"));
+    return;
+  }
+  if (name === undefined) throw new Misused();
+  const source = await sourceOf("whole");
+  const repo = resolve(import.meta.dir, "..", "..");
+  const tree = values["as-ran"] ? treeAsRan(source, { before, events }, repo) : repo;
+  const { sets, ...made } = seedCampaign(source, join(tree, CAMPAIGNS, name), { before, events });
+  console.log(
+    `seeded ${name} from ${made.from}: ${String(made.events)} of ${String(made.of)} events${made.before === null ? "" : `, cut before session ${made.before}`}`,
+  );
+  console.log(
+    `  ${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`,
+  );
+  if (tree !== repo) console.log(`  in ${tree}, which holds the code the run ran at the cut`);
+  console.log(`  scripted  bun run runs rehearse ... --name ${name} --session <id>`);
+  console.log(
+    `  live      bun tools/campaign/harness-builder.ts ... --name ${name}, or a move's own command`,
+  );
 }

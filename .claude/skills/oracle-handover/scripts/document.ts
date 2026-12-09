@@ -1,18 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Builds an Oracle task as one markdown file, for a reader that takes no zip or reads one badly:
- * `bun --env-file=.env.runs document.ts <parts> --commit <sha> --out <md>` (`--aliases` prints the
- * host aliases alone). `<parts>` holds one part a line, `#` a comment, and ` :: <why>` after a part
- * prints under it: `head <md>`, `src <path>[:A-B | #name | #1,2]`, `diff <from>..<to> [paths]`, `pr
- * <N>` (its summary and its diff outside `test/`), `log <run> <selector>... [--whole]` (`slice.ts`), `file <local path>` and `findings <WRI folder>
- * [id...]` (its `reports.md` findings table, and the log parts each `Seen in:` selector names). Source comes from
- * a published commit (`publishedAt`), never the working tree, so the Oracle does not report
- * contradictions the stack's top has resolved. Home folders become `~/` and each machine
- * `ANA_HOSTS` names an alias (`host-a`, ...); a credential refuses it, and so does a `.env.runs`
- * naming hosts this command did not load. Its size is printed, never capped, in o200k tokens at
- * 3.17 bytes each. The repository's `AGENTS.md` is always the first appendix, whole, so the Oracle
- * reads the invariants and terms before any part.
- */
 import * as ts from "typescript5";
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
@@ -20,15 +6,19 @@ import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts
 import { gitOutput, gitText, repoRoot } from "#src/meta/git.ts";
 import { basename, dirname, extname, resolve } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { publishedAt } from "#tools/runs/code.ts";
+import { publishedAt } from "#tools/runs/registry.ts";
 import { envRunsFile, hostsOf, ownName } from "#tools/runs/host-config.ts";
 import { ghOrThrow } from "#tools/runtime/pulls.ts";
 import { AGENTS_MD } from "#tools/loc/source-policy.ts";
 import { scanText } from "#tools/secrets/rules.ts";
 import { REPORTS } from "#tools/wri/index.ts";
 import { FINDINGS_HEAD } from "#tools/wri/investigation.ts";
-import { rowsOf } from "#tools/wri/ledger.ts";
-import { DEFAULT_MAX_CHARS, fenced, parseSelector, sliceRun } from "./slice.ts";
+import { rowsOf } from "#tools/wri/findings.ts";
+import { READERS, readerOutput, sourceOf } from "#tools/wri/derive.ts";
+import { logAcross } from "#tools/runs/snapshots.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { DEFAULT_MAX_CHARS, fenced, parseSelector, grabTraces, tracesOf } from "./grab-traces.ts";
 
 interface Part {
   readonly title: string;
@@ -54,8 +44,6 @@ const PR_TEMPLATE = [
 ].join("\n");
 export const tokensOf = (text: string): number => Math.round(new TextEncoder().encode(text).length / 3.17);
 
-/** The 1-based lines of top-level declaration `name`, from the head comment of its first statement
- *  to the end of its last, so that overloads and merged interfaces come whole. */
 function declarationLines(text: string, name: string): [number, number] {
   const file = ts.createSourceFile("part.ts", text, ts.ScriptTarget.ESNext, true);
   const named = (node: ts.Statement) =>
@@ -76,7 +64,6 @@ function declarationLines(text: string, name: string): [number, number] {
   if (first === undefined || last === undefined) {
     throw new CommandFailure(`no top-level declaration named ${name}`);
   }
-  // The comments just above the statement are its own; a file's head comment sits above a blank line.
   let from = first.getStart(file);
   for (const comment of (ts.getLeadingCommentRanges(text, first.getFullStart()) ?? []).toReversed()) {
     if (/\n\s*\n/u.test(text.slice(comment.end, from))) break;
@@ -87,7 +74,6 @@ function declarationLines(text: string, name: string): [number, number] {
 }
 
 function sectionLines(lines: readonly string[], keys: readonly string[]): [number, number][] {
-  // A `#` line inside a fenced block is code, not a heading.
   let fence = false;
   const headings = lines.map((line) => {
     if (/^\s*(?:```|~~~)/u.test(line)) fence = !fence;
@@ -110,8 +96,6 @@ function sectionLines(lines: readonly string[], keys: readonly string[]): [numbe
 export const webOf = (repo: string): string =>
   `https://github.com/${gitText(repo, "remote", "get-url", "origin").replaceAll(/^.*github\.com[:/]|\.git$/gu, "")}`;
 
-/** Pull request `number` as GitHub shows it now: its title on the first line, then its head, base
- *  and state, its body and its files. */
 export const pullTold = (repo: string, number: string): string =>
   ghOrThrow(repo, [
     "pr",
@@ -174,11 +158,11 @@ async function findingsPart(at: At, [folder = "", ...ids]: string[]): Promise<Pa
     throw new CommandFailure(`${folder}: no finding ${unknown.join(", ") || "in its findings table"}`);
   }
   const rows = all.filter(([id = ""]) => ids.length === 0 || ids.includes(id));
-  const shown = { whole: false, maxChars: DEFAULT_MAX_CHARS };
+  const shown = { whole: false, minimal: false, maxChars: DEFAULT_MAX_CHARS };
   const slices = await Promise.all(
     rows.flatMap(({ 0: id = "", 5: seen = "" }) =>
       seenParts(seen).map(
-        async ([run, selectors]) => `### ${id}\n\n${await sliceRun(run, selectors, shown)}`,
+        async ([run, selectors]) => `### ${id}\n\n${await grabTraces(run, selectors, shown)}`,
       ),
     ),
   );
@@ -191,8 +175,82 @@ async function findingsPart(at: At, [folder = "", ...ids]: string[]): Promise<Pa
   };
 }
 
+const SUMMARY_READERS = new Set([
+  "rows",
+  "readings",
+  "scores",
+  "starter-reads",
+  "climb",
+  "pairs",
+  "semantics",
+]);
+
+const textOf = (value: JsonValue | undefined): string => (isString(value) ? value : "");
+
+function pairedSolves(events: readonly LogEvent[]): string[][] {
+  const finished = new Map(
+    events.filter(({ kind }) => kind === "solve.finished").map(({ data }) => [textOf(data.solve), data]),
+  );
+  return events.flatMap(({ at: from, kind: opened, data }) => {
+    if (opened !== "comparison.started") return [];
+    const until = events.find(({ at, kind }) => kind === "comparison.reported" && at > from)?.at ?? "~";
+    const arms = [textOf(data.old), textOf(data.fresh)];
+    const solves = events.flatMap(({ at, kind, data: started }) => {
+      const done = finished.get(textOf(started.solve));
+      if (kind !== "solve.started" || at < from || at >= until || done === undefined) return [];
+      const side = arms.indexOf(textOf(done.harness));
+      const outcome = textOf(asRecord(done.ending)?.outcome);
+      return side === -1 ? [] : [{ task: textOf(started.task), side, outcome, started }];
+    });
+    const fours = [...new Set(solves.map(({ task }) => task))].flatMap((task) => {
+      const own = [0, 1].map((side) =>
+        solves.filter((each) => each.task === task && each.side === side).slice(0, 2),
+      );
+      return own.every((two) => two.length > 0) ? [own.flat()] : [];
+    });
+    const four = fours.find((each) => new Set(each.map(({ outcome }) => outcome)).size > 1) ?? fours[0] ?? [];
+    return four.map(({ side, outcome, started }) => [
+      textOf(data.session),
+      side === 0 ? "old" : "fresh",
+      textOf(started.solve),
+      outcome,
+    ]);
+  });
+}
+
+async function runSummaryPart(at: At, [run = ""]: string[]): Promise<Part> {
+  const source = sourceOf(await logAcross(run, "record"), at.repo);
+  const { events } = source.parsed();
+  const folder = basename(dirname(source.log));
+  const paired = pairedSolves(events);
+  const read = await Promise.all(
+    READERS.filter(({ name }) => SUMMARY_READERS.has(name)).map(
+      async (reader) =>
+        `### ${reader.name}\n\n${fenced((await readerOutput(reader, source)).text.trim(), "text")}`,
+    ),
+  );
+  const shown = { whole: true, minimal: false, maxChars: DEFAULT_MAX_CHARS };
+  return {
+    title: `run summary of ${run}`,
+    link: "",
+    body: [
+      ...read,
+      tracesOf(folder, events, ["comparison.reported{1-}"], shown),
+      tracesOf(folder, events, ["Builder{1-}", "Examiner{1-}"], { ...shown, whole: false, minimal: true }),
+      `### Solver traces: one task a comparison, both arms, up to two solves each\n\n${printed(["comparison", "arm", "solve", "outcome"], paired)}`,
+      tracesOf(
+        folder,
+        events,
+        paired.map((row) => `Solver:${String(row[2])}{1-}`),
+        { ...shown, whole: false, minimal: true },
+      ),
+    ].join("\n\n"),
+  };
+}
+
 const PARTS = {
   src: (at, words) => srcPart(at, words.join(" ")),
+  "run-summary": runSummaryPart,
   diff: (at, [range = "", ...paths]) => {
     if (!range.includes("..")) throw new CommandFailure(`diff ${range}: name two commits, <from>..<to>`);
     return {
@@ -207,11 +265,15 @@ const PARTS = {
     body: `${pullTold(at.repo, number)}\n\n${fenced(untested(ghOrThrow(at.repo, ["pr", "diff", number])), "diff")}`,
   }),
   log: async (_, words) => {
-    const [run = "", ...selectors] = words.filter((word) => word !== "--whole");
+    const [run = "", ...selectors] = words.filter((word) => word !== "--whole" && word !== "--minimal");
     return {
       title: `${run}: ${selectors.join(" ")}`,
       link: "",
-      body: await sliceRun(run, selectors, { whole: words.includes("--whole"), maxChars: DEFAULT_MAX_CHARS }),
+      body: await grabTraces(run, selectors, {
+        whole: words.includes("--whole"),
+        minimal: words.includes("--minimal"),
+        maxChars: DEFAULT_MAX_CHARS,
+      }),
     };
   },
   findings: findingsPart,
@@ -223,9 +285,6 @@ const PARTS = {
 } as const satisfies Record<string, (at: At, words: string[]) => Part | Promise<Part>>;
 const isVerb = (verb: string): verb is keyof typeof PARTS => Object.hasOwn(PARTS, verb);
 
-/** Home folders become `~`, also where a path is written with dashes (a session's folder); login
- *  numbers are dropped; each machine's names, in any case, become one alias. A tree and a session's
- *  scratchpad go whole. */
 export function sanitised(text: string, machines: readonly (readonly string[])[]) {
   const aliases = new Map(
     machines.flatMap((names, index) =>
@@ -264,7 +323,6 @@ async function documentOf(partsFile: string, repo: string, commit: string) {
     if (line === "" || line.startsWith("#")) continue;
     const cut = line.indexOf(" :: ");
     const [spec, why] = cut === -1 ? [line, undefined] : [line.slice(0, cut), line.slice(cut + 4)];
-    // A parts line is not shell: a quoted word loses its quotes and nothing more.
     const [verb = "", ...words] = spec.split(/\s+/u).map((word) => word.replace(/^(['"])(.*)\1$/u, "$2"));
     if (verb === "src" && words[0]?.startsWith(AGENTS_MD) === true) {
       throw new CommandFailure(`${spec}: ${AGENTS_MD} is always the first part, whole`);

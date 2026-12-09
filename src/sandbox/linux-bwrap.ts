@@ -2,12 +2,11 @@ import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesyste
 import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
 import { posixContainsPath } from "../meta/path-containment.ts";
-import type { OptionalEnvValues } from "../agent/backends/scrub-env.ts";
 import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { runtimeProcess, capturedExecPath } from "../meta/process.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { surroundingSandbox, type WallSupport } from "./policy.ts";
+import { type OptionalEnvValues, surroundingSandbox, type WallSupport } from "./policy.ts";
 
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;
 
@@ -22,6 +21,8 @@ const UNKNOWN_OPTION = /Unknown option (--[a-z0-9-]+)/;
 const ATTESTED_BWRAP = new Map<string, { metadata: string; mechanismDigest: string }>();
 
 const BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"] as const;
+
+const TMPFS_BYTES = String(4 * 1024 ** 3);
 
 const LINUX_SYSTEM_READ_ROOTS = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"] as const;
 
@@ -162,7 +163,7 @@ function bwrapEnvironmentArgs(environment: OptionalEnvValues): string[] {
 const bwrapBinds = (flag: "--ro-bind" | "--bind", paths: readonly string[]): string[] =>
   paths.flatMap((path) => [flag, path, path]);
 
-export function bwrapOpenReadArgs(options: { network: boolean }): string[] {
+function bwrapOpenReadArgs(options: { network: boolean }): string[] {
   return [
     "--die-with-parent",
     "--new-session",
@@ -183,7 +184,6 @@ export function bwrapOpenReadArgs(options: { network: boolean }): string[] {
     "/proc",
     "--dev",
     "/dev",
-    ...(options.network ? bwrapBinds("--ro-bind", networkResolverReadPaths()) : []),
   ];
 }
 
@@ -199,6 +199,7 @@ export function bwrapCommandArgs(options: {
   return [
     ...bwrapOpenReadArgs({ network: options.network }),
     ...bwrapTmpfsDenies(options.readDenies),
+    ...(options.network ? bwrapBinds("--ro-bind", networkResolverReadPaths()) : []),
     ...bwrapBinds("--ro-bind", options.readAllowRoots),
     ...bwrapBinds("--bind", options.scratchRoots),
     ...bwrapBinds("--ro-bind", options.keptRoots),
@@ -222,7 +223,9 @@ export function bwrapTmpfsDenies(paths: readonly string[]): string[] {
   }
   return [...seen].flatMap((path) => {
     try {
-      return statSync(path).isFile() ? ["--ro-bind", "/dev/null", path] : ["--tmpfs", path];
+      return statSync(path).isFile()
+        ? ["--ro-bind", "/dev/null", path]
+        : ["--size", TMPFS_BYTES, "--tmpfs", path];
     } catch {
       return [];
     }

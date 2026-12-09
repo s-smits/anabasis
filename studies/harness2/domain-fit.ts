@@ -1,13 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Whether an Anabasis verifier cell can hold a WorkBuddy Code task, without the dataset or a model:
- * a synthetic repository, a unified-diff answer and a check that applies it and runs hidden tests,
- * all through the real `openVerifier` path with the network closed. Run `bun
- * studies/harness2/domain-fit.ts` on the host whose wall is in question; it exits 1 when a verdict
- * is not the one expected. The hidden tests are written over whatever the answer put at their
- * paths, so tests an answer ships are not the ones judged; pytest comes from a virtual environment
- * in the tool tree, because the cell cannot install anything.
- */
 import { type Task, openVerifier } from "#src/kernel/verify.ts";
 import {
   mkdirSync,
@@ -150,8 +141,6 @@ function toolTree(root: string): string {
     realpathSync(runTextSyncOrThrow(["sh", "-c", "command -v git"]).trim()),
     join(tools, "bin", "git"),
   );
-  // A virtual environment's `bin` is on the tool tree's search path (`toolTreeSearchDirs`), so its
-  // `python3` is the one a check runs; the install happens here, outside the cell.
   runTextSyncOrThrow(["python3", "-m", "venv", join(tools, "venv")]);
   runTextSyncOrThrow([join(tools, "venv", "bin", "python3"), "-m", "pip", "install", "-q", "pytest==8.4.2"]);
   return tools;

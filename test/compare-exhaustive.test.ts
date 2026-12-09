@@ -1,43 +1,38 @@
-// The comparison's arithmetic checked on every input up to a bound, each against a calculation
-// written from the definition rather than from the code: the sign-flip p by counting every sign
-// pattern, power by weighting those patterns, a task's score by counting its pairings. Within the
-// bounds these are proofs by enumeration; beyond them they say nothing.
 import { describe, expect, it } from "bun:test";
 import {
   carriedBy,
   detectable,
   differenceOf,
   draw,
-  flipP,
+  wilcoxonP,
   GAP_FLOOR,
   gainOver,
   gapAgainst,
+  spreadApart,
   informative,
   objectiveRuleIn,
   objectiveRuleOf,
   type Paired,
   pointsOf,
   power,
-  rawFlipP,
+  signFlipP,
   isSignificant,
   isSignificantTwoSided,
   scored,
   scoresIn,
   upperBound,
-  sweepOf,
+  minSweep,
   testOf,
   wholePoints,
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { PATIENCE, patienceOf, evalHeadroom } from "../src/kernel/reports.ts";
-import { howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
+import { EXAMINE_BATCH, howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
 const CLOSE = 1e-12;
 
-/** Every multiset of `length` values from `alphabet`, as a nondecreasing list. The test reads
- *  scores as a multiset (permutation invariance is checked apart), so this covers every vector. */
 function multisets(alphabet: readonly number[], length: number): number[][] {
   if (length === 0) return [[]];
   const found: number[][] = [];
@@ -55,7 +50,6 @@ function multisets(alphabet: readonly number[], length: number): number[][] {
 const upTo = (alphabet: readonly number[], most: number) =>
   Array.from({ length: most + 1 }, (_, length) => multisets(alphabet, length)).flat();
 
-/** Independent doubled mid-rank definition over nonzero scores for exhaustive verification. */
 function doubledRanks(scores: readonly number[]): number[] {
   const nonzero = scores.filter((one) => one !== 0);
   const abs = nonzero.map(Math.abs);
@@ -67,7 +61,6 @@ function doubledRanks(scores: readonly number[]): number[] {
   });
 }
 
-/** Each sign pattern over the untied doubled mid-ranks of `scores`, with how many of them are positive. */
 function patterns(scores: readonly number[]) {
   const margins = doubledRanks(scores).map(Math.abs);
   return Array.from({ length: 2 ** margins.length }, (_, bits) => {
@@ -78,16 +71,12 @@ function patterns(scores: readonly number[]) {
 
 const sum = (values: readonly number[]) => values.reduce((total, one) => total + one, 0);
 
-/** The Wilcoxon signed-rank p from its definition: the share of sign patterns over untied mid-ranks
- *  whose sum is at least the observed rank sum. */
 const countedP = (scores: readonly number[]) => {
   const observed = sum(doubledRanks(scores));
   const all = patterns(scores);
   return all.filter(({ flipped }) => sum(flipped) >= observed).length / all.length;
 };
 
-/** The same share without listing the patterns: every reachable sum of the signed doubled ranks,
- *  with its count of patterns in exact integers. */
 function talliedP(scores: readonly number[]): number {
   const ranked = doubledRanks(scores);
   const margins = ranked.map(Math.abs);
@@ -109,18 +98,16 @@ function talliedP(scores: readonly number[]): number {
 describe("the sign-flip p", () => {
   it("equals the share of sign patterns at least as favourable, on every multiset of up to eight small scores", () => {
     for (const scores of upTo([-3, -2, -1, 0, 1, 2, 3], 8)) {
-      expect(Math.abs(flipP(scores) - countedP(scores))).toBeLessThan(CLOSE);
+      expect(Math.abs(wilcoxonP(scores) - countedP(scores))).toBeLessThan(CLOSE);
     }
   });
 
   it("equals it on every multiset of up to five scores at the scale of real thousandths", () => {
     for (const scores of upTo([-900, -600, -300, -60, -3, 0, 3, 60, 300, 600, 900], 5)) {
-      expect(Math.abs(flipP(scores) - countedP(scores))).toBeLessThan(CLOSE);
+      expect(Math.abs(wilcoxonP(scores) - countedP(scores))).toBeLessThan(CLOSE);
     }
   });
 
-  // Production draws 20 to 100 tasks, past any listing of sign patterns, where p falls to 1e-30 and a
-  // slip in its arithmetic would hide under an absolute tolerance; the sums are counted instead.
   it("equals an exact count of the sums at the 20 to 100 tasks production draws, to a relative 1e-9", () => {
     let seed = 7;
     const next = () => {
@@ -142,7 +129,7 @@ describe("the sign-flip p", () => {
           return alphabet[at] ?? 0;
         });
         const exact = talliedP(scores);
-        expect(Math.abs(flipP(scores) - exact)).toBeLessThanOrEqual(1e-9 * exact);
+        expect(Math.abs(wilcoxonP(scores) - exact)).toBeLessThanOrEqual(1e-9 * exact);
       }
     }
   });
@@ -151,8 +138,8 @@ describe("the sign-flip p", () => {
     for (const scores of upTo([-3, -1, 0, 2, 3], 6)) {
       const reversed = scores.toReversed();
       const rotated = [...scores.slice(1), ...scores.slice(0, 1)];
-      expect(flipP(reversed)).toBe(flipP(scores));
-      expect(flipP(rotated)).toBe(flipP(scores));
+      expect(wilcoxonP(reversed)).toBe(wilcoxonP(scores));
+      expect(wilcoxonP(rotated)).toBe(wilcoxonP(scores));
     }
   });
 
@@ -169,12 +156,12 @@ describe("the sign-flip p", () => {
         );
       }
     }
-    // A task the candidate lost need not keep it from a step, so the boundary is met, not avoided.
     expect(mixed).toBeGreaterThan(0);
-    // Heavy-tailed single-task loss compresses under signed-rank while raw sign-flip lets it veto.
     const outlier = [10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, -300];
-    expect(flipP(outlier)).toBeLessThanOrEqual(0.02);
-    expect(rawFlipP(outlier)).toBeGreaterThan(0.5);
+    expect(wilcoxonP(outlier)).toBeLessThanOrEqual(0.02);
+    expect(signFlipP(outlier)).toBeGreaterThan(0.5);
+    expect(signFlipP([1, 1, 1, 1, 1])).toBeCloseTo(1 / 32, 12);
+    expect(wilcoxonP([1, 1, 2, 3, 4, 5])).toBeCloseTo(1 / 64, 12);
   });
 });
 
@@ -202,8 +189,6 @@ describe("the exact upper bound", () => {
 });
 
 describe("the test's power", () => {
-  /** Power from its definition: the chance, each untied task won with chance `share`, that the
-   *  sign pattern drawn reads a step. */
   const weighed = (
     drawn: readonly { p: number; wins: number; untied: number }[],
     share: number,
@@ -233,7 +218,7 @@ describe("the test's power", () => {
 
   it("names as the sweep the fewest tasks, every one won, that read a step", () => {
     for (const level of [...LEVELS, 0.01, 0.2, 0.5]) {
-      const sweep = sweepOf(level);
+      const sweep = minSweep(level);
       expect(
         isSignificant(
           Array.from({ length: sweep }, () => 1),
@@ -262,6 +247,18 @@ describe("the test's power", () => {
         expect(share === 0.5 || power(scores, below, level) < 0.8).toBe(true);
       }
     }
+    expect(
+      detectable(
+        Array.from({ length: 25 }, () => 1),
+        0.5 ** 25,
+      ),
+    ).toBe(1);
+    expect(
+      detectable(
+        Array.from({ length: 3 }, () => 1),
+        0.05,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -270,7 +267,6 @@ describe("a task's score", () => {
     Array.from({ length: 2 ** count }, (_, bits) =>
       Array.from({ length: count }, (_v, at) => ((bits >> at) & 1) === 1),
     );
-  /** Objective values each valid answer may take: two that tie under the floor, others that do not. */
   const MEASURES = [8, 10, 10.05, 12, null];
   const swap = (pair: Paired): Paired => ({
     task: pair.task,
@@ -280,13 +276,24 @@ describe("a task's score", () => {
       "objective",
       pair.objective && {
         direction: pair.objective.direction,
+        ...keyIfDefined("scale", pair.objective.scale),
         old: pair.objective.fresh,
         fresh: pair.objective.old,
       },
     ),
+    ...keyIfDefined(
+      "judged",
+      pair.judged && {
+        weights: pair.judged.weights,
+        votes: pair.judged.votes.map(({ fresh, old, judge, holistic }) => ({
+          fresh: old,
+          old: fresh,
+          judge: -judge,
+          holistic: -holistic,
+        })),
+      },
+    ),
   });
-  /** Every pair at `solves` a side, without an objective and with each objective assignment of a
-   *  measure to each valid answer. */
   function pairsAt(solves: number): Paired[] {
     const measuresOf = (valid: readonly boolean[]) =>
       valid.reduce<(number | null)[][]>(
@@ -326,9 +333,31 @@ describe("a task's score", () => {
       expect(differenceOf(swap(pair))).toBe(score === 0 ? 0 : -score);
       expect(Object.is(differenceOf(pair), -0)).toBe(false);
       expect(Math.abs(score)).toBeLessThanOrEqual(most);
-      expect(carriedBy(pointsOf(pair)) === null).toBe(score === 0);
+      expect(carriedBy(pair) === null).toBe(score === 0);
       if (pair.objective === undefined) expect(pointsOf(pair).objective).toBe(0);
     }
+  });
+
+  it("credits the judged criteria only with a vote that turns the score, and with every turned score that code items leave tied", () => {
+    let turned = 0;
+    for (const pair of every) {
+      expect(carriedBy(pair)).not.toBe("judge");
+      const [fresh, old] = [pair.fresh.indexOf(true), pair.old.indexOf(true)];
+      if (fresh < 0 || old < 0) continue;
+      for (const sign of [-1, 0, 1]) {
+        const votes = [{ fresh, old, judge: sign, holistic: sign }];
+        const judged = { ...pair, judged: { weights: { code: 1, judge: 1 }, votes } };
+        const judgedScore = differenceOf(judged);
+        expect(differenceOf(swap(judged))).toBe(judgedScore === 0 ? 0 : -judgedScore);
+        const by = carriedBy(judged);
+        if (sign === 0) expect(by).not.toBe("judge");
+        if (pair.objective === undefined && wholePoints(pointsOf(judged).validity) === 0 && by !== null) {
+          expect(by).toBe("judge");
+          turned += 1;
+        }
+      }
+    }
+    expect(turned).toBeGreaterThan(0);
   });
 
   it("gives no objective points to a pairing in which either answer is invalid or two answers tie under the floor, and some to one exactly at it", () => {
@@ -358,6 +387,9 @@ describe("a task's score", () => {
       }).objective;
     expect(once(undefined, 100, 99)).toBeGreaterThan(0);
     expect(once("unit", GAP_FLOOR, 0)).toBeGreaterThan(0);
+    for (let k = 0; k < 100; k += 1) {
+      expect(once("unit", (k + 1) / 100, k / 100)).toBeGreaterThan(0);
+    }
   });
 
   it("rounds every half away from zero and leaves no negative zero", () => {
@@ -380,7 +412,6 @@ describe("a task's score", () => {
   });
 });
 
-// Reports on disk from before the bill was dropped from the score kept the scores without it apart.
 describe("a recorded test's scores", () => {
   it("are the unbilled ones where a report kept them, else its differences, numbers only", () => {
     expect(scoresIn({ differences: [1, -2] })).toEqual([1, -2]);
@@ -391,8 +422,6 @@ describe("a recorded test's scores", () => {
   });
 });
 
-/** Every side of `solves` solves, valid or not, with each answer's measure: none for a fail, and
- *  for a pass one of `measures`. */
 function sidesOf(solves: number, measures: readonly (number | null)[]) {
   const valid = Array.from({ length: 2 ** solves }, (_, bits) =>
     Array.from({ length: solves }, (__, at) => ((bits >> at) & 1) === 1),
@@ -424,7 +453,6 @@ describe("how much better one measure is than another", () => {
           expect(gainOver({ direction }, other, one)).toBeCloseTo(-gain, 12);
         }
       }
-      // Sub-1e-12 floating-point dust around zero reads as tied rather than a ±100% gain.
       for (const [one, other] of [
         [0, 1e-13],
         [1e-13, 0],
@@ -442,7 +470,7 @@ describe("the room a task leaves a harness", () => {
   const RULE = { direction: "higher" } as const;
   const room = sidesOf(2, [10, 10.05, 12, 99]);
   const others = [null, 10, 12, 30, 100];
-  it("is room on the objective where another answer known beats one of the side's own by the floor", () => {
+  it("is room on the objective where an external reference beats the side's mean by the floor, while spreadApart measures self-variance separately", () => {
     for (const { measured } of room) {
       for (const against of others) {
         const pair: Paired = {
@@ -452,27 +480,36 @@ describe("the room a task leaves a harness", () => {
           objective: { ...RULE, old: measured, fresh: [] },
         };
         const own = measured.filter((one) => one !== null);
-        const known = [...own, ...(against === null ? [] : [against])];
-        const expected = own.some((mine) => known.some((other) => gainOver(RULE, other, mine) >= GAP_FLOOR));
+        const avg = own.length === 0 ? null : own.reduce((acc, one) => acc + one, 0) / own.length;
+        const expected = avg !== null && against !== null && gainOver(RULE, against, avg) >= GAP_FLOOR;
         expect(gapAgainst(pair, "old", [against])).toBe(expected);
         expect(gapAgainst({ task: pair.task, old: [], fresh: [] }, "old", [against])).toBe(false);
+        const selfExpected = own.some((mine) =>
+          own.some((other) => gainOver(RULE, other, mine) >= GAP_FLOOR),
+        );
+        expect(spreadApart(pair, "old")).toBe(selfExpected);
       }
     }
   });
 
-  it("is room where the reference's side was informative on a task or the count is missing, else none where some solve was valid, else too hard", () => {
+  it("is room where the reference's side meets the sweep floor for the report level or the count is missing, else none where some solve was valid, else too hard", () => {
     const triples = [0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => [a, b, c])));
+    const levels = [undefined, 0, 0.1, 0.02] as const;
     const cases = (["old", "fresh"] as const).flatMap((side) =>
-      [undefined, 0, 1].flatMap((count) =>
-        triples.flatMap((old) => triples.map((fresh) => ({ side, count, old, fresh }))),
+      levels.flatMap((level) =>
+        [undefined, 0, 1, 3, 4, 5, 6].flatMap((count) =>
+          triples.flatMap((old) => triples.map((fresh) => ({ side, level, count, old, fresh }))),
+        ),
       ),
     );
-    for (const { side, count, old, fresh } of cases) {
-      const counts = { [side === "old" ? "fresh" : "old"]: 1, ...keyIfDefined(side, count) };
-      // A count's first place holds the tasks valid in no solve.
+    for (const { side, level, count, old, fresh } of cases) {
+      const counts = { [side === "old" ? "fresh" : "old"]: 6, ...keyIfDefined(side, count) };
       const someValid = [...old.slice(1), ...fresh.slice(1)].some((n) => n > 0);
-      const expected = count === undefined || count > 0 ? "room" : someValid ? "none" : "too-hard";
-      expect(evalHeadroom({ valid: { informative: counts, old, fresh } }, side)).toBe(expected);
+      const floor = level !== undefined && level > 0 && level < 1 ? minSweep(level) : 1;
+      const expected = count === undefined || count >= floor ? "room" : someValid ? "none" : "too-hard";
+      expect(
+        evalHeadroom({ ...keyIfDefined("level", level), valid: { informative: counts, old, fresh } }, side),
+      ).toBe(expected);
     }
   });
 
@@ -492,10 +529,13 @@ describe("the room a task leaves a harness", () => {
         objective: { ...RULE, old: mine.measured, fresh: theirs.measured },
       };
       const count = mine.valid.filter(Boolean).length;
+      const theirNums = theirs.measured.filter((one) => one !== null);
+      const theirMean =
+        theirNums.length === 0 ? null : theirNums.reduce((acc, one) => acc + one, 0) / theirNums.length;
       const expected =
         count === 0
           ? onRecord
-          : count < mine.valid.length || gapAgainst(pair, "old", [...theirs.measured, best ?? null]);
+          : count < mine.valid.length || gapAgainst(pair, "old", [theirMean, best ?? null]);
       const bests = new Map(best === undefined ? [] : [["t", best]]);
       expect(informative(pair, "old", new Set(onRecord ? ["t"] : []), bests)).toBe(expected);
     }
@@ -521,10 +561,10 @@ describe("a comparison's tally", () => {
       wins: signs(1),
       losses: signs(-1),
       ties: signs(0),
-      p: flipP(differences),
+      p: wilcoxonP(differences),
       differences,
     });
-    expect(testOf([3, -1, 0, 0])).toEqual({ wins: 1, losses: 1, ties: 2, p: flipP([3, -1, 0, 0]) });
+    expect(testOf([3, -1, 0, 0])).toEqual({ wins: 1, losses: 1, ties: 2, p: wilcoxonP([3, -1, 0, 0]) });
     expect(() => scored([{ task: "t", old: [true, true], fresh: [true] }])).toThrow("task t has 2 solve(s)");
     expect(() => scored([{ task: "t", old: [], fresh: [] }])).toThrow("task t has 0 solve(s)");
   });
@@ -551,7 +591,6 @@ describe("the draw of a scored set", () => {
 
 describe("a comparison's size, said before it runs", () => {
   const tails = new Map<string, number>();
-  /** The test's p for `wins` tasks won and `losses` lost by one margin, counted (`talliedP`). */
   const tailOf = (wins: number, losses: number) => {
     const key = `${String(wins)}-${String(losses)}`;
     const known = tails.get(key);
@@ -562,16 +601,6 @@ describe("a comparison's size, said before it runs", () => {
     ]);
     tails.set(key, p);
     return p;
-  };
-  /** The chance that `tasks` untied tasks, each won with chance `share`, read a step at `level`. */
-  const powerAt = (tasks: number, share: number, level: number) => {
-    let total = 0;
-    let ways = 1;
-    for (let wins = tasks; wins >= 0; wins -= 1) {
-      if (tailOf(wins, tasks - wins) <= level) total += ways * share ** wins * (1 - share) ** (tasks - wins);
-      ways = (ways * wins) / (tasks - wins + 1);
-    }
-    return total;
   };
   const SIZE_LEVELS = [0.0001, 0.02, 1 / 32, 0.05, 0.1, 0.2, 0.5];
 
@@ -595,33 +624,21 @@ describe("a comparison's size, said before it runs", () => {
     ]);
   });
 
-  it("prints the smallest results, the share one reading detects four times in five and its rate between equal harnesses", () => {
+  it("prints the smallest equal-margin steps, or says the comparison cannot read a step", () => {
     for (const level of SIZE_LEVELS) {
       for (let tasks = 0; tasks <= 30; tasks += 3) {
         const lines = sizeLines(tasks, level);
         const steps = smallestSteps(tasks, level);
+        expect(lines).toHaveLength(1);
         if (steps.length === 0) {
-          expect(lines).toHaveLength(1);
           expect(lines[0]).toContain(
-            `a step takes ${String(sweepOf(level))}, all won: this comparison cannot read a step`,
+            `a step takes ${String(minSweep(level))}, all won: this comparison cannot read a step`,
           );
           continue;
         }
-        const [said, share, rate] = lines;
         const results = steps.slice(0, 3).map(({ wins, losses }) => `${String(wins)}-${String(losses)}`);
-        expect(said).toContain(`${String(tasks)} held-out task${tasks === 1 ? "" : "s"} can be scored`);
-        expect(said).toContain(`are ${results.join(", ")}, each task`);
-        const detected =
-          Array.from({ length: 51 }, (_, at) => (50 + at) / 100).find(
-            (one) => powerAt(tasks, one, level) >= 0.8,
-          ) ?? 1;
-        expect(share).toContain(`wins ${String(Math.round(100 * detected))}% of the tasks`);
-        const chance = powerAt(tasks, 0.5, level);
-        expect(rate).toContain(
-          chance > 0 && chance < 0.0005
-            ? "under 0.1%"
-            : `${String(Math.round(1000 * chance) / 10)}% of the time`,
-        );
+        expect(lines[0]).toContain(`${String(tasks)} held-out task${tasks === 1 ? "" : "s"} can be scored`);
+        expect(lines[0]).toContain(`are ${results.join(", ")}, each task`);
       }
     }
   });
@@ -636,12 +653,12 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ GAP_FLOOR, SIZE, PATIENCE }).toEqual({
+    expect({ GAP_FLOOR, SIZE, EXAMINE_BATCH, PATIENCE }).toEqual({
       GAP_FLOOR: 0.01,
-      SIZE: { tasks: 24, solves: 2 },
+      SIZE: { tasks: 20, solves: 2 },
+      EXAMINE_BATCH: 20,
       PATIENCE: 6,
     });
-    // A campaign opened without `--patience` reads the default; one opened with it reads its own.
     expect(patienceOf([])).toBe(PATIENCE);
     expect(
       patienceOf([{ at: "2026-11-21T00:00:00.000Z", kind: "campaign.opened", data: { patience: 2 } }]),

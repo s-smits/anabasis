@@ -1,10 +1,12 @@
 import type { AgentTool } from "../agent/session.ts";
 import { Type } from "typebox";
+import { fixedIn } from "../campaign/comparison.ts";
 import { openingOf } from "../campaign/opening.ts";
+import { comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import { acceptedAnswers, contentOf, proposalsOf, statementOf, writtenTasks } from "../kernel/history.ts";
-import { poolOf } from "../kernel/reports.ts";
+import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
+import { activePromotionAt, poolOf } from "../kernel/reports.ts";
 import {
   append,
   CALL_KINDS,
@@ -21,16 +23,16 @@ import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts"
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
+import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { type RubricLane, TEXT_FILES } from "./draft.ts";
+import { TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { taskHistory, measured } from "./record.ts";
 import { readReviews } from "./reviews.ts";
-import { readExamTool, type ReviseRunner, reviseTool } from "./revise.ts";
-import { FROM_FILE, fromHome, type Walls } from "./shell.ts";
+import { fromHome, type Walls } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
@@ -47,27 +49,28 @@ interface Terms {
   readonly pack: (task: Task) => TaskPackage;
   readonly budget: SolveBudget | null;
   readonly verify: Verifier | null;
-  readonly revise?: ReviseRunner | undefined;
-  readonly lane?: RubricLane | undefined;
 }
 
 interface Desk {
   request: Terms;
   readonly stop: AbortSignal;
+  readonly within: <T>(work: () => Promise<T>) => Promise<T>;
   proposed: number;
-  revised: boolean;
   readonly seen: Map<string, "now" | "earlier">;
   readonly answered: Map<string, { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] }>;
   readonly checked: Map<string, Task>;
   readonly planted: Set<string>;
   held: string[];
   refused: string[];
+  replaced: number;
+  readonly refreshOpening: () => void;
   readonly rest: (ended: "supplied") => Promise<string | null>;
   readonly home: string | undefined;
 }
 
 interface Lent {
   readonly stop?: AbortSignal;
+  readonly within?: Desk["within"];
   readonly rest?: Desk["rest"];
   readonly home?: string | undefined;
 }
@@ -85,8 +88,6 @@ const GIVEN = Type.Union([Type.Object(SPELLED), Type.Object({ reference: NAMED }
 const PLANTED =
   "it carries, whole, an answer that passed try_answer in this session: a planted answer is for try_answer alone, and no task holds one, in its public input or its hidden values";
 const SUPPLIED = "The host has the tasks it needs. The session ends here.";
-const MORE =
-  "Noted. The host would take more tasks from this session. A second finish with nothing proposed since ends it.";
 
 function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   if (planted.has(hashJsonValue(value))) return true;
@@ -163,7 +164,7 @@ function refusalOf(contract: Contract, task: TaskPackage, planted: ReadonlySet<s
   return packaged.outcome === "refused" ? packaged.reason : null;
 }
 
-async function admitDraft(desk: Desk, instance: Task): Promise<string> {
+async function admitDraft(desk: Desk, instance: Task, signal: AbortSignal): Promise<string> {
   const { request } = desk;
   const { log, id: session, verify } = request;
   const task = request.pack(instance);
@@ -182,7 +183,7 @@ async function admitDraft(desk: Desk, instance: Task): Promise<string> {
   desk.held.push(version);
   const held = `${taskId}: held out.`;
   if (verify === null || answer === undefined) return held;
-  const verdict = await Promise.try(() => verify(instance, answer, undefined, files)).catch(
+  const verdict = await Promise.try(() => verify(instance, answer, signal, files)).catch(
     (error: unknown): Verdict => ({ kind: "non-result", reason: errorMessage(error) }),
   );
   if (verdict.kind !== "pass") {
@@ -196,7 +197,7 @@ async function admitDraft(desk: Desk, instance: Task): Promise<string> {
   return held;
 }
 
-const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted;
+const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted + desk.replaced;
 
 function spent(desk: Desk): boolean {
   return desk.proposed >= desk.request.limits.puts;
@@ -205,7 +206,7 @@ function spent(desk: Desk): boolean {
 function proposeTool(desk: Desk): AgentTool {
   const taken = (instance: Omit<Task, "taskId">, stop: AbortSignal): string | Task => {
     const content = contentOf(instance);
-    const before = desk.seen.get(content) ?? desk.seen.get(statementOf(instance));
+    const before = desk.seen.get(content);
     if (before === "now") return "An instance proposed before was not taken again.";
     if (before === "earlier") return "An instance an earlier session wrote was not taken again.";
     if (spent(desk)) return "An instance was not taken: this session can propose no further task.";
@@ -217,7 +218,7 @@ function proposeTool(desk: Desk): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "propose_tasks",
-      description: `Put task instances to the host's gate. The gate reads the shape of each package: its family, its inputs, and that the checks have what they need to run on it. No solver is put to it there. Of each it says held out, or refused with its reason. A task held out is in the exam from then on, and a comparison scores no other.${filed(desk)}`,
+      description: `Put task instances to the host's gate. The gate reads the shape of each package: its family, its inputs, and that the checks have what they need to run on it. No solver is put to it there. Of each it says held out, or refused with its reason. A task held out is in the exam from then on, and a comparison scores no other.`,
       parameters: Type.Object({
         tasks: Type.Array(GIVEN, { minItems: 1 }),
       }),
@@ -234,9 +235,15 @@ function proposeTool(desk: Desk): AgentTool {
             : taken(checked, signal);
         });
         const used = `${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate in this session.`;
-        const lines = await Promise.all(
-          instances.map(async (instance) => (isString(instance) ? instance : admitDraft(desk, instance))),
+        const verifySignal =
+          context.abortSignal === undefined ? signal : AbortSignal.any([signal, context.abortSignal]);
+        const heldBefore = desk.held.length;
+        const lines = await desk.within(() =>
+          pooled(instances, 4, async (instance) =>
+            isString(instance) ? instance : admitDraft(desk, instance, verifySignal),
+          ),
         );
+        if (desk.held.length > heldBefore && !supplied(desk)) desk.refreshOpening();
         const said = `${lines.join("\n")}\n${used}`;
         if (!supplied(desk)) return text(said);
         const woken = await desk.rest("supplied");
@@ -270,22 +277,25 @@ function retireTool(desk: Desk): AgentTool {
   return tool({
     name: "retire_tasks",
     description:
-      "Retire scored held-out tasks that no longer leave useful headroom on validity, rubric scores, or turn budget so comparisons focus on harder tasks. Retired tasks stay in the log for past comparisons; replace them via propose_tasks.",
+      "Retire held-out tasks that are broken, carry wide reference A/A noise, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room via propose_tasks.",
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1 }), {
         minItems: 1,
         description: "Task ids to retire from the active held-out pool.",
       }),
-      reason: Type.String({ minLength: 1, description: "Brief domain reason these tasks lack headroom." }),
+      reason: Type.String({ minLength: 1, description: "Brief domain reason: broken, or no headroom." }),
     }),
     execute: async (args) => {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
-      const scored = new Set(
-        eventsOf(events, "comparison.reported").flatMap(({ event }) =>
-          Array.isArray(event.data.versions) ? event.data.versions.filter(isString) : [],
+      const promotedAt = activePromotionAt(events);
+      const proposedAt = new Map(
+        eventsOf(events, "task.proposed").flatMap(({ index, event: { data } }) =>
+          isString(data.version) ? [[data.version, index] as const] : [],
         ),
       );
+      const running = comparisonsOf(events).filter(({ report }) => report === null);
+      const drawn = new Set(running.flatMap(({ id }) => fixedIn(events, id)?.tasks ?? []));
       const byId = new Map(
         proposalsOf(events).flatMap(({ taskId, version }) =>
           taskId === null ? [] : [[taskId, version] as const],
@@ -297,38 +307,38 @@ function retireTool(desk: Desk): AgentTool {
         const version = byId.get(taskId);
         if (version === undefined) {
           skipped.push(`${taskId}: unknown task`);
-        } else if (sets.states.get(version) !== "held") {
-          skipped.push(`${taskId}: not an active held-out task`);
-        } else if (scored.has(version)) {
+        } else if (drawn.has(version)) {
+          skipped.push(`${taskId}: drawn into a comparison still running`);
+        } else if (sets.states.get(version) === "held") {
           append(desk.request.log, "task.state", {
             version,
             state: "refused",
             by: "examiner",
             reason: args.reason,
           });
+          const own = desk.held.includes(version);
+          desk.held = desk.held.filter((kept) => kept !== version);
+          if (
+            !own &&
+            (proposedAt.get(version) ?? -1) > promotedAt &&
+            desk.request.wanted + desk.replaced < desk.request.limits.puts
+          ) {
+            desk.replaced += 1;
+          }
           retired.push(taskId);
         } else {
-          skipped.push(`${taskId}: not yet scored in a comparison`);
+          skipped.push(`${taskId}: not an active held-out task`);
         }
       }
+      if (retired.length > 0) desk.refreshOpening();
       const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
-      const poolNote =
-        remaining < 10
-          ? [
-              `Warning: ${plural(remaining, "active frontier task")} remain (below 10); propose harder replacements.`,
-            ]
-          : remaining > 40
-            ? [
-                `Note: ${plural(remaining, "active frontier task")} remain (above 40); consider retiring easy tasks.`,
-              ]
-            : [];
       return text(
         [
           retired.length === 0
             ? "Retired no tasks."
             : `Retired ${plural(retired.length, "task")}: ${retired.join(", ")}.`,
           ...skipped.map((line) => `Skipped ${line}.`),
-          ...poolNote,
+          `${plural(remaining, "active frontier task")} remain.`,
         ].join("\n"),
       );
     },
@@ -339,7 +349,7 @@ function reviewsTool(desk: Desk): AgentTool {
   return tool({
     name: "read_reviews",
     description:
-      "Read reported Reviewer outputs for this campaign (newest first): pairwise judge votes and reasons, rejection audit rulings and probe summaries, and draft audit history. Unfinished comparisons are omitted, and internal solve/harness identifiers and raw answer patches are stripped.",
+      "Read reported Reviewer outputs for this campaign (newest first): pairwise judge votes per criterion, rejection audit rulings and probe summaries, and draft audit history. Unfinished comparisons are omitted, and internal solve/harness identifiers and raw answer patches are stripped.",
     parameters: Type.Object(
       {
         source: Type.Optional(
@@ -393,7 +403,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "try_answer",
-      description: `Run the checks on an instance with an answer of yours, and say which checks refuse it, or that none does. Return an instance reference for proposing this checked content without resending it. A try enters no task in the exam. Where the checks pass, the host keeps the answer on the exam side for the Referee, for a task held with that content before or after the try. A refused task stays refused. The gate's reading of the instance's package comes first, where it would refuse it.${filed(desk)}`,
+      description: `Run the checks on an instance with an answer of yours, and say which checks refuse it, or that none does. Return an instance reference for proposing this checked content without resending it. A try enters no task in the exam. Where the checks pass, the host keeps the answer on the exam side for the Referee, for a task held with that content before or after the try. A refused task stays refused. The gate's reading of the instance's package comes first, where it would refuse it.`,
       parameters: Type.Object({
         ...SPELLED,
         answer: Type.Unknown({ description: "An answer in the domain's answer format." }),
@@ -417,7 +427,9 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
           );
         }
         const files = args.files === undefined ? undefined : textFiles(args.files);
-        const verdict = await verify(instance, answer, undefined, files);
+        const verifySignal =
+          context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
+        const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));
         desk.checked.set(content, instance);
         if (verdict.kind === "pass") {
           desk.answered.set(content, {
@@ -438,8 +450,6 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
   );
 }
 
-const filed = (desk: Desk): string => (desk.home === undefined ? "" : ` ${FROM_FILE}`);
-
 function admittedDrafts(events: readonly LogEvent[]): Task[] {
   const admissions = new Set(eventsOf(events, TASK_ADMISSION).map(({ event }) => event.data.version));
   return proposalsOf(events).flatMap(({ version, task }) =>
@@ -450,12 +460,19 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
 export function writing(
   request: Terms,
   walls: Pick<Walls, "pinned"> | undefined,
-  { stop = new AbortController().signal, rest = async () => null, home }: Lent = {},
+  {
+    stop = new AbortController().signal,
+    within = (work) => work(),
+    rest = async () => null,
+    home,
+  }: Lent = {},
 ) {
   const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
   const openedOn = (asked: Terms, events: readonly LogEvent[]) => {
-    const history = taskHistory(events, asked.tasks);
+    const known = new Set(asked.tasks.map(({ taskId }) => taskId));
+    const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
+    const history = taskHistory(events, tasks);
     if (home !== undefined) {
       const fresh = mkdtempSync(join(home, ".metrics-"));
       writeFileSync(join(fresh, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
@@ -465,31 +482,30 @@ export function writing(
     return firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
-      revision: asked.revise === undefined ? "fixed" : "revisable",
     });
   };
   let told = openedOn(request, before);
-  const lineage = openingOf(before)?.parent?.lineageTasks ?? [];
   const desk: Desk = {
     request,
     stop,
+    within,
     rest,
     home,
     proposed: 0,
-    revised: false,
-    seen: new Map([
-      ...admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const),
-      ...lineage.map((hash) => [hash, "earlier"] as const),
-    ]),
+    seen: new Map(admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const)),
     answered: new Map(),
     checked: new Map(),
     planted: new Set(),
     held: [],
     refused: [],
+    replaced: 0,
+    refreshOpening: () => {
+      told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS));
+    },
   };
   return {
     kind: "exam" as const,
-    system: systemPrompt(request.contract.objective, request.revise === undefined ? "fixed" : "revisable"),
+    system: systemPrompt(request.contract.objective),
     get opening() {
       return told;
     },
@@ -513,34 +529,27 @@ export function writing(
       exampleTool(() => [...writtenTasks(read(desk.request.log, TRACE_KINDS)), ...desk.request.tasks]),
       reviewsTool(desk),
       ...(verify === null ? [] : [tryTool(desk, verify)]),
-      ...(request.revise === undefined
-        ? []
-        : [readExamTool(request.log), reviseTool(desk, request.revise, request.lane ?? "judged")]),
     ],
     enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
     nudge: "Propose further tasks",
     finish: "End the session, with a sentence or two for the log on what you wrote.",
-    get declined() {
-      return spent(desk) ? null : MORE;
-    },
-    done: (): "stands" | "supplied" | null => (desk.revised ? "stands" : supplied(desk) ? "supplied" : null),
+    done: (): "supplied" | null => (supplied(desk) ? "supplied" : null),
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
-      Object.assign(desk, { request: next, proposed: 0, revised: false, held: [], refused: [] });
+      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [], replaced: 0 });
       const events = read(next.log, OPENING_KINDS);
       told = openedOn(next, events);
-      return wakeOn(events, next.tasks, next.limits, next.revise === undefined ? "fixed" : "revisable");
+      return wakeOn(events, next.tasks, next.limits);
     },
   };
 }
 
-export function wakeOn(
+function wakeOn(
   events: readonly LogEvent[],
   tasks: readonly Pick<Task, "taskId" | "family">[],
   told: Parameters<typeof wakeMessage>[1],
-  revision: "fixed" | "revisable" = "fixed",
 ): string {
   const since = events.findLastIndex(({ kind }) => kind === "exam.started");
-  return wakeMessage(taskHistory(events, tasks, since), told, revision);
+  return wakeMessage(taskHistory(events, tasks, since), told);
 }

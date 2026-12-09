@@ -1,5 +1,3 @@
-// `loadwatch --json` reads each machine's detailed block, keeps the last processes on a block without
-// them, and writes every machine on one line, this one marked local.
 import { expect, test } from "bun:test";
 import type { Host } from "../tools/runs/host-config.ts";
 import type { Watched } from "../tools/runs/load.ts";
@@ -12,6 +10,7 @@ const block = [
   "load 1.50 2.25 3.00",
   "cpu 30.0 10.0 60.0",
   "core 80.0 40.0 0.0 40.0",
+  "gpu 85 12 11 4852662272 7 Apple M1",
   "proc 42 99.5 Brave Browser Helper",
   "proc 7 3.0 bun",
 ].join("\n");
@@ -28,8 +27,24 @@ test("a block reads as its cores, load, split, cores' shares and processes, name
       { pid: 42, cpu: 99.5, name: "Brave Browser Helper" },
       { pid: 7, cpu: 3, name: "bun" },
     ],
+    gpu: { model: "Apple M1", cores: 7, device: 85, renderer: 12, tiler: 11, memory: 4_852_662_272 },
     at: 1000,
   });
+});
+
+test("a GPU that knows only its busy share reads with the rest unknown, and a busy share of `-` as none", () => {
+  const gpuOf = (line: string) =>
+    detailOf(block.replace("gpu 85 12 11 4852662272 7 Apple M1", line), "connecting")?.gpu;
+  expect(gpuOf("gpu 3 - - - - Intel Corporation HD Graphics 630")).toEqual({
+    model: "Intel Corporation HD Graphics 630",
+    cores: null,
+    device: 3,
+    renderer: null,
+    tiler: null,
+    memory: null,
+  });
+  expect(gpuOf("gpu - - - - - GPU")).toBeNull();
+  expect(gpuOf("")).toBeNull();
 });
 
 test("a block without processes keeps the reading before's, and one without the split is none", () => {

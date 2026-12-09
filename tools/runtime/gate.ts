@@ -1,9 +1,4 @@
-/**
- * Local CI gate (`bun run gate [-- --static]`) and multi-commit prover (`proveCommits`, for `bun
- * run land` and `.githooks/pre-push`). It runs `ci.yml`'s Darwin steps; `--static` runs only tests
- * within `NEAR` import hops of the changed files. Passes are cached by tree, checker digest and
- * pinned Bun (`ANA_GATE_FRESH=1` bypasses the cache).
- */
+import { sha256 } from "../../src/meta/digest.ts";
 import {
   appendFileSync,
   closeSync,
@@ -13,7 +8,6 @@ import {
   openSync,
   readFileSync,
 } from "../../src/meta/filesystem.ts";
-import { sha256 } from "../../src/meta/digest.ts";
 import { repoRoot } from "../../src/meta/git.ts";
 import { keysIf } from "../../src/meta/optional-key.ts";
 import { availableParallelism, tmpdir } from "../../src/meta/os.ts";
@@ -55,10 +49,12 @@ export const DOCUMENTATION = [
   ":(exclude)docs/**",
   ":(exclude).claude/**/*.md",
 ];
-const UI_PACKAGE = "packages/ui/package.json";
 export const UI_ROOT = "packages/ui";
 export const TEST_SUITE = "tools/runtime/test-suite.ts";
 export const UI_SETUP = ["package.json", "bun.lock", TEST_SUITE];
+export const TEST_FILE = /^test\/[^/]+\.test\.ts$/u;
+
+const UI_PACKAGE = "packages/ui/package.json";
 const UI_TEST = /^packages\/ui\/test\/[^/]+\.test\.tsx?$/u;
 const BROWSER_FILE = /^packages\/ui\/test\/browser-[^/]+\.test\.ts$/u;
 const IMPORTS = new Map<string, string[]>();
@@ -72,11 +68,9 @@ const FIRST = [
 const BESIDE = [
   ["typecheck", ["run", "typecheck"]],
   ["lint", ["run", "lint", "--", "--strict"]],
-  // The size rules are off in the lint because this script owns them, so a step has to run it.
   ["source-policy", ["tools/loc/source-policy.ts"]],
   ["simplify", ["run", "simplify", "--", "--gate"]],
 ] as const;
-export const TEST_FILE = /^test\/[^/]+\.test\.ts$/u;
 const GATE = join(import.meta.dir, "gate.ts");
 const PROVED = {
   static: "its static steps and nearby tests passed on its own checkout",
@@ -91,16 +85,15 @@ const FLAGS = { static: ["--static"], whole: [] } as const satisfies Record<Pass
 const RERUN = /idle-wall: retrying (.*) one at a time /u;
 const RESULT = /^\((?:pass|fail|skip|todo)\) /u;
 const TEST_REPORT_LINES = 200;
-/** A pass prints nothing for minutes, which reads like a hung push. */
 const PULSE_MS = (Number(runtimeProcess.env.ANA_GATE_PULSE_SECONDS) || 60) * 1000;
 const LOG_DAYS = 14;
+
 const verdictOf = (code: number): "passed" | "failed" | "none" =>
   code === 0 ? "passed" : NO_VERDICT.has(code) ? "none" : "failed";
 
 export const lines = (text: string): string[] => text.split("\n").filter((line) => line.length > 0);
 export const short = (sha: string): string => sha.slice(0, 9);
 
-/** Null once it has said which word the command does not take: a misuse (exit 2), not a failed land (1). */
 export function argsOr<const T extends ParseArgsOptionsConfig>(
   argv: readonly string[],
   usage: string,
@@ -109,9 +102,9 @@ export function argsOr<const T extends ParseArgsOptionsConfig>(
   try {
     return parseArgs({ args: [...argv], options, allowPositionals: true });
   } catch (error) {
-    const misuse =
-      error instanceof Error && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS");
-    if (!misuse) throw error;
+    if (!(error instanceof Error && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS"))) {
+      throw error;
+    }
     console.error(`${error.message}\n${usage}`);
     return null;
   }
@@ -123,22 +116,20 @@ export const git = (root: string, args: readonly string[]): string =>
 export const gitSays = (root: string, args: readonly string[]): boolean =>
   runSync(["git", ...args], { cwd: root }).exitCode === 0;
 
-export function diffFromParentSays(
+export function parentOf(root: string, commit: string): string {
+  return (
+    zeroExitText(runSync(["git", "rev-parse", "-q", "--verify", `${commit}^1`], { cwd: root })) ??
+    "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+  );
+}
+
+export const diffFromParentSays = (
   root: string,
   commit: string,
   flags: readonly string[],
   paths: readonly string[] = [],
-) {
-  return gitSays(root, ["diff", ...flags, parentOf(root, commit), commit, "--", ...paths]);
-}
+): boolean => gitSays(root, ["diff", ...flags, parentOf(root, commit), commit, "--", ...paths]);
 
-export function parentOf(root: string, commit: string): string {
-  const parent = runSync(["git", "rev-parse", "-q", "--verify", `${commit}^1`], { cwd: root });
-  return zeroExitText(parent) ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-}
-
-/** A pass's key by content, with the Bun the commit's `package.json` pins: the `bun` router runs a pass
- *  under its own tree's pin, never the landing's, so a landing pinning another Bun keeps the passes below. */
 function contentKey(root: string, commit: string, pass: Pass, checker: string): string {
   const tree = git(root, ["rev-parse", `${commit}^{tree}`]);
   const from = pass === "static" ? `${git(root, ["rev-parse", `${parentOf(root, commit)}^{tree}`])}..` : "";
@@ -226,25 +217,12 @@ const listed = (root: string, path: string, pattern: RegExp): string[] =>
     pattern.test(file),
   );
 
-/** A changed file the wall reaches by any number of imports: the wall's tests are the one proof of
- *  each platform's wall, so a change there proves nothing short of both. */
 export const reachingWall = (root: string, changed: ReadonlySet<string>): string | undefined => {
   const reached = new Set(
     listed(root, "src/sandbox", /\.ts$/u).flatMap((file) => [...within(root, file, Infinity)]),
   );
   return [...changed].find((file) => reached.has(file));
 };
-
-export const testsNear = (root: string, changed: ReadonlySet<string>): string[] =>
-  nearbyTests(root, changed, listed(root, "test", TEST_FILE), NEAR.root);
-
-export const uiTestsNear = (root: string, changed: ReadonlySet<string>, files: "all" | "no-browser") =>
-  nearbyTests(
-    root,
-    changed,
-    listed(root, UI_ROOT, UI_TEST).filter((file) => files === "all" || !BROWSER_FILE.test(file)),
-    NEAR.ui,
-  );
 
 function nearbyTests(
   root: string,
@@ -265,6 +243,40 @@ function nearbyTests(
     }
   }
   return [...near].toSorted();
+}
+
+export const testsNear = (root: string, changed: ReadonlySet<string>): string[] =>
+  nearbyTests(root, changed, listed(root, "test", TEST_FILE), NEAR.root);
+
+export const uiTestsNear = (root: string, changed: ReadonlySet<string>, files: "all" | "no-browser") =>
+  nearbyTests(
+    root,
+    changed,
+    listed(root, UI_ROOT, UI_TEST).filter((file) => files === "all" || !BROWSER_FILE.test(file)),
+    NEAR.ui,
+  );
+
+async function step(root: string, name: string, args: readonly string[], io: "pipe" | "inherit" = "inherit") {
+  const run = async (): Promise<number> => {
+    const child = Bun.spawn(["bun", ...args], { cwd: root, stdout: io, stderr: io });
+    if (io === "inherit") return child.exited;
+    const [said, warned] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    runtimeProcess.stdout.write(said);
+    runtimeProcess.stderr.write(warned);
+    return child.exited;
+  };
+  let code = await run();
+  if (verdictOf(code) === "none") code = await run();
+  const verdict = verdictOf(code);
+  if (verdict !== "passed") {
+    console.error(
+      `gate: step ${name} ${verdict === "none" ? "gave no verdict" : "failed"} (exit ${String(code)})`,
+    );
+  }
+  return code;
 }
 
 async function uiStep(root: string, pass: Pass, base: string | null, changed: ReadonlySet<string> | null) {
@@ -290,29 +302,6 @@ async function uiStep(root: string, pass: Pass, base: string | null, changed: Re
   return 0;
 }
 
-async function step(root: string, name: string, args: readonly string[], io: "pipe" | "inherit" = "inherit") {
-  const run = async (): Promise<number> => {
-    const child = Bun.spawn(["bun", ...args], { cwd: root, stdout: io, stderr: io });
-    if (io === "inherit") return child.exited;
-    const [said, warned] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    runtimeProcess.stdout.write(said);
-    runtimeProcess.stderr.write(warned);
-    return child.exited;
-  };
-  let code = await run();
-  if (verdictOf(code) === "none") code = await run();
-  const verdict = verdictOf(code);
-  if (verdict !== "passed") {
-    console.error(
-      `gate: step ${name} ${verdict === "none" ? "gave no verdict" : "failed"} (exit ${String(code)})`,
-    );
-  }
-  return code;
-}
-
 async function gate(argv: readonly string[]): Promise<number> {
   const { values } = parseArgs({
     args: [...argv],
@@ -331,11 +320,11 @@ async function gate(argv: readonly string[]): Promise<number> {
   const changed = base === null ? null : changedSince(root, base);
   const near = pass === "whole" || changed === null ? [] : testsNear(root, changed);
   if (pass === "static" && near.length === 0) console.log("gate: no test file is near what HEAD changed.");
-  // The strict lint reads whether the UI's dependencies are there as it starts, so they are
-  // installed before the steps that run side by side.
   const ui = existsSync(join(root, UI_PACKAGE));
-  const installed = ui ? await step(root, "ui-deps", ["run", "ui:deps"]) : 0;
-  if (installed !== 0) return installed;
+  if (ui) {
+    const installed = await step(root, "ui-deps", ["run", "ui:deps"]);
+    if (installed !== 0) return installed;
+  }
   const codes = await Promise.all([
     ui ? uiStep(root, pass, base, changed) : 0,
     ...BESIDE.map(([name, args]) => step(root, name, args, "pipe")),
@@ -343,7 +332,6 @@ async function gate(argv: readonly string[]): Promise<number> {
       ? step(root, "test", ["run", "test", ...(near.length > 0 ? ["--", ...near] : [])])
       : 0,
   ]);
-  // A failure says more than a dropped runner, which says nothing about the commit.
   return codes.find((code) => verdictOf(code) === "failed") ?? codes.find((code) => code !== 0) ?? 0;
 }
 
@@ -352,7 +340,7 @@ function pulse(log: string, started: number): string {
   try {
     text = readFileSync(log, "utf8");
   } catch {
-    // The child has not written its first line yet.
+    // Child has not written its first line yet.
   }
   const rerun = RERUN.exec(text)?.[1];
   const minutes = Math.floor((Date.now() - started) / 60_000);
@@ -365,7 +353,6 @@ function pulse(log: string, started: number): string {
   return `still running after ${String(minutes)} min: ${String(passed)} tests passed, ${String(failed)} failed so far${rerunning}.`;
 }
 
-/** An assertion can stand thousands of lines above the end of a bailed run. */
 function failedTests(output: readonly string[]): string[] {
   const seen = new Set<string>();
   const report: string[] = [];
@@ -400,12 +387,12 @@ async function remembered(root: string) {
   const record = join(common, "ana-gate-passed");
   mkdirSync(logs, { recursive: true });
   runSync(["find", logs, "-name", "*.log", "-mtime", `+${String(LOG_DAYS)}`, "-delete"]);
-  const fresh = runtimeProcess.env.ANA_GATE_FRESH === "1";
-  const text = fresh
-    ? ""
-    : await Bun.file(record)
-        .text()
-        .catch(() => "");
+  const text =
+    runtimeProcess.env.ANA_GATE_FRESH === "1"
+      ? ""
+      : await Bun.file(record)
+          .text()
+          .catch(() => "");
   return { record, logs, passed: new Set(lines(text)) };
 }
 
@@ -454,7 +441,6 @@ export async function proveCommits(
       made.push(tree);
       git(root, ["worktree", "add", "-q", "--detach", tree, commit]);
     }
-    // A step may leave a file behind, and the suite rewrites its timings; neither is the next commit's.
     git(tree, ["checkout", "-q", "-f", "--detach", commit]);
     git(tree, ["clean", "-fdq"]);
     const log = join(logs, `${who}-${short(commit)}-${pass}.log`);
@@ -471,7 +457,6 @@ export async function proveCommits(
         ANA_TEST_BAIL: "1",
         ...placeEnv(place),
       },
-      // Its own group, so a stop reaches the steps and the runner's ssh beneath it.
       detached: stop !== undefined,
       stdin: "ignore",
       stdout: fd,
@@ -517,8 +502,6 @@ export async function proveCommits(
       },
     );
   } finally {
-    // A rejected mark (land's `Moved`) leaves other proofs running in their checkouts: `spread` lets
-    // each finish, and its pass recorded for the retry, before any checkout is removed.
     for (const tree of made) runSync(["git", "worktree", "remove", "--force", tree], { cwd: root });
   }
   return failures.toSorted((a, b) => a.index - b.index)[0] ?? null;

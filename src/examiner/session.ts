@@ -1,18 +1,19 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
-import { endingWith, openingTool } from "../builder/tools.ts";
+import { COMPACTED_OPENING_CUE, endingWith, openingTool } from "../builder/tools.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
+import { sameServedModel } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
-import { plural } from "../meta/text.ts";
+import { hasText, plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { walledEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
@@ -68,7 +69,6 @@ interface Mode {
   readonly enters: string;
   readonly nudge: string;
   readonly finish: string;
-  readonly declined: string | null;
   readonly done: () => "stands" | "supplied" | null;
   readonly counted: () => JsonObject;
   readonly result: () => Omit<Examined, "ended">;
@@ -77,7 +77,6 @@ interface Mode {
 
 interface Said {
   note: string | null;
-  declined: string | null;
 }
 
 const REREAD =
@@ -107,11 +106,6 @@ function finishTool(mode: Mode, said: Said, rest: Rest): AgentTool {
     description: mode.finish,
     parameters: Type.Object({ note: Type.String({ minLength: 1 }) }),
     execute: async (args) => {
-      const counted = capturedJsonStringify(mode.counted());
-      if (mode.declined !== null && said.declined !== counted && mode.done() === null) {
-        said.declined = counted;
-        return text(mode.declined);
-      }
       said.note = boundText(args.note, 700).shown;
       const woken = mode.result().held.length === 0 ? null : await rest("finished");
       return woken === null ? ending(text("Finished.")) : text(woken);
@@ -156,9 +150,10 @@ async function examining(
     if (kill?.aborted === true) cancel();
   };
   watchKill(request.kill);
+  const env = walls === undefined ? undefined : walledEnv(walls.shell);
   try {
     const stops = [timed.signal, spent.signal, caller.signal];
-    const said: Said = { note: null, declined: null };
+    const said: Said = { note: null };
     const turns: AssistantMessage[] = [];
     const closeAsk = (ended: Examined["ended"], spend: JsonObject): Examined => {
       append(log, `${mode.kind}.finished`, {
@@ -180,9 +175,10 @@ async function examining(
         ...mode.started,
       });
     let rested: Examined | null = null;
+    let drifted = false;
     const rest: Rest = async (ended) => {
       const asking = mode.ask;
-      if (request.rest === undefined || asking === undefined) return null;
+      if (drifted || request.rest === undefined || asking === undefined) return null;
       clock.close();
       const now = await soFar?.();
       const total = Math.max(billed, now?.billed ?? 0);
@@ -210,7 +206,7 @@ async function examining(
       askEpoch += 1;
       compacted = false;
       watchKill(next.kill);
-      Object.assign(said, { note: null, declined: null });
+      said.note = null;
       clock = clocked();
       const woken = asking(next);
       start();
@@ -225,10 +221,9 @@ async function examining(
     const used = (call: string) => {
       if (call !== lastCall) return "";
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
-      const cue = compacted
-        ? " Context compacted; read_opening holds the ask's opening record and limits."
-        : "";
-      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used.${cue}`;
+      const opening = compacted ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.opening}` : "";
+      compacted = false;
+      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used.${opening}`;
     };
     const shell = await examinerShell(walls?.shell, mode.enters);
     const reread = openingTool(() => {
@@ -258,7 +253,7 @@ async function examining(
       system: mode.system,
       opening: request.resumeWith ?? mode.opening,
       tools,
-      ...keyIfDefined("env", walls === undefined ? undefined : walledEnv(walls.shell)),
+      ...keyIfDefined("env", env),
       trace: { log, of: mode.kind, as: () => current.id },
       before: () => {
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
@@ -271,6 +266,9 @@ async function examining(
           : `You have not called finish. ${mode.nudge}, or call finish.`,
       onTurn: (message) => {
         turnEpoch = askEpoch;
+        if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id)) {
+          drifted = true;
+        }
         lastCall = message.content
           .flatMap((part) =>
             part.type === "toolCall" && tools.some(({ name }) => name === part.name) ? [part.id] : [],
@@ -308,6 +306,7 @@ async function examining(
     });
   } finally {
     clock.close();
+    await env?.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     watchedKill?.removeEventListener("abort", cancel);
   }
 }
@@ -323,7 +322,7 @@ export async function examine(request: ExamRequest, wall?: Wall): Promise<Examin
       (stop, within, resting) =>
         request.mode === "draft"
           ? drafting(request, within, walls?.shell.dirs.home)
-          : writing(request, walls, { stop, rest: resting, home: walls?.shell.dirs.home }),
+          : writing(request, walls, { stop, within, rest: resting, home: walls?.shell.dirs.home }),
       walls,
     );
   if (wall === undefined) return await seated();

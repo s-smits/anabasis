@@ -1,7 +1,3 @@
-// The Examiner's one session, `examine`, in its two modes on the faux provider: what both modes
-// share (an id, a wall, a shell, an ending, a bill), what a drafting session that puts one whole
-// draft is told, what a writing session's gate and tools hold, and what a task's author hears of it,
-// carried to a later session from the log alone.
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   createAssistantMessageEventStream,
@@ -13,8 +9,7 @@ import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { type Ask, examine } from "../src/examiner/session.ts";
-import { EXAMINER_HOMES } from "../src/examiner/home-store.ts";
-import { examinerDirs, inExaminerSandbox } from "../src/examiner/shell.ts";
+import { EXAMINER_HOMES, examinerDirs, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { writtenTasks } from "../src/kernel/history.ts";
 import { append, read } from "../src/kernel/log.ts";
@@ -132,7 +127,7 @@ describe("a session of any mode", () => {
               ...s.request,
               reading: async () => {
                 record();
-                return [];
+                return { faults: [], notes: [] };
               },
             }
           : {
@@ -168,7 +163,7 @@ describe("a session of any mode", () => {
       const { limits } = turned.request;
       const faulted = {
         ...turned.request,
-        reading: async () => ["a fault"],
+        reading: async () => ({ faults: ["a fault"], notes: [] }),
         limits: { ...limits, turns: 1 },
       };
       expect(await examine(faulted)).toMatchObject({ ended: "turns", puts: 1 });
@@ -281,8 +276,6 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   });
 
   it("carries a relative link as it stands, into the home and out of it", async () => {
-    // A venv's `python` names `python3.14` beside it, read through the session's root, which goes when
-    // the session ends.
     const s = seat("write", []);
     const keep = join(dirname(s.log), "examiner-home");
     mkdirSync(keep);
@@ -301,14 +294,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   });
 
   it("carries a session's home into the next, whole, a drafting session's too", async () => {
-    const s = seat("write", [
-      bash("rm kept.txt; echo half > half.txt"),
-      finish,
-      finish,
-      bash("ls"),
-      finish,
-      finish,
-    ]);
+    const s = seat("write", [bash("rm kept.txt; echo half > half.txt"), finish, bash("ls"), finish]);
     const keep = join(dirname(s.log), "examiner-home");
     mkdirSync(keep);
     writeFileSync(join(keep, "kept.txt"), "kept\n");
@@ -368,7 +354,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     ]);
     expect(readdirSync(keep)).toEqual(["metrics.json"]);
     const metrics = parseJsonAs<{ tasks: JsonObject[] }>(readFileSync(join(keep, "metrics.json"), "utf8"));
-    expect(metrics.tasks[0]?.starterTrace).toEqual({
+    expect(metrics.tasks[0]?.referenceTrace).toEqual({
       valid: false,
       turns: 2,
       tools: { bash: 1 },
@@ -403,12 +389,17 @@ describe("a session that drafts an exam", () => {
     let readings = 0;
     const reading = async () => {
       readings += 1;
-      return readings === 1 ? ["the accept control of t-1 did not pass: fail check-product"] : [];
+      return readings === 1
+        ? {
+            faults: ["the accept control of t-1 did not pass: fail check-product"],
+            notes: ["[flat:fit] a note"],
+          }
+        : { faults: [], notes: [] };
     };
     const examined = await examine({ ...s.request, reading });
     expect(examined).toEqual({ ended: "stands", puts: 2, held: [], refused: [] });
     expect(s.of("draft.call").map(({ text }) => text)).toEqual([
-      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nMend them and put the whole draft again. This session can put 3 more drafts.",
+      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nMend them and put the whole draft again. This session can put 3 more drafts.",
       "The draft stands: it is the campaign's exam. The session ends here.",
     ]);
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 2 }]);
@@ -423,7 +414,7 @@ describe("a session that drafts an exam", () => {
     const s = seat("draft", [PUT.draft, finish]);
     const reading = async () => {
       await Bun.sleep(400);
-      return ["a fault"];
+      return { faults: ["a fault"], notes: [] };
     };
     const { limits } = s.request;
     const examined = await examine({ ...s.request, reading, limits: { ...limits, wallSeconds: 0.3 } });
@@ -510,7 +501,7 @@ describe("a session that writes tasks", () => {
     const opening = s.sent[0] ?? "";
     for (const said of [
       "R1: The answer is the base times six.",
-      "check-product (every family): The answer is six times the base.",
+      "check-product (all): The answer is six times the base.",
       "- e-1 (fixture); no valid answer on record",
       "This session has 10 minutes, 12 turns and 4 drafts to put to the gate.",
     ]) {
@@ -528,7 +519,6 @@ describe("a session that writes tasks", () => {
     ]) {
       expect(opening).not.toContain(unsaid);
     }
-    // How many tasks are wanted is not the Examiner's to know: no prompt and no tool text says 24.
     expect(opening.replaceAll(/"timestamp":\d+/g, "")).not.toContain("24");
     expect(s.sent[1]).toContain(String.raw`\"seed\":5`);
     expect(s.sent[2]).toContain("You have not called finish. Propose further tasks, or call finish.");
@@ -544,8 +534,6 @@ describe("a session that writes tasks", () => {
     expect(s.of("exam.started")[0]?.tried).toBeUndefined();
     expect(s.of(EXAM_FINISHED)).toMatchObject([{ proposed: 0, held: [], refused: [] }]);
 
-    // The budget every solve is held to, as a fact and no target; the next session sees each earlier
-    // draft, with no account by its author.
     const writer = seat("write", [propose(7), finish, finish]);
     await examine(writer.request);
     const next = seat("write", [finish, finish]);
@@ -566,9 +554,7 @@ describe("a session that writes tasks", () => {
     }
   });
 
-  // An Examiner session can be cut at its wall while still proposing, even in a command, when its
-  // limits are told at its opening alone.
-  it("ends when the host has its tasks, and declines each finish that follows a proposal while it has not", async () => {
+  it("ends when the host has its tasks or when finish is called", async () => {
     const both = fauxAssistantMessage(
       [
         fauxToolCall(PROPOSE, { tasks: [instance(2), instance(3)] }),
@@ -583,25 +569,12 @@ describe("a session that writes tasks", () => {
     expect(JSON.stringify(s.of(CALLED).at(-1))).toContain("The host has the tasks it needs");
     expect(s.of("exam.turn")).toHaveLength(1);
 
-    // A live session may propose one batch and finish with most of its tasks and turns left; asked
-    // again, it may propose more and end at its second finish.
-    const short = seat("write", [propose(1), finish, propose(2), finish, finish]);
-    expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 2 });
-    for (const at of [1, 3]) expect(short.of(CALLED)[at]?.text).not.toMatch(/\d/);
-    expect(short.of("exam.turn")).toHaveLength(5);
-
-    // A session with no proposal left is not asked for more, since a continuation after the
-    // allowance is spent could propose nothing.
-    const spent = seat("write", [propose(1), finish]);
-    const limits = { ...spent.request.limits, puts: 1 };
-    expect(await examine({ ...spent.request, limits })).toMatchObject({ ended: "finished", puts: 1 });
-    expect(spent.of(CALLED)[1]?.text).not.toContain("Propose further tasks");
-    expect(spent.of("exam.turn")).toHaveLength(2);
+    const short = seat("write", [propose(1), finish]);
+    expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 1 });
+    expect(short.of("exam.turn")).toHaveLength(2);
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
-    // A hidden value sent as JSON text is read as the JSON it encodes: a try may send "null" where its
-    // proposal sends null.
     const s = seat("write", [
       tried(7),
       tried(8, { answer: "1", unit: "N" }),
@@ -753,8 +726,6 @@ describe("a session that writes tasks", () => {
   });
 
   it("takes again no content an earlier log's gate read, a gate that refused it unmeasured among them", async () => {
-    // No gate refuses a draft before its room solves decide anything, so no draft is handed to
-    // the next author to propose again.
     const s = seat("write", []);
     const task = { taskId: "x-1-001", family: "fixture", publicInput: { base: 7 }, hidden: { seed: 1 } };
     const version = s.versionOf(task.taskId, 7);
@@ -775,10 +746,7 @@ describe("a session that writes tasks", () => {
 
   it("is told where no objective leaves room, asked for no account of a draft, quotes no archive count, and finishes with a sentence for the log", () => {
     const mode = writing(seat("write", []).request, undefined);
-    for (const said of [
-      "Without an objective, valid answers always tie",
-      "reports how often its own solves differed",
-    ]) {
+    for (const said of ["Without an objective, valid answers always tie"]) {
       expect(mode.system).toContain(said);
     }
     for (const unsaid of ["314", "1,373", "you hear nothing more of it", "## What you put"]) {
@@ -831,13 +799,15 @@ describe("a session that writes tasks", () => {
     expect(s.sent[0]).not.toContain("solver-x");
   });
 
-  it("retires only scored active held-out tasks via retire_tasks and warns when pool drops below 10", async () => {
+  it("retires active held-out tasks, scored or not and this session's own, via retire_tasks and tells the frontier left", async () => {
     const s = seat("write", [
+      propose(2),
       call("retire_tasks", {
-        tasks: ["t-easy", "t-unscored", "t-missing"],
+        tasks: ["t-easy", "t-unscored", "t-missing", "t-drawn", "x-1-001"],
         reason: "trivial 1.0 ceiling",
       }),
-      propose(2),
+      propose(3),
+      finish,
       finish,
     ]);
     const hold = (id: string, version: string) => {
@@ -852,9 +822,20 @@ describe("a session that writes tasks", () => {
     for (const [id, version] of [
       ["t-easy", "v-easy"],
       ["t-unscored", "v-unscored"],
+      ["t-drawn", "v-drawn"],
     ] as const) {
       hold(id, version);
     }
+    append(s.log, "comparison.started", {
+      session: "g-2",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      setting: "set-1",
+      solves: 1,
+      level: 0.05,
+      tasks: ["v-drawn"],
+    });
     append(s.log, "comparison.reported", {
       session: "g-1",
       old: "h1",
@@ -865,23 +846,24 @@ describe("a session that writes tasks", () => {
       versions: ["v-easy"],
       scored: { differences: [0] },
     });
-    await examine({ ...s.request, wanted: 1 });
+    expect(await examine({ ...s.request, wanted: 2 })).toMatchObject({
+      ended: "finished",
+      held: [s.versionOf("x-1-002", 3)],
+    });
     const retiredCall = s.of(CALLED).find(({ tool }) => tool === "retire_tasks");
-    expect(retiredCall?.text).toContain("Retired 1 task: t-easy.");
-    expect(retiredCall?.text).toContain("Skipped t-unscored: not yet scored in a comparison.");
+    expect(retiredCall?.text).toContain("Retired 3 tasks: t-easy, t-unscored, x-1-001.");
     expect(retiredCall?.text).toContain("Skipped t-missing: unknown task.");
-    expect(retiredCall?.text).toContain("below 10");
-    const states = s
-      .of("task.state")
-      .filter(({ version, state }) => version === "v-easy" && state === "refused");
-    expect(states).toHaveLength(1);
+    expect(retiredCall?.text).toContain("Skipped t-drawn: drawn into a comparison still running.");
+    expect(retiredCall?.text).toMatch(/\n\d+ active frontier tasks? remain\.$/u);
+    const states = s.of("task.state").filter(({ state }) => state === "refused");
+    expect(states).toHaveLength(3);
     expect(states[0]).toMatchObject({ by: "examiner", reason: "trivial 1.0 ceiling" });
   });
 
-  it("tells the frontier left after a retirement only below 10 or above 40 tasks", async () => {
+  it("tells the frontier left after a retirement, with no bound or directive", async () => {
     const told: string[] = [];
     const refused: boolean[][] = [];
-    for (const held of [10, 11, 41, 42]) {
+    for (const held of [10, 42]) {
       const s = seat("write", [
         call("retire_tasks", { tasks: [""], reason: "" }),
         call("retire_tasks", { tasks: ["u"], reason: "e" }),
@@ -913,22 +895,47 @@ describe("a session that writes tasks", () => {
       await examine({ ...s.request, wanted: 1 });
       const retires = s.of(CALLED).filter(({ tool }) => tool === "retire_tasks");
       refused.push(retires.map(({ isError }) => isError === true));
-      const text = JSON.stringify(retires.at(-1)?.text ?? "");
-      told.push(/(Warning|Note): \d+ active frontier tasks remain/u.exec(text)?.[0] ?? "");
+      const text = retires.at(-1)?.text;
+      told.push((isString(text) ? text : "").split("\n").at(-1) ?? "");
     }
-    expect(told).toEqual([
-      "Warning: 9 active frontier tasks remain",
-      "",
-      "",
-      "Note: 41 active frontier tasks remain",
-    ]);
+    expect(told).toEqual(["9 active frontier tasks remain.", "41 active frontier tasks remain."]);
     expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
+  });
+
+  it("credits same-epoch prior-session retirements toward replacement supply up to limits.puts", async () => {
+    const seedTask = (log: string, version: string, taskId: string) => {
+      append(log, "task.proposed", { version, taskId, task: { taskId, family: "fixture", publicInput: {} } });
+      append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
+      append(log, "task.state", { version, state: "held" });
+    };
+    const sameEpoch = seat("write", [
+      call("retire_tasks", { tasks: ["t-prev"], reason: "no headroom" }),
+      propose(1),
+      propose(2),
+      finish,
+    ]);
+    seedTask(sameEpoch.log, "v-prev", "t-prev");
+    const replaced = await examine({ ...sameEpoch.request, wanted: 1 });
+    expect(replaced.ended).toBe("supplied");
+    expect(replaced.held).toHaveLength(2);
+
+    const priorEpoch = seat("write", [
+      call("retire_tasks", { tasks: ["t-old"], reason: "no headroom" }),
+      propose(1),
+      propose(2),
+      finish,
+    ]);
+    seedTask(priorEpoch.log, "v-old", "t-old");
+    append(priorEpoch.log, "harness.promoted", { harness: "h2", from: "h1" });
+    const unchanged = await examine({ ...priorEpoch.request, wanted: 1 });
+    expect(unchanged.ended).toBe("supplied");
+    expect(unchanged.held).toHaveLength(1);
   });
 });
 
 describe("one Examiner conversation across the host's asks", () => {
   it("wakes the same conversation at the next ask, told only the readings since, and ends at the host's close", async () => {
-    const s = seat("write", [propose(2), propose(3), finish, finish]);
+    const s = seat("write", [propose(2), propose(3), finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 17 }];
     const rested: string[] = [];
     const examined = await examine({
@@ -936,8 +943,6 @@ describe("one Examiner conversation across the host's asks", () => {
       wanted: 1,
       rest: async (ask) => {
         rested.push(ask.ended);
-        // A promotion while the conversation rests is an opening's to tell: the host ends a resting
-        // conversation at the next ask (`examineAction`), so a wake says nothing of it.
         append(s.log, "harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
         return asks.shift() ?? null;
       },
@@ -951,24 +956,22 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(s.of("exam.started")[1]).toMatchObject({ limits: { tasks: 17 } });
     expect(s.of("exam.finished").map(({ session, ended, turns }) => [session, ended, turns])).toEqual([
       ["x-1", "supplied", 1],
-      ["x-2", "finished", 3],
+      ["x-2", "finished", 2],
     ]);
-    // An ask closed at a rest still writes `reportedCost`, null where the backend reports none, so the
-    // cost check does not read past it.
     expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
-    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([true, false, false, false]);
+    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([true, false, false]);
     expect(s.of("task.proposed").map(({ taskId }) => taskId)).toEqual(["x-1-001", "x-2-001"]);
     const [opening = "", woken = ""] = s.sent;
     const called = s.of(CALLED)[0]?.text;
     const told = isString(called) ? called : "";
     expect(told).toContain("The host asks for more tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
-    expect(opening).toContain("Public rules of the domain");
-    expect(woken).toContain("Public rules of the domain");
+    expect(opening).toContain("## Frozen Contract");
+    expect(woken).toContain("## Frozen Contract");
     expect(told).toContain("The reference harness was promoted on the step of comparison c-1");
-    expect(told).toContain("No comparison has reported since the host last told you.");
+    expect(told).toContain("This is a new ask. No comparison reported since the last ask.");
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
   });
 
@@ -1006,7 +1009,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const promotion = "The reference harness was promoted on the step of comparison c-1";
     expect(first).toContain("12 turns");
     expect(first).not.toContain(promotion);
-    expect(second).toContain("Public rules of the domain");
+    expect(second).toContain("## Frozen Contract");
     expect(second).toContain("7 turns");
     expect(second).not.toContain("12 turns");
     expect(second).toContain(promotion);
@@ -1020,7 +1023,7 @@ describe("one Examiner conversation across the host's asks", () => {
       wanted: 1,
       rest: async () => asks.shift() ?? null,
     });
-    const refusal = "The drafts the gate refused";
+    const refusal = "## Refused Drafts (Not in Exam)";
     expect(s.of(TASK_ADMISSION).map(({ outcome }) => outcome)).toContain("refused");
     expect(s.sent[0]).not.toContain(refusal);
     const wake = s.of(CALLED).find(({ text }) => isString(text) && text.includes("The host asks for more"));
@@ -1070,7 +1073,7 @@ describe("one Examiner conversation across the host's asks", () => {
     ]);
   });
 
-  it("persists the read_opening cue after compaction until read_opening runs and skips trailing calls on a new ask", async () => {
+  it("delivers the ask opening record once on the first post-compaction turn and skips trailing calls on a new ask", async () => {
     const multiSupplyThenTrailing = fauxAssistantMessage(
       [fauxToolCall(PROPOSE, { tasks: [instance(3)] }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
       { stopReason: "toolUse" },
@@ -1115,10 +1118,15 @@ describe("one Examiner conversation across the host's asks", () => {
       rest: async () => asks.shift() ?? null,
     });
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
-    const cue = "Context compacted; read_opening holds the ask's opening record and limits.";
+    const cue = "Context compacted. Opening record and limits for this ask:";
+    const opening = texts[2]?.split("\nTurn ")[0] ?? "";
+    expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
-    // Cue persists on the second turn because read_opening has not run yet.
-    expect(texts[1]).toContain(cue);
+    expect(texts[0]).toContain("## Frozen Contract");
+    expect(texts[0]).toContain("- x-1-001 (fixture)");
+    expect(opening).toContain("- x-1-001 (fixture)");
+    expect(opening).toContain("- x-1-002 (fixture)");
+    expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");
@@ -1139,5 +1147,89 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(examined.held).toHaveLength(1);
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     expect(texts[1]).toContain("The previous ask ended and the session is closing.");
+  });
+
+  it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {
+    const withServed = (
+      models: ReturnType<ReturnType<typeof seat>["request"]["models"]>,
+      served: readonly string[],
+    ) => {
+      let turnIndex = 0;
+      // SAFETY: inherits all model methods; streamSimple alone injects `responseModel` on done turns.
+      const wrapped = Object.create(models) as typeof models;
+      wrapped.streamSimple = (...asked: Parameters<typeof models.streamSimple>) => {
+        const responseModel = served[Math.min(turnIndex, served.length - 1)] ?? "";
+        turnIndex += 1;
+        const streamed = createAssistantMessageEventStream();
+        (async () => {
+          for await (const event of models.streamSimple(...asked)) {
+            streamed.push(
+              event.type === "done" ? { ...event, message: { ...event.message, responseModel } } : event,
+            );
+          }
+        })().catch(() => undefined);
+        return streamed;
+      };
+      return wrapped;
+    };
+
+    const ask2Drifted = seat("write", [propose(2), propose(3), finish]);
+    const driftRested: string[] = [];
+    const ask2Models = withServed(ask2Drifted.request.models(), [
+      `${ask2Drifted.request.model.id}-2026-04-01`,
+      "claude-opus-4-8",
+    ]);
+    const ask2Queue: Ask[] = [{ ...ask2Drifted.request, id: "x-2", wanted: 1, models: () => ask2Models }];
+    const driftDone = await examine({
+      ...ask2Drifted.request,
+      models: () => ask2Models,
+      wanted: 1,
+      rest: async (ask) => {
+        driftRested.push(ask.ended);
+        return ask2Queue.shift() ?? { ...ask2Drifted.request, id: "x-3", wanted: 1 };
+      },
+    });
+    expect(driftDone.ended).toBe("supplied");
+    expect(driftRested).toEqual(["supplied"]);
+    expect(ask2Drifted.of("exam.started").map(({ session }) => session)).toEqual(["x-1", "x-2"]);
+
+    const aliased = seat("write", [propose(2), propose(3), finish]);
+    const aliasRested: string[] = [];
+    const aliasModels = withServed(aliased.request.models(), ["", `${aliased.request.model.id}-20260401`]);
+    const aliasAsks: Ask[] = [{ ...aliased.request, id: "x-2", wanted: 1, models: () => aliasModels }];
+    await examine({
+      ...aliased.request,
+      models: () => aliasModels,
+      wanted: 1,
+      rest: async (ask) => {
+        aliasRested.push(ask.ended);
+        return aliasAsks.shift() ?? null;
+      },
+    });
+    expect(aliasRested).toEqual(["supplied", "supplied"]);
+
+    const retiring = seat("write", [
+      propose(2),
+      call("read_opening", {}),
+      call("retire_tasks", { tasks: ["t-stale"], reason: "redundant" }),
+      call("read_opening", {}),
+      finish,
+    ]);
+    append(retiring.log, "task.proposed", {
+      version: "v-stale",
+      taskId: "t-stale",
+      task: { taskId: "t-stale", family: "fixture", publicInput: {} },
+    });
+    append(retiring.log, TASK_ADMISSION, { version: "v-stale", gate: 1, outcome: "passed" });
+    append(retiring.log, "task.state", { version: "v-stale", state: "held" });
+    await examine({ ...retiring.request, wanted: 2 });
+    const reads = retiring
+      .of(CALLED)
+      .filter(({ tool }) => tool === "read_opening")
+      .map(({ text }) => (isString(text) ? text : ""));
+    expect(reads).toHaveLength(2);
+    expect(reads[0]).toContain("t-stale");
+    expect(reads[0]).toContain("x-1-001");
+    expect(reads[1]).not.toContain("t-stale");
   });
 });

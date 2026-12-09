@@ -56,7 +56,7 @@ bun --env-file=../anabasis/.env tools/campaign/harness-builder.ts \
   --examiner claude/claude-opus-5-5 --reviewer claude/claude-opus-5-5
 ```
 
-- **Budget & reserve**: `--budget` caps list-price USD spend (`bun .claude/skills/campaign-mechanics/scripts/bills.ts`); new solves launch only while remaining budget covers `--reserve` (\$3 default) plus in-flight solves.
+- **Budget & reserve**: `--budget` caps list-price USD spend (`bun run runs view <name>`); new solves launch only while remaining budget covers `--reserve` (\$3 default) plus in-flight solves.
 - **Name, project & seats**: `--project` groups campaigns, `--name` identifies one (`--prompt-file` for longer prompts). Each seat independently targets Claude, Codex or OpenRouter with model and effort flags.
 - **Defaults & dry runs**: 24 held-out tasks, 20 solve turns, 30 min/solve (`--target`, `--solves`, `--solve-model-turns`, `--solve-minutes`). `--dry-run` prints the next move without spending.
 - **Resuming**: Re-run the identical command in the original checkout to resume from the append-only log without re-paying completed solves (cross-commit resumptions are refused).
@@ -74,7 +74,7 @@ bun tools/campaign/close.ts --name your-campaign --to data/harnesses/your-campai
 
 - `--to` must be under `data/harnesses/` or outside the repo (`--harness <letter|digest>` picks another kept Harness; `.toolchain/` trees >100 MB deduplicate under `data/harnesses/.trees/`).
 - Prefer released practice tasks for `--solve` sanity checks (output writes to `handover/log.jsonl`, excluded from campaign stats; single rollouts are diagnostic only). Handovers omit checks, hidden values and task names.
-- For larger cross-system evaluations, use the `compare-systems` skill.
+- For larger cross-system evaluations, use the `comparison-review` skill (`scripts/systems.ts`).
 
 ## Contributing
 

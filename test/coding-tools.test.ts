@@ -1,5 +1,3 @@
-// Durable registrations run against the real OS wall. The fake invocation API only records
-// output and diagnostics; every file and shell operation uses the seat's walled environment.
 import { describe, expect, it } from "bun:test";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -16,10 +14,10 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { CODING_TOOLS, codingTools, prepareImage, wallExec } from "../src/tools/coding.ts";
+import { CODING_TOOLS, codingTools, prepareImage } from "../src/tools/coding.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 function caller(wall: CommandSandbox, env: ExecutionEnv) {
@@ -97,16 +95,11 @@ async function stopped(path: string) {
 
 describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () => {
   it("runs Bash and literal file operations in one home while refusing forbidden paths", async () => {
-    // Process substitution, `[[ ]]` and an indexed array: `/bin/sh` refuses the first on both
-    // hosts, and Linux's dash all three.
     await withSeat(async (wall, call, repo) => {
       const command = 'a=(x y); [[ $(cat <(echo "${a[1]}")) == y ]] && echo bash-ok';
       const result = await call("bash", { command });
       expect(result.isError === true).toBe(false);
       expect(result.text).toBe("bash-ok\n");
-      const launched = await wallExec(wall)(command);
-      expect(launched.exitCode).toBe(0);
-      expect(launched.output.toString("utf8")).toBe("bash-ok\n");
 
       const secret = join(repo, "canary");
       writeFileSync(secret, "hidden-canary");
@@ -127,6 +120,13 @@ describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () 
       );
       writeFileSync(join(wall.dirs.home, "large"), Buffer.alloc(16 * 1024 * 1024 + 1));
       await expect(call("read", { path: "large" })).rejects.toThrow("16 MiB");
+
+      writeFileSync(join(wall.dirs.home, "crlf.txt"), "\uFEFFalpha\r\nbeta\r\ngamma\r\n");
+      await Promise.all([
+        call("edit", { path: "crlf.txt", edits: [{ oldText: "alpha", newText: "ALPHA" }] }),
+        call("edit", { path: "crlf.txt", edits: [{ oldText: "gamma", newText: "GAMMA" }] }),
+      ]);
+      expect(readFileSync(join(wall.dirs.home, "crlf.txt"), "utf8")).toBe("\uFEFFALPHA\r\nbeta\r\nGAMMA\r\n");
     });
   });
 
@@ -136,7 +136,6 @@ describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () 
       await expect(call("bash", { command })).rejects.toThrow("timed out");
       await stopped(join(wall.dirs.home, "beat"));
       const abort = new AbortController();
-      // A marker proves the command began before the abort.
       const running = call("bash", { command: command.replaceAll("beat", "abort-beat") }, abort.signal);
       const marker = join(wall.dirs.home, "abort-beat");
       const deadline = performance.now() + 1000;

@@ -1,9 +1,4 @@
 #!/usr/bin/env bun
-/**
- * The campaigns on record as rows: when each reached its first comparison and promotion, and what
- * each promotion took in elapsed, active and unloaded hours and in dollars. It starts no solve,
- * calls no model and writes nothing.
- */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { formatOf, MISSING, money, printed } from "#skills/main/print.ts";
 import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
@@ -113,7 +108,6 @@ const PROMOTION_HEAD = [
   "comparisons",
   "won-lost-tied",
 ];
-/** The words that keep a reader from comparing what is not comparable. */
 const CAVEAT = [
   "A rung is a promotion after set-up (the first promotion), which takes longer and is read apart; a live run is listed whatever it has promoted.",
   "Hours are on the log's own clock; active hours subtract every recorded wait (provider, network, load).",
@@ -236,7 +230,6 @@ async function main(args: CommandArgs): Promise<number> {
     },
     rowMode === "cost" ? "full" : "unpriced",
   );
-  // Every live run, then the latest finished runs that promoted, newest first.
   const newest = (list: readonly Run[]) => list.toSorted((a, b) => b.last - a.last);
   const listed = [
     ...newest(runs.filter((run) => run.live)),

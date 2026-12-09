@@ -1,8 +1,6 @@
 import { defineRule, type ESTree, type Fix, type Fixer } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
-
-import { isTestFile, isUnder } from "../shared/file-role.ts";
-import { importSpecifier } from "../shared/import-fix.ts";
+import { importSpecifier, isTestFile, isUnder } from "../shared.ts";
 
 const OWNER = new Map([
   ["node:fs", "filesystem.ts"],
@@ -13,18 +11,16 @@ const OWNER = new Map([
   ["node:module", "modules.ts"],
   ["node:assert/strict", "assert.ts"],
 ]);
-
-/** Re-exported by `src/meta/filesystem.ts` from `node:fs/promises`; not auto-fixed from `node:fs`,
- *  whose callback signatures differ. */
 const PROMISED = new Set(["mkdir", "mkdtemp", "readdir", "rm"]);
 
-/**
- * Requires production and tool modules (outside `src/meta`, `.claude`, and tests) to import host
- * runtime capabilities (`node:fs`, `node:path`, `node:os`, `node:net`, `node:module`,
- * `node:assert/strict`) through `src/meta`. Auto-fixes named value imports (except `PROMISED`
- * names imported from `node:fs`); type, default/namespace, bare, and re-export declarations are
- * reported without a fix.
- */
+const movable = (node: ESTree.ImportDeclaration): boolean =>
+  node.importKind !== "type" &&
+  node.specifiers.length > 0 &&
+  node.specifiers.every((s) => s.type === "ImportSpecifier" && s.importKind !== "type");
+
+const askedFor = (spec: ESTree.ImportDeclarationSpecifier): string =>
+  spec.type === "ImportSpecifier" ? ("name" in spec.imported ? spec.imported.name : spec.imported.value) : "";
+
 export const requireMetaRuntimeImportRule = defineRule({
   meta: {
     type: "problem",
@@ -53,47 +49,23 @@ export const requireMetaRuntimeImportRule = defineRule({
   createOnce(context) {
     const metaImports = new Map<string, ESTree.ImportDeclaration>();
 
-    function movable(node: ESTree.ImportDeclaration): boolean {
-      if (node.importKind === "type" || node.specifiers.length === 0) return false;
-      return node.specifiers.every(
-        (specifier) => specifier.type === "ImportSpecifier" && specifier.importKind !== "type",
-      );
-    }
-
-    function spelled(node: ESTree.ImportDeclaration): string[] {
-      return node.specifiers.map((specifier) => context.sourceCode.getText(specifier));
-    }
-
-    /** The declaration and the line break after it, so removing it leaves no blank line behind. */
-    function throughLineEnd(node: ESTree.ImportDeclaration): [number, number] {
-      const after = context.sourceCode.getText().charAt(node.end);
-      return [node.start, after === "\n" ? node.end + 1 : node.end];
-    }
-
-    /** The name the module is asked for, which is what `PROMISED` is about, not the local one. */
-    function askedFor(specifier: ESTree.ImportDeclarationSpecifier): string {
-      if (specifier.type !== "ImportSpecifier") return "";
-      const { imported } = specifier;
-      return "name" in imported ? imported.name : imported.value;
-    }
-
     function move(fixer: Fixer, node: ESTree.ImportDeclaration, owner: string): Fix | Fix[] | null {
       if (!movable(node)) return null;
       if (node.source.value === "node:fs" && node.specifiers.some((one) => PROMISED.has(askedFor(one)))) {
         return null;
       }
-      const names = spelled(node);
+      const names = node.specifiers.map((s) => context.sourceCode.getText(s)).join(", ");
       const existing = metaImports.get(owner);
       if (existing === undefined) {
-        const from = importSpecifier(context.filename, `src/meta/${owner}`);
-        return fixer.replaceText(node, `import { ${names.join(", ")} } from "${from}";`);
+        return fixer.replaceText(
+          node,
+          `import { ${names} } from "${importSpecifier(context.filename, `src/meta/${owner}`)}";`,
+        );
       }
       const last = existing.specifiers.at(-1);
       if (last === undefined) return null;
-      return [
-        fixer.insertTextAfter(last, `, ${names.join(", ")}`),
-        fixer.replaceTextRange(throughLineEnd(node), ""),
-      ];
+      const end = context.sourceCode.getText().charAt(node.end) === "\n" ? node.end + 1 : node.end;
+      return [fixer.insertTextAfter(last, `, ${names}`), fixer.replaceTextRange([node.start, end], "")];
     }
 
     return {
@@ -105,7 +77,6 @@ export const requireMetaRuntimeImportRule = defineRule({
           !isUnder(context.filename, ".claude")
         );
       },
-
       Program(node) {
         for (const statement of node.body) {
           if (statement.type !== "ImportDeclaration" || !movable(statement)) continue;
@@ -113,7 +84,6 @@ export const requireMetaRuntimeImportRule = defineRule({
           if (module !== undefined) metaImports.set(module, statement);
         }
       },
-
       ImportDeclaration(node) {
         const source = node.source.value;
         if (!source.startsWith("node:")) return;
@@ -125,11 +95,13 @@ export const requireMetaRuntimeImportRule = defineRule({
           fix: (fixer) => (owner === undefined ? null : move(fixer, node, owner)),
         });
       },
-
       ExportNamedDeclaration(node) {
-        const source = node.source === null ? "" : node.source.value;
-        if (source.startsWith("node:") && node.source !== null) {
-          context.report({ node: node.source, messageId: "directBuiltin", data: { builtin: source } });
+        if (node.source?.value.startsWith("node:") === true) {
+          context.report({
+            node: node.source,
+            messageId: "directBuiltin",
+            data: { builtin: node.source.value },
+          });
         }
       },
     };

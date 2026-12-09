@@ -1,37 +1,17 @@
-/**
- * What every machine `ANA_HOSTS` lists should hold, read at once and brought in step from this one.
- *
- *   bun run runs sync [--yes | --check] [--force]
- *
- * Settings need no step: every remote verb carries them (`carriedTo`, `hosts.ts`), so a dry run only
- * says what travels and no peer holds a copy to drift. Three things do live on a machine:
- * - **Tools.** `ANA_TOOLS` is one table of each tool's version (`.env.runs.example`). A row with no
- *   `install` leaves drift to report. Its `run` makes the tool do its job, and failing reads as drift
- *   at any version, since a guard copied to another host can name the first host's home and fail
- *   every command while its version reads right.
- *   A host's `exclude` lists tools it keeps outside the table, reported and never changed.
- * - **Python.** `ANA_PYTHON` pins a version under `pinnedPythonDir` through `uv`, which refuses in its
- *   own words a version it lacks. The packages it names pull in others, which float with the hour of
- *   each install, so every package a peer shares with this machine's pinned Python takes this
- *   machine's version, once this machine holds the pin (`behind`). Nothing is uninstalled, and a
- *   package nobody named stays and is said.
- * - **Runner.** An installed runner is stale where git says its source moved since the receipt's commit.
- */
 import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runCaptured, runSync } from "#src/meta/subprocess.ts";
-import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS } from "#src/sandbox/policy.ts";
+import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS, toolchainBins } from "#src/sandbox/policy.ts";
 import { RUNNER_SOURCE } from "../runtime/router/install.ts";
 import { scanText } from "../secrets/rules.ts";
-import { quoted, shellOn } from "./host-command.ts";
-import { type Host, hostsOf, isLocalOnly, ownName } from "./host-config.ts";
-import { carriedTo, scriptOn } from "./hosts.ts";
+import { type Host, hostsOf, isLocalOnly, ownName, quoted, shellOn } from "./host-config.ts";
 import { type Env, liveEverywhere } from "./logins.ts";
 import { type HostPython, PYTHON_PROBE, pythonIn } from "./receipt.ts";
 import { HERE } from "./registry.ts";
+import { carriedTo, scriptOn } from "./snapshots.ts";
 
 interface Machine {
   readonly name: string;
@@ -58,15 +38,12 @@ interface Facts {
   readonly pythonPath: string;
   readonly python: HostPython | null;
   readonly uv: string;
-  /** The commit its runner's receipt names, or null where it holds no runner. */
   readonly runner: string | null;
   readonly tools: readonly string[];
 }
 interface Finding {
   readonly line: string;
-  /** Whether a solve would find this change, so that a live campaign holds it back. */
   readonly seats: boolean;
-  /** Why `--yes` leaves it, which no flag passes, or null. */
   readonly blocked: string | null;
   readonly apply: () => Promise<number> | number;
 }
@@ -82,16 +59,13 @@ const MARK = "ana-sync-facts";
 const USERS = ["/usr/local", "/opt/homebrew", "/opt/zerobrew"];
 const BREWED = USERS.map((user) => `${user}/opt/python*/libexec/bin`).join(" ");
 const DEVELOPER = "$(xcode-select -p 2>/dev/null || :)";
-/** `toolchainPathDirs` as a shell word for any machine, each missing folder left to the shell;
- *  `test/runs-sync.test.ts` holds it to the real one. */
 const WALL_PATH = `"${pinnedPythonDir("$HOME")}:${USERS.map((user) => `${user}/bin`).join(":")}:$(sh -c 'ls -d ${BREWED}' 2>/dev/null | LC_ALL=C sort -r | tr '\\n' ':')${[
-  ...TOOLCHAIN_HOME_ROOTS.flatMap((root) => [`$HOME/${root}/bin`, `$HOME/${root}/shims`]),
+  ...TOOLCHAIN_HOME_ROOTS.flatMap((root) => toolchainBins(`$HOME/${root}`)),
   "/usr/local/shims",
   `${DEVELOPER}/usr/bin`,
   `${DEVELOPER}/Toolchains/XcodeDefault.xctoolchain/usr/bin`,
   "/usr/bin:/bin:/usr/sbin:/sbin",
 ].join(":")}"`;
-/** A host's own programs first, then the wall's and its login shell's: where `uv` and an install look. */
 const TOOL_PATH = `"$HOME/.local/bin:$HOME/.bun/bin:${WALL_PATH.slice(1, -1)}:$PATH"`;
 const PYTHON_ROOT = join(pinnedPythonDir("$HOME"), "..");
 const READ_MS = 60_000;
@@ -100,7 +74,6 @@ const INSTALL = "tools/runtime/router/install.ts";
 const TREE = join(import.meta.dir, "..", "..");
 const SHOWN = 6;
 
-/** Parses `ANA_TOOLS`, refused whole before anything is asked and never quoted back. */
 function toolsOf(text: string): Tool[] {
   if (text.trim() === "") return [];
   if (scanText("ANA_TOOLS", text).length > 0) throw new Error("ANA_TOOLS holds what looks like a credential");
@@ -115,8 +88,9 @@ function toolsOf(text: string): Tool[] {
   return Object.entries(table).map(([name, value]) => {
     if (!/^[A-Za-z0-9._-]+$/u.test(name)) throw new Error(`ANA_TOOLS: ${name} is not a tool's name`);
     const { version, read, run, install, seats } = asRecord(value) ?? {};
-    const absentOrText = (one: unknown) => one === undefined || isString(one);
-    const fair = [read, run, install].every(absentOrText) && (seats === undefined || isBoolean(seats));
+    const fair =
+      [read, run, install].every((one) => one === undefined || isString(one)) &&
+      (seats === undefined || isBoolean(seats));
     if (!isString(version) || !fair) {
       throw new Error(`ANA_TOOLS: ${name} takes a version, and may take read, run, install and seats`);
     }
@@ -146,7 +120,6 @@ const probeOf = (tools: readonly Tool[]) =>
     ...tools.map(({ read, seats }) => lineOf(`sh -c ${quoted(read)}`, seats ? "$wall" : "$tool")),
   ].join("\n");
 
-/** The facts in a probe's stdout, or null where it holds none; a login shell's chatter comes first. */
 function factsIn(stdout: string, tools: readonly Tool[]): Facts | null {
   const lines = stdout.split("\n");
   const at = lines.lastIndexOf(MARK);
@@ -163,8 +136,7 @@ function factsIn(stdout: string, tools: readonly Tool[]): Facts | null {
 }
 
 async function factsOf(machine: Machine, tools: readonly Tool[]): Promise<Facts | null> {
-  const probe = probeOf(tools);
-  const { exitCode, stdout } = await runCaptured(shellOn(machine.host, probe), { timeout: READ_MS });
+  const { exitCode, stdout } = await runCaptured(shellOn(machine.host, probeOf(tools)), { timeout: READ_MS });
   return exitCode === 0 ? factsIn(stdout, tools) : null;
 }
 
@@ -175,35 +147,29 @@ function runOn(machine: Machine, script: string): number {
   return exitCode ?? 1;
 }
 
-/** Each version a tool's line names: `v24.22.1` is 24.22.1, and 12.0.0 holds no 2.0.0. */
 const versionsIn = (line: string): readonly string[] => line.match(/\d(?:[\w.+-]*\w)?/gu) ?? [];
-
 const heldLine = (name: string, line: string) =>
   line === "" ? `${name} absent` : `${name} ${versionsIn(line)[0] ?? line.slice(0, 40)}`;
 
-function toolFindings(machine: Machine, facts: Facts, tools: readonly Tool[]): Finding[] {
-  return tools.flatMap((tool, index) => {
+const toolFindings = (machine: Machine, facts: Facts, tools: readonly Tool[]): Finding[] =>
+  tools.flatMap((tool, index) => {
     const line = facts.tools[index] ?? "";
     if (machine.host?.exclude?.includes(tool.name) === true || versionsIn(line).includes(tool.version)) {
       return [];
     }
-    const { install, seats } = tool;
     return [
       {
         line: `${heldLine(tool.name, line)}, wants ${tool.version}`,
-        seats,
-        blocked: install === undefined ? "the table gives no install" : null,
-        apply: () => runOn(machine, `PATH=${TOOL_PATH}; export PATH\n${install ?? "exit 1"}`),
+        seats: tool.seats,
+        blocked: tool.install === undefined ? "the table gives no install" : null,
+        apply: () => runOn(machine, `PATH=${TOOL_PATH}; export PATH\n${tool.install ?? "exit 1"}`),
       },
     ];
   });
-}
 
-/** As Python's packaging compares names: `typing_extensions` is `typing-extensions`. */
 const normal = (one: string) => one.toLowerCase().replaceAll(/[-_.]+/gu, "-");
 const nameOf = (one: string) => normal(one.split("==")[0] ?? one);
 
-/** What a pin asks that `python` lacks, or null: a version, then pip and each package named. */
 function pythonLacks(python: HostPython | null, { version, packages }: Pin): string | null {
   if (python?.version !== version) {
     return `wants ${packages.length === 0 ? version : `${version} with pip, ${packages.join(", ")}`}`;
@@ -216,8 +182,6 @@ function pythonLacks(python: HostPython | null, { version, packages }: Pin): str
   return lacking.length === 0 ? null : `lacks ${lacking.join(", ")}`;
 }
 
-/** The install script for a pin: it never uninstalls and swaps the link in one rename; `uv` says
- *  itself which versions it lacks. */
 function pinScript({ version, packages }: Pin): string {
   const uv = "uv --no-config";
   return [
@@ -244,12 +208,6 @@ const pythonFound = ({ python, pythonPath }: Facts) =>
     ? `finds no python3 that answers${pythonPath === "" ? "" : ` at ${pythonPath}`}`
     : `finds ${python.version} at ${pythonPath} with ${String(python.packages.length)} packages`;
 
-/**
- * Each package `python` shares with `reference` at another version, as `reference` holds it. A
- * pin's packages pull in others that resolve at each install's hour, so two machines pinned hours
- * apart can differ beneath the same pin. A reference holds the pin, so a named package already has
- * the pin's version there.
- */
 function behind(python: HostPython | null, reference: HostPython | null): string[] {
   if (python === null || reference === null) return [];
   const versions = new Map(python.packages.map((one) => [nameOf(one), one.split("==")[1]]));
@@ -280,15 +238,9 @@ function pythonFinding(
   };
 }
 
-/** Whether the runner a receipt's `commit` installed differs from `tree`'s; a commit git cannot
- *  read, a dirty one among them, does. One installed from a descendant of `tree`'s head does not, so
- *  that a main checkout left behind the stack does not put its older runner back over one installed
- *  from the top. */
-function runnerLags(tree: string, commit: string): boolean {
-  if (gitMaybe(tree, "merge-base", "--is-ancestor", "HEAD", commit) !== null) return false;
-  const same = ["diff", "--quiet", "--end-of-options", commit, "HEAD", "--", ...RUNNER_SOURCE];
-  return gitMaybe(tree, ...same) === null;
-}
+const runnerLags = (tree: string, commit: string): boolean =>
+  gitMaybe(tree, "merge-base", "--is-ancestor", "HEAD", commit) === null &&
+  gitMaybe(tree, "diff", "--quiet", "--end-of-options", commit, "HEAD", "--", ...RUNNER_SOURCE) === null;
 
 function runnerFinding(machine: Machine, facts: Facts, { hosts }: Options): Finding | null {
   const { host } = machine;
@@ -297,15 +249,14 @@ function runnerFinding(machine: Machine, facts: Facts, { hosts }: Options): Find
     line: `runner installed from ${facts.runner}, whose source this tree's has moved past`,
     seats: false,
     blocked: null,
-    apply: () => {
-      if (host !== undefined) return scriptOn(host, INSTALL, []);
-      return runOn(machine, `${quoted(capturedExecPath)} ${quoted(join(TREE, INSTALL))}`);
-    },
+    apply: () =>
+      host === undefined
+        ? runOn(machine, `${quoted(capturedExecPath)} ${quoted(join(TREE, INSTALL))}`)
+        : scriptOn(host, INSTALL, []),
   };
 }
 
 function notesOf({ host }: Machine, facts: Facts, everyone: readonly Facts[], options: Options): string[] {
-  // By name: a version apart is a finding, which takes this machine's.
   const common = everyone.map(({ python }) => new Set(python?.packages.map(nameOf)));
   const own = (facts.python?.packages ?? []).filter((one) => !common.every((set) => set.has(nameOf(one))));
   const more = own.length > SHOWN ? ` and ${String(own.length - SHOWN)} more` : "";
@@ -325,7 +276,6 @@ function notesOf({ host }: Machine, facts: Facts, everyone: readonly Facts[], op
   ];
 }
 
-/** `finding` under what `live` says of `machine`: only a change a seat would find waits for a run. */
 function held(
   finding: Finding,
   machine: Machine,
@@ -333,9 +283,10 @@ function held(
   force: boolean,
 ): Held {
   const running = live?.live.filter((run) => run.host === machine.name) ?? [];
-  const named = `${String(running.length)} live: ${running.map(({ name }) => name).join(", ")}`;
   const uncounted = live === null || live.unasked.includes(machine.name);
-  const holding = uncounted ? "its live campaigns could not be counted" : named;
+  const holding = uncounted
+    ? "its live campaigns could not be counted"
+    : `${String(running.length)} live: ${running.map(({ name }) => name).join(", ")}`;
   const why = finding.seats && (uncounted || running.length > 0) ? holding : null;
   const waits = `${why ?? ""}; a solve started after this would find another program than the solves before it, and --force passes this`;
   return {
@@ -346,21 +297,20 @@ function held(
 }
 
 async function planned(machines: readonly Machine[], options: Options): Promise<Plan[]> {
-  const read = await Promise.all(machines.map(async (machine) => await factsOf(machine, options.tools)));
+  const read = await Promise.all(machines.map((machine) => factsOf(machine, options.tools)));
   const everyone = read.filter((facts) => facts !== null);
-  // This machine's pinned Python sets the version of every package a peer shares with it, once it
-  // holds the pin itself; a plan that reads no peer or not this machine sets none.
   const here = read[machines.findIndex(({ host }) => host === undefined)]?.python ?? null;
-  const pin = options.pin;
-  const reference = pin !== null && pythonLacks(here, pin) === null ? here : null;
+  const reference = options.pin !== null && pythonLacks(here, options.pin) === null ? here : null;
   const found = machines.map((machine, index) => {
     const facts = read[index];
     if (facts === null || facts === undefined) return [];
-    const python = pythonFinding(machine, facts, pin, reference);
-    const runner = runnerFinding(machine, facts, options);
-    return [...toolFindings(machine, facts, options.tools), python, runner].filter((one) => one !== null);
+    return [
+      ...toolFindings(machine, facts, options.tools),
+      pythonFinding(machine, facts, options.pin, reference),
+      runnerFinding(machine, facts, options),
+    ].filter((one) => one !== null);
   });
-  const live = found.flat().some(({ seats }) => seats) ? await liveEverywhere("configured") : null;
+  const live = found.flat().some(({ seats }) => seats) ? await liveEverywhere() : null;
   return machines.map((machine, index) => {
     const facts = read[index] ?? null;
     return {
@@ -397,15 +347,12 @@ const pinOf = (env: Env): Pin | null => {
   return { version, packages };
 };
 
-/** What a seat on `host` (this machine where undefined) would find out of step with the table, once
- *  `apply` has brought in step what `--yes` would: a campaign moves there only once none is left
- *  (`move.ts`), since its solves after the move would find other programs than those before it. */
 export async function outOfStep(
   name: string,
   host: Host | undefined,
   mode: "read" | "apply",
 ): Promise<string[]> {
-  const env = runtimeProcess.env;
+  const { env } = runtimeProcess;
   const options = { pin: pinOf(env), tools: toolsOf(env.ANA_TOOLS ?? ""), force: false, hosts: hostsOf() };
   const machine = [{ name, host }];
   const [plan] = await planned(machine, options);
@@ -428,7 +375,6 @@ export async function sync(args: readonly string[]): Promise<void> {
   });
   if (values.yes && values.check) throw new Error("--check changes nothing, and --yes applies");
   const hosts = hostsOf();
-  // A verb another host sent here reaches no further, and leaves this machine to its own sync.
   const sent = isLocalOnly();
   const pin = sent ? null : pinOf(runtimeProcess.env);
   const tools = sent ? [] : toolsOf(runtimeProcess.env.ANA_TOOLS ?? "");
@@ -460,18 +406,12 @@ export async function sync(args: readonly string[]): Promise<void> {
     }
     const after = await planned(machines, options);
     const left = counts(after);
-    if (left.open + left.silent === 0) {
-      console.log("every machine is in step");
-      return;
-    }
+    if (left.open + left.silent === 0) return console.log("every machine is in step");
     console.log(`${String(left.open + left.silent)} left after applying:`);
     for (const plan of after) printPlan(plan);
-    // An install into ~/.local/bin can exit 0 while a seat's row, read in the wall's order, still
-    // finds a package manager's copy first.
-    const unmoved = after.flatMap(({ machine: { name }, findings }) =>
+    for (const said of after.flatMap(({ machine: { name }, findings }) =>
       findings.filter(({ line }) => passed.has(`${name}\n${line}`)).map(({ line }) => `${name}: ${line}`),
-    );
-    for (const said of unmoved) {
+    )) {
       console.log(
         `${said}: its change exited 0 and reads the same, so another copy comes first on the path it is read from, or the change did nothing`,
       );

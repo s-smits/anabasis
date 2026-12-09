@@ -1,13 +1,7 @@
 #!/usr/bin/env bun
-/**
- * Background log waiter: `until.ts <log | folder | name> [--at <kind>[:<count>|:next]] [--hours
- * <n>] [--say <text>]` polls a campaign log until it records `count` events of the kind (1 by
- * default; `:next` targets one more than at startup, for per-promotion chaining), reaches
- * `campaign.ended`, or passes `--hours` since opening, then prints one status line with live counts
- * to wake the calling session. `--say` appends a note without conferring operator authority.
- */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
+import { isAblationPaused } from "#src/campaign/signal.ts";
 import { type EventKind, isKind, type LogEvent } from "#src/kernel/log.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { logEvents } from "#tools/runs/registry.ts";
@@ -30,7 +24,6 @@ const MAX_READ_FAILS = 10;
 const USAGE =
   "usage: until.ts <log | folder | name> [--at <kind>[:<count>|next]] [--hours <n>] [--say <text>]";
 
-/** A kind no log holds is refused, since a mistyped one would wait for good. */
 function boundOf(text: string): BoundSpec {
   const [kind = "", count = "1"] = text.split(":");
   if (!isKind(kind)) throw new Error(`--at ${text}: ${kind} is no event kind`);
@@ -46,9 +39,11 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
   const count = events.filter(({ kind }) => kind === bound?.kind).length;
   const opened = events.find(({ kind }) => kind === "campaign.opened")?.at;
   const since = opened === undefined ? null : (now - Date.parse(opened)) / HOUR_MS;
+  const ablationPaused = isAblationPaused(events);
   const why = [
     bound !== null && count >= bound.count ? `${String(bound.count)} ${bound.kind}` : null,
     events.at(-1)?.kind === "campaign.ended" ? "an ending before any bound" : null,
+    ablationPaused ? "an ablation pause before any bound" : null,
     hours !== null && since !== null && since >= hours
       ? `${String(hours)} raw hours with no bound reached`
       : null,
@@ -60,14 +55,14 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
   const summary = ` (${String(promos)} promoted in ${String(compared)} compared, ${String(events.length)} events)`;
   const raw = since === null ? "no opening in the log" : `${since.toFixed(1)} raw hours since it opened`;
   const at = `${new Date(now).toISOString().slice(0, 16)}Z`;
-  const decision =
-    bound?.kind === PROMOTED
+  const decision = ablationPaused
+    ? " Run rests on --ablation: open WRI2P2 (and queue `runs bench` on jobstat if promoted)."
+    : bound?.kind === PROMOTED
       ? ` Backtrack predictions-${name}.md against the log and decide pause (--after reported) vs continue (up to ${String(TRIGGER_AT.ceilingPromotions)}).`
       : "";
   return `UNTIL (automated, not operator input) at ${at}: ${name} reached ${why}${counted}${summary}; ${raw}.${decision}${say === null ? "" : ` ${say}`}`;
 }
 
-/** Reads `log` when its file signature moved, or null on transient swap or partial-line errors. */
 function pollLog(
   log: string,
   prev: { readonly sig: string; readonly events: LogEvent[] },
@@ -85,7 +80,16 @@ function pollLog(
 
 if (import.meta.main) {
   await runCommand(
-    { name: "until", usage: USAGE, options: { at: "text", hours: "number", say: "text" }, positionals: 1 },
+    {
+      name: "until",
+      usage: USAGE,
+      options: {
+        at: "text",
+        hours: "number",
+        say: "text",
+      },
+      positionals: 1,
+    },
     async (args: CommandArgs) => {
       const at = args.value("at");
       const hours = args.number("hours");
@@ -93,6 +97,7 @@ if (import.meta.main) {
       if (hours !== null && !(hours > 0)) args.die("--hours must be a number above 0");
       if (spec === null && hours === null) args.die("name --at, --hours or both");
       const log = await logAcross(args.positionals[0] ?? "");
+      const name = campaignName(log);
       let state = pollLog(log, { sig: "", events: [] });
       if (state === null || state.events.length === 0) {
         throw new CommandFailure(`${log} holds no readable event`);
@@ -116,7 +121,7 @@ if (import.meta.main) {
         }
         misses = 0;
         state = next;
-        const line = untilLine(campaignName(log), state.events, wait, Date.now());
+        const line = untilLine(name, state.events, wait, Date.now());
         if (line !== null) return console.log(line);
         await Bun.sleep(POLL_MS);
       }

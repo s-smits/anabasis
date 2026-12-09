@@ -1,4 +1,3 @@
-/** A zip archive of `[path, text, deflated]` members, laid out as a workbook is. */
 export function zipOf(members: readonly (readonly [string, string, boolean])[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];

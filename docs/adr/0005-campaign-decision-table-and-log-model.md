@@ -24,7 +24,7 @@ Every campaign persists all state in a single append-only `log.jsonl` file (`AGE
    4. `tasks`: pack intake, initial practice release, operator `tasks` word (after any waiting promotion so the Examiner writes for the new reference), or initial supply shortfall (`comparisonFloor` plus owed practice, avoiding pre-first-comparison over-examining).
    5. `unfinished`: resume an in-progress comparison before starting new work.
    6. `step` / `revert`: promote the newest harness that read a step against the current reference, or revert an unconfirmed reference.
-   7. `no-room` / `unread` / `build`: request tasks when the reference has no room; compare newly written tasks (at least `sweepOf(level)` held out since the last reading) before paying for another Builder session; otherwise run Builder.
+   7. `no-room` / `unread` / `build`: request tasks when the reference has no room; compare newly written tasks (at least `minSweep(level)` held out since the last reading) before paying for another Builder session; otherwise run Builder.
 
 3. **Practice release bounds (`src/campaign/scheduler.ts`, `practiceDue`, `tasksToAskFor`)**
    Each new reference is owed its own practice on top of its frontier. `practiceDue` caps releases at half of newly written tasks (preventing small Examiner sessions from losing their entire frontier), requires leaving `comparisonFloor` frontier tasks held once practice or a promotion exists, and subtracts released tasks that were already outside the practice frontier so they do not re-grant allowance.

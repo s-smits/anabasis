@@ -1,9 +1,7 @@
-// The answer side of a solve: the answer is a file in the solver's working directory, and submit sends
-// it. The host reads it by one walled command, here a plain shell in the wall's place, and refuses a
-// file that is missing, is not JSON, does not follow the format or is too large.
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Contract } from "../src/kernel/contract.ts";
 import {
   mkdirSync,
@@ -25,14 +23,17 @@ import {
 } from "../src/kernel/answer-files.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { verdictsOf } from "../src/kernel/solves.ts";
+import { sha256 } from "../src/meta/digest.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue } from "../src/meta/stable-json.ts";
-import { type Desk, openDesk, submitTool } from "../src/tools/answer.ts";
-import type { WallExec } from "../src/tools/coding.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { claimRoot } from "../src/sandbox/sandbox-root.ts";
+import { type Desk, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
+import { sandboxBase, solveDirs } from "../src/tools/command.ts";
+import { walledEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
 
-/** A workbook's sheet, an empty member and a folder, as Python's `zipfile` streams them. */
 const PYTHON_ZIP =
   "UEsDBBQACAAIAKyMcl0AAAAAAAAAAAAAAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1ssynOSE0tcUksSbSzKcovVyiyVTJSsrNJBjGcQKw0u+BQXw1HQytHS00b/TQ7mzI7QyM9Uxv9Mjsb/WQgBuoCkghjAFBLBwgiyBpNQwAAAFIAAABQSwMEFAAIAAgArIxyXQAAAAAAAAAAAAAAAAwAAAB4bC9lbXB0eS54bWwDAFBLBwgAAAAAAgAAAAAAAABQSwMEFAAIAAAAAAAhAAAAAAAAAAAAAAAAAAkAAAB4bC9tZWRpYS9QSwcIAAAAAAAAAAAAAAAAUEsBAhQDFAAIAAgArIxyXSLIGk1DAAAAUgAAABgAAAAAAAAAAAAAAIABAAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLAQIUAxQACAAIAKyMcl0AAAAAAgAAAAAAAAAMAAAAAAAAAAAAAACAAYkAAAB4bC9lbXB0eS54bWxQSwECFAMUAAgAAAAAACEAAAAAAAAAAAAAAAAACQAAAAAAAAAAAAAAgAHFAAAAeGwvbWVkaWEvUEsFBgAAAAADAAMAtwAAAPwAAAAAAA==";
 
@@ -53,34 +54,16 @@ afterAll(() => {
   for (const home of homes) rmSync(home, { recursive: true, force: true });
 });
 
-function solving(desk: Desk = openDesk(), pathFirst?: string, warned = "") {
+function solving(desk: Desk = openDesk(), seeded: Readonly<Record<string, string>> = {}) {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-answer-")));
   homes.push(home);
-  const commands: string[] = [];
-  const exec: WallExec = async (command, options) => {
-    commands.push(command);
-    const staged = mkdtempSync(join(home, "stage-"));
-    options?.stage?.(staged);
-    const env = { ...Bun.env, PATH: [pathFirst, Bun.env.PATH].filter(Boolean).join(":") };
-    const child = Bun.spawn(["/bin/sh", "-c", command], { cwd: staged, env, stdout: "pipe", stderr: "pipe" });
-    const [out, err] = await Promise.all([
-      new Response(child.stdout).arrayBuffer(),
-      new Response(child.stderr).arrayBuffer(),
-    ]);
-    const output = Buffer.concat([
-      Buffer.from(warned),
-      Buffer.from(out),
-      Buffer.from(err),
-      Buffer.from(warned),
-    ]);
-    return { exitCode: await child.exited, output };
-  };
+  const env = new NodeExecutionEnv({ cwd: home });
   const log = join(home, "log.jsonl");
-  const tool = submitTool(desk, CONTRACT, home, exec);
+  const registered = submitTool(desk, CONTRACT, seeded);
   const submit = async (params: { malformed?: string } = {}) => {
-    // SAFETY: submit uses no API services; its bounded file read is the injected WallExec.
-    const api = { callId: "call" } as ToolExecutionApi;
-    const result = await tool.execute(params, api, BACKGROUND_CONTEXT);
+    const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "call", env };
+    // SAFETY: submit reads only `api.env` from the execution API.
+    const result = await registered.execute(params, api as ToolExecutionApi, BACKGROUND_CONTEXT);
     const first = result.output?.[0];
     return {
       text: first?.type === "text" ? first.text : "",
@@ -89,7 +72,7 @@ function solving(desk: Desk = openDesk(), pathFirst?: string, warned = "") {
     };
   };
   const answer = (content: string) => writeFileSync(join(home, "answer.json"), content);
-  return { home, log, desk, commands, submit, answer };
+  return { home, log, desk, env, submit, answer };
 }
 
 describe("submit", () => {
@@ -101,8 +84,6 @@ describe("submit", () => {
     writeFileSync(join(s.home, "deliverables", "copy.txt"), "résultat\n");
     writeFileSync(join(s.home, "deliverables", "book.bin"), Buffer.from([0xff, 0, 0xfe]));
     expect((await s.submit()).terminate).toBe(true);
-    expect(s.commands).toHaveLength(1);
-    // A live solve's checks read the captured files, so they carry their text as a replay's do.
     expect(s.desk.files?.find((file) => file.path === "reports/a.txt")?.text).toBe("résultat\n");
     const kept = keepAnswerFiles(s.log, s.desk.files ?? []);
     const files = readAnswerFiles(s.log, kept);
@@ -145,15 +126,6 @@ describe("submit", () => {
     },
   );
 
-  it("submits through the host's Python where a harness's python3 first on the path fails", async () => {
-    const tree = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-tree-")));
-    homes.push(tree);
-    writeFileSync(join(tree, "python3"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    const s = solving(openDesk(), tree);
-    s.answer('{"span": 3}');
-    expect((await s.submit()).text).toBe("Submitted.");
-    expect(s.desk.submitted).toEqual({ span: 3 });
-  });
   it("reads an answer.json that links to the answer, as head -c read it", async () => {
     const s = solving();
     mkdirSync(join(s.home, "out"));
@@ -202,7 +174,6 @@ describe("submit", () => {
     expect(capturedFiles([{ path: "cut.xlsx", base64: cut }])[0]?.entries).toBeUndefined();
     const csv = Buffer.from("a,b").toString("base64");
     expect(capturedFiles([{ path: "a.csv", base64: csv }])[0]?.entries).toBeUndefined();
-    // Python's own writer, streamed, so each member's sizes follow it in a data descriptor.
     const streamed = capturedFiles([{ path: "book.xlsx", base64: PYTHON_ZIP }])[0]?.entries;
     expect(streamed?.map(({ path }) => path)).toEqual(["xl/worksheets/sheet1.xml", "xl/empty.xml"]);
     expect(streamed?.[0]?.text).toContain("<f>SUM(A1:A9)</f><v>12.5</v>");
@@ -241,7 +212,6 @@ describe("submit", () => {
       { path: "a.xlsx", entries: [sheet] },
       { path: "b.md", base64: Buffer.from("# B").toString("base64"), text: "# B" },
     ]);
-    // A member that leaves its folder, or is named twice, is no archive a control may carry.
     for (const path of ["../a.xml", "a.xml"]) {
       expect(() =>
         textFiles([{ path: "a.xlsx", entries: [sheet, { path, text: "" }, { path: "a.xml", text: "" }] }]),
@@ -267,8 +237,6 @@ describe("submit", () => {
       "import sys, zipfile\nz = zipfile.ZipFile(sys.argv[1])\nprint(z.testzip(), [(n.encode(), z.read(n)) for n in z.namelist()][1:])",
       book,
     ]);
-    // `testzip` finds every member under its checksum; the last two read back by name and text, each as
-    // UTF-8.
     expect(opened.stdout.toString().trim()).toBe(
       String.raw`None [(b'docProps/caf\xc3\xa9.xml', b''), (b'xl/sharedStrings.xml', b'<t>caf\xc3\xa9</t>')]`,
     );
@@ -311,13 +279,6 @@ describe("submit", () => {
     expect(readAnswerFiles(s.log, verdict?.files ?? [])).toEqual([]);
   });
 
-  it("reads the capture beside what its interpreter warned of in the same stream", async () => {
-    const { answer, desk, submit } = solving(openDesk(), undefined, "warning: the locale could not be set\n");
-    answer('{"span":4}');
-    expect((await submit()).text).toBe("Submitted.");
-    expect(desk.submitted).toEqual({ span: 4 });
-  });
-
   it("keeps the accepted answer's digest in durable details and ends the round", async () => {
     const { answer, desk, submit } = solving();
     answer('{"span":4}');
@@ -353,17 +314,15 @@ describe("submit", () => {
     expect(desk.submitted).toEqual({ span: 4 });
   });
 
-  it("reads the file's bytes as a command's output and names no part of them in the command", async () => {
-    const { desk, commands, submit, answer } = solving();
+  it("reads literal shell metacharacters safely without invoking a shell", async () => {
+    const { desk, submit, answer } = solving();
     answer('{"span": 4, "note": "$(touch ran); `id`"}');
     expect((await submit()).terminate).toBe(true);
     expect(desk.submitted).toEqual({ span: 4, note: "$(touch ran); `id`" });
-    expect(commands).not.toHaveLength(0);
-    expect(commands.filter((command) => command.includes("touch") || command.includes("`id`"))).toEqual([]);
   });
 
   it("ends the task flagged where the solver says it is malformed, and reads no file", async () => {
-    const { desk, commands, submit, answer } = solving();
+    const { desk, submit, answer } = solving();
     answer('{"span": 4}');
     const blank = solving();
     const refused = await blank.submit({ malformed: "  " });
@@ -372,8 +331,94 @@ describe("submit", () => {
     expect(blank.desk.flagged).toBeUndefined();
     expect((await submit({ malformed: " The span is given twice, as 4 m and 5 m. " })).terminate).toBe(true);
     expect(desk).toEqual({ submitted: undefined, flagged: "The span is given twice, as 4 m and 5 m." });
-    expect(commands).toEqual([]);
     expect((await submit()).terminate).toBe(true);
     expect(desk.submitted).toBeUndefined();
   });
+
+  it("captures new and modified plain workspace files when deliverables/ is absent, skipping unchanged inputs and host metadata", async () => {
+    const unchangedBytes = Buffer.from("a,b\n1,2\n");
+    const editedBytes = Buffer.from("x,y\n3,4\n");
+    const seeded = {
+      "data/in.csv": sha256(unchangedBytes),
+      "data/edit.csv": sha256(editedBytes),
+    };
+    const s = solving(openDesk(), seeded);
+    mkdirSync(join(s.home, "data"), { recursive: true });
+    mkdirSync(join(s.home, "public"), { recursive: true });
+    mkdirSync(join(s.home, ".cache"), { recursive: true });
+    writeFileSync(join(s.home, "data", "in.csv"), unchangedBytes);
+    writeFileSync(join(s.home, "data", "edit.csv"), "x,y\n3,99\n");
+    writeFileSync(join(s.home, "report.md"), "# Summary\n");
+    writeFileSync(join(s.home, "public", "task.json"), "{}");
+    writeFileSync(join(s.home, ".cache", "tmp.txt"), "skip");
+    s.answer('{"span":4}');
+    expect((await s.submit()).terminate).toBe(true);
+    expect(s.desk.files?.map(({ path, text: body }) => [path, body])).toEqual([
+      ["data/edit.csv", "x,y\n3,99\n"],
+      ["report.md", "# Summary\n"],
+    ]);
+
+    const fullSeeded = Buffer.alloc(16 * 1024 * 1024, 97);
+    const large = solving(openDesk(), { "z-input.bin": sha256(fullSeeded) });
+    writeFileSync(join(large.home, "a-output.txt"), "x");
+    writeFileSync(join(large.home, "z-input.bin"), fullSeeded);
+    large.answer('{"span":4}');
+    expect((await large.submit()).terminate).toBe(true);
+    expect(large.desk.files?.map(({ path, text: body }) => [path, body])).toEqual([["a-output.txt", "x"]]);
+  });
+
+  it.skipIf(!osIsolationSupport().ok)(
+    "submits and spills oversized tool output cleanly through WalledEnv under the real OS wall",
+    async () => {
+      const repoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-submit-wall-repo-")));
+      const dirs = solveDirs(`submit-wall-${crypto.randomUUID()}`);
+      const release = await claimRoot(dirs.root);
+      let env: ReturnType<typeof walledEnv> | undefined;
+      try {
+        const base = await sandboxBase(dirs, { repoRoot }, "submit wall test");
+        env = walledEnv({
+          base,
+          dirs,
+          toolTree: null,
+          limits: { shellDefaultSeconds: 10, shellMaxSeconds: 20 },
+        });
+        writeFileSync(join(dirs.home, "answer.json"), '{"span":7}');
+        writeFileSync(join(dirs.home, "note.txt"), "walled-output");
+        writeFileSync(join(dirs.home, "~"), "tilde-file");
+        const desk = openDesk();
+        const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "call", env };
+        // SAFETY: submit reads only `api.env` from the execution API.
+        const submitted = await submitTool(desk, CONTRACT).execute(
+          {},
+          api as ToolExecutionApi,
+          BACKGROUND_CONTEXT,
+        );
+        expect(submitted.control?.terminate).toBe(true);
+        expect(desk.submitted).toEqual({ span: 7 });
+        expect(desk.files?.map(({ path, text: body }) => [path, body])).toEqual([
+          ["note.txt", "walled-output"],
+          ["~", "tilde-file"],
+        ]);
+        const big = tool({
+          name: "big",
+          description: "Large output.",
+          parameters: submitTool(desk, CONTRACT).parameters,
+          execute: async () => text("x".repeat(60_000)),
+        });
+        // SAFETY: spill reads only `api.env` from the execution API.
+        const spilled = await big.execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT);
+        const out = spilled.output?.[0];
+        const msg = out?.type === "text" ? out.text : "";
+        const match = /The full file is at ([^\s\]]+)\./u.exec(msg);
+        expect(match?.[1]).toBeDefined();
+        const readBack = await env.readTextFile(match?.[1] ?? "", BACKGROUND_CONTEXT);
+        expect(readBack.ok && readBack.value.length === 60_000).toBe(true);
+      } finally {
+        await env?.cleanup(BACKGROUND_CONTEXT);
+        await release();
+        rmSync(dirs.host, { recursive: true, force: true });
+        rmSync(repoRoot, { recursive: true, force: true });
+      }
+    },
+  );
 });

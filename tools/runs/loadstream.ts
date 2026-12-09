@@ -1,40 +1,31 @@
-/**
- * `bun run runs loadwatch --json [<seconds>] [--once]`: each machine's CPU in detail as one JSON line
- * every `<seconds>` (1 by default), for a program that keeps its own history: the busy share split
- * into user, system and idle, the busy share of every core, the load averages, the cores and their
- * kind, and the busiest processes. `--once` prints one line once every machine has answered.
- *
- * Each machine runs one Python loop (`DETAIL`) over its kernel's counters: `/proc` on Linux, the
- * Mach per-processor ticks and `ps` on macOS. The placement path keeps `load.ts`'s shell loop, which
- * needs no Python.
- */
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { killProcessGroup } from "#src/meta/subprocess.ts";
 import { hostsOf } from "./host-config.ts";
-import { firstReadings, keepFollowing, watchersOf, type State, type Watched } from "./load.ts";
-import { endingOn, secondsOf } from "./watch.ts";
+import { firstReadings, keepFollowing, secondsOf, type State, type Watched, watchersOf } from "./load.ts";
 
 export interface Detail {
   readonly cores: number;
   readonly model: string;
-  /** The efficiency and performance cores, in that order among `perCore`, where the machine has both. */
   readonly clusters: { readonly efficiency: number; readonly performance: number } | null;
   readonly loads: readonly [number, number, number];
-  /** The whole CPU over the last interval, in percent. */
   readonly cpu: { readonly user: number; readonly system: number; readonly idle: number };
-  /** Each core's busy share over the last interval, in percent. */
   readonly perCore: readonly number[];
-  /** The busiest processes, refreshed every five seconds or so, busiest first. */
   readonly top: readonly { readonly pid: number; readonly cpu: number; readonly name: string }[];
+  readonly gpu: {
+    readonly model: string;
+    readonly cores: number | null;
+    readonly device: number;
+    readonly renderer: number | null;
+    readonly tiler: number | null;
+    readonly memory: number | null;
+  } | null;
   readonly at: number;
 }
 
-// Each block: `cores`, `model`, `clusters <efficiency> <performance>` (macOS with both kinds),
-// `load`, `cpu <user> <system> <idle>`, `core <busy>…`, then `proc <pid> <cpu> <name>` lines on the
-// readings that carry processes, ended by `---`. @I@ is the interval in seconds.
 const DETAIL = String.raw`
 p=$(command -v python3 || echo /usr/bin/python3)
 exec "$p" - @I@ <<'PY'
-import os, sys, time, subprocess
+import os, sys, time, subprocess, glob
 interval = float(sys.argv[1])
 every = max(1, round(5 / interval))
 linux = os.path.exists("/proc/stat")
@@ -88,17 +79,44 @@ if linux:
         )
         seen, seen_at = now, at
         return sorted(rows, reverse=True)[:8]
+
+    gpu_card, gpu_kind, gpu_name = None, None, ""
+    for card in sorted(glob.glob("/sys/class/drm/card[0-9]*")):
+        if "-" in os.path.basename(card):
+            continue
+        found = [(kind, path) for kind, path in (("busy", card + "/device/gpu_busy_percent"), ("rc6", card + "/gt/gt0/rc6_residency_ms"), ("rc6", card + "/power/rc6_residency_ms")) if os.path.exists(path)]
+        if found:
+            gpu_kind, gpu_card = found[0]
+            event = dict(l.strip().split("=", 1) for l in open(card + "/device/uevent") if "=" in l)
+            try:
+                gpu_name = subprocess.run(["lspci", "-s", event.get("PCI_SLOT_NAME", "")], capture_output=True, text=True).stdout.split(": ", 1)[1].split(" (rev")[0].strip()
+            except (OSError, IndexError):
+                gpu_name = event.get("DRIVER", "GPU")
+            break
+
+    idle_seen = None
+    def gpu():
+        global idle_seen
+        if gpu_card is None:
+            return None
+        try:
+            with open(gpu_card) as f:
+                v = int(f.read())
+        except (OSError, ValueError):
+            return None
+        if gpu_kind == "busy":
+            return [v, None, None, None, None, gpu_name]
+        at = time.monotonic()
+        before_idle, idle_seen = idle_seen, (v, at)
+        if before_idle is None or at <= before_idle[1]:
+            return None
+        idle = 100 * (v - before_idle[0]) / ((at - before_idle[1]) * 1000)
+        return [round(max(0.0, min(100.0, 100 - idle))), None, None, None, None, gpu_name]
 else:
     import ctypes
     lib = ctypes.CDLL("/usr/lib/libSystem.dylib")
     lib.mach_host_self.restype = ctypes.c_uint
-    lib.host_processor_info.argtypes = [
-        ctypes.c_uint,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_uint),
-        ctypes.POINTER(ctypes.POINTER(ctypes.c_int)),
-        ctypes.POINTER(ctypes.c_uint),
-    ]
+    lib.host_processor_info.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.POINTER(ctypes.c_int)), ctypes.POINTER(ctypes.c_uint)]
     lib.host_processor_info.restype = ctypes.c_int
     lib.vm_deallocate.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_size_t]
     lib.vm_deallocate.restype = ctypes.c_int
@@ -133,11 +151,62 @@ else:
             rows.append((pct_cpu, int(pid), name.replace("\n", " ").replace("\r", " ")))
         return rows
 
+    io = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    V, U = ctypes.c_void_p, ctypes.c_uint
+    io.IOServiceMatching.restype, io.IOServiceMatching.argtypes = V, [ctypes.c_char_p]
+    io.IOServiceGetMatchingServices.argtypes = [U, V, ctypes.POINTER(U)]
+    io.IOIteratorNext.restype, io.IOIteratorNext.argtypes = U, [U]
+    io.IORegistryEntryCreateCFProperty.restype, io.IORegistryEntryCreateCFProperty.argtypes = V, [U, V, V, U]
+    cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = V, [V, ctypes.c_char_p, U]
+    cf.CFDictionaryGetValue.restype, cf.CFDictionaryGetValue.argtypes = V, [V, V]
+    cf.CFNumberGetValue.argtypes = [V, ctypes.c_int, V]
+    cf.CFGetTypeID.restype, cf.CFGetTypeID.argtypes = ctypes.c_ulong, [V]
+    cf.CFNumberGetTypeID.restype = cf.CFStringGetTypeID.restype = ctypes.c_ulong
+    cf.CFStringGetCString.argtypes = [V, ctypes.c_char_p, ctypes.c_long, U]
+    cf.CFRelease.argtypes = [V]
+    UTF8 = 0x08000100
+    STATS, DEVICE, RENDERER, TILER, MEMORY, MODEL, CORES = [cf.CFStringCreateWithCString(None, k.encode(), UTF8) for k in ("PerformanceStatistics", "Device Utilization %", "Renderer Utilization %", "Tiler Utilization %", "In use system memory", "model", "gpu-core-count")]
+
+    def number(ref):
+        out = ctypes.c_int64()
+        ok = ref and cf.CFGetTypeID(ref) == cf.CFNumberGetTypeID() and cf.CFNumberGetValue(ref, 4, ctypes.byref(out))
+        return out.value if ok else None
+
+    def text(ref):
+        out = ctypes.create_string_buffer(256)
+        ok = ref and cf.CFGetTypeID(ref) == cf.CFStringGetTypeID() and cf.CFStringGetCString(ref, out, 256, UTF8)
+        return out.value.decode() if ok else None
+
+    def held(service, key, read):
+        ref = io.IORegistryEntryCreateCFProperty(service, key, None, 0)
+        try:
+            return read(ref)
+        finally:
+            if ref:
+                cf.CFRelease(ref)
+
+    accelerators, found = [], U()
+    if io.IOServiceGetMatchingServices(0, io.IOServiceMatching(b"IOAccelerator"), ctypes.byref(found)) == 0:
+        while True:
+            service = io.IOIteratorNext(found)
+            if not service:
+                break
+            accelerators.append(service)
+
+    def gpu():
+        for service in accelerators:
+            shares = held(service, STATS, lambda d: [number(cf.CFDictionaryGetValue(d, k)) for k in (DEVICE, RENDERER, TILER, MEMORY)] if d else None)
+            if shares and shares[0] is not None:
+                return shares + [held(service, CORES, number), held(service, MODEL, text) or "GPU"]
+        return None
+
 def pct(d):
     total = sum(d) or 1
     return [100 * v / total for v in d]
 
 before = ticks()
+gpu()
 if linux:
     busiest()
 time.sleep(min(interval, 0.5))
@@ -154,6 +223,9 @@ while True:
         lines.append("load %.2f %.2f %.2f" % os.getloadavg())
         lines.append("cpu %.1f %.1f %.1f" % tuple(whole))
         lines.append("core " + " ".join("%.1f" % (c[0] + c[1]) for c in per))
+        g = gpu()
+        if g:
+            lines.append("gpu " + " ".join("-" if v is None else str(v) for v in g))
         if k % every == 0:
             lines += ["proc %d %.1f %s" % (pid, cpu, name) for cpu, pid, name in busiest()]
         emit(lines)
@@ -166,15 +238,35 @@ PY
 const isReading = (state: State<Detail>): state is Detail =>
   state !== "connecting" && state !== "unreachable";
 
-/** The three finite numbers a line holds, or null. */
 function threeOf(text = ""): [number, number, number] | null {
   const [a, b, c, ...rest] = text.trim().split(/\s+/u).map(Number);
-  if (a === undefined || b === undefined || c === undefined || rest.length > 0) return null;
-  return Number.isFinite(a + b + c) ? [a, b, c] : null;
+  return a !== undefined &&
+    b !== undefined &&
+    c !== undefined &&
+    rest.length === 0 &&
+    Number.isFinite(a + b + c)
+    ? [a, b, c]
+    : null;
 }
 
-/** A reading from one block, keeping `before`'s processes on a block that carries none; null for a
- *  block that lacks the cores, the load or the CPU split. */
+const knownOf = (text: string): number | null => (/^\d+(?:\.\d+)?$/u.test(text) ? Number(text) : null);
+
+function gpuOf(text = ""): Detail["gpu"] {
+  const [, device = "", renderer = "", tiler = "", memory = "", cores = "", model = ""] =
+    /^(\S+) (\S+) (\S+) (\S+) (\S+) (.+)$/u.exec(text) ?? [];
+  const busy = knownOf(device);
+  return busy === null
+    ? null
+    : {
+        model,
+        cores: knownOf(cores),
+        device: busy,
+        renderer: knownOf(renderer),
+        tiler: knownOf(tiler),
+        memory: knownOf(memory),
+      };
+}
+
 export function detailOf(block: string, before: State<Detail>, at = Date.now()): Detail | null {
   const fields = new Map<string, string>();
   const top: Detail["top"][number][] = [];
@@ -183,35 +275,32 @@ export function detailOf(block: string, before: State<Detail>, at = Date.now()):
     if (proc === null) {
       const space = line.indexOf(" ");
       fields.set(space === -1 ? line : line.slice(0, space), space === -1 ? "" : line.slice(space + 1));
-      continue;
+    } else if (Number.isFinite(Number(proc[2]))) {
+      top.push({ pid: Number(proc[1]), cpu: Number(proc[2]), name: proc[3] ?? "" });
     }
-    const [, pid = "", cpu = "", name = ""] = proc;
-    if (Number.isFinite(Number(cpu))) top.push({ pid: Number(pid), cpu: Number(cpu), name });
   }
   const cores = Number(fields.get("cores"));
   const loads = threeOf(fields.get("load"));
   const cpu = threeOf(fields.get("cpu"));
   if (!(cores > 0) || loads === null || cpu === null) return null;
-  const [, efficiency, performance] = /^(\d+) (\d+)$/u.exec(fields.get("clusters") ?? "") ?? [];
+  const [, eff, perf] = /^(\d+) (\d+)$/u.exec(fields.get("clusters") ?? "") ?? [];
   const coreText = (fields.get("core") ?? "").trim();
   return {
     cores,
     model: fields.get("model") ?? "",
     clusters:
-      efficiency === undefined || performance === undefined
-        ? null
-        : { efficiency: Number(efficiency), performance: Number(performance) },
+      eff === undefined || perf === undefined ? null : { efficiency: Number(eff), performance: Number(perf) },
     loads,
     cpu: { user: cpu[0], system: cpu[1], idle: cpu[2] },
     perCore: coreText === "" ? [] : coreText.split(/\s+/u).map(Number).filter(Number.isFinite),
     top: top.length > 0 || !isReading(before) ? top : before.top,
+    gpu: gpuOf(fields.get("gpu")),
     at,
   };
 }
 
-/** The line a program reads: every machine, this one marked `local`, with its reading or its state. */
-export function lineOf(watched: readonly Watched<Detail>[], at = Date.now()): string {
-  return JSON.stringify({
+export const lineOf = (watched: readonly Watched<Detail>[], at = Date.now()): string =>
+  JSON.stringify({
     at,
     hosts: watched.map(({ label, host, state }) => ({
       label,
@@ -219,7 +308,6 @@ export function lineOf(watched: readonly Watched<Detail>[], at = Date.now()): st
       ...(isReading(state) ? { state: "read", ...state } : { state }),
     })),
   });
-}
 
 export async function stream(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -233,13 +321,17 @@ export async function stream(args: readonly string[]): Promise<void> {
     DETAIL.replaceAll("@I@", String(Math.max(seconds, 0.5))),
     detailOf,
   );
-  const quit = endingOn(watched);
+  const quit = (): never => {
+    for (const { child } of watched) if (child !== null) killProcessGroup(child, "SIGKILL");
+    return runtimeProcess.exit(0);
+  };
+  runtimeProcess.on("SIGINT", quit);
+  runtimeProcess.on("SIGTERM", quit);
   if (values.once) {
     await firstReadings(watched, seconds * 1000, () => true);
     console.log(lineOf(watched));
     return;
   }
-  // The reader went away: nothing is left to write for.
   runtimeProcess.stdout.on("error", quit);
   keepFollowing(watched, seconds * 1000);
   for (;;) {

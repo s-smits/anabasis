@@ -1,5 +1,3 @@
-// Check preflight suggestions against the gate, hook routes, size policy and label set, and the
-// direction check against an import graph. Fixtures use temporary repositories.
 import { afterAll, describe, expect, it } from "bun:test";
 import { treeLines } from "#skills/repository-practice/scripts/preflight.ts";
 import { breaches } from "../tools/loc/source-policy.ts";

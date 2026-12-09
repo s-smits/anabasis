@@ -34,10 +34,13 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { stripHostOnly } from "../src/harness/files.ts";
 import { openHarness, treeContent } from "../src/harness/open.ts";
-import { EXAMPLE, HOST_ONLY, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
+import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+
+const HOST_ONLY = "## Validity and score";
 
 /** A harness of the shell and one program, `mark`. */
 const MARKED = {
@@ -657,7 +660,11 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
   it("strips .toolchain/host/ and legacy campaign adapters on export so only portable programs resolve and run", async () => {
     const scoreScript = join(import.meta.dir, "..", "studies", "harness2", "score.ts");
     const out = join(root, "export-boundary-out");
-    const hostSplit = await campaign("export-host-split", () => undefined, EXAMPLE);
+    const hostSplit = await campaign("export-host-split", () => undefined, {
+      ...EXAMPLE_HARNESS,
+      guide: `# Operating Guide\n\nRun check-rota.\n\n${HOST_ONLY}\nRun check-task-rota.\n`,
+      hostPrograms: { "check-task-rota": "#!/bin/sh\n# reads public/task.json\necho adapter\n" },
+    });
     const legacy = await campaign("export-legacy", () => undefined, {
       spec: { presets: ["bash"], tools: [] },
       programs: {
@@ -745,7 +752,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     );
 
     const shellIn = (tree: string, cmd: string) => {
-      const dirs = toolTreeSearchDirs(join(tree, "harness", TOOL_TREE_DIR), "portable");
+      const dirs = toolTreeSearchDirs(join(tree, "harness", TOOL_TREE_DIR));
       const prefix = `export PATH=${shellQuote(dirs.join(":"))}:"$PATH"`;
       return runSync(["/bin/bash", "-c", `${prefix}; ${cmd}`], { cwd: root });
     };

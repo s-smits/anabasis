@@ -20,7 +20,7 @@ function fixture() {
 }
 
 describe.concurrent("placing a fresh campaign", () => {
-  it("refuses a fleet-full login before any source preparation, even with an explicit host", async () => {
+  it("refuses a fleet-full login before any fetch or launch, even with an explicit host", async () => {
     const made = fixture();
     const result = await made.runAsync(FRESH, {
       FAKE_LOGIN: LOGIN,
@@ -30,7 +30,6 @@ describe.concurrent("placing a fresh campaign", () => {
     expect(result.code).toBe(1);
     expect(result.err).toContain("live-run cap across the fleet");
     expect(made.recorded().some((call) => call.args.includes("fetch"))).toBe(false);
-    expect(made.recorded().some((call) => call.args.at(-1)?.includes("ana-code") === true)).toBe(false);
     expect(
       made.recorded().some((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),
     ).toBe(false);
@@ -63,7 +62,7 @@ describe.concurrent("placing a fresh campaign", () => {
 
   it("refuses a named login the provider refuses, and starts one whose reading failed otherwise", async () => {
     const made = fixture();
-    const code = `import { freshLogin } from "REPOSITORY/tools/runs/placement.ts";
+    const code = `import { freshLogin } from "REPOSITORY/tools/runs/fresh.ts";
 const said = (error: string) => async (logins: readonly string[]) => logins.map((login) => ({login, plain:false, error}));
 try { await freshLogin(process.env.FAKE_LOGIN, [], said("OAuth error: HTTP 403; messages HTTP 403, no rate-limit headers")); } catch (error) { console.log(String(error)); }
 console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));`;
@@ -78,7 +77,7 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
 
   it("puts a GPT run on no machine that carries one, chosen or named, unless codex:N allows more", async () => {
     const made = fixture();
-    const place = `import { placeFresh } from "REPOSITORY/tools/runs/placement.ts"; console.log((await placeFresh("sample", undefined, undefined, "codex"))?.name ?? "here", (await placeFresh("sample", undefined, undefined, "${
+    const place = `import { placeFresh } from "REPOSITORY/tools/runs/fresh.ts"; console.log((await placeFresh("sample", undefined, undefined, "codex"))?.name ?? "here", (await placeFresh("sample", undefined, undefined, "${
       LOGIN
     }"))?.name ?? "here");`;
     const gpt =
@@ -102,8 +101,6 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(named.code).toBe(1);
     expect(named.err).toContain("runner carries 1 live codex run(s), at most 1 per host");
     expect(r4.out).toContain("nothing is launched without --yes");
-    // A Claude Builder over a GPT solver on the plain login is counted as a Codex run once live
-    // (`payerOf`, `liveHere`), so placement holds it to the same cap before it starts.
     expect(r5.err).toContain("runner carries 1 live codex run(s)");
     expect(r6.out).toContain("nothing is launched without --yes");
     expect(r7.out).toContain("nothing is launched without --yes");
@@ -113,7 +110,7 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     const made = fixture();
     const hosts = JSON.stringify([{ ...made.host, packs: ["truss"] }]);
     const code =
-      'import { placeFresh, takes } from "REPOSITORY/tools/runs/placement.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const [runner] = hostsOf(); console.log((await placeFresh("truss"))?.name ?? "here", (await placeFresh("sample"))?.name ?? "here", takes(undefined, "truss"), takes(runner, "sample"), takes(undefined, "sample"));';
+      'import { placeFresh, takes } from "REPOSITORY/tools/runs/fresh.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const [runner] = hostsOf(); console.log((await placeFresh("truss"))?.name ?? "here", (await placeFresh("sample"))?.name ?? "here", takes(undefined, "truss"), takes(runner, "sample"), takes(undefined, "sample"));';
     const full = JSON.stringify(["one", "two"].map((name) => ({ name, login: null, host: made.host.name })));
     const [ok, blocked, bad] = await Promise.all([
       made.runAsync(code, { ANA_HOSTS: hosts }),
@@ -165,5 +162,60 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(codexCli.out.trim()).toBe('"missing"');
     expect(removedFlag.code).toBe(1);
     expect(removedFlag.err).toContain("--admit-judge was removed");
+  });
+
+  it("restricts automatic placement to ANA_RUN_HOSTS while defaulting to all and letting --host override", async () => {
+    const made = fixture();
+    const place =
+      'import { placeFresh } from "REPOSITORY/tools/runs/fresh.ts"; console.log((await placeFresh("sample"))?.name ?? "here");';
+    const explicit =
+      'import { freshHost } from "REPOSITORY/tools/runs/fresh.ts"; console.log(freshHost("sample", [], "here", undefined)?.name ?? "here");';
+    const full = JSON.stringify(["one", "two"].map((name) => ({ name, login: null, host: made.host.name })));
+    const [allPool, runnerOnly, hereOnly, runnerFull, override, unknown, empty] = await Promise.all([
+      made.runAsync(place, { ANA_RUN_HOSTS: "all" }),
+      made.runAsync(place, { ANA_RUN_HOSTS: made.host.name }),
+      made.runAsync(place, { ANA_RUN_HOSTS: "here" }),
+      made.runAsync(place, { ANA_RUN_HOSTS: made.host.name, FAKE_ACTIVE: full }),
+      made.runAsync(explicit, { ANA_RUN_HOSTS: made.host.name }),
+      made.runAsync(place, { ANA_RUN_HOSTS: "missing-host" }),
+      made.runAsync(place, { ANA_RUN_HOSTS: "here," }),
+    ]);
+    expect(allPool.code).toBe(0);
+    expect(["here", made.host.name]).toContain(allPool.out.trim());
+    expect(runnerOnly.out.trim()).toBe(made.host.name);
+    expect(hereOnly.out.trim()).toBe("here");
+    expect(runnerFull.code).toBe(1);
+    expect(runnerFull.err).toContain("no host has room");
+    expect(override.code).toBe(0);
+    expect(override.out.trim()).toBe("here");
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
+  });
+
+  it("seats the standard gpt alias on gpt-6.2-sol with xxhh effort", async () => {
+    const { seats } = await import("../tools/runs/fresh.ts");
+    expect(seats("gpt", undefined)).toEqual({
+      label: "gpt",
+      seated: [
+        "--builder",
+        "openai-codex/gpt-6.2-sol",
+        "--builder-effort",
+        "xhigh",
+        "--examiner",
+        "openai-codex/gpt-6.2-sol",
+        "--examiner-effort",
+        "xhigh",
+        "--reviewer",
+        "openai-codex/gpt-6.2-sol",
+        "--reviewer-effort",
+        "high",
+        "--solver",
+        "openai-codex/gpt-6.2-sol",
+        "--solver-effort",
+        "high",
+      ],
+    });
   });
 });

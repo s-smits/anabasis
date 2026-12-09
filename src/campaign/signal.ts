@@ -1,10 +1,13 @@
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports, referenceOf } from "../kernel/reports.ts";
-import { SEATS, traceKind } from "../kernel/trace.ts";
+import { SEATS, traceKind, unfinished } from "../kernel/trace.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
-import { epochsOf, starterIn, starterOwed } from "./climb.ts";
+import { plural } from "../meta/text.ts";
+import { epochsOf, revertOwed, starterIn, starterOwed } from "./climb.ts";
 
 export const PAUSE = "pause";
+export const ABLATION_AFTER = "ablation";
+export const ABLATION = { comparisons: 4, promotions: 2 } as const;
 
 const PAUSE_AFTER = {
   next: ["solve.finished", ...CALL_KINDS],
@@ -61,15 +64,57 @@ export function unpromotedStep(events: readonly LogEvent[]): boolean {
 export function pausePointReached(events: readonly LogEvent[], after: string, base: number): boolean {
   if (pauseCountOf(events, pauseKindsOf(after)) <= base) return false;
   if (after !== "reported") return true;
-  return !unpromotedStep(events) && !starterOwed(events);
+  return !unpromotedStep(events) && !starterOwed(events) && !revertOwed(events);
+}
+
+export function ablationPause(events: readonly LogEvent[]): string | null {
+  const already = events.some(
+    ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
+  );
+  if (already || unpromotedStep(events) || starterOwed(events) || revertOwed(events)) return null;
+  const compared = lastReports(events).length;
+  const promoted = Math.max(
+    0,
+    eventsOf(events, "harness.promoted").length - eventsOf(events, "harness.reverted").length,
+  );
+  if (promoted >= ABLATION.promotions) {
+    return `--ablation (${plural(promoted, "promotion")} in ${plural(compared, "comparison")})`;
+  }
+  if (compared >= ABLATION.comparisons) {
+    return `--ablation (${plural(compared, "comparison")}, ${plural(promoted, "promotion")})`;
+  }
+  return null;
+}
+
+export function isAblationPaused(events: readonly LogEvent[]): boolean {
+  const ablationAt = events.findLastIndex(
+    ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
+  );
+  if (ablationAt === -1) return false;
+  const resumed = events
+    .slice(ablationAt + 1)
+    .some(
+      ({ kind }) =>
+        kind === "campaign.opened" ||
+        kind === "campaign.ended" ||
+        kind === "comparison.started" ||
+        kind === "build.started" ||
+        kind === "exam.started" ||
+        kind === "draft.started" ||
+        kind === "solve.started",
+    );
+  return !resumed && !unfinished(events).some(({ of }) => of === "build" || of === "exam");
 }
 
 function pauseReachedAt(
   events: readonly LogEvent[],
   event: LogEvent,
   index: number,
-): { readonly reached: number; readonly bounded: boolean } | null {
+): { readonly reached: number; readonly bounded: boolean; readonly immediate?: true } | null {
   const { after, base } = event.data;
+  if (after === ABLATION_AFTER) {
+    return { reached: Date.parse(event.at), bounded: true, immediate: true };
+  }
   if (!isString(after) || after === "next" || !isNumber(base)) {
     return { reached: Date.parse(event.at), bounded: false };
   }
@@ -81,7 +126,8 @@ function pauseReachedAt(
   }
   if (!pausePointReached(events, after, base)) return null;
   let reachedAt = event.at;
-  const affectKinds: readonly EventKind[] = after === "reported" ? [...kinds, "harness.promoted"] : kinds;
+  const affectKinds: readonly EventKind[] =
+    after === "reported" ? [...kinds, "harness.promoted", "harness.reverted"] : kinds;
   for (const step of eventsOf(events, affectKinds).toReversed()) {
     if (step.index <= index) break;
     if (!pausePointReached(events.slice(0, step.index), after, base)) {
@@ -118,7 +164,7 @@ export function paused(
   wallSeconds: number,
 ): boolean {
   const found = latestReachedPause(events, since);
-  if (found === null) return false;
+  if (found === null || found.immediate === true) return false;
   const windowMs = found.bounded ? PAUSE_STOP_WINDOW_MS : pauseWaitMs(wallSeconds) + 60_000;
   return now - found.reached < windowMs;
 }

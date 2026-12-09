@@ -19,8 +19,8 @@ A scripted rehearsal reaches the judged path only on a seed whose contract carri
 - **Order bias.** A judge that always prefers the answer shown first must read no step: every pair is judged in both orders, and the passes cancel (`test/judge.test.ts`).
 - **Missing vote.** A pair without a vote stops the comparison before its report; running it again resumes from the log and judges only what is left (`judgingLeft`).
 - **Cap during judging.** A cap reached between pairs marks the comparison capped, and it reads not-scored rather than scoring a partial set.
-- **No first-party reviewer.** On the code-only lane, `draft_exam` and `revise_exam` refuse `kind: "judge"` items inside the session before audit (`draftFaults`, through `revisionFaults` for revisions), and a paid judged comparison refuses a missing or unknown-vendor reviewer (`comparedOn` / `assertKnownReviewer`). An all-Claude opening judges with a Claude reviewer.
-- **Hidden values.** Criterion votes see a task's hidden values beside the task; the holistic vote sees neither the hidden values nor the criteria (`test/judge.test.ts`).
+- **No first-party reviewer.** On the code-only lane, `draft_exam` refuses `kind: "judge"` items inside the session before audit (`draftFaults`), and a paid judged comparison refuses a missing or unknown-vendor reviewer (`comparedOn` / `assertKnownReviewer`). An all-Claude opening judges with a Claude reviewer.
+- **Hidden values.** Each swapped `record_vote` pass sees the task's public input, hidden values, criteria, and `holistic` prompt together on the exam side (`src/audit/judge.ts`, `test/judge.test.ts`).
 - **Pool closure.** Under a judge, no task closes as easy on code saturation (`poolOf`), since judged room lies above a full code score.
 
 Report each case as `cleared`, `blocking` or `accepted-risk` with its owner, as `SKILL.md` asks.

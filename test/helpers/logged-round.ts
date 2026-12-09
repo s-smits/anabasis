@@ -1,5 +1,3 @@
-// A comparison's solves as a round logs them, for readers that take each task's outcomes from the
-// solves and not the report's counts (`supplyOf`, through `pairsReported`).
 import { type Condition, conditionId, settingId } from "../../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
 import type { JsonObject } from "../../src/meta/json-shape.ts";
@@ -37,10 +35,6 @@ export const conditionOf = (task: string, harness: string, more: Partial<Limits>
 });
 
 let solveCount = 0;
-/**
- * The solves of comparison `session` as `outcomes` spells them ("PF FF": the old valid in its first
- * solve of two, the new in neither), with its report's terms.
- */
 export function roundSolves(
   session: string,
   [old, fresh]: readonly [string, string],

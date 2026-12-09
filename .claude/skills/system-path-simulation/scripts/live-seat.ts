@@ -31,11 +31,9 @@ import { plural } from "#src/meta/text.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { processGroupExists } from "#src/meta/subprocess.ts";
 import { BUILDER, DRAFT, ROUND, SEED_FILE, processes } from "#tools/runs/registry.ts";
-import { codeLine, seedCut } from "#tools/runs/seed.ts";
+import { codeLine, seedCut, loginEnv, release, stopProcessTree } from "#tools/runs/manage.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
-import { loginEnv } from "#tools/runs/manage.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { release, stopProcessTree } from "#tools/runs/stop.ts";
 
 const USAGE = `usage:
   live-seat.ts start --tree <worktree> --name sim-<what> --out <prefix> --cap <dollars> --minutes <n>
@@ -282,7 +280,11 @@ async function releaseSeed(tree: string, name: string, log: string): Promise<voi
 
 function resolveStartSeats(args: CommandArgs, command: readonly string[]): readonly string[] {
   const stretch = command[0]?.endsWith(BUILDER) === true;
-  if (!stretch) return [];
+  if (!stretch) {
+    return (args.value("model") ?? args.value("effort") ?? undefined) === undefined
+      ? []
+      : args.die("--model and --effort seat a stretch alone: name this command's own seat flags after --");
+  }
   if (command.some((one) => /^--(?:builder|examiner|reviewer|solver)(?:-effort)?(?:=|$)/u.test(one))) {
     args.die("a stretch names its seats with --model and --effort alone, as runs fresh does");
   }
@@ -622,7 +624,6 @@ interface PrintableMode {
   }[];
   readonly nudge: string;
   readonly finish: string;
-  readonly declined: string | null;
 }
 
 function printMode(mode: PrintableMode, log: string, before: number, name: string): never {
@@ -633,7 +634,7 @@ function printMode(mode: PrintableMode, log: string, before: number, name: strin
       console.log(`=== SCHEMA ${tool.name}\n${capturedJsonStringify(tool.parameters, null, 2)}`);
     }
   }
-  console.log(`\n=== NUDGE ${mode.nudge}\n=== FINISH ${mode.finish}\n=== DECLINED ${String(mode.declined)}`);
+  console.log(`\n=== NUDGE ${mode.nudge}\n=== FINISH ${mode.finish}`);
   if (read(log).length !== before) {
     console.error(`${name}: composing wrote ${String(read(log).length - before)} events`);
   }

@@ -27,7 +27,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { isNumber, isRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -35,13 +35,7 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { LIMITS } from "#tools/campaign/campaign.ts";
-import {
-  criteriaFromRubrics,
-  criteriaOfDetails,
-  formatCriteria,
-  JUDGE_DETAILS_FILE,
-  solverTierOf,
-} from "#tools/runs/bench-store.ts";
+import { criteriaFromRubrics, JUDGE_DETAILS_FILE } from "#tools/runs/bench.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { HARNESS_DIR, HERE, ownPython, placeHarness, sourceNamed } from "../shared/bundle.ts";
@@ -49,21 +43,33 @@ import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import { inGroup, REFUSED, type Agent, type Claude } from "./h2/claude.ts";
 import { NAMESPACE } from "./h2/recursion.ts";
-import { cutOf, envOf, jobBench, MAX_CHARS_PER_FILE, ownInstaller, pilotClaude, SCRUB } from "./jobbench.ts";
+import {
+  cutOf,
+  envOf,
+  jobBench,
+  MAX_CHARS_PER_FILE,
+  NO_INLINE_IMAGES,
+  ownInstaller,
+  pilotClaude,
+  SCRUB,
+} from "./jobbench.ts";
+import { fair, field, readJson, spread, table, tasksOf, text } from "./score-table.ts";
 
 /** The judge as the pilot ran it (`h2l1.sh`, `judge-arm.sh`, `_run_judge`). */
 const JUDGE = { model: "anthropic/claude-opus-5-5", effort: "medium", timeoutS: 1800 } as const;
+const JUDGE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 /**
- * judge.py loaded as a module, as `EXTRACT_DRIVER` loads it, with `MAX_CHARS_PER_FILE` set before
- * `main()` runs; `extract_all_file_contents` reads that global at each call.
+ * judge.py loaded as a module, as `EXTRACT_DRIVER` loads it, reading images as `NO_INLINE_IMAGES`
+ * does and with `MAX_CHARS_PER_FILE` set before `main()` runs; `extract_all_file_contents` reads
+ * that global at each call.
  */
-const WIDER = `import importlib.util, sys
+const JUDGE_DRIVER = `import importlib.util, sys
 
 judge_py, cap = sys.argv[1], int(sys.argv[2])
 spec = importlib.util.spec_from_file_location("_jb_judge_wider", judge_py)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-mod.MAX_CHARS_PER_FILE = cap
+${NO_INLINE_IMAGES}mod.MAX_CHARS_PER_FILE = cap
 sys.argv = [judge_py, *sys.argv[3:]]
 mod.main()
 `;
@@ -117,6 +123,7 @@ export interface Values {
   readonly jb?: string;
   readonly "api-base"?: string;
   readonly "judge-log"?: string;
+  readonly "judge-effort"?: string;
   readonly rubrics?: string;
   readonly "solve-only"?: boolean;
   readonly cap?: string;
@@ -128,6 +135,7 @@ export interface Values {
 
 interface Judging {
   readonly apiBase: string;
+  readonly effort: string;
   readonly shimLog: string | undefined;
   readonly rubrics: string | undefined;
   readonly cap: number | undefined;
@@ -153,6 +161,7 @@ const OPTIONS = {
   jb: { type: "string" },
   "api-base": { type: "string" },
   "judge-log": { type: "string" },
+  "judge-effort": { type: "string" },
   rubrics: { type: "string" },
   "solve-only": { type: "boolean" },
   cap: { type: "string" },
@@ -174,21 +183,6 @@ export function capOf(cap: string | undefined): number | undefined {
 }
 
 export const keyOf = (task: string): string => task.replace("/", "__");
-export const hasOneBefore = (task: string): boolean => !task.endsWith("/task1");
-const fair = (tasks: readonly string[]): string[] => tasks.filter(hasOneBefore);
-export const tasksOf = (named: string | undefined, otherwise: readonly string[]): string[] =>
-  named === undefined
-    ? [...otherwise]
-    : named
-        .split(",")
-        .map((task) => task.trim())
-        .filter((task) => task !== "");
-const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined =>
-  keys.reduce<JsonValue | undefined>((at, key) => (isRecord(at) ? at[key] : undefined), value);
-const readJson = (path: string): JsonValue =>
-  existsSync(path) ? capturedJsonParse(readFileSync(path, "utf8")) : null;
-const text = (value: JsonValue | undefined): string =>
-  isString(value) ? value : value === undefined ? "" : capturedJsonStringify(value);
 
 /**
  * The runner's own log of one label, as the pilot's `costs.py` and `walls.py` read it. `ran` is
@@ -565,7 +559,10 @@ async function judge(
     const code = await inGroup(
       [
         join(jb, ".venv", "bin", "python"),
-        ...(cap === undefined ? [judgePy] : ["-c", WIDER, judgePy, String(cap)]),
+        "-c",
+        JUDGE_DRIVER,
+        judgePy,
+        String(cap ?? MAX_CHARS_PER_FILE),
         ...Object.entries(flags).flatMap(([k, v]) => [`--${k}`, v]),
       ],
       {
@@ -573,7 +570,7 @@ async function judge(
         env: {
           ...envOf(SCRUB),
           JUDGE_API_KEY: runtimeProcess.env.JUDGE_API_KEY ?? "local-shim",
-          JUDGE_REASONING_EFFORT: JUDGE.effort,
+          JUDGE_REASONING_EFFORT: how.effort,
         },
         stdout: `${details}.log`,
         stderr: `${details}.stderr`,
@@ -666,6 +663,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     cut: cutOf(jb, output, how.cap),
     ...keyIfDefined("cap", how.cap),
     ...keysIf(pi, () => ({ runtime: "pi-durable" })),
+    ...keysIf(how.effort !== JUDGE.effort, () => ({ judgeEffort: how.effort })),
   };
   mkdirSync(judged, { recursive: true });
   writeFileSync(join(judged, `${keyOf(task)}.json`), `${capturedJsonStringify(record, null, 2)}\n`);
@@ -707,11 +705,15 @@ function validatedScoreFlags(values: Values) {
   if (cap !== undefined && !(values.arm ?? "").startsWith("again:")) {
     throw new Error("--cap judges only an again: arm, so no official record is made under another cut");
   }
-  return { jb: resolve(values.jb), out: resolve(values.out), apiBase: values["api-base"], cap };
+  const effort = values["judge-effort"] ?? JUDGE.effort;
+  if (!JUDGE_EFFORTS.has(effort)) {
+    throw new Error(`--judge-effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
+  }
+  return { jb: resolve(values.jb), out: resolve(values.out), apiBase: values["api-base"], cap, effort };
 }
 
 export async function score(values: Values): Promise<void> {
-  const { jb, out, apiBase, cap } = validatedScoreFlags(values);
+  const { jb, out, apiBase, cap, effort } = validatedScoreFlags(values);
   const [store, claude, pi] = [join(out, "dataset"), pilotClaude(jb), (values.arm ?? "").startsWith(PI)];
   const bench = jobBench(jb, store, claude, pi ? piAgent(claude) : undefined);
   const arm = await armOf(values, out, bench.baseHarness);
@@ -724,7 +726,7 @@ export async function score(values: Values): Promise<void> {
   );
   if (pi) console.log(piDry(claude, arm.tree(tasks[0] ?? "") ?? ""));
   console.log(
-    `  judge: ${JUDGE.model} at ${JUDGE.effort} through ${apiBase}, one at a time, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters`,
+    `  judge: ${JUDGE.model} at ${effort} through ${apiBase}, one at a time, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters`,
   );
   for (const task of tasks) {
     console.log(`  ${task}: ${arm.label(task)} under ${arm.tree(task) ?? "the sweep's rollout"}`);
@@ -751,169 +753,9 @@ export async function score(values: Values): Promise<void> {
     "google-research/harness2",
     "workbuddy",
   ];
-  const how: Judging = { apiBase, shimLog: values["judge-log"], rubrics: values.rubrics, cap };
+  const how: Judging = { apiBase, effort, shimLog: values["judge-log"], rubrics: values.rubrics, cap };
   const solveOnly = values["solve-only"] === true;
   await runScoreLoop(tasks, bench, { jb, store, judged, arm, pi, how, needles, solveOnly });
-}
-
-function recordsOf(out: string, shown: readonly string[] | undefined): JsonObject[] {
-  const root = join(out, "judged");
-  // A name with no folder throws on its path, as the sister readers refuse one.
-  return (shown ?? (existsSync(root) ? readdirSync(root) : [])).flatMap((arm) =>
-    readdirSync(join(root, arm)).flatMap((name) => {
-      const record = readJson(join(root, arm, name));
-      return isRecord(record) ? [record] : [];
-    }),
-  );
-}
-
-const cuts = (record: JsonObject | undefined): number => (Array.isArray(record?.cut) ? record.cut.length : 0);
-
-const uncutOf = (tasks: readonly string[], records: readonly JsonObject[]): string[] =>
-  // A cut nobody could count (`cut: null`) is not read as none, so its task leaves the block too.
-  fair(tasks).filter(
-    (task) => !records.some((record) => record.task === task && (record.cut === null || cuts(record) > 0)),
-  );
-
-const indexRecords = (records: readonly JsonObject[]) =>
-  new Map(records.toReversed().map((r) => [`${text(r.arm)}\0${text(r.task)}`, r] as const));
-
-const armTag = (arm: string, held: readonly JsonObject[]): string => {
-  const runtimes = [
-    ...new Set(held.map((row) => (isString(row.runtime) ? row.runtime : "claude-code"))),
-  ].toSorted();
-  const buildOfValue = field(held[0]?.build, "of");
-  const tier = solverTierOf({ arm, buildOf: isString(buildOfValue) ? buildOfValue : null });
-  const cutTasks = held.filter((row) => row.cut === null || cuts(row) > 0).length;
-  const peekTasks = held.filter((row) => Array.isArray(row.peeked) && row.peeked.length > 0).length;
-  const undelivered = held.filter((row) => row.delivered === false).length;
-  return [
-    runtimes.join("+"),
-    tier,
-    ...(cutTasks > 0 ? [`cut ${String(cutTasks)}`] : []),
-    ...(peekTasks > 0 ? [`PEEKED ${String(peekTasks)}`] : []),
-    ...(undelivered > 0 ? [`undelivered ${String(undelivered)}`] : []),
-  ].join(", ");
-};
-
-/**
- * The rollouts `shown` names read as one arm over the store's fair uncut tasks that every one of
- * them scored, with each task's range, so an arm's spread is read against the Starter's.
- */
-function spread(out: string, shown: readonly string[]): void {
-  const store = recordsOf(out, undefined);
-  const byKey = indexRecords(store);
-  const rowOf = (label: string, task: string) => byKey.get(`${label}\0${task}`);
-  const held = [...new Set(store.map((record) => text(record.task)))].toSorted();
-  const tasks = uncutOf(held, store).filter((task) =>
-    shown.every((label) => isNumber(rowOf(label, task)?.points)),
-  );
-  // A misspelt rollout scores nothing, so it empties the set instead of reading as a zero.
-  if (tasks.length === 0) throw new Error(`no fair uncut task that each of ${shown.join(", ")} scored`);
-  const pointsOf = (label: string, task: string) => Number(rowOf(label, task)?.points);
-  const totalOf = (task: string) => Number(rowOf(shown[0] ?? "", task)?.total);
-  const whole = tasks.reduce((all, task) => all + totalOf(task), 0);
-  const sums = shown.map((label) => tasks.reduce((all, task) => all + pointsOf(label, task), 0));
-  const [low, high] = [Math.min(...sums), Math.max(...sums)];
-  console.log(
-    `${String(shown.length)} rollouts over the ${String(tasks.length)} fair uncut tasks each scored`,
-  );
-  for (const [index, label] of shown.entries()) {
-    console.log(`  ${label} ${String(sums[index])}/${String(whole)}`);
-  }
-  console.log(`  range ${String(low)} to ${String(high)} (${String(high - low)} points)`);
-  const rows = tasks.map((task) => {
-    const points = shown.map((label) => pointsOf(label, task));
-    const mean = points.reduce((all, each) => all + each, 0) / points.length / totalOf(task);
-    return { task, low: Math.min(...points), high: Math.max(...points), mean };
-  });
-  for (const row of rows.toSorted((a, b) => a.mean - b.mean)) {
-    console.log(
-      `${row.task}: ${String(row.low)} to ${String(row.high)} of ${String(totalOf(row.task))}, mean ${(100 * row.mean).toFixed(1)}%`,
-    );
-  }
-}
-
-/** The pilot's arms table (`final.py`) from the records under `<out>/judged/`. */
-function table(out: string, named: string | undefined, shown: readonly string[] | undefined): void {
-  const records = recordsOf(out, shown);
-  const byKey = indexRecords(records);
-  const arms = [...new Set(records.map((record) => text(record.arm)))].toSorted();
-  // Unnamed, the tasks are those the records hold, not the pilot's eight, so no arm reads "6 of 8" over
-  // a fair five no sitting chose.
-  const tasks = tasksOf(named, [...new Set(records.map((record) => text(record.task)))].toSorted());
-  const money = (value: number | null): string => (value === null ? "?" : value.toFixed(2));
-  const width = Math.max(10, ...arms.map((arm) => arm.length));
-  const [uncut, dataset] = [uncutOf(tasks, records), join(out, "dataset")];
-  // The judge's criterion count is read once per (task, label) across the three table blocks.
-  const detailTotals = new Map<string, readonly [number | null, number | null]>();
-  const rowCriteria = (row: JsonObject): readonly [number | null, number | null] => {
-    if (isNumber(row.criteriaPassed) && isNumber(row.criteriaTotal)) {
-      return [row.criteriaPassed, row.criteriaTotal];
-    }
-    const [task, label] = [text(row.task), text(row.label)];
-    const key = `${task}\0${label}`;
-    const cached = detailTotals.get(key);
-    if (cached !== undefined) return cached;
-    const totals = criteriaOfDetails(dataset, task, label);
-    detailTotals.set(key, totals);
-    return totals;
-  };
-  const criteria = (rows: readonly JsonObject[]): string =>
-    formatCriteria(
-      rows.map((row) => {
-        const [criteriaPassed, criteriaTotal] = rowCriteria(row);
-        return { criteriaPassed, criteriaTotal };
-      }),
-    );
-  for (const [title, set] of [
-    ["all", tasks],
-    ["fair", fair(tasks)],
-    ["fair uncut", uncut],
-  ] as const) {
-    console.log(`${title} ${set.length}`);
-    for (const arm of arms) {
-      const held = set.flatMap((task) => {
-        const row = byKey.get(`${arm}\0${task}`);
-        return row === undefined ? [] : [row];
-      });
-      if (held.length < set.length) {
-        console.log(`  ${arm.padEnd(width)} ${held.length} of ${set.length} tasks scored`);
-        continue;
-      }
-      const sum = (key: string): number | null =>
-        held.reduce<number | null>(
-          (all, row) => (all === null || !isNumber(row[key]) ? null : all + row[key]),
-          0,
-        );
-      const builds = new Map(
-        held.map((row) => [text(field(row.build, "of") ?? row.task), field(row.build, "usd")] as const),
-      );
-      const build = [...builds.values()].reduce<number | null>(
-        (all, usd) => (all === null || !isNumber(usd) ? null : all + usd),
-        0,
-      );
-      const [points, total, solve] = [sum("points"), sum("total"), sum("solveUsd")];
-      const [judgeUsd, seconds] = [sum("judgeUsd"), sum("seconds")];
-      // A system costs its build and its solves; the judge prices the benchmark, not the system, and
-      // most of a sitting's total can be judging.
-      const system = build === null || solve === null ? null : build + solve;
-      const share =
-        points === null || total === null || total === 0 ? "?" : ((100 * points) / total).toFixed(1);
-      console.log(
-        `  ${arm.padEnd(width)} score ${String(points)}/${String(total)} (${share}%) criteria ${criteria(held)} system ${money(system)} (build ${money(build)}, solve ${money(solve)}) judge ${money(judgeUsd)} solve hours ${seconds === null ? "?" : (seconds / 3600).toFixed(2)} [${armTag(arm, held)}]`,
-      );
-    }
-  }
-  for (const task of tasks) {
-    const cells = arms.flatMap((arm) => {
-      const row = byKey.get(`${arm}\0${task}`);
-      const peeked = Array.isArray(row?.peeked) && row.peeked.length > 0 ? " PEEKED" : "";
-      const cut = cuts(row) > 0 ? ` CUT ${String(cuts(row))}` : "";
-      return row === undefined ? [] : [`${arm} ${text(row.points)}/${text(row.total)}${peeked}${cut}`];
-    });
-    if (cells.length > 0) console.log(`${task}: ${cells.join(", ")}`);
-  }
 }
 
 async function main(args: readonly string[]): Promise<void> {

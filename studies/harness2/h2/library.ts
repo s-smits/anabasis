@@ -1,11 +1,3 @@
-/**
- * One profession's experience library: the harness each earlier task of that profession adopted,
- * with why it was adopted and the lesson its experience session wrote (`harness2/core/library.py`,
- * Apache-2.0, Google LLC, at 1cfe254). Retrieval is by construction: a profession's directory holds
- * only its entries, and a task reads only those of tasks before it. Local change: the verdict
- * tripwire reads the experience's values as they are, not Python's `str(dict)`, so an escaped quote
- * in a repr cannot hide a marker.
- */
 import {
   existsSync,
   readdirSync,
@@ -20,14 +12,12 @@ import { pyLen, pyStrip, splitLines, walkFiles } from "./py.ts";
 import { treeHasNoGraderVerdicts } from "./context.ts";
 import { alwaysOn, readTree, writeTree, type Tree } from "./tree.ts";
 
-/** The file an entry's lesson lives in, and the improver's sign that a library holds one. */
 const LESSON_FILE = "EXPERIENCE.md";
 
 export type Experience = Readonly<
   Partial<Record<"cue" | "lesson" | "evidence" | "confidence" | "edits", string>>
 >;
 
-/** `has_experience`: a lesson counts only with its cue, lesson and evidence. */
 export function hasExperience(experience: Experience): boolean {
   return [experience.cue, experience.lesson, experience.evidence].every(
     (value) => pyStrip(value ?? "") !== "",
@@ -59,11 +49,9 @@ export class Library {
 
   constructor(root: string, domain: string) {
     this.domain = domain;
-    // `domain_dir`: one directory name for a profession, separators and their spaces collapsed.
     this.dir = join(root, pyStrip(domain.replaceAll(/\s*[/\\]\s*/gu, "__")) || "unknown");
   }
 
-  /** `context_dir`: the directory an improver reads, or null while the profession has no lesson. */
   contextDir(): string | null {
     const lessons = walkFiles(this.dir).some((rel) => rel.split("/").at(-1) === LESSON_FILE);
     return existsSync(join(this.dir, "INDEX.md")) && lessons ? this.dir : null;
@@ -77,7 +65,6 @@ export class Library {
       .toSorted();
   }
 
-  /** `retain`: keep only the entries of the tasks before the current one in this stream. */
   retain(tasks: readonly string[]): void {
     const keep = new Set(tasks.map((task) => task.replaceAll("/", "__")));
     const drop = this.entries().filter((entry) => !keep.has(entry));

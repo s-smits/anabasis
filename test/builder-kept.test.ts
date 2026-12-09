@@ -1,9 +1,3 @@
-/**
- * The other harnesses a campaign kept, as a Builder's home holds them (`src/builder/store.ts`): each
- * the log names, under the head of its digest, with its programs. The hostile cases are a v1
- * state's correctness model, which holds every task's hidden values, and a state only a practice
- * solve ran.
- */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { copyHarness, seedSavedHarnesses } from "../src/builder/store.ts";
 import {
@@ -33,8 +27,6 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-/** A kept state under `states`: its guide, and where `tree` is named, programs in a copy beside it
- *  that the state links to, as a frozen harness keeps its tree (`stagedState`). */
 function keep(kept: string, digest: string, tree: { name: string; bytes: number } | null): void {
   const dir = join(kept, digest);
   mkdirSync(join(dir, "agent"), { recursive: true });
@@ -80,7 +72,6 @@ describe("the harnesses a campaign kept, in a Builder's home", () => {
     const [large, small] = ["b".repeat(64), "c".repeat(64)];
     keep(states, large, { name: "tree-1", bytes: 10 });
     keep(states, small, { name: "tree-2", bytes: 10 });
-    // A sparse file takes the tree over the bound without writing 101 MB.
     const helper = openSync(join(states, "tree-1", "bin", "engine"), "w");
     ftruncateSync(helper, 101 * 1024 * 1024);
     closeSync(helper);
@@ -97,7 +88,6 @@ describe("the harnesses a campaign kept, in a Builder's home", () => {
       join(home, "three", ".toolchain", "bin", "run"),
     );
 
-    // `seedSavedHarnesses` shares >100 MB trees under `home/.kept-trees` without polluting `home/kept/`.
     const [largeTwo, parent] = ["e".repeat(64), "f".repeat(64)];
     keep(states, largeTwo, null);
     symlinkSync(join("..", "tree-1"), join(states, largeTwo, ".toolchain"));

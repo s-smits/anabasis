@@ -1,10 +1,3 @@
-// The pre-commit slop gate: the whole-tree simplify scans, narrowed to the lines this commit changes.
-// It prints actionable sites with a place on a changed line, each with the id `bun run not-slop --
-// answer` takes, writes the whole report into the git directory, and exits 1 so new findings are
-// resolved or answered at commit time rather than at `bun run gate`. Lines are read from the working
-// tree against HEAD, as the linter reads the files, so a partially staged file is judged on what is on
-// disk.
-
 import { boundText } from "../../src/meta/bounded-text.ts";
 import { addedLines } from "../../src/meta/git.ts";
 import { resolve } from "../../src/meta/path.ts";
@@ -19,8 +12,9 @@ import {
 } from "./tree-findings.ts";
 
 const PRINTED = 8;
-
 const git = (args: readonly string[]): string => runTextSyncOrThrow(["git", ...args]);
+const where = (site: TreeSite): string => `${site.path}${site.line === 0 ? "" : `:${site.line}`}`;
+const answer = (site: TreeSite): string => `bun run not-slop -- answer ${site.id} "<why it is not slop>"`;
 
 function changedLines(): Map<string, { lines: Set<number>; added: boolean }> {
   const staged = git(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"])
@@ -43,9 +37,6 @@ function touches(site: TreeSite, changed: ReturnType<typeof changedLines>): bool
   );
 }
 
-const where = (site: TreeSite): string => `${site.path}${site.line === 0 ? "" : `:${site.line}`}`;
-const answer = (site: TreeSite): string => `bun run not-slop -- answer ${site.id} "<why it is not slop>"`;
-
 function report(touched: readonly TreeSite[], elsewhere: readonly TreeSite[]): string {
   const head = git(["rev-parse", "--short=9", "HEAD"]).trim();
   const sites = touched.map((site, index) =>
@@ -56,10 +47,7 @@ function report(touched: readonly TreeSite[], elsewhere: readonly TreeSite[]): s
       "",
       ...(site.places === undefined
         ? []
-        : [
-            `Places: ${site.places.map((place) => `${place.path}:${place.line}–${place.end}`).join(", ")}`,
-            "",
-          ]),
+        : [`Places: ${site.places.map((p) => `${p.path}:${p.line}–${p.end}`).join(", ")}`, ""]),
       `Why this shape is slop: ${TREE_FINDING_ARGUMENTS[site.kind]}`,
       "",
       "Not slop? Answer it with a reason a reviewer can check against the code:",
@@ -80,24 +68,21 @@ function report(touched: readonly TreeSite[], elsewhere: readonly TreeSite[]): s
   ].join("\n");
 }
 
-function examplesOf(sites: readonly TreeSite[]): string[] {
-  const kinds = [...new Set(sites.map((site) => site.kind))];
-  return kinds.flatMap((kind) => renderedExamples(kind, TREE_FINDING_EXAMPLES[kind]));
-}
-
 function message(first: TreeSite, touched: readonly TreeSite[], log: string): string {
-  const shown = touched
-    .slice(0, PRINTED)
-    .map(
-      (site, index) =>
-        `  ${index + 1}. ${site.kind} ${where(site)} [${site.id}]\n     ${boundText(site.detail, 110).shown}`,
-    );
+  const top = touched.slice(0, PRINTED);
+  const shown = top.map(
+    (site, index) =>
+      `  ${index + 1}. ${site.kind} ${where(site)} [${site.id}]\n     ${boundText(site.detail, 110).shown}`,
+  );
   const more = touched.length > PRINTED ? [`  … and ${touched.length - PRINTED} more in the report.`] : [];
+  const examples = [...new Set(top.map((site) => site.kind))].flatMap((kind) =>
+    renderedExamples(kind, TREE_FINDING_EXAMPLES[kind]),
+  );
   return [
     `slop: ${touched.length} ${touched.length === 1 ? "site touches" : "sites touch"} lines this commit changes.`,
     ...shown,
     ...more,
-    ...examplesOf(touched.slice(0, PRINTED)),
+    ...examples,
     `Full report, with why each shape counts as slop: ${log}`,
     "Judge each site before committing:",
     "Real: fix it and stage the change.",

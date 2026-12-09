@@ -1,15 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Compares recorded comparison reports against the current comparison rules: `reading.ts <log.jsonl
- * | campaign folder | name> [--comparison <id>] [--level <n>]`, or `reading.ts --zone <log |
- * name>...` for the zone table as TSV across logs. For each comparison's final report it prints the
- * reading, full and unbilled sign-flip tests, frontier and retained tallies, A/A control, room
- * verdict and omitted-task counts, and re-reads the step (`isSignificant`) and the A/A
- * (`isSignificant`, one-sided as `climb.ts` reads it), flagging any divergence. From `pairsReported` it reports the power zone
- * (reference tasks with no, some or every solve valid; tasks untied on validity, on the objective
- * alone via `carriedBy`, or tied) and each arm's median ratio to the author's best recorded answer
- * (`sideGap`); since `sideGap` depends on hidden values, output stays on the exam side.
- */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { namedLogs } from "#skills/main/logs.ts";
 import { formatTally } from "#skills/main/print.ts";
@@ -17,18 +6,17 @@ import { billedRate } from "#src/campaign/admission.ts";
 import { calledBy, type Called, namesOf } from "#src/campaign/names.ts";
 import {
   carriedBy,
-  flipP,
-  type Paired,
-  pointsOf,
   isSignificant,
+  type Paired,
   scoresIn,
+  type Tally,
   testedSet,
   testOf,
-  type Tally,
   UNMEASURED,
+  wilcoxonP,
 } from "#src/kernel/compare.ts";
 import { type LogEvent, read } from "#src/kernel/log.ts";
-import { lastReports, pairsReported, poolOf, evalHeadroom } from "#src/kernel/reports.ts";
+import { evalHeadroom, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
 import {
   asRecord,
@@ -38,80 +26,61 @@ import {
   type JsonObject,
   type JsonValue,
 } from "#src/meta/json-shape.ts";
+import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { percent } from "#tools/wri/execution.ts";
-import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/clearance.ts";
 import { type SideGap, sideGap } from "#tools/wri/pairs.ts";
+import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
-  bun .claude/skills/comparison-reading/scripts/reading.ts <log.jsonl | campaign folder | campaign name>
-    [--comparison <id>] [--level <n>]
-  bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log | campaign name>...
-
-A campaign's name is read where \`logAcross\` finds it, on this host or another ANA_HOSTS names.
---comparison  this comparison only (its session id, as g-1)
---level       read the step and the A/A at this level, in place of each comparison's own
---zone        one TSV row a comparison that tallied a task, across every log named`;
+  bun .claude/skills/comparison-reading/scripts/reading.ts <log | folder | name> [--comparison <id>] [--level <n>]
+  bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log | name>...`;
 const OPTIONS = { comparison: "text", level: "number", zone: "flag" } as const;
 const APART = ["aside", "short", "disputed", "flagged", "withdrawn"] as const;
 const NOT_RECORDED = "not recorded";
-export const ZONE_HEADER =
+const ZONE_HEADER =
   "campaign\tcomparison\tkind\tepoch\treading\ttasks\tref_none\tref_some\tref_all\tref_valid_share\tuntied_validity\tuntied_objective\ttied\tuntied_share\taa_untied\taa_share";
 
 type Tested = Tally & { readonly p: number };
-
 interface Start {
   readonly data: JsonObject;
   readonly rate: number | null;
 }
-
-/** The test is the tasks its start names at its solves a side, priced at the mean dollars a
- *  finished solve billed before it. Null is unrecorded. */
-interface Cap {
-  readonly dollars: number | null;
-  readonly reserve: number | null;
-  readonly solves: number | null;
-  readonly rate: number | null;
-  readonly cost: number | null;
-  readonly capped: boolean | null;
-}
-
 type Zone = Readonly<
-  Record<"tasks" | "none" | "some" | "all" | "valid" | "solves" | "validity" | "objective" | "tied", number>
+  Record<
+    "tasks" | "none" | "some" | "all" | "valid" | "solves" | "validity" | "code" | "judge" | "tied",
+    number
+  >
 >;
-
-export interface Row {
+interface Row {
   readonly session: string;
   readonly reading: string;
   readonly old: string;
   readonly fresh: string | null;
   readonly level: number;
   readonly solves: number | null;
-  /** The test as tallied, and `unbilled` the same tasks without the bill where the report recorded
-   *  them, else null; null where nothing was tallied. */
   readonly scored:
-    | (Tested & {
-        readonly detectable: number | null | undefined;
-        readonly falseRate: number | null;
-      })
+    | (Tested & { readonly detectable: number | null | undefined; readonly falseRate: number | null })
     | null;
   readonly unbilled: Tested | null;
   readonly frontier: Tested | null;
   readonly retained: Tested | typeof UNMEASURED | null;
   readonly aa: (Tally & { readonly flips: number | null; readonly step: boolean }) | null;
   readonly reverse: number | null;
-  /** A step's wins to spare, or a reading without one's losses short of a step (null where turning
-   *  every loss does not reach one). */
   readonly margin: { readonly spare: number } | { readonly short: number | null } | null;
-  /** On equal margins: the wins a step needs beside the losses read, and the tally with the most
-   *  losses the untied tasks could hold and read a step (null where none). */
   readonly need: {
     readonly losses: number;
     readonly wins: number | null;
     readonly untied: number;
     readonly most: { readonly wins: number; readonly losses: number } | null;
   } | null;
-  readonly cap: Cap;
+  readonly cap: {
+    readonly dollars: number | null;
+    readonly reserve: number | null;
+    readonly solves: number | null;
+    readonly rate: number | null;
+    readonly cost: number | null;
+    readonly capped: boolean | null;
+  };
   readonly room: "none" | "too-hard" | "room";
   readonly tallied: number;
   readonly apart: Readonly<Record<(typeof APART)[number], number>>;
@@ -122,9 +91,12 @@ export interface Row {
   readonly gap: { readonly old: SideGap; readonly fresh: SideGap } | null;
 }
 
-function numbers(value: JsonValue | undefined): readonly number[] | null {
-  return Array.isArray(value) && value.every(isNumber) ? value : null;
-}
+const numbers = (v: JsonValue | undefined) => (Array.isArray(v) && v.every(isNumber) ? v : null);
+const numOrNull = (v: JsonValue | undefined) => (isNumber(v) ? v : null);
+const count = (v: JsonValue | undefined) => (Array.isArray(v) ? v.length : 0);
+const pOf = (p: number) => (p < 0.0001 ? p.toExponential(1) : p.toFixed(4));
+const dollars = (v: number | null) => (v === null ? NOT_RECORDED : `$${v.toFixed(2)}`);
+const share = (part: number, whole: number) => (whole === 0 ? "" : (part / whole).toFixed(2));
 
 function testedIn(value: JsonValue | undefined): Tested | null {
   const set = asRecord(value);
@@ -134,99 +106,74 @@ function testedIn(value: JsonValue | undefined): Tested | null {
     : null;
 }
 
-function count(value: JsonValue | undefined): number {
-  return Array.isArray(value) ? value.length : 0;
-}
-
-function rereadOf(data: JsonObject, level: number): "step" | "no-step" | null {
-  if (!Array.isArray(asRecord(data.scored)?.differences)) return null;
-  return isSignificant(scoresIn(data.scored), level) ? "step" : "no-step";
-}
-
-function aaOf(noise: JsonValue | undefined, level: number): Row["aa"] {
-  const set = asRecord(noise);
-  const differences = numbers(set?.differences);
-  const tested = testedIn(noise);
-  if (set === null || differences === null || tested === null) return null;
-  const { wins, losses, ties } = tested;
-  return {
-    wins,
-    losses,
-    ties,
-    flips: isNumber(set.flips) ? set.flips : null,
-    step: isSignificant(numbers(set.unbilled) ?? differences, level),
-  };
-}
-
-function numberOf(value: JsonValue | undefined): number | null {
-  return isNumber(value) ? value : null;
-}
-
-function capOf(start: Start | undefined, data: JsonObject): Cap {
-  const cap = asRecord(start?.data.cap);
-  const each = numberOf(data.solves);
-  const tasks = Array.isArray(start?.data.tasks) ? start.data.tasks.length : null;
-  const solves = tasks === null || each === null ? null : tasks * each;
-  const rate = start?.rate ?? null;
-  return {
-    dollars: numberOf(cap?.dollars),
-    reserve: numberOf(cap?.reserve),
-    solves,
-    rate,
-    cost: solves === null || rate === null ? null : 2 * solves * rate,
-    capped: isBoolean(data.capped) ? data.capped : null,
-  };
-}
-
-/** How the scores the test read stand from `level` (`tools/wri/clearance.ts`). */
-function nearOf(scores: readonly number[], level: number): Pick<Row, "reverse" | "margin" | "need"> {
-  if (scores.length === 0) return { reverse: null, margin: null, need: null };
-  const losses = scores.filter((one) => one < 0).length;
-  const untied = scores.filter((one) => one !== 0).length;
-  return {
-    reverse: flipP(scores.map((one) => -one)),
-    margin: isSignificant(scores, level)
-      ? { spare: spareOf(scores, level) }
-      : { short: shortOf(scores, level) },
-    need: { losses, wins: equalNeed(losses, level), untied, most: equalMost(untied, level) },
-  };
-}
-
 function rowOf(
   session: string,
   data: JsonObject,
   level: number | null,
   start?: Start,
-): Omit<Row, "epoch" | "zone" | "gap"> {
+): Omit<Row, "zone" | "gap" | "epoch"> {
   const at = level ?? (isNumber(data.level) ? data.level : 0);
   const scored = asRecord(data.scored);
   const tested = testedIn(data.scored);
   const unbilled = numbers(scored?.unbilled);
-  // In an older report the frontier held the test's detectable share and false rate.
   const sized = testedSet(scored, asRecord(data.frontier));
   const detected = sized?.detectable;
-  const retained = data.retained === UNMEASURED ? UNMEASURED : testedIn(data.retained);
+  const scores = tested === null ? [] : scoresIn(data.scored);
+  const losses = scores.filter((o) => o < 0).length;
+  const untied = scores.filter((o) => o !== 0).length;
+  const noiseSet = asRecord(data.noise);
+  const noiseDiffs = numbers(noiseSet?.differences);
+  const noiseTested = testedIn(data.noise);
+  const capObj = asRecord(start?.data.cap);
+  const each = numOrNull(data.solves);
+  const tasks = Array.isArray(start?.data.tasks) ? start.data.tasks.length : null;
+  const solves = tasks === null || each === null ? null : tasks * each;
+  const rate = start?.rate ?? null;
   return {
     session,
     reading: isString(data.reading) ? data.reading : "unknown",
     old: isString(data.old) ? data.old : "",
     fresh: isString(data.fresh) ? data.fresh : null,
     level: at,
-    solves: isNumber(data.solves) ? data.solves : null,
+    solves: each,
     scored:
       tested === null
         ? null
         : {
             ...tested,
             detectable: isNumber(detected) || detected === null ? detected : undefined,
-            falseRate: isNumber(sized?.falseRate) ? sized.falseRate : null,
+            falseRate: numOrNull(sized?.falseRate),
           },
     unbilled: unbilled === null ? null : testOf(unbilled),
     frontier: testedIn(data.frontier),
-    retained,
-    aa: aaOf(data.noise, at),
-    ...nearOf(tested === null ? [] : scoresIn(data.scored), at),
-    cap: capOf(start, data),
+    retained: data.retained === UNMEASURED ? UNMEASURED : testedIn(data.retained),
+    aa:
+      noiseSet === null || noiseDiffs === null || noiseTested === null
+        ? null
+        : {
+            ...noiseTested,
+            flips: numOrNull(noiseSet.flips),
+            step: isSignificant(numbers(noiseSet.unbilled) ?? noiseDiffs, at),
+          },
+    reverse: scores.length === 0 ? null : wilcoxonP(scores.map((o) => -o)),
+    margin:
+      scores.length === 0
+        ? null
+        : isSignificant(scores, at)
+          ? { spare: spareOf(scores, at) }
+          : { short: shortOf(scores, at) },
+    need:
+      scores.length === 0
+        ? null
+        : { losses, wins: equalNeed(losses, at), untied, most: equalMost(untied, at) },
+    cap: {
+      dollars: numOrNull(capObj?.dollars),
+      reserve: numOrNull(capObj?.reserve),
+      solves,
+      rate,
+      cost: solves === null || rate === null ? null : 2 * solves * rate,
+      capped: isBoolean(data.capped) ? data.capped : null,
+    },
     room: evalHeadroom(data),
     tallied: count(data.versions),
     apart: {
@@ -236,7 +183,11 @@ function rowOf(
       flagged: count(data.flagged),
       withdrawn: count(data.withdrawn),
     },
-    reread: rereadOf(data, at),
+    reread: Array.isArray(scored?.differences)
+      ? isSignificant(scoresIn(data.scored), at)
+        ? "step"
+        : "no-step"
+      : null,
     kind: data.fresh === data.starter ? "starter" : "candidate",
   };
 }
@@ -254,7 +205,8 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>):
     valid: 0,
     solves: 0,
     validity: 0,
-    objective: 0,
+    code: 0,
+    judge: 0,
     tied: 0,
   };
   for (const pair of pairs) {
@@ -262,14 +214,12 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>):
     zone.valid += valid;
     zone.solves += pair.old.length;
     zone[valid === 0 ? "none" : valid === pair.old.length ? "all" : "some"] += 1;
-    zone[carriedBy(pointsOf(pair)) ?? "tied"] += 1;
+    zone[carriedBy(pair) ?? "tied"] += 1;
   }
   return { zone, gap };
 }
 
-export function rowsOf(events: readonly LogEvent[], level: number | null, only: string | null): Row[] {
-  // The rate admission prices a test at on the log up to each start (`billedRate`), with the log's
-  // solves folded once instead of once a comparison.
+function rowsOf(events: readonly LogEvent[], level: number | null, only: string | null): Row[] {
   const solves = ended(solvesIn(events));
   const starts = new Map(
     events.flatMap(({ kind, data }, at): [string, Start][] =>
@@ -289,148 +239,78 @@ export function rowsOf(events: readonly LogEvent[], level: number | null, only: 
     }));
 }
 
-function pOf(p: number): string {
-  return p < 0.0001 ? p.toExponential(1) : p.toFixed(4);
+function sideLine({ ratio, atBest, read: gave, unread }: SideGap): string {
+  const left = unread === 0 ? "" : `, ${String(unread)} unread`;
+  return ratio === null
+    ? `nothing read${left}`
+    : `${ratio.toFixed(2)} x best, at it on ${String(atBest)} of ${String(gave)} tasks${left}`;
 }
 
-function rereadLine({ reading, reread, level, scored }: Row): string {
-  if (reread === null) {
-    const alone =
-      scored === null
-        ? ""
-        : `; its full score alone ${scored.p <= level ? "clears" : "does not clear"} ${String(level)}`;
-    return `  read again: the report holds no frontier with its unbilled scores to read the step on${alone}`;
-  }
-  const agrees = reread === reading;
-  return `  read again at ${String(level)} (stepOf, frontier and retained together): ${reread}${agrees ? ", as recorded" : `, where the report recorded ${reading}`}`;
-}
-
-function dollars(value: number | null): string {
-  return value === null ? NOT_RECORDED : `$${value.toFixed(2)}`;
-}
-
-function marginOf(margin: Row["margin"]): string {
-  if (margin === null) return "";
-  if ("spare" in margin) return `a step with ${String(margin.spare)} of its largest wins to spare`;
-  if (margin.short === null) return "no step with every loss turned to a win";
-  return `${String(margin.short)} of its largest losses turned to wins read a step`;
-}
-
-function nearLines({ reverse, margin, need, cap, level }: Row): string[] {
-  const losses = (n: number) => `${String(n)} ${n === 1 ? "loss" : "losses"}`;
-  const most =
-    need?.most === null || need === null
-      ? `${String(need?.untied)} untied tasks read no step even all won`
-      : `${String(need.untied)} untied tasks read a step at most at ${String(need.most.wins)}-${String(need.most.losses)}`;
-  const near =
-    reverse === null || need === null
-      ? []
-      : [
-          `  p read for the reference ${pOf(reverse)}; at ${String(level)}, ${marginOf(margin)}; on equal margins ${losses(need.losses)} need ${need.wins === null ? "more wins than any tally holds" : `${String(need.wins)} wins`}, and ${most}`,
-        ];
-  const capSummary =
-    cap.dollars === null
-      ? "no cap recorded"
-      : `cap ${dollars(cap.dollars)}${cap.reserve === null ? "" : ` (reserve ${dollars(cap.reserve)} per solve)`}`;
-  const test =
-    cap.solves === null
-      ? "test rollouts not recorded"
-      : `test (${String(cap.solves)} rollouts per arm at ${dollars(cap.rate)} per prior solve) estimated at ${dollars(cap.cost)}`;
-  return [
-    ...near,
-    `  ${capSummary}; ${test}; capped ${cap.capped === null ? NOT_RECORDED : cap.capped ? "yes" : "no"}`,
-  ];
-}
-
-function testLines({ scored, unbilled, frontier, retained }: Row): string[] {
-  if (scored === null) return ["  no tasks scored (no statistical test)"];
-  const untied = scored.wins + scored.losses;
+function rowLines(row: Row, called: Called): string[] {
+  const apart = APART.flatMap((k) => (row.apart[k] === 0 ? [] : [`${String(row.apart[k])} ${k}`]));
+  const { scored, unbilled, frontier, retained, aa, reverse, margin, need, cap, level, zone, gap } = row;
   const retainedSummary =
     retained === UNMEASURED
       ? UNMEASURED
       : retained === null
         ? "none"
         : `${formatTally(retained)} p=${pOf(retained.p)}`;
+  const marginText =
+    margin === null
+      ? ""
+      : "spare" in margin
+        ? `a step with ${String(margin.spare)} of its largest wins to spare`
+        : margin.short === null
+          ? "no step with every loss turned to a win"
+          : `${String(margin.short)} of its largest losses turned to wins read a step`;
+  const most =
+    need?.most === null || need === null
+      ? `${String(need?.untied)} untied tasks read no step even all won`
+      : `${String(need.untied)} untied tasks read a step at most at ${String(need.most.wins)}-${String(need.most.losses)}`;
+  const rereadLine =
+    row.reread === null
+      ? `  read again: the report holds no frontier with its unbilled scores to read the step on${scored === null ? "" : `; its full score alone ${scored.p <= level ? "clears" : "does not clear"} ${String(level)}`}`
+      : `  read again at ${String(level)} (stepOf, frontier and retained together): ${row.reread}${row.reread === row.reading ? ", as recorded" : `, where the report recorded ${row.reading}`}`;
   return [
-    `  scored ${formatTally(scored)} p=${pOf(scored.p)}, ${String(untied)} untied${unbilled === null ? "" : `; unbilled ${formatTally(unbilled)} p=${pOf(unbilled.p)}`}`,
-    `  80% power detectable win share: ${scored.detectable === undefined ? NOT_RECORDED : percent(scored.detectable)}; estimated false-positive rate: ${scored.falseRate === null ? NOT_RECORDED : `${(100 * scored.falseRate).toFixed(1)}%`}`,
-    `  frontier ${frontier === null ? "none" : `${formatTally(frontier)} p=${pOf(frontier.p)}`}; retained ${retainedSummary}`,
-  ];
-}
-
-function share(part: number, whole: number): string {
-  return whole === 0 ? "" : (part / whole).toFixed(2);
-}
-
-function sideLine({ ratio, atBest, read: gave, unread }: SideGap): string {
-  const left = unread === 0 ? "" : `, ${String(unread)} unread`;
-  if (ratio === null) return `nothing read${left}`;
-  return `${ratio.toFixed(2)} x best, at it on ${String(atBest)} of ${String(gave)} tasks${left}`;
-}
-
-function pairedLines({ zone, gap }: Row): string[] {
-  return [
-    ...(zone === null
-      ? []
+    `${row.session}  ${row.reading}  ${row.fresh === null ? "no candidate" : called(row.fresh)} vs ${called(row.old)}, ${row.solves === null ? "?" : String(row.solves)} rollouts per arm, alpha=${String(level)}`,
+    ...(scored === null
+      ? ["  no tasks scored (no statistical test)"]
       : [
-          `  zone: reference none/some/every ${String(zone.none)}/${String(zone.some)}/${String(zone.all)} of ${String(zone.tasks)}, valid share ${share(zone.valid, zone.solves)}; untied by validity ${String(zone.validity)}, by objective ${String(zone.objective)}, tied ${String(zone.tied)}`,
+          `  scored ${formatTally(scored)} p=${pOf(scored.p)}, ${String(scored.wins + scored.losses)} untied${unbilled === null ? "" : `; unbilled ${formatTally(unbilled)} p=${pOf(unbilled.p)}`}`,
+          `  80% power detectable win share: ${scored.detectable === undefined ? NOT_RECORDED : percent(scored.detectable)}; estimated false-positive rate: ${scored.falseRate === null ? NOT_RECORDED : `${(100 * scored.falseRate).toFixed(1)}%`}`,
+          `  frontier ${frontier === null ? "none" : `${formatTally(frontier)} p=${pOf(frontier.p)}`}; retained ${retainedSummary}`,
         ]),
-    ...(gap === null ? [] : [`  gap: reference ${sideLine(gap.old)} | candidate ${sideLine(gap.fresh)}`]),
-  ];
-}
-
-export function zoneRows(campaign: string, events: readonly LogEvent[]): string[][] {
-  return rowsOf(events, null, null).flatMap(({ session, kind, epoch, reading, zone: z, aa }) => {
-    if (z === null) return [];
-    const aaUntied = aa === null ? null : aa.wins + aa.losses;
-    const meta = [campaign, session, kind, String(epoch), reading === "unknown" ? "" : reading];
-    const counts = [z.tasks, z.none, z.some, z.all].map(String);
-    const untied = [z.validity, z.objective, z.tied].map(String);
-    const aaCols =
-      aa === null || aaUntied === null ? ["", ""] : [String(aaUntied), share(aaUntied, aaUntied + aa.ties)];
-    return [
-      [
-        ...meta,
-        ...counts,
-        share(z.valid, z.solves),
-        ...untied,
-        share(z.validity + z.objective, z.tasks),
-        ...aaCols,
-      ],
-    ];
-  });
-}
-
-function rowLines(row: Row, called: Called): string[] {
-  const apart = APART.flatMap((kind) =>
-    row.apart[kind] === 0 ? [] : [`${String(row.apart[kind])} ${kind}`],
-  );
-  const aa = row.aa;
-  return [
-    `${row.session}  ${row.reading}  ${row.fresh === null ? "no candidate" : called(row.fresh)} vs ${called(row.old)}, ${row.solves === null ? "?" : String(row.solves)} rollouts per arm, alpha=${String(row.level)}`,
-    ...testLines(row),
     aa === null
       ? "  A/A: not recorded"
       : `  A/A ${formatTally(aa)}${aa.wins + aa.losses === 0 && aa.ties > 0 ? " (all tasks tied)" : ""}, flip rate ${percent(aa.flips)}, ${aa.step ? "false positive" : "no false positive"}`,
-    ...nearLines(row),
-    ...pairedLines(row),
+    ...(reverse === null || need === null
+      ? []
+      : [
+          `  p read for the reference ${pOf(reverse)}; at ${String(level)}, ${marginText}; on equal margins ${String(need.losses)} ${need.losses === 1 ? "loss" : "losses"} need ${need.wins === null ? "more wins than any tally holds" : `${String(need.wins)} wins`}, and ${most}`,
+        ]),
+    `  ${cap.dollars === null ? "no cap recorded" : `cap ${dollars(cap.dollars)}${cap.reserve === null ? "" : ` (reserve ${dollars(cap.reserve)} per solve)`}`}; ${cap.solves === null ? "test rollouts not recorded" : `test (${String(cap.solves)} rollouts per arm at ${dollars(cap.rate)} per prior solve) estimated at ${dollars(cap.cost)}`}; capped ${cap.capped === null ? NOT_RECORDED : cap.capped ? "yes" : "no"}`,
+    ...(zone === null
+      ? []
+      : [
+          `  zone: reference none/some/every ${String(zone.none)}/${String(zone.some)}/${String(zone.all)} of ${String(zone.tasks)}, valid share ${share(zone.valid, zone.solves)}; untied by validity ${String(zone.validity)}, by code items ${String(zone.code)}, by judged criteria ${String(zone.judge)}, tied ${String(zone.tied)}`,
+        ]),
+    ...(gap === null ? [] : [`  gap: reference ${sideLine(gap.old)} | candidate ${sideLine(gap.fresh)}`]),
     `  reference headroom: ${row.room}; ${String(row.tallied)} scored${apart.length === 0 ? "" : `, ${apart.join(", ")}`}`,
-    rereadLine(row),
+    rereadLine,
   ];
 }
 
-function summaryLine(rows: readonly Row[]): string {
+export function readingLines(events: readonly LogEvent[], rows = rowsOf(events, null, null)): string[] {
+  const called = calledBy(namesOf(events));
   const words = new Map<string, number>();
   for (const { reading } of rows) words.set(reading, (words.get(reading) ?? 0) + 1);
   const said = [...words].map(([word, n]) => `${String(n)} ${word}`).join(", ");
   const aaSteps = rows.filter(({ aa }) => aa?.step === true).length;
   const otherwise = rows.filter(({ reread, reading }) => reread !== null && reread !== reading).length;
-  return `${String(rows.length)} comparisons reported${rows.length === 0 ? "" : `: ${said}`}; ${String(aaSteps)} A/A read a step; ${String(otherwise)} read otherwise by this tree's stepOf`;
-}
-
-export function readingLines(events: readonly LogEvent[], rows = rowsOf(events, null, null)): string[] {
-  const called = calledBy(namesOf(events));
-  return [summaryLine(rows), ...rows.flatMap((row) => rowLines(row, called))];
+  return [
+    `${String(rows.length)} comparisons reported${rows.length === 0 ? "" : `: ${said}`}; ${String(aaSteps)} A/A read a step; ${String(otherwise)} read otherwise by this tree's stepOf`,
+    ...rows.flatMap((row) => rowLines(row, called)),
+  ];
 }
 
 if (import.meta.main) {
@@ -440,16 +320,39 @@ if (import.meta.main) {
       if (args.flag("zone")) {
         console.log(ZONE_HEADER);
         for (const { name, path } of await namedLogs(args.positionals)) {
-          for (const row of zoneRows(name, read(path))) console.log(row.join("\t"));
+          for (const { session, kind, epoch, reading, zone: z, aa } of rowsOf(read(path), null, null)) {
+            if (z === null) continue;
+            const aaUntied = aa === null ? null : aa.wins + aa.losses;
+            console.log(
+              [
+                name,
+                session,
+                kind,
+                String(epoch),
+                reading === "unknown" ? "" : reading,
+                String(z.tasks),
+                String(z.none),
+                String(z.some),
+                String(z.all),
+                share(z.valid, z.solves),
+                String(z.validity),
+                String(z.code + z.judge),
+                String(z.tied),
+                share(z.validity + z.code + z.judge, z.tasks),
+                ...(aa === null || aaUntied === null
+                  ? ["", ""]
+                  : [String(aaUntied), share(aaUntied, aaUntied + aa.ties)]),
+              ].join("\t"),
+            );
+          }
         }
         return;
       }
       if (args.positionals.length > 1) args.die("one log or campaign name, or several with --zone");
       const level = args.number("level");
       if (level !== null && !(level > 0 && level < 1)) args.die("--level must be a number between 0 and 1");
-      const named = args.positionals[0] ?? "";
-      const events = read(await logAcross(named));
       const only = args.value("comparison");
+      const events = read(await logAcross(args.positionals[0] ?? ""));
       const rows = rowsOf(events, level, only);
       if (only !== null && rows.length === 0) {
         throw new CommandFailure(`no comparison ${only} reported in this log`);

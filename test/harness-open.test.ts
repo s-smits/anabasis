@@ -1,6 +1,3 @@
-// A Built Harness opened for a solve: its guide, its selection of pi's coding tools and its tool
-// tree, named by one digest. The host reads three things under a harness and builds or runs
-// nothing from its files, so a harness written before the tool module went keeps its name.
 import { afterAll, describe, expect, it } from "bun:test";
 import { copyHarness, stagedState } from "../src/builder/store.ts";
 import {
@@ -23,7 +20,6 @@ import { writeHarness } from "./helpers/write-harness.ts";
 const scratchRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-harness-open-")));
 const GUIDE = "Use the checker.\n";
 const PLAIN = { spec: { presets: ["bash"], tools: [] }, guide: GUIDE };
-/** The module `agent/tools.ts` held in every harness that declared no tool, as the Starter wrote it. */
 const NO_TOOLS = `import type { DomainHarnessFactory } from "@ana/agent-bundle";
 
 export const createDomainHarness: DomainHarnessFactory = () => ({
@@ -46,8 +42,6 @@ describe("opening a harness", () => {
     );
     expect(opened).toMatchObject({ presets: ["read", "bash"], guide: GUIDE, toolTree: null });
     expect((await openHarness(written("unguided", { spec: PLAIN.spec }))).guide).toBeNull();
-    // Some kept harnesses on record declare a tool. One is refused by the names it declares,
-    // whatever their kind.
     const declares = written("declares", {
       ...PLAIN,
       spec: {
@@ -69,22 +63,18 @@ describe("opening a harness", () => {
   });
 
   it("names a harness without a tool as the opener that bundled its tool module named it", async () => {
-    // Read from an older opener, which bundled `agent/tools.ts` into the digest: a condition on
-    // record names its harness by these, so a harness kept then is the same one now.
     expect((await openHarness(written("named"))).digest).toBe(
       "a3cd175d636a164ed528a48a80b67368f3caf7c68dd147340980dbd35dfa1c6b",
     );
     expect((await openHarness(written("named-unguided", { spec: { presets: [], tools: [] } }))).digest).toBe(
       "5da9068884e8cdb2911092a1026f8c31c74e43a5aad614db36a91cae4d3c26ef",
     );
-    // The file such a harness still holds is read by nobody, so it names the same harness.
     const kept = written("named-with-module");
     writeFileSync(join(kept, "agent", "tools.ts"), NO_TOOLS);
     expect((await openHarness(kept)).digest).toBe((await openHarness(join(scratchRoot, "named"))).digest);
   });
 
   it("refuses a guide or a spec that links outside the harness", async () => {
-    // Either would be read by the host, outside every wall, and handed to the solver.
     const secret = join(scratchRoot, "host-secret.txt");
     writeFileSync(secret, '{ "presets": ["bash"], "tools": [] }');
     const guide = written("linked-guide");
@@ -102,18 +92,14 @@ describe("opening a harness", () => {
     const bin = join(dir, ".toolchain", "bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho one\n");
-    // A link back up the tree, as a v1 state's node_modules links into its run: listed, not entered.
     symlinkSync("..", join(bin, "loop"));
     const digests = [(await openHarness(dir)).digest];
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho two\n");
     digests.push((await openHarness(dir)).digest);
     chmodSync(join(bin, "tool"), 0o755);
-    // Its times in whole seconds, as `tar` and `cp -p` leave them.
     const then = new Date("2026-10-01T00:00:00Z");
     utimesSync(join(bin, "tool"), then, then);
     digests.push((await openHarness(dir)).digest);
-    // A same-size rewrite with its modification time set back must change the tree's stamp; the wait
-    // puts the change time past the file system's coarse clock.
     const settled = statSync(join(bin, "tool")).ctimeMs + 20;
     while (Date.now() < settled) await Bun.sleep(5);
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho six\n");
@@ -121,13 +107,10 @@ describe("opening a harness", () => {
     digests.push((await openHarness(dir)).digest);
     expect(new Set(digests).size).toBe(4);
     expect(digests[3]).toBe((await openHarness(dir)).digest);
-    // A harness with a tool tree is another harness than the same one without.
     expect(digests).not.toContain((await openHarness(written("treeless"))).digest);
   });
 
   it("leaves the bytecode caches a run of its Python programs writes out of its digest, and a sourceless .pyc in", async () => {
-    // Running programs can leave `__pycache__` in kept states, and states differing from the practised
-    // one by caches alone must not read as unpractised.
     const dir = written("bytecode");
     const lib = join(dir, ".toolchain", "lib");
     mkdirSync(join(lib, "deeper"), { recursive: true });
@@ -142,7 +125,6 @@ describe("opening a harness", () => {
       writeFileSync(join(at, "__pycache__", name), "bytecode");
     }
     expect((await openHarness(dir)).digest).toBe(clean);
-    // Python imports a `.pyc` outside `__pycache__` with no source beside it: it is code.
     writeFileSync(join(lib, "sourceless.pyc"), "bytecode");
     expect((await openHarness(dir)).digest).not.toBe(clean);
   });
@@ -152,7 +134,6 @@ describe("opening a harness", () => {
     const source = join(root, "source");
     writeHarness(source, { ...PLAIN, programs: { fit: "#!/bin/sh\necho fitted\n" } });
     const original = await openHarness(source);
-    // A kept state's programs lie in a tree beside it, linked as `.toolchain`.
     const states = join(root, "states");
     const keptTree = join(states, "tree-one");
     cpSync(join(source, ".toolchain"), keptTree, { recursive: true });

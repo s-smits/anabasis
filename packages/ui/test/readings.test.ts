@@ -154,9 +154,10 @@ describe("what carried a comparison's wins", () => {
     const { answer } = await ask("campaign", { key: KEY }, "default");
     const reported = answer.comparisons.filter((bar) => bar.tally !== null && bar.carried !== null);
     expect(reported.length).toBeGreaterThan(0);
-    const sum = ({ validity, objective }: { validity: number; objective: number }) => validity + objective;
+    const sum = ({ validity, code, judge }: { validity: number; code: number; judge: number }) =>
+      validity + code + judge;
     for (const bar of reported) {
-      const none = { validity: 0, objective: 0 };
+      const none = { validity: 0, code: 0, judge: 0 };
       expect({ id: bar.id, won: sum(bar.carried?.won ?? none) }).toEqual({
         id: bar.id,
         won: bar.tally?.wins ?? -1,
@@ -310,6 +311,33 @@ describe("the rulings and the endings each tier may see", () => {
     expect((await ask("campaign", { key }, "exam", root)).answer.row.ending?.why).toContain(marker);
   });
 
+  test("renders flagged solve endings in both tiers while withholding the reason in the default tier", async () => {
+    const { root, dir } = copy();
+    const leak = "flagged-secret-7731";
+    const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
+    const line = (at: string, kind: string, data: JsonObject) => `${JSON.stringify({ at, kind, data })}\n`;
+    appendFileSync(
+      join(dir, "log.jsonl"),
+      [
+        line("2026-09-29T06:00:00.000Z", "solve.started", {
+          solve: "s-flagged-1",
+          task: "t-flag",
+          harness: "h-1",
+          condition: "c-1",
+        }),
+        line("2026-09-29T06:00:05.000Z", "solve.finished", {
+          solve: "s-flagged-1",
+          ending: { outcome: "flagged", reason: `flagged because ${leak}` },
+        }),
+      ].join(""),
+    );
+    const hidden = await ask("solve", { key, id: "s-flagged-1" }, "default", root);
+    expect(hidden.answer.solve.ending).toMatchObject({ outcome: "flagged" });
+    expect(hidden.text).not.toContain(leak);
+    const shown = await ask("solve", { key, id: "s-flagged-1" }, "exam", root);
+    expect(shown.answer.solve.ending).toEqual({ outcome: "flagged", reason: `flagged because ${leak}` });
+  });
+
   test("withholds exam.revised rationale in the default tier while showing revision events and checker rows", async () => {
     const { root, dir } = copy();
     const checkMarker = "check-quartz-9191";
@@ -342,7 +370,6 @@ describe("the rulings and the endings each tier may see", () => {
     expect(campDefault.answer.nextMove?.why).not.toContain(checkMarker);
     const campExam = await ask("campaign", { key }, "exam", root);
     expect(campExam.answer.row.ending?.why).toContain(checkMarker);
-    expect(campExam.answer.nextMove?.why).toContain(checkMarker);
 
     const logDefault = await ask("log", { key }, "default", root);
     expect(logDefault.text.includes(checkMarker)).toBe(false);
@@ -560,10 +587,10 @@ describe("where each task and harness stands", () => {
     const { rows } = (await ask("tasks", { key: KEY }, "default")).answer;
     const placed = (place: string) =>
       rows.filter(({ draw }) => draw?.place === place).map(({ version }) => version);
-    expect([placed("frontier"), placed("doubted")].map((each) => each.toSorted())).toEqual(
-      [pool.frontier, pool.doubted].map((each) => each.toSorted()),
+    expect([placed("frontier"), placed("awaitingReview")].map((each) => each.toSorted())).toEqual(
+      [pool.frontier, pool.awaitingReview].map((each) => each.toSorted()),
     );
-    expect(placed("doubted").length).toBeGreaterThan(0);
+    expect(placed("awaitingReview").length).toBeGreaterThan(0);
     expect(rows.filter(({ state }) => state !== "held").every(({ draw }) => draw === null)).toBe(true);
     const { harnesses } = (await ask("campaign", { key: KEY }, "default")).answer;
     expect(harnesses.map(({ by }) => by).filter((by) => by === "starter")).toEqual(["starter"]);

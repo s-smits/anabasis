@@ -1,10 +1,3 @@
-// A stand-in for the Claude Code binary, run by the Agent SDK as `pathToClaudeCodeExecutable`. It
-// records its launch (arguments, environment, cwd and every line the SDK writes) in
-// `$HOME/launch.jsonl`, answers control requests with an empty success and prompts with the stream in
-// `$HOME/replay.jsonl`; HOME is the one variable a test can set through the backend. Its nth
-// `get_usage` is answered by the nth line of `$HOME/usage.jsonl`: `{"error": "<why>"}` refuses it,
-// `{"silent": true}` leaves it unanswered. Where `$HOME/outlive` exists it keeps writing under
-// `$HOME/Library` until a second after its input closed, as Claude Code outlives its query's close.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -27,8 +20,6 @@ if (existsSync(join(home, "outlive"))) {
   process.stdin.on("end", () => setTimeout(() => clearInterval(writing), 1000));
 }
 
-/** The scripted answer to this launch's next usage request, an empty success where none is left,
- *  or null where the script leaves it unanswered. */
 function usage(): { subtype: "success"; response: unknown } | { subtype: "error"; error: string } | null {
   const script = join(home, "usage.jsonl");
   const line = existsSync(script) ? readFileSync(script, "utf8").split("\n")[usages++] : undefined;
@@ -43,7 +34,6 @@ function usage(): { subtype: "success"; response: unknown } | { subtype: "error"
     : { subtype: "error", error: read.error };
 }
 
-/** Each line names the launch that wrote it: one a test has ended may still be writing. */
 function record(entry: { stdin: Sent } | { argv: string[]; env: NodeJS.ProcessEnv; cwd: string }): void {
   appendFileSync(launch, `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
 }

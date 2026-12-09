@@ -1,27 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Mutation oracle for a commit-r pass (step 8): syntactic mutants of high-importance owner files,
- * run against named suites that must first pass unmutated, recording which suites kill each. `list`
- * counts mutants per file. `run` appends one JSON line per mutant to `--out`, skipping recorded
- * ones so an interrupted run resumes; mutants spread over the check places (`checkPlaces`,
- * `tools/runs/host-config.ts`), one worker a slot on its own copy of the tree (`<out>.clone-<k>`,
- * or `--clones <prefix>`), running `bun test --bail`, or at the one place `ANA_CHECK_HOST` names
- * (this machine for `here`) or this machine where no host is listed; `--fleet` spreads over every
- * listed host whatever `ANA_CHECK_HOST` says (`fleetPlaces`) and `--local N` adds N slots here.
- * `--jobs N` caps workers. Each place first runs every suite unmutated: a suite that fails there
- * reads `null` there, and a place where none passes takes no mutants; a suite run here that starts
- * no process reads `false`, unrun, for a mutant on a line its coverage shows it never runs. Under
- * `--stop-at-kill` a mutant tries first the suites that killed on its file, most per run and per
- * millisecond first, then the suites not yet run on it in the caller's order, then the rest. A place
- * that gives no verdict hands its mutant back and takes no more; `--until` stops taking mutants at that time. A run with
- * no pass, fail or bail count, or one past its wall (`--timeout`, at most ten times the suite's
- * unmutated time plus 30 s), records `null` rather than a kill. `report` tabulates per-file kills
- * across `--old` and the other suites (or solo `killed / answered / survived / unread` counts, an unkilled
- * mutant being answered when a row of `answered-survivors.tsv` under the working directory names
- * it; an unkilled row whose ID names no current mutant reads unread), `--survivors` prints unanswered
- * surviving IDs, then the unread ones a rerun must bring to a verdict, and both exit 1 while an
- * unanswered survivor or unread mutant stands or a ledger row matches no line of its file.
- */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   appendFileSync,
@@ -62,7 +39,6 @@ interface Mutant {
   readonly end: number;
   readonly text: string;
 }
-
 interface Result {
   readonly id: string;
   readonly file: string;
@@ -70,14 +46,12 @@ interface Result {
   readonly label: string;
   readonly killed: Record<string, boolean | null>;
 }
-
 export interface Job {
   readonly file: string;
   readonly out: string;
   readonly suites: Readonly<Record<string, readonly string[]>>;
   readonly ids?: ReadonlySet<string>;
 }
-
 export interface Settings {
   readonly fleet: boolean;
   readonly jobs: number | undefined;
@@ -87,7 +61,6 @@ export interface Settings {
   readonly deadline: number;
   readonly clones: string;
 }
-
 interface Worker {
   readonly place: Place;
   readonly clone: string;
@@ -107,23 +80,23 @@ const SWAPS = new Map([
   ["-", "+"],
   ["??", "&&"],
 ]);
+const VERDICT = /\n *\d+ (pass|fail)|\nBailed out after \d+ failures?/u;
+const SPAWNS =
+  /\b(?:Bun\.spawn|Bun\.spawnSync|spawnSync|spawnTextSync|execTextSync|execFileSync|capturedSpawn|runSync|runCaptured|runTextSync|capturedExecPath|child_process)\b/u;
+export const LEDGER = ".claude/skills/mutation-testing/answered-survivors.tsv";
+const ANSWERED_SHARE = 0.1;
 
-const isConsoleCall = (node: ts.Node) =>
-  ts.isCallExpression(node) &&
-  ts.isPropertyAccessExpression(node.expression) &&
-  ts.isIdentifier(node.expression.expression) &&
-  node.expression.expression.text === "console";
-
-/** A node no mutant touches: types, imports, template text, and console logging (arid nodes). */
 const inert = (node: ts.Node) =>
   ts.isTypeNode(node) ||
   ts.isImportDeclaration(node) ||
   ts.isTemplateExpression(node) ||
   ts.isInterfaceDeclaration(node) ||
   ts.isTypeAliasDeclaration(node) ||
-  isConsoleCall(node);
+  (ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === "console");
 
-/** Each replacement one node offers: an operator, a negation, a literal, an `if`, a `?:`, or a row of a table of `code` rows. */
 function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
   const at = (one: ts.Node) => one.getStart(tree);
   const text = (one: ts.Node) => one.getText(tree);
@@ -147,31 +120,33 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   }
   if (ts.isIfStatement(node)) return [[at(node), node.getEnd(), ";", "delete if"]];
   if (ts.isConditionalExpression(node)) {
-    const swapped = `(${text(node.condition)}) ? (${text(node.whenFalse)}) : (${text(node.whenTrue)})`;
-    return [[at(node), node.getEnd(), swapped, "swap ?:"]];
+    return [
+      [
+        at(node),
+        node.getEnd(),
+        `(${text(node.condition)}) ? (${text(node.whenFalse)}) : (${text(node.whenTrue)})`,
+        "swap ?:",
+      ],
+    ];
   }
   const rows = ts.isArrayLiteralExpression(node) ? node.elements : [];
   const row = (one: ts.Expression) =>
     ts.isObjectLiteralExpression(one) && one.properties.some((each) => each.name?.getText(tree) === "code");
   if (rows.length < 3 || !rows.every(row)) return [];
-  return rows.flatMap((one, index): [number, number, string, string][] => {
-    const next = rows[index + 1];
+  return rows.flatMap((one, i): [number, number, string, string][] => {
+    const next = rows[i + 1];
     const deleted: [number, number, string, string] = [
       at(one),
       one.getEnd(),
       '{ code: "deleted", move: () => null }',
-      `delete row ${String(index)}`,
+      `delete row ${String(i)}`,
     ];
-    if (next === undefined) return [deleted];
-    return [
-      deleted,
-      [
-        at(one),
-        next.getEnd(),
-        `${text(next)}, ${text(one)}`,
-        `swap rows ${String(index)},${String(index + 1)}`,
-      ],
-    ];
+    return next === undefined
+      ? [deleted]
+      : [
+          deleted,
+          [at(one), next.getEnd(), `${text(next)}, ${text(one)}`, `swap rows ${String(i)},${String(i + 1)}`],
+        ];
   });
 }
 
@@ -198,7 +173,6 @@ export function mutantsOf(root: string, file: string): Mutant[] {
 
 const linesOf = (path: string) =>
   existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
-
 // SAFETY: every line of a results file is one `runMutants` appended, a `Result`.
 export const resultsOf = (path: string) => linesOf(path).map((line) => JSON.parse(line) as Result);
 
@@ -207,8 +181,6 @@ export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" 
   if (verdicts.includes(true)) return "killed";
   return verdicts.length > 0 && verdicts.every((one) => one === false) ? "survived" : "unread";
 }
-
-export const LEDGER = ".claude/skills/mutation-testing/answered-survivors.tsv";
 
 export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
   const rows = new Set(ledger.split("\n").map((row) => row.split("\t").slice(0, 3).join("\t")));
@@ -268,7 +240,6 @@ function workersFor(root: string, settings: Settings): { places: Place[]; worker
   return { places, workers };
 }
 
-const VERDICT = /\n *\d+ (pass|fail)|\nBailed out after \d+ failures?/u;
 const exact = (path: string) => (/^\.{0,2}\//u.test(path) ? path : `./${path}`);
 
 async function verdict(
@@ -277,10 +248,16 @@ async function verdict(
   seconds: number,
   flags: readonly string[] = [],
 ) {
-  const wall = `--timeout=${String(PER_TEST_WALL_MS)}`;
-  const argv = ["bun", "test", "--bail", "--max-concurrency=4", wall, ...flags, ...paths.map(exact)];
+  const argv = [
+    "bun",
+    "test",
+    "--bail",
+    "--max-concurrency=4",
+    `--timeout=${String(PER_TEST_WALL_MS)}`,
+    ...flags,
+    ...paths.map(exact),
+  ];
   const ran = await runCaptured(argv, {
-    group: true,
     cwd: worker.clone,
     env: worker.away
       ? { ...Bun.env, ...placeEnv(worker.place), ANA_RUNNER_WALL: String(seconds) }
@@ -292,14 +269,11 @@ async function verdict(
   return VERDICT.test(ran.stdout + ran.stderr) ? ran.exitCode !== 0 : null;
 }
 
-const SPAWNS =
-  /\b(?:Bun\.spawn|Bun\.spawnSync|spawnSync|spawnTextSync|execTextSync|execFileSync|capturedSpawn|runSync|runCaptured|runTextSync|capturedExecPath|child_process)\b/u;
-
 const spawns = (root: string, paths: readonly string[]) =>
   paths
     .flatMap((path) => [
       path,
-      ...[...within(root, path, Number.POSITIVE_INFINITY)].filter((file) => file.startsWith("test/")),
+      ...[...within(root, path, Number.POSITIVE_INFINITY)].filter((f) => f.startsWith("test/")),
     ])
     .some((file) => existsSync(join(root, file)) && SPAWNS.test(readFileSync(join(root, file), "utf8")));
 
@@ -374,8 +348,12 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   let read = 0;
   const { unrun, refused } = await spread(places, tasks, {
     qualify: async ({ place }) => {
-      const seats = workers.filter((one) => one.place === place);
-      const { times, failed } = await baseline(seats, suites, settings.seconds, idle);
+      const { times, failed } = await baseline(
+        workers.filter((w) => w.place === place),
+        suites,
+        settings.seconds,
+        idle,
+      );
       took.set(place, times);
       if (failed.length === suites.size) return failed[0] ?? null;
       for (const why of failed) console.error(`${why}; ${place.remote ?? "here"} skips it`);
@@ -385,18 +363,17 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     run: async ({ mutant, job }, { place, index }) => {
       const worker = workers[index];
       if (worker === undefined) throw new Error(`no copy for seat ${String(index)}`);
-      const path = join(worker.clone, mutant.file);
-      const original = originals.get(mutant.file) ?? "";
+      const [path, original] = [join(worker.clone, mutant.file), originals.get(mutant.file) ?? ""];
       writeFileSync(path, original.slice(0, mutant.start) + mutant.text + original.slice(mutant.end));
       const killed: Record<string, boolean | null> = Object.fromEntries(
-        Object.keys(job.suites).map((name) => [name, null]),
+        Object.keys(job.suites).map((n) => [n, null]),
       );
-      const yieldOf = (name: string) => yields.get(`${mutant.file}\0${name}`) ?? { runs: 0, kills: 0 };
-      const odds = (name: string) => {
-        const { runs, kills } = yieldOf(name);
-        return (kills + 0.1) / ((runs + 1) * Math.max(50, took.get(place)?.get(name) ?? 0));
+      const yieldOf = (n: string) => yields.get(`${mutant.file}\0${n}`) ?? { runs: 0, kills: 0 };
+      const odds = (n: string) => {
+        const { runs, kills } = yieldOf(n);
+        return (kills + 0.1) / ((runs + 1) * Math.max(50, took.get(place)?.get(n) ?? 0));
       };
-      const rank = (name: string) => (yieldOf(name).kills > 0 ? 0 : yieldOf(name).runs === 0 ? 1 : 2);
+      const rank = (n: string) => (yieldOf(n).kills > 0 ? 0 : yieldOf(n).runs === 0 ? 1 : 2);
       const order = Object.entries(job.suites).toSorted(([a], [b]) =>
         settings.stopAtKill ? rank(a) - rank(b) || (rank(a) === 0 ? odds(b) - odds(a) : 0) : 0,
       );
@@ -404,9 +381,12 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         for (const [name, paths] of order) {
           const ms = took.get(place)?.get(name) ?? null;
           const stopped = ms === null || (settings.stopAtKill && Object.values(killed).includes(true));
-          const wall = Math.min(settings.seconds, 30 + Math.ceil((ms ?? 0) / 100));
           const unreached = idle.get(name)?.get(mutant.file)?.has(mutant.line) === true;
-          const said = stopped ? null : unreached ? false : await verdict(worker, paths, wall);
+          const said = stopped
+            ? null
+            : unreached
+              ? false
+              : await verdict(worker, paths, Math.min(settings.seconds, 30 + Math.ceil(ms / 100)));
           if (said === "elsewhere") {
             console.error(`${place.remote ?? "here"} gave no verdict, so takes no more mutants`);
             return "elsewhere";
@@ -430,50 +410,19 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   return { read, held, unrun: unrun.length };
 }
 
-async function run(args: CommandArgs, root: string, files: readonly string[]): Promise<void> {
-  const out = args.required("out");
-  // SAFETY: the suites file is the caller's own map of a suite's name to its test paths.
-  const suites = JSON.parse(readFileSync(args.required("suites"), "utf8")) as Record<string, string[]>;
-  const only = args.value("only");
-  const ids = only === null ? undefined : new Set(linesOf(only));
-  const deadline = args.time("until") ?? Number.POSITIVE_INFINITY;
-  let ran: Awaited<ReturnType<typeof runMutants>>;
-  try {
-    ran = await runMutants(
-      root,
-      files.map((file) => ({ file, out, suites, ...keyIfDefined("ids", ids) })),
-      {
-        fleet: args.flag("fleet"),
-        jobs: args.int("jobs") ?? undefined,
-        local: args.int("local") ?? 0,
-        stopAtKill: args.flag("stop-at-kill"),
-        seconds: args.int("timeout") ?? 300,
-        deadline,
-        clones: args.value("clones") ?? out,
-      },
-    );
-  } catch (error) {
-    return args.die(errorMessage(error));
-  }
-  console.log(`${String(ran.read)} mutants run, ${String(ran.held)} held before`);
-  if (ran.unrun > 0) {
-    const why =
-      Date.now() >= deadline ? ` at ${new Date(deadline).toISOString()}` : ", since no place gave a verdict";
-    args.die(`${String(ran.unrun)} mutants left unrun${why}; run again`);
-  }
-}
-
 function report(args: CommandArgs, results: readonly string[]): number {
-  const old = args.value("old");
-  const rows = results.flatMap(resultsOf);
-  const sources = new Map<string, string[]>();
+  const [old, rows, sources, ids] = [
+    args.value("old"),
+    results.flatMap(resultsOf),
+    new Map<string, string[]>(),
+    new Map<string, Set<string>>(),
+  ];
   const sourceOf = (file: string) => {
     if (!sources.has(file)) sources.set(file, existsSync(file) ? readFileSync(file, "utf8").split("\n") : []);
     return sources.get(file) ?? [];
   };
   const ledger = linesOf(LEDGER);
   const answered = answeredBy(ledger.join("\n"), (file, line) => sourceOf(file)[line - 1] ?? "");
-  const ids = new Map<string, Set<string>>();
   const current = ({ file, id }: Result) => {
     if (!ids.has(file)) {
       ids.set(file, new Set(existsSync(file) ? mutantsOf(".", file).map((one) => one.id) : []));
@@ -482,11 +431,14 @@ function report(args: CommandArgs, results: readonly string[]): number {
   };
   const classify =
     old === null
-      ? (row: Result) => {
-          if (verdictOf(row) === "killed") return "killed";
-          if (!current(row)) return "unread";
-          return answered(row) ? "answered" : verdictOf(row);
-        }
+      ? (row: Result) =>
+          verdictOf(row) === "killed"
+            ? "killed"
+            : current(row)
+              ? answered(row)
+                ? "answered"
+                : verdictOf(row)
+              : "unread"
       : ({ killed }: Result) => {
           const others = new Set(
             Object.entries(killed).flatMap(([name, kill]) => (name === old ? [] : [kill])),
@@ -495,8 +447,9 @@ function report(args: CommandArgs, results: readonly string[]): number {
           if (!kept && (killed[old] == null || others.has(null))) return "unread";
           return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
         };
-  const survivorKind = old === null ? "survived" : "O-";
-  const unanswered = rows.filter((row) => [survivorKind, "unread"].includes(classify(row)));
+  const unanswered = rows.filter((row) =>
+    [old === null ? "survived" : "O-", "unread"].includes(classify(row)),
+  );
   const stale = ledger.slice(1).filter((row) => {
     const [file = "", , source = ""] = row.split("\t");
     return !sourceOf(file).some((line) => line.trim() === source);
@@ -504,7 +457,16 @@ function report(args: CommandArgs, results: readonly string[]): number {
   for (const row of stale) {
     console.error(`ledger row matches no line of its file: ${row.split("\t").slice(0, 3).join("  ")}`);
   }
-  const open = Number(unanswered.length + stale.length > 0);
+  const before = args.value("before");
+  const found = before === null ? 0 : resultsOf(before).filter((row) => verdictOf(row) !== "killed").length;
+  const answers = rows.filter((row) => classify(row) === "answered").length;
+  const overAnswered = before !== null && answers > found * ANSWERED_SHARE;
+  if (overAnswered) {
+    console.error(
+      `${String(answers)} survivors answered of the ${String(found)} the pass found; fix all but ${String(Math.floor(found * ANSWERED_SHARE))}`,
+    );
+  }
+  const open = Number(unanswered.length + stale.length > 0 || overAnswered);
   if (args.flag("survivors")) {
     for (const row of unanswered) console.log(row.id);
     return open;
@@ -513,8 +475,9 @@ function report(args: CommandArgs, results: readonly string[]): number {
     old === null ? ["killed", "answered", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
   console.log(["file", ...columns].join("  "));
   for (const [file, group] of Map.groupBy(rows, (row) => row.file)) {
-    const counts = columns.map((kind) => String(group.filter((row) => classify(row) === kind).length));
-    console.log([file, ...counts].join("  "));
+    console.log(
+      [file, ...columns.map((k) => String(group.filter((r) => classify(r) === k).length))].join("  "),
+    );
   }
   return open;
 }
@@ -523,7 +486,7 @@ if (import.meta.main) {
   const usage = [
     "usage: mutate.ts list <worktree> <file>...",
     "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json> [--fleet] [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
-    "       mutate.ts report <jsonl>... [--old <suite>] [--survivors]",
+    "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors]",
   ].join("\n");
   await runCommand(
     {
@@ -542,6 +505,7 @@ if (import.meta.main) {
         clones: "text",
         old: "text",
         survivors: "flag",
+        before: "text",
       },
       positionals: [2, Number.POSITIVE_INFINITY],
     },
@@ -549,9 +513,43 @@ if (import.meta.main) {
       const [sub = "", first = "", ...rest] = args.positionals;
       if (sub === "report") return report(args, [first, ...rest]);
       if (rest.length === 0) return args.die(usage);
-      if (sub === "run") return run(args, first, rest);
-      if (sub !== "list") return args.die(usage);
-      for (const file of rest) console.log(`${file}\t${String(mutantsOf(first, file).length)}`);
+      if (sub === "list") {
+        for (const file of rest) console.log(`${file}\t${String(mutantsOf(first, file).length)}`);
+        return;
+      }
+      if (sub !== "run") return args.die(usage);
+      const out = args.required("out");
+      // SAFETY: the suites file is the caller's own map of a suite's name to its test paths.
+      const suites = JSON.parse(readFileSync(args.required("suites"), "utf8")) as Record<string, string[]>;
+      const only = args.value("only");
+      const ids = only === null ? undefined : new Set(linesOf(only));
+      const deadline = args.time("until") ?? Number.POSITIVE_INFINITY;
+      let ran: Awaited<ReturnType<typeof runMutants>>;
+      try {
+        ran = await runMutants(
+          first,
+          rest.map((file) => ({ file, out, suites, ...keyIfDefined("ids", ids) })),
+          {
+            fleet: args.flag("fleet"),
+            jobs: args.int("jobs") ?? undefined,
+            local: args.int("local") ?? 0,
+            stopAtKill: args.flag("stop-at-kill"),
+            seconds: args.int("timeout") ?? 300,
+            deadline,
+            clones: args.value("clones") ?? out,
+          },
+        );
+      } catch (error) {
+        return args.die(errorMessage(error));
+      }
+      console.log(`${String(ran.read)} mutants run, ${String(ran.held)} held before`);
+      if (ran.unrun > 0) {
+        const why =
+          Date.now() >= deadline
+            ? ` at ${new Date(deadline).toISOString()}`
+            : ", since no place gave a verdict";
+        args.die(`${String(ran.unrun)} mutants left unrun${why}; run again`);
+      }
     },
   );
 }

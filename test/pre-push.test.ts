@@ -1,9 +1,3 @@
-/**
- * `.githooks/pre-push` run as Git runs it, over real commits in a fixture repository, with Bun
- * replaced only at the gate's steps (`test/helpers/fake-bun.ts`), so a case reads which heads were
- * checked with which steps. Nothing is pushed: the hook is handed the ref lines Git would hand it.
- * What a pass runs is `test/gate.test.ts`'s.
- */
 import {
   cpSync,
   mkdirSync,
@@ -74,8 +68,6 @@ function sandbox() {
   mkdirSync(bin, { recursive: true });
   cpSync(template, work, { recursive: true });
   const fake = fakeBun(bin, log);
-  // `gh` answers `pr list` with ANA_FAKE_PULLS, holds every commit, finds no status on one, and logs
-  // every call.
   writeFileSync(
     join(bin, "gh"),
     `#!/bin/sh\necho "$*" >> "${ghLog}"\ncase "$*" in "pr list"*) printf '%s\\n' "\${ANA_FAKE_PULLS:-[]}" ;; *"/status --jq"*) echo 0 ;; esac\n`,
@@ -199,8 +191,6 @@ describe.concurrent("pre-push", () => {
     const result = await push([update(second, docs)], verify);
     expect(result.status).toBe(0);
     expect(gatesRun(log)).toEqual([`${second} -`]);
-    // Typecheck and lint run side by side after the install, format check and secret scan, so they
-    // finish in either order.
     const steps = stepsOver(second);
     expect(steps.slice(0, 3)).toEqual(STATIC.slice(0, 3));
     expect(steps.slice(3).toSorted()).toEqual(STATIC.slice(3).toSorted());
@@ -240,7 +230,6 @@ describe.concurrent("pre-push", () => {
     const result = await push([update(second, docs)], { ANA_FAKE_PULLS: pulls });
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("marked pending once GitHub holds the push");
-    // The mark runs detached after the hook returns, as it does after a real push.
     for (let waited = 0; statusesPosted().length < 3 && waited < 10_000; waited += 100) await Bun.sleep(100);
     expect(statusesPosted()).toEqual([second, "above".padEnd(40, "0"), "higher".padEnd(40, "0")]);
     rmSync(ghLog, { force: true });
@@ -250,7 +239,6 @@ describe.concurrent("pre-push", () => {
     expect(logLines(ghLog)).toEqual([]);
   });
 
-  // A restack pushes every moved head at once; the lower heads' trees are the land proof's.
   it("checks only the pushed heads no other pushed head holds", async () => {
     const { log, git, withFile, push } = sandbox();
     const oldTrunk = git("commit-tree", withFile(base, "gone.txt"), "-p", base, "-m", "old trunk");

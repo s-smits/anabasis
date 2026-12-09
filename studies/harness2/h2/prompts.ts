@@ -1,11 +1,3 @@
-/**
- * The four improver prompts Harness² writes for JobBench on Claude Code at k=1: the INVARIANT and
- * DOMAIN proposers, the aggregator and the experience writer. `prompts.txt` holds them as
- * Harness²'s own Python rendered them, each benchmark text field left as a `{{slot}}`, so the prose
- * is never retyped; the fields come from one shared-prompt `sections.json`. Python leaves out the
- * lens and yardstick blocks when their field is blank; every field is required here, since the
- * pilot's sections file fills all five.
- */
 import { readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { isRecord, isString } from "#src/meta/json-shape.ts";
@@ -38,7 +30,6 @@ export function readSections(path: string): Sections {
   };
 }
 
-/** One prompt, filled from the sections and tidied as `_tidy` tidies it. */
 export function prompt(job: Job, sections: Sections): string {
   const fills = new Map([
     ...Object.entries(sections),

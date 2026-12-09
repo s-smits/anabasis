@@ -1,7 +1,3 @@
-// Retiring what the worktrees no longer use: an idle campaign goes whole to the archive, an unused
-// worktree once it holds no run log (one with an uncommitted change after two weeks), and a branch no
-// worktree holds after a week unused, a commit nothing else reaches keeping a tag. An idle seed is
-// deleted instead, and a run's seat roots go as the archive takes it or once their claimant is gone.
 import { afterAll, describe, expect, it } from "bun:test";
 import { builderMemoryBlock, MEMORY_FILE } from "../src/builder/memory.ts";
 import { sessionDirs } from "../src/builder/session.ts";
@@ -190,8 +186,6 @@ describe("retiring", () => {
     ]);
   });
 
-  // A campaign that was killed, and one continued after a kill, would leave the roots of what it
-  // had open for good if nothing but a stop released any.
   it("releases what an idle run left open, its cut Builder's notes kept first, and nothing of a young run or a live claim", async () => {
     const suffix = crypto.randomUUID().slice(0, 8);
     const cut = `cut-${suffix}`;
@@ -222,8 +216,6 @@ describe("retiring", () => {
         true,
         true,
       ]);
-      // A run whose log grew within the day keeps what it left, so a seed a few hours old keeps its
-      // roots; a dead claimant's cell waits for no run.
       await sweeping(0, true);
       expect([dirsOf(cut).root, join(parent, "cell-left")].map((path) => existsSync(path))).toEqual([
         true,
@@ -251,7 +243,6 @@ describe("the check runner's slots", () => {
       writeFileSync(join(slots, `${slot}.status`), "0\n");
     }
     writeFileSync(join(slots, "pro-slot-1.run.sh"), "");
-    // pro-slot-10 ran a check three days before the sweep's clock, eight days on.
     const recent = new Date(Date.now() + 5 * DAY);
     utimesSync(join(slots, "pro-slot-10.status"), recent, recent);
     const holder = capturedSpawn(["sleep", "30"], { cwd: join(slots, "air-slot-2") });
@@ -261,7 +252,6 @@ describe("the check runner's slots", () => {
         ["pro-slot-1", "pro-slot-1.run.sh", "pro-slot-1.status"].map((entry) => join(slots, entry)),
       );
       expect(existsSync(join(slots, "pro-slot-1"))).toBe(true);
-      // A week on, the young slot goes too; a slot that ran a check a day ago never.
       expect(trashIdleSlots(sweep(13, false), join(root, "home"))).toContain(join(slots, "pro-slot-10"));
       expect(trashIdleSlots(sweep(1, false), join(root, "home"))).toEqual([]);
     } finally {

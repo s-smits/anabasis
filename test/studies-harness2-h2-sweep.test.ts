@@ -1,9 +1,3 @@
-// One sweep of the Harness² port (`studies/harness2/jobbench.ts`) end to end with a stand-in `claude`
-// and no credential, so no model is called; the stand-in writes deliverables and `result` events with
-// `total_cost_usd`, and edits `context/harness/` as an improver would. Four tasks in three professions:
-// alpha's two in order, so the second reads the first's library entry; beta's one, which never sees
-// alpha's; and gamma's, whose deliverables carry a grader's verdict, so no session may see its
-// evidence.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -268,14 +262,11 @@ describe("one Harness² k=1 sweep on a stand-in claude", () => {
   });
 });
 
-/**
- * The stand-in judge in JobBench's `judge.py` shape: a rubric passes when the deliverables hold its
- * needle, every rubric fails with no deliverable, a FLAKY report leaves one unanswered, and each
- * answer bills the shim log a cent.
- */
 const JUDGE_STAND_IN = `import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-const args = process.argv.slice(2);
+const given = process.argv.slice(2);
+// The judge's launch, python -c <driver> <judge.py> <cap> <flags>: judge.py's argv, as the driver sets it.
+const args = given[0] === "-c" && given.length > 4 ? [given[2], ...given.slice(4)] : given;
 const flag = (name) => args[args.indexOf(name) + 1];
 // The scorer's question before its first rollout, python -m pip --version, and its repair, python
 // -m ensurepip: this interpreter has no pip until ensurepip ran once.
@@ -499,7 +490,6 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
       expect(
         Array.isArray(files) && files.some((name) => /RUBRICS|eval_result|judged/u.test(text(name))),
       ).toBe(false);
-      // Neither the workspace the prompt spells nor the environment names the arm or the store.
       const task = text(field(row, "label")).split("__").slice(1).join("_");
       expect(basename(text(field(row, "cwd")))).toMatch(new RegExp(`^${task}_[A-Za-z0-9]{6}$`, "u"));
       expect(field(row, "named")).toEqual([]);
@@ -570,7 +560,6 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
     expect(field(record("k1", "alpha/task2"), "build")).toEqual({ of: "sweep alpha/task2", usd: 2.3125 });
     expect(field(record("k1", FIRST), "solveUsd")).toBe(0.25);
     expect(field(record("peek", BETA), "peeked")).toEqual(["RUBRICS.json"]);
-    // The suite's folder is named for the study, as a checkout's path can be, and flags nothing.
     expect(field(record("store", BETA), "peeked")).toEqual([join(out, "dataset"), "model_output"]);
     expect(field(record("venv", BETA), "peeked")).toEqual([]);
   });
@@ -643,11 +632,9 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
     const uncut = lines.slice(uncutAt);
     expect(uncut.filter((line) => /^ {2}heldout +score 5\/5 /u.test(line))).toHaveLength(1);
     expect(uncut.filter((line) => /^ {2}long +0 of 1 tasks scored$/u.test(line))).toHaveLength(1);
-    // Between two arms that cut nothing, the third arm's cut file takes no task out.
     const pair = tabledPair.stdout.split("\n");
     expect(pair).toContain("fair uncut 2");
     expect(pair.filter((line) => /^ {2}long /u.test(line))).toEqual([]);
-    // A cut nobody could count is not read as none, and a label with no records is refused.
     expect(tabledUncounted.stdout.split("\n")).toContain("fair uncut 1");
     const own = tabledOwn.stdout.split("\n");
     expect(own).toContain("all 2");

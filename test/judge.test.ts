@@ -36,8 +36,7 @@ const CONTRACT: Contract = {
     direction: "higher",
     scale: "unit",
     items: [
-      { id: "cites", weight: 3, kind: "judge", criterion: "The memo cites the figures the request gives." },
-      { id: "plain", weight: 1, kind: "judge", criterion: "The memo is written in plain language." },
+      { id: "cites", weight: 1, kind: "judge", criterion: "The memo cites the figures the request gives." },
     ],
   },
 };
@@ -87,10 +86,6 @@ async function judged(said: Said, first = "s-strong", second = "s-weak") {
 
 const answerA = (shown: string) => shown.slice(shown.indexOf("Answer A:"), shown.indexOf("Answer B:"));
 const allSame = (better: "A" | "B" | "neither", reason = "r") => ({
-  cites: better,
-  cites_reason: reason,
-  plain: better,
-  plain_reason: reason,
   holistic: better,
   holistic_reason: reason,
 });
@@ -106,29 +101,22 @@ describe("the pairwise judge", () => {
       expect(pair).toMatchObject({ solve: first, old: second, judge: sign, holistic: sign, disagreed: [] });
     }
     const { pair } = await judged(() => allSame("A", "r".repeat(2000)));
-    expect(pair).toMatchObject({ judge: 0, holistic: 0, disagreed: ["cites", "plain", "holistic"] });
+    expect(pair).toMatchObject({ judge: 0, holistic: 0, disagreed: ["holistic"] });
   });
 
-  it("weights criteria as the contract does, counts a tie in both orders as agreement and a half-swap as disagreement", async () => {
-    const split: Said = (shown) => ({
-      cites: answerA(shown).includes(STRONG) ? "A" : "B",
-      cites_reason: "r",
-      plain: "neither",
-      plain_reason: "r",
-      holistic: "neither",
-      holistic_reason: "r",
-    });
-    const { pair } = await judged(split);
+  it("counts a holistic tie in both orders as agreement and a half-swap as disagreement", async () => {
+    const { pair } = await judged(() => allSame("neither"));
     expect(pair).toMatchObject({
-      judge: 3 / 4,
+      judge: 0,
       holistic: 0,
-      criteria: { cites: 1, plain: 0, holistic: 0 },
+      criteria: { holistic: 0 },
       disagreed: [],
     });
     const half: Said = (shown) => allSame(answerA(shown).includes(STRONG) ? "A" : "neither");
     expect((await judged(half)).pair).toMatchObject({
       judge: 0.5,
-      disagreed: ["cites", "plain", "holistic"],
+      holistic: 0.5,
+      disagreed: ["holistic"],
     });
   });
 
@@ -158,7 +146,7 @@ describe("the pairwise judge", () => {
   });
 
   it("shows the task, scope and conventions whole up to their caps and cuts one byte more", async () => {
-    const json = 32_000 - Buffer.byteLength('{"ask":""}');
+    const json = 48_000 - Buffer.byteLength('{"ask":""}');
     const sections: readonly [number, (text: string) => { task: Task; contract: Contract }][] = [
       [json, (text) => ({ task: { ...TASK, publicInput: { ask: text } }, contract: CONTRACT })],
       [4000, (text) => ({ task: TASK, contract: { ...CONTRACT, scope: text } })],
@@ -444,5 +432,73 @@ describe("the pairwise judge", () => {
       },
     );
     expect(singleSaw).toEqual([true, true]);
+  });
+
+  it("bounds base64, invalid base64, archive entries, and non-text rows in public task input", async () => {
+    const at = seated(onSubstance);
+    const raw = Buffer.from("hello").toString("base64");
+    await judgePair(at.reader, {
+      log: at.log,
+      comparison: "g-bound",
+      task: {
+        ...TASK,
+        publicInput: {
+          files: [
+            { path: "ok.bin", base64: raw },
+            { path: "bad.bin", base64: "not-valid-base64!" },
+            {
+              path: "pack.zip",
+              entries: [
+                { path: "a.txt", text: "1" },
+                { path: "b.txt", text: "2" },
+              ],
+            },
+            { path: "empty.txt" },
+            { text: "missing-path" },
+            "raw-entry",
+          ],
+        },
+      },
+      contract: CONTRACT,
+      first: "s-strong",
+      second: "s-weak",
+    });
+    const opening = at.sent[0] ?? "";
+    expect(opening).toContain(String.raw`\"path\":\"ok.bin\",\"bytes\":5,\"omittedBytes\":5`);
+    expect(opening).toContain(String.raw`\"path\":\"bad.bin\",\"omittedBytes\":17,\"invalidBase64\":true`);
+    expect(opening).toContain(String.raw`\"path\":\"pack.zip\",\"members\":2`);
+    expect(opening).toContain(String.raw`\"path\":\"empty.txt\"`);
+    expect(opening).toContain(String.raw`\"text\":\"missing-path\"`);
+    expect(opening).toContain(String.raw`\"raw-entry\"`);
+  });
+
+  it("extracts readable binary office inputs and distributes preview budget fairly across publicInput.files", async () => {
+    const at = seated(onSubstance);
+    const docx = storedZip([
+      {
+        path: "word/document.xml",
+        text: '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Primary endpoint is 90-day mortality.</w:t></w:r></w:p></w:body></w:document>',
+      },
+    ]).toString("base64");
+    const longBrief = `${"A".repeat(4500)}END_MARKER`;
+    await judgePair(at.reader, {
+      log: at.log,
+      comparison: "g-extract-input",
+      task: {
+        ...TASK,
+        publicInput: {
+          files: [
+            { path: "brief.docx", base64: docx },
+            { path: "plan.md", text: longBrief },
+          ],
+        },
+      },
+      contract: CONTRACT,
+      first: "s-strong",
+      second: "s-weak",
+    });
+    const opening = at.sent[0] ?? "";
+    expect(opening).toContain("Primary endpoint is 90-day mortality.");
+    expect(opening).toContain("END_MARKER");
   });
 });

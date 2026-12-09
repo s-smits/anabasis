@@ -29,7 +29,6 @@ it("reads two comparisons from one stream, each with its whole draw, and scores 
       {
         at: "2026-10-26T00:00:00Z",
         kind: "comparison.started",
-        // A retained task the comparison excluded leaves its report `unmeasured`, but stays in its draw.
         data: {
           session,
           old: "old",
@@ -58,7 +57,6 @@ it("reads two comparisons from one stream, each with its whole draw, and scores 
           level: 0.02,
           reading: "no-step",
           scored: {},
-          // An older report stored its scores with the bill, which decided this task.
           frontier: { tasks: [pair.task], of: [pair.task], differences: [10] },
           retained: "unmeasured",
         },

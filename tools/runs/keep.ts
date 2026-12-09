@@ -1,15 +1,3 @@
-/**
- * Keeps a campaign going until it ends on its own terms.
- *
- *   bun --env-file=<file> run runs keep <name> [--logins 2,3,4] [--wait-hours 0.25] [--yes | --here]
- *
- * Once a minute a keeper takes one of four turns (`turnOf`). Where the live run's log ends on a
- * provider wait with more than `--wait-hours` left, it stops the run and goes on with it on another
- * login; less is left to the login's own reset, since a move cuts the Builder's conversation.
- * Where the process is gone after an environment ending or none, it goes on on the same login
- * unless that login is at its cap; any other ending is the campaign's own, and the keeper leaves.
- * A run goes on from its log at its worktree's commit, through the refusals of `runs continue`.
- */
 import type { LogEvent } from "#src/kernel/log.ts";
 import { endedOf } from "#src/kernel/reports.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
@@ -19,12 +7,10 @@ import { isString } from "#src/meta/json-shape.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { envRunsFile } from "./host-config.ts";
-import { GOES_ON, type RunState, runState } from "./state.ts";
-import { type Live, payerOf } from "./live.ts";
 import {
   allowedLogins,
-  atCap,
   asGathered,
+  atCap,
   billsLogin,
   type Env,
   fiveHourWith,
@@ -36,9 +22,19 @@ import {
   seatModels,
   startRefusal,
 } from "./logins.ts";
-import { checkStart, lastRun, leaveKeeper, rerun, said, type Started, start, WAIT_HOURS } from "./manage.ts";
-import { flagOf, keepers, logEvents, Misused, processes, type Run, runNamed } from "./registry.ts";
-import { stop } from "./stop.ts";
+import {
+  checkStart,
+  lastRun,
+  leaveKeeper,
+  rerun,
+  said,
+  type Started,
+  start,
+  stop,
+  WAIT_HOURS,
+} from "./manage.ts";
+import { GOES_ON, type Live, payerOf, type RunState, runState } from "./receipt.ts";
+import { keepers, logEvents, Misused, processes, type Run, runNamed } from "./registry.ts";
 
 export type Turn = "watch" | "move" | "continue" | "done";
 
@@ -51,7 +47,6 @@ interface Hands {
   readonly checkStart: (login: string | undefined, flags: readonly string[]) => Promise<void>;
   readonly stop: () => Promise<void>;
   readonly start: (login: string | undefined) => Promise<Started>;
-  readonly handoff?: (successor: string) => void;
   readonly say: (line: string) => void;
   readonly env: Env;
 }
@@ -144,18 +139,13 @@ export const keeperActed = (line: string): boolean =>
 
 export function keeperOf(name: string, pool: () => Promise<readonly string[]>, waitMs: number, hands: Hands) {
   const spentUntil = new Map<string, number>();
-  let barren = 0;
-  let worked = -1;
-  let waitedOn = "";
-  let askAt = 0;
+  let [barren, worked, waitedOn, askAt] = [0, -1, "", 0];
   const act = (now: number, what: string) => hands.say(`${new Date(now).toISOString()} ${name}: ${what}`);
   return async (now: number): Promise<boolean> => {
     const events = hands.events();
     const state = hands.stands(events, now);
     const turn = turnOf(state, now, waitMs);
     if (turn === "done") {
-      const successor = events.at(-1)?.data.successor;
-      if (state.kind === "ended" && isString(successor)) hands.handoff?.(successor);
       hands.say(
         state.kind === "ended"
           ? `${name} ended on ${state.ending}: kept no longer`
@@ -164,8 +154,7 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
       return true;
     }
     if (turn === "watch") {
-      waitedOn = "";
-      askAt = 0;
+      [waitedOn, askAt] = ["", 0];
       return false;
     }
     const { login: current, flags } = hands.last();
@@ -181,9 +170,7 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
       }
       spentUntil.set(current, Number.POSITIVE_INFINITY);
     }
-    for (const [login, at] of spentUntil) {
-      if (at <= now) spentUntil.delete(login);
-    }
+    for (const [login, at] of spentUntil) if (at <= now) spentUntil.delete(login);
     if (now < askAt) return false;
     const spent = new Set(spentUntil.keys());
     let fleet: Awaited<ReturnType<Hands["fleet"]>> | undefined;
@@ -209,22 +196,16 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
       }
     }
     if (target === null || refusal !== null) {
-      if (
-        target === null &&
-        logins.length > 0 &&
-        logins.every((login) => spentUntil.get(login) === Number.POSITIVE_INFINITY)
-      ) {
+      if (target === null && logins.length > 0 && logins.every((l) => spentUntil.get(l) === Infinity)) {
         act(now, "non-retryable provider refusal on every login: kept no longer");
         return true;
       }
       const reason = refusal ?? (why === "" ? "no login to go on with" : why);
       if (reason !== waitedOn) act(now, `${reason}; left waiting`);
-      waitedOn = reason;
-      askAt = now + ASK_MS;
+      [waitedOn, askAt] = [reason, now + ASK_MS];
       return false;
     }
-    waitedOn = "";
-    askAt = 0;
+    [waitedOn, askAt] = ["", 0];
     const turns = turnsIn(events);
     barren = turn === "continue" && turns === worked ? barren + 1 : 0;
     worked = turns;
@@ -243,8 +224,6 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
   };
 }
 
-/** Read again at each call, so an edit of the host's pool reaches a running keeper; a pool carried from
- *  another host stays as carried. */
 function poolOf(file: string, env: Env): () => Promise<readonly string[]> {
   const named = async () =>
     /^ANA_LOGINS=["']?([^"'\s#]*)/mu.exec(
@@ -253,8 +232,6 @@ function poolOf(file: string, env: Env): () => Promise<readonly string[]> {
         .catch(() => ""),
     )?.[1];
   const follows = named().then((first) => first === env.ANA_LOGINS);
-  // A file it cannot read, or a line it no longer finds, keeps the last pool rather than widening
-  // it to every login `.env` holds.
   let last = env.ANA_LOGINS;
   return async () => {
     if (!(await follows)) return allowedLogins(env);
@@ -263,28 +240,16 @@ function poolOf(file: string, env: Env): () => Promise<readonly string[]> {
   };
 }
 
-async function keepGoing(
-  run: Run,
-  pool: () => Promise<readonly string[]>,
-  waitMs: number,
-  named: readonly string[] | undefined,
-  waitHours: string,
-): Promise<void> {
+async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitMs: number): Promise<void> {
   const look = keeperOf(run.name, pool, waitMs, {
     events: () => logEvents(run.path),
     stands: (events, now) => runState(run, events, processes(), now),
     last: () => lastRun(run),
-    fleet: async () => asGathered(await liveEverywhere("configured")),
+    fleet: async () => asGathered(await liveEverywhere()),
     read: readNotClosed,
     checkStart: (login, flags) => checkStart(run, rerun(flags, undefined), { login }),
     stop: () => stop([run.name, "--yes"]),
     start: (login) => start(run, rerun(lastRun(run).flags, undefined), login, undefined),
-    handoff: (successor) => {
-      const next = runNamed(successor);
-      if (flagOf(lastRun(next).flags, "--moves") !== "0" && keepers(next.name, processes()).length === 0) {
-        leaveKeeper(next, named, waitHours);
-      }
-    },
     say: (line) => console.log(line),
     env: runtimeProcess.env,
   });
@@ -303,12 +268,9 @@ export async function keep(args: readonly string[]): Promise<void> {
     },
   });
   const [name] = positionals;
-  // An empty `--logins` names none, rather than the one login "".
+  if (name === undefined) throw new Misused();
   const named = values.logins?.split(",").filter((login) => login !== "");
   const logins = named ?? allowedLogins(runtimeProcess.env);
-  if (name === undefined) {
-    throw new Misused();
-  }
   const run = runNamed(name);
   if (
     logins.length === 0 &&
@@ -319,7 +281,7 @@ export async function keep(args: readonly string[]): Promise<void> {
   }
   if (values.here) {
     const pool = named === undefined ? poolOf(envRunsFile(run.tree), runtimeProcess.env) : async () => named;
-    return keepGoing(run, pool, Number(values["wait-hours"]) * HOUR_MS, named, values["wait-hours"]);
+    return keepGoing(run, pool, Number(values["wait-hours"]) * HOUR_MS);
   }
   if (keepers(name).length > 0) throw new Error(`${name} is kept already`);
   if (!values.yes) return said(run, `would be kept going on logins ${logins.join(", ")}`);

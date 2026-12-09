@@ -1,4 +1,3 @@
-// Ruling prose is bounded for display after evidence passes; the call retains the full explanation.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -25,10 +24,10 @@ const scratch = mkdtempSync(join(tmpdir(), "ana-ruling-prose-"));
 const checks = join(scratch, "checks");
 let readings = 0;
 const toolUse = { stopReason: "toolUse" } as const;
-const PROBE = fauxAssistantMessage(
-  fauxToolCall("probe_check", { changes: [{ path: "$.span", value: "9" }] }),
-  toolUse,
-);
+const PROBE = [
+  fauxAssistantMessage(fauxToolCall("write", { path: "work/answer.json", content: '{"span":9}\n' }), toolUse),
+  fauxAssistantMessage(fauxToolCall("verify_dir", {}), toolUse),
+];
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 beforeAll(() => {
@@ -115,7 +114,7 @@ describe("ruling prose", () => {
     "the Referee accepts a long %s explanation on its first ruling and completes the reading",
     async (kind) => {
       const args = ruling(LONG_REASON, { ruling: kind, check: "span" });
-      const s = await run([PROBE, record(args)]);
+      const s = await run([...PROBE, record(args)]);
       expect(s.calls).toHaveLength(1);
       expect(s.calls[0]?.data).toMatchObject({ args, isError: false });
       expect(s.finding).toEqual({
@@ -127,9 +126,9 @@ describe("ruling prose", () => {
         reason: boundText(LONG_REASON, 700).shown,
       });
       expect(s.events.filter(({ kind: event }) => event === "referee.finding")).toHaveLength(1);
-      expect(s.events.at(-1)?.data).toMatchObject({ ...s.finding, turns: 2 });
+      expect(s.events.at(-1)?.data).toMatchObject({ ...s.finding, turns: 3 });
       expect(s.events.filter(({ kind: event }) => event === "referee.refused")).toHaveLength(0);
-      expect(s.turns).toBe(2);
+      expect(s.turns).toBe(3);
       expect(unfinished(s.events)).toEqual([]);
     },
   );
@@ -138,7 +137,7 @@ describe("ruling prose", () => {
     "the Referee refuses long prose with invalid evidence %j before accepting a ruling",
     async (rest) => {
       const asked = ruling(LONG_REASON, rest);
-      const s = await run([PROBE, record(asked), record(ruling("The span exceeds the limit."))]);
+      const s = await run([...PROBE, record(asked), record(ruling("The span exceeds the limit."))]);
       expect(s.calls).toHaveLength(2);
       expect(s.calls[0]?.data).toMatchObject({ args: asked, isError: true });
       expect(s.calls[1]?.data.isError).toBe(false);
@@ -150,14 +149,14 @@ describe("ruling prose", () => {
       );
       expect(s.events.filter(({ kind }) => kind === "referee.finding")).toHaveLength(1);
       expect(s.finding).toMatchObject({ ruling: "solver-fail", reason: "The span exceeds the limit." });
-      expect(s.turns).toBe(3);
+      expect(s.turns).toBe(4);
     },
   );
 
   it("the Referee still requires a nonempty string reason", async () => {
     const { reason: _reason, ...missing } = ruling("unused");
     const s = await run([
-      PROBE,
+      ...PROBE,
       record(missing),
       record(ruling("")),
       record(ruling("The span exceeds the limit.")),

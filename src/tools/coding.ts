@@ -12,15 +12,10 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { asError } from "../meta/runtime-values.ts";
-import { type CommandSandbox, heldSeconds, runSandboxed } from "./command.ts";
+import { type CommandSandbox, heldSeconds } from "./command.ts";
 
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
 type CodingTool = (typeof CODING_TOOLS)[number];
-
-export type WallExec = (
-  command: string,
-  options?: { readonly stage?: (into: string) => void; readonly signal?: AbortSignal | undefined },
-) => Promise<{ exitCode: number | null; output: Buffer }>;
 
 let photon: Promise<ImageProcessor> | undefined;
 const images: ImageProcessor = {
@@ -51,17 +46,6 @@ export function selectedCodingTools(presets: readonly string[]): CodingTool[] {
     );
   }
   return CODING_TOOLS.filter((name) => presets.includes(name));
-}
-
-export function wallExec(wall: CommandSandbox): WallExec {
-  return async (command, options = {}) => {
-    const chunks: Buffer[] = [];
-    const { exitCode } = await runSandboxed(wall, command, {
-      ...options,
-      onData: (data) => chunks.push(data),
-    });
-    return { exitCode, output: Buffer.concat(chunks) };
-  };
 }
 
 function assembleCodingTools(bash: AgentTool, selected: readonly CodingTool[]): AgentTool[] {
@@ -107,14 +91,7 @@ function bashTool(wall: CommandSandbox): AgentTool {
     execute: async (args: BashToolInput, api, context) => {
       const { asked, seconds, nearEnd } = heldSeconds(args.timeout, wall);
       try {
-        return await pi.execute(
-          {
-            ...args,
-            timeout: Math.min(Math.max(asked, wall.limits.shellDefaultSeconds), wall.limits.shellMaxSeconds),
-          },
-          api,
-          context,
-        );
+        return await pi.execute({ ...args, timeout: seconds }, api, context);
       } catch (error) {
         const cause = asError(error);
         if (!cause.message.startsWith("Command timed out after ")) throw error;

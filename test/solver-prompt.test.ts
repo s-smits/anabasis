@@ -26,12 +26,8 @@ const wall: CommandSandbox = {
   toolTree: null,
   limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 },
 };
-const exec = async () => ({ exitCode: 0, output: Buffer.alloc(0) });
 const TOLD: Told = {
-  tools: [
-    ...codingTools(wall, ["read", "bash", "edit", "write"]),
-    submitTool(openDesk(), CONTRACT, HOME, exec),
-  ],
+  tools: [...codingTools(wall, ["read", "bash", "edit", "write"]), submitTool(openDesk(), CONTRACT)],
   home: HOME,
   guide: null,
   wallSeconds: 7200,
@@ -196,20 +192,19 @@ describe("what a solve opens with", () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-files-")));
     try {
       expect(seedHome(home, listed, [], CONTRACT.answerFormat)).toEqual({ resources: 0, files: 4 });
-      const root = join(home, "public", "files");
-      expect(readFileSync(join(root, "data", "sales.csv"), "utf8")).toBe("region,units\nnorth,3\n");
-      expect(readFileSync(join(root, "notes", "memo.md"), "utf8")).toBe("# Memo\n");
-      expect(readFileSync(join(root, "book.xlsx"))).toEqual(Buffer.from("UEsDBA==", "base64"));
-      expect(readFileSync(join(root, "pack.zip")).subarray(0, 4)).toEqual(
+      expect(readFileSync(join(home, "data", "sales.csv"), "utf8")).toBe("region,units\nnorth,3\n");
+      expect(readFileSync(join(home, "notes", "memo.md"), "utf8")).toBe("# Memo\n");
+      expect(readFileSync(join(home, "book.xlsx"))).toEqual(Buffer.from("UEsDBA==", "base64"));
+      expect(readFileSync(join(home, "pack.zip")).subarray(0, 4)).toEqual(
         Buffer.from([0x50, 0x4b, 0x03, 0x04]),
       );
       for (const stray of [
         join(home, "public", "outside.txt"),
         join(home, "climbs.txt"),
         join(home, "public", "climbs.txt"),
-        join(root, "no-content.txt"),
-        join(root, "bad.bin"),
-        join(root, "etc", "absolute.txt"),
+        join(home, "no-content.txt"),
+        join(home, "bad.bin"),
+        join(home, "etc", "absolute.txt"),
       ]) {
         expect(existsSync(stray)).toBe(false);
       }
@@ -222,13 +217,13 @@ describe("what a solve opens with", () => {
       expect(opening).toEqual({
         ...listed.publicInput,
         files: [
-          { path: "data/sales.csv", file: "public/files/data/sales.csv", bytes: 21 },
-          { path: "notes/memo.md", file: "public/files/notes/memo.md", bytes: 7 },
-          { path: "book.xlsx", file: "public/files/book.xlsx", bytes: 4 },
+          { path: "data/sales.csv", file: "data/sales.csv", bytes: 21 },
+          { path: "notes/memo.md", file: "notes/memo.md", bytes: 7 },
+          { path: "book.xlsx", file: "book.xlsx", bytes: 4 },
           {
             path: "pack.zip",
-            file: "public/files/pack.zip",
-            bytes: readFileSync(join(root, "pack.zip")).length,
+            file: "pack.zip",
+            bytes: readFileSync(join(home, "pack.zip")).length,
           },
           ...rows.slice(4),
         ],
@@ -250,9 +245,9 @@ describe("what a solve opens with", () => {
   });
 
   it("tells the solver where those files are only where a task has them", () => {
-    expect(systemPrompt(TOLD)).not.toContain("public/files/");
-    expect(systemPrompt({ ...TOLD, files: 2 })).toMatch(/public\/files\/ too, 2 files,/u);
-    expect(systemPrompt({ ...TOLD, files: 1 })).toMatch(/public\/files\/ too, 1 file,/u);
+    expect(systemPrompt(TOLD)).not.toContain("in your working directory,");
+    expect(systemPrompt({ ...TOLD, files: 2 })).toMatch(/in your working directory, 2 files,/u);
+    expect(systemPrompt({ ...TOLD, files: 1 })).toMatch(/in your working directory, 1 file,/u);
   });
 
   it("caps taskFiles at exact DELIVERABLES.bytes without spilling past the byte ceiling", () => {
@@ -272,5 +267,37 @@ describe("what a solve opens with", () => {
       ],
     });
     expect([...over.keys()]).toEqual(["a.txt"]);
+  });
+
+  it("keeps legacy reserved-path input rows on disk under public/files without clobbering host files", () => {
+    const legacy = {
+      taskId: "t-legacy",
+      family: "fixture",
+      publicInput: { files: [{ path: "public/spec.json", text: '{"ok":true}' }] },
+    };
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-legacy-")));
+    try {
+      expect(seedHome(home, legacy, [], CONTRACT.answerFormat)).toEqual({ resources: 0, files: 1 });
+      expect(readFileSync(join(home, "public", "files", "public", "spec.json"), "utf8")).toBe('{"ok":true}');
+      expect(JSON.parse(readFileSync(join(home, "public", "task.json"), "utf8"))).toEqual(legacy);
+      const opening: unknown = JSON.parse(firstTurn(legacy).split("Public input:\n")[1] ?? "");
+      expect(opening).toEqual({
+        files: [{ path: "public/spec.json", file: "public/files/public/spec.json", bytes: 11 }],
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("bounds oversized inline publicInput in firstTurn on UTF-8 boundaries and points to public/task.json", () => {
+    const huge = {
+      taskId: "t-huge",
+      family: "fixture",
+      publicInput: { workspace: "€".repeat(30 * 1024) },
+    };
+    const message = firstTurn(huge);
+    expect(message).toContain("read public/task.json for the full public input");
+    expect(message).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(message, "utf8")).toBeLessThan(70 * 1024);
   });
 });

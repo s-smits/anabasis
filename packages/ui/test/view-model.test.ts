@@ -5,17 +5,24 @@
  */
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
-import type { ComparisonBar, Outcomes } from "../src/models.ts";
+import type { ComparisonBar, Outcomes, Promotion, SpendPoint } from "../src/models.ts";
 import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
   carriedText,
   comparisonSlots,
   countTicks,
   digestText,
+  efficiencyRows,
+  headroomRows,
   leftOutText,
   outcomeTotals,
+  promotionSpendMarks,
   pText,
+  signalRows,
+  signedPercentText,
+  spendRoles,
   STARTER_NAME,
+  symmetricTicks,
   tallyText,
 } from "../src/views/campaign-data.ts";
 import { ago, bytes, duration, money, percent, seconds, standing, time } from "../src/views/format.ts";
@@ -205,6 +212,10 @@ function bar(id: string, setting: string | null, tasks: number, outcomes: Outcom
     outcomes,
     leftOut: null,
     valid: null,
+    informative: null,
+    billedPerSolve: null,
+    medianTurns: null,
+    detectable: null,
     noise: null,
     carried: null,
     rulings: { withheld: true, ruled: 0 },
@@ -253,9 +264,9 @@ describe("what the Campaign pane reads off its comparisons", () => {
       [tallyText({ wins: 4, losses: 0, ties: 3 }), "4–0–3"],
       [pText(null), "no test"],
       [pText(0.0156), "p 0.016"],
-      [carriedText({ validity: 0, objective: 0 }), "none"],
-      [carriedText({ validity: 4, objective: 22 }), "validity 4, objective 22"],
-      [carriedText({ validity: 0, objective: 2 }), "objective 2"],
+      [carriedText({ validity: 0, code: 0, judge: 0 }), "none"],
+      [carriedText({ validity: 4, code: 1, judge: 22 }), "validity 4, code 1, judge 22"],
+      [carriedText({ validity: 0, code: 0, judge: 2 }), "judge 2"],
       [leftOutText({ leftOut: null }), ""],
       [leftOutText({ leftOut: { disputed: 0, short: 0, withdrawn: 0 } }), ""],
       [
@@ -268,5 +279,154 @@ describe("what the Campaign pane reads off its comparisons", () => {
       [digestText("0123456789abcdef", {}), "01234567"],
     ];
     for (const [said, expected] of rows) expect(said).toBe(expected);
+  });
+
+  test("derives diverging signal, headroom saturation, efficiency deltas, and role spend shares", () => {
+    const stepBar: ComparisonBar = {
+      ...bar("g-1", "s1", 15, { ...NONE, won: 12, tiedEvery: 3 }),
+      move: 10,
+      tally: { wins: 12, losses: 0, ties: 3 },
+      reading: "step",
+      p: 0.00024,
+      valid: { old: { valid: 24, solves: 30 }, fresh: { valid: 30, solves: 30 } },
+      informative: { old: 12, fresh: 0 },
+      billedPerSolve: { old: 0.5, fresh: 0.15 },
+      medianTurns: { old: 12, fresh: 5 },
+      detectable: 0.85,
+      noise: { tally: { wins: 2, losses: 5, ties: 8 }, p: 0.89, scores: [], flips: 0 },
+      carried: { won: { validity: 2, code: 10, judge: 0 }, lost: { validity: 0, code: 0, judge: 0 } },
+    };
+    const saturatedBar: ComparisonBar = {
+      ...bar("g-2", "s1", 15, { ...NONE, tiedEvery: 15 }),
+      move: 40,
+      kind: "control",
+      tally: { wins: 0, losses: 0, ties: 15 },
+      reading: "no-step",
+      valid: { old: { valid: 30, solves: 30 }, fresh: { valid: 30, solves: 30 } },
+      informative: { old: 0, fresh: 15 },
+      billedPerSolve: { old: 0.15, fresh: 0.45 },
+      medianTurns: { old: 5, fresh: 11 },
+      noise: { tally: { wins: 0, losses: 0, ties: 15 }, p: 1, scores: [], flips: 0 },
+      carried: { won: { validity: 0, code: 0, judge: 0 }, lost: { validity: 0, code: 0, judge: 0 } },
+    };
+
+    const balancedNoiseBar: ComparisonBar = {
+      ...bar("g-3", "s1", 15, { ...NONE, won: 4, lost: 1, tiedEvery: 10 }),
+      move: 55,
+      tally: { wins: 4, losses: 1, ties: 10 },
+      reading: "no-step",
+      noise: { tally: { wins: 5, losses: 5, ties: 5 }, p: 0.62, scores: [], flips: 0 },
+    };
+    const noNoiseBar: ComparisonBar = {
+      ...bar("g-4", "s1", 10, { ...NONE, won: 3, tiedEvery: 7 }),
+      move: 60,
+      tally: { wins: 3, losses: 0, ties: 7 },
+      reading: "no-step",
+      noise: null,
+    };
+
+    const signals = signalRows([
+      bar("open", "s1", 10, null),
+      stepBar,
+      saturatedBar,
+      balancedNoiseBar,
+      noNoiseBar,
+    ]);
+    expect(signals).toHaveLength(4);
+    expect(signals[0]).toMatchObject({
+      key: "g-1",
+      net: 12,
+      noiseUntied: 7,
+      noiseBand: [-7, 7],
+      step: true,
+      quiet: false,
+      wonValidity: 2,
+      wonCode: 10,
+      lostCode: 0,
+    });
+    expect(signals[1]).toMatchObject({ key: "g-2", net: 0, noiseUntied: 0, noiseBand: [0, 0], quiet: true });
+    expect(signals[2]).toMatchObject({ key: "g-3", net: 3, noiseUntied: 10, noiseBand: [-10, 10] });
+    expect(signals[3]).toMatchObject({ key: "g-4", net: 3, noiseUntied: null, noiseBand: null });
+
+    for (let max = 0; max <= 50; max += 1) {
+      const ticks = symmetricTicks(max);
+      expect(ticks).toHaveLength(5);
+      expect(ticks[2]).toBe(0);
+      expect(ticks[0]).toBe(-(ticks[4] ?? 0));
+      expect(ticks[4] ?? 0).toBeGreaterThanOrEqual(Math.max(1, max));
+    }
+
+    const headrooms = headroomRows([stepBar, saturatedBar]);
+    expect(headrooms).toMatchObject([
+      { key: "g-1", oldPct: 80, freshPct: 100, headroomPct: 80, saturated: false },
+      { key: "g-2", oldPct: 100, freshPct: 100, headroomPct: 0, saturated: true },
+    ]);
+
+    const efficiencies = efficiencyRows([bar("empty", "s1", 5, null), stepBar, saturatedBar]);
+    expect(efficiencies).toMatchObject([
+      { key: "g-1", oldCost: 0.5, freshCost: 0.15, costDeltaPct: -70, turnsDeltaPct: -58 },
+      { key: "g-2", oldCost: 0.15, freshCost: 0.45, costDeltaPct: 200, turnsDeltaPct: 120 },
+    ]);
+    expect([
+      signedPercentText(-70),
+      signedPercentText(31),
+      signedPercentText(0),
+      signedPercentText(null),
+    ]).toEqual(["−70%", "+31%", "0%", ""]);
+
+    expect(
+      spendRoles([
+        { role: "solver", dollars: 55 },
+        { role: "examiner", dollars: 30 },
+        { role: "builder", dollars: 10 },
+        { role: "diagnoser", dollars: 5 },
+        { role: "referee", dollars: 0 },
+      ]),
+    ).toEqual([
+      { role: "solver", label: "Solves", dollars: 55, pct: 55 },
+      { role: "examiner", label: "Examiner", dollars: 30, pct: 30 },
+      { role: "builder", label: "Builder", dollars: 10, pct: 10 },
+      { role: "diagnoser", label: "Diagnoser", dollars: 5, pct: 5 },
+    ]);
+    expect(spendRoles([])).toEqual([]);
+
+    const spend: SpendPoint[] = [
+      { at: "2026-12-07T00:00:00Z", move: "x-1", moveIndex: 2, step: "examiner", billed: 5, cumulative: 5 },
+      {
+        at: "2026-12-07T01:00:00Z",
+        move: "g-1",
+        moveIndex: 10,
+        step: "comparison",
+        billed: 20,
+        cumulative: 25,
+      },
+    ];
+    const promos: Promotion[] = [
+      {
+        harness: "h-b",
+        rests: [],
+        despite: null,
+        toStarter: false,
+        againstStarter: null,
+        confirmed: false,
+        at: "2026-12-07T01:01:00Z",
+        index: 15,
+        afterComparison: "g-1",
+      },
+      {
+        harness: "h-c",
+        rests: [],
+        despite: "manual",
+        toStarter: true,
+        againstStarter: null,
+        confirmed: false,
+        at: "2026-12-07T01:02:00Z",
+        index: 16,
+        afterComparison: "g-1",
+      },
+    ];
+    expect(promotionSpendMarks(spend, promos, { "h-b": "B", "h-c": "C" })).toEqual([
+      { move: "g-1", label: "B, C", toStarter: true },
+    ]);
   });
 });

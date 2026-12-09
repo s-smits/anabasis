@@ -1,8 +1,7 @@
-// A value given by `from_file` from a writing session's home to `try_answer`: what it reads, and the
-// paths and texts it refuses.
 import { afterAll, describe, expect, it } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { writing } from "../src/examiner/write.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import {
   mkdirSync,
   mkdtempSync,
@@ -31,7 +30,6 @@ describe("a value given from a file in the Examiner's home", () => {
   afterAll(() => {
     for (const dir of [home, outside]) rmSync(dir, { recursive: true, force: true });
   });
-  // An instance of about 50 KB, the size a jobstat Examiner wrote with a program of its own.
   const large = {
     ...spelled(7),
     public_input: { base: 7, rows: Array.from({ length: 10_000 }, (_, n) => n * 1.5) },
@@ -56,8 +54,6 @@ describe("a value given from a file in the Examiner's home", () => {
       join(home, "misshapen.json"),
       JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
     );
-    // pi checks a call's arguments against the tool's schema once they are prepared, so the file is
-    // read before that check, which would otherwise refuse it in place of the list.
     const byFile = { ...large, answer: ANSWER, files: { from_file: "files.json" } };
     const tool = trying();
     const check = (args: JsonObject) => {
@@ -79,6 +75,25 @@ describe("a value given from a file in the Examiner's home", () => {
     expect(withBase64).toMatchObject({
       files: [{ path: "chart.png", base64: rawBin.toString("base64") }],
     });
+    writeFileSync(join(home, "data.csv"), "a,b\n1,2\n");
+    writeFileSync(
+      join(home, "public.json"),
+      JSON.stringify({ files: [{ path: "data.csv", text: { from_file: "data.csv" } }] }),
+    );
+    expect(prepared({ ...large, public_input: { from_file: "public.json" }, answer: ANSWER })).toMatchObject({
+      public_input: { files: [{ path: "data.csv", text: "a,b\n1,2\n" }] },
+    });
+    writeFileSync(
+      join(home, "chart-input.json"),
+      JSON.stringify({ files: [{ path: "chart.png", base64: { from_file: "chart.png" } }] }),
+    );
+    expect(
+      prepared({ ...large, public_input: { from_file: "chart-input.json" }, answer: ANSWER }),
+    ).toMatchObject({
+      public_input: { files: [{ path: "chart.png", base64: rawBin.toString("base64") }] },
+    });
+    writeFileSync(join(home, "loop.json"), JSON.stringify({ from_file: "loop.json" }));
+    expect(() => prepared({ ...large, answer: { from_file: "loop.json" } })).toThrow("4 files deep");
     expect(prepared({ ...large, answer: { from_file: "task.json", extra: 1 } })).toMatchObject({
       answer: { from_file: "task.json", extra: 1 },
     });
@@ -96,8 +111,8 @@ describe("a value given from a file in the Examiner's home", () => {
   it("refuses a path outside the home, a link out of it, a missing file, a folder, a file too large and text that is not JSON", () => {
     writeFileSync(join(home, "broken.json"), "{ not json");
     mkdirSync(join(home, "folder.json"));
-    writeFileSync(join(home, "large.json"), `"${"x".repeat(4_000_000)}"`);
-    writeFileSync(join(home, "dataset.json"), `"${"x".repeat(2_000_000)}"`);
+    writeFileSync(join(home, "large.json"), `"${"x".repeat(DELIVERABLES.bytes)}"`);
+    writeFileSync(join(home, "dataset.json"), `"${"x".repeat(5_000_000)}"`);
     expect(() => prepared({ ...large, answer: { from_file: "dataset.json" } })).not.toThrow();
     for (const [path, refusal] of [
       ["../outside.json", "outside your home"],
@@ -105,7 +120,7 @@ describe("a value given from a file in the Examiner's home", () => {
       ["linked.json", "links outside your home"],
       ["absent.json", "no such file"],
       ["folder.json", "not a regular file"],
-      ["large.json", "over the 4000000-byte limit"],
+      ["large.json", `over the ${String(DELIVERABLES.bytes)}-byte limit`],
       ["broken.json", "not valid JSON"],
     ] as const) {
       expect(() => prepared({ ...large, answer: { from_file: path } })).toThrow(refusal);

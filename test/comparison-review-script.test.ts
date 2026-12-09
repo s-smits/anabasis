@@ -1,8 +1,3 @@
-/**
- * What a review's reading prints of a rubric-graded benchmark: each grain side by side, every split
- * both ways, how far each arm's rollouts used the harness's programs, and a sealed half that stays out
- * of sight and out of every pool until it is unsealed.
- */
 import { afterAll, describe, expect, it } from "bun:test";
 import { armOf, levelLines, sealOf } from "../studies/harness2/levels.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -16,7 +11,6 @@ const TASKS = ["g/task1", "g/task2", "g/task3", "h/task1"];
 const store = mkdtempSync(join(tmpdir(), "ana-comparison-review-"));
 const root = join(store, "dataset");
 afterAll(() => rmSync(store, { recursive: true, force: true }));
-// The built arm's tree lists its programs, its own python3 apart; the bare arm has no tree.
 mkdirSync(join(store, "trees", "built", "scripts", "toolchain", "bin"), { recursive: true });
 for (const program of ["estimate", "python3"]) {
   writeFileSync(join(store, "trees", "built", "scripts", "toolchain", "bin", program), "#!/bin/sh\n", {
@@ -24,7 +18,6 @@ for (const program of ["estimate", "python3"]) {
   });
 }
 
-/** One grading: each rubric as [weight, score, criteria passed, criteria]. */
 function grade(arm: string, task: string, rubrics: readonly (readonly [number, number, number, number])[]) {
   const [group, name] = task.split("/");
   const folder = join(root, String(group), String(name), "eval_result", `eval_${arm}__${group}__${name}`);
@@ -79,8 +72,6 @@ function attempt(arm: string, task: string, name: string, commands: readonly str
   );
 }
 
-// Rolled twice: the second rolling's one attempt is the newest by its stamp, not its name. It looks at
-// the folder twice and reaches its programs in each form a shell line gives.
 attempt("built", "g/task1", "roll_built_attempt1_20261116_010000", [
   "scripts/toolchain/bin/estimate data.csv",
 ]);

@@ -1,9 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Windowed campaign trend report: runs opened in the newest window of days against preceding
- * windows, pack by pack, across supply, climb, holding, honesty and economy. Read-only; it launches
- * no solves and makes no decisions.
- */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { formatOf, MISSING, printed } from "#skills/main/print.ts";
 import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
@@ -44,11 +39,7 @@ const OPTIONS = {
   format: "text",
   runs: "abs",
 } as const;
-/** The level a difference between windows is described at; it decides nothing. */
 const LEVEL = 0.05;
-/** The hours a run cut short must have lasted to set a block's horizon, half the iteration's
- *  twelve-hour trigger: most runs cut short sooner never ran, and a horizon near the first
- *  comparison would read nothing. */
 const FLOOR = 6;
 const ALL = "all packs";
 const MIXED = "no single direction";
@@ -71,7 +62,6 @@ export interface Measure {
 }
 
 export interface Window {
-  /** 0 for the newest, counting back. */
   readonly back: number;
   readonly from: number;
   readonly to: number;
@@ -79,8 +69,6 @@ export interface Window {
 }
 
 export interface Change {
-  /** The newest value over the earlier, less one; null where either is missing or the earlier is 0.
-   */
   readonly relative: number | null;
   readonly shift: Shift;
   readonly verdict:
@@ -97,8 +85,6 @@ const total = (runs: readonly Run[], each: Each) => runs.reduce((sum, run) => su
 const promoted: Each = (run) => run.promotions.length;
 const one: Each = () => 1;
 
-/** A ratio of two sums over the runs, so a longer run weighs by its exposure; more is better unless
- *  `lower` says otherwise. */
 function rate(factor: Measure["factor"], name: string, part: Each, whole: Each, per = 1): Measure {
   return {
     factor,
@@ -112,8 +98,6 @@ function rate(factor: Measure["factor"], name: string, part: Each, whole: Each, 
   };
 }
 
-/** The median of what the runs list, for a time or a cost one slow run would set in a ratio of
- *  sums; less is better. */
 function middle(factor: Measure["factor"], name: string, values: (run: Run) => readonly number[]): Measure {
   return {
     factor,
@@ -135,8 +119,6 @@ function falseSteps(name: string, part: Each, whole: Each): Measure {
   };
 }
 
-/** Every measure a list of runs is read by, in table order: `table.ts` prints a run's own counts
- *  from these, so a rate has one spelling. */
 export const MEASURES = {
   reported: rate(
     "supply",
@@ -147,8 +129,6 @@ export const MEASURES = {
   firstReport: middle("supply", "hours to the first report", (run) =>
     run.firstReported === null ? [] : [run.firstReported],
   ),
-  // The two parts of the hours to a first comparison: the supply's, until admission refuses one
-  // nothing, and the wait from then until it begins, which the hours to a first report hide.
   firstAdmissible: middle("supply", "hours until a first comparison is admissible", (run) =>
     run.firstAdmissible === null ? [] : [run.firstAdmissible],
   ),
@@ -205,7 +185,6 @@ export const MEASURES = {
   ),
   rungDollars: middle("economy", "dollars per rung", (run) => rungsOf(run).map((rung) => rung.dollars)),
   perPromotion: lower(rate("economy", "dollars per promotion", (run) => run.dollars, promoted)),
-  // On one meter across the windows, over the runs whose every turn it priced.
   repriced: lower(
     rate(
       "economy",
@@ -243,13 +222,8 @@ function keptOf(windows: readonly Window[], keep: (run: Run) => boolean) {
   return { windows: kept, left: size(windows) - size(kept) };
 }
 
-/** Whether nothing in a run ended it: it is live, was paused or killed, or the operator stopped it.
- *  A run that ended on its own terms is known at any age. */
 const cutShort = (run: Run) => run.live || run.ending === "no ending" || run.ending === "operator";
 
-/** A block's windows with every run read at its horizon by `at` (`loadRuns`), and the line that
- *  says so. Where no newest run was cut short past `FLOOR`, each run is read whole, and only runs
- *  cut short before the floor are left out. */
 function atHorizon(windows: readonly Window[], at: (run: Run, hours: number) => Run) {
   const ages = (windows[0]?.runs ?? []).flatMap((run) =>
     cutShort(run) && run.elapsed >= FLOOR ? [run.elapsed] : [],
@@ -289,8 +263,6 @@ export function valued(measure: Measure, runs: readonly Run[]): string {
   return `${value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2)} (${measure.counts(runs)})`;
 }
 
-/** A difference as a cell: the relative change, p and the verdict. A sampled p is never zero, so
- *  the smallest one printed is a bound. */
 function changed({ relative, shift, verdict }: Change): string {
   if (verdict === "no value") return MISSING;
   const moved =
@@ -326,14 +298,12 @@ export function guardOf(
     };
   }
   const faster = Math.sign(speed?.relative ?? 0);
-  // What holds a promotion is read on both counts where both have a value, and they must agree.
   const signs = held.map(({ relative }) => Math.sign(relative ?? 0)).filter((sign) => sign !== 0);
   const holding = signs.every((sign) => sign === signs[0]) ? (signs[0] ?? 0) : 0;
   const pattern = faster === 0 || holding === 0 ? MIXED : faster === holding ? "together" : "apart";
   const reading =
     READINGS.get(`${pattern} ${faster > 0 ? "faster" : "slower"}`) ??
     "speed did not move, or the two holding counts moved opposite ways";
-  // The pattern is read from signs, so it says beside itself whether any of them is past the spread.
   const past = read.some(({ change }) => change.verdict.startsWith("moved"));
   const told = read.map(
     ({ measure, change }) =>
@@ -353,7 +323,6 @@ function packLines(
   const { windows, left } = read;
   const [now, ...before] = windows;
   if (now === undefined) return { lines: [], tested: 0, moved: 0 };
-  // A window without a run is named once and takes no column, difference or guard line.
   const earlier = before.filter(({ runs }) => runs.length > 0);
   const changes = LISTED.map((measure) => earlier.map((then) => changeOf(measure, then.runs, now.runs)));
   const named = format === "tsv" ? [pack] : [];
@@ -378,7 +347,6 @@ function packLines(
     moved,
   };
   if (format === "tsv") return { lines: [printed(head, rows, format)], ...counts };
-  // Runs of different minor releases measure different things.
   const minors = (window: Window) =>
     new Set(window.runs.flatMap(({ release }) => /v\d+\.\d+/u.exec(release)?.[0] ?? []));
   const notes = [
@@ -443,7 +411,6 @@ async function main(args: CommandArgs): Promise<number> {
     const read = pack === ALL || args.flag("any-setting") ? { windows: own, left: 0 } : comparable(own);
     const block = packLines(pack, { ...atHorizon(read.windows, at), left: read.left }, format);
     console.log(block.lines.join("\n"));
-    // The pooled block reads the packs' runs again, so its tests are no further tests.
     if (pack === ALL) continue;
     tested += block.tested;
     moved += block.moved;

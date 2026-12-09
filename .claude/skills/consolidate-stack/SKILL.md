@@ -1,69 +1,60 @@
 ---
 name: consolidate-stack
-description: "Use when asked to consolidate, regroup, fold, shrink, or overhaul an open PR stack into fewer, simpler pull requests—either via zero-rewrite adjacent folds or deep 90%-outcome simplification. Reads every PR body and the history of earlier consolidation, computes file-overlap and churn ratios, ranks cuts Pareto-first toward net-negative production lines, routes Mode A vs Mode B using ana/commit cache and session ownership, delegates group surface cuts to simplify/commit-r, enforces export/lint/ledger ordering edges, builds deep rewrites as compartment PRs at the top, trials on a scratch worktree, and publishes via republish.ts. Single-PR placement belongs to stack-pr; one-compartment rewrites belong to commit-r."
+description: "Regroup, fold, or shrink an open PR stack via Mode A zero-rewrite adjacent folds or Mode B Pareto compartment simplification, trial on a detached worktree, and publish via `republish.ts`."
 ---
 
 # Consolidate the stack
 
-Rewrites an incrementally grown PR stack so each surviving PR resolves a coherent problem set with minimal machinery. Requires operator authorisation when rewriting or absorbing other sessions' branches (`AGENTS.md` §11) and never merges ([stack-pr](../stack-pr/SKILL.md) §5).
+Rewrites an incrementally grown PR stack so each surviving PR solves a coherent problem set with minimal machinery. Requires operator approval before rewriting/absorbing other sessions' branches (`AGENTS.md` §11) and never merges ([stack-pr](../stack-pr/SKILL.md)).
 
 ## 1. Pre-pass: read every body, catalogue & measure overlap
 
-Inspect bottom-to-top without overflowing GitHub's 500k GraphQL node limit (`gh pr list --json commits` fails on deep stacks):
-- Run `bun .claude/skills/consolidate-stack/scripts/analyze.ts` (one lightweight `gh pr list` + local `git diff --numstat`) for the chain topology, side PRs, per-PR spans, file-overlap matrix, gross/net churn ratios, and cache/ordering warnings. Include every open PR off the chain (side and loose PRs) in scope, or name each one left out and why.
-- **Read every PR body before grouping** (`gh pr view <n> --json body`); titles, sizes and branch order hide add-then-remove pairs (one PR adds what a later one deletes) and PRs that conflict with standing operator rules. Record per PR: **Problem** (one sentence; `"none stated"` is a finding), **Evidence** (event/test/refusal/review, rule 13), **Owner & tier** (`I0`/`I1` bottom, `I2` middle, `I3` top), **Session boundary**, **`ana/commit` status**, and **`"Not done"`**. Every listed problem must be resolved or listed under `"Not done"` in a survivor. Report the count read (`26 of 26 bodies read`).
-- **Check earlier consolidation**: `git log --oneline origin/main -- <hot files>`, `git blame` on the hotspots, and the previous releases' consolidation PRs show which surfaces were already shrunk and which code a past pass deliberately kept.
-- Measure complexity hotspots on target groups via `python3 .claude/skills/reduce-complexity/scripts/measure.py --base <group-base>` or `stack-complexity.py --per-file` (nonblank lines, decisions, exports, prompt bytes), and record net production lines of the stack against `origin/main` before any rewrite.
-- **Disarm or check launch hooks** before rewriting: a detached waiter that launches a run at "the stack top" launches on a moving target. Pin each to a commit or name it to the operator.
+Inspect bottom-to-top without hitting GitHub's 500k GraphQL node limit (`gh pr list --json commits` fails on deep stacks):
+- Run `bun .claude/skills/consolidate-stack/scripts/analyze.ts` for chain topology, side/loose PRs, per-PR spans, file-overlap matrix, gross/net churn ratios, and cache/ordering warnings (include or explicitly exclude every off-chain PR).
+- **Read every PR body (`gh pr view <n> --json body`):** record per PR: **Problem** (1 sentence; `"none stated"` is a finding), **Evidence** (rule 13), **Owner & tier** (`I0`/`I1` bottom, `I2` middle, `I3` top), **Session boundary**, **`ana/commit` status**, and **`"Not done"`**. Report `N of N bodies read`.
+- **Check prior consolidation:** `git log --oneline origin/main -- <hot files>` and `git blame` show surfaces already shrunk or deliberately kept.
+- Measure complexity via `stack-complexity.py --per-file` (`git complexity`), recording net prod lines vs `origin/main`.
+- **Check launch hooks** before rewriting so no detached waiter launches a run against a moving stack top.
 
 ## 2. Route Mode A (Adjacent Fold) vs Mode B (Deep Simplification)
 
-Respect `tools/runtime/gate.ts:contentKey`: adjacent folds preserve commit trees (`0` invalidated `ana/commit` passes), whereas rewriting or reordering commit `k` invalidates `k` and every commit above it (editing `tools/runtime/gate.ts` or its transitive imports changes `checkerDigest`, invalidating every cached pass in that landing).
+Respect `tools/runtime/gate.ts:contentKey`: adjacent folds preserve commit trees (`0` invalidated `ana/commit` passes), whereas rewriting/reordering commit `k` invalidates `k` and everything above it (editing `gate.ts` or its imports changes `checkerDigest`, invalidating all passes).
 
-- **Mode A — Zero-Rewrite Adjacent Fold** for other sessions' proved green PRs, low-churn clean groups, active landings, or release slicing: fold contiguous PRs by pointing one survivor at the group-top SHA unchanged (`0` rewrites, `0` re-proofs). A release is not limited to Mode A: fold the originals this way, then carry the Mode B cuts as compartment PRs at the top (§4) rather than deferring them to `"Not done"`.
-- **Mode B — Deep 90%-Outcome Simplification** when our slice shows `>= 1.3x` gross/net churn, `>= 3` PRs patching one owner, defensive escalation, duplicate readers, or sharp complexity jumps. Rewrite only from the lowest changed own PR upward so lower proved prefixes stay cached.
+- **Mode A — Zero-Rewrite Adjacent Fold** for other sessions' green PRs, clean low-churn groups, or release slicing: point one survivor at the group-top SHA unchanged (`0` rewrites, `0` re-proofs); carry Mode B cuts as compartment PRs at the top (§4).
+- **Mode B — Deep 90%-Outcome Simplification** when our slice has `>= 1.3x` gross/net churn, `>= 3` PRs patching one owner, defensive escalation, duplicate readers, or sharp complexity jumps. Rewrite only from the lowest changed own PR upward.
 
-## 3. Rethink combined surfaces (Pareto: 90%+ outcome, about 3x smaller)
+## 3. Rethink combined surfaces (Pareto: 90%+ outcome, ~3x smaller)
 
-Treat each Mode B group as **one surface** via [simplify](../simplify/SKILL.md) (`H1`–`H11`, Revert-to-Minimal Probe, Ladder Rung 6), optimising net simplicity over lossless history. The target is net-zero or negative production lines across the stack; a slightly weaker tool at about a third of the code is the better trade.
+Treat each Mode B group as one surface via [simplify](../simplify/SKILL.md) (`H1`–`H11`, Revert-to-Minimal Probe, Ladder Rung 6), targeting net-zero or negative prod lines across the stack:
+1. **Rank cuts best-first:** dead code, add-then-remove pairs, duplicate readers, unreachable guards, speculative edge branches already caught higher (`openVerifier`, JSON Schema, Auditor probes, operator gates). List skipped cuts with size.
+2. **3x rule boundary:** applies to tooling, diagnostics, reports, and helpers — never to the wall, scoring, comparison terms, verdicts, admission/stop/promotion rules, sandbox, or `EVENT_KINDS` readability. State every traded edge case, higher backstop, and falsifier in `"Not done"`.
+3. **Collapse add-retune-revert sequences (`H2`, `H4`)** and replace custom glue with native/upstream primitives and single folds (`H3`, `H6`).
+4. **Preserve load-bearing invariants:** wall byte-identity (`seat-view.ts`), historical `EVENT_KINDS`, and behavioural tests (`I0`/`I1` via [commit-r](../commit-r/SKILL.md) + `mutate.ts`).
 
-1. **Rank cuts by lines and concepts removed against their cost** (risk, re-proof, rebase) and take them best first: dead code, add-then-remove pairs, duplicate readers, unreachable guards, then speculative edge branches and layered checks a higher layer already catches (`openVerifier` OS sandbox, `answerFormat` JSON Schema, Auditor probes, operator gates). Stop when the next cut costs more than it saves; list skipped cuts with their size. Never skip a cut only to keep cached passes when it is large.
-2. **The 3x rule has a boundary**: it applies to tooling, diagnostics, reports and helpers, never to the wall, scoring, comparison terms, verdicts, admission, stop or promotion decisions, the sandbox, or log readability (`EVENT_KINDS`). State every sacrificed edge case, its higher-layer backstop, and its falsifier in `"Not done"`; never delete blindly without problem-table grounding.
-3. **Collapse add-retune-revert sequences (`H2`, `H4`)**: when PR `k` adds a workaround and `k+m` reverts or moves it upstream, write the final upstream shape once and drop transitional code and synthetic puzzle tests (`H10`).
-4. **Replace glue with native primitives & single folds (`H3`, `H6`)**: use `Bun.Transpiler`, runtime/OS flags, and shared production folds in place of parallel scanners.
-5. **Preserve load-bearing invariants**: wall byte-identity (`seat-view.ts`), historical `EVENT_KINDS`, and behavioral outcome tests (rewrite `I0`/`I1` through [commit-r](../commit-r/SKILL.md) with original PRs as oracle + `mutate.ts`). For a rewritten tool, run the old version twice on a fixed target to show it is noise-free, then require the rewrite to give the same verdicts.
-
-Mark each member `keep` | `simplify` | `merge` | `rewrite` | `drop`; verify `measure.py --base <group-base>` and `git complexity` before/after (report `"regroup only"` if flat).
+Mark each PR `keep` | `simplify` | `merge` | `rewrite` | `drop`; report before/after `git complexity` (`"regroup only"` if flat).
 
 ## 4. Order dependencies & trial on a detached worktree
 
-Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard edges (overriding tier defaults when needed):
-- **One unexercised seat-facing change per measured run**: a PR that changes what a seat or the runtime sees, and that no live run has exercised, stays its own PR. A fresh run launches at the head of the change it measures, never above a second unexercised one.
-- **Gates above judged sites**: violation fixes stay beneath the lint rule promoting them.
-- **Ledger rows (`tools/oxlint/not-slop.tsv`) above their rule**: rebuild reordered deltas via `formatLedger` (`tools/oxlint/not-slop-ledger.ts`) or `bun run not-slop -- prune`, holding rows until their rule arrives (`.gitattributes` `merge=union` silently creates stale rows without git conflicts).
-- **Exports with first external reader**: `bun run simplify -- --gate` (`tree/no-unused-export`) fails intermediate commits exporting symbols across `AUTHORED_ROOTS` before an external caller exists.
+Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering edges:
+- **1–2 disjoint compartment overhauls per ablation:** keep unexercised compartment overhauls as separate stacked PRs on disjoint prod files (`run-improvement-campaign` §5).
+- **Gates above judged sites:** violation fixes beneath the lint rule promoting them.
+- **Ledger rows (`not-slop.tsv`) above their rule:** rebuild via `formatLedger` or `bun run not-slop -- prune` (`.gitattributes` `merge=union` silently creates stale rows).
+- **Exports with first external reader:** `simplify -- --gate` (`tree/no-unused-export`) fails intermediate commits exporting symbols before an external caller exists.
 
-**Partition deep work by compartment, not by PR range.** Range groups rebuilt on their original bases conflict at the next restack. Instead fold the original PRs by Mode A (every pass stays cached) and build each rewrite as a new PR at the stack top on its own disjoint file set; lanes on disjoint files never conflict, and each can run as its own session. A file-level regroup of a deep stack rarely settles; stop it after one failed attempt. Groups already rebuilt on their original bases restack serially: the lowest group's new top becomes the next group's base, and each group's own agent resolves its conflicts.
-
-Trial on `git worktree add --detach ../anabasis-regroup-trial origin/main`, then `bun install --frozen-lockfile` there (without `node_modules` the pre-push hook fails):
-- Cherry-pick groups in order; run `bun run typecheck && bun run lint -- --strict && bun tools/loc/source-policy.ts && bun run simplify -- --gate` at every group head.
-- Require `git diff --quiet <new top> <published top>` for Mode A regroups.
+**Partition deep work by compartment, not PR range:** fold originals by Mode A (keeping passes cached) and build each deep rewrite as a top PR on disjoint files so lanes never conflict. Trial on `git worktree add --detach ../anabasis-regroup-trial origin/main` + `bun install --frozen-lockfile`, checking `typecheck`, `lint -- --strict`, `source-policy.ts`, and `simplify -- --gate` at every group head (and `git diff --quiet <new top> <published top>` for pure Mode A).
 
 ## 5. Review, assemble & republish
 
-1. Run read-only per-group reviews on the backend the operator named (2 for `I0`/`I1` and `I2`, 1 for `I3`; [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) only when Codex is named), checking every finding at source (`AGENTS.md` §11).
-2. Rebase/rewrite in per-group lanes from one common base, autosquash (`git branch consolidate/pre HEAD`; confirm `git diff consolidate/pre HEAD` is empty), then verify every commit:
-   ```sh
-   git rebase --exec 'bun run typecheck && bun tools/loc/source-policy.ts' origin/main
-   ```
-3. Pick the most central survivor per group (highest importance, then widest scope), rewrite title, labels, absorbed PR links and `"Not done"`, and replay higher sibling branches onto the new tip.
-4. Dry-run first, then publish atomically with `republish.ts`:
+1. Run read-only per-group reviews on the operator's named backend (2 for `I0`–`I2`, 1 for `I3`; [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) only when Codex is named), verifying every finding at source.
+2. Rebase/autosquash (`git branch consolidate/pre HEAD`; confirm `git diff consolidate/pre HEAD` empty) and run `git rebase --exec 'bun run typecheck && bun tools/loc/source-policy.ts' origin/main`.
+3. Pick the central survivor per group (prefer group-top PR in Mode A so `push.length === 0`), update title/labels/absorbed links/`"Not done"`, and replay higher sibling branches.
+4. Dry-run then publish atomically:
    ```sh
    bun .claude/skills/stack-pr/scripts/republish.ts --head <bottom>=<sha> ... --absorb <src>=<dst> [--yes]
    ```
-   **Avoid operational traps**:
-   - **List `--head` bottom-to-top through the highest moved PR**: `republish.ts` appends unnamed survivors *after* `--head` entries, breaking parent ordering and aborting (`holds`).
-   - **Rebase mid-stack side PRs separately**: `pulls.ts:stackHolding` walks one `longest` chain only and aborts on forks.
-   - **Check recovery & stack health**: `.git/ana-republish.json` blocks retries after interruption until `--resume`; confirm zero closed PRs remain in `STACK_MEMBERS` before `gh stack link`.
-   - **Operator-waived sweeps** commit `--no-verify` and prove once at the end (`land -- <top> --sanitize`, then `bun run gate` at the top); the release notes name what still ran and its duration. Fold a fix into the PR whose live run exposed it only when no live run is pinned to that PR's head; otherwise stack it and name the run's commit in the body.
-   - **Re-prove cleanly**: run `bun run land -- <top> --sanitize` (reuses unchanged `contentKey` trees; reserve `--from` for operator request since it withholds `mergeable`), and dispatch `.github/workflows/ci.yml` (`linux` job) whenever `src/sandbox/linux-bwrap.ts` changed. Report PR reduction, net production lines across the stack against `origin/main` and against the pre-consolidation top, before/after complexity per group, bodies read, invalidated passes, and open operator decisions.
+   List `--head` bottom-to-top through the highest moved PR, rebase mid-stack side PRs separately (`stackHolding` walks one chain), resume interrupted runs via `.git/ana-republish.json` (`--resume`), and verify `gh api repos/{owner}/{repo}/stacks` shows one clean native stack (`gh stack link <bottom> ... <top>` if needed). Fold fixes into an earlier PR only when no live run is pinned to its head.
+5. Re-prove with `bun run land -- <top> --sanitize` (dispatch `ci.yml` `linux` job if `src/sandbox/linux-bwrap.ts` changed) and report PR reduction, net prod lines vs `origin/main` and pre-consolidation top, per-group complexity, bodies read, invalidated passes, and open operator decisions.
+
+## Related skills
+
+- [stack-pr](../stack-pr/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md)

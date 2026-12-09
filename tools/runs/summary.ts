@@ -1,14 +1,9 @@
-/**
- * Event formatting and checkpoint triggers shared by `pulse.ts`, `alerts.ts` and `wri2p2.ts`:
- * status lines, promotion summaries and decision triggers from a campaign log, without a scan of
- * their own.
- */
-import { comparisonFloor } from "#src/campaign/admission.ts";
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
-import { smallestSteps, sizeLines } from "#src/kernel/size.ts";
+import { comparisonFloor, smallestSteps, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -19,20 +14,15 @@ export const PROMOTED = "harness.promoted";
 export const ENDED = "campaign.ended";
 const DIGEST_CHARS = 8;
 
-/** Decision points: each promotion from the first opens a prediction backtrack, up to the ceiling
- *  of five, and a run that has not promoted is looked at after twelve hours. */
 export const TRIGGER_AT = { firstPromotion: 1, ceilingPromotions: 5, hours: 12 } as const;
 export const DRIVER = ".claude/skills/run-improvement-campaign/scripts/wri2p2.ts";
 
-/** One promotion in a campaign and its first scored starter confirmation comparison (`epochsOf`). */
 export interface Promotion {
   readonly digest: string;
   readonly read: {
     readonly session: string;
     readonly tally: Tally;
-    /** Whether the reference cleared the significance level against the starter (unbilled). */
     readonly confirmed: boolean;
-    /** The tally over tasks written after the promotion (absent on older peer logs). */
     readonly writtenAfter?: Tally;
   } | null;
 }
@@ -41,10 +31,10 @@ export interface Progress {
   readonly live: boolean;
   readonly promotions: number;
   readonly compared: number;
-  /** Whether any scored comparison ended with every task tied. */
   readonly allTied: boolean;
   readonly ending: string | null;
   readonly hours: number;
+  readonly ablationPaused?: boolean;
 }
 
 export const minutes = (ms: number) => `${String(Math.round(ms / 60_000))}m`;
@@ -52,23 +42,31 @@ export const dollars = (value: number) => `$${value.toFixed(2)}`;
 export const short = (value: unknown) => (isString(value) ? value.replaceAll(/\s+/g, " ").slice(0, 160) : "");
 export const word = (value: unknown) => (isString(value) || isNumber(value) ? String(value) : "?");
 const sized = (value: unknown) => (Array.isArray(value) ? value.length : 0);
-
 const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
 
-/**
- * The supply and A/A parts of a `comparison.reported` line, flagged where supply is below its floor
- * or the A/A control clears.
- */
-function factorsOf(data: JsonObject): { text: string; flag: boolean } {
-  const informative = asRecord(asRecord(data.valid)?.informative)?.old;
+function reportLine(data: JsonObject): string {
+  const settled = asRecord(data.settled);
+  const aside = sized(data.aside);
   const level = isNumber(data.level) ? data.level : 0.02;
+  let head: string;
+  if (settled !== null) {
+    head = `◆ manually adjudicated as ${word(data.reading)}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
+  } else if (data.capped === true) {
+    head = `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
+  } else if (aside > 0) {
+    const counted = asRecord(data.counted);
+    const flips = data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level);
+    head = `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
+  } else {
+    head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
+  }
+  const informative = asRecord(asRecord(data.valid)?.informative)?.old;
   const floor = comparisonFloor(level);
   const noise = asRecord(data.noise);
   const scores = Array.isArray(noise?.differences) ? scoresIn(noise) : undefined;
   const aa = scores === undefined ? null : testOf(scores);
   const clears = scores !== undefined && isSignificant(scores, level);
-  const lowSupply = isNumber(informative) && informative < floor;
   const parts = [
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
@@ -76,35 +74,9 @@ function factorsOf(data: JsonObject): { text: string; flag: boolean } {
     aa === null
       ? ""
       : `A/A ${String(aa.wins)}-${String(aa.losses)}-${String(aa.ties)}${clears ? " false positive" : ""}`,
-  ].filter((part) => part !== "");
-  return {
-    text: parts.map((part) => ` · ${part}`).join(""),
-    flag: clears || lowSupply,
-  };
-}
-
-function reportHead(data: JsonObject): string {
-  const settled = asRecord(data.settled);
-  if (settled !== null) {
-    return `◆ manually adjudicated as ${word(data.reading)}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
-  }
-  if (data.capped === true) {
-    return `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
-  }
-  const aside = sized(data.aside);
-  if (aside > 0) {
-    const counted = asRecord(data.counted);
-    const level = isNumber(data.level) ? data.level : 0.02;
-    const flips = data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level);
-    return `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
-  }
-  return `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
-}
-
-function reportLine(data: JsonObject): string {
-  const head = reportHead(data);
-  const { text, flag } = factorsOf(data);
-  return `${flag ? head.replace(/^◆/, "⚠") : head}${text}`;
+  ].filter(Boolean);
+  const flag = clears || (isNumber(informative) && informative < floor);
+  return `${flag ? head.replace(/^◆/, "⚠") : head}${parts.map((p) => ` · ${p}`).join("")}`;
 }
 
 function startLine(data: JsonObject): string {
@@ -117,58 +89,51 @@ function startLine(data: JsonObject): string {
     `${plural(data.solves, "rollout")} per arm`,
     ...(retained > 0 ? [`${plural(retained, "task")} retained`] : []),
   ];
-  const mark = smallestSteps(tasks, data.level).length === 0 ? "⚠" : "·";
-  return `${mark} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
+  return `${smallestSteps(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
 }
 
-/** Formatters for operator-relevant campaign events; absent kinds are routine trace events. */
 export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => string | null>> = {
-  "exam.drafted": (data) => {
-    const draft = asRecord(data.draft);
+  "exam.drafted": (d) => {
+    const draft = asRecord(d.draft);
     return `◆ exam drafted: ${plural(sized(draft?.checks), "check")}, ${plural(sized(draft?.tasks), "task")}`;
   },
-  "exam.revised": (data) => `◆ exam revised (${word(data.kind)}): ${short(data.why)}`,
-  "checker.read": (data) => {
-    const faults = sized(data.faults);
-    const nothing = asRecord(data.doNothing);
-    const head = faults > 0 ? `⚠ checker audit found ${plural(faults, "fault")}` : "◆ checker audited";
-    return `${head}: ${plural(sized(data.rows), "check")}, ${String(sized(data.admitted))} admitted, ${word(data.controls)} controls, do-nothing rejected on ${word(nothing?.rejected)}/${word(nothing?.tasks)} tasks`;
+  "exam.revised": (d) => `◆ exam revised (${word(d.kind)}): ${short(d.why)}`,
+  "checker.read": (d) => {
+    const faults = sized(d.faults);
+    const nothing = asRecord(d.doNothing);
+    return `${faults > 0 ? `⚠ checker audit found ${plural(faults, "fault")}` : "◆ checker audited"}: ${plural(sized(d.rows), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls, do-nothing rejected on ${word(nothing?.rejected)}/${word(nothing?.tasks)} tasks`;
   },
-  "contract.frozen": (data) => {
-    const head =
-      isNumber(data.faults) && data.faults > 0
-        ? `⚠ contract frozen despite ${plural(data.faults, "fault")}`
-        : "◆ contract frozen";
-    return `${head} (${plural(sized(data.admitted), "check")} admitted)`;
+  "contract.frozen": (d) =>
+    `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
+  "build.started": (d) => `· build ${word(d.session)} started on ${word(d.model)}`,
+  "exam.started": (d) => `· exam ${word(d.session)} started on ${word(d.model)}`,
+  "build.finished": (d) => {
+    const broken = short(d.broken);
+    return `◆ build ended (${word(d.ended)})${isBoolean(d.changed) ? `, ${d.changed ? "modified harness" : "harness unchanged"}` : ""}${broken === "" ? "" : `, broken: ${broken}`}${cost(d)}`;
   },
-  "build.started": (data) => `· build ${word(data.session)} started on ${word(data.model)}`,
-  "exam.started": (data) => `· exam ${word(data.session)} started on ${word(data.model)}`,
-  "build.finished": (data) => {
-    const harness = data.changed === true ? "modified harness" : "harness unchanged";
-    const broken = short(data.broken);
-    return `◆ build ended (${word(data.ended)})${isBoolean(data.changed) ? `, ${harness}` : ""}${broken === "" ? "" : `, broken: ${broken}`}${cost(data)}`;
+  "exam.finished": (d) => {
+    const head = `◆ exam ${word(d.session)} ended${cost(d)}`;
+    return isNumber(d.proposed)
+      ? `${head}: held out ${String(sized(d.held))}/${String(d.proposed)} proposed, ${String(sized(d.refused))} refused`
+      : head;
   },
-  "exam.finished": (data) => {
-    const head = `◆ exam ${word(data.session)} ended${cost(data)}`;
-    if (!isNumber(data.proposed)) return head;
-    return `${head}: held out ${String(sized(data.held))}/${String(data.proposed)} proposed, ${String(sized(data.refused))} refused`;
+  "harness.version": (d) =>
+    `· harness ${word(d.version).slice(0, DIGEST_CHARS)}${short(d.note) === "" ? "" : `: ${short(d.note)}`}`,
+  "solve.finished": (d) => {
+    const ending = asRecord(d.ending);
+    return ending?.outcome === "non-result" && ending.cancelledBy !== "admission"
+      ? `⚠ solve returned non-result (${word(ending.kind)}): ${short(ending.reason)}`
+      : null;
   },
-  "harness.version": (data) =>
-    `· harness ${word(data.version).slice(0, DIGEST_CHARS)}${short(data.note) === "" ? "" : `: ${short(data.note)}`}`,
-  "solve.finished": (data) => {
-    const ending = asRecord(data.ending);
-    if (ending?.outcome !== "non-result" || ending.cancelledBy === "admission") return null;
-    return `⚠ solve returned non-result (${word(ending.kind)}): ${short(ending.reason)}`;
-  },
-  [ENDED]: (data) =>
-    `◆ campaign ended (${word(data.ending)})${isString(data.successor) ? ` -> ${data.successor}` : ""}: ${short(data.why)}`,
-  "campaign.waited": (data) =>
-    isString(data.for)
-      ? `⚠ waited ${isNumber(data.ms) ? minutes(data.ms) : "?"} for ${data.for}${isString(data.until) ? ` until ${data.until}` : ""}`
+  [ENDED]: (d) =>
+    `◆ campaign ended (${word(d.ending)})${isString(d.successor) ? ` -> ${d.successor}` : ""}: ${short(d.why)}`,
+  "campaign.waited": (d) =>
+    isString(d.for)
+      ? `⚠ waited ${isNumber(d.ms) ? minutes(d.ms) : "?"} for ${d.for}${isString(d.until) ? ` until ${d.until}` : ""}`
       : null,
-  "referee.finding": (data) => `· Referee on ${word(data.task)}: ${short(data.reason)}`,
-  "referee.draft": (data) =>
-    `· Referee audited draft ${word(data.session)} (${word(data.verdict)}): ${short(data.summary)}`,
+  "referee.finding": (d) => `· Referee on ${word(d.task)}: ${short(d.reason)}`,
+  "referee.draft": (d) =>
+    `· Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
   "comparison.started": startLine,
   [REPORTED]: reportLine,
 };
@@ -189,10 +154,6 @@ export function promotionsOf(events: readonly LogEvent[]): Promotion[] {
     });
 }
 
-/**
- * Lines for promotions and starter confirmations beyond `seen`, flagging unconfirmed promotions and
- * checkpoints ready for backtracking or pause.
- */
 export function climbed(
   row: { readonly name: string; readonly promotions: readonly Promotion[] },
   seen: { readonly promotions: number; readonly reads: readonly string[] },
@@ -257,30 +218,29 @@ export function progressOf<Run extends { readonly live: boolean }>(
   events: readonly LogEvent[],
   now: number,
 ): Run & Progress {
-  const last = events.at(-1);
   const opened = Date.parse(events[0]?.at ?? "");
   const reported = eventsOf(events, REPORTED);
   return {
     ...seen,
     promotions: eventsOf(events, PROMOTED).length,
     compared: reported.length,
-    // A comparison that scored nothing tested nothing, so its empty tally is no tie.
     allTied: reported.some(({ event: { data } }) => {
       const scored = asRecord(data.scored);
       return data.reading !== "not-scored" && scored?.wins === 0 && scored.losses === 0;
     }),
     ending: endingOf(events),
-    hours: Number.isNaN(opened) ? 0 : ((seen.live ? now : Date.parse(last?.at ?? "")) - opened) / HOUR_MS,
+    ablationPaused: isAblationPaused(events),
+    hours: Number.isNaN(opened)
+      ? 0
+      : ((seen.live ? now : Date.parse(events.at(-1)?.at ?? "")) - opened) / HOUR_MS,
   };
 }
 
-/**
- * The reason `row` has reached a decision point or investigation trigger, or null while it should
- * go on unattended.
- */
 export function triggerOf(row: Progress): string | null {
+  if (row.ablationPaused === true) return "ablation pause";
   if (row.promotions >= TRIGGER_AT.firstPromotion) return plural(row.promotions, "promotion");
   if (row.allTied) return "all tasks tied in comparison";
+  if (row.compared >= ABLATION.comparisons) return `${plural(row.compared, "comparison")} with 0 promotions`;
   if (row.hours >= TRIGGER_AT.hours) return `${row.hours.toFixed(1)} h since opening`;
   if (!row.live && row.compared > 0 && row.ending !== "revise") {
     return `closed${row.ending === null ? "" : ` (${row.ending})`}`;
@@ -288,12 +248,10 @@ export function triggerOf(row: Progress): string | null {
   return null;
 }
 
-/** The UTC time (rounded up to the second) at which a live run reaches its 12 h clock bound. */
 export const clockTurns = (row: Pick<Progress, "hours">, now: number): string =>
   new Date(Math.ceil((now + (TRIGGER_AT.hours - row.hours) * HOUR_MS) / 1000) * 1000)
     .toISOString()
     .replace(".000Z", "Z");
 
-/** The command that advances a triggered run: pause if live, open an investigation if stopped. */
 export const openingCommand = (run: { readonly name: string; readonly live: boolean }, on = ""): string =>
   run.live ? `bun run runs ${on}pause ${run.name} --after reported --yes` : `bun ${DRIVER} open ${run.name}`;

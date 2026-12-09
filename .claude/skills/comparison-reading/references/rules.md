@@ -46,7 +46,7 @@ additional commentary are omitted.
 - **13. Machinery on evidence.** Every admission guard must justify its existence by changing
   decisions accurately, so removing or widening an existing guard is preferred to adding a new one.
   A repair rewrites the owning module and any neighbouring code distorted by the old design, and an
-  overhaul should leave the subsystem simpler as measured by `reduce-complexity`.
+  overhaul should leave the subsystem simpler as measured by `simplify` (`git complexity`).
 
 - **14. Stop when nothing can be learned.** A comparison dominated by non-results reflects an
   operational outage rather than harness quality.
@@ -55,5 +55,5 @@ additional commentary are omitted.
   it interrupted (`waitOut`, `src/solver/run.ts`). A provider crash without a named reset increments
   the crash counter (`crashedRun`) and ends the campaign on `environment`, which is an operational
   pause rather than an evaluation outcome. Classify affected runs from their log events and resume
-  from the log (`repository-practice`, section 10). `hoursLine` (`tools/wri/time.ts`) reports run
+  from the log (`repository-practice`, section 10). `hoursLine` (`tools/wri/signals.ts`) reports run
   duration both including and excluding recorded waits.

@@ -1,9 +1,3 @@
-/**
- * The gate's proof over a list of commits (`proveCommits`, `tools/runtime/gate.ts`) over real
- * commits in a fixture repository, with Bun replaced only at the gate's steps
- * (`test/helpers/fake-bun.ts`). A small driver in the fixture proves the `<commit>:<pass>` pairs it
- * is given, as land would, without going through the pre-push hook.
- */
 import {
   appendFileSync,
   cpSync,
@@ -225,18 +219,13 @@ describe.concurrent("proveCommits", () => {
       "run ui:build",
       `run test -- ${names.map((name) => `packages/ui/test/${name}`).join(" ")}`,
     ];
-    // Main before the UI: the commit that brings it and the head run its whole gate; a static
-    // pass over a change to what it imports runs the tests near it but the browser's; a commit
-    // that changes nothing it reads runs no UI step.
     expect(
       (await prove([`${held}:static`, `${away}:static`, `${imported}:static`, `${head}:whole`])).status,
     ).toBe(0);
-    // The UI's install runs first wherever the UI is, since the lint reads what it installs.
     expect(ran(held)).toEqual(["run ui:deps", "run ui:gate"]);
     expect(ran(away)).toEqual(["run ui:deps"]);
     expect(ran(imported)).toEqual(near("deep.test.ts"));
     expect(ran(head)).toEqual(["run ui:deps", "run ui:gate"]);
-    // Only what the UI's gate installs from or runs with sends a static pass through all of it.
     expect((await prove([`${config}:static`, `${lock}:static`])).status).toBe(0);
     expect(ran(config)).toEqual(["run ui:deps"]);
     expect(ran(lock)).toEqual(["run ui:deps", "run ui:gate"]);
@@ -292,7 +281,6 @@ describe.concurrent("proveCommits", () => {
     const keys = readFileSync(join(work, ".git", "ana-gate-passed"), "utf8")
       .trim()
       .split("\n");
-    // The commit without a manifest falls back to the running Bun; the pinned one names its pin.
     expect(keys.map((key) => key.split(" bun-")[1])).toEqual([Bun.version, "0.0.1"]);
     rmSync(log, { force: true });
     expect((await prove([`${head}:static`])).status).toBe(0);
@@ -318,8 +306,6 @@ describe.concurrent("proveCommits", () => {
       ANA_FAKE_TOGETHER: "2",
     });
     expect(spread.status).toBe(0);
-    // beta has more room, so it takes the first; the two begin together, so the place each took is the
-    // fact, not the log's order.
     expect(wherePassesRan(log).toSorted()).toEqual([`${second} beta`, `${source} alpha`].toSorted());
     forgetPasses();
     rmSync(log, { force: true });
@@ -385,8 +371,6 @@ describe.concurrent("proveCommits", () => {
 
   it("ends a pass under way when stopped, records nothing of it and starts no other", async () => {
     const { log, prove } = sandbox();
-    // The test step takes two seconds, so a stop once it starts lands while the static pass of `source`
-    // runs.
     const result = await prove(landing, {
       ANA_FAKE_SUITE: "(pass) one",
       DRIVER_STOP_AT: `workers\t${source}`,
@@ -429,7 +413,6 @@ describe.concurrent("proveCommits", () => {
 });
 
 describe.concurrent("one landing of a clone at a time", () => {
-  /** The record a live process of this host holds a lock by (`holder.ts`, pinned to UTC). */
   const recordOf = (pid: number): string =>
     `${String(pid)} ${hostname()} ${execTextSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
       env: { ...runtimeProcess.env, TZ: "UTC", LC_ALL: "C" },
@@ -446,7 +429,6 @@ describe.concurrent("one landing of a clone at a time", () => {
     const early = await Promise.race([held.then(() => "held"), Bun.sleep(200).then(() => "waiting")]);
     expect(early).toBe("waiting");
     expect(said).toEqual([`another land (pid ${mine}) is running in this clone; waiting for it to end`]);
-    // Above any pid either system gives, so no process answers it.
     rmSync(lock);
     symlinkSync("4194399", lock);
     const release = await held;
@@ -501,7 +483,6 @@ describe.concurrent("one landing of a clone at a time", () => {
       taker,
       [
         `import { holdAlone } from ${landingPath};`,
-        // Every taker wakes at one instant, so they meet at the takeover without busy-spinning CPUs.
         `await Bun.sleep(Math.max(0, ${String(Date.now() + 1000)} - Date.now()));`,
         `await holdAlone(${JSON.stringify(clone)}, () => console.log("waiting"), 20);`,
         `console.log("held");`,

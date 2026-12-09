@@ -89,10 +89,8 @@ SOFTWARE.
 ## claude-mem
 
 - Source: https://github.com/thedotmack/claude-mem, at commit 82d3602e, Apache-2.0.
-- Copies: `vendor/claude-mem/`: `src/services/context/ContextBudget.ts`,
-  `src/services/context/types.ts` and `src/shared/text-truncation.ts`, each verbatim but for the
-  head comment that names it, beside upstream's `LICENSE` and `NOTICE`, which the folder keeps as
-  they are. The licence's text is that folder's `LICENSE`, the same Apache License 2.0 as under
+- Copies: `vendor/claude-mem/`: `src/shared/text-truncation.ts`, verbatim but for the head comment
+  that names it, beside upstream's `LICENSE` and `NOTICE`, which the folder keeps as they are. The licence's text is that folder's `LICENSE`, the same Apache License 2.0 as under
   sandbox-runtime below. Upstream's `NOTICE`:
 
 ```text
@@ -295,12 +293,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## sandbox-runtime
 
 - Source: https://github.com/anthropic-experimental/sandbox-runtime, at commit 295f0e1
-- Copy: `generateMoveBlockingRules` in `src/wall/seatbelt-path-guard.ts`, changed as that file's
-  header states
-- Copy, at commit f7a0f19 (0.0.82, the same repository under `anthropics/`): the base rules of
-  `generateSandboxProfile` in `src/wall/seatbelt-base.ts`, and the writable devices of
-  `SANDBOX_OWN_WRITE_PATHS` in `src/wall/isolation.ts`, changed as `seatbelt-base.ts`'s header
-  states
+- Copy: `generateMoveBlockingRules` and the base rules of `generateSandboxProfile` in
+  `src/sandbox/darwin-seatbelt.ts`, and the writable devices of `SANDBOX_OWN_WRITE_PATHS` in
+  `src/sandbox/isolation.ts` (commits 295f0e1 and f7a0f19 / 0.0.82 under `anthropics/`), changed
+  as `docs/adr/0002-os-command-wall-and-isolation.md` states
 
 ```text
                                  Apache License

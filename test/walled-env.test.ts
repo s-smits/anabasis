@@ -1,4 +1,3 @@
-// The durable environment must enforce the same wall for file operations and shell commands.
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ExecutionEnv, Result, FileError } from "@earendil-works/pi-durable/env";
@@ -15,7 +14,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -135,7 +134,6 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
 
   it("keeps the spilled output of a command held to the wall's maximum", async () => {
     await withSeat(async (env) => {
-      // Asked past the 2 s maximum: durable's timer ends it at 2 s, and the backstop waits a second more.
       const shell = await env.exec(
         ["/bin/sh", "-c", String.raw`printf 'before the end\n'; sleep 10`],
         {
@@ -176,6 +174,66 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect((await queued).ok).toBe(false);
       expect(existsSync(join(wall.dirs.home, "never-written"))).toBe(false);
       await stopped(join(wall.dirs.home, "beat"));
+    });
+  });
+
+  it("reuses one walled worker across many file operations and recovers after an aborted operation", async () => {
+    await withSeat(async (env) => {
+      for (let i = 0; i < 20; i++) {
+        const name = `batch-${String(i)}.txt`;
+        value(await env.writeFile(name, `payload-${String(i)}`, context));
+        expect(value(await env.readTextFile(name, context))).toBe(`payload-${String(i)}`);
+        expect(value(await env.fileInfo(name, context)).kind).toBe("file");
+      }
+      expect(value(await env.listDir(".", context)).length).toBeGreaterThanOrEqual(20);
+      expect((await env.readTextFile("does-not-exist", context)).ok).toBe(false);
+      const abort = new AbortController();
+      abort.abort();
+      const refused = await env.readTextFile("batch-0.txt", withAbortSignal(abort.signal, context));
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) expect(refused.error.code).toBe("aborted");
+      value(await env.writeFile("after-abort.txt", "recovered", context));
+      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
+      const madeFifo = await env.exec(["mkfifo", "pipe"], undefined, context);
+      expect(madeFifo.ok && madeFifo.value.exitCode === 0).toBe(true);
+      expect((await env.openTextLineReader("pipe", context)).ok).toBe(false);
+      expect((await env.readTextLines("pipe", undefined, context)).ok).toBe(false);
+      expect((await env.readTextFile("pipe", context)).ok).toBe(false);
+      const tempDir = value(await env.createTempDir(undefined, context));
+      expect(value(await env.fileInfo(tempDir, context)).kind).toBe("directory");
+      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
+    });
+  });
+
+  it("sources .toolchain/env.sh once per exec and ignores noisy stderr in the protocol stream", async () => {
+    await withSeat(async (_env, wall) => {
+      const toolTree = join(wall.dirs.home, "harness", ".toolchain");
+      const countFile = join(wall.dirs.home, "env-count.log");
+      await _env.writeFile(
+        "harness/.toolchain/env.sh",
+        `echo x >> "${countFile}"\necho "noisy env stderr" >&2\nexport ANA_ONCE_MARKER=ok\n`,
+        context,
+      );
+      const env = walledEnv({ ...wall, toolTree });
+      try {
+        let output = "";
+        const result = await env.exec(
+          `echo "noisy cmd stderr" >&2; printf '%s' "$ANA_ONCE_MARKER"`,
+          {
+            onOutput: (text) => {
+              output += text;
+            },
+          },
+          context,
+        );
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.value.exitCode).toBe(0);
+        expect(output).toContain("ok");
+        expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
+      } finally {
+        await env.cleanup(context);
+      }
     });
   });
 });

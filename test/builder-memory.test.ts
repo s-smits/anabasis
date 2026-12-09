@@ -1,8 +1,5 @@
-// A session's notes are kept in its own campaign's store and open the sessions after it, newest
-// first and bounded; another campaign's notes, a link and a session the log did not start never do.
 import { describe, expect, it } from "bun:test";
-import { CONTEXT_OUTPUT_LIMIT } from "../vendor/claude-mem/ContextBudget.ts";
-import { builderMemoryBlock, keepMemory, MEMORY_FILE } from "../src/builder/memory.ts";
+import { builderMemoryBlock, keepMemory, MEMORY_FILE, MEMORY_LIMIT } from "../src/builder/memory.ts";
 import {
   existsSync,
   mkdirSync,
@@ -47,26 +44,24 @@ describe("the notes a campaign keeps", () => {
     expect(builderMemoryBlock(one.root, ["b-1"])).toContain("one: units are kN");
     expect(builderMemoryBlock(one.root, ["b-1"])).not.toContain("other:");
     expect(builderMemoryBlock(other.root, ["b-1"])).not.toContain("one:");
-    // Only the sessions the campaign's log started before this one are read: a folder no listed session
-    // names, such as a later or foreign session's, is not.
     one.end("b-9", "not of this opening\n");
     expect(builderMemoryBlock(one.root, ["b-1"])).not.toContain("not of this opening");
   });
 
-  it("drops the oldest whole notes to fit claude-mem's limit, and cuts one note too long alone", () => {
+  it("drops the oldest whole notes to fit the memory limit, and cuts one note too long alone", () => {
     const { root, end } = campaign();
     const sessions = Array.from({ length: 6 }, (_, i) => `b-${String(i + 1)}`);
     for (const session of sessions) end(session, `${session} begins\n${"a lesson\n".repeat(300)}`);
     const block = builderMemoryBlock(root, sessions);
-    expect(block.length).toBeLessThanOrEqual(CONTEXT_OUTPUT_LIMIT);
+    expect(block.length).toBeLessThanOrEqual(MEMORY_LIMIT);
     expect(block).toContain("b-6 begins");
     expect(block).not.toContain("b-1 begins");
     expect(block).not.toContain("characters cut here");
-    end("b-7", `the first line\n${"x".repeat(3 * CONTEXT_OUTPUT_LIMIT)}\nthe newest line\n`);
+    end("b-7", `the first line\n${"x".repeat(3 * MEMORY_LIMIT)}\nthe newest line\n`);
     const kept = readFileSync(join(root, "b-7", MEMORY_FILE), "utf8");
-    expect(kept.length).toBeLessThanOrEqual(CONTEXT_OUTPUT_LIMIT + 1);
+    expect(kept.length).toBeLessThanOrEqual(MEMORY_LIMIT + 1);
     const cut = builderMemoryBlock(root, [...sessions, "b-7"]);
-    expect(cut.length).toBeLessThanOrEqual(CONTEXT_OUTPUT_LIMIT);
+    expect(cut.length).toBeLessThanOrEqual(MEMORY_LIMIT);
     for (const part of ["--- b-7 ---\nthe first line", "characters cut here", "the newest line"]) {
       expect(cut).toContain(part);
     }
@@ -75,10 +70,10 @@ describe("the notes a campaign keeps", () => {
 
   it("cuts a long note once, where it is kept, and its line counts all that went", () => {
     const { root, end } = campaign();
-    const note = `the first line\n${"x".repeat(3 * CONTEXT_OUTPUT_LIMIT)}\nthe newest line`;
+    const note = `the first line\n${"x".repeat(3 * MEMORY_LIMIT)}\nthe newest line`;
     end("b-1", note);
     const block = builderMemoryBlock(root, ["b-1"]);
-    expect(block.length).toBeLessThanOrEqual(CONTEXT_OUTPUT_LIMIT);
+    expect(block.length).toBeLessThanOrEqual(MEMORY_LIMIT);
     expect(block).toEndWith(`--- b-1 ---\n${readFileSync(join(root, "b-1", MEMORY_FILE), "utf8").trim()}`);
     const counts = [...block.matchAll(/\n\[(\d+) characters cut here\]\n/g)].map(([, count]) =>
       Number(count),
@@ -109,7 +104,6 @@ describe("the notes a campaign keeps", () => {
     symlinkSync(join(outside, "hidden.json"), join(home, MEMORY_FILE));
     keepMemory(home, root, "b-1");
     expect(existsSync(join(root, "b-1"))).toBe(false);
-    // A link inside a kept folder, or a kept folder that is itself a link, is read no further.
     mkdirSync(join(root, "b-2"), { recursive: true });
     symlinkSync(join(outside, "hidden.json"), join(root, "b-2", MEMORY_FILE));
     symlinkSync(outside, join(root, "b-3"));

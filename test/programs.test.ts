@@ -1,5 +1,3 @@
-// The programs a harness installed: by the names its PATH runs, and each with its own account of
-// itself, which the page shows.
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -35,8 +33,6 @@ const accounts = (tree: string | null) => programsOf(tree).map(({ name, account 
 
 describe("the programs a harness installed", () => {
   it("are the names a command's PATH runs, in its order, each once, and none without a tree", () => {
-    // The Builder's interpreter in `bin`, and a venv beside it whose `activate` is sourced, not run,
-    // and whose `python3` repeats a name in `bin`.
     const tree = folder();
     for (const name of ["pynite-python", "python3"]) {
       program(join(tree, "bin", name), "#!/bin/sh\n");
@@ -52,7 +48,7 @@ describe("the programs a harness installed", () => {
     expect([installedPrograms(null), accounts(null)]).toEqual([[], []]);
   });
 
-  it("leave the top-level host folder, and every folder under it, out of the portable scope alone", () => {
+  it("leave the top-level host folder, and every folder under it, off the search path", () => {
     const tree = folder();
     for (const [path, name] of [
       ["bin", "a"],
@@ -63,10 +59,7 @@ describe("the programs a harness installed", () => {
     ] as const) {
       program(join(tree, path, name), "#!/bin/sh\n");
     }
-    expect([installedPrograms(tree), installedPrograms(tree, "portable")]).toEqual([
-      ["a", "x", "y", "z"],
-      ["a", "z"],
-    ]);
+    expect(installedPrograms(tree)).toEqual(["a", "z"]);
   });
 
   it("carry the comment at a program's head past its shebang, and none for a binary or a bare one", () => {
@@ -103,8 +96,6 @@ describe("the programs a harness installed", () => {
   });
 
   it("read an account only from a file inside the tree and outside the exam side's copy", () => {
-    // A program linked to a host file, or to the exam side's copy a v1 harness carries, would otherwise
-    // show that file's head on the page.
     const tree = folder();
     const host = folder();
     program(join(host, "script"), "#!/bin/sh\n# the host's own words\n");

@@ -52,7 +52,7 @@ const DIGIT_START = /^\d/;
 const SPACE_CHARS: ReadonlySet<string> = new Set([" ", "\t", "\r", "\f", "\v"]);
 const BREAK_CHARS: ReadonlySet<string> = new Set(["\n", ";", "|", "&", "(", ")", "`"]);
 
-export interface CallPrograms {
+interface CallPrograms {
   readonly programs: readonly string[];
   readonly unattributed: number;
 }

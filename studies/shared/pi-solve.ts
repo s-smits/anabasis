@@ -34,14 +34,12 @@ import type { SolveClock } from "#src/tools/command.ts";
 import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { installedPrograms } from "#src/harness/programs.ts";
-import { portableGuide } from "#src/harness/starter.ts";
 import { listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
 import { raiseWall, timed, type Wall } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
-import { seatBackends } from "#tools/campaign/campaign.ts";
-import { modelNamed, sweepOptions } from "#tools/m0/stored-sweep.ts";
+import { modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
 
 export const TRACE_FILE = "pi-log.jsonl";
 export const RESULT_FILE = "pi-result.json";
@@ -176,8 +174,8 @@ async function solve(ask: Asked) {
   const clock: SolveClock = { started: null, seconds: ask.wallSeconds };
   const harness = await openHarness(ask.harness).catch((error: unknown) => errorMessage(error));
   if (isString(harness)) return { ending: "broken-harness", reason: harness };
-  // The harness's portable programs first on PATH, excluding `.toolchain/host/`.
-  const path = harness.toolTree === null ? [] : toolTreeSearchDirs(harness.toolTree, "portable");
+  // The harness's programs first on PATH, as a campaign solve has them.
+  const path = harness.toolTree === null ? [] : toolTreeSearchDirs(harness.toolTree);
   const envScript = toolTreeEnv(harness.toolTree);
   const env = new NodeExecutionEnv({
     cwd,
@@ -188,13 +186,11 @@ async function solve(ask: Asked) {
   const said = { submitted: false };
   // In the order a campaign's solver is given them (`solverTools`, `src/solver/run.ts`).
   const defined = [...directCodingTools(selectedCodingTools(harness.presets), prefix), submitTool(said)];
-  const programs = installedPrograms(harness.toolTree, "portable");
+  const programs = installedPrograms(harness.toolTree);
   const campaignBins = new Set(
     readHarnessFiles(ask.harness, [], []).campaignRefFiles.map((file) => basename(file)),
   );
   const visiblePrograms = programs.filter((name) => !campaignBins.has(name));
-  const stripped = harness.guide === null ? "" : portableGuide(harness.guide);
-  const guide = stripped.trim() === "" ? null : stripped;
   const programLine =
     visiblePrograms.length === 0
       ? ""
@@ -202,8 +198,8 @@ async function solve(ask: Asked) {
   const prompt = promptEnvelope({
     tools: defined,
     home: cwd,
-    guide,
-    addendum: duty(ask, guide),
+    guide: harness.guide,
+    addendum: duty(ask, harness.guide),
     environment: `- Commands run in the task workspace with your working directory as cwd.${programLine}`,
   });
   const { route } = ask;

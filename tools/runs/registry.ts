@@ -1,15 +1,35 @@
-/**
- * Which run a name is and which process writes it, as every verb of `bun run runs` and the
- * operator's page ask before they read or act on a log.
- */
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
-import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "#src/meta/filesystem.ts";
-import { gitText, mainTree, worktrees } from "#src/meta/git.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { runtimeProcess } from "#src/meta/process.ts";
-import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import { sha256 } from "#src/meta/digest.ts";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readHeadSync,
+  readlinkSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
+import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { isString } from "#src/meta/json-shape.ts";
+import { homedir } from "#src/meta/os.ts";
+import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
+import { capturedExecPath, runtimeProcess, warn } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import { decodeOutput, runSync, runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import {
+  type Bench,
+  configuredRuntime,
+  type Host,
+  quoted,
+  shellPath,
+  sshScript,
+  treeBun,
+} from "./host-config.ts";
 
 export interface Run {
   readonly name: string;
@@ -27,32 +47,64 @@ export interface Running {
 }
 
 export const BUILDER = "tools/campaign/harness-builder.ts";
-/** The draft holds a root as an Examiner session does, so run by itself it must not read as closed, or a
- *  stop would release its root and leave it running. */
 export const DRAFT = "tools/eval/draft.ts";
 export const SEED_FILE = "seed.json";
 export const ROUND = "tools/campaign/round.ts";
-/** The commands that write a campaign's log by hand, each naming it with `--name`: an Examiner
- *  session (which would otherwise read as closed while it ran), a standalone comparison and a
- *  Builder session alone. */
-const BY_HAND = [EXAMINE, "tools/campaign/checkpoint.ts", "tools/campaign/session.ts", DRAFT];
 export const CLI = "tools/runs/cli.ts";
 export const SEAT = "system-path-simulation/scripts/live-seat.ts";
 export const KEEPING = "--here";
-const CAMPAIGN_END = "comparison.reported";
 export const CAMPAIGNS = join(".ana", "d2");
 export const ARCHIVE = join("data", "runs");
 export const HERE = "here";
+export const NAMING: ReadonlySet<string> = new Set(["stop", "continue", "pause", "keep", "copy"]);
+const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here"]);
+const BY_HAND = [EXAMINE, "tools/campaign/checkpoint.ts", "tools/campaign/session.ts", DRAFT];
+const CAMPAIGN_END = "comparison.reported";
 const PACK_REVISION = /(?:-anabasis)?(?:-v\d+[a-z0-9]*)?$/u;
+const LEGACY_TOOL_DIR = /(^|\/)tools\/(d2|d1b)\//u;
+const PROMPT_HEAD_BYTES = 65_536;
+
+export function namedAt(verb: string, args: readonly string[]): number[] {
+  const words: number[] = [];
+  for (let at = 0; at < args.length && args[at] !== "--"; at += 1) {
+    const arg = args[at] ?? "";
+    if (!arg.startsWith("-")) words.push(at);
+    else if (!arg.includes("=") && !SWITCHES.has(arg)) at += 1;
+  }
+  return verb === "stop" ? words : words.slice(0, NAMING.has(verb) ? 1 : 0);
+}
+
+export const namedIn = (verb: string, args: readonly string[]): string[] =>
+  namedAt(verb, args).map((at) => args[at] ?? "");
+
+export const recordsHere = ({ name, host, store }: Pick<Bench, "name" | "host" | "store">): string =>
+  host === undefined
+    ? store.replace(/^~\//u, `${homedir()}/`)
+    : join(dirname(archiveOf(runtimeProcess.cwd())), "bench", name);
 
 export const harnessesOf = (repo: string, ...parts: readonly string[]) =>
   join(mainTree(repo), "data", "harnesses", ...parts);
 export const archiveOf = (repo: string, ...parts: readonly string[]) =>
   join(mainTree(repo), ARCHIVE, ...parts);
-
 export const fileStat = (path: string) => statSync(path, { throwIfNoEntry: false });
 
-/** Linux lists a folder's names unsorted, so the archive would read in another order there than on macOS. */
+export function remember(file: string, text: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const beside = `${file}.${String(runtimeProcess.pid)}.tmp`;
+  writeFileSync(beside, text);
+  renameSync(beside, file);
+}
+
+export async function withinDeadline<T>(ask: Promise<T>, ms: number): Promise<T | null> {
+  const late = Promise.withResolvers<null>();
+  const timer = setTimeout(() => late.resolve(null), Math.max(0, ms));
+  try {
+    return await Promise.race([ask, late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const listed = (dir: string) => (fileStat(dir)?.isDirectory() === true ? readdirSync(dir).toSorted() : []);
 const campaignIn = (dir: string, name: string, tree: string): Run => ({
   name,
@@ -79,36 +131,29 @@ export function domainOf(name: string): string {
   const base = pack.replace(PACK_REVISION, "");
   return base === "" ? pack : base;
 }
-/**
- * Bun's first non-option argument after `nice` and `run`, so a shell whose command line merely
- * names the campaign command does not read as its writer. `runsAs` also maps pre-rename d2 and
- * d1b tool directories to `tools/campaign/` and `tools/eval/` while campaigns launched before the
- * rename are live; drop the mapping once none remain.
- */
+
 function scriptOf(args: readonly string[]): string | undefined {
   const [bun, ...rest] = args[0] === "nice" ? args.slice(3) : args;
   if (bun === undefined || basename(bun) !== "bun") return undefined;
   const named = rest.filter((arg) => !arg.startsWith("-"));
   return named[0] === "run" ? named[1] : named[0];
 }
-const LEGACY_TOOL_DIR = /(^|\/)tools\/(d2|d1b)\//u;
+
 export const runsAs = (args: readonly string[], tools: readonly string[]) => {
   const script = scriptOf(args);
   if (script === undefined) return false;
   const normalized = script.replace(
     LEGACY_TOOL_DIR,
-    (_match, prefix: string, legacy: string) => `${prefix}tools/${legacy === "d2" ? "campaign" : "eval"}/`,
+    (_m, prefix: string, legacy: string) => `${prefix}tools/${legacy === "d2" ? "campaign" : "eval"}/`,
   );
   return tools.some((tool) => normalized.endsWith(tool));
 };
 
-function writesCampaign(args: readonly string[]): boolean {
-  if (runsAs(args, [CLI])) return args.includes("rehearse");
-  return runsAs(args, [BUILDER, ...BY_HAND]);
-}
+const writesCampaign = (args: readonly string[]): boolean =>
+  runsAs(args, [CLI]) ? args.includes("rehearse") : runsAs(args, [BUILDER, ...BY_HAND]);
 
-function runsIn(trees: readonly string[]): Run[] {
-  return trees.flatMap((tree) => [
+const runsIn = (trees: readonly string[]): Run[] =>
+  trees.flatMap((tree) => [
     ...campaignsIn(join(tree, CAMPAIGNS), tree),
     ...listed(join(tree, ".ana", "live"))
       .filter((file) => file.endsWith(".jsonl"))
@@ -119,14 +164,13 @@ function runsIn(trees: readonly string[]): Run[] {
         end: "solve.finished" as const,
       })),
   ]);
-}
 
-function archivedIn(main: string): Run[] {
+const archivedIn = (main: string): Run[] => {
   const root = join(main, ARCHIVE);
   return listed(root)
     .filter((from) => !from.startsWith("."))
     .flatMap((from) => campaignsIn(join(root, from), main).map((run) => ({ ...run, archived: from })));
-}
+};
 
 const allRuns = (repo: string, trees = worktrees(repo)) => [
   ...runsIn(trees),
@@ -134,13 +178,8 @@ const allRuns = (repo: string, trees = worktrees(repo)) => [
 ];
 
 export const runs = (repo = runtimeProcess.cwd()): Run[] => runsIn(worktrees(repo));
-
 export const archived = (repo = runtimeProcess.cwd()): Run[] => archivedIn(mainTree(repo));
-
 export const everyRun = (repo = runtimeProcess.cwd()): Run[] => allRuns(repo);
-
-/** This machine's own campaigns, never a copy of a host's: a catalogue lists them to the other
- *  machines, and a refresh refuses a host's campaign that shares a name with one. */
 export const originals = (repo = runtimeProcess.cwd()): Run[] =>
   allRuns(repo).filter((run) => isCampaign(run) && (run.archived === undefined || run.archived === HERE));
 
@@ -190,6 +229,24 @@ export function wholeLines(path: string): string {
   return text.slice(0, text.lastIndexOf("\n") + 1);
 }
 
+export function promptOpeningOf(
+  path: string,
+): { readonly opened: number; readonly promptHash: string } | null {
+  if (!existsSync(path)) return null;
+  const raw = readHeadSync(path, PROMPT_HEAD_BYTES).toString("utf8");
+  const nl = raw.indexOf("\n");
+  const line = nl === -1 ? (wholeLines(path).split("\n", 1)[0] ?? "") : raw.slice(0, nl);
+  if (line === "") return null;
+  try {
+    const first = parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(line);
+    if (first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
+    const opened = Date.parse(first.at ?? "");
+    return { opened: Number.isNaN(opened) ? 0 : opened, promptHash: sha256(first.data.prompt) };
+  } catch {
+    return null;
+  }
+}
+
 export function logEvents(path: string): LogEvent[] {
   if (!existsSync(path)) throw new Error(`no log at ${path}`);
   return read(path);
@@ -202,9 +259,10 @@ export function readLog(path: string): { readonly events: LogEvent[]; readonly s
   return size === undefined ? null : { events, size };
 }
 
-export function standing(tree: string) {
-  return { commit: gitText(tree, "rev-parse", "HEAD"), dirty: gitText(tree, "status", "--porcelain") !== "" };
-}
+export const standing = (tree: string) => ({
+  commit: gitText(tree, "rev-parse", "HEAD"),
+  dirty: gitText(tree, "status", "--porcelain") !== "",
+});
 
 function cwdOf(pid: string): string {
   try {
@@ -217,22 +275,23 @@ function cwdOf(pid: string): string {
 export function processes(table = runTextSyncOrThrow(["ps", "-axo", "pid=,args="]).split("\n")): Running[] {
   const found = table.flatMap((row) => {
     const [pid = "", ...args] = row.trim().split(/\s+/);
-    const kept = writesCampaign(args) || runsAs(args, [CLI]);
-    return kept || args.some((arg) => arg.endsWith(SEAT)) ? [{ pid, args }] : [];
+    return writesCampaign(args) || runsAs(args, [CLI]) || args.some((arg) => arg.endsWith(SEAT))
+      ? [{ pid, args }]
+      : [];
   });
   if (found.length === 0) return [];
-  // Linux names each cwd in /proc. Its lsof walks every descriptor up to the open-file limit Bun
-  // raises for its children, which takes far longer than reading /proc.
   if (existsSync("/proc/self/cwd")) {
     return found.map(({ pid: id, args }) => ({ pid: Number(id), cwd: cwdOf(id), args }));
   }
-  // lsof exits 1 when a process left between the two reads, so its answer is read as given.
+  const needCwd = found.filter(({ args }) => writesCampaign(args));
   const cwds = new Map<string, string>();
-  let pid = "";
-  const listing = runSync(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", found.map((row) => row.pid).join(",")]);
-  for (const line of decodeOutput(listing.stdout).split("\n")) {
-    if (line.startsWith("p")) pid = line.slice(1);
-    if (line.startsWith("n")) cwds.set(pid, line.slice(1));
+  if (needCwd.length > 0) {
+    let pid = "";
+    const listing = runSync(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", needCwd.map((r) => r.pid).join(",")]);
+    for (const line of decodeOutput(listing.stdout).split("\n")) {
+      if (line.startsWith("p")) pid = line.slice(1);
+      if (line.startsWith("n")) cwds.set(pid, line.slice(1));
+    }
   }
   return found.map(({ pid: id, args }) => ({ pid: Number(id), cwd: cwds.get(id) ?? "", args }));
 }
@@ -248,18 +307,17 @@ export const ownArgs = (args: readonly string[]) =>
   args.slice(0, args.includes("--") ? args.indexOf("--") : args.length);
 
 export function writers(run: Run, running: readonly Running[]): Running[] {
-  const writes = (args: readonly string[]) =>
-    isCampaign(run) && writesCampaign(args) && flagOf(args, "--name") === run.name;
-  // The worktree is the script's, as the campaign command places its log by its own checkout
-  // (`campaignLog`), not the working directory, which would read a script of another checkout run
-  // from this one as this one's writer. Every script is `tools/<dir>/<file>`.
   const treeOf = (cwd: string, args: readonly string[]) =>
     dirname(dirname(dirname(resolve(cwd, scriptOf(args) ?? ""))));
-  return running.filter(({ cwd, args }) => treeOf(cwd, args) === run.tree && writes(args));
+  return running.filter(
+    ({ cwd, args }) =>
+      treeOf(cwd, args) === run.tree &&
+      isCampaign(run) &&
+      writesCampaign(args) &&
+      flagOf(args, "--name") === run.name,
+  );
 }
 
-/** An old ladder's reading is not one: no move goes on with it, and left open it would keep a run
- *  from resting or moving commit for good. */
 export function openComparisons(events: readonly LogEvent[]): string[] {
   const reported = new Set(lastReports(events).map(({ session }) => session));
   return startedComparisons(events).filter((session) => !reported.has(session));
@@ -284,3 +342,172 @@ export const keepers = (name: string, running: readonly Running[] = processes())
     const at = args.indexOf("keep");
     return at !== -1 && args.includes(KEEPING) && args[at + 1] === name;
   });
+
+type ControllerMode = "cached" | "install";
+
+const CONTROLLERS = "ana-code";
+const PREPARE_MS = 300_000;
+const CONTROLLER_TTL_MS = 60_000;
+const warnedReadCommit = new Set<string>();
+let cachedReadCommit: string | undefined;
+const preparing = new Map<string, { until: number; promise: Promise<Host | null> }>();
+
+const STALE_LOCK = `stale() {
+  holder="$(cat "$1/pid" 2>/dev/null || true)"
+  case "$holder" in ''|*[!0-9]*) ;; *) ! kill -0 "$holder" 2>/dev/null; return;; esac
+  stamp="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1")"
+  test "$(($(date +%s) - stamp))" -gt ${String(PREPARE_MS / 1000)}
+}`;
+
+const PRUNE_CONTROLLERS = `
+if running="$(ps -axww -o args=)"; then
+  if command -v lsof >/dev/null 2>&1; then
+    cwds="$(lsof -a -d cwd -Fn -c bun 2>/dev/null)" || cwds=unknown
+  elif test -d /proc/self; then
+    cwds="$(for cwd in /proc/[0-9]*/cwd; do readlink "$cwd" 2>/dev/null || true; done)"
+  else cwds=unknown; fi
+  if test "$cwds" != unknown; then
+    count=0
+    ls -t "$root"/*.ready | while IFS= read -r marker; do
+      count=$((count + 1))
+      test "$count" -gt 3 || continue
+      candidate="\${marker%.ready}"
+      test "$candidate" != "$tree" || continue
+      if test -d "$candidate.lock" && ! stale "$candidate.lock"; then continue; fi
+      case "$running
+$cwds" in *"$candidate"*) continue;; esac
+      if git worktree remove "$candidate"; then rm -rf "$marker" "$candidate.lock"; fi
+    done
+  fi
+fi`;
+
+export const controllersOf = (repo: string) =>
+  join(gitText(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"), CONTROLLERS);
+
+function readCommit(): string {
+  if (cachedReadCommit !== undefined) return cachedReadCommit;
+  const repo = import.meta.dir;
+  const head = gitText(repo, "rev-parse", "HEAD");
+  const tips = gitText(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes")
+    .split("\n")
+    .filter((tip) => tip !== "");
+  if (tips.length === 0) throw new Error("no remote branch holds a controller revision");
+  const commit = gitText(repo, "merge-base", head, ...tips);
+  if (commit !== head && !warnedReadCommit.has(head)) {
+    warn(`remote reads use published ancestor ${commit.slice(0, 9)} of HEAD ${head.slice(0, 9)}`);
+    warnedReadCommit.add(head);
+  }
+  cachedReadCommit = commit;
+  return commit;
+}
+
+export const controllerPrep = (host: Host): string => preparation(host, readCommit(), "cached");
+
+export function publishedAt(tree: string, revision: string): string {
+  gitText(tree, "fetch", "-q", "origin");
+  const commit = gitText(tree, "rev-parse", "--verify", `${revision}^{commit}`);
+  const onRef =
+    gitText(tree, "branch", "-r", "--contains", commit) !== "" ||
+    gitText(tree, "ls-remote", "origin")
+      .split("\n")
+      .some((ref) => ref.startsWith(`${commit}\t`));
+  if (!onRef) throw new Error(`${commit.slice(0, 9)} is on no remote branch or tag`);
+  return commit;
+}
+
+export function installAt(tree: string, commit: string): void {
+  if (gitText(tree, "status", "--porcelain") !== "") {
+    throw new Error(`${tree} holds a change no commit names`);
+  }
+  if (gitText(tree, "rev-parse", "HEAD") !== commit) gitText(tree, "checkout", "-q", "--detach", commit);
+  runTextSyncOrThrow(["nice", "-n", "10", capturedExecPath, "install", "--frozen-lockfile"], { cwd: tree });
+}
+
+export const atCommit = (repo: string, commit: string) =>
+  join(dirname(mainTree(repo)), `anabasis-at-${commit.slice(0, 9)}`);
+
+export function treeAt(repo: string, commit: string): string | null {
+  if (gitMaybe(repo, "cat-file", "-e", `${commit}^{commit}`) === null) return null;
+  const tree = atCommit(repo, commit);
+  if (!existsSync(tree)) gitText(repo, "worktree", "add", "-q", "--detach", tree, commit);
+  if (!existsSync(join(tree, "node_modules"))) installAt(tree, commit);
+  return tree;
+}
+
+function preparation(host: Host, commit: string, mode: ControllerMode): string {
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("host preparation needs a whole commit id");
+  return `set -eu
+${STALE_LOCK}
+cd ${shellPath(host.tree)}
+root="$(git rev-parse --path-format=absolute --git-common-dir)/${CONTROLLERS}"
+tree="$root/${commit}"
+unready() { ! test -f "$root/${commit}.ready" || ! test -d "$tree/node_modules"; }
+if ${mode === "install" ? "true" : "unready"}; then
+mkdir -p "$root"
+lock="$root/${commit}.lock"
+until mkdir "$lock" 2>/dev/null; do
+  if stale "$lock"; then mv "$lock" "$lock.stale.$$" && rm -rf "$lock.stale.$$"; else sleep 1; fi
+done
+echo "$$" > "$lock/pid"
+trap 'rm -f "$lock/pid"; rmdir "$lock"' EXIT
+git fetch -q origin
+git cat-file -e ${quoted(`${commit}^{commit}`)} 2>/dev/null || git fetch -q origin ${quoted(commit)}
+test "$(git rev-parse --verify ${quoted(`${commit}^{commit}`)})" = ${quoted(commit)}
+test -n "$(git branch -r --contains ${quoted(commit)})" || git ls-remote origin | grep -q ${quoted(`^${commit}\t`)} || { echo 'commit is on no remote branch or tag' >&2; exit 1; }
+if unready; then
+rm -f "$root/${commit}.ready"
+if ! test -e "$tree"; then git worktree add -q --detach "$tree" ${quoted(commit)}; fi
+cd "$tree"
+test "$(git rev-parse HEAD)" = ${quoted(commit)}
+test -z "$(git status --porcelain)" || { echo 'control tree has uncommitted changes' >&2; exit 1; }
+${treeBun(configuredRuntime(host).bun)} install --frozen-lockfile >&2
+touch "$root/${commit}.ready"
+${PRUNE_CONTROLLERS}
+fi
+rm -f "$lock/pid"
+rmdir "$lock"
+trap - EXIT
+fi
+cd "$tree"
+test "$(git rev-parse HEAD)" = ${quoted(commit)}
+test -z "$(git status --porcelain)" || { echo 'control tree has uncommitted changes' >&2; exit 1; }`;
+}
+
+export async function preparedHost(
+  host: Host,
+  commit: string,
+  mode: ControllerMode = "install",
+): Promise<Host> {
+  const script = `${preparation(host, commit, mode)}\nprintf '%s\\n' "$tree"`;
+  const tree = (await runTextOrThrow(sshScript(host, script), { timeout: PREPARE_MS })).trim();
+  if (!isAbsolute(tree) || tree.includes("\n")) throw new Error(`${host.name}: no prepared control tree`);
+  return { ...host, ...configuredRuntime(host), tree, prepared: true };
+}
+
+export async function readControllers(hosts: readonly Host[]): Promise<(Host | null)[]> {
+  if (hosts.length === 0) return [];
+  const commit = readCommit();
+  const now = Date.now();
+  return await Promise.all(
+    hosts.map((host) => {
+      const key = `${host.name} ${commit}`;
+      const cached = preparing.get(key);
+      if (cached !== undefined && cached.until > now) return cached.promise;
+      const started = performance.now();
+      const promise = preparedHost(host, commit, "cached")
+        .catch((error: unknown) => {
+          console.error(
+            `${host.name}: ${errorMessage(error)} after ${((performance.now() - started) / 1000).toFixed(1)} s`,
+          );
+          return null;
+        })
+        .then((ready) => {
+          if (ready === null) preparing.delete(key);
+          else preparing.set(key, { until: Date.now() + CONTROLLER_TTL_MS, promise });
+          return ready;
+        });
+      preparing.set(key, { until: now + PREPARE_MS, promise });
+      return promise;
+    }),
+  );
+}

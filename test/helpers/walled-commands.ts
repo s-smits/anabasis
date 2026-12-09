@@ -1,9 +1,3 @@
-/**
- * Runs each command as a seat's commands run (`runSandboxed`, in a claimed root) and prints what each
- * said, as JSON. A test starts it as a child to set the home the wall reads as a process starts.
- *
- *   bun test/helpers/walled-commands.ts <repository root> <command>...
- */
 import { capturedJsonStringify } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { makeSeatDirs, runSandboxed, solveDirs } from "../../src/tools/command.ts";

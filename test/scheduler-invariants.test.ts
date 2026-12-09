@@ -2,8 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { nextAction, practiceDue, supplyRun, tasksToAskFor, unaudited } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { poweredFloor } from "../src/kernel/size.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
 const STARTER = "starter-h";
@@ -187,6 +187,17 @@ describe("scheduler decision boundaries", () => {
       ]),
     ).toBe("draft audit recorded no verdict");
     expect(
+      unaudited([
+        ev("referee.draft", {
+          session: "d-2",
+          verdict: "skipped",
+          summary: "draft audit recorded no verdict",
+        }),
+        ev("exam.drafted", { session: "d-2" }),
+      ]),
+    ).toBeNull();
+    expect([poweredFloor(0.02, 20), poweredFloor(0.02, 12), poweredFloor(0.02, 6)]).toEqual([15, 12, 8]);
+    expect(
       nextAction(
         [...draftedLog, ev("referee.draft", { session: "d-2", error: "Provider is not configured" })],
         PLAN,
@@ -197,11 +208,22 @@ describe("scheduler decision boundaries", () => {
     ).toMatchObject({ move: "draft" });
 
     const draftPlan: Plan = { ...PLAN, prompted: true };
+    expect(nextAction([], draftPlan).why).toContain("no exam yet");
+    const retryDraft = nextAction(
+      [ev("draft.finished", { session: "d-0", ended: "finished", tries: 8 })],
+      draftPlan,
+    );
+    expect(retryDraft.move).toBe("draft");
+    expect(retryDraft.why).toContain("8 drafts across 1 session failed validation (2 left)");
     expect(
-      nextAction([ev("draft.finished", { session: "d-0", ended: "finished", tries: 2 })], draftPlan),
-    ).toMatchObject({ move: "draft" });
-    expect(
-      nextAction([ev("draft.finished", { session: "d-0", ended: "finished", tries: 3 })], draftPlan),
+      nextAction(
+        [
+          ev("draft.finished", { session: "d-0", ended: "finished", tries: 3 }),
+          ev("draft.finished", { session: "d-1", ended: "finished", tries: 2 }),
+          ev("draft.finished", { session: "d-2", ended: "finished", tries: 1 }),
+        ],
+        draftPlan,
+      ),
     ).toMatchObject({ move: "end", ending: "exam" });
     const killedEmpty = Array.from({ length: 4 }, (_, i) =>
       ev("draft.finished", { session: `d-${String(i)}`, ended: "killed" }),
@@ -221,7 +243,7 @@ describe("scheduler decision boundaries", () => {
     expect(nextAction(finishedZero, draftPlan)).toMatchObject({ move: "end", ending: "exam" });
   });
 
-  it("tracks fruitlessRun across reference switches, pre-comparison gates, order, and wantsTasks patience", () => {
+  it("tracks stalledRounds across reference switches, pre-comparison gates, order, and wantsTasks patience", () => {
     const base = [CHECKED, ...manyHeld("t", 8), released("t-0")];
     const earlierRef = [
       ...base,
@@ -282,11 +304,18 @@ describe("scheduler decision boundaries", () => {
     expect(spent.why).toStartWith("2 Examiner sessions in a row added no evaluation tasks");
   });
 
-  it("caps tasksToAskFor at 24 after promotion, pins enoughWrittenSince and interrupted post-promotion examine, and checks practiceDue bounds", () => {
+  it("sizes tasksToAskFor uniformly up to EXAMINE_BATCH (20) and checks practiceDue bounds", () => {
     const noTasks = [CHECKED];
     expect(
-      tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 24, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(12);
+      tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 }),
+    ).toBe(19);
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 2), released("t-0")], {
+        ...PLAN,
+        wanted: { target: 20, level: 0.02, solves: 2 },
+        practice: 6,
+      }),
+    ).toBe(19);
     expect(
       tasksToAskFor([CHECKED, ...manyHeld("t", 5)], {
         ...PLAN,
@@ -294,9 +323,30 @@ describe("scheduler decision boundaries", () => {
         practice: null,
       }),
     ).toBe(4);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(5);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(6);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(0);
+    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(7);
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 6)], {
+        ...PLAN,
+        wanted: { target: 6, level: 0.02, solves: 2 },
+        practice: null,
+      }),
+    ).toBe(6);
+    expect(
+      nextAction([CHECKED, ...manyHeld("t", 6)], {
+        ...PLAN,
+        wanted: { target: 6, level: 0.02, solves: 2 },
+        practice: null,
+      }),
+    ).toMatchObject({ code: "tasks", move: "examine" });
+    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(5);
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 12), released("t-0"), released("t-1"), released("t-2")], {
+        ...PLAN,
+        wanted: { target: 20, level: 0.02, solves: 2 },
+        practice: 6,
+      }),
+    ).toBe(9);
+    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(20);
     const comparedUnpromoted = [
       CHECKED,
       ...manyHeld("t", 8),
@@ -306,7 +356,7 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(comparedUnpromoted, { ...PLAN, wanted: { target: 40, level: 0.1, solves: 2 } }),
-    ).toBe(34);
+    ).toBe(20);
     const afterPromo = [
       CHECKED,
       ...manyHeld("t", 8),
@@ -318,10 +368,20 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 40, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(24);
+    ).toBe(20);
+    expect(
+      tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 6 }),
+    ).toBe(20);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 8, level: 0.1, solves: 2 }, practice: 2 }),
-    ).toBe(9);
+    ).toBe(8);
+    expect(
+      tasksToAskFor([...afterPromo, ...manyHeld("post", 12)], {
+        ...PLAN,
+        wanted: { target: 20, level: 0.02, solves: 2 },
+        practice: 6,
+      }),
+    ).toBe(8);
     const underSuppliedPromo = [
       CHECKED,
       ...manyHeld("t", 12),
@@ -332,18 +392,30 @@ describe("scheduler decision boundaries", () => {
       ...manyHeld("fresh", 3),
       examFin("x-1", ["fresh-0", "fresh-1", "fresh-2"]),
     ];
-    const level02 = { ...PLAN, wanted: { target: 24, level: 0.02, solves: 2 }, practice: 4 };
+    const level02 = { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 };
     expect(nextAction(underSuppliedPromo, level02)).toMatchObject({ move: "examine", code: "no-room" });
     expect(
       nextAction(
         [
           ...underSuppliedPromo,
-          ...manyHeld("more", 5),
-          examFin("x-2", ["more-0", "more-1", "more-2", "more-3", "more-4"]),
+          ...manyHeld("more", 11),
+          examFin(
+            "x-2",
+            Array.from({ length: 11 }, (_, i) => `more-${String(i)}`),
+          ),
         ],
         level02,
       ),
     ).toMatchObject({ move: "compare", fresh: "starter", code: "unread" });
+    expect(nextAction([...underSuppliedPromo, ...manyHeld("more", 11)], level02)).toMatchObject({
+      move: "examine",
+      code: "no-room",
+    });
+    expect(nextAction([...underSuppliedPromo, ...manyHeld("more", 12)], level02)).toMatchObject({
+      move: "compare",
+      fresh: "starter",
+      code: "unread",
+    });
     expect(nextAction([...underSuppliedPromo, examFin("x-2", [])], level02)).toMatchObject({
       move: "build",
       code: "build",
@@ -417,8 +489,11 @@ describe("scheduler decision boundaries", () => {
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
       promotedH1(),
-      ...manyHeld("n", 6),
-      examFin("x-1", ["n-0", "n-1", "n-2", "n-3", "n-4", "n-5"]),
+      ...manyHeld("n", 8),
+      examFin(
+        "x-1",
+        Array.from({ length: 8 }, (_, i) => `n-${String(i)}`),
+      ),
       ...compared("g-2", "h-1", STARTER, "not-scored", { versions: ["n-0"], valid: roomBoth() }),
     ];
     expect(nextAction(notScoredStarter, PLAN)).toMatchObject({ move: "compare", fresh: "starter" });
@@ -452,6 +527,14 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(afterConfirmedPromo, 3, 0.1)?.to).toBe(3);
     const alreadyOneReleased = [...afterConfirmedPromo, released("n-0")];
     expect(practiceDue(alreadyOneReleased, 3, 0.1)?.to).toBe(3);
+    const poweredFifteen = [
+      CHECKED,
+      ...manyHeld("t", 16),
+      released("t-0"),
+      ...compared("g-1", STARTER, "h-1", "no-step", { level: 0.02, versions: ["t-1"] }),
+    ];
+    expect(practiceDue(poweredFifteen, 6, 0.02, 20)).toBeNull();
+    expect(practiceDue([...poweredFifteen, ...manyHeld("x", 6)], 6, 0.02, 20)?.to).toBe(4);
   });
 
   it("covers earlier pending promotions, fresh-side noRoom, post-revert build and baseline, not-scored recompare, and practiceDue nonFrontier", () => {
@@ -493,7 +576,7 @@ describe("scheduler decision boundaries", () => {
     expect(nextAction(starterSideNoRoom, PLAN)).toMatchObject({
       move: "examine",
       code: "no-room",
-      why: "harness starter- is the current reference and comparison g-2 left no scoring headroom for it: waking Examiner to write harder tasks",
+      why: "harness starter- is the current reference and comparison g-2 left too little scoring headroom for it: waking Examiner to write harder tasks",
     });
 
     const revertedWithRoom = [
@@ -620,10 +703,41 @@ describe("scheduler decision boundaries", () => {
       }),
       ev("harness.reverted", { harness: STARTER, from: "h-1" }),
     ];
-    expect(practiceDue(revertedAfterWrittenEpoch, 3, 0.1)).toBeNull();
+    expect(practiceDue(revertedAfterWrittenEpoch, 3, 0.1)?.to).toBe(3);
+    expect(
+      practiceDue([...revertedAfterWrittenEpoch, released("n-0"), released("n-1"), released("n-2")], 3, 0.1),
+    ).toBeNull();
+    const releasedInsideRevertedEpoch = [
+      CHECKED,
+      ...manyHeld("t", 8),
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+      promotedH1(),
+      ...manyHeld("n", 4),
+      released("n-0"),
+      ev("harness.reverted", { harness: STARTER, from: "h-1" }),
+    ];
+    expect(practiceDue(releasedInsideRevertedEpoch, 3, 0.1)).toBeNull();
+    const revertedToConfirmedH1 = [
+      CHECKED,
+      ...manyHeld("t", 8),
+      checkpoint("b-1", "h-1"),
+      ...confirmedH1,
+      checkpoint("b-2", "h-2"),
+      ...compared("g-2", "h-1", "h-2", "step", { valid: roomStep() }),
+      ev("harness.promoted", { harness: "h-2", from: "h-1", rests: [] }),
+      ...manyHeld("m", 6),
+      ...compared("g-s2", "h-2", STARTER, "no-step", {
+        level: 0.1,
+        versions: ["m-0", "m-1", "m-2", "m-3"],
+        scored: { differences: [1, -1, 1, -1] },
+      }),
+      ev("harness.reverted", { harness: "h-1", from: "h-2" }),
+    ];
+    expect(practiceDue(revertedToConfirmedH1, 3, 0.1)?.to).toBe(3);
   });
 
-  it("repairs a check-defects reading through the Examiner only while the plan may revise and fewer than two whole exam sessions followed it, over every tail of up to four sessions", () => {
+  it("ends on the exam after a check-defects reading, over every tail of up to four Examiner sessions", () => {
     const defectLog = [CHECKED, ...manyHeld("t", 8), released("t-0"), checkpoint("b-1", "h-1")];
     const reading = compared("g-1", STARTER, "h-1", "check-defects");
     const endings = ["finished", "killed"] as const;
@@ -632,23 +746,95 @@ describe("scheduler decision boundaries", () => {
     let checked = 0;
     for (const before of [[], ["finished"]]) {
       for (const tail of [0, 1, 2, 3, 4].flatMap(tailsOf)) {
-        for (const canRevise of [true, false, undefined]) {
-          const log = [
-            ...defectLog,
-            ...before.map((ended, at) => examFin(`x-before-${String(at)}`, [], ended)),
-            ...reading,
-            ...tail.map((ended, at) => examFin(`x-${String(at)}`, [], ended)),
-          ];
-          const repairs = canRevise === true && tail.filter((ended) => ended === "finished").length < 2;
-          expect(
-            nextAction(log, { ...PLAN, patience: 9, ...keyIfDefined("canRevise", canRevise) }),
-          ).toMatchObject(
-            repairs ? { code: "bound", move: "examine" } : { code: "bound", move: "end", ending: "exam" },
-          );
-          checked += 1;
-        }
+        const log = [
+          ...defectLog,
+          ...before.map((ended, at) => examFin(`x-before-${String(at)}`, [], ended)),
+          ...reading,
+          ...tail.map((ended, at) => examFin(`x-${String(at)}`, [], ended)),
+        ];
+        expect(nextAction(log, { ...PLAN, patience: 9 })).toMatchObject({
+          code: "bound",
+          move: "end",
+          ending: "exam",
+        });
+        checked += 1;
       }
     }
-    expect(checked).toBe(2 * (1 + 2 + 4 + 8 + 16) * 3);
+    expect(checked).toBe(2 * (1 + 2 + 4 + 8 + 16));
+    const roomValid = { old: [2, 2, 4], fresh: [2, 2, 4], informative: { old: 2, fresh: 2 } };
+    const noRoomValid = { old: [0, 0, 8], fresh: [0, 0, 8], informative: { old: 0, fresh: 0 } };
+    expect(
+      nextAction(
+        [...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: noRoomValid }), examFin("x-1")],
+        { ...PLAN, patience: 1 },
+      ).why,
+    ).toContain("1 Examiner session");
+    expect(
+      nextAction([...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomValid })], PLAN)
+        .why,
+    ).toContain("showed no significant step");
+    const lowRoomAt002 = [
+      ...defectLog,
+      ...compared("g-1", STARTER, "h-1", "no-step", {
+        level: 0.02,
+        valid: { old: [0, 5, 10], fresh: [0, 5, 10], informative: { old: 5, fresh: 5 } },
+      }),
+    ];
+    const lowAction = nextAction(lowRoomAt002, {
+      ...PLAN,
+      wanted: { target: 20, level: 0.02, solves: 2 },
+    });
+    expect(lowAction).toMatchObject({ code: "no-room", move: "examine" });
+    expect(lowAction.why).toContain("left too little scoring headroom for the reference harness");
+    const enoughRoomAt002 = [
+      ...defectLog,
+      ...compared("g-1", STARTER, "h-1", "no-step", {
+        level: 0.02,
+        valid: { old: [0, 6, 9], fresh: [0, 6, 9], informative: { old: 6, fresh: 6 } },
+      }),
+    ];
+    expect(
+      nextAction(enoughRoomAt002, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 } }),
+    ).toMatchObject({ code: "build", move: "build" });
+    expect(
+      tasksToAskFor([CHECKED, ...manyHeld("t", 4)], {
+        ...PLAN,
+        wanted: { ...PLAN.wanted, target: 20, level: 0.1 },
+      }),
+    ).toBe(13);
+    expect(practiceDue(defectLog, null, 0.1)).toBeNull();
+    expect(
+      practiceDue(
+        [
+          CHECKED,
+          ...manyHeld("t", 12),
+          ...compared("g-1", STARTER, "h-1", "no-step"),
+          released("t-0"),
+          ...manyHeld("n", 4),
+        ],
+        3,
+        0.1,
+      )?.to,
+    ).toBe(3);
+    expect(
+      practiceDue(
+        [
+          CHECKED,
+          ...manyHeld("t", 6),
+          checkpoint("b-1", "h-1"),
+          ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+          promotedH1(),
+          ...manyHeld("n", 8),
+          ...compared("g-s", "h-1", STARTER, "no-step", {
+            level: 0.1,
+            versions: ["n-0", "n-1", "n-2", "n-3", "n-4"],
+            scored: { differences: [-1, -1, -1, -1, -1] },
+          }),
+          released("t-0"),
+        ],
+        3,
+        0.1,
+      )?.to,
+    ).toBe(2);
   });
 });

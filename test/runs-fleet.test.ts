@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { append, LOG_FILE } from "../src/kernel/log.ts";
+import { DAY_MS } from "../src/meta/clock.ts";
 import {
   existsSync,
   lstatSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
@@ -17,7 +19,7 @@ import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const fixtures: string[] = [];
 const prepare =
-  'import { preparedHost } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
+  'import { preparedHost } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
 const sync =
   'import { syncRuns } from "REPOSITORY/tools/runs/snapshots.ts"; console.log(await syncRuns(["distant"], {match:"exact"}));';
 
@@ -55,7 +57,7 @@ describe.concurrent("host execution", () => {
   it("keeps paths and arguments literal and clears the peer list for any repository script", async () => {
     const made = fixture();
     const result = await made.runAsync(
-      'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; process.exit(await scriptOn(hostsOf()[0]!, ".claude/skills/example/scripts/cycle.ts", ["--here", "a; $(touch forbidden)", "quote\u0027s"]));',
+      'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; process.exit(await scriptOn(hostsOf()[0]!, ".claude/skills/example/scripts/cycle.ts", ["--here", "a; $(touch forbidden)", "quote\u0027s"]));',
       { FAKE_EXECUTE: "1" },
     );
     expect(result.code).toBe(0);
@@ -78,7 +80,7 @@ describe.concurrent("host execution", () => {
     expect(
       (
         await made.runAsync(
-          'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
+          'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
           { FAKE_EXECUTE: "1" },
         )
       ).code,
@@ -91,10 +93,10 @@ describe.concurrent("host execution", () => {
     const envFile = join(tree, "credentials file");
     const [refused, paths] = await Promise.all([
       made.runAsync(
-        'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/../escape.ts", []);',
+        'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/../escape.ts", []);',
       ),
       made.runAsync(
-        'import { scriptOn } from "REPOSITORY/tools/runs/hosts.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
+        'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
         {
           FAKE_EXECUTE: "1",
           ANA_HOSTS: JSON.stringify([{ ...made.host, tree, envFiles: [envFile] }]),
@@ -285,7 +287,6 @@ describe.concurrent("campaign snapshots", () => {
         .length;
     const sealedKept = here("runner", "sealed", "own/kept.py");
     const sealedModules = here("runner", "sealed", "node_modules");
-    // The five same-env `syncRuns` calls run in one process, to spare Bun cold starts.
     const batch = `
 import { existsSync, readFileSync } from "node:fs";
 import { syncRuns } from "REPOSITORY/tools/runs/snapshots.ts";
@@ -365,12 +366,16 @@ function ablation() {
 }
 
 describe.concurrent("the daily retire's host step", () => {
-  it("takes over what the eval runner has archived once the copy here matches it, and leaves every other campaign there", async () => {
+  it("takes over what a runner has archived after seven days, or at once on an eval runner, and leaves every other campaign there", async () => {
     const { made, there, resting, here, listed } = ablation();
+    const stale = listed("stale", there);
+    const eightDaysAgo = new Date(Date.now() - 8 * DAY_MS);
+    utimesSync(there("stale", LOG_FILE), eightDaysAgo, eightDaysAgo);
     const ahead = listed("ahead", there);
     const env = {
       FAKE_CATALOGUE: JSON.stringify([
         listed("over", there),
+        stale,
         listed("resting", resting),
         listed("kept", there, { kept: true }),
         { ...ahead, bytes: ahead.bytes - 1 },
@@ -391,10 +396,20 @@ describe.concurrent("the daily retire's host step", () => {
     expect([existsSync(there("over")), existsSync(here("runner", "over"))]).toEqual([true, false]);
     expect((await sweep({ EVAL_RUNNER: benchOn(undefined) })).code).toBe(0);
     expect([existsSync(there("over")), existsSync(here("runner", "over", LOG_FILE))]).toEqual([true, true]);
-    const unknown = await sweep({ EVAL_RUNNER: benchOn("nowhere") });
+    expect(readFileSync(here("here", "stale", "memory/note.txt"), "utf8")).toBe("kept");
+    expect([existsSync(there("stale")), existsSync(here("runner", "stale"))]).toEqual([false, false]);
+    const afterStale = {
+      FAKE_CATALOGUE: JSON.stringify([
+        listed("over", there),
+        listed("resting", resting),
+        listed("kept", there, { kept: true }),
+        { ...ahead, bytes: ahead.bytes - 1 },
+      ]),
+    };
+    const unknown = await sweep({ ...afterStale, EVAL_RUNNER: benchOn("nowhere") });
     expect([unknown.code, unknown.err.includes("no host nowhere")]).toEqual([1, true]);
 
-    const taken = await sweep({ EVAL_RUNNER: benchOn("runner") });
+    const taken = await sweep({ ...afterStale, EVAL_RUNNER: benchOn("runner") });
     expect(readFileSync(here("here", "over", "memory/note.txt"), "utf8")).toBe("kept");
     expect([existsSync(there("over")), existsSync(here("runner", "over"))]).toEqual([false, false]);
     for (const [name, at] of [
@@ -455,7 +470,6 @@ describe.concurrent("a take-over of a campaign that installed packages", () => {
     const snapshots = 'import { takeRetired, syncRuns } from "REPOSITORY/tools/runs/snapshots.ts";';
     expect((await made.runAsync(`${snapshots} await syncRuns([]);`, env)).code).toBe(0);
     expect(existsSync(here("runner", "over", "tree/lib/pkg"))).toBe(false);
-    // Removing one unlisted file inside the installed package must keep the original on its host.
     rmSync(here("runner", "apart", "tree/lib/pkg/extra.py"));
     const taken = await made.runAsync(
       `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "take");`,

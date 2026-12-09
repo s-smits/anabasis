@@ -1,53 +1,41 @@
 ---
 name: design-and-seats
-description: "Use before editing or answering questions about src/{builder,examiner,solver,audit,harness}/, a seat's prompt, tool description, tool result, home files, HARNESS.md, the starter, or the information wall. Explains what the evaluation measures (task supply, climb, false-positive rate, audit accuracy, economy), the wall (rule 3), code versus model authority, what each seat may read, and the operator's decisions (AGENTS.md sections 1 to 3). seat-view.ts identifies required wall tests; examiner-view.ts and builder-view.ts print what the next session opening would receive."
+description: "Edit or audit `src/{builder,examiner,solver,audit,harness}/`, Rule 3 walls, Examiner difficulty calibration, and saved harness checkpoints (`harness-versions`, `seat-view`)."
 ---
 
-# Design and seats
+# Design, seats, Examiner calibration & harness audit
 
-This skill expands `AGENTS.md` sections 1 to 3, which state the system invariants; the reference
-files below document the underlying mechanisms. Whenever a reference disagrees with the source code,
-the source code is authoritative and the reference must be updated in the same change.
+Expands `AGENTS.md` §1–3 and owns all seat surfaces (`src/{builder,examiner,solver,audit,harness}/`), the Rule 3 isolation wall, Examiner reach-scale calibration, and Built Harness checkpoint audits. Source code is authoritative; update diverging references in the same change.
 
-| Section | Reference |
-| --- | --- |
-| 1. The question and the four factors; v1 vocabulary | `references/question-and-factors.md` |
-| 1. Two sides and one wall | `references/wall.md` |
-| 2. Code owns the conditions, models own the content | `references/stance.md` |
-| 3. Each seat's view and tools | `references/seats.md` |
-| 3. The operator's decisions and the harness | `references/operator-and-harness.md` |
+| Area | Reference | Covers |
+| --- | --- | --- |
+| 1. Factors & v1 vocabulary | [references/question-and-factors.md](references/question-and-factors.md) | Evaluation question, Supply + four factors |
+| 1. Two sides & Rule 3 wall | [references/wall.md](references/wall.md) | What crosses to build vs stays exam-side |
+| 2. Stance | [references/stance.md](references/stance.md) | Code owns conditions, models own content; freedom over guards |
+| 3. Seats & tools | [references/seats.md](references/seats.md) | Each seat's view, tools, and home files |
+| 3. Operator & harness | [references/operator-and-harness.md](references/operator-and-harness.md) | Seven §3 operator decisions; `bareSolver` / `baseStarter` / `builtSolver` |
+| Examiner difficulty | [references/examiner-complexity.md](references/examiner-complexity.md) | Reach scale (`difficulty.ts`), drafting/writing calibration, blind rung grading |
+| Harness checkpoints | [references/harness-audit.md](references/harness-audit.md) | Saved checkpoint inventory/diff, pre-promotion & blind handover audit, contract owners |
 
-Seat-visible text is editable: when changing anything a Builder or solver can read, check against
-`wall.md` that it depends on no hidden state, then run `seat-view.ts` and the wall tests it names.
-Prefer a file the seat edits in its home (with `bash`, `python` or `jq`) over a dedicated tool or a
-new seat, and widen a seat's freedom before narrowing it; verify any new limit, classifier, tool or
-narrower grant against `stance.md` (consequences 3, 4, and 6). Changes to a factor's reader or threshold belong
-under `question-and-factors.md` (and are audited across the system via [system-audit](../system-audit/SKILL.md)). When calibrating Examiner task difficulty (`src/examiner/difficulty.ts`, `draft.ts`, `prompt.ts`), use [examiner-complexity](../examiner-complexity/SKILL.md) and paired live-seat rounds in [system-path-simulation](../system-path-simulation/cases/optimize.md). Changes to harness components or the starter are described in
-`operator-and-harness.md` and audited through [harness-audit](../harness-audit/SKILL.md).
+## Core editing rules
+
+- **Wall check:** any edit to Builder- or solver-visible files must depend on zero hidden state — run `seat-view.ts` and every wall test it names.
+- **Freedom first:** prefer files edited in a seat's home (`bash`/`python`/`jq`) over wrapper tools or new seats; verify any new limit, refusal, or tool against `references/stance.md`.
+- **Examiner calibration:** never hand-edit tasks/checks (rule 2) or expose numeric targets; calibrate via `difficulty.ts`, `draft.ts`, and `prompt.ts` and validate with `live-seat.ts prompt` and paired controls ([references/examiner-complexity.md](references/examiner-complexity.md)).
 
 ## Scripts
 
-Each script inspects the repository or a campaign log through the production readers.
-
-```text
+```sh
+# Seat wall & saved harness checkpoint diffs
 bun .claude/skills/design-and-seats/scripts/seat-view.ts [--base <rev>] [--file <path>]...
-bun .claude/skills/design-and-seats/scripts/examiner-view.ts <log.jsonl | campaign name>
-bun .claude/skills/design-and-seats/scripts/builder-view.ts <log.jsonl | campaign name> [--parent <digest>]
+bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log|dir|name> [--blind] [--json]
+bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log|dir|name> --diff <h> [--against <h>]
 ```
 
-- `seat-view.ts` inspects the changed files (either the working tree against `--base`, defaulting to
-  the merge base with upstream, or each `--file` argument) and, for each seat, lists the changed
-  files imported by its owners together with the shortest import chain, the relevant wall tests, and
-  the `bun run test -- ...` command to run them. Import reachability is a conservative
-  over-approximation of message reachability, so inspect the import chain before drawing
-  conclusions. To inspect a single commit, pass
-  `$(git diff-tree --no-commit-id --name-only -r <commit> | sed 's/^/--file=/')`.
-- `examiner-view.ts` prints, as summary counts, what an Examiner session opening now would receive
-  (`heard`, `src/examiner/record.ts`). It locates a campaign by name across hosts.
-- `builder-view.ts` prints the history messages for the next Builder session (`src/builder/past.ts`),
-  starting from `--parent` or from `--parent latest`. Any held-out task, check, or Auditor ruling
-  appearing in its output is a violation of rule 3 and must be fixed in `past.ts` or
-  `src/campaign/summary.ts`.
+- `seat-view.ts`: lists changed files imported by each seat's owners, shortest import chain, and exact wall-test commands.
+- `harness-versions.ts`: inventories saved digests under `states/`, provenance, structure, comparisons, and parent-child diffs ([references/harness-audit.md](references/harness-audit.md)).
+- **Other diagnostics (covered by existing owners or ad-hoc ideas when needed):** inspect live seat openings via `live-seat.ts prompt`; inspect Examiner yield, family spread, and draft gates via `bun run wri reader aim` / `tasks` / `drafted`; for occasional blind reach-scale audits, grade public inputs blind on `GRADES` (`src/examiner/difficulty.ts`) and cross-check against `solvesIn` pass rates and median turns.
 
-The first two scripts emit identifiers, paths, and counts without exposing checks, hidden values, or
-task text; the third prints build-side text by construction.
+## Related skills
+
+- [campaign-mechanics](../campaign-mechanics/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [system-audit](../system-audit/SKILL.md) · [simplify](../simplify/SKILL.md) · [repository-practice](../repository-practice/SKILL.md)

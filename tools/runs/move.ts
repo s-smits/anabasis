@@ -1,26 +1,3 @@
-/**
- * Moves a campaign to another machine and goes on with it there on the login named.
- *
- *   bun --env-file=<credentials> --env-file=.env.runs run runs move <name> --to <host>
- *     [--from <host>] [--login N] [--after <word>[|<word>...]] [--hold]
- *     [--yes] [-- <flags>]
- *
- * Each end is an `ANA_HOSTS` host or `here` (the default source); between two hosts the folder
- * passes through this machine, since rsync takes one remote side. The verb pauses the campaign at
- * the next `--after` event (default `finished`; one no process writes is taken as it is), makes a
- * worktree at the source's commit beside the destination's repository, copies the folder whole and
- * checks the log arrived as long as it left, sets the source aside under `.ana/moved/`, and runs
- * `runs continue` there on the kept flags, paths under the source's worktree folder renamed under
- * the destination's (`rehomed`); flags after `--` replace them. `--hold` stops before the continue
- * and prints it; a held seed needs no launch receipt, and going on without one needs explicit
- * campaign flags. Remote receipts are read here, since the source worktree may predate the receipt
- * reader. Flags and the destination are read before the pause, and an occupied destination is left
- * untouched. Without `--yes` the verb moves nothing.
- *
- *   bun run runs copy <name> --to <worktree> [--yes]
- *
- *   bun --env-file=.env.runs run runs fetch [<name>] [--from <host>] [--whole]
- */
 import { foreignFiles, placeOf, UNAME_PLACES } from "#src/harness/place.ts";
 import { LOG_FILE } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
@@ -28,33 +5,47 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   mkdtempSync,
+  readdirSync,
   renameSync,
   rmSync,
   statSync,
 } from "#src/meta/filesystem.ts";
-import { worktrees } from "#src/meta/git.ts";
+import { mainTree, worktrees } from "#src/meta/git.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { type Host, hostNamed, hostsOf, ownName } from "./host-config.ts";
-import { quoted, rsync, shellOn, shellPath, sideOf } from "./host-command.ts";
-import { verbOn } from "./hosts.ts";
-import { stillRunning } from "./diagnosis.ts";
-import { CAMPAIGNS, HERE, Misused, processes, readNamed } from "./registry.ts";
-import { fetchBenches, syncRuns } from "./snapshots.ts";
-import { recordDegradations } from "./degradations.ts";
-import { continueRun, pause, said } from "./manage.ts";
-import { payerOf } from "./live.ts";
+import { recordDegradations } from "./alerts.ts";
+import { loginPresent } from "./fresh.ts";
+import {
+  type Host,
+  hostNamed,
+  hostsOf,
+  ownName,
+  quoted,
+  rsync,
+  shellOn,
+  shellPath,
+  sideOf,
+} from "./host-config.ts";
 import { roomToStart } from "./logins.ts";
+import { continueRun, pause, said } from "./manage.ts";
+import { lastLaunch, payerOf, stillRunning } from "./receipt.ts";
+import {
+  archiveOf,
+  CAMPAIGNS,
+  HERE,
+  Misused,
+  preparedHost,
+  processes,
+  publishedAt,
+  readNamed,
+} from "./registry.ts";
+import { fetchBenches, syncRuns, verbOn } from "./snapshots.ts";
 import { outOfStep } from "./sync.ts";
-import { loginPresent } from "./placement.ts";
-import { preparedHost, publishedAt } from "./code.ts";
-import { lastLaunch } from "./receipt.ts";
 
 interface End {
   readonly name: string;
@@ -62,33 +53,26 @@ interface End {
   readonly repo: string;
 }
 
-/** `flags` with each path under `from` named under `to` instead, whole or after a flag's `=`. */
 function rehomed(flags: readonly string[], from: string, to: string): string[] {
   const under = `${from}/`;
   return flags.map((flag) => {
     if (flag.startsWith(under)) return `${to}/${flag.slice(under.length)}`;
-    const equals = flag.indexOf(`=${under}`);
-    return equals === -1
-      ? flag
-      : `${flag.slice(0, equals + 1)}${to}/${flag.slice(equals + 1 + under.length)}`;
+    const eq = flag.indexOf(`=${under}`);
+    return eq === -1 ? flag : `${flag.slice(0, eq + 1)}${to}/${flag.slice(eq + 1 + under.length)}`;
   });
 }
 
-function at(end: End, script: string): string {
-  return runTextSyncOrThrow(shellOn(end.host, script)).trim();
-}
+const at = (end: End, script: string): string => runTextSyncOrThrow(shellOn(end.host, script)).trim();
 
 function endOf(name: string): End {
   const host = name === HERE ? undefined : hostNamed(name);
   const end = { name, host, repo: "" };
-  // A host's tree is written as `ANA_HOSTS` holds it, so that `~` names the home there.
   return {
     ...end,
     repo: at(end, `cd ${host === undefined ? "." : shellPath(host.tree)} && git rev-parse --show-toplevel`),
   };
 }
 
-/** The worktree at `end` whose `.ana/d2/<name>` holds a campaign log, refused where two do. */
 function treeOf(end: End, name: string): string | undefined {
   const found = at(
     end,
@@ -101,8 +85,6 @@ function treeOf(end: End, name: string): string | undefined {
   return only;
 }
 
-/** What `read` makes of the files `filters` take from the campaign folder `dir` at `end`, copied here
- *  first where `end` is another host. */
 async function readAt<T>(
   end: End,
   dir: string,
@@ -119,14 +101,6 @@ async function readAt<T>(
   }
 }
 
-/** The last launch's receipt, read through the local receipt owner before anything is paused or copied. */
-const launchAt = async (end: End, dir: string) =>
-  await readAt(end, dir, ["--include=/launch-*.json", "--exclude=/*"], (here) =>
-    lastLaunch(join(here, LOG_FILE)),
-  );
-
-/** Brings the table's Python and tools at `to` in step, as `runs sync --yes` would, where `mode`
- *  applies, and refuses where a seat would still find one out of step. */
 async function inStepAt(to: End, mode: "read" | "apply"): Promise<void> {
   const behind = await outOfStep(to.name, to.host, mode);
   if (behind.length === 0) return;
@@ -135,9 +109,6 @@ async function inStepAt(to: End, mode: "read" | "apply"): Promise<void> {
   console.log(`${why}; --yes brings it in step first`);
 }
 
-/** Refuses a move to another system or processor where a kept harness's tools hold a program the
- *  destination cannot run (`foreignFiles`): a kept harness is its digest, so it is never rebuilt
- *  there. */
 async function runnableAt(from: End, to: End, dir: string): Promise<void> {
   const [source, destination] = [from, to].map((end) => UNAME_PLACES.get(at(end, "uname -sm")));
   if (source === destination) return;
@@ -150,8 +121,9 @@ async function runnableAt(from: End, to: End, dir: string): Promise<void> {
     "--include=/exams/*/",
     "--include=/exams/*/bundle/",
     `--include=/exams/*/bundle/${TOOL_TREE_DIR}/***`,
+    "--exclude=*",
   ];
-  const found = await readAt(from, dir, [...trees, "--exclude=*"], async (here) => {
+  const found = await readAt(from, dir, trees, async (here) => {
     const entries = (root: string, tail: readonly string[], label: (name: string) => string) =>
       (existsSync(root) ? readdirSync(root) : []).map((entry) => ({
         tag: label(entry),
@@ -161,16 +133,32 @@ async function runnableAt(from: End, to: End, dir: string): Promise<void> {
       ...entries(join(here, "states"), [], (state) => state.slice(0, 12)),
       ...entries(join(here, "exams"), ["bundle"], (exam) => `exam/${exam}`),
     ];
-    const each = dirs.map(async ({ tag, tree }) => {
-      const foreign = await foreignFiles(tree, placeOf(destination));
-      return foreign.slice(0, 3).map(({ path, why }) => `${tag} ${path} (${why})`);
-    });
-    return (await Promise.all(each)).flat();
+    return (
+      await Promise.all(
+        dirs.map(async ({ tag, tree }) =>
+          (
+            await foreignFiles(tree, placeOf(destination))
+          )
+            .slice(0, 3)
+            .map(({ path, why }) => `${tag} ${path} (${why})`),
+        ),
+      )
+    ).flat();
   });
   if (found.length > 0) {
     throw new Error(
       `kept harnesses or exam toolchains hold programs ${to.name} cannot run, and neither is rebuilt: ${found.slice(0, 6).join(", ")}; move it to a machine of its own system and processor: nothing was stopped or moved`,
     );
+  }
+}
+
+async function relayCopy(from: End, to: End, src: string, dst: string): Promise<void> {
+  const stage = from.host && to.host ? mkdtempSync(join(tmpdir(), "ana-move-")) : undefined;
+  try {
+    if (stage !== undefined) await rsync(`${sideOf(from.host, src)}/`, `${stage}/`);
+    await rsync(`${stage ?? sideOf(from.host, src)}/`, `${sideOf(to.host, dst)}/`);
+  } finally {
+    if (stage !== undefined) rmSync(stage, { recursive: true, force: true });
   }
 }
 
@@ -193,15 +181,12 @@ export async function move(args: readonly string[]): Promise<void> {
   if (name === undefined || !isSafePathSegment(name) || toName === undefined || toName === fromName) {
     throw new Misused();
   }
-  const from = endOf(fromName);
-  const to = endOf(toName);
+  const [from, to] = [endOf(fromName), endOf(toName)];
   const source = treeOf(from, name);
   const tree = join(dirname(to.repo), `anabasis-${name}`);
   const folder = (root: string) => join(root, CAMPAIGNS, name);
-  const login = values.login === undefined ? [] : ["--login", values.login];
   const size = (end: End, root: string) =>
     Number(at(end, `{ wc -c < ${quoted(join(folder(root), LOG_FILE))}; } 2>/dev/null || echo 0`));
-  // Read before anything stops: a pause that a taken destination then refuses leaves the run stopped.
   const taken = at(
     to,
     `test -e ${quoted(tree)} && { git -C ${quoted(tree)} rev-parse HEAD 2>/dev/null || echo taken; }; true`,
@@ -214,8 +199,6 @@ export async function move(args: readonly string[]): Promise<void> {
     );
   }
   const commit = at(from, `git -C ${quoted(source)} rev-parse HEAD`);
-  // A move cut between making its worktree and setting the source aside leaves the destination at the
-  // same commit with no more of the log than the source, so the next move goes on from there.
   const resumed =
     taken === commit &&
     at(to, `git -C ${quoted(tree)} status --porcelain`) === "" &&
@@ -225,7 +208,9 @@ export async function move(args: readonly string[]): Promise<void> {
       `${tree} is there already on ${to.name}: the source remains at ${folder(source)} on ${from.name}; preserve ${folder(tree)} outside ${tree}, remove the destination with git -C ${quoted(to.repo)} worktree remove ${quoted(tree)} on ${to.name}, then retry; nothing was stopped or moved`,
     );
   }
-  const launch = await launchAt(from, folder(source));
+  const launch = await readAt(from, folder(source), ["--include=/launch-*.json", "--exclude=/*"], (here) =>
+    lastLaunch(join(here, LOG_FILE)),
+  );
   await runnableAt(from, to, folder(source));
   const kept = given.length > 0 ? given : (launch?.flags ?? null);
   if (kept === null && !values.hold) {
@@ -238,18 +223,17 @@ export async function move(args: readonly string[]): Promise<void> {
     `${name}: from ${source} (${from.name}) at ${commit.slice(0, 9)} to ${tree} (${to.name})${resumed ? ", going on with the copy an earlier move left" : ""}, after its next ${values.after}`,
   );
   await inStepAt(to, values.yes ? "apply" : "read");
-  if (!values.yes) {
-    console.log("nothing is done without --yes");
-    return;
-  }
+  if (!values.yes) return console.log("nothing is done without --yes");
   const numbered = values.login ?? launch?.login;
   await roomToStart(payerOf(numbered, flags), to.host?.name ?? "here", name);
-  // Asked before the pause too: `continue` refuses a login its host lacks, by then of a stopped run.
-  const asks = to.host !== undefined && numbered !== undefined && !values.hold;
-  if (asks && !(await loginPresent(to.host, numbered))) {
+  if (
+    to.host !== undefined &&
+    numbered !== undefined &&
+    !values.hold &&
+    !(await loginPresent(to.host, numbered))
+  ) {
     throw new Error(`login ${numbered} must be carried to ${to.name} first: nothing was stopped or moved`);
   }
-  // Prepared before the pause, so a missing commit or failed install leaves the source running.
   const controller = to.host === undefined ? undefined : await preparedHost(to.host, commit);
   if (to.host === undefined) publishedAt(to.repo, commit);
   const paused = ["pause", name, "--after", values.after, "--yes"];
@@ -257,24 +241,26 @@ export async function move(args: readonly string[]): Promise<void> {
   else if ((await verbOn(from.host, paused)) !== 0) throw new Error(`${name} did not pause at ${from.name}`);
   const worktree = `git -C ${quoted(to.repo)} worktree add -q --detach ${quoted(tree)} ${quoted(commit)} && `;
   at(to, `${resumed ? "" : worktree}mkdir -p ${quoted(folder(tree))}`);
-  // Each relay owns its stage. A retry must copy only files still at the source.
-  const stage = from.host && to.host ? mkdtempSync(join(tmpdir(), "ana-move-")) : undefined;
-  try {
-    if (stage !== undefined) await rsync(`${sideOf(from.host, folder(source))}/`, `${stage}/`);
-    await rsync(`${stage ?? sideOf(from.host, folder(source))}/`, `${sideOf(to.host, folder(tree))}/`);
-  } finally {
-    if (stage !== undefined) rmSync(stage, { recursive: true, force: true });
-  }
+  await relayCopy(from, to, folder(source), folder(tree));
   if (size(from, source) !== size(to, tree)) {
     throw new Error(`the log did not arrive whole in ${folder(tree)}: ${folder(source)} is left as it was`);
   }
   const aside = backupPathFor(source, name);
   if (from.host === undefined) setAside(folder(source), aside);
   else at(from, `mkdir -p ${quoted(dirname(aside))} && mv ${quoted(folder(source))} ${quoted(aside)}`);
+  const archived = archiveOf(runtimeProcess.cwd(), from.name, name);
+  if (existsSync(archived)) setAside(archived, backupPathFor(mainTree(runtimeProcess.cwd()), name));
   console.log(
     `${name} is in ${tree} on ${to.name}, and its folder at ${from.name} was set aside as ${aside}`,
   );
-  const going = ["continue", name, ...login, "--yes", "--", ...flags];
+  const going = [
+    "continue",
+    name,
+    ...(values.login === undefined ? [] : ["--login", values.login]),
+    "--yes",
+    "--",
+    ...flags,
+  ];
   if (values.hold) {
     console.log(
       `held: go on with bun run runs ${to.host === undefined ? "" : `on ${to.name} `}${going.join(" ")}`,
@@ -296,17 +282,11 @@ export async function fetch(args: readonly string[]): Promise<void> {
   });
   const [name, ...rest] = positionals;
   if (rest.length > 0) throw new Misused();
-  const from = keyIfDefined("from", values.from);
-  // A reader takes a copy as it stands where no host can be asked (`syncRuns`), so a campaign asked
-  // for by name is refused before the read, rather than a fetch from a tree that holds no host list
-  // printing the stale copy's path and exiting 0.
   if (name !== undefined && hostsOf().length === 0) {
     throw new Error(`ANA_HOSTS lists no host, so there is nowhere to fetch ${name} from`);
   }
-  // With no name, the records of every campaign the other hosts hold (the timed gather); `--whole`
-  // brings their folders too, and a named campaign always comes whole.
   const copies = await syncRuns(name === undefined ? [] : [name], {
-    ...from,
+    ...keyIfDefined("from", values.from),
     ...(name === undefined ? { depth: values.whole ? "whole" : "record" } : { match: "exact" }),
   });
   if (copies.length === 0 && name !== undefined) {
@@ -352,11 +332,8 @@ export function copy(args: readonly string[]): void {
   console.log(`${name} is in ${to} now, and its folder was set aside as ${aside}; go on with runs continue`);
 }
 
-/** Where a run's folder is set aside once a copy went elsewhere, so the folder left is no run any
- *  registry reads (`runNamed` asks one copy a name). */
-function backupPathFor(tree: string, name: string): string {
-  return join(tree, ".ana", "moved", `${name}-${new Date().toISOString().replaceAll(/[:.]/g, "")}`);
-}
+const backupPathFor = (tree: string, name: string): string =>
+  join(tree, ".ana", "moved", `${name}-${new Date().toISOString().replaceAll(/[:.]/g, "")}`);
 
 function setAside(folder: string, aside: string): void {
   mkdirSync(dirname(aside), { recursive: true });

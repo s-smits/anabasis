@@ -1,18 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Publishes a consolidated stack in the order of `--head`, bottom to top: `republish.ts --head
- * <pr>=<commit>... [--absorb <pr>=<into>]... [--yes] [--no-verify]`, `--onto-main <pr>` (replays
- * the open stack holding it onto origin/main and names every head itself, `replayedHeads`), or
- * `--resume`. Without `--yes` it shows each branch before and after and every operation in order;
- * with it, it unstacks, retargets survivors and absorbed pull requests to main, pushes moved heads
- * atomically with leases, sets bases bottom to top, closes absorbed pull requests with a comment
- * naming where their changes went, and relinks. Unnamed survivors follow the named ones in their
- * old order and keep their heads. It runs git without a shell and refuses before writing unless the
- * bottom holds origin/main's head and each head holds the one beneath it. Pushing reordered heads
- * while their old bases remain attached lets GitHub mark pull requests merged into intermediate
- * branches, so unstacking and retargeting precede the push. `--no-verify` skips the pre-push hook
- * on the operator's word; the stack stays unproved until `bun run land -- <top> --sanitize`.
- */
 import { CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, repoRoot } from "#src/meta/git.ts";
@@ -20,7 +6,7 @@ import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { join } from "#src/meta/path.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { short } from "#tools/runtime/gate.ts";
-import { formerHeadOnGitHub, leasedPush, restacked, Unreplayable } from "#tools/runtime/restack.ts";
+import { formerHeadOnGitHub, leasedPush, restacked, Unreplayable } from "#tools/runtime/landing.ts";
 import {
   ghOrThrow,
   type NativeStack,
@@ -38,7 +24,6 @@ interface Move {
   readonly base: string;
 }
 
-/** What a consolidation publishes, read against GitHub's open pull requests and the trunk. */
 interface Consolidation {
   readonly trunk: string;
   readonly trunkSha: string;
@@ -61,7 +46,6 @@ function commitOf(root: string, pull: Pull, given: string): string {
   return sha;
 }
 
-/** `<pr>=<value>` pairs, refusing a malformed one or a pull request named twice. */
 export function pairs(option: string, given: readonly string[]): Map<number, string> {
   const found = new Map<number, string>();
   for (const pair of given) {
@@ -139,8 +123,6 @@ export function planConsolidation(
   };
 }
 
-/** The new head of every pull request on `line`, replayed onto origin/main (`restacked`,
- *  `tools/runtime/restack.ts`). */
 export function replayedHeads(root: string, line: readonly Pull[], trunkName: string): Map<number, string> {
   if (line.length === 0) throw new CommandFailure("no open stack to replay");
   const trunk = gitText(root, "rev-parse", "--verify", trunkHead(trunkName));
@@ -152,8 +134,6 @@ export function replayedHeads(root: string, line: readonly Pull[], trunkName: st
   }
 }
 
-/** Between the retarget and the bases set again the chain of bases is broken, so a run cut short
- *  there could not be planned again from GitHub. */
 const recordOf = (root: string): string =>
   join(gitText(root, "rev-parse", "--path-format=absolute", "--git-common-dir"), "ana-republish.json");
 
@@ -162,8 +142,6 @@ export function keptRepublish(root: string): { plan: Consolidation; verify: Veri
   return existsSync(record) ? parseJsonAs(readFileSync(record, "utf8")) : null;
 }
 
-/** The one push that moves every head origin does not hold yet, each with a lease on the head
- *  GitHub showed. */
 export function pushArgs(
   plan: Consolidation,
   verify: Verify,
@@ -199,9 +177,6 @@ function shown(plan: Consolidation): string[] {
   ];
 }
 
-/** Detaches every surviving base before any head moves. Each step is safe to repeat, and the
- *  detaching and the push are skipped where origin already holds every new head, so a run cut short
- *  is finished by `--resume`. */
 export function republish(
   root: string,
   plan: Consolidation,
@@ -215,6 +190,13 @@ export function republish(
     if (mode === "dry-run") return;
     if (tool === "git") gitText(root, ...args);
     else gh(args);
+  };
+  const closeAbsorbed = () => {
+    for (const { pull, into } of plan.absorbed) {
+      const at = short(plan.moves.find((move) => move.pull.number === into)?.to ?? "");
+      const note = `Closed when the stack was consolidated: this change is now part of #${String(into)} at ${at}.`;
+      run("gh", ["pr", "close", String(pull.number), "--comment", note]);
+    }
   };
   const touched = new Set([...plan.moves, ...plan.absorbed].map(({ pull }) => pull.number));
   const stacks = parseJsonAs<NativeStack[]>(gh(["api", STACKS])).filter(
@@ -233,17 +215,14 @@ export function republish(
   );
   const push = pushArgs(plan, verify, held);
   if (push.length > 0) {
-    for (const { pull } of [...plan.moves, ...plan.absorbed]) {
+    for (const { pull } of plan.moves) {
       run("gh", ["pr", "edit", String(pull.number), "--base", plan.trunk]);
     }
+    closeAbsorbed();
     run("git", push);
   }
   for (const { pull, base } of plan.moves) run("gh", ["pr", "edit", String(pull.number), "--base", base]);
-  for (const { pull, into } of plan.absorbed) {
-    const at = short(plan.moves.find((move) => move.pull.number === into)?.to ?? "");
-    const note = `Closed when the stack was consolidated: this change is now part of #${String(into)} at ${at}.`;
-    run("gh", ["pr", "close", String(pull.number), "--comment", note]);
-  }
+  if (push.length === 0) closeAbsorbed();
   const survivors = plan.moves.map((move) => String(move.pull.number));
   run("gh", ["stack", "link", ...survivors]);
   if (mode === "publish") rmSync(record, { force: true });

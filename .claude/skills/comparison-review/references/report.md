@@ -62,7 +62,7 @@ Shapes: <cards>
 
 ## The report
 
-Lead with the direct answer to the operator's question, keep every section concise with explicit counts and denominators, adhere to `attribution-and-proof` terminology, and quote no task text, rubric, answer, or trace.
+Lead with the direct answer to the operator's question, keep every section concise with explicit counts and denominators, adhere to `comparison-reading` attribution terminology, and quote no task text, rubric, answer, or trace.
 
 ```text
 Answer:          the operator's question and degree of confidence, in two sentences

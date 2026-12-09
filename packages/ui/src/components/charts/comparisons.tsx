@@ -13,6 +13,7 @@ import {
 import { keyIfDefined } from "../../../../../src/meta/optional-key.ts";
 import type { ComparisonBar, Outcome, Promotion } from "../../models.ts";
 import {
+  carriedText,
   comparisonSlots,
   countTicks,
   digestText,
@@ -344,6 +345,24 @@ function SlotTooltip({
           : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied`}
         {` · ${bar.reading ?? "no reading"} · level ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
       </span>
+      {bar.valid === null ? null : (
+        <small className="ana-num">
+          {`Valid: ref ${String(bar.valid.old.valid)}/${String(bar.valid.old.solves)}, new ${String(bar.valid.fresh.valid)}/${String(bar.valid.fresh.solves)}`}
+          {bar.informative === null || tally === null
+            ? ""
+            : ` · ref headroom ${String(bar.informative.old)}/${String(tally.wins + tally.losses + tally.ties)}`}
+        </small>
+      )}
+      {bar.noise === null && bar.carried === null ? null : (
+        <small className="ana-num">
+          {[
+            bar.noise === null ? "" : `Ref A/A ${tallyText(bar.noise.tally)}`,
+            bar.carried === null ? "" : `Won on ${carriedText(bar.carried.won)}`,
+          ]
+            .filter((part) => part !== "")
+            .join(" · ")}
+        </small>
+      )}
     </div>
   );
 }

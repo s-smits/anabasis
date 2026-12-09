@@ -1,6 +1,3 @@
-// `bun run runs sync` and the settings every remote verb carries, against a fake ssh running each
-// script in a temporary peer, with stand-in `uv` and Python. Most cases hold what it must never do: try
-// ssh with no host, carry a credential, or move a Python under a live campaign.
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -10,7 +7,6 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitText } from "../src/meta/git.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { join } from "../src/meta/path.ts";
 import { pinnedPythonDir } from "../src/sandbox/policy.ts";
@@ -77,8 +73,6 @@ function script(path: string, text: string): void {
 function fixture() {
   const fake = fakeHosts();
   fixtures.push(fake);
-  rmSync(join(fake.root, "bin", "git"));
-  gitText(fake.main, "init", "-q");
   const peerHome = join(fake.root, "peer-home");
   const hereHome = join(fake.root, "here-home");
   const tree = join(fake.root, "peer-tree");
@@ -96,7 +90,7 @@ function fixture() {
     ANA_HOSTS: capturedJsonStringify([{ ...entry, ...host }]) ?? "",
     FAKE_FLEET:
       capturedJsonStringify({
-        "fake-runner": { execute: true, env: { HOME: peerHome }, active: "[]", ...fleet },
+        "fake-runner": { execute: true, controller: true, env: { HOME: peerHome }, active: "[]", ...fleet },
       }) ?? "",
     ...env,
   });
@@ -111,8 +105,6 @@ function fixture() {
 }
 
 describe.concurrent("settings", () => {
-  /** What a verb on the peer finds in its environment, where the peer's own value is `its own`,
-   *  printed by a stand-in Bun through the path every remote verb takes. */
   async function sent(host: Partial<Host>, env: Record<string, string>) {
     const made = fixture();
     const bun = join(made.root, "print-env");
@@ -120,7 +112,7 @@ describe.concurrent("settings", () => {
     const keys = ["ANA_KEEP", "ANA_LOGINS", "ANA_LOGIN_RUNS", "ANA_LOGIN_SUBS", "ANA_RUN_CAP", "ANA_HOSTS"];
     const own = Object.fromEntries(keys.map((key) => [key, "its own"]));
     const { code, out, err } = await made.drive(
-      `import { asked } from "REPOSITORY/tools/runs/hosts.ts";
+      `import { asked } from "REPOSITORY/tools/runs/snapshots.ts";
 import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts";
 const [answer] = await asked(["status"], hostsOf(), "configured");
 console.log(JSON.stringify(answer?.lines));
@@ -169,7 +161,7 @@ describe.concurrent("credentials", () => {
     const [result, asked] = await Promise.all([
       made.run(["--yes"], { env }),
       made.drive(
-        `import { asked } from "REPOSITORY/tools/runs/hosts.ts";
+        `import { asked } from "REPOSITORY/tools/runs/snapshots.ts";
 import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts";
 await asked(["status"], hostsOf(), "configured");`,
         made.environment({}, env),
@@ -214,7 +206,6 @@ describe.concurrent("python", () => {
     expect(dry.out).toContain("refused: 1 live: live-one");
     expect(yes.out).toContain("refused: 1 live: live-one");
     expect(yes.code).toBe(1);
-    // A live count it cannot read refuses as a live campaign does.
     expect([unread.code, unread.out.includes("could not be counted")]).toEqual([1, true]);
     expect(existsSync(pinnedPythonDir(made.peerHome))).toBe(false);
     const forced = await made.run(["--yes", "--force"], { env: pin, fleet });

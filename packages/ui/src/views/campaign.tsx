@@ -1,15 +1,25 @@
-import { type KeyboardEvent, type ReactNode, useCallback } from "react";
+import { type KeyboardEvent, useCallback } from "react";
 import { type ScheduledAction, short } from "../../../../src/campaign/move.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
-import { CarriedChart, CarriedKey, SpendChart } from "../components/charts/small.tsx";
+import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/charts/diagnostics.tsx";
+import { SpendChart } from "../components/charts/small.tsx";
 import { MetricCard, MetricGrid, Section } from "../components/layout.tsx";
 import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
 import { matchesTerms } from "../components/tool-call.tsx";
 import { detailsOf, type Of } from "../live.ts";
 import type { CampaignReading, HarnessCard, Tone } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";
-import { carriedText, digestText, pText, STARTER_NAME, tallyText } from "./campaign-data.ts";
+import {
+  carriedText,
+  digestText,
+  efficiencyRows,
+  headroomRows,
+  pText,
+  signalRows,
+  STARTER_NAME,
+  tallyText,
+} from "./campaign-data.ts";
 import { Search } from "./controls.tsx";
 import { AnswerIssues } from "./drill.tsx";
 import { money, percent, time } from "./format.ts";
@@ -249,7 +259,7 @@ function Face({ card, names }: { card: HarnessCard; names: Names }) {
   );
 }
 
-function HarnessStrip({ reading, navigation, beside }: PaneProps & { readonly beside: ReactNode }) {
+function HarnessStrip({ reading, navigation }: PaneProps) {
   const cards = reading.harnesses;
   const selected = selectedIndex(cards, navigation.route.harness);
   const chosen = cards[selected];
@@ -290,14 +300,11 @@ function HarnessStrip({ reading, navigation, beside }: PaneProps & { readonly be
           );
         })}
       </ul>
-      <div className="ana-harness-row">
-        {chosen === undefined ? null : (
-          <div className="ana-harness-slot">
-            <Detail card={chosen} names={reading.names} of={detailsOf(reading)} navigation={navigation} />
-          </div>
-        )}
-        {beside}
-      </div>
+      {chosen === undefined ? null : (
+        <div className="ana-harness-slot">
+          <Detail card={chosen} names={reading.names} of={detailsOf(reading)} navigation={navigation} />
+        </div>
+      )}
     </div>
   );
 }
@@ -407,10 +414,11 @@ function Readouts({ reading }: { reading: CampaignReading }) {
 function NoComparison({ reading }: { reading: CampaignReading }) {
   const { supply } = reading;
   const target = reading.target === null ? "" : ` A comparison scores ${String(reading.target)}.`;
-  const doubted = supply.doubted === 0 ? "" : `, ${String(supply.doubted)} doubted`;
+  const awaitingReview =
+    supply.awaitingReview === 0 ? "" : `, ${String(supply.awaitingReview)} awaiting review`;
   return (
     <NoSignal title="No comparison yet">
-      {`${plural(supply.held, "held-out task")} can be scored, ${String(supply.released)} released for practice${doubted}.${target}`}
+      {`${plural(supply.held, "held-out task")} can be scored, ${String(supply.released)} released for practice${awaitingReview}.${target}`}
     </NoSignal>
   );
 }
@@ -429,7 +437,7 @@ function SetUp({ reading }: { reading: CampaignReading }) {
     <Disclosure title="Set-up">
       {prompt === null ? null : <p className="ana-campaign-prompt">{prompt}</p>}
       <p className="ana-campaign-setup">
-        {`${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(supply.doubted)} quarantined · ${checker}`}
+        {`${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(supply.awaitingReview)} awaiting review · ${checker}`}
       </p>
       <dl className="ana-facts ana-facts--row">
         {seated.map(([seat, said]) => (
@@ -506,11 +514,72 @@ function Counters({ reading }: { reading: CampaignReading }) {
   );
 }
 
+function Diagnostics({ reading, onOpen }: { reading: CampaignReading; onOpen: (index: number) => void }) {
+  const { comparisons, spend, spendByRole, promotions, names, row } = reading;
+  const hasSignal = signalRows(comparisons).length > 0;
+  const hasHeadroom = headroomRows(comparisons).length > 0;
+  const hasEfficiency = efficiencyRows(comparisons).length > 0;
+  const hasSpend = spend.length > 0;
+  if (!hasSignal && !hasHeadroom && !hasEfficiency && !hasSpend) return null;
+  const budgetShare =
+    row.budget !== null && row.budget > 0 ? Math.min(100, Math.round((row.billed / row.budget) * 100)) : null;
+  return (
+    <Section
+      title="Diagnostics"
+      aside={<span className="ana-campaign-qualifier">Signal, exam headroom, efficiency, and spend</span>}
+    >
+      <div className="ana-diagnostics-grid">
+        {hasSignal ? (
+          <Card className="ana-campaign-small">
+            <SignalChart bars={comparisons} names={names} onOpen={onOpen} />
+          </Card>
+        ) : null}
+        {hasHeadroom ? (
+          <Card className="ana-campaign-small">
+            <HeadroomChart bars={comparisons} names={names} onOpen={onOpen} />
+          </Card>
+        ) : null}
+        {hasEfficiency ? (
+          <Card className="ana-campaign-small">
+            <EfficiencyChart bars={comparisons} names={names} onOpen={onOpen} />
+          </Card>
+        ) : null}
+        {hasSpend ? (
+          <Card className="ana-campaign-small">
+            <div className="ana-diag-body">
+              <div className="ana-section-head">
+                <div className="ana-diag-title">
+                  <h2>Spend &amp; budget</h2>
+                  <span className="ana-campaign-qualifier">
+                    Role share, per-move spend, and cumulative total
+                  </span>
+                </div>
+                <span className="ana-diag-callout ana-num">
+                  {money(row.billed)}
+                  {row.budget === null
+                    ? ""
+                    : ` / ${money(row.budget)}${budgetShare === null ? "" : ` (${String(budgetShare)}%)`}`}
+                </span>
+              </div>
+              <SpendChart
+                spend={spend}
+                spendByRole={spendByRole}
+                promotions={promotions}
+                names={names}
+                onOpen={onOpen}
+              />
+            </div>
+          </Card>
+        ) : null}
+      </div>
+    </Section>
+  );
+}
+
 export function CampaignPane({ reading, navigation }: PaneProps) {
   const { push } = navigation;
   const open = useCallback((index: number) => push({ pane: "moves", move: index }), [push]);
-  const { comparisons, spend, row } = reading;
-  const carried = comparisons.some((bar) => bar.carried !== null);
+  const { comparisons } = reading;
   return (
     <div className="ana-campaign">
       <Head reading={reading} />
@@ -532,41 +601,12 @@ export function CampaignPane({ reading, navigation }: PaneProps) {
           />
         )}
       </Card>
+      <Diagnostics reading={reading} onOpen={open} />
       <Section
         title="Harnesses"
         aside={<span className="ana-campaign-qualifier">{plural(reading.harnesses.length, "version")}</span>}
       >
-        <HarnessStrip
-          reading={reading}
-          navigation={navigation}
-          beside={
-            carried || spend.length > 0 ? (
-              <div className="ana-campaign-pair">
-                {carried ? (
-                  <Card className="ana-campaign-small">
-                    <div className="ana-section-head">
-                      <h2>Wins by measure</h2>
-                      <CarriedKey />
-                    </div>
-                    <CarriedChart bars={comparisons} />
-                  </Card>
-                ) : null}
-                {spend.length > 0 ? (
-                  <Card className="ana-campaign-small">
-                    <div className="ana-section-head">
-                      <h2>Dollars billed</h2>
-                      <span className="ana-campaign-qualifier">
-                        {plural(spend.length, "move")}
-                        {row.budget === null ? "" : `, budget ${money(row.budget)}`}
-                      </span>
-                    </div>
-                    <SpendChart spend={spend} />
-                  </Card>
-                ) : null}
-              </div>
-            ) : null
-          }
-        />
+        <HarnessStrip reading={reading} navigation={navigation} />
       </Section>
       <Counters reading={reading} />
     </div>

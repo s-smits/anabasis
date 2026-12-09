@@ -1,53 +1,33 @@
 # The outside aim: Harness² on JobBench
 
-External-transfer row of the v1.0 bar (`system-audit`, `docs/plan.md`): tests whether a `jobstat` harness built blind to JobBench competes with the Starter and Harness²'s `heldout` arm under JobBench's native judge (`studies/harness2/README.md`). Nothing from JobBench ever enters any seat, prompt, check or query (`AGENTS.md` §1; rules 2, 3, 9), and external scores never gate promotions.
+External-transfer row of the v1.0 bar (`docs/plan.md`): tests whether a `jobstat` harness built blind to JobBench competes with `bareSolver` and Harness²'s `heldout` arm under JobBench's native judge (`studies/harness2/README.md`). Nothing from JobBench ever enters any seat, prompt, check, or query (`AGENTS.md` §1; rules 2, 3, 9), and external scores never gate promotions.
 
-## Trigger and `outside-reads.md` ledger
+For OS-port, runtime-parity, and workspace-coupling diagnosis, see [eval-regressions.md](../../whole-run-investigation/references/eval-regressions.md) and [stack-contracts.md](stack-contracts.md) Stage 8.
 
-At least one live slot stays on `jobstat`. Evaluate a `jobstat` run's newest promoted reference on the eight tasks below:
-- **At every pause from promotion 2 onwards**: start automatically without waiting for operator approval or lane 8 (append lane 8 soundness/weight once ready).
-- **On pausing or stopping at another trigger with 1 promotion**: run lane 8 first; skip if soundness ≤2 or bloat.
+## Trigger and ledger
 
-Record every read in `<cycle>/outside-reads.md` (`scored`, `skipped` or `owed`; `wri2p2.ts next` enforces the `outside` gate before vetting). Even when `owed`, run the dry run immediately so the reference exports before `retire` archives the campaign:
+At least one live slot stays on `jobstat` (unless its domain circuit breaker is tripped). Whenever a `jobstat` run rests or ends with `>= 1` retained promotion, run one native `pi-durable` `runs bench <run>` read per digest against `bareSolver` (`--arm pi:base`, never a second hand-started wrapper sitting):
 
-```text
-| run | digest | step: tally, measure that carried it | starter read: confirmed, written-after tally | audit: soundness, weight | fair five: reference, Starter beside it | first task and outside pair: reference, Starter | scored, skipped or owed |
+```sh
+bun run runs bench <campaign> [--as <label>] [--harness <digest>] [--login N] [--wait] --yes
+bun run runs pause <campaign> --after reported --eval --yes
 ```
 
-## Eight-task partitions and execution
+Zero-promotion runs need no external read and no ceremonial `outside-reads.md` row. For promoted runs, `wri regressions --log <run>` exits `1` (`ablation-needed`) until `data/bench/jobbench/scored/` holds the paired read, and `wri synthesis` holds until it lands so `{evalRegressions}` renders live counts. Record scored reads (or deliberate `skipped` / `owed` exceptions) in `outside-reads.md`:
 
-Always pass `--tasks` explicitly to `score.ts score`:
+```text
+| run | digest | step: tally, measure | starter read: confirmed, written-after | fair five: built, base | first task & outside pair | scored, skipped or owed |
+```
+
+## Eight-task partitions and judge quirks
+
+Always pass `--tasks` explicitly to `studies/harness2/score.ts`:
 
 | Partition | Tasks | Purpose |
 | --- | --- | --- |
-| `fair five` | `biostatisticians/task2,statisticians/task2,statisticians/task3,social_science_research_assistants/task2,social_science_research_assistants/task3` | Reference vs paired Starter and Harness² `heldout` (which covers these five only) |
-| `first task` | `statisticians/task1` | Reference vs Starter (reported separately) |
-| `outside pair` | `supply_chain_managers/task2,sociology_teachers_postsecondary/task2` | Out-of-query transfer vs Starter (reported separately) |
+| `fair five` | `biostatisticians/task2,statisticians/task2,statisticians/task3,social_science_research_assistants/task2,social_science_research_assistants/task3` | Built vs paired `bareSolver` and Harness² `heldout` (covers these five only) |
+| `first task` | `statisticians/task1` | Reported separately |
+| `outside pair` | `supply_chain_managers/task2,sociology_teachers_postsecondary/task2` | Out-of-query transfer (reported separately) |
 
-Because the judge truncates deliverables at 200,000 chars (`CUT <n>` in `score.ts table`), always roll a fresh Starter in the same sitting and report both `fair` and `fair uncut` sums plus `score.ts spread`. The judge also reads a workbook as extracted text, so an embedded chart counts only where the deliverable's text names it. `sociology_teachers_postsecondary/task2` is a ceiling task: the Starter took full marks there in 11 of 12 eight-task sittings, so a reference can only tie or lose on it.
-
-1. **Pre-register** `jobbench-<label>-prediction.md` in the cycle dir from the dry run:
-   ```sh
-   bun run runs bench <campaign> [--bench <name>] [--as <label>] [--harness <kept>] [--login N] [--wait]   # --yes runs
-   bun run runs pause <campaign> --after reported --eval --yes
-   ```
-   Manual exports and standalone `score.ts` flags are documented in `tools/runs/bench.ts` and `studies/harness2/score.ts`.
-2. **Execute detached** (`--yes`, 1 rollout/task per arm under standing authorisation; larger sizes or `rejudge` need operator approval). Never run two processes on the same store concurrently.
-3. **Analyse**: run `score.ts table --out <store> --tasks <partition>`, `score.ts spread`, `compare.ts levels` (pass frozen review ledger SHA-256 as `--salt` to seal half the tasks for a formal [comparison-review](../../comparison-review/SKILL.md)), and `promotion-tuner/scripts/trend.ts --bench <store> --bench-tasks <partition>`. Trash `hevo_ws_cc` temp workspaces once `judged/` records are written.
-
-| Placement vs baseline spread | Action |
-| --- | --- |
-| Below baseline, beyond spread | Separate OS port (`studies/shared/foreign-python.ts`, `src/harness/place.ts`), runtime parity (native `runs bench` vs historical Claude Code rows), and workspace coupling before attributing the deficit |
-| Inside baseline spread | Noise (rule 6); continue to next run's read |
-| Above baseline, beyond spread | Directional signal; continue (unbiased claims require 20-task `compare.ts plan`/`read` with operator approval) |
-| Above Harness² `heldout`, beyond spread | Request operator approval for 20-task evaluation |
-
-## Cross-OS portability and propagation layers
-
-Built harnesses are intentionally exported across OS and architecture boundaries (e.g. macOS `arm64` → isolated Linux `x86_64`) to test **copyability, self-contained extensibility, and cross-OS performance parity**, not merely local scores. `studies/shared/foreign-python.ts` and `src/harness/place.ts` replace foreign CPython prefixes and compiled wheels with matching target-platform builds via `uv`, and fail closed (`PlatformRefusal`) on unrebuildable native binaries or escaping symlinks rather than silently depressing external scores.
-
-When diagnosing an external benchmark deficit, separate three propagation layers symmetrically across built and baseline trajectories before blaming either the port or the harness:
-
-1. **OS / platform port:** check trajectories for binary-format errors (`Exec format error`, `Mach-O`), hardcoded host shebangs/paths, `command not found`, or permission errors, and compare `ModuleNotFoundError` counts across built and baseline arms (symmetric missing-module rates reflect the benchmark environment rather than harness porting).
-2. **Runtime parity:** `runs bench` runs exclusively on native `pi-durable` (`builtSolver` via `--arm pi:<run>` paired against `bareSolver` via `--arm pi:base`, or optional `--baseline starter`) so runtime translation and `PATH` ordering never confound cross-OS and workspace transfer. Historical standalone Claude Code rows in `judged/` remain readable in `score.ts table` and `wri regressions`, and a digest previously read only under legacy Claude Code triggers a fresh native `pi-durable` sitting rather than skipping as duplicate.
-3. **Workspace coupling:** compare `.toolchain/bin` invocation rates inside campaign solves against external tasks (`bun run wri regressions`), alongside always-on `BUILT_AGENTS.md` size, `.toolchain/env.sh` health, and turn/spend differences; attribute guide drag versus tool lift per [stack-contracts.md](stack-contracts.md) stages 4 and 8.
+- **Truncation & ceiling quirks:** The native judge truncates deliverables at `200,000` chars (`CUT <n>` in `score.ts table`) and reads workbooks as extracted text (charts count only where text names them). `sociology_teachers_postsecondary/task2` is a ceiling task (baseline takes full marks on `11/12` sittings). Always report both `fair` and `fair uncut` sums plus `score.ts spread`.
+- **Noise floor & action bars:** Pool every full `bareSolver` roll in the same runtime/solver/judge stratum to compute the one-sided 10% prediction bound `mean - t(0.90, k - 1) * s * sqrt(1 + 1/k)`. One eight-task pair can flag a severe drop (`> 15` pts below baseline or below the pooled bound → trigger a second rollout, `comparison-review`, or operator decision; never an automatic revert on one rollout per `AGENTS.md` rule 6), never prove a gain (`>= 2` rollouts/arm or operator-approved 20-task read via `compare.ts`). Never key any repair to these eight tasks.

@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
@@ -14,7 +15,11 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join } from "../meta/path.ts";
+import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
+import { hasText } from "../meta/text.ts";
+import { servedByClaude } from "../agent/backends/claude.ts";
+import { webSearchTool } from "../tools/web-search.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
 import {
   type CommandSandbox,
@@ -35,6 +40,7 @@ import { openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
   copyHarness,
+  dropUnlinked,
   harnessNow,
   type HarnessSnapshot,
   HOME_TOOL_TREE,
@@ -54,6 +60,7 @@ import {
 } from "./prompt.ts";
 import {
   type Bench,
+  COMPACTED_OPENING_CUE,
   endingWith,
   finishTool,
   hasPractice,
@@ -341,11 +348,16 @@ async function converse(
   const footer = () => {
     if (told) return "";
     told = true;
-    const cue = compacted ? " Context compacted; read_opening holds the opening record and limits." : "";
+    const cue = compacted
+      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${[campaign === undefined ? first : opening(), campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n")}`
+      : "";
+    compacted = false;
     return `${usedLine(used("during-tools"), limits)}${cue}`;
   };
+  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
   const tools = [
     ...walled(bench),
+    ...(!servedByClaude(model.provider) && hasText(tavilyKey) ? [webSearchTool(tavilyKey)] : []),
     practiceTool(bench),
     traceTool(bench),
     openingTool(() => {
@@ -424,6 +436,7 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
     broken = errorMessage(error);
     frozen = bench.opened;
   }
+  if (bench.tree !== null) dropUnlinked(request.states, bench.tree.dir);
   const changed = frozen !== null && frozen.harness.digest !== bench.parent;
   if (frozen !== null && changed) {
     append(log, "harness.version", {
@@ -528,7 +541,12 @@ export async function build(request: BuildRequest): Promise<Built> {
       limits: request.limits,
     };
     const network = await networkReach(wall);
-    return await session(request, dirs, (bench) => walledTools(bench, wall, network), walledEnv(wall));
+    const env = walledEnv(wall);
+    try {
+      return await session(request, dirs, (bench) => walledTools(bench, wall, network), env);
+    } finally {
+      await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
+    }
   } finally {
     await release();
   }

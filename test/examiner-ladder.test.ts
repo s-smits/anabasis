@@ -1,8 +1,3 @@
-/**
- * The Examiner's difficulty ladder: one scale with lane 14's, shown to both of the Examiner's
- * modes, and drawn from no field a campaign examines, since an example from an exam in use would
- * hand its author a task shape to copy.
- */
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "../src/meta/filesystem.ts";
 import { drafting } from "../src/examiner/draft.ts";
@@ -17,13 +12,11 @@ const DRAFTING = drafting(
     log: "/nowhere/log.jsonl",
     prompt: "a domain",
     budget: { modelTurns: null, minutes: 30, solves: 2 },
-    reading: async () => [],
+    reading: async () => ({ faults: [], notes: [] }),
   },
   async (action) => await action(),
 ).system;
 
-/** The domains campaigns have examined, and the field beside each, by the words that name them;
- *  statistics is listed so that the drafting prompt holds no word of that field. */
 const EXAMINED =
   /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/i;
 

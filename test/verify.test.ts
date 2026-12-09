@@ -24,18 +24,14 @@ import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { killProcessGroupId } from "../src/meta/subprocess.ts";
-import { osIsolationSupport } from "../src/sandbox/os-isolation.ts";
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { hostScratch } from "../src/sandbox/policy.ts";
 import { releaseRoot } from "../src/sandbox/sandbox-root.ts";
 
-/** A word only the processes a test starts carry on their command line, so `ps` finds them. */
 const MARK = `ana-verify-${crypto.randomUUID().slice(0, 8)}`;
-/** A tool that outlives any check that runs it, and a process a check detaches, each named so that
- *  `ps` finds it alone. */
 const LINGER = `linger-${MARK}`;
 const DETACHED = `detached-${MARK}`;
 
-/** One check program for every case, each case a family of the brief, so one opening serves all. */
 const PROGRAM = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { same } from "./reference/model.ts";
 const meet = async (own, other) => {
@@ -106,8 +102,6 @@ export const checks = {
 };
 `;
 
-/** A program with an objective: of the answer and public input against the hidden value (mode
- *  `truth`), of what a check left in the cell (mode `cell`), or no finite number. */
 const MEASURED = `import { existsSync, writeFileSync } from "node:fs";
 export const checks = {
   value: (req) => (writeFileSync("mark-value", "here"), req.artifact.value > 0),
@@ -207,8 +201,6 @@ async function untilMarked(word: string, present: boolean): Promise<void> {
   throw new Error(`a marked process was ${present ? "never started" : "left running"}`);
 }
 
-/** The verdict, or a word saying none came within `ms`, so a verifier that waits out a check's
- *  whole time fails here rather than at the suite's limit. */
 const within = (pending: Promise<Verdict>, ms: number) =>
   Promise.race([pending, Bun.sleep(ms).then(() => `no verdict in ${String(ms)} ms`)]);
 
@@ -223,7 +215,6 @@ beforeAll(() => {
   mkdirSync(join(tools, "bin"), { recursive: true });
   writeFileSync(join(checks, "brief.json"), JSON.stringify(BRIEF));
   writeFileSync(join(checks, "evaluator.ts"), PROGRAM);
-  // As v1's check programs do, the program imports a module of its own.
   writeFileSync(join(checks, "reference", "model.ts"), "export const same = (a, b) => a === b;\n");
   writeFileSync(secret, "another answer");
   tool("double", "read n; echo $((n * 2))");
@@ -263,7 +254,6 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
   it("run offline and out of every other cell of the host", async () => {
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("open") });
     try {
-      // The host reaches both, so a pass is the wall refusing them.
       expect(readFileSync(secret, "utf8")).toBe("another answer");
       expect(await (await fetch(server.url)).text()).toBe("open");
       expect(await verify(task("walled", { secret, url: server.url.href }), {})).toEqual({ kind: "pass" });
@@ -279,9 +269,7 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
   it("run at once, and the first in the brief's order names the verdict", async () => {
     const started = performance.now();
     expect(await verify(task("pair"), {})).toEqual({ kind: "pass" });
-    // Two checks of a second each, one after the other, would take two.
     expect(performance.now() - started).toBeLessThan(1800);
-    // The later check is at fault first, and the earlier one still names the verdict.
     expect(await verify(task("order"), {})).toEqual({
       kind: "faulty",
       check: "late",
@@ -321,8 +309,6 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
       check: "spins",
       reason: "the check timed out, holding the cell past 900 ms",
     });
-    // A sibling check that finished must not take the blame when a later check spins synchronously past
-    // the cell timeout.
     expect(await within(brief(task("spinRace"), {}), 5000)).toEqual({
       kind: "faulty",
       check: "spinsAfterFast",
@@ -347,7 +333,6 @@ describe.skipIf(!osIsolationSupport().ok)("a check's tools", () => {
     expect(await verify(task("ran", { tool: "refuses" }), {})).toEqual({ kind: "fail", blocking: ["ran"] });
   });
 
-  // The wall must leave clang its toolchain and the scratch it takes through `confstr`.
   it.if(existsSync("/usr/bin/cc"))("compile through the host's toolchain", async () => {
     expect(await verify(task("ran", { tool: "compiles" }), {})).toEqual({ kind: "pass" });
   });
@@ -506,7 +491,6 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       check: "hungTool",
     });
 
-    // `engineReadRoots` must never reopen `home` itself for depth-1 or depth-2 binaries under `home`.
     const fakeHome = join(root, "fake-home");
     const fakeTools = join(fakeHome, "bundle-tools");
     mkdirSync(join(fakeHome, "bin"), { recursive: true });
@@ -529,7 +513,6 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       realpathSync(join(fakeHome, "opt", "pkg")),
     ]);
 
-    // `pinnedEngines` distinguishes external symlinked tools (`external: true`) from self-contained pack tools.
     const linkTools = join(root, "link-tools");
     mkdirSync(join(linkTools, "bin"), { recursive: true });
     symlinkSync(d2, join(linkTools, "bin", "double"));

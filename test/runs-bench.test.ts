@@ -50,6 +50,7 @@ const planOf = (over: Partial<Plan> = {}): Plan => ({
   held: null,
   wait: false,
   baseline: "base",
+  judged: "",
   ...over,
 });
 
@@ -65,7 +66,6 @@ describe("runs bench", () => {
     const { host: _, ...local } = STATS;
     expect(settingsOf(RUN, benches(local)).runner).toBeUndefined();
     expect(() => settingsOf("other-fresh-opus-builder", ENV)).toThrow(/no benchmark reads pack other/u);
-    // A pack listed reads the packs named from it, and no pack that merely starts with its letters.
     expect(settingsOf("stats-v2-fresh-opus-builder", ENV).bench).toBe("statbench");
     expect(() => settingsOf("statsx-fresh-opus-builder", ENV)).toThrow(/no benchmark reads pack statsx/u);
     const two = benches(STATS, { ...STATS, name: "second", packs: ["stats", "other"] });
@@ -101,7 +101,6 @@ describe("runs bench", () => {
       ...Array.from({ length: 6 }, () => false),
       true,
     ]);
-    // The export runs where the campaign is, and the sitting where the store is.
     expect(steps[1]).toContain("you@builder");
     expect(steps[1]).toContain(String.raw`--arm '\''pi:stats-fresh-opus-builder'\''`);
     expect(steps[1]).toContain(String.raw`--for '\''linux-x64'\'' --python '\''3.12'\''`);
@@ -110,9 +109,12 @@ describe("runs bench", () => {
     expect(steps[6]).toContain("you@bench");
     expect(steps[6]).toContain(`pi:${RUN}`);
     expect(steps[6]).toContain("pi:base");
-    // Reference must succeed before the paired baseline rolls.
     expect(steps[6]).toContain("--yes && ");
     expect(steps[6]).not.toContain("--yes; ");
+    const low = text(planOf({ judged: " --judge-effort low" }));
+    expect(low.map((step) => (step.match(/--judge-effort low/gu) ?? []).length)).toEqual([
+      0, 0, 0, 0, 1, 1, 2,
+    ]);
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {
@@ -147,9 +149,12 @@ describe("runs bench", () => {
   test("completedBenchPairs pairs base- and starter- baselines by exact tasks until a store scoring covers them", async () => {
     const store = mkdtempSync(join(tmpdir(), "ana-bench-scores-"));
     scratch.push(store);
-    const put = (arm: string, task: string, runtime?: string) => {
+    const put = (arm: string, task: string, runtime?: string, judgeEffort?: string) => {
       mkdirSync(join(store, "judged", arm), { recursive: true });
-      writeFileSync(join(store, "judged", arm, `${task}.json`), `${JSON.stringify({ task, runtime })}\n`);
+      writeFileSync(
+        join(store, "judged", arm, `${task}.json`),
+        `${JSON.stringify({ task, runtime, judgeEffort })}\n`,
+      );
     };
     put("ref-a1", "t1");
     put("starter-ref-a1", "t1");
@@ -162,7 +167,15 @@ describe("runs bench", () => {
     put("pi-self-mixed", "t2", "claude-code");
     put("base-pi-self-mixed", "t1", "pi-durable");
     put("base-pi-self-mixed", "t2", "pi-durable");
+    put("pi-low", "t1", "pi-durable", "low");
+    put("base-pi-low", "t1", "pi-durable");
     expect(completedBenchPairs(store)).toEqual([{ label: "pi-a2", baseline: "base-pi-a2" }]);
+    put("base-pi-low", "t1", "pi-durable", "low");
+    expect(completedBenchPairs(store)).toEqual([
+      { label: "pi-a2", baseline: "base-pi-a2" },
+      { label: "pi-low", baseline: "base-pi-low" },
+    ]);
+    rmSync(join(store, "judged", "pi-low"), { recursive: true, force: true });
     put("ref-a1", "t2");
     expect(completedBenchPairs(store)).toEqual([
       { label: "pi-a2", baseline: "base-pi-a2" },

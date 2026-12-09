@@ -1,9 +1,11 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { resetOf } from "../agent/backends/claude.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { append } from "../kernel/log.ts";
+import { append, read } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import {
   Cancellation,
@@ -14,7 +16,7 @@ import {
 } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { join } from "../meta/path.ts";
@@ -22,7 +24,7 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
 import { type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
-import { codingTools, selectedCodingTools, wallExec } from "../tools/coding.ts";
+import { codingTools, selectedCodingTools } from "../tools/coding.ts";
 import { walledEnv } from "../tools/env.ts";
 import {
   type CommandSandbox,
@@ -35,7 +37,7 @@ import {
 } from "../tools/command.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { firstTurn, NUDGE, seedHome, systemPrompt } from "./prompt.ts";
+import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
   readonly id: string;
@@ -108,6 +110,37 @@ export async function waiting(ms: number, kill?: AbortSignal, wait?: (ms: number
   }
 }
 
+const BARE_LIMIT =
+  /\b(?:usage limit has been reached|rate[\s_-]+limit(?:ed|[\s_-]+(?:exceeded|reached|error))|too many requests)\b/i;
+const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
+
+function consecutiveBareWaits(log: string): number {
+  let count = 0;
+  for (const event of read(log).toReversed()) {
+    const { kind, data } = event;
+    if (kind === "campaign.waited") {
+      if (data.for !== "provider") continue;
+      if (data.estimated === true) {
+        count += 1;
+        continue;
+      }
+      break;
+    }
+    if (
+      kind === "campaign.ended" ||
+      kind === "exam.drafted" ||
+      kind === "comparison.reported" ||
+      (kind === "referee.draft" && data.verdict !== "skipped") ||
+      (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
+      (isNumber(data.billed) && data.billed > 0) ||
+      (isNumber(asRecord(data.usage)?.totalTokens) && Number(asRecord(data.usage)?.totalTokens) > 0)
+    ) {
+      break;
+    }
+  }
+  return count;
+}
+
 export async function waitOut(
   log: string,
   said: unknown,
@@ -115,13 +148,25 @@ export async function waitOut(
   now = new Date(),
   kill?: AbortSignal,
 ): Promise<boolean> {
-  const reset = resetOf(errorMessage(said), now);
-  const ms = reset === null ? 0 : reset.getTime() - now.getTime() + 60_000;
-  if (reset === null || ms <= 0 || kill?.aborted === true) return false;
+  const text = errorMessage(said);
+  const reset = resetOf(text, now);
+  const bare = reset === null && BARE_LIMIT.test(text) && !nonRetryableProvider(text);
+  const bareAttempt = bare ? consecutiveBareWaits(log) : 0;
+  const bareMs = bare ? BARE_LIMIT_WAITS[bareAttempt] : undefined;
+  const until = bareMs === undefined ? reset : new Date(now.getTime() + bareMs);
+  const ms = bareMs ?? (until === null ? 0 : until.getTime() - now.getTime() + 60_000);
+  if (until === null || ms <= 0 || kill?.aborted === true) return false;
   console.log(
-    `the provider's limit resets at ${reset.toISOString()}: the campaign waits for it, then goes on`,
+    bareMs === undefined
+      ? `the provider's limit resets at ${until.toISOString()}: the campaign waits for it, then goes on`
+      : `the provider reported a limit with no reset time: waiting ${String(Math.round(ms / 60_000))}m before retrying (estimated ${String(bareAttempt + 1)}/${String(BARE_LIMIT_WAITS.length)})`,
   );
-  append(log, "campaign.waited", { for: "provider", until: reset.toISOString(), ms });
+  append(log, "campaign.waited", {
+    for: "provider",
+    until: until.toISOString(),
+    ms,
+    ...(bareMs === undefined ? {} : { estimated: true }),
+  });
   await waiting(ms, kill, wait);
   return true;
 }
@@ -193,6 +238,7 @@ async function play(
 ): Promise<Played & { readonly spent: AgentRun["spent"]; readonly released: Promise<void> }> {
   const { limits } = request;
   const dirs = solveDirs(id);
+  let env: ExecutionEnv | undefined;
   let deadline: Wall | null = null;
   const desk = openDesk();
   const before = treeStamp(request.harness);
@@ -240,6 +286,7 @@ async function play(
     deadline = raised;
     const used = { clock, turns: () => turns.length, modelTurns: limits.modelTurns };
     const tools = defined.map((tool) => timed(tool, used));
+    env = walledEnv(commandWall);
     const sat = await runAgent({
       models: request.models,
       home: join(dirs.host, "model"),
@@ -250,7 +297,7 @@ async function play(
       system: prompt,
       opening: firstTurn(request.task),
       tools,
-      env: walledEnv(commandWall),
+      env,
       trace: { log: request.log, of: "solve" },
       turns,
       most: limits.modelTurns,
@@ -273,6 +320,7 @@ async function play(
     else crash = errorMessage(error);
   } finally {
     deadline?.lower();
+    await env?.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     homeBytes = bytesUnder(dirs.home);
     if (release !== null) released = release();
   }
@@ -366,27 +414,28 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
 }
 
 function solverTools(
-  request: { readonly contract: Contract },
+  request: { readonly contract: Contract; readonly task: Task },
   harness: Harness,
   wall: CommandSandbox,
   desk: Desk,
 ): AgentTool[] {
   return [
     ...codingTools(wall, selectedCodingTools(harness.presets)),
-    submitTool(desk, request.contract, wall.dirs.home, wallExec(wall)),
+    submitTool(desk, request.contract, seededDigests(request.task.publicInput)),
   ];
 }
 
+const isAborted = (signal: AbortSignal | undefined): signal is AbortSignal => signal?.aborted === true;
+
+const cancelledEnding = (kill: AbortSignal): Ending => ({
+  outcome: "non-result",
+  kind: "killed",
+  reason: "the solve was cancelled",
+  cancelledBy: kill.reason instanceof Cancellation ? kill.reason.cancelledBy : "caller",
+});
+
 export async function judge(request: SolveRequest, id: string, played: Played): Promise<Ending> {
-  if (request.kill?.aborted === true) {
-    const reason: unknown = request.kill.reason;
-    return {
-      outcome: "non-result",
-      kind: "killed",
-      reason: "the solve was cancelled",
-      cancelledBy: reason instanceof Cancellation ? reason.cancelledBy : "caller",
-    };
-  }
+  if (isAborted(request.kill)) return cancelledEnding(request.kill);
   if (played.moved) {
     return {
       outcome: "non-result",
@@ -397,7 +446,10 @@ export async function judge(request: SolveRequest, id: string, played: Played): 
   if (played.submitted !== undefined) {
     const fault = answerFormatFault(request.contract.answerFormat, played.submitted);
     const verdict =
-      fault === null ? await request.verify(request.task, played.submitted, undefined, played.files) : null;
+      fault === null
+        ? await request.verify(request.task, played.submitted, request.kill, played.files)
+        : null;
+    if (verdict?.kind === "non-result" && isAborted(request.kill)) return cancelledEnding(request.kill);
     append(request.log, "verdict", {
       solve: id,
       task: request.task.taskId,

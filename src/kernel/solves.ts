@@ -1,6 +1,6 @@
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { type FileManifest, manifestOf } from "./answer-files.ts";
+import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
 import { type Condition, conditionsOf, type Limits, limitsIn } from "./condition.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import { type Verdict, validScores } from "./verify.ts";
@@ -80,6 +80,20 @@ export function examinerSessions(
 export function countedSolves(events: readonly LogEvent[], upTo = events.length - 1): Solve[] {
   const sessions = examinerSessions(events, upTo);
   return solvesIn(events, upTo).filter(({ start }) => !sessions.has(start.comparison));
+}
+
+export function calibratedTasks(events: readonly LogEvent[]): Set<string> {
+  const calibrated = new Set(
+    eventsOf(events, "condition.recorded").flatMap(({ event: { data } }) =>
+      isString(data.id) && asRecord(data.condition)?.side === "calibrate" ? [data.id] : [],
+    ),
+  );
+  if (calibrated.size === 0) return new Set();
+  return new Set(
+    eventsOf(events, "solve.started").flatMap(({ event: { data } }) =>
+      isString(data.condition) && calibrated.has(data.condition) && isString(data.task) ? [data.task] : [],
+    ),
+  );
 }
 
 export function ranUnder(
@@ -221,4 +235,34 @@ export function checkerVerdict(data: JsonObject): Verdict | null {
   return data.kind === "faulty" && isString(data.check) && isString(data.reason)
     ? { kind: "faulty", check: data.check, reason: data.reason }
     : null;
+}
+
+interface DeliverablesSummary {
+  readonly verdicts: number;
+  readonly withFiles: number;
+  readonly totalFiles: number;
+  readonly maxBytes: number;
+  readonly atBound: number;
+}
+
+export function deliverablesSummary(
+  events: readonly LogEvent[],
+  solveIds?: ReadonlySet<string>,
+): DeliverablesSummary {
+  let [verdicts, withFiles, totalFiles, maxBytes, atBound] = [0, 0, 0, 0, 0];
+  for (const {
+    event: { data },
+  } of eventsOf(events, "verdict")) {
+    if (solveIds !== undefined && (!isString(data.solve) || !solveIds.has(data.solve))) continue;
+    verdicts += 1;
+    if (data.files === undefined) continue;
+    const files = manifestOf(data.files);
+    if (files.length === 0) continue;
+    withFiles += 1;
+    totalFiles += files.length;
+    const bytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
+    if (bytes > maxBytes) maxBytes = bytes;
+    if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) atBound += 1;
+  }
+  return { verdicts, withFiles, totalFiles, maxBytes, atBound };
 }

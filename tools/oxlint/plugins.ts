@@ -2,13 +2,8 @@
 import type { Plugin } from "@oxlint/plugins";
 import anaPlugin from "./ana/index.ts";
 import antiSlopPlugin from "./anti-slop/index.ts";
-import implicitStatePlugin from "./implicit-state/index.ts";
-import implicitStateOpinionatedPlugin from "./implicit-state-opinionated/index.ts";
 
-/** Each plugin under the name its findings carry (`ana/no-deep-nesting`), which is also its folder. */
+/** Each plugin under the name its findings carry (`ana/no-comments`), which is also its folder. */
 export const PLUGINS: ReadonlyMap<string, Plugin> = new Map(
-  [anaPlugin, antiSlopPlugin, implicitStatePlugin, implicitStateOpinionatedPlugin].map((plugin) => [
-    plugin.meta?.name ?? "",
-    plugin,
-  ]),
+  [anaPlugin, antiSlopPlugin].map((plugin) => [plugin.meta?.name ?? "", plugin]),
 );

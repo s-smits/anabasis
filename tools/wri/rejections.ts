@@ -1,12 +1,9 @@
-/**
- * Every answer a check refused, one row a rejected solve: where it was asked for, its side and
- * harness, the checks that refused it, the Referee's last ruling and the probes it cited, a person's
- * label, and what stands of it. With `--solve` it prints that one rejection's finding and probe rows.
- *
- *   bun tools/wri/rejections.ts <log | campaign folder | name> [--solve <id>]
- */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
+import { draftDeliverableInfo } from "#src/examiner/draft.ts";
+import { frozenChecker } from "#src/kernel/acceptance.ts";
+import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   checkerVerdict,
   examinerSessions,
@@ -15,16 +12,32 @@ import {
   rejectionAside,
   solvesIn,
 } from "#src/kernel/solves.ts";
-import { blockingOf, spelled } from "#src/kernel/verify.ts";
+import {
+  blockingOf,
+  type Brief,
+  checkProgramVersion,
+  OBJECTIVE,
+  readBrief,
+  spelled,
+} from "#src/kernel/verify.ts";
+import { CHECK_BRIEF } from "#src/meta/bundle-layout.ts";
+import { existsSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
-import { countBy } from "#src/meta/tally.ts";
+import { dirname, join } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
+import { countBy, median } from "#src/meta/tally.ts";
+import { plural } from "#src/meta/text.ts";
+import { stagedExamOf } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import {
+  count,
   type Index,
   indexOf,
   items,
   refusals,
+  refusalsByCheck,
   type Solve,
   strings,
   tally,
@@ -32,133 +45,150 @@ import {
   unprobedEarned,
 } from "./folds.ts";
 
-export type Asked = "scored" | "examiner" | "practice";
+type Asked = "scored" | "examiner" | "practice";
+interface OnDisk {
+  readonly where: string;
+  readonly version: string | null;
+  readonly brief: Brief | null;
+}
 
 const USAGE = "usage: bun tools/wri/rejections.ts <log | campaign folder | name> [--solve <id>]";
 const NOT_RECORDED = "not recorded";
+const STANDS = ["solver-fail", "check-defect", "unclear", "unread"] as const;
 
-const said = (value: JsonValue | undefined, fallback: string): string => (isString(value) ? value : fallback);
-const shown = (value: JsonValue | undefined): string =>
-  value === undefined ? NOT_RECORDED : capturedJsonStringify(value);
+const said = (v: JsonValue | undefined, fallback: string) => (isString(v) ? v : fallback);
+const shown = (v: JsonValue | undefined) => (v === undefined ? NOT_RECORDED : capturedJsonStringify(v));
+const shortDigest = (d: string | null | undefined) => (isString(d) ? d.slice(0, 8) : NOT_RECORDED);
+const verdictText = (v: JsonValue | undefined) => {
+  const rec = asRecord(v);
+  const verdict = rec === null ? null : checkerVerdict(rec);
+  return verdict === null ? NOT_RECORDED : spelled(verdict);
+};
 
-/** Who asked for each solve. A comparison's solve in an older log names none in its start, so a
- *  solve a comparison counted (`Compared.scoring`) is scored whatever its start names. */
-export function askedOf(log: Index): (solve: Solve) => Asked {
-  const examiner = examinerSessions(log.events);
-  const counted = new Set(log.compared.flatMap(({ scoring }) => scoring.map(({ id }) => id)));
-  return (solve) => {
-    if (counted.has(solve.id)) return "scored";
-    if (solve.comparison === null) return "practice";
-    return examiner.has(solve.comparison) ? "examiner" : "scored";
-  };
+function askedOf(log: Index): (s: Solve) => Asked {
+  const [examiner, counted] = [
+    examinerSessions(log.events),
+    new Set(log.compared.flatMap(({ scoring }) => scoring.map(({ id }) => id))),
+  ];
+  return (s) =>
+    counted.has(s.id)
+      ? "scored"
+      : s.comparison === null
+        ? "practice"
+        : examiner.has(s.comparison)
+          ? "examiner"
+          : "scored";
 }
 
-export function sideOf(log: Index): (solve: Solve) => string {
+function sideOf(log: Index): (s: Solve) => string {
   const sides = new Map<string, JsonObject>(log.compared.map(({ session, own }) => [session, own]));
-  for (const data of log.of("comparison.started")) if (isString(data.session)) sides.set(data.session, data);
-  const comparisonOf = new Map(
+  for (const d of log.of("comparison.started")) {
+    if (isString(d.session)) sides.set(d.session, d);
+  }
+  const compOf = new Map(
     log.compared.flatMap(({ session, scoring }) => scoring.map(({ id }) => [id, session] as const)),
   );
-  return (solve) => {
-    const own = sides.get(comparisonOf.get(solve.id) ?? solve.comparison ?? "");
-    if (own === undefined) return "-";
-    if (solve.harness === own.fresh) return "new";
-    return solve.harness === own.old ? "reference" : "other";
+  return (s) => {
+    const own = sides.get(compOf.get(s.id) ?? s.comparison ?? "");
+    return own === undefined
+      ? "-"
+      : s.harness === own.fresh
+        ? "new"
+        : s.harness === own.old
+          ? "reference"
+          : "other";
   };
-}
-
-function probesOf(finding: JsonObject | undefined): string {
-  if (finding === undefined) return "-";
-  const cited = new Set(items(finding.probes).filter(isNumber));
-  if (!Array.isArray(finding.probeRows)) return `${String(cited.size)}/${NOT_RECORDED}`;
-  const moved = items(finding.probeRows).filter((row) => {
-    const probe = asRecord(row);
-    return isNumber(probe?.id) && cited.has(probe.id) && items(probe.moved).length > 0;
-  }).length;
-  return `${String(cited.size)}/${String(moved)}`;
 }
 
 export function rejectionRows(events: readonly LogEvent[]): string[] {
   const log = indexOf(events);
   const [asked, side, labels] = [askedOf(log), sideOf(log), labelsIn(events)];
-  const kernel = new Map(solvesIn(events).map((solve) => [solve.id, solve] as const));
-  const rows = log.solves.filter((solve) => rejected(kernel.get(solve.id)?.ending));
+  const kernel = new Map(solvesIn(events).map((s) => [s.id, s] as const));
+  const rows = log.solves.filter((s) => rejected(kernel.get(s.id)?.ending));
   const ending = new Set(rows.map(({ id }) => id));
-  const lines = rows.map((solve) => {
-    const finding = log.rulings.get(solve.id);
-    const ruling = finding === undefined ? "unread" : said(finding.ruling, "no ruling");
-    const stands = log.stands.get(solve.id) ?? "unread";
-    const scored = asked(solve) === "scored";
-    const own = kernel.get(solve.id);
-    const answer = own !== undefined && rejectionAside(events, own) ? "yes" : "no";
-    const aside = scored && own !== undefined ? answer : "-";
-    const blocking = blockingOf(log.verdicts.get(solve.id)?.checker);
+  const probesOf = (f: JsonObject | undefined) => {
+    if (f === undefined) {
+      return "-";
+    }
+    const cited = new Set(items(f.probes).filter(isNumber));
+    if (!Array.isArray(f.probeRows)) {
+      return `${String(cited.size)}/${NOT_RECORDED}`;
+    }
+    const moved = items(f.probeRows).filter((r) => {
+      const p = asRecord(r);
+      return isNumber(p?.id) && cited.has(p.id) && items(p.moved).length > 0;
+    }).length;
+    return `${String(cited.size)}/${String(moved)}`;
+  };
+  const lines = rows.map((s) => {
+    const [f, scored, own, blocking] = [
+      log.rulings.get(s.id),
+      asked(s) === "scored",
+      kernel.get(s.id),
+      blockingOf(log.verdicts.get(s.id)?.checker),
+    ];
     return [
-      solve.id,
-      log.verdicts.get(solve.id)?.task ?? solve.version.slice(0, 8),
-      asked(solve),
-      solve.comparison ?? "-",
-      scored ? side(solve) : "-",
-      solve.harness.slice(0, 8),
-      blocking.length === 0 ? "no check named" : blocking.join(","),
-      ruling,
-      probesOf(finding),
-      labels.get(solve.id) ?? "-",
-      stands,
-      aside,
-      ...(finding !== undefined && unprobedEarned(finding) ? ["earned, no probe cited"] : []),
+      s.id,
+      log.verdicts.get(s.id)?.task ?? s.version.slice(0, 8),
+      asked(s),
+      s.comparison ?? "-",
+      scored ? side(s) : "-",
+      s.harness.slice(0, 8),
+      blocking.join(",") || "no check named",
+      f === undefined ? "unread" : said(f.ruling, "no ruling"),
+      probesOf(f),
+      labels.get(s.id) ?? "-",
+      log.stands.get(s.id) ?? "unread",
+      scored && own !== undefined ? (rejectionAside(events, own) ? "yes" : "no") : "-",
+      ...(f !== undefined && unprobedEarned(f) ? ["earned, no probe cited"] : []),
     ].join("  ");
   });
   const byAsked = Map.groupBy(rows, asked);
-  const totals = (["scored", "examiner", "practice"] as const).map((each) => {
-    const of = byAsked.get(each) ?? [];
-    const stood =
-      each === "scored" ? ` (${tally(countBy(of, (solve) => log.stands.get(solve.id) ?? "unread"))})` : "";
-    return `${each} ${String(of.length)}${stood}`;
+  const totals = (["scored", "examiner", "practice"] as const).map((k) => {
+    const of = byAsked.get(k) ?? [];
+    return `${k} ${String(of.length)}${k === "scored" ? ` (${tally(countBy(of, (s) => log.stands.get(s.id) ?? "unread"))})` : ""}`;
   });
-  const otherwise = refusals(log).filter((solve) => !ending.has(solve.id));
+  const otherwise = refusals(log).filter((s) => !ending.has(s.id));
   return [
     `rejections: one row a solve whose ending is a rejection, ${String(rows.length)} of ${String(log.solves.length)} solves`,
     "solve  task  asked  comparison  side  harness  blocking  ruling  probes cited/moved  label  stands  aside",
     ...lines,
-    `totals: ${totals.join(", ")}; labelled ${String(rows.filter((solve) => labels.has(solve.id)).length)}`,
-    `refused verdicts on solves that ended otherwise, no rejection: ${String(otherwise.length)}${otherwise.length === 0 ? "" : ` (${tally(countBy(otherwise, (solve) => solve.kind ?? solve.outcome ?? "no ending"))})`}`,
+    `totals: ${totals.join(", ")}; labelled ${String(rows.filter((s) => labels.has(s.id)).length)}`,
+    `refused verdicts on solves that ended otherwise, no rejection: ${String(otherwise.length)}${otherwise.length === 0 ? "" : ` (${tally(countBy(otherwise, (s) => s.kind ?? s.outcome ?? "no ending"))})`}`,
   ];
-}
-
-function verdictText(value: JsonValue | undefined): string {
-  const record = asRecord(value);
-  const verdict = record === null ? null : checkerVerdict(record);
-  return verdict === null ? NOT_RECORDED : spelled(verdict);
 }
 
 function probeLines(events: readonly LogEvent[], wanted: string): string[] {
   const log = indexOf(events);
   const solve = log.solves.find(({ id }) => id === wanted || id.endsWith(`-${wanted}`));
-  if (solve === undefined) return [`no solve ${wanted} in the log`];
+  if (solve === undefined) {
+    return [`no solve ${wanted} in the log`];
+  }
   const finding = log.rulings.get(solve.id);
   const head = `${solve.id}: blocking ${blockingOf(log.verdicts.get(solve.id)?.checker).join(",") || "none"}; stands ${log.stands.get(solve.id) ?? "unread"}`;
-  if (finding === undefined) return [head, "no referee.finding for this solve"];
+  if (finding === undefined) {
+    return [head, "no referee.finding for this solve"];
+  }
   const cited = new Set(items(finding.probes).filter(isNumber));
   const rows = Array.isArray(finding.probeRows)
     ? items(finding.probeRows).flatMap((row) => {
-        const probe = asRecord(row);
-        if (probe === null) return [];
-        const changes = items(probe.changes).map((change) => {
-          const { path, value, edit } = asRecord(change) ?? {};
-          const how = asRecord(edit);
-          return how === null
-            ? `    ${text(path)} = ${said(value, "null")}`
-            : `    ${text(path)} edited: ${String(text(how.find).length)} characters rewritten as ${String(text(how.replace).length)}`;
-        });
-        const sizes = items(probe.texts).map((size) => {
-          const { path, was, now } = asRecord(size) ?? {};
-          return `    ${text(path)}: was ${shown(was)}, now ${shown(now)}`;
-        });
+        const p = asRecord(row);
+        if (p === null) {
+          return [];
+        }
         return [
-          `  probe ${shown(probe.id)}${isNumber(probe.id) && cited.has(probe.id) ? " (cited)" : ""}: original ${verdictText(probe.original)}; changed ${verdictText(probe.changed)}; moved ${strings(probe.moved).join(",") || "none"}`,
-          ...changes,
-          ...sizes,
+          `  probe ${shown(p.id)}${isNumber(p.id) && cited.has(p.id) ? " (cited)" : ""}: original ${verdictText(p.original)}; changed ${verdictText(p.changed)}; moved ${strings(p.moved).join(",") || "none"}`,
+          ...items(p.changes).map((c) => {
+            const { path, value, edit } = asRecord(c) ?? {};
+            const how = asRecord(edit);
+            return how === null
+              ? `    ${text(path)} = ${said(value, "null")}`
+              : `    ${text(path)} edited: ${String(text(how.find).length)} characters rewritten as ${String(text(how.replace).length)}`;
+          }),
+          ...items(p.texts).map((sz) => {
+            const { path, was, now } = asRecord(sz) ?? {};
+            return `    ${text(path)}: was ${shown(was)}, now ${shown(now)}`;
+          }),
         ];
       })
     : [`  probe rows ${NOT_RECORDED}: the finding predates them`];
@@ -171,9 +201,194 @@ function probeLines(events: readonly LogEvent[], wanted: string): string[] {
   ];
 }
 
+export function programOnDisk(log: string): OnDisk {
+  let checks: string;
+  try {
+    checks = stagedExamOf(log)?.checks ?? join(dirname(log), "checks");
+  } catch (error) {
+    return { where: errorMessage(error), version: null, brief: null };
+  }
+  if (!existsSync(join(checks, CHECK_BRIEF))) {
+    return { where: `${checks} (not on disk)`, version: null, brief: null };
+  }
+  return { where: checks, version: hashJsonValue(checkProgramVersion(checks)), brief: readBrief(checks) };
+}
+
+export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
+  const log = indexOf(events);
+  const frozen = frozenChecker(events)?.checks ?? null;
+  const readings = log.of("checker.read");
+  const reading = readings.findLast((d) => d.checks === frozen) ?? readings.at(-1);
+  const program = isString(reading?.checks) ? reading.checks : null;
+  const indexedReadings = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>
+    isString(data.checks) ? [{ index, checks: data.checks }] : [],
+  );
+  const programOf = (s: Solve) => indexedReadings.findLast(({ index }) => index < s.index)?.checks ?? null;
+  const [asked, side, labels] = [askedOf(log), sideOf(log), labelsIn(events)];
+  const under = (s: Solve) => program !== null && programOf(s) === program;
+  const rowsRead = new Map(
+    items(reading?.rows).flatMap((row) => {
+      const r = asRecord(row);
+      return r !== null && r.id !== OBJECTIVE.id ? [[text(r.id), r] as const] : [];
+    }),
+  );
+  const declaredBy = new Map((disk.brief?.truthChecks ?? []).map((c) => [c.id, c] as const));
+  const totals = refusalsByCheck(log);
+  const refusedBy = new Map<string, Solve[]>();
+  for (const s of refusals(log)) {
+    for (const id of blockingOf(log.verdicts.get(s.id)?.checker)) {
+      refusedBy.set(id, [...(refusedBy.get(id) ?? []), s]);
+    }
+  }
+  const lines = [...new Set([...rowsRead.keys(), ...Object.keys(totals)])].map((id) => {
+    const [row, declared, mine] = [rowsRead.get(id), declaredBy.get(id), refusedBy.get(id) ?? []];
+    const here = mine.filter(under);
+    const byAsk = Map.groupBy(here, asked);
+    const scored = byAsk.get("scored") ?? [];
+    const [bySide, stood] = [countBy(scored, side), countBy(scored, (s) => log.stands.get(s.id) ?? "unread")];
+    return [
+      id,
+      row === undefined ? "not in the reading" : text(row.instrument) || NOT_RECORDED,
+      declared === undefined ? NOT_RECORDED : declared.citedDecisionIds.join(",") || "none",
+      declared?.execution.evidence?.kind ?? NOT_RECORDED,
+      row === undefined ? "-" : `${String(count(row.caught))}/${String(count(row.named))}`,
+      String(totals[id] ?? 0),
+      `${String(bySide.reference ?? 0)}/${String(bySide.new ?? 0)}`,
+      String(byAsk.get("examiner")?.length ?? 0),
+      String(byAsk.get("practice")?.length ?? 0),
+      String(mine.length - here.length),
+      STANDS.map((e) => String(stood[e] ?? 0)).join("/"),
+      String(scored.filter((s) => labels.has(s.id)).length),
+      row === undefined || row.passed === undefined
+        ? NOT_RECORDED
+        : `${String(count(row.passed))}/${String(count(row.refused))}`,
+    ].join("  ");
+  });
+  const judged = log.solves.filter((s) => log.verdicts.has(s.id));
+  const underJudged = Map.groupBy(judged.filter(under), asked);
+  const verdicts = (["scored", "examiner", "practice"] as const).map((k) => {
+    const ks = countBy(underJudged.get(k) ?? [], (s) => log.verdicts.get(s.id)?.kind ?? "none");
+    return `${k} pass ${String(ks.pass ?? 0)} fail ${String(ks.fail ?? 0)}`;
+  });
+  const scoredJudged = underJudged.get("scored") ?? [];
+  const scoredPasses = scoredJudged.filter((s) => log.verdicts.get(s.id)?.kind === "pass").length;
+  const pass = passAgreement(settledPassLabels(events));
+  const elsewhere =
+    Object.entries(
+      countBy(
+        judged.filter((s) => !under(s)),
+        (s) => shortDigest(programOf(s)),
+      ),
+    )
+      .map(([a, n]) => `${a} ${String(n)}`)
+      .join(", ") || "none";
+  const [at, idle] = [text(reading?.checks), asRecord(reading?.doNothing)];
+  return [
+    `checks: rows of the check program read at ${shortDigest(at || null)}, ${frozen === null ? "none frozen" : at === frozen ? "the frozen one" : `not the frozen ${shortDigest(frozen)}`}; on disk ${disk.version === null ? disk.where : `${disk.where} at ${shortDigest(disk.version)}${disk.version === at ? ", the same" : ", another"}`}; ${String(eventsOf(events, "exam.drafted").length)} exam.drafted, ${String(readings.length)} checker.read`,
+    "id  instrument  rules  evidence  controls caught/named  refused in all  scored ref/new  examiner  practice  under another program  scored stands earned/defect/unclear/unread  labelled  every control passed/refused",
+    ...lines,
+    `verdicts under ${shortDigest(program)}: ${verdicts.join(", ")}; scored pass rate ${scoredJudged.length === 0 ? "none" : `${String(scoredPasses)}/${String(scoredJudged.length)} (${String(Math.round((100 * scoredPasses) / scoredJudged.length))}%)`}; under another program or before any reading: ${elsewhere}`,
+    pass.total === 0
+      ? "pass soundness: 0 labelled passes (uncalibrated by a human)"
+      : `pass soundness: ${String(pass.total)} labelled (sound ${String(pass.counts.sound)}, wrong ${String(pass.counts.wrong)}, unclear ${String(pass.counts.unclear)}), wrong rate ${pass.wrongRate === null ? "none" : `${(pass.wrongRate * 100).toFixed(1)}%`}, bar ${pass.clears ? "clears" : "unmet"}`,
+    `controls read: ${reading?.controls === undefined ? NOT_RECORDED : String(count(reading.controls))}; the do-nothing answer: ${idle === null ? NOT_RECORDED : `refused on ${String(count(idle.rejected))} of ${String(count(idle.tasks))} tasks`}`,
+    ...(strings(reading?.faults).length > 0
+      ? [`the reading's faults: ${String(strings(reading?.faults).length)}`]
+      : []),
+  ];
+}
+
+interface Bucket {
+  verdicts: number;
+  withFiles: number;
+  totalFiles: number;
+  atBound: number;
+  passWith: number;
+  passWithout: number;
+  readonly bytes: number[];
+}
+
+export function deliverableRows(events: readonly LogEvent[]): string[] {
+  const [log, draft] = [indexOf(events), draftDeliverableInfo(events)];
+  const [asked, side, solvesById] = [askedOf(log), sideOf(log), new Map(log.solves.map((s) => [s.id, s]))];
+  const empty = (): Bucket => ({
+    verdicts: 0,
+    withFiles: 0,
+    totalFiles: 0,
+    atBound: 0,
+    passWith: 0,
+    passWithout: 0,
+    bytes: [],
+  });
+  const record = (b: Bucket, d: JsonObject) => {
+    b.verdicts += 1;
+    const files = d.files === undefined ? [] : manifestOf(d.files);
+    if (files.length === 0) {
+      if (d.kind === "pass") {
+        b.passWithout += 1;
+      }
+      return;
+    }
+    b.withFiles += 1;
+    b.totalFiles += files.length;
+    if (d.kind === "pass") {
+      b.passWith += 1;
+    }
+    const bytes = files.reduce((s, e) => s + e.bytes, 0);
+    b.bytes.push(bytes);
+    if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) {
+      b.atBound += 1;
+    }
+  };
+  const fmt = (b: Bucket) =>
+    `${String(b.withFiles)}/${String(b.verdicts)} with files (${plural(b.totalFiles, "file")}${b.withFiles === 0 ? "" : `, med ${String(Math.round(median(b.bytes) ?? 0))}B max ${String(Math.max(...b.bytes))}B`}${b.atBound === 0 ? "" : `, ${String(b.atBound)} at bound`}; pass w/ ${String(b.passWith)}/${String(b.withFiles)}, w/o ${String(b.passWithout)}/${String(b.verdicts - b.withFiles)})`;
+  const all = empty();
+  const byRole: Record<Asked, Bucket> = { scored: empty(), practice: empty(), examiner: empty() };
+  const byArm = new Map<string, { ref: Bucket; cand: Bucket }>();
+  for (const d of log.of("verdict")) {
+    record(all, d);
+    const s = isString(d.solve) ? solvesById.get(d.solve) : undefined;
+    if (s === undefined) {
+      continue;
+    }
+    const role = asked(s);
+    record(byRole[role], d);
+    if (role !== "scored" || s.comparison === null) {
+      continue;
+    }
+    const arm = byArm.get(s.comparison) ?? { ref: empty(), cand: empty() };
+    byArm.set(s.comparison, arm);
+    record(side(s) === "new" ? arm.cand : arm.ref, d);
+  }
+  const findings = log.of("referee.finding");
+  const fileProbed = findings.filter((f) =>
+    items(f.probeRows).some((r) =>
+      items(asRecord(r)?.changes).some((c) => text(asRecord(c)?.path).startsWith("file:")),
+    ),
+  ).length;
+  if (
+    all.withFiles === 0 &&
+    !draft.evaluatorUsesFiles &&
+    draft.acceptWithFiles === 0 &&
+    draft.rejectWithFiles === 0 &&
+    fileProbed === 0
+  ) {
+    return [
+      `deliverables: none (draft does not reference files and 0/${String(all.verdicts)} verdicts carried files)`,
+    ];
+  }
+  return [
+    `deliverables: ${fmt(all)}; referee file:* probes ${String(fileProbed)}/${String(findings.length)}`,
+    `draft deliverables: evaluator ${draft.evaluatorUsesFiles ? "reads files" : "no file read"}, controls with files ${String(draft.acceptWithFiles)} accept / ${String(draft.rejectWithFiles)} reject`,
+    ...[...byArm].map(([c, { ref, cand }]) => `${c} deliverables: ref ${fmt(ref)}; new ${fmt(cand)}`),
+    ...Object.entries(byRole)
+      .filter(([, b]) => b.verdicts > 0)
+      .map(([r, b]) => `  role ${r}: ${fmt(b)}`),
+  ];
+}
+
 async function main(args: CommandArgs): Promise<number> {
-  const named = args.positionals[0] ?? args.required("log");
-  const events = read(await logAcross(named, "record"), TRACE_KINDS);
+  const events = read(await logAcross(args.positionals[0] ?? args.required("log"), "record"), TRACE_KINDS);
   const solve = args.value("solve");
   console.log((solve === null ? rejectionRows(events) : probeLines(events, solve)).join("\n"));
   return 0;

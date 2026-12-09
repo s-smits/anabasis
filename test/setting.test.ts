@@ -1,13 +1,10 @@
-// A campaign's setting (who solves, what a solve is held to, how many tasks are drawn) is recorded once
-// in the log; a command naming nothing runs under the record, and one naming another is refused until
-// the operator changes it.
 import { afterAll, describe, expect, it } from "bun:test";
 import { type LogEvent, read } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { LIMITS } from "../tools/campaign/campaign.ts";
 import {
+  LIMITS,
   firstRecord,
   keepSetting,
   type Recorded,
@@ -15,18 +12,15 @@ import {
   SETTING_OPTIONS,
   settingAsked,
   settingNamed,
-} from "../tools/campaign/setting.ts";
+} from "../tools/campaign/campaign.ts";
 
-/** The setting of a campaign no command has named anything for: the one budget every solver is held
- *  to (`LIMITS`), and 24 tasks to score (`SIZE`). */
 const UNNAMED: Recorded = {
   solver: null,
   minutes: 30,
   modelTurns: 50,
-  target: 24,
+  target: 20,
   solves: 2,
 };
-/** The same, as an older campaign recorded it: 120 minutes, the model's turns unlimited. */
 const UNLIMITED: Recorded = { ...UNNAMED, minutes: 120, modelTurns: null };
 const SHORT: Recorded = {
   solver: { model: "claude/claude-sonnet-5-5", effort: "low" },
@@ -39,8 +33,6 @@ const SHORT: Recorded = {
 describe("what the flags of a setting name", () => {
   it("is another wall, a number of the model's own turns, or another solver", () => {
     const longer = settingNamed({ "solve-minutes": "240" }).limits;
-    // The prompts a solve is given are every solve's (`LIMITS.turns`), and no command takes
-    // `--solve-turns`.
     expect(longer).toEqual({ ...LIMITS, wallSeconds: 14_400 });
     expect(SETTING_OPTIONS).not.toHaveProperty("solve-turns");
     expect(longer.modelTurns).toBe(LIMITS.modelTurns);
@@ -69,7 +61,6 @@ describe("what the flags of a setting name", () => {
 });
 
 describe("a campaign's setting, recorded once", () => {
-  // The setting is recorded once, so a flag that differs on a later command is refused, not noted.
   it("refuses a flag that names another, and says each with what the campaign's is", () => {
     for (const [flags, recorded, fact] of [
       [{ "solve-minutes": "5" }, SHORT, /--solve-minutes 5.*--solve-minutes 8/u],
@@ -79,7 +70,7 @@ describe("a campaign's setting, recorded once", () => {
         SHORT,
         /--solver claude\/claude-opus-5-5 --solver-effort low.*--solver claude\/claude-sonnet-5-5 --solver-effort low/u,
       ],
-      [{ target: "8" }, UNLIMITED, /--target 8.*--target 24/u],
+      [{ target: "8" }, UNLIMITED, /--target 8.*--target 20/u],
       [{ solves: "2" }, SHORT, /--solves 2.*--solves 4/u],
       [{ "solve-model-turns": "40" }, UNLIMITED, /--solve-model-turns 40.*no --solve-model-turns/u],
     ] as const) {
@@ -97,7 +88,6 @@ describe("a campaign's setting, recorded once", () => {
     expect(read(log)[0]?.data).not.toHaveProperty("tasks");
     keepSetting(log, settingAsked({}, recordedSetting(read(log))));
     expect(read(log)).toHaveLength(1);
-    // A second record, as an older command wrote on `--new-setting`, is the one read back.
     keepSetting(log, settingAsked({ "solve-minutes": "8" }, null));
     expect(recordedSetting(read(log))).toEqual({ ...UNNAMED, minutes: 8 });
     expect(read(log).map(({ kind }) => kind)).toEqual(["campaign.setting", "campaign.setting"]);
@@ -107,15 +97,13 @@ describe("a campaign's setting, recorded once", () => {
       data: { minutes: "8" },
     };
     expect(recordedSetting([torn])).toBeNull();
-    // An older record holding another count of prompts than every solve is given now ran under another
-    // setting, and is refused rather than read as this one.
     const counted = (turns: number): LogEvent => ({ ...torn, data: { ...UNNAMED, turns } });
     expect(recordedSetting([counted(24)])).toEqual(UNNAMED);
     expect(() => recordedSetting([counted(60)])).toThrow(/60 prompts.*24/u);
     for (const tasks of [null, ["t-1", "t-2", "t-3"]]) {
       const old = recordedSetting([{ ...torn, data: { ...UNNAMED, tasks } }]);
       expect(old).toEqual(UNNAMED);
-      expect(settingAsked({}, old)).toMatchObject({ target: 24, record: null });
+      expect(settingAsked({}, old)).toMatchObject({ target: 20, record: null });
     }
   });
 
@@ -140,7 +128,6 @@ describe("a campaign's setting, recorded once", () => {
   });
 });
 
-// A campaign whose solves predate any recorded setting has the one its last test-side solves ran under.
 describe("the first record of a campaign that already holds solves", () => {
   const ran = {
     model: "claude/claude-sonnet-5-5",

@@ -314,6 +314,23 @@ describe("a seat's meter", () => {
   it("gives a seat that never sat nothing spent", () => {
     expect(NOTHING_SPENT).toEqual({ turns: 0, tokens: none, billed: 0, reportedCost: null });
   });
+
+  it("preserves reported backend dollars for models with tiered pricing", () => {
+    const tiered = {
+      ...opus,
+      id: "claude-tiered",
+      cost: {
+        ...opus.cost,
+        tiers: [{ inputTokensAbove: 100_000, input: 8, output: 40, cacheRead: 0.8, cacheWrite: 10 }],
+      },
+    };
+    const prices = freezePrices([tiered]);
+    expect(
+      billOf(prices, {
+        "claude/claude-tiered": { ...none, input: 100_000, dollars: 0.85 },
+      }),
+    ).toEqual(nearly(0.85, 10));
+  });
 });
 
 describe("what a log holds billed", () => {

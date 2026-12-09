@@ -1,21 +1,59 @@
-/**
- * Across campaigns: one row a campaign, in the columns the climb lanes compare, and the paths under
- * the host's `/tmp` that one campaign named before another campaign's solve ran them.
- */
-import { epochsOf as epochsRead } from "#src/campaign/climb.ts";
+import { formatTally } from "#skills/main/print.ts";
+import { summed } from "#skills/main/stats.ts";
+import {
+  epochsOf as epochsRead,
+  ORIGINS,
+  type Origin,
+  starterIn,
+  starterReads,
+} from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
-  flipP,
   isSignificant,
   type Paired,
   pointsOf,
+  type Tally,
+  testOf,
   wholePoints,
+  wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
-import { asRecord, isNumber } from "#src/meta/json-shape.ts";
+import { callPrograms } from "#src/kernel/call-programs.ts";
+import { familiesOf } from "#src/kernel/history.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import {
+  activeClockOf,
+  billedAll,
+  billedBetween,
+  billedFor,
+  costLine,
+  solveEconomyOf,
+  spansOf,
+  spendOf,
+  waitedMs,
+  waitsOf,
+} from "#src/kernel/meter.ts";
+import { AT_A_LIMIT } from "#src/kernel/reports.ts";
+import { taskSets } from "#src/kernel/task.ts";
+import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
+import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { countBy, median } from "#src/meta/tally.ts";
+import { percent, plural, printed } from "#src/meta/text.ts";
 import { validityOf } from "#tools/campaign/close.ts";
-import { count, emitIf, type Index, indexOf, items, type Trigger, text } from "./folds.ts";
+import {
+  count,
+  emitIf,
+  type Index,
+  indexOf,
+  items,
+  measured,
+  practiceOf,
+  type Solve,
+  TEST,
+  text,
+  type Trigger,
+} from "./folds.ts";
 import {
   epochsOf,
   formatPValue,
@@ -35,19 +73,6 @@ interface Campaign {
   readonly events: readonly LogEvent[];
 }
 
-/** Where a path under `/tmp` was first named in one campaign: by which call, and when. */
-interface Named {
-  readonly campaign: string;
-  readonly by: string;
-  readonly at: string;
-  readonly side: string | null;
-}
-
-interface Crossed {
-  readonly left: string[];
-  readonly scratch: string;
-}
-
 const COLUMNS = [
   "campaign",
   "host code",
@@ -63,19 +88,38 @@ const COLUMNS = [
   "spent so far",
   "last move ended",
 ] as const;
+const SHORT_ORIGIN: Readonly<Record<Origin, string>> = {
+  [ORIGINS[0]]: "chosen",
+  [ORIGINS[1]]: "before",
+  [ORIGINS[2]]: "after",
+};
+const RAW_MEASURE_LEAK_RE = /\bobjective\s*(?:=|:)\s*-?\d+(?:\.\d+)?\b/iu;
+const EMPTY_CELL = {
+  practised: { wins: 0, losses: 0, ties: 0 },
+  unpractised: { wins: 0, losses: 0, ties: 0 },
+};
+const LONG_CALL = 0.95;
+const SIDES = new Set(["old", "new", "both"]);
+const SESSION_SEATS: ReadonlySet<string> = new Set(["build", "exam", "draft"]);
+const NONZERO = /Command exited with code [1-9]\d*\s*$/u;
 
-/** A campaign's row. Before any promotion its comparisons stand where the rests would. */
+const winShare = ({ wins, losses }: Tally): string =>
+  wins + losses === 0 ? "n/a" : `${String(Math.round((100 * wins) / (wins + losses)))}%`;
+const isTimedCall = (e: Traced): e is Call & { readonly ms: number } => e.part === "call" && e.ms !== null;
+const most = (vs: readonly number[]) => (vs.length === 0 ? null : Math.max(...vs));
+const said = (v: number | null, digits = 0) => (v === null ? "none" : v.toFixed(digits));
+
 function rowOf({ name, events }: Campaign): string[] {
   const log = indexOf(events);
   const [epoch] = epochsOf(events);
   const { scored, room, onValidity, stepped } = validityOf(
     log.compared.map(({ last }) => {
-      const points = asRecord(last.points);
+      const pts = asRecord(last.points);
       return {
         fresh: text(last.fresh),
         reading: text(last.reading),
         valid: { old: items(asRecord(last.valid)?.old).map(count) },
-        points: isNumber(points?.validity) ? { validity: points.validity } : null,
+        points: isNumber(pts?.validity) ? { validity: pts.validity } : null,
       };
     }),
     events,
@@ -84,19 +128,10 @@ function rowOf({ name, events }: Campaign): string[] {
     epoch === undefined
       ? log.compared
       : log.compared.filter(({ session }) =>
-          items(epoch.data.rests).some((rest) => asRecord(rest)?.comparison === session),
+          items(epoch.data.rests).some((r) => asRecord(r)?.comparison === session),
         );
-  const tallies = rests.map(
-    ({ session, last }) =>
-      `${session} ${formatTestSummary(last.scored)}, ${untied(last.scored)}, ${untied(last.noise)}`,
-  );
-  const valid = rests.map(
-    ({ session, last }) => `${session} ${formatValidityRate(validOf(asRecord(last.valid)?.old).share)}`,
-  );
   const after = epoch === undefined ? [] : log.compared.filter(({ at }) => at > epoch.at);
   const move = log.of("campaign.move").at(-1);
-  // Run again, a campaign goes on past an ending, so it ended only where its last ending came after
-  // its last move, and a live campaign continued past an ending does not read as ended.
   const ended = events.findLast(({ kind }) => kind === "campaign.move" || kind === "campaign.ended")?.kind;
   return [
     name,
@@ -106,15 +141,23 @@ function rowOf({ name, events }: Campaign): string[] {
       ? "none yet"
       : `${short(text(epoch.data.harness))} at ${events[epoch.at]?.at.slice(11, 16) ?? ""}Z`,
     epoch === undefined ? "-" : spentTo(log, 0, epoch.at),
-    tallies.join("; ") || "none reported",
-    valid.join("; ") || "-",
+    rests
+      .map(
+        ({ session, last }) =>
+          `${session} ${formatTestSummary(last.scored)}, ${untied(last.scored)}, ${untied(last.noise)}`,
+      )
+      .join("; ") || "none reported",
+    rests
+      .map(
+        ({ session, last }) => `${session} ${formatValidityRate(validOf(asRecord(last.valid)?.old).share)}`,
+      )
+      .join("; ") || "-",
     epoch === undefined ? "-" : spentTo(log, epoch.at, events.length),
     epoch === undefined
       ? "-"
       : after
           .map(({ session, last }) => `${session} ${formatTestSummary(last.scored)} ${text(last.reading)}`)
           .join("; ") || "none",
-    // What the comparisons could win on validity, beside the hours (the operator's choice).
     scored === 0 ? "-" : `${String(room)} of ${String(scored)} scored tasks`,
     `${String(onValidity)} of ${String(stepped)}, ${String(epochsRead(events).filter(({ confirmed }) => confirmed === true).length)} confirmed`,
     spentTo(log, 0, events.length),
@@ -122,114 +165,87 @@ function rowOf({ name, events }: Campaign): string[] {
   ];
 }
 
-function climbTable(campaigns: readonly Campaign[]): string {
-  const line = (cells: readonly string[]) =>
-    `| ${cells.map((cell) => cell.replaceAll("|", "/")).join(" | ")} |`;
-  return [line(COLUMNS), line(COLUMNS.map(() => "---")), ...campaigns.map((each) => line(rowOf(each)))].join(
-    "\n",
-  );
-}
-
-/**
- * Safeguard 9, the one safeguard left (numbers are never reused): a promotion whose joined frontier
- * on validity alone does not clear the level, so the objective or the bill decided it, the
- * objective being the drafted exam's own unchecked computation. It is a reading, not an alarm,
- * since under this score it names most promotions, and is never acted on.
- */
 export function safeguardTriggers(log: Index): Trigger[] {
-  const reported = new Map(log.compared.map((compared) => [compared.session, compared] as const));
-  const formatDiff = (differences: readonly number[]) =>
-    `${String(differences.filter((one) => one > 0).length)}-${String(differences.filter((one) => one < 0).length)} p ${formatPValue(flipP(differences))}`;
-  const promotions = epochsOf(log.events).flatMap(({ data }) => {
-    const rests = items(data.rests).flatMap((rest) => reported.get(text(asRecord(rest)?.comparison)) ?? []);
-    const level = count(rests[0]?.last.level);
-    const reports = rests.map(({ last }) => last);
-    const joined = joinedTest(reports);
-    if (rests.length === 0 || !isSignificant(joined, level)) return [];
-    const harness = `${short(text(data.harness))} ${formatDiff(joined)} joined at level ${String(level)}`;
+  const reported = new Map(log.compared.map((c) => [c.session, c] as const));
+  const fmt = (ds: readonly number[]) =>
+    `${String(ds.filter((x) => x > 0).length)}-${String(ds.filter((x) => x < 0).length)} p ${formatPValue(wilcoxonP(ds))}`;
+  const measuredOf = (
+    settled: readonly { tested: ReadonlySet<string | undefined>; pairs: readonly Paired[] }[],
+    scoreOf: (p: Paired) => number,
+  ) => {
+    const sums = new Map<string, number>();
+    for (const { tested, pairs } of settled) {
+      for (const p of pairs) if (tested.has(p.task)) sums.set(p.task, (sums.get(p.task) ?? 0) + scoreOf(p));
+    }
+    return [...sums.values()];
+  };
+  const beyond = epochsOf(log.events).flatMap(({ data }) => {
+    const rests = items(data.rests).flatMap((r) => reported.get(text(asRecord(r)?.comparison)) ?? []);
+    const [level, joined] = [count(rests[0]?.last.level), joinedTest(rests.map(({ last }) => last))];
+    if (rests.length === 0 || !isSignificant(joined, level)) {
+      return [];
+    }
     const settled = rests.map(({ last, pairs }) => ({ tested: new Set(testedOf(last).of), pairs: pairs() }));
-    const valid = measuredOf(settled, (pair) => wholePoints(pointsOf(pair).validity));
-    return [{ level, harness, valid, scored: measuredOf(settled, differenceOf) }];
+    const valid = measuredOf(settled, (p) => wholePoints(pointsOf(p).validity));
+    return isSignificant(valid, level)
+      ? []
+      : [
+          `${short(text(data.harness))} ${fmt(joined)} joined at level ${String(level)}, ${fmt(valid)} on validity alone, ${fmt(measuredOf(settled, differenceOf))} by the current score`,
+        ];
   });
-  const beyond = promotions.filter(({ valid, level }) => !isSignificant(valid, level));
-  return emitIf(
-    beyond.length > 0,
-    "SAFEGUARD-9 PROMOTION BEYOND VALIDITY",
-    beyond
-      .map(
-        ({ harness, valid, scored }) =>
-          `${harness}, ${formatDiff(valid)} on validity alone, ${formatDiff(scored)} by the current score`,
-      )
-      .join("; "),
-  );
+  return emitIf(beyond.length > 0, "SAFEGUARD-9 PROMOTION BEYOND VALIDITY", beyond.join("; "));
 }
 
-/** Each tested task's score (`testedOf`) by `scoreOf`, from the settled pairs (`pairsReported`),
- *  summed over a promotion's two readings as `joinedTest` sums them. */
-function measuredOf(
-  settled: readonly { tested: ReadonlySet<string | undefined>; pairs: readonly Paired[] }[],
-  scoreOf: (pair: Paired) => number,
-) {
-  const sums = new Map<string, number>();
-  for (const { tested, pairs } of settled) {
-    for (const pair of pairs) {
-      if (tested.has(pair.task)) sums.set(pair.task, (sums.get(pair.task) ?? 0) + scoreOf(pair));
+export function climbText(campaigns: readonly Campaign[]): string {
+  const named = campaigns.map(({ name, events }) => {
+    const log = indexOf(events);
+    const ref = new Map(log.of("comparison.started").map((s) => [text(s.session), text(s.old)]));
+    const sideOf = new Map(
+      log.solves.map(({ id, comparison, harness }) => [
+        id,
+        comparison === null
+          ? "practice"
+          : `${comparison} ${harness === ref.get(comparison) ? "reference" : "new"}`,
+      ]),
+    );
+    const first = new Map<string, { campaign: string; by: string; at: string; side: string | null }>();
+    for (const call of log.traces) {
+      if (call.part !== "call") {
+        continue;
+      }
+      for (const path of sharedPaths(call)) {
+        if (!first.has(path)) {
+          first.set(path, {
+            campaign: name,
+            by: call.id,
+            at: call.at,
+            side: call.seat === "solve" ? (sideOf.get(call.id) ?? "unknown") : null,
+          });
+        }
+      }
     }
-  }
-  return [...sums.values()];
-}
-
-function namedIn({ name, events }: Campaign): Map<string, Named> {
-  const log = indexOf(events);
-  const reference = new Map(
-    log.of("comparison.started").map((start) => [text(start.session), text(start.old)]),
-  );
-  const sideOf = new Map(
-    log.solves.map(({ id, comparison, harness }) => [
-      id,
-      comparison === null
-        ? "practice"
-        : `${comparison} ${harness === reference.get(comparison) ? "reference" : "new"}`,
-    ]),
-  );
-  const first = new Map<string, Named>();
-  for (const call of log.traces) {
-    if (call.part !== "call") continue;
-    for (const path of sharedPaths(call)) {
-      if (first.has(path)) continue;
-      const side = call.seat === "solve" ? (sideOf.get(call.id) ?? "unknown") : null;
-      first.set(path, { campaign: name, by: call.id, at: call.at, side });
-    }
-  }
-  return first;
-}
-
-const clock = (at: string) => `${at.slice(11, 16)}Z`;
-
-/**
- * The solves that named a path another campaign named first. Where a Builder or Examiner session
- * named it first, it is something that session left under `/tmp` on the path of a solve that should
- * have seen only its own harness, and each such solve is named. Where another campaign's solve
- * named it first, it is a scratch name two solvers both chose (`/tmp/m.py`), harmless unless they
- * ran at once, and is only counted.
- */
-function crossings(campaigns: readonly Campaign[]): Crossed {
-  const named = campaigns.map(namedIn);
+    return first;
+  });
   const left = new Map<string, string[]>();
-  const scratch = { paths: new Set<string>(), solves: new Set<string>() };
+  const [scratchPaths, scratchSolves] = [new Set<string>(), new Set<string>()];
+  const clock = (at: string) => `${at.slice(11, 16)}Z`;
   for (const here of named) {
     for (const [path, use] of here) {
-      if (use.side === null) continue;
+      if (use.side === null) {
+        continue;
+      }
       const [earliest] = named
-        .flatMap((there) => {
-          const other = there.get(path);
-          return other !== undefined && other.campaign !== use.campaign && other.at < use.at ? [other] : [];
+        .flatMap((t) => {
+          const o = t.get(path);
+          return o !== undefined && o.campaign !== use.campaign && o.at < use.at ? [o] : [];
         })
         .toSorted((a, b) => a.at.localeCompare(b.at));
-      if (earliest === undefined) continue;
+      if (earliest === undefined) {
+        continue;
+      }
       if (earliest.side !== null) {
-        scratch.paths.add(path);
-        scratch.solves.add(use.by);
+        scratchPaths.add(path);
+        scratchSolves.add(use.by);
         continue;
       }
       const key = `${use.campaign} solve ${use.by} (${use.side}) from ${clock(use.at)}`;
@@ -239,20 +255,429 @@ function crossings(campaigns: readonly Campaign[]): Crossed {
       ]);
     }
   }
-  return {
-    left: [...left].map(([solve, paths]) => `${solve}: ${paths.join(", ")}`),
-    scratch: `${String(scratch.paths.size)} scratch paths named by solves of two campaigns, in ${String(scratch.solves.size)} solves`,
-  };
-}
-
-/** The campaigns in the climb columns, and the `/tmp` paths one named before another's solve ran them. */
-export function climbText(campaigns: readonly Campaign[]): string {
-  const { left, scratch } = crossings(campaigns);
+  const leftLines = [...left].map(([solve, paths]) => `- ${solve}: ${paths.join(", ")}`);
   return [
     "### The climb, side by side",
-    climbTable(campaigns),
+    printed(
+      COLUMNS,
+      campaigns.map((c) => rowOf(c).map((cell) => cell.replaceAll("|", "/"))),
+    ),
     "### Solves that named what another campaign's session left under `/tmp`",
-    left.length > 0 ? left.map((line) => `- ${line}`).join("\n") : "None.",
-    `And ${scratch}.`,
+    leftLines.length > 0 ? leftLines.join("\n") : "None.",
+    `And ${String(scratchPaths.size)} scratch paths named by solves of two campaigns, in ${String(scratchSolves.size)} solves.`,
   ].join("\n\n");
+}
+
+export function inheritedPracticeReleases(events: readonly LogEvent[]): string[] {
+  const proposedAt = new Map<string, number>();
+  let lastPromo = -1;
+  const inherited: string[] = [];
+  for (const [i, { kind, data }] of events.entries()) {
+    if (kind === "task.proposed" && isString(data.version) && !proposedAt.has(data.version)) {
+      proposedAt.set(data.version, i);
+    } else if (kind === "harness.promoted") {
+      lastPromo = i;
+    } else if (kind === "task.state" && data.state === "released" && lastPromo >= 0) {
+      const v = text(data.version);
+      const p = proposedAt.get(v);
+      if (p !== undefined && p < lastPromo) {
+        inherited.push(v);
+      }
+    }
+  }
+  return inherited;
+}
+
+export function transferRows(events: readonly LogEvent[]): string[] {
+  const [reads, families, log] = [starterReads(events), familiesOf(events), indexOf(events)];
+  const splits = reads.map((read) => {
+    const promo = events.findIndex(
+      ({ kind, data }) => kind === "harness.promoted" && data.harness === read.reference,
+    );
+    const rep = events.findLastIndex(
+      ({ kind, data }) => kind === "comparison.reported" && data.session === read.session,
+    );
+    const practised = new Set(
+      taskSets(events.slice(0, promo === -1 ? (rep === -1 ? events.length : rep) : promo))
+        .released.map((v) => families.get(v))
+        .filter(isString),
+    );
+    const byOrigin = new Map<Origin, typeof EMPTY_CELL>();
+    for (const origin of ORIGINS) {
+      const rows = read.rows.filter((r) => r.origin === origin);
+      const isPrac = (t: string) => {
+        const f = families.get(t);
+        return isString(f) && practised.has(f);
+      };
+      const [k, n] = [
+        testOf(rows.filter((r) => isPrac(r.task)).map((r) => r.margin)),
+        testOf(rows.filter((r) => !isPrac(r.task)).map((r) => r.margin)),
+      ];
+      byOrigin.set(origin, {
+        practised: { wins: k.wins, losses: k.losses, ties: k.ties },
+        unpractised: { wins: n.wins, losses: n.losses, ties: n.ties },
+      });
+    }
+    const afterRows = read.rows.filter(({ origin }) => origin === ORIGINS[2]);
+    return {
+      read,
+      byOrigin,
+      afterBatches: new Set(afterRows.map(({ writer }) => writer)).size,
+      afterFamilies: new Set(afterRows.map(({ task }) => families.get(task)).filter(isString)).size,
+    };
+  });
+  const transfer =
+    reads.length === 0
+      ? ["starter transfer: no starter read on record"]
+      : [
+          ...splits.map(({ read, byOrigin, afterBatches, afterFamilies }) => {
+            const [after, chosen] = [
+              byOrigin.get(ORIGINS[2]) ?? EMPTY_CELL,
+              byOrigin.get(ORIGINS[0]) ?? EMPTY_CELL,
+            ];
+            const parts = ORIGINS.map((o) => {
+              const c = byOrigin.get(o) ?? EMPTY_CELL;
+              return `${SHORT_ORIGIN[o]} prac ${formatTally(c.practised)} (${winShare(c.practised)}) / unprac ${formatTally(c.unpractised)} (${winShare(c.unpractised)})`;
+            });
+            return `${read.session} transfer (${read.confirmed ? "confirmed" : "unconfirmed"}, ${String(afterBatches)} post-promo batches, ${String(afterFamilies)} unseen families): after prac ${formatTally(after.practised)} (${winShare(after.practised)}) vs unprac ${formatTally(after.unpractised)} (${winShare(after.unpractised)}) | chosen prac ${formatTally(chosen.practised)} vs unprac ${formatTally(chosen.unpractised)} | all: ${parts.join("; ")}`;
+          }),
+          `transfer totals (${plural(reads.length, "starter read")}): ${ORIGINS.map((o) => {
+            const [prac, unprac] = [
+              summed(splits.map(({ byOrigin }) => (byOrigin.get(o) ?? EMPTY_CELL).practised)),
+              summed(splits.map(({ byOrigin }) => (byOrigin.get(o) ?? EMPTY_CELL).unpractised)),
+            ];
+            return `${SHORT_ORIGIN[o]}: prac ${formatTally(prac)} (${winShare(prac)}) vs unprac ${formatTally(unprac)} (${winShare(unprac)})`;
+          }).join(" | ")}`,
+        ];
+  const buildCalls = callsOf(tracesIn(events), "build");
+  const practice =
+    log.builds.length === 0
+      ? ["practice discipline: no Builder session on record"]
+      : [
+          ...log.builds.map((b) => {
+            const solves = practiceOf(log, b);
+            const byTask = Object.values(countBy(solves, (s) => s.version));
+            let [moved, prev] = [0, b.parent];
+            for (const s of solves) {
+              if (s.harness !== "" && s.harness !== prev) {
+                moved += 1;
+              }
+              if (s.harness !== "") {
+                prev = s.harness;
+              }
+            }
+            const own = buildCalls.filter(({ id }) => id === b.session);
+            const cnt = (n: string) => own.filter(({ tool }) => tool === n).length;
+            const leaks = own.filter(
+              ({ tool, text: o }) => tool === "practice" && RAW_MEASURE_LEAK_RE.test(o),
+            ).length;
+            return `${b.session} practice: ${String(solves.length)} solves across ${String(byTask.length)} tasks (max ${String(byTask.length === 0 ? 0 : Math.max(...byTask))}/task, ${String(moved)} state moves); read_trace ${String(cnt("read_trace"))}, check_harness ${String(cnt("check_harness"))}, preview_harness ${String(cnt("preview_harness"))}${leaks === 0 ? "" : `, ${String(leaks)} raw-measure leaks`}`;
+          }),
+          `epoch practice scoping: ${plural(inheritedPracticeReleases(events).length, "pre-promotion task")} released after a promotion`,
+        ];
+  return [
+    "transfer: 2x2 starter-read matrix (task origin x whether family was practised before promotion) and Builder practice discipline; wall-safe counts only",
+    ...transfer,
+    ...practice,
+  ];
+}
+
+function insideMs(calls: readonly Traced[]): number {
+  let [total, reached] = [0, Number.NEGATIVE_INFINITY];
+  for (const [from, until] of calls
+    .filter(isTimedCall)
+    .map(({ at, ms }) => [Date.parse(at) - ms, Date.parse(at)] as const)
+    .toSorted(([a], [b]) => a - b)) {
+    total += Math.max(0, until - Math.max(from, reached));
+    reached = Math.max(reached, until);
+  }
+  return total;
+}
+
+export function executionRows(index: Index): string[] {
+  const ofComparison = new Map<string, string>();
+  for (const { session, scoring } of index.compared) {
+    for (const s of scoring) ofComparison.set(s.id, session);
+  }
+  for (const s of index.solves) {
+    if (s.comparison !== null) ofComparison.set(s.id, s.comparison);
+  }
+  const waited = new Map<string, number>();
+  for (const { comparison, harness, ms } of index.of("campaign.waited")) {
+    if (isString(comparison) && isString(harness) && isNumber(ms)) {
+      waited.set(`${comparison} ${harness}`, (waited.get(`${comparison} ${harness}`) ?? 0) + ms / HOUR_MS);
+    }
+  }
+  const [bySolve, long, nonzero, compacted] = [
+    new Map<string, Traced[]>(),
+    new Map<string, number>(),
+    new Map<string, number>(),
+    new Map<string, number>(),
+  ];
+  const solveMap = new Map(index.solves.map((s) => [s.id, s]));
+  const bump = (m: Map<string, number>, id: string) => m.set(id, (m.get(id) ?? 0) + 1);
+  for (const e of index.traces) {
+    if (e.seat !== "solve") {
+      continue;
+    }
+    const list = bySolve.get(e.id);
+    if (list === undefined) {
+      bySolve.set(e.id, [e]);
+    } else {
+      list.push(e);
+    }
+    if (e.part === "compacted") {
+      bump(compacted, e.id);
+      continue;
+    }
+    if (e.part !== "call") {
+      continue;
+    }
+    if (NONZERO.test(e.text)) {
+      bump(nonzero, e.id);
+    }
+    const s = solveMap.get(e.id);
+    const lim = s === undefined ? undefined : index.conditions.get(s.condition)?.limits.shellDefaultSeconds;
+    if (e.ms !== null && isNumber(lim) && e.ms >= lim * 1000 * LONG_CALL) {
+      bump(long, e.id);
+    }
+  }
+  const waitShare = (ss: readonly Solve[]) => {
+    const shares = ss.flatMap((s) => {
+      const cs = bySolve.get(s.id) ?? [];
+      return s.seconds > 0 && cs.some(isTimedCall) ? [Math.min(1, insideMs(cs) / (s.seconds * 1000))] : [];
+    });
+    const mid = median(shares);
+    return mid === null ? "none" : `${mid.toFixed(2)} (${String(shares.length)})`;
+  };
+  const armRows = [
+    ...Map.groupBy(
+      index.solves.filter((s) => ofComparison.has(s.id) && SIDES.has(s.role ?? "")),
+      (s) => `${ofComparison.get(s.id) ?? ""} ${s.role ?? ""}`,
+    ),
+  ].flatMap(([key, solves]) => {
+    const [harness, done] = [solves[0]?.harness ?? "", solves.filter(measured)];
+    const [passes, misses] = [
+      done.filter((s) => s.outcome === "pass"),
+      done.filter((s) => s.outcome === "fail"),
+    ];
+    const endings = Map.groupBy(solves, (s) =>
+      s.outcome === null ? "open" : `${s.outcome}${s.kind === null ? "" : ` ${s.kind}`}`,
+    );
+    const turns = done.flatMap((s) => (s.turns === null ? [] : [s.turns]));
+    const shares = done.flatMap((s) => (s.wallSeconds > 0 ? [s.seconds / s.wallSeconds] : []));
+    const loads = solves.flatMap((s) =>
+      s.load !== null && s.cores !== null && s.cores > 0 ? [s.load / s.cores] : [],
+    );
+    let [atLimit, totalCalls, totalErrors, totalNonzero, totalLong, totalCompact] = [0, 0, 0, 0, 0, 0];
+    for (const s of solves) {
+      atLimit += Number(AT_A_LIMIT.has(s.kind));
+      totalCalls += s.calls.length;
+      totalErrors += s.errors;
+      totalNonzero += nonzero.get(s.id) ?? 0;
+      totalLong += long.get(s.id) ?? 0;
+      totalCompact += compacted.get(s.id) ?? 0;
+    }
+    const { meanBill: avgBill, validTurnsMedian } = solveEconomyOf(done);
+    const passCalls = median(passes.map(({ calls }) => calls.length));
+    return [
+      `${key} ${harness.slice(0, 8)}: ${String(solves.length)} solves (${String(done.length)} measured: ${[...endings].map(([e, xs]) => `${e} ${String(xs.length)}`).join(", ")}) · turns med ${said(median(turns))} (valid ${said(validTurnsMedian)})/${[...new Set(done.map((s) => s.modelTurns))].map((x) => said(x)).join("/")} · ${avgBill === null ? "n/a" : `$${avgBill.toFixed(2)}/solve`} · wall med ${percent(median(shares))} max ${percent(most(shares))} (${String(atLimit)} at limit) · err ${String(totalErrors)}/${String(totalCalls)} (${totalCalls === 0 ? "0%" : percent(totalErrors / totalCalls)}, ${String(totalNonzero)} non-zero)${totalCompact === 0 ? "" : ` · ${String(totalCompact)} compactions`}`,
+      `  detail: turns max ${said(most(turns))} (${String(done.filter((s) => s.limit === "last turn").length)} last-turn) · sec med ${said(median(done.map((s) => s.seconds)))} max ${said(most(done.map((s) => s.seconds)))} · inside-calls pass ${waitShare(passes)} miss ${waitShare(misses)} · pass routes ${passCalls === null ? "none" : `${String(passCalls)} med calls, ${String(new Set(passes.map(({ calls }) => calls.join(" "))).size)} routes in ${String(passes.length)}`} · long calls ${String(totalLong)} · queued ${(waited.get(`${key.split(" ")[0] ?? ""} ${harness}`) ?? 0).toFixed(1)} h · load/core med ${said(median(loads), 2)}`,
+    ];
+  });
+  const sessionRows = [
+    ...Map.groupBy(
+      index.traces.filter(({ seat }) => SESSION_SEATS.has(seat)),
+      ({ seat, id }) => `${seat} ${id}`,
+    ),
+  ].flatMap(([name, marks]) => {
+    const times = marks.map(({ at }) => Date.parse(at));
+    const span = Math.max(...times) - Math.min(...times);
+    return span <= 0 || !marks.some(isTimedCall)
+      ? []
+      : [
+          `session ${name} inside calls: ${Math.min(1, insideMs(marks) / span).toFixed(2)} of ${String(Math.round(span / MINUTE_MS))} min`,
+        ];
+  });
+  return armRows.length === 0 && sessionRows.length === 0
+    ? ["execution: no comparison solve or timed session call on record"]
+    : [
+        "execution: per comparison side (old, new, or both for A/A): endings, turns, deadline share, tool errors/non-zero exits, compactions, inside-call wait share, pass routes, long calls, queue and load; then seat session inside-call shares",
+        ...armRows,
+        ...sessionRows,
+      ];
+}
+
+export function epochSpendLines(events: readonly LogEvent[]): string[] {
+  const [epochs, activeClock, spans, waits] = [
+    epochsRead(events),
+    activeClockOf(events),
+    spansOf(events),
+    waitsOf(events),
+  ];
+  const starterSessions = new Set(epochs.flatMap((e) => (e.starter_read === null ? [] : [e.starter_read])));
+  for (const e of events) {
+    if (
+      e.kind === "comparison.started" &&
+      isString(e.data.session) &&
+      e.data.fresh === e.data.starter &&
+      e.data.old !== e.data.starter
+    ) {
+      starterSessions.add(e.data.session);
+    }
+  }
+  const cumStarter = [
+    ...waits,
+    ...spans.filter((s) => s.part === "comparisons" && starterSessions.has(s.id)),
+  ];
+  const cumCand = [
+    ...cumStarter,
+    ...spans.filter((s) => s.part === "comparisons" && !starterSessions.has(s.id)),
+  ];
+  const cumExam = [...cumCand, ...spans.filter((s) => s.part === "examiner")];
+  const cumBuild = [...cumExam, ...spans.filter((s) => s.part === "builder")];
+  const roles = (upTo: number) => new Map(spendOf(events.slice(0, upTo)));
+  const rows = epochs.map((epoch) => {
+    const to = epoch.to ?? events.length;
+    const [before, after] = [roles(epoch.from), roles(to)];
+    const parts = [...after].map(([r, d]) => `${r} ${(d - (before.get(r) ?? 0)).toFixed(2)}`);
+    const [fromAt, endAt] = [events[epoch.from]?.at ?? "", events[to - 1]?.at ?? ""];
+    const [lo, hi] = [Date.parse(fromAt), Date.parse(endAt)];
+    const wallH = Number.isNaN(lo) || Number.isNaN(hi) ? 0 : Math.max(0, (hi - lo) / HOUR_MS);
+    const [u0 = 0, u1 = 0, u2 = 0, u3 = 0, u4 = 0] =
+      lo < hi ? [waits, cumStarter, cumCand, cumExam, cumBuild].map((w) => waitedMs(w, lo, hi)) : [];
+    const [wH = 0, stH = 0, caH = 0, exH = 0, buH = 0] = [u0, u1 - u0, u2 - u1, u3 - u2, u4 - u3].map(
+      (ms) => ms / HOUR_MS,
+    );
+    return [
+      `epoch ${String(epoch.nth)}  reference ${epoch.reference === "starter" ? "starter" : short(epoch.reference)}  lines ${String(epoch.from + 1)} to ${String(to)}  wall ${wallH.toFixed(2)} h / active ${Math.max(0, activeClock(endAt) - activeClock(fromAt)).toFixed(2)} h  ${epoch.promoted === null ? "open at the log's end" : `promoted ${short(epoch.promoted)}`}`,
+      `  disjoint hours: cand ${caH.toFixed(2)}, starter ${stH.toFixed(2)}, exam ${exH.toFixed(2)}, build ${buH.toFixed(2)}, wait ${wH.toFixed(2)}, idle ${Math.max(0, wallH - u4 / HOUR_MS).toFixed(2)}`,
+      `  billed ${billedBetween(events, epoch.from, to).toFixed(2)}: ${parts.join(", ") || "nothing"}`,
+      `  its ${plural(epoch.comparisons.length, "reported comparison")} billed ${epoch.comparisons.reduce((s, { id }) => s + billedFor(events, id), 0).toFixed(2)}`,
+    ].join("\n");
+  });
+  const [starter, measuredSolves] = [
+    starterIn(events),
+    indexOf(events).solves.filter((s) => s.comparison !== null && measured(s)),
+  ];
+  const groups = Map.groupBy(measuredSolves, (s) => s.harness);
+  const starterMean = starter === null ? null : solveEconomyOf(groups.get(starter) ?? []).meanBill;
+  const economy =
+    measuredSolves.length === 0
+      ? []
+      : [
+          "solve economy by harness (comparison measured solves):",
+          ...[...groups].map(([h, ss]) => {
+            const { meanBill: mean, validTurnsMedian: med, turnCaps: caps } = solveEconomyOf(ss);
+            const cap = caps.length === 1 ? (caps[0] ?? null) : null;
+            const capLabel =
+              caps.length === 0
+                ? "?"
+                : caps.length === 1
+                  ? String(caps[0])
+                  : `${String(caps[0])}–${String(caps.at(-1))}`;
+            const delta =
+              mean !== null && starterMean !== null && starterMean > 0 && h !== starter
+                ? ` (${mean >= starterMean ? "+" : ""}${String(Math.round(((mean - starterMean) / starterMean) * 100))}% vs starter)`
+                : "";
+            return `  ${h === starter ? `${short(h)} starter` : short(h)}: ${String(ss.length)} solves, mean ${mean === null ? "n/a" : `$${mean.toFixed(2)}/solve${delta}`}, valid turns med ${med === null ? "none" : `${String(med)}/${capLabel}${cap !== null && cap > 0 ? ` (${String(Math.round((100 * med) / cap))}%)` : ""}`}`;
+          }),
+        ];
+  const [total, promoted, confirmed] = [
+    billedAll(events),
+    epochs.filter((e) => e.promoted !== null).length,
+    epochs.filter((e) => e.confirmed === true).length,
+  ];
+  return [
+    ...rows,
+    ...economy,
+    `economy summary: total $${total.toFixed(2)} · ${String(promoted)} promoted (${promoted === 0 ? "none" : `$${(total / promoted).toFixed(2)}`}/prom), ${String(confirmed)} confirmed (${confirmed === 0 ? "none" : `$${(total / confirmed).toFixed(2)}`}/confirmed) · ${String(unpricedCompactions(events, tracesIn(events)))} unpriced compactions · ${costLine(events)}`,
+  ];
+}
+
+const CALL_NONZERO = /Command exited with code [1-9]\d*\s*$/u;
+const CALL_SIDE_RANK = new Map(
+  ["practice", "candidate", "reference", "control", "examiner", "other"].map((s, i) => [s, i]),
+);
+
+export function callRows(events: readonly LogEvent[]): string[] {
+  const index = indexOf(events);
+  const sides = new Map(
+    eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
+      isString(data.session) ? [[data.session, data] as const] : [],
+    ),
+  );
+  const exams = new Set(
+    eventsOf(events, "exam.started").flatMap(({ event: { data } }) =>
+      isString(data.session) ? [data.session] : [],
+    ),
+  );
+  const sideOf = (s: Solve) => {
+    if (s.side !== TEST) return "other";
+    if (s.comparison === null) return "practice";
+    const t = sides.get(s.comparison);
+    if (t === undefined) return exams.has(s.comparison) ? "examiner" : "other";
+    if (t.old === t.fresh) return "control";
+    return s.harness === t.fresh ? "candidate" : s.harness === t.old ? "reference" : "other";
+  };
+  const endOf = (s: Solve) =>
+    s.outcome === "pass" ? "pass" : ["fail", "flagged"].includes(s.outcome ?? "") ? "fail" : "non-result";
+  const solves = new Map(index.solves.map((s) => [s.id, s]));
+  const rows = new Map<string, { solves: Set<string>; calls: number; erred: number; nonzero: number }>();
+  let [unattributed, bash] = [0, 0];
+  for (const c of index.traces) {
+    if (c.seat !== "solve" || c.part !== "call") continue;
+    const s = solves.get(c.id);
+    if (s === undefined) continue;
+    const ran = callPrograms(c);
+    unattributed += ran.unattributed;
+    bash += c.tool === "bash" ? 1 : 0;
+    for (const prog of new Set(ran.programs)) {
+      const key = `${s.harness}\0${sideOf(s)}\0${prog}`;
+      const r = rows.get(key) ?? { solves: new Set(), calls: 0, erred: 0, nonzero: 0 };
+      r.solves.add(c.id);
+      r.calls += 1;
+      r.erred += c.isError ? 1 : 0;
+      r.nonzero += CALL_NONZERO.test(c.text) ? 1 : 0;
+      rows.set(key, r);
+    }
+  }
+  const under = Map.groupBy(index.solves, (s) => `${s.harness}\0${sideOf(s)}`);
+  const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
+  const lines = [...rows]
+    .toSorted(([a, ra], [b, rb]) => {
+      const [h1 = "", s1 = "", p1 = ""] = a.split("\0");
+      const [h2 = "", s2 = "", p2 = ""] = b.split("\0");
+      return (
+        harnesses.indexOf(h1) - harnesses.indexOf(h2) ||
+        (CALL_SIDE_RANK.get(s1) ?? 0) - (CALL_SIDE_RANK.get(s2) ?? 0) ||
+        rb.calls - ra.calls ||
+        p1.localeCompare(p2)
+      );
+    })
+    .map(([key, r]) => {
+      const [harness = "", side = "", prog = ""] = key.split("\0");
+      const ends = Map.groupBy(
+        [...r.solves].flatMap((id) => solves.get(id) ?? []),
+        endOf,
+      );
+      const cnt = (e: ReturnType<typeof endOf>) => String(ends.get(e)?.length ?? 0);
+      return [
+        harness.slice(0, 8),
+        side,
+        String(under.get(`${harness}\0${side}`)?.length ?? 0),
+        prog,
+        String(r.solves.size),
+        String(r.calls),
+        String(r.erred),
+        String(r.nonzero),
+        `${cnt("pass")}/${cnt("fail")}/${cnt("non-result")}`,
+      ].join("\t");
+    });
+  return [
+    "calls: per harness, side and program, the solves under that harness and side, those calling it, its calls, calls the host marked as errors, calls whose result says the command exited non-zero, and how the calling solves ended (pass/fail/non-result, as the comparison counts them); imports are not traced, so a library a script imports counts under the script",
+    "harness\tside\tsolves\tprogram\tcalling\tcalls\terred\tnonzero\tpass/fail/non-result",
+    ...(lines.length === 0 ? ["no solve call on record passes the filters"] : lines),
+    `${String(unattributed)} shell segments in ${String(bash)} bash calls named no program the text shows (a variable or a quoted word), counted under none`,
+  ];
 }

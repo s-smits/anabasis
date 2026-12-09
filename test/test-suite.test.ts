@@ -1,8 +1,3 @@
-/**
- * The suite's wrapper: a failed test is the verdict at any load, with `ANA_TEST_BAIL` as the
- * pre-push hook and `bun run land` run it, and without as CI does. `ANA_TEST_HOST_LOAD` pins the
- * host's load.
- */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -17,8 +12,6 @@ const suite = join(import.meta.dir, "..", "tools", "runtime", "test-suite.ts");
 const fixture = mkdtempSync(join(tmpdir(), "ana-suite-bail-"));
 afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 
-/** Runs a file that passes on any later run, then a file after it, at the given load; `first` is
- *  its one test's body, which fails the first time. */
 function suiteAt(load: string, bail: boolean, first = "expect(seen).toBe(true);") {
   const work = mkdtempSync(join(fixture, "run-"));
   const marker = join(work, "marker");
@@ -47,7 +40,6 @@ it("runs after the flaky file", () => appendFileSync(${JSON.stringify(after)}, "
     {
       env: {
         ...Bun.env,
-        // A proof sets it for this test too, so a run that does not bail clears it.
         ANA_TEST_BAIL: bail ? "1" : "",
         ANA_TEST_WORKERS: "1",
         ANA_TEST_HOST_LOAD: load,
@@ -64,8 +56,6 @@ it("runs after the flaky file", () => appendFileSync(${JSON.stringify(after)}, "
 it("ends the processes a test left: one in the suite's group, one in a group of its own naming the root", () => {
   const work = mkdtempSync(join(fixture, "left-"));
   const pidFile = join(work, "pid");
-  // A sleeper started as checker-commands.test.ts starts rehearse, and one with the root on its
-  // command line, detached with its own stdio as the UI's browser tests start serve.ts.
   writeFileSync(
     join(work, "leaves.test.ts"),
     `import { it } from "bun:test";
@@ -93,8 +83,6 @@ it("starts two sleepers and never stops them", () => {
       return false;
     }
   };
-  // A killed process answers until its new parent reaps it, which takes a moment on a loaded Linux
-  // runner; a missed sleeper sleeps for minutes, so the wait still fails on it.
   const until = Date.now() + 5000;
   while (pids.some(alive) && Date.now() < until) Bun.sleepSync(20);
   const left = pids.filter(alive);

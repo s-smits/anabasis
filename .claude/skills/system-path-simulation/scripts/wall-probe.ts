@@ -1,10 +1,4 @@
 #!/usr/bin/env bun
-/**
- * What a seat's shell may do under a tree's command wall, without a model: each command of a
- * battery runs as a seat's commands run (`runSandboxed`, `src/tools/command.ts`) in a seat root of its
- * own, and one tree's answers are set beside another's: `wall-probe.ts <tree>` or `wall-probe.ts
- * <before> <after> [--battery <file.ts>]`.
- */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { rmSync } from "#src/meta/filesystem.ts";
 import { join, resolve } from "#src/meta/path.ts";
@@ -44,14 +38,10 @@ const BATTERY: readonly Probe[] = [
   },
   { label: "bun", run: "bun -e 'console.log(1+1)' 2>&1 | tail -n 1" },
   {
-    // The registry is asked first, so an install that hangs is told from a network that does: an alarm
-    // ends the install inside the wall's own limit, and the row then reads `install=142`.
     label: "npm install",
     run: `command -v npm >/dev/null || { echo absent; exit 0; }; curl -s -m 15 -o /dev/null -w 'registry=%{http_code} ' https://registry.npmjs.org/is-number; mkdir -p "$HOME/n" && cd "$HOME/n" && echo '{"name":"n","version":"1.0.0"}' > package.json && { perl -e 'alarm shift; exec @ARGV' 40 npm install --no-audit --no-fund --silent is-number >/dev/null; } 2>/dev/null; echo "install=$?"; node -e "try { require('is-number'); console.log('ok') } catch { console.log('missing') }"`,
   },
   {
-    // Headless, with a profile in the seat root, so no window opens; once as a browser starts by
-    // default and once without its own sandbox, which a wall around it may refuse to nest.
     label: "headless browser",
     run: `c="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; [ -x "$c" ] || c="$(command -v chromium || command -v chromium-browser || command -v google-chrome)"; [ -x "$c" ] || { echo absent; exit 0; }; for flag in --disable-extensions --no-sandbox; do { perl -e 'alarm shift; exec @ARGV' 20 "$c" --headless=new --no-first-run --disable-gpu "$flag" --user-data-dir="$HOME/c$flag" --dump-dom 'data:text/html,<p id=a>ok</p>' | grep -c 'id="a"' | tr '\\n' ' '; echo "$flag=\${PIPESTATUS[0]}"; } 2>/dev/null; done`,
   },
@@ -139,10 +129,8 @@ export function differing(
   });
 }
 
-/** Each command of `battery` under `tree`'s own wall, in one seat root that is removed after. */
 async function answers(tree: string, battery: readonly Probe[]): Promise<Answer[]> {
   // SAFETY: each module is the tree's own copy of the one this file's types name; a tree whose
-  // wall changed these signatures fails here, naming the call.
   const { command, base, seat } = {
     command: (await import(join(tree, "src/tools/command.ts"))) as typeof import("#src/tools/command.ts"),
     base: (await import(join(tree, "src/sandbox/base.ts"))) as typeof import("#src/sandbox/base.ts"),
@@ -172,7 +160,6 @@ async function answers(tree: string, battery: readonly Probe[]): Promise<Answer[
       try {
         exit = String((await command.runSandboxed(wall, run, { onData })).exitCode);
       } catch (error) {
-        // A command past its limit throws `timeout:<seconds>`, which is its answer here.
         exit = `threw ${errorMessage(error).slice(0, 40)}`;
       }
       rows.push({ label, exit, said: said.replaceAll(/\s+/gu, " ").trim().slice(0, 160) });
@@ -187,11 +174,9 @@ async function answers(tree: string, battery: readonly Probe[]): Promise<Answer[
 async function main(args: CommandArgs): Promise<number> {
   const file = args.value("battery");
   // SAFETY: a battery file's contract is a default export of probes; another shape fails in the
-  // loop that reads its first row.
   const battery =
     file === null ? BATTERY : ((await import(file)) as { readonly default: readonly Probe[] }).default;
   const tables: Answer[][] = [];
-  // One tree after the other: two walls at once would share the loopback port and the load.
   for (const tree of args.positionals) tables.push(await answers(resolve(tree), battery));
   const [first = [], second] = tables;
   if (second === undefined) {

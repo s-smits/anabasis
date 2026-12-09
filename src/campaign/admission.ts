@@ -1,5 +1,4 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
-import { sweepOf } from "../kernel/compare.ts";
 import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import {
   activePromotionAt,
@@ -9,11 +8,10 @@ import {
   patienceOf,
   poolOf,
 } from "../kernel/reports.ts";
-import { ended, solvesIn } from "../kernel/solves.ts";
-import { sizeLines } from "../kernel/size.ts";
+import { countedSolves, ended } from "../kernel/solves.ts";
+import { comparisonFloor, sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber } from "../meta/json-shape.ts";
-import { openingOf } from "./opening.ts";
 
 export interface Supply {
   readonly held: number;
@@ -57,7 +55,6 @@ interface Admission {
 }
 
 export const EXAMINE = "tools/eval/examine.ts";
-const MARGIN = 2;
 const STARTED = "comparison.started";
 const UNREAD =
   "the campaign's checker has never been read: run tools/eval/accept.ts, which puts every control and the do-nothing answer to the checks and says what each check has been seen to do";
@@ -78,7 +75,7 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
     released: taskSets(events).released.length,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
-    billed: billedRate(ended(solvesIn(events))),
+    billed: billedRate(ended(countedSolves(events))),
     stop: stopRule(events),
   };
 }
@@ -96,13 +93,10 @@ export function stopRule(events: readonly LogEvent[]) {
       (data.reading === "step" || evalHeadroom(data) === "room"),
   );
   const lastStep = moves.findLastIndex(({ data }) => data.reading === "step");
-  const carried = floor === -1 && lastStep === -1 ? (openingOf(events)?.parent?.carried.sinceStep ?? 0) : 0;
   const candidates = new Set(moves.slice(lastStep + 1).map(({ data }) => data.fresh));
-  const sinceStep = candidates.size + carried + (lastStep === -1 ? reverts.length : 0);
+  const sinceStep = candidates.size + (lastStep === -1 ? reverts.length : 0);
   return { sinceStep, stop: sinceStep >= patienceOf(events) };
 }
-
-export const comparisonFloor = (level: number): number => sweepOf(level) + MARGIN;
 
 function sizeOf(supply: Supply, wanted: Pick<Wanted, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);

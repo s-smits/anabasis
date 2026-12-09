@@ -46,7 +46,7 @@ export function checkCouldNotRun(ending: Ending): boolean {
 function windowEnded(last: LastTurn): boolean {
   const { stopReason, errorMessage } = last;
   if (stopReason === "length") return true;
-  if (stopReason !== "error" || !isString(errorMessage)) return false;
+  if (!isString(errorMessage)) return false;
   // SAFETY: without a context window `isContextOverflow` reads only `stopReason`, `errorMessage`, and `provider`.
   return isContextOverflow({ stopReason, errorMessage } as AssistantMessage);
 }
@@ -56,7 +56,7 @@ function providerFailed(last: LastTurn): boolean {
 }
 
 export function nonRetryableProvider(reason: string): boolean {
-  return /disabled Claude subscription access|Provider is not configured|requires more credits|model is not supported|only reads the Codex CLI's login|holds no ChatGPT login|access token carries no expiry/u.test(
+  return /disabled Claude subscription access|Provider is not configured|requires more credits|model is not supported|only reads the Codex CLI's login|holds no ChatGPT login|access token carries no expiry|Credential store (?:read|modify) failed/u.test(
     reason,
   );
 }

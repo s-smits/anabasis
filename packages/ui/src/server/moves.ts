@@ -7,18 +7,17 @@ import { fixedIn, type Report, reported } from "../../../../src/campaign/compari
 import {
   carriedBy,
   differenceOf,
-  type Measures,
   type Paired,
-  pointsOf,
   scoresIn,
+  testedSet,
   testOf,
 } from "../../../../src/kernel/compare.ts";
 import { pairsReported } from "../../../../src/kernel/reports.ts";
 import { passed, type Ran } from "../../../../src/kernel/solves.ts";
 import { isNumber, isString } from "../../../../src/meta/json-shape.ts";
-import type { ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
-import { campaignIn, type Log, once, ranIn, reportsIn } from "./folds.ts";
-import { rulingsOf } from "./withheld.ts";
+import { median } from "../../../../src/meta/tally.ts";
+import type { Carried, ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
+import { campaignIn, type Log, once, ranIn, reportsIn, rulingsOf } from "./folds.ts";
 
 type Step = Move["step"];
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
@@ -124,11 +123,11 @@ export function outcomeOf(pair: Paired): Outcome {
   return valid === 0 ? "tiedNone" : "tiedSome";
 }
 
-function carriedIn(pairs: readonly Paired[]): { won: Measures; lost: Measures } {
-  const won = { validity: 0, objective: 0 };
+function carriedIn(pairs: readonly Paired[]): { won: Carried; lost: Carried } {
+  const won = { validity: 0, code: 0, judge: 0 };
   const lost = { ...won };
   for (const pair of pairs) {
-    const by = carriedBy(pointsOf(pair));
+    const by = carriedBy(pair);
     if (by === null) continue;
     if (differenceOf(pair) > 0) won[by] += 1;
     else lost[by] += 1;
@@ -192,15 +191,31 @@ export function ownSolves(log: Log, id: string, task: string, harness: string, s
   return solves === undefined ? own : own.filter((solve) => passed(solve) !== null).slice(0, solves);
 }
 
+function medianTurnsOf(turns: Report["turns"]): ComparisonBar["medianTurns"] {
+  if (turns === null) return null;
+  const rows = Object.values(turns);
+  const old = median(rows.map((row) => row.old).filter(isNumber));
+  const fresh = median(rows.map((row) => row.fresh).filter(isNumber));
+  return old === null && fresh === null ? null : { old, fresh };
+}
+
 function reportFieldsOf(move: ComparisonMove, report: Report | null, movePairs: readonly Paired[]) {
   const split = report === null ? null : splitOf(movePairs, report);
+  const tested = report?.scored == null ? null : testedSet(report.scored, report.frontier);
   return {
     p: report?.scored == null ? null : steppedOf(report.scored).p,
     outcomes: split?.outcomes ?? null,
     leftOut: split?.leftOut ?? null,
     valid:
       move.valid === null ? null : { old: validShare(move.valid.old), fresh: validShare(move.valid.fresh) },
-    noise: report?.noise == null ? null : { ...steppedOf(report.noise), scores: scoresIn(report.noise) },
+    informative: report?.valid?.informative ?? null,
+    billedPerSolve: report?.billed ?? null,
+    medianTurns: report === null ? null : medianTurnsOf(report.turns),
+    detectable: tested?.detectable ?? null,
+    noise:
+      report?.noise == null
+        ? null
+        : { ...steppedOf(report.noise), scores: scoresIn(report.noise), flips: report.noise.flips },
     carried: report === null ? null : carriedIn(movePairs),
     rulings: move.rulings,
     sets:

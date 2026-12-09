@@ -1,0 +1,14 @@
+{
+  "default": [
+    "Write a Python function to check if a string is a palindrome, with type hints.",
+    "Explain how a B-tree works in databases in 4 concise bullet points.",
+    "Write a Python binary search function with docstring and edge cases.",
+    "Explain the difference between TCP and UDP in 4 short bullet points.",
+    "Implement a stack with O(1) get_min() in Python.",
+    "Explain how memory-bandwidth limits LLM decoding speed in 3 sentences.",
+    "Write a Python merge sort implementation with clean typing.",
+    "Summarize the CAP theorem in distributed systems in 4 bullet points."
+  ],
+  "parity": "Implement a clean Python LRU cache class using collections.OrderedDict with get and put.",
+  "sweep": "Implement a clean, well-typed Python LRU cache class using collections.OrderedDict with get(key), put(key, value), and O(1) complexity, followed by a brief explanation."
+}

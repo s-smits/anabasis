@@ -132,7 +132,6 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
   });
 
   it("makes an environment that links out to its maker's interpreter a prefix of its own", async () => {
-    // uv's `.venv` beside the harness's programs, and `python -m venv` making the tool tree one.
     const layouts = [
       { name: "uv-venv", at: ".venv", cfg: "version_info = 3.12.15", interpreter: ".venv (CPython 3.12.15)" },
       { name: "tree-venv", at: ".", cfg: "version = 3.12.15", interpreter: ". (CPython 3.12.15)" },
@@ -229,8 +228,6 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
   });
 
   it("builds a folder that names no minor for the place's python3, and one that names its minor for that", async () => {
-    // A reference with no interpreter of its own: a launcher taking the machine's `python3` with a flat
-    // `--target` folder of wheels for 3.14, and a second folder laid out for 3.14 by name.
     const flat = (name: string) => {
       const tree = join(root, name);
       put(tree, {
@@ -250,7 +247,6 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
       distributions: ["numpy==2.5.4", "wrapt==2.0"],
     });
     expect(asked.toSorted()).toStrictEqual(["install numpy==2.5.4 for 3.12", "install wrapt==2.0 for 3.14"]);
-    // Where the place's minor has no build, the export is refused whole and the tree keeps its bytes.
     const none: PythonFor = {
       interpreter: () => null,
       install: (_target, _requirement, version) => (version === "3.12" ? "no wheel for 3.12" : null),
@@ -261,8 +257,6 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
       /no build of numpy==2\.5\.4 \(no wheel for 3\.12\)/u,
     );
     expect(readFileSync(join(refused, "pylib/numpy/_core.cpython-314-darwin.so"))).toStrictEqual(before);
-    // Wheels built for the place's system but another minor than its python3, as `--python-platform`
-    // installs them: installed again for that minor, the old files gone.
     const native = (name: string) => {
       const tree = join(root, name);
       put(tree, {
@@ -285,7 +279,6 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
       ),
     ).toStrictEqual([false, true]);
     expect(await rebuildForeignPython(native("native-unknown-minor"), LINUX, standIn().python)).toBeNull();
-    // A tree that carries its own interpreter of the folder's minor reads it with that one.
     const own = macTree("flat-with-own", {
       "pylib/numpy/_core.cpython-312-darwin.so": MACH_O,
       "pylib/numpy-2.5.4.dist-info/WHEEL": "Tag: cp312-cp312-macosx_11_0_arm64\n",
@@ -336,6 +329,18 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
 
     const badQuoted = stage("env-quoted-hash", 'export X="keep # /opt/homebrew/bin"\n');
     await expect(foreignPrograms(badQuoted, LINUX)).rejects.toThrow(/macOS host path/u);
+
+    const badUnrelatedGuard = stage(
+      "env-unrelated-guard",
+      'if [ -d "$DIR/lib" ]; then\n  export LIB="$DIR/lib"\nfi\nexport PATH="/opt/homebrew/bin:$PATH"\n',
+    );
+    await expect(foreignPrograms(badUnrelatedGuard, LINUX)).rejects.toThrow(/macOS host path/u);
+
+    const badDifferentRoot = stage(
+      "env-different-root",
+      'if [ -d /opt/homebrew/bin ]; then\n  export PATH="/opt/homebrew/bin:$PATH"\nfi\nexport X="/Users/host/local"\n',
+    );
+    await expect(foreignPrograms(badDifferentRoot, LINUX)).rejects.toThrow(/macOS host path/u);
 
     const badSyntax = stage("env-syntax", "if true; then\n");
     await expect(foreignPrograms(badSyntax, LINUX)).rejects.toThrow(/bash syntax error/u);

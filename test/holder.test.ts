@@ -1,6 +1,3 @@
-// The run CLI's one lock: held while its process lives however long it holds, taken over once that
-// process is gone or its pid names a later process, read whole at any instant, and won by one of
-// many takers.
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   lstatSync,
@@ -19,7 +16,8 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { dropCutWrites, held, hold, release } from "../src/meta/holder.ts";
-import { CUT_PART } from "../tools/wri/embed.ts";
+
+const CUT_PART = /\.tmp\.(\d+)\.[^.]+$/u;
 
 const scratches: string[] = [];
 const scratch = (): string => {
@@ -113,7 +111,6 @@ describe("holder", () => {
     record(file, 1, hostname(), "");
     release(file);
     expect(there(file)).toBe(true);
-    // Same PID with a different start timestamp (PID reuse or takeover): release must not unlink it.
     record(file, process.pid, hostname(), "Thu Jan  1 00:00:00 1970");
     release(file);
     expect(there(file)).toBe(true);
@@ -138,7 +135,6 @@ describe("holder", () => {
       holder.kill();
       await holder.exited;
     }
-    // Pre-UTC ambient-TZ lock file on a non-UTC host stays recognized as live, and releasing a deleted folder does not throw.
     const cetFile = join(scratch(), "legacy-cet.lock");
     const cetStart = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(process.pid)], {
       env: { ...runtimeProcess.env, TZ: "Europe/Amsterdam", LC_ALL: "C" },
@@ -171,7 +167,6 @@ describe("holder", () => {
       [
         `import { existsSync, readFileSync, writeFileSync } from "node:fs";`,
         `import { hold } from ${holderPath};`,
-        // Every taker is loaded before any starts, then all spin to one instant and meet at the takeover.
         `writeFileSync(${JSON.stringify(join(folder, "ready-"))} + process.pid, "");`,
         `while (!existsSync(${JSON.stringify(go)})) await Bun.sleep(5);`,
         `const at = Number(readFileSync(${JSON.stringify(go)}, "utf8"));`,
@@ -200,7 +195,6 @@ describe("holder", () => {
     mkdirSync(join(folder, "onnx"));
     const dead = capturedSpawn(["true"]);
     await dead.exited;
-    // The model library's name for a part, `FileCache.put`: `<file>.tmp.<pid>.<suffix>`.
     const slow = join(folder, "onnx", `model.onnx.tmp.${String(process.pid)}.k3x9`);
     const cut = join(folder, "onnx", `model.onnx.tmp.${String(dead.pid)}.a1b2`);
     const kept = join(folder, "config.json");

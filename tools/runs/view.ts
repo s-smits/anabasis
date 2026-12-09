@@ -1,36 +1,39 @@
-/**
- * `bun run runs view <name> [--level N] [--target N] [--practice N] [--past-stop "<why>"]`: a
- * campaign's setup, sessions, comparisons, climb summary, and the next action the decision table
- * selects (`decide`, `src/campaign/scheduler.ts`). Terms fall back from flags to `campaign.opened`
- * (`src/campaign/opening.ts`) to defaults, so it matches `tools/campaign/harness-builder.ts` on the same
- * log.
- */
-import { barLines, epochLine, epochsOf, starterReads } from "#src/campaign/climb.ts";
-import { nextAction } from "#src/campaign/scheduler.ts";
-import { comparisonFloor, refusals, supplyOf } from "#src/campaign/admission.ts";
-import { askedOf, type Plan } from "#src/campaign/state.ts";
-import { type ScheduledAction, decidedLine, short } from "#src/campaign/move.ts";
+import { refusals, supplyOf } from "#src/campaign/admission.ts";
+import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
+import { nextAction } from "#src/campaign/scheduler.ts";
+import { askedOf, type Plan } from "#src/campaign/state.ts";
 import { type Campaign, campaignOf, type Handover, openSteps } from "#src/campaign/summary.ts";
-import { type EventKind, eventsOf, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
-import { type Call, traced } from "#src/kernel/trace.ts";
+import { conditionsOf } from "#src/kernel/condition.ts";
+import { writtenTasks } from "#src/kernel/history.ts";
+import {
+  eachEvent,
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  read as readEvents,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
+import { lastReports } from "#src/kernel/reports.ts";
+import { comparisonFloor } from "#src/kernel/size.ts";
+import { taskSets } from "#src/kernel/task.ts";
+import { traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
-import { isString } from "#src/meta/json-shape.ts";
-import { parseArgs } from "#src/meta/process.ts";
 import { gitText } from "#src/meta/git.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { resolve } from "#src/meta/path.ts";
+import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
-import { PRACTICE } from "../campaign/prepare.ts";
-import { COMPARISON_OPTIONS } from "../campaign/round.ts";
-import { Misused, processes } from "./registry.ts";
-import { readAcross } from "./snapshots.ts";
+import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
+import { isCampaign, Misused, processes } from "./registry.ts";
+import { readableAcross, readAcross } from "./snapshots.ts";
 import { dollars } from "./summary.ts";
-import { lastLaunch } from "./receipt.ts";
-import { lifeOf } from "./diagnosis.ts";
-import { runReason, runState } from "./state.ts";
 
-/** A delay between first comparison admissibility and start longer than this is flagged. */
+const DEFAULT_LEVEL = "0.02";
+const DEFAULT_PRACTICE = "6";
 const DELAY_FLAG_MS = 75 * MINUTE_MS;
 const VIEW_OPTIONS = {
   level: { type: "string" },
@@ -38,9 +41,7 @@ const VIEW_OPTIONS = {
   practice: { type: "string" },
   "past-stop": { type: "string" },
 } as const;
-
 type ViewFlags = { readonly [Flag in keyof typeof VIEW_OPTIONS]?: string | undefined };
-
 const SKIP_CLOSED: ReadonlySet<EventKind> = new Set(["solve.call", "referee.call"]);
 const STANDINGS = [
   ["open", "open"],
@@ -54,11 +55,10 @@ const row = (id: string, body: string) => `  ${id.padEnd(11)} ${body}`;
 function stateOf(step: Exclude<Handover, { readonly step: "comparison" }>, now: number): string {
   if (step.ended !== null) return step.ended;
   if (step.cut) return "interrupted before completion (superseded by a later step)";
-  const minutes = Math.max(0, Math.round((now - Date.parse(step.last)) / MINUTE_MS));
-  return `active, ${plural(step.turns, "turn")}, last event at ${step.last.slice(11, 19)}Z (${plural(minutes, "minute")} ago)`;
+  const mins = Math.max(0, Math.round((now - Date.parse(step.last)) / MINUTE_MS));
+  return `active, ${plural(step.turns, "turn")}, last event at ${step.last.slice(11, 19)}Z (${plural(mins, "minute")} ago)`;
 }
 
-/** One campaign step (Examiner, Builder, or comparison), with letter aliases from `called`. */
 function stepLine(step: Handover, now: number, called: Called): string {
   if (step.step === "examiner") {
     return row(
@@ -69,20 +69,18 @@ function stepLine(step: Handover, now: number, called: Called): string {
   if (step.step === "builder") {
     const result =
       step.changed && step.harness !== null ? `produced ${called(step.harness)}` : "harness unchanged";
-    const lineage = `from ${called(step.parent ?? "")}${step.ended === null ? "" : `, ${result}`}`;
     return row(
       step.id,
-      `Builder session (${stateOf(step, now)}): ${lineage}, ${plural(step.practiceSolves, "practice solve")} · ${dollars(step.billed)}`,
+      `Builder session (${stateOf(step, now)}): from ${called(step.parent ?? "")}${step.ended === null ? "" : `, ${result}`}, ${plural(step.practiceSolves, "practice solve")} · ${dollars(step.billed)}`,
     );
   }
   const { tally, valid, rulings, grain, repeat } = step;
-  const inFlight = `${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`;
   const outcome =
     step.reading === null
-      ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${inFlight}`
+      ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`
       : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading})`;
-  const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((ruling) =>
-    rulings[ruling] > 0 ? [`${plural(rulings[ruling], "rejection")} ruled ${ruling}`] : [],
+  const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((r) =>
+    rulings[r] > 0 ? [`${plural(rulings[r], "rejection")} ruled ${r}`] : [],
   );
   return row(
     step.id,
@@ -94,7 +92,7 @@ function stepLine(step: Handover, now: number, called: Called): string {
       repeat !== null &&
         `${String(repeat.tasks)} of ${plural(step.tasks, "task")} also drawn by ${repeat.with}`,
       valid !== null &&
-        `valid answers per task (${valid.old.map((_, index) => String(index)).join("/")}): reference ${valid.old.join("/")}, candidate ${valid.fresh.join("/")}`,
+        `valid answers per task (${valid.old.map((_, i) => String(i)).join("/")}): reference ${valid.old.join("/")}, candidate ${valid.fresh.join("/")}`,
       step.points !== null &&
         `score delta (candidate minus reference): validity ${String(step.points.validity)}, objective ${String(step.points.objective)}`,
       step.aside > 0 && `${plural(step.aside, "task")} set aside awaiting operator labels`,
@@ -129,33 +127,26 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
   ];
 }
 
-/**
- * The decision table on `events` under flag overrides, recorded opening terms and defaults; shared
- * with the UI server (`packages/ui/src/server/campaigns.ts`).
- */
-export function decidedOn(events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction {
-  return nextAction(events, planOn(events, values));
-}
-
 export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Plan {
   const opening = openingOf(events);
   const term = (flag: "level" | "practice", fallback: string) =>
     values[flag] ?? opening?.terms[flag] ?? fallback;
-  const { target } = values;
   return planOf(
     events,
     {
       unprepared: opening?.prompt == null && eventsOf(events, "task.proposed").length === 0,
-      level: Number(term("level", COMPARISON_OPTIONS.level.default)),
-      target: target === undefined ? undefined : Number(target),
+      level: Number(term("level", DEFAULT_LEVEL)),
+      target: values.target === undefined ? undefined : Number(values.target),
       pastStop: values["past-stop"],
-      practice: Number(term("practice", String(PRACTICE))),
+      practice: Number(term("practice", DEFAULT_PRACTICE)),
     },
     opening,
   );
 }
 
-/** `bun run runs view <name>`, by this checkout's reader after refreshing remote state. */
+export const decidedOn = (events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction =>
+  nextAction(events, planOn(events, values));
+
 export async function view(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
@@ -166,85 +157,35 @@ export async function view(args: readonly string[]): Promise<void> {
   if (name === undefined) throw new Misused();
   const run = await readAcross(name);
   const reader = gitText(resolve(import.meta.dir, "../.."), "rev-parse", "--short=9", "HEAD");
-  const launched = lastLaunch(run.path)?.commit.slice(0, 9) ?? "no receipt";
-  console.log(`reader ${reader}; last launch ${launched}; decision table uses this checkout`);
+  console.log(
+    `reader ${reader}; last launch ${lastLaunch(run.path)?.commit.slice(0, 9) ?? "no receipt"}; decision table uses this checkout`,
+  );
   const running = processes();
   const events = readEvents(run.path, lifeOf(run, running).writing ? undefined : SKIP_CLOSED);
   for (const line of await runReason(run, runState(run, events, running))) console.log(line);
   const campaign = campaignOf(events);
   const called = calledBy(namesOf(events));
-  const parent = openingOf(events)?.parent;
   const successor = eventsOf(events, "campaign.ended").at(-1)?.event.data.successor;
-  const lineage = [
-    ...(parent == null
-      ? []
-      : [
-          row(
-            "lineage",
-            `from ${parent.campaign} (${parent.kind}) · carried ${dollars(parent.carried.spent)}`,
-          ),
-        ]),
-    ...(isString(successor) ? [row("successor", successor)] : []),
-  ];
   const lines = viewLines(name, campaign, Date.now(), called);
   const open = openSteps(campaign.steps);
-  const decided = decidedOn(events, values);
   const reads = starterReads(events);
-  const climb = epochsOf(events).map((epoch) => `  ${epochLine(epoch, called, reads)}`);
+  const { barLines, epochLine } = await import("../campaign/close.ts");
   console.log(
     [
       ...lines.slice(0, 2),
-      ...lineage,
+      ...(isString(successor) ? [row("successor", successor)] : []),
       ...lines.slice(2),
       "Climb summary",
-      ...climb,
+      ...epochsOf(events).map((epoch) => `  ${epochLine(epoch, called, reads)}`),
       ...barLines(events).map((bar) => `  ${bar}`),
       open.length === 0 ? "Next step" : `Next step (with ${open.join(", ")} still open)`,
-      `  ${decidedLine(decided)}`,
+      `  ${decidedLine(decidedOn(events, values))}`,
     ].join("\n"),
   );
 }
 
-/** Hours within `[from, to)` spent inside Builder `wait` calls. */
-export function waitedIn(waits: readonly Call[], from: string, to: string): number {
-  const [start, end] = [Date.parse(from), Date.parse(to)];
-  let total = 0;
-  for (const { at, ms } of waits) {
-    const [began, ended] = [Date.parse(at) - (ms ?? 0), Date.parse(at)];
-    total += Math.max(0, Math.min(end, ended) - Math.max(start, began));
-  }
-  return total / HOUR_MS;
-}
-
-export const builderWaits = (events: readonly LogEvent[]): Call[] =>
-  eventsOf(events, "build.call").flatMap(({ index, event }) => {
-    if (event.data.tool !== "wait") return [];
-    const call = traced(event, index);
-    return call?.part === "call" ? [call] : [];
-  });
-
-/** Pool counts and admission blockers after the first `upTo` events. */
-export function poolOn(events: readonly LogEvent[], upTo: number) {
-  const prefix = events.slice(0, upTo);
-  const supply = supplyOf(prefix);
-  const codes = refusals(supply, askedOf(planOn(prefix))).map(({ code }) => code);
-  const refused = codes.length === 0 ? "none" : codes.join(", ");
-  return {
-    open: codes.length === 0,
-    text: `${String(supply.held)} held out, ${String(supply.released)} released · admission blockers: ${refused}`,
-  };
-}
-
-/**
- * The first log index at which comparison admission opened, the hours until the first comparison
- * started (or log end), and the share spent in Builder `wait` calls; null if admission never
- * opened.
- */
-export function firstComparisonDelay(events: readonly LogEvent[]) {
-  const first = eventsOf(events, "comparison.started")[0]?.index ?? -1;
-  const end = first === -1 ? events.length : first;
-  let [checkerRead, gates, floor] = [false, 0, comparisonFloor(Number(COMPARISON_OPTIONS.level.default))];
-  let index = -1;
+function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {
+  let [checkerRead, gates, floor] = [false, 0, comparisonFloor(Number(DEFAULT_LEVEL))];
   for (let at = 0; at < end; at += 1) {
     const event = events[at];
     if (event === undefined) continue;
@@ -252,19 +193,96 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
     if (kind === "checker.read") checkerRead = true;
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
     else if (kind === "campaign.opened") {
-      const level = Number(openingOf([event])?.terms.level ?? COMPARISON_OPTIONS.level.default);
+      const level = Number(openingOf([event])?.terms.level ?? DEFAULT_LEVEL);
       if (Number.isFinite(level) && level > 0) floor = comparisonFloor(level);
     }
-    // The pool moves with a task and the terms with the opening or a word.
-    if (checkerRead && gates >= floor && /^(task|campaign)\./.test(kind) && poolOn(events, at + 1).open) {
-      index = at;
-      break;
+    if (checkerRead && gates >= floor && /^(task|campaign)\./.test(kind)) {
+      const prefix = events.slice(0, at + 1);
+      if (refusals(supplyOf(prefix), askedOf(planOn(prefix))).length === 0) return at;
     }
   }
+  return -1;
+}
+
+export function firstComparisonDelay(events: readonly LogEvent[]) {
+  const first = eventsOf(events, "comparison.started")[0]?.index ?? -1;
+  const index = firstAdmissibleIndex(events, first === -1 ? events.length : first);
   if (index === -1) return null;
   const from = events[index]?.at ?? "";
   const to = events[first === -1 ? events.length - 1 : first]?.at ?? from;
-  const hours = (Date.parse(to) - Date.parse(from)) / HOUR_MS;
-  const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waitedIn(builderWaits(events), from, to).toFixed(2)} h inside Builder waits`;
+  const [start, end] = [Date.parse(from), Date.parse(to)];
+  const waited =
+    eventsOf(events, "build.call").reduce((sum, { index: at, event }) => {
+      if (event.data.tool !== "wait") return sum;
+      const call = traced(event, at);
+      if (call?.part !== "call") return sum;
+      return (
+        sum +
+        Math.max(
+          0,
+          Math.min(end, Date.parse(call.at)) - Math.max(start, Date.parse(call.at) - (call.ms ?? 0)),
+        )
+      );
+    }, 0) / HOUR_MS;
+  const hours = (end - start) / HOUR_MS;
+  const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waited.toFixed(2)} h inside Builder waits`;
   return { index, summary, hours, long: hours * HOUR_MS >= DELAY_FLAG_MS };
+}
+
+function replayed(path: string): string {
+  const events: LogEvent[] = [];
+  let total = 0;
+  eachEvent(path, (event) => {
+    total += 1;
+    if (!TRACE_KINDS.has(event.kind)) events.push(event);
+  });
+  const sets = taskSets(events);
+  const revised = eventsOf(events, "exam.revised").at(-1)?.event.data.kind;
+  return [
+    `${String(total)} events`,
+    `${String(conditionsOf(events).size)} conditions`,
+    `${String(sets.held.length)} held out, ${String(sets.released.length)} released`,
+    `${String(writtenTasks(events).length)} written by a session`,
+    `${String(lastReports(events).length)} compared`,
+    ...(isString(revised) ? [`revised (${revised})`] : []),
+  ].join(" · ");
+}
+
+export async function replay(args: readonly string[]): Promise<void> {
+  const { asked: filter, names } = askedIn(args);
+  const asks = filter.holds.length + filter.has.length > 0;
+  const logs = (await readableAcross(names)).filter(
+    (run) => isCampaign(run) && (!asks || ranWith(run.path, run.tree, filter)),
+  );
+  let refused = 0;
+  for (const run of logs) {
+    try {
+      console.log(`${run.name}${run.seed === true ? " (a seed)" : ""}  ${replayed(run.path)}`);
+    } catch (error) {
+      refused += 1;
+      console.error(`⚠ ${run.name} in ${run.tree}: ${errorMessage(error)}`);
+    }
+  }
+  console.log(`${String(logs.length - refused)} of ${String(logs.length)} logs read`);
+  if (refused > 0) runtimeProcess.exitCode = 1;
+}
+
+export async function source(args: readonly string[]): Promise<void> {
+  const { asked: query, names } = askedIn(args);
+  if (names.length > 1) throw new Error("source takes at most one run name");
+  const asks = query.holds.length + query.has.length > 0;
+  const [name] = names;
+  if (name !== undefined) {
+    const run = await readAcross(name);
+    if (!asks || ranWith(run.path, run.tree, query)) {
+      console.log(sources(run.path, run.tree, query.holds).join("\n"));
+    }
+    return;
+  }
+  if (!asks) throw new Misused();
+  for (const run of (await readableAcross()).filter(
+    (one) => isCampaign(one) && ranWith(one.path, one.tree, query),
+  )) {
+    console.log(run.name);
+  }
 }

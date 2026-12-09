@@ -8,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
@@ -57,12 +58,13 @@ async function inSeat(
     wall: CommandSandbox,
     run: (command: string, under?: CommandSandbox) => Promise<string>,
   ) => Promise<void>,
+  readAllowRoots: readonly string[] = [],
 ) {
   const dirs = solveDirs(`sandbox-${String(runtimeProcess.pid)}-${String(Date.now())}-${String(seats++)}`);
   const release = await claimRoot(dirs.root);
   try {
     makeSeatDirs(dirs);
-    const base = solveIsolationPolicy({ repoRoot, otherTrees });
+    const base = solveIsolationPolicy({ repoRoot, otherTrees, readAllowRoots });
     if ("unsupported" in base) throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
     const wall: CommandSandbox = {
       base,
@@ -319,6 +321,21 @@ describe("the rename guard", () => {
       expect(existsSync(moved)).toBe(false);
     });
   }, 60_000);
+
+  it("keeps a command from reading a closed file through a hard link or a clone it makes in its own root", async () => {
+    const repoRoot = workRepo();
+    const canary = join(repoRoot, "canary.txt");
+    writeFileSync(canary, "LINKED-CANARY\n");
+    await inSeat(repoRoot, [], async (wall, run) => {
+      expect(statSync(canary).dev).toBe(statSync(wall.dirs.root).dev);
+      const [linked, cloned] = [join(wall.dirs.root, "linked.txt"), join(wall.dirs.root, "cloned.txt")];
+      const output = await run(
+        `echo started; ln ${canary} ${linked} 2>&1; cat ${linked} 2>&1; cp -c ${canary} ${cloned} 2>&1; cat ${cloned} 2>&1; true`,
+      );
+      expect(output).toStartWith("started\n");
+      expect(output).not.toContain("LINKED-CANARY");
+    });
+  }, 60_000);
 });
 
 // Seatbelt confines a process, not what it asks of an unconfined one: each case asks one to act and
@@ -351,10 +368,9 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
   }, 60_000);
 
   it("reaches a socket in the seat's root and the resolver's, and no other listener's", async () => {
-    // A folder no path rule closes, so only the socket rule stands between the command and the
-    // listener, as for the VPN daemon's and print server's sockets.
-    const cache = Bun.spawnSync(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"]).stdout.toString().trim();
-    const unclosed = mkdtempSync(join(cache, "ana-wall-"));
+    // A folder the wall reopens for reading, so only the socket rule stands between the command and
+    // the listener, as for the VPN daemon's and print server's sockets.
+    const unclosed = mkdtempSync(join(tmpdir(), "ana-wall-"));
     made.push(unclosed);
     let heard = 0;
     const listener = Bun.listen({
@@ -371,13 +387,18 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
     const probes = (own: string) =>
       `${client(join(unclosed, "s"))}; cd "$TMPDIR" && python3 -I -c 'import socket,sys;s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen();s.accept()' ${own} & sleep 1; cd "$TMPDIR"; ${client(own)}; ${client("/var/run/mDNSResponder")}`;
     try {
-      await inSeat(workRepo(), [], async (wall, run) => {
-        const reach = async (own: string, under = wall) =>
-          (await run(probes(own), under)).split("\n").slice(0, 3);
-        expect(await reach("o")).toEqual(["refused", "reached", "reached"]);
-        const offline = { ...wall, base: { ...wall.base, network: false } };
-        expect(await reach("p", offline)).toEqual(["refused", "reached", "refused"]);
-      });
+      await inSeat(
+        workRepo(),
+        [],
+        async (wall, run) => {
+          const reach = async (own: string, under = wall) =>
+            (await run(probes(own), under)).split("\n").slice(0, 3);
+          expect(await reach("o")).toEqual(["refused", "reached", "reached"]);
+          const offline = { ...wall, base: { ...wall.base, network: false } };
+          expect(await reach("p", offline)).toEqual(["refused", "reached", "refused"]);
+        },
+        [unclosed],
+      );
       await Bun.sleep(200);
       expect(heard).toBe(0);
     } finally {
@@ -414,6 +435,47 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
         `diff <(echo a) <(echo a) && echo same; echo out > /dev/stdout; python3 -I -c 'open("/dev/stderr","w").write("err\\n")' 2>&1; (echo x > /tmp/wall-probe) 2>/dev/null || echo closed`,
       );
       expect(output.split("\n").slice(0, 4)).toEqual(["same", "out", "err", "closed"]);
+    });
+  }, 60_000);
+});
+
+describe.skipIf(runtimeProcess.platform !== "linux")("the Linux wall's edges", () => {
+  const runUser = `/run/user/${String(runtimeProcess.getuid?.())}`;
+  it.if(existsSync(runUser))(
+    "reaches no listener under /run, which a pathname socket answers across namespaces, and still reads the resolver",
+    async () => {
+      const unclosed = mkdtempSync(join(runUser, "ana-wall-"));
+      made.push(unclosed);
+      let heard = 0;
+      const listener = Bun.listen({
+        unix: join(unclosed, "s"),
+        socket: {
+          open: () => {
+            heard += 1;
+          },
+          data: () => {},
+        },
+      });
+      const probe = `python3 -I -c 'import socket,sys;socket.socket(socket.AF_UNIX).connect(sys.argv[1])' ${join(unclosed, "s")} 2>/dev/null && echo reached || echo refused; cat /etc/resolv.conf >/dev/null && echo resolver`;
+      try {
+        await inSeat(workRepo(), [], async (wall, run) => {
+          expect((await run(probe)).split("\n").slice(0, 2)).toEqual(["refused", "resolver"]);
+          const offline = { ...wall, base: { ...wall.base, network: false } };
+          expect((await run(probe, offline)).split("\n")[0]).toBe("refused");
+        });
+        await Bun.sleep(200);
+        expect(heard).toBe(0);
+      } finally {
+        listener.stop(true);
+      }
+    },
+    60_000,
+  );
+
+  it("caps the writable /tmp and /var/tmp in memory", async () => {
+    await inSeat(workRepo(), [], async (_wall, run) => {
+      const sizes = (await run("df -B1 --output=size /tmp /var/tmp | tail -n 2")).trim().split(/\s+/);
+      expect(sizes).toEqual([String(4 * 1024 ** 3), String(4 * 1024 ** 3)]);
     });
   }, 60_000);
 });

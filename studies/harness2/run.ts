@@ -1,20 +1,3 @@
-/**
- * The study's one entry point (`README.md`, "Order of work"): verbs `setup [--dataset]`, `bundle
- * --arm <name> --from <starter | campaign> [--harness <kept>]`, `check --arm <name>
- * [--placeholder]`, `score --run <name> --arm <name> [--streams 3] --yes` (under `bun
- * --env-file=<file>`) and `read --run <name> --a <arm> [--b <arm>]`. Everything the benchmark
- * brings stays in the ignored `studies/external/`: Harness² at its pin, the WorkBuddy-Bench
- * checkout its setup clones and patches, the arms' mounts and every job folder; the study writes
- * its own model route to the campaigns' solver instead of `workbuddy_models`. `setup --dataset` is
- * the operator's word that WorkBuddy-Bench's licence is accepted. `bundle` makes an arm from the
- * starter or a campaign's reference (`../shared/bundle.ts`); `opencode-base` needs none. `check`
- * runs one dry trial, on the synthetic `placeholder/` task with `--placeholder`, so the container,
- * mount, agent and verifier are proved before the licence word. `score` is paid, so it asks for
- * `--yes`; a task short of its streams after a non-result is run again up to `RETRIES` rounds, and
- * those still short are left out and named. Each scored run leaves a record in the tracked
- * `studies/runs/harness2/<run>/`. `read` sets two arms beside each other (`readArms`), or one arm's
- * streams split in two, the A/A (`halves`).
- */
 import { standing } from "#tools/runs/registry.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import {
@@ -56,9 +39,7 @@ const URL_ENV = "ANABASIS_WB_OPENROUTER_URL";
 const OPENROUTER = "https://openrouter.ai/api/v1/chat/completions";
 const HARNESS = "anabasis-pi/1";
 const MOUNT = "/opt/anabasis";
-/** Trials at once in one job, as Harness² runs its own (`WB_MAX_TRIALS`, `harness2/config.py`). */
 const AT_ONCE = 2;
-/** Harness²'s base arm (`WB_OC_HARNESS_VER`, `harness2/config.py`), which takes no mount. */
 const OPENCODE = "opencode-base";
 const OPENCODE_HARNESS = "opencode/1.14.18";
 const RETRIES = 2;
@@ -110,7 +91,6 @@ async function setup(dataset: "fetch" | "leave"): Promise<void> {
     join(STUDY, "..", "shared", "harbor", "pi_agent.py"),
     join(WB, "src", "workbuddy_bench", "agents", "pi_agent.py"),
   );
-  // The proxy holds the key and names the model; pi sends the effort itself (`--effort`).
   const route = {
     model: {
       name: SOLVER,
@@ -237,7 +217,6 @@ async function score(run: string, arm: string, streams: number): Promise<void> {
   for (let round = 1; round <= RETRIES; round += 1) {
     const missing = shortfall(trialsOf(harness2Read(["trials", jobs, SPLIT])), tasks, streams);
     if (missing.size === 0) break;
-    // One job per count of missing trials, since a job gives every task it names the same attempts.
     for (const count of new Set(missing.values())) {
       const short = [...missing].flatMap(([task, lacks]) => (lacks === count ? [task] : []));
       const again = jobOf(arm, { dataset: CODE, tasks: short }, count, jobs, "solve");
@@ -283,7 +262,6 @@ async function check(arm: string, on: "dataset" | "placeholder"): Promise<void> 
   const dataset = placeholder ? PLACEHOLDER : CODE;
   await job(`_anabasis-check-${arm}`, jobOf(arm, { dataset, tasks: [task] }, 1, jobs, "dry-run"));
   const verb = placeholder ? ["named", jobs, task] : ["trials", jobs, SPLIT];
-  // The dry result (`agent/pi-result.json`) holds the prompt, the programs found and the proxy's reply.
   console.log(
     `check: ${relative(REPO, jobs)} ${capturedJsonStringify(trialsOf(harness2Read(verb)), null, 2)}`,
   );
@@ -308,7 +286,6 @@ function read(run: string, a: string, b: string | undefined): void {
   const [first, second] = b === undefined ? halves(trialsOfArm(a)) : [trialsOfArm(a), trialsOfArm(b)];
   const count = b === undefined ? streams(a) / 2 : streams(a);
   const reading = readArms(first, second, count);
-  // Each stream alone, for an arm whose harness moves between attempts (Harness²'s improver).
   const byStream =
     b === undefined
       ? []

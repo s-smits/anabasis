@@ -184,10 +184,6 @@ describe("the campaign's executing Bun and opening guards", () => {
     expect(opened(judgedLog, termFlags("--reviewer", "codex/gpt-6.1-sol", "--hitl"), "paid").judged).toBe(
       false,
     );
-    const reviseLog = join(root, "terms", "revise", LOG_FILE);
-    expect(opened(reviseLog, termFlags(), "scripted").revise).toBe(true);
-    expect(opened(reviseLog, termFlags("--no-revise"), "scripted").revise).toBe(false);
-    expect(opened(reviseLog, termFlags(), "scripted").revise).toBe(false);
 
     const budgetLog = join(root, "terms", "budget", LOG_FILE);
     const budgetFlags = flagsOf(["--name", "terms", "--project", PROJECT, ...OPENED_FROM, "--budget", "300"]);
@@ -394,7 +390,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     );
     expect(of(name, MOVED).filter(({ load }) => load !== undefined)).toEqual([]);
     for (const made of of(name, MOVED).filter(({ move }) => move === "compare")) {
-      expect(made.args).toEqual(arrayWith(["--level", "0.02"]));
+      expect(made).toMatchObject({ level: 0.02 });
     }
     const [first] = of(name, "comparison.reported");
     expect(first).toMatchObject({
@@ -919,6 +915,117 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     expect(prepares).toBe(1);
     expect(ended.move).not.toBe("end");
     expect(of(name, "campaign.ended")).toEqual([]);
+  });
+
+  it("pins harness-builder dry-run on ended log, duplicate ending dedup, budget word signal, and empty-move refusal", async () => {
+    const name = `${STEM}-hb-guards`;
+    const flags = [...seeded(name, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
+    const log = join(REPO, ".ana", "d2", name, LOG_FILE);
+    const seated = answering([], GRADED_SMALL);
+    append(log, "campaign.word", { word: "stop", why: "done" });
+    expect(await harnessBuilder([...flags, "--dry-run"], { seated })).toMatchObject({
+      move: "end",
+      ending: "operator",
+    });
+    expect(of(name, "campaign.ended")).toEqual([]);
+    const capFlags = [...flags, "--budget", "0.5", "--reserve", "1"];
+    expect(await harnessBuilder(capFlags, { seated })).toMatchObject({ move: "end", ending: "operator" });
+    expect(await harnessBuilder(capFlags, { seated })).toMatchObject({ move: "end", ending: "budget" });
+    expect(of(name, "campaign.ended")).toHaveLength(2);
+    await harnessBuilder(capFlags, { seated });
+    expect(of(name, "campaign.ended")).toHaveLength(2);
+    await expect(
+      harnessBuilder(
+        [
+          ...seeded(`${STEM}-hb-noop`, SMALL),
+          "--practice",
+          "2",
+          "--target",
+          "5",
+          "--level",
+          "0.125",
+          "--moves",
+          "2",
+        ],
+        {
+          seated,
+          prepare: async () => 0,
+        },
+      ),
+    ).rejects.toThrow("the move changed nothing");
+    const budName = `${STEM}-hb-budget`;
+    const budFlags = [...seeded(budName, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
+    append(join(REPO, ".ana", "d2", budName, LOG_FILE), "campaign.word", {
+      word: "budget",
+      dollars: 42,
+      why: "raise",
+    });
+    await harnessBuilder([...budFlags, "--moves", "0"], { seated });
+    expect(of(budName, OPENED).at(-1)?.budget).toEqual({ dollars: 42, reserve: 3 });
+  });
+
+  it("pauses immediately in the main loop when already past --ablation, after finishing any open comparison", async () => {
+    const seated = answering([], GRADED_SMALL);
+    const doneName = `${STEM}-ablation-ready`;
+    const doneFlags = [...seeded(doneName, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
+    await harnessBuilder([...doneFlags, "--moves", "2"], { seated });
+    const doneLog = join(REPO, ".ana", "d2", doneName, LOG_FILE);
+    for (const n of [1, 2, 3, 4]) {
+      append(doneLog, "comparison.started", {
+        session: `g-${String(n)}`,
+        old: "starter",
+        fresh: `h-${String(n)}`,
+        starter: "starter",
+      });
+      append(doneLog, "comparison.reported", {
+        session: `g-${String(n)}`,
+        old: "starter",
+        fresh: `h-${String(n)}`,
+        reading: "no-step",
+      });
+    }
+    const paused = await harnessBuilder([...doneFlags, "--ablation", "--moves", "5"], { seated });
+    expect(paused.move).not.toBe("end");
+    expect(of(doneName, "campaign.word")).toMatchObject([
+      { word: "pause", after: "ablation", why: "--ablation (4 comparisons, 0 promotions)" },
+    ]);
+    expect(of(doneName, "campaign.ended")).toEqual([]);
+    expect(of(doneName, "build.started")).toEqual([]);
+
+    const openName = `${STEM}-ablation-open`;
+    const openFlags = [...seeded(openName, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
+    const tiedSeated = scriptedSeats(
+      { held: { old: "none", fresh: "none" }, starter: "none" },
+      GRADED_SMALL,
+      [],
+    );
+    await harnessBuilder([...openFlags, "--moves", "3"], { seated: tiedSeated });
+    const openLog = join(REPO, ".ana", "d2", openName, LOG_FILE);
+    const g1Start = of(openName, "comparison.started")[0] ?? {};
+    const starterDigest = g1Start.starter ?? "starter";
+    for (const n of [2, 3, 4]) {
+      append(openLog, "comparison.started", {
+        ...g1Start,
+        session: `g-${String(n)}`,
+        fresh: `h-${String(n)}`,
+      });
+      append(openLog, "comparison.reported", {
+        session: `g-${String(n)}`,
+        old: starterDigest,
+        fresh: `h-${String(n)}`,
+        reading: "no-step",
+      });
+    }
+    append(openLog, "comparison.started", { ...g1Start, session: "g-5" });
+    const afterOpen = await harnessBuilder([...openFlags, "--ablation", "--moves", "5"], {
+      seated: tiedSeated,
+    });
+    expect(afterOpen.move).not.toBe("end");
+    expect(of(openName, "comparison.reported").map(({ session }) => session)).toContain("g-5");
+    expect(of(openName, "campaign.word")).toMatchObject([
+      { word: "pause", after: "ablation", why: "--ablation (5 comparisons, 0 promotions)" },
+    ]);
+    expect(of(openName, "campaign.ended")).toEqual([]);
   });
 });
 

@@ -1,28 +1,12 @@
-/**
- * The open pull requests as GitHub lists them, and the `gh` runner that reads them: one reader for
- * `land`, `doubled.ts` and the stack scripts, kept outside `land.ts` so `doubled.ts` can read them
- * without importing `land` back. Commit statuses are posted here too (`postStatus`, `statusBoard`),
- * and the chains of bases are read here (`chains`, `firstStack`), so `land`, `follow`, `stack.ts`
- * and `republish.ts` read the stack's top one way.
- */
-import { gitMaybe } from "../../src/meta/git.ts";
+import { gitMaybe, gitText } from "../../src/meta/git.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
 
-/** The check `bun run land` turns green on a pull request's head once every commit up to it has
- *  passed, and the pre-push hook turns pending on each head stacked above a pushed branch. */
 export const MERGEABLE_CONTEXT = "mergeable";
-
-/** `gh api`'s filter over the stacks a pull request is in: the open one's number, its members still
- *  open and then those closed, each bottom first. A stack keeps the members a partial merge took,
- *  listed closed; `gh stack link` refuses a list that leaves them out, so a link names them below
- *  the chain. */
 export const STACK_MEMBERS = String.raw`map(select(.open)) | first // empty | "\(.number) \(.pull_requests | map(select(.state == "open") | .number) | join(",")) \(.pull_requests | map(select(.state != "open") | .number) | join(","))"`;
-
-/** Each status a GraphQL reading of commits finds, as `statusBoard` spells a status it posts. */
-const SHOWN = String.raw`.data.repository[] | select(. != null) | .oid as $sha | (.status.contexts // [])[] | [$sha, .context, (.state | ascii_downcase), .description] | join("\t")`;
-
 export const STACKS = "repos/{owner}/{repo}/stacks";
+
+const SHOWN = String.raw`.data.repository[] | select(. != null) | .oid as $sha | (.status.contexts // [])[] | [$sha, .context, (.state | ascii_downcase), .description] | join("\t")`;
 
 export interface NativeStack {
   readonly number: number;
@@ -43,15 +27,8 @@ export interface Pull {
   readonly labels: readonly { readonly name: string }[];
 }
 
-interface Answer {
-  readonly ok: boolean;
-  readonly out: string;
-  readonly err: string;
-}
-
 export type StatusState = "pending" | "success" | "failure" | "error";
 
-/** `link` is the target its Details opens. */
 interface Status {
   readonly context: string;
   readonly state: StatusState;
@@ -65,7 +42,7 @@ export interface Board {
   readonly settle: () => void;
 }
 
-export function gh(root: string, args: readonly string[]): Answer {
+export function gh(root: string, args: readonly string[]): { ok: boolean; out: string; err: string } {
   for (let tries = 1; ; tries += 1) {
     const result = runSync(["gh", ...args], { cwd: root });
     const answer = {
@@ -90,14 +67,8 @@ export const trunkOf = (root: string): string =>
 export const form = (fields: Readonly<Record<string, string | undefined>>): string[] =>
   Object.entries(fields).flatMap(([key, value]) => (value === undefined ? [] : ["-f", `${key}=${value}`]));
 
-// `{owner}/{repo}` is gh's own placeholder for the repository the working directory's remote names.
 export const api = (path: string): string => `repos/{owner}/{repo}/${path}`;
 
-/** Where `bun run split` divided a chain of pull requests into native stacks, the index in `pulls` of
- *  the lowest member of the one GitHub holds the chain's top in, or, for a top opened above it in no
- *  stack yet, the one holding the nearest pull request beneath the top, read from its members up to
- *  that one; 0 where that stack is the whole chain, holds a pull request beneath that index, or no
- *  read answers. */
 export function stackStart(root: string, pulls: readonly { readonly number: number }[]): number {
   const chain = pulls.map((pull) => String(pull.number));
   for (let at = chain.length - 1; at > 0; at -= 1) {
@@ -113,21 +84,21 @@ export function stackStart(root: string, pulls: readonly { readonly number: numb
   return 0;
 }
 
-export function postStatus(
+export const postStatus = (
   root: string,
   sha: string,
   { context, state, description, link }: Status,
-): boolean {
-  const fields = form({ state, context, description });
-  const path = api(`statuses/${sha}`);
-  return gh(root, ["api", "-X", "POST", path, ...fields, "--silent", ...form({ target_url: link })]).ok;
-}
+): boolean =>
+  gh(root, [
+    "api",
+    "-X",
+    "POST",
+    api(`statuses/${sha}`),
+    ...form({ state, context, description }),
+    "--silent",
+    ...form({ target_url: link }),
+  ]).ok;
 
-/** The statuses a landing posts, as one board of what each commit and context shows. Each commit's
- *  statuses are read in one GraphQL call (`read`), and a status is posted only where it changes
- *  what its commit shows, so a landing over remembered passes does not post dozens again. `settle`
- *  turns each status the landing left pending into an error, however it ended. Unread, every status
- *  is posted. */
 export function statusBoard(root: string): Board {
   const shown = new Map<string, string>();
   const asked = new Set<string>();
@@ -152,8 +123,18 @@ export function statusBoard(root: string): Board {
     for (const sha of shas) asked.add(sha);
     if (objects.length === 0) return;
     const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${objects.join(" ")} } }`;
-    const args = ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "--jq", SHOWN];
-    const answer = gh(root, [...args, "-f", `query=${query}`]);
+    const answer = gh(root, [
+      "api",
+      "graphql",
+      "-F",
+      "owner={owner}",
+      "-F",
+      "name={repo}",
+      "--jq",
+      SHOWN,
+      "-f",
+      `query=${query}`,
+    ]);
     for (const row of answer.ok ? answer.out.split("\n") : []) {
       const [sha = "", context = "", ...now] = row.split("\t");
       shown.set(`${sha}\t${context}`, now.join("\t"));
@@ -168,9 +149,6 @@ export function statusBoard(root: string): Board {
   return { read, post, settle };
 }
 
-/** The longest chain in `pool` standing on any of `bases`, bottom first, each based on the head of
- *  the one beneath; of two as long, the one through the lower number. `seen` holds the heads
- *  already on the chain, so a loop of bases ends. */
 function longest(pool: readonly Pull[], bases: readonly string[], seen: ReadonlySet<string>): Pull[] {
   let found: Pull[] = [];
   for (const child of pool
@@ -182,8 +160,6 @@ function longest(pool: readonly Pull[], bases: readonly string[], seen: Readonly
   return found;
 }
 
-/** The open pull requests beneath `pull`, bottom first, as a chain is landed: each the one whose head
- *  the one above it is based on. */
 export function beneath(open: readonly Pull[], pull: Pull): Pull[] {
   const byHead = new Map(open.map((each) => [each.headRefName, each]));
   const found: Pull[] = [];
@@ -198,13 +174,6 @@ export function beneath(open: readonly Pull[], pull: Pull): Pull[] {
 export const chainAbove = (open: readonly Pull[], pull: Pull): Pull[] =>
   longest(open, [pull.headRefName], new Set([pull.headRefName]));
 
-/**
- * The stacks, and the pull requests on none: each stack the longest chain left, bottom first,
- * longest first, starting on a base that is no open pull request's head (the trunk, or a branch
- * that has landed). A fork off the middle of a stack is on none, since it cannot land without those
- * beneath it. This is the one reading of the chain of bases; GitHub's native stacks are only
- * checked against it (`stackOf`, `land.ts`).
- */
 export function chains(open: readonly Pull[]): { stacks: Pull[][]; sides: Pull[] } {
   const heads = new Set(open.map((pull) => pull.headRefName));
   const roots = [...new Set(open.map((pull) => pull.baseRefName))].filter((base) => !heads.has(base));
@@ -224,9 +193,6 @@ export function chains(open: readonly Pull[]): { stacks: Pull[][]; sides: Pull[]
 export const stackHolding = (open: readonly Pull[], number: number): Pull[] | undefined =>
   chains(open).stacks.find((line) => line.some((pull) => pull.number === number));
 
-/** The stack `bun run land` lands and `bun run follow` follows, bottom first: of the stacks of two
- *  or more, else of the lone pull requests, the one holding the oldest open pull request; empty
- *  where none is open. Both read it, so they cannot go to different tops. */
 export function firstStack(open: readonly Pull[]): Pull[] {
   const { stacks } = chains(open);
   const stacked = stacks.filter((line) => line.length > 1);
@@ -234,8 +200,6 @@ export function firstStack(open: readonly Pull[]): Pull[] {
   return (stacked.length > 0 ? stacked : stacks).toSorted((a, b) => oldest(a) - oldest(b))[0] ?? [];
 }
 
-/** The highest-numbered top of the open stacks, lone pull requests among them, which
- *  `bun run land -- latest` lands; 0 where none is open. */
 export const latestTop = (open: readonly Pull[]): number =>
   Math.max(0, ...chains(open).stacks.map((line) => line.at(-1)?.number ?? 0));
 
@@ -253,11 +217,9 @@ export const openPulls = (root: string): Pull[] =>
     ]),
   );
 
-/** The importance labels a pull request carries; a landing asks for exactly one. */
 export const ranksOf = (pull: Pull): string[] =>
   pull.labels.map((label) => label.name).filter((name) => /^importance:I[0-3]$/u.test(name));
 
-/** As every reader of the trunk names it. */
 export const trunkHead = (trunk: string): string => `origin/${trunk}^{commit}`;
 
 const said = (pull: Pull) => {
@@ -297,9 +259,6 @@ export function formatStackSummary(pulls: readonly Pull[], branch: string | null
   ];
 }
 
-/** A line for each stack whose bottom stands on a branch that is not the trunk, or misses its head,
- *  naming the one command that replays it, so a pull request standing on a branch that has merged
- *  is seen before `land` is asked to land it. */
 export function offMain(root: string, pulls: readonly Pull[], trunk: string): string[] {
   const head = gitMaybe(root, "rev-parse", "--verify", "-q", trunkHead(trunk));
   if (head === null) return [];
@@ -317,4 +276,44 @@ export function offMain(root: string, pulls: readonly Pull[], trunk: string): st
         `bun .claude/skills/stack-pr/scripts/republish.ts --onto-main ${String(top.number)} --yes`,
     ];
   });
+}
+
+export function doubled(
+  open: readonly Pull[],
+  holds: (head: string, other: string) => boolean,
+): { readonly pull: Pull; readonly repeats: readonly Pull[] }[] {
+  return open.flatMap((pull) => {
+    const below = beneath(open, pull);
+    const repeats = open.filter(
+      (other) =>
+        other !== pull &&
+        !below.includes(other) &&
+        !beneath(open, other).includes(pull) &&
+        holds(pull.headRefOid, other.headRefOid),
+    );
+    return repeats.length === 0 ? [] : [{ pull, repeats }];
+  });
+}
+
+export function doubledLines(
+  root: string,
+  open: readonly Pull[],
+  about: (pull: Pull, repeats: readonly Pull[]) => boolean = () => true,
+): string[] {
+  if (open.length > 0) gitText(root, "fetch", "-q", "origin", ...open.map((pull) => pull.headRefOid));
+  const holds = (head: string, other: string) =>
+    gitMaybe(root, "merge-base", "--is-ancestor", other, head) !== null;
+  return doubled(open, holds)
+    .filter(({ pull, repeats }) => about(pull, repeats))
+    .map(({ pull, repeats }) => {
+      const nearest = repeats.find((one) =>
+        repeats.every((other) => other === one || holds(one.headRefOid, other.headRefOid)),
+      );
+      const named = repeats.map((other) => `#${String(other.number)}`).join(", ");
+      const mend =
+        nearest === undefined
+          ? "split it from those it holds"
+          : `base it on ${nearest.headRefName}, and link its native stack in that order`;
+      return `#${String(pull.number)} (${pull.headRefName}, on ${pull.baseRefName}) repeats the commits of ${named}: ${mend}.`;
+    });
 }

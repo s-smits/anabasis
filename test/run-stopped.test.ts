@@ -1,14 +1,10 @@
-// An investigation refuses a campaign that may still write its log (the operator's rule). A peer's
-// copy is read by the observation its last fetch kept; this machine's by its own processes, never
-// by a stale observation file beside its log.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
-import { stillRunning } from "../tools/runs/diagnosis.ts";
-import { stateOf } from "../tools/runs/state.ts";
+import { stateOf, stillRunning } from "../tools/runs/receipt.ts";
 import type { Run } from "../tools/runs/registry.ts";
 
 let dir = "";
@@ -111,7 +107,6 @@ describe("where a run stands, in one fold every reader shares", () => {
       kind: "stopped",
       pause: { at: at(3), why: "runs pause --after reported" },
     });
-    // A pause left before the launch that went on from it says nothing of how that launch stopped.
     expect(stateOf(log, closed, NOW, 1)).toEqual({ kind: "stopped" });
     expect(stateOf([...log, event(1, "campaign.ended", { ending: "stop" })], closed, NOW)).toEqual({
       kind: "ended",
@@ -126,22 +121,18 @@ describe("where a run stands, in one fold every reader shares", () => {
       wait: { for: "provider", until: NOW + 90 * MINUTE },
     });
     expect(stateOf([provider(5, 90), event(1, "build.started")], writing, NOW).kind).toBe("live");
-    // A wait the launch before this one recorded is that launch's, however its calls run on.
     expect(stateOf([provider(5, 90), ...calls], writing, NOW, 1).kind).toBe("live");
-    // A network wait is recorded before it starts, and stands for its length.
     const network = event(5, "campaign.waited", { for: "network", ms: 10 * MINUTE });
     expect(stateOf([network], writing, NOW)).toMatchObject({
       kind: "waiting",
       wait: { until: NOW + 5 * MINUTE },
     });
-    // A load wait is recorded once it is over, so it stands for nothing.
     expect(stateOf([event(5, "campaign.waited", { load: 9, cores: 4, ms: MINUTE })], writing, NOW).kind).toBe(
       "live",
     );
   });
 
   it("bounds a wait that names no end, and counts quiet from the last event or the end of a wait", () => {
-    // A provider wait with no reset lapses after an hour instead of holding the run as waiting for good.
     const unbounded = event(70, "campaign.waited", { for: "provider" });
     expect(stateOf([unbounded], writing, NOW)).toEqual({ kind: "live", kept: false });
     expect(stateOf([unbounded], writing, NOW + 30 * MINUTE)).toEqual({

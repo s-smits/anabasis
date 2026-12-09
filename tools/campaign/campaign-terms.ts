@@ -1,46 +1,204 @@
-/**
- * What a campaign's command and a live Builder's campaign tools share (`harness-builder.ts`,
- * `campaign-actions.ts`): the command's flags, what a campaign runs by and keeps in its opening,
- * and the flags of each move's command. Nothing here knows who makes a move. A paid campaign needs
- * a Referee before it opens, so no rejection it counts goes unruled.
- */
-import { starterOwed } from "#src/campaign/climb.ts";
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
-import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
-import { supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { comparisonsOf, cutShort, type Plan } from "#src/campaign/state.ts";
+import { starterIn, starterOwed } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
-import { type Opening, openingOf, planOf, SEATS, type Seat, TERMS } from "#src/campaign/opening.ts";
-import type { ControlSignal } from "#src/campaign/signal.ts";
+import {
+  affords,
+  flying,
+  inFlight,
+  type Opening,
+  openingOf,
+  planOf,
+  SEATS,
+  type Seat,
+  TERMS,
+} from "#src/campaign/opening.ts";
+import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
+import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
+import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
+import { comparisonsOf, crashedRun, cutShort, type Plan } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import {
+  append,
+  CALL_KINDS,
+  eachEvent,
+  eventsOf,
+  type LogEvent,
+  read,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
+import {
+  type Cap,
+  evalHeadroom,
+  lastReports,
+  latestBuilt,
+  PATIENCE,
+  referenceOf,
+} from "#src/kernel/reports.ts";
+import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { dirname } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
-import { PACK_OPTIONS, projectOf } from "./campaign.ts";
-import type { Host } from "./host.ts";
-import { PRACTICE, prepareCommand, ungated } from "./prepare.ts";
-import { promoteCommand } from "./promote.ts";
+import { waiting, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
+import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
+import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
+import { runPromote } from "./promote.ts";
 import {
-  type Campaign,
-  COMPARISON_OPTIONS,
   assertKnownReviewer,
+  type Campaign,
   capRead,
+  COMPARISON_OPTIONS,
   knownReviewer,
-  SESSION_OPTIONS,
   type Seated,
+  SESSION_OPTIONS,
   solved,
 } from "./round.ts";
-import { SETTING_OPTIONS } from "./setting.ts";
+
+export interface Host {
+  readonly load: () => number;
+  readonly cores: number;
+  readonly waitMs: number;
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  readonly now?: (() => number) | undefined;
+}
+
+export const HOST: Host = {
+  load: () => loadavg()[0] ?? 0,
+  cores: availableParallelism(),
+  waitMs: 30_000,
+};
+
+const LOOKS = 60;
+const PAUSE_POLL_MS = 5000;
+const NETWORK_WAITS_MS = [60_000, 300_000];
+const NETWORK =
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/;
+const WAITED = "campaign.waited";
+const SCRIPTED_HOST: Host = { load: () => 0, cores: 1, waitMs: 1000 };
+
+function isPaused(log: string, began: number, now: number, wallSeconds: number): boolean {
+  let hasPause = false;
+  eachEvent(
+    log,
+    ({ data }, index) => {
+      if (index >= began && data.word === PAUSE) hasPause = true;
+    },
+    (kind) => kind !== "campaign.word",
+  );
+  return hasPause && paused(read(log), began, now, wallSeconds);
+}
+
+export function gated(
+  {
+    seated,
+    loaded,
+    host = seated === solved ? HOST : SCRIPTED_HOST,
+  }: { readonly seated: Seated; readonly host?: Host | undefined; readonly loaded: boolean },
+  log: string,
+  began = read(log).length,
+): Seated {
+  const clock = host.now ?? Date.now;
+  const pausing = (wallSeconds: number) => isPaused(log, began, clock(), wallSeconds);
+  return (campaign, given) => {
+    const seats = seated(campaign, given);
+    return {
+      ...seats,
+      solve: async (task, harness, kill, comparison) => {
+        kill?.throwIfAborted();
+        if (inFlight(log) > 0 && !affords(log, 1)) {
+          console.log(
+            `a solve of ${task.taskId} waits for the campaign's reserve while others are in flight`,
+          );
+        }
+        let [looks, load, ms] = [0, 0, 0];
+        for (;;) {
+          const [now, flown] = [loaded || looks >= LOOKS ? 0 : host.load(), inFlight(log)];
+          const full =
+            flown >= campaign.limits.concurrency ||
+            (flown > 0 && !affords(log, 1)) ||
+            pausing(campaign.limits.wallSeconds);
+          if (kill?.aborted === true || (now <= host.cores && !full)) break;
+          if (now > host.cores && (looks += 1) === 1) {
+            load = now;
+            console.log(
+              `the host's load is ${load.toFixed(1)} on ${String(host.cores)} cores: a solve of ${task.taskId} waits until it is at or under them, at most half an hour, or pass --loaded`,
+            );
+          }
+          const slept = clock();
+          await waiting(host.waitMs, kill, host.sleep);
+          if (now > host.cores) ms += clock() - slept;
+        }
+        if (looks > 0) {
+          append(log, WAITED, {
+            task: task.taskId,
+            harness: harness.digest,
+            ...keyIfDefined("comparison", comparison),
+            load,
+            cores: host.cores,
+            ms,
+          });
+        }
+        kill?.throwIfAborted();
+        return flying(log, () => seats.solve(task, harness, kill, comparison));
+      },
+    };
+  };
+}
+
+export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
+  const events = read(log, CALL_KINDS);
+  const { count, crash } = crashedRun(events);
+  if ((await waitOut(log, crash, host.sleep)) || crash === null || !NETWORK.test(crash)) return;
+  if (count === 0 || count >= CRASHES_IN_A_ROW) return;
+  const ended = events.findLastIndex(
+    ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
+  );
+  if (events.slice(ended + 1).some(({ kind, data }) => kind === WAITED && data.for === "network")) return;
+  const ms = NETWORK_WAITS_MS[Math.min(count, NETWORK_WAITS_MS.length) - 1] ?? 0;
+  console.log(
+    `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
+  );
+  append(log, WAITED, { for: "network", ms });
+  await waiting(ms, undefined, host.sleep);
+}
+
+export function checkAblationPause(log: string, values: Pick<Values, "ablation">): string | null {
+  if (!values.ablation) return null;
+  const why = ablationPause(read(log));
+  if (why === null) return null;
+  append(log, "campaign.word", { word: PAUSE, why, after: ABLATION_AFTER });
+  console.log(`pausing on ${why}`);
+  return why;
+}
+
+export async function waitPaused(
+  log: string,
+  began: number,
+  wallSeconds: number,
+  options: {
+    readonly host?: Host | undefined;
+    readonly signal?: AbortSignal | undefined;
+    readonly within?: (<T>(work: () => Promise<T>) => Promise<T>) | undefined;
+  } = {},
+): Promise<boolean> {
+  const { host = HOST, signal, within = (work) => work() } = options;
+  const waitMs = Math.min(host.waitMs, PAUSE_POLL_MS);
+  const clock = host.now ?? Date.now;
+  const shouldWait = () => signal?.aborted !== true && isPaused(log, began, clock(), wallSeconds);
+  let waited = false;
+  while (shouldWait()) {
+    waited = true;
+    await within(() => waiting(waitMs, signal, host.sleep));
+  }
+  return waited;
+}
 
 export interface Seats {
   readonly seated: Seated;
@@ -48,7 +206,7 @@ export interface Seats {
   readonly draft?: Session<"draft"> | undefined;
   readonly audit?: DraftAuditor | null | undefined;
   readonly host?: Host | undefined;
-  readonly prepare?: typeof prepareCommand | undefined;
+  readonly prepare?: typeof runPrepare | undefined;
   readonly unreviewed?: boolean | undefined;
 }
 
@@ -59,103 +217,85 @@ export interface Turn {
   readonly values: Values;
   readonly seats: Seats;
   readonly held: Seated;
+  readonly campaign: Campaign | null;
 }
 
 export type Values = ReturnType<typeof flagsOf>;
 
-type TurnSource = Pick<Turn, "values" | "opening" | "seats" | "held"> & {
+type TurnSource = Pick<Turn, "values" | "opening" | "seats" | "held" | "campaign"> & {
   readonly log: string;
-  readonly campaign: Campaign | null;
 };
 
-const OPTIONS = {
-  ...PACK_OPTIONS,
-  project: { type: "string" },
-  prompt: { type: "string" },
-  "prompt-file": { type: "string" },
-  budget: { type: "string" },
-  reserve: { type: "string" },
-  patience: { type: "string" },
-  builder: SESSION_OPTIONS.builder,
-  "builder-effort": { type: "string" },
-  examiner: { type: "string" },
-  "examiner-effort": { type: "string" },
-  reviewer: COMPARISON_OPTIONS.reviewer,
-  "reviewer-effort": { type: "string" },
-  solver: SETTING_OPTIONS.solver,
-  "solver-effort": SETTING_OPTIONS["solver-effort"],
-  "solver-window": SETTING_OPTIONS["solver-window"],
-  "solve-minutes": SETTING_OPTIONS["solve-minutes"],
-  "solve-model-turns": SETTING_OPTIONS["solve-model-turns"],
-  target: COMPARISON_OPTIONS.target,
-  solves: SETTING_OPTIONS.solves,
-  level: { type: "string" },
-  minutes: { type: "string" },
-  turns: { type: "string" },
-  practice: { type: "string" },
-  admit: { type: "string" },
-  promotions: { type: "string" },
-  moves: { type: "string" },
-  handover: { type: "string" },
-  loaded: { type: "boolean", default: false },
-  "dry-run": { type: "boolean", default: false },
-  hitl: { type: "boolean" },
-  revise: { type: "boolean" },
-  "past-stop": COMPARISON_OPTIONS["past-stop"],
-} as const;
 const DEFAULTS = { reserve: COMPARISON_OPTIONS.reserve.default, effort: "high" } as const;
-/**
- * The one list of the command's flags, printed by `--help` (`flagsHelp`) and typed by `OPTIONS`, so
- * no flag is added without its line. A term the opening keeps (`TERMS`, `src/campaign/opening.ts`)
- * holds once named, and a later run that names nothing runs by the record.
- */
-const EXPLAINED: Readonly<Record<keyof typeof OPTIONS, string>> = {
-  name: "the campaign, and its folder .ana/d2/<name>; required",
-  project: "the project the campaign is filed under; required at its opening, kept after",
-  prompt: "the operator's prompt, for a campaign whose Examiner drafts its exam",
-  "prompt-file": "the operator's prompt, read from a file (see --prompt)",
-  budget: "the campaign's total in dollars; each move's cap is what is left of it",
-  reserve: `what one solve is held at, in dollars; the campaign ends when less is left (${DEFAULTS.reserve})`,
-  patience: `improvement patience (moves without a gain) and supply patience (readings without room) (${String(PATIENCE)})`,
-  builder: "the Builder's model",
-  "builder-effort": "the Builder's effort",
-  examiner: "the Examiner's model",
-  "examiner-effort": "the Examiner's effort",
-  reviewer: "the Referee's model; a paid campaign needs one",
-  "reviewer-effort": "the Referee's effort",
-  solver: "the solver's model: part of the setting, fixed once recorded",
-  "solver-effort": "the solver's effort (setting)",
-  "solver-window": "the context at which the solver compacts, in tokens (setting)",
-  "solve-minutes": "a solve's deadline in minutes (setting)",
-  "solve-model-turns": "a solve's model turn limit (setting)",
-  target: "frontier tasks a comparison scores (setting; 24)",
-  solves: "rollouts per arm on each scored task (setting; 2)",
-  level: "the step test's level: one reading at or under it promotes (0.02)",
-  minutes: "a Builder conversation's deadline in minutes of its own time (1440)",
-  turns: "a Builder conversation's session turn limit (300)",
-  practice: "practice tasks released after each reading or promotion, at most half of what is held",
-  admit:
+const STR = { type: "string" } as const;
+const BOOL = { type: "boolean", default: false } as const;
+
+const FLAG_SPECS = {
+  name: [PACK_OPTIONS.name, "the campaign, and its folder .ana/d2/<name>; required"],
+  project: [STR, "the project the campaign is filed under; required at its opening, kept after"],
+  prompt: [STR, "the operator's prompt, for a campaign whose Examiner drafts its exam"],
+  "prompt-file": [STR, "the operator's prompt, read from a file (see --prompt)"],
+  budget: [STR, "the campaign's total in dollars; each move's cap is what is left of it"],
+  reserve: [
+    STR,
+    `what one solve is held at, in dollars; the campaign ends when less is left (${DEFAULTS.reserve})`,
+  ],
+  patience: [
+    STR,
+    `improvement patience (moves without a gain) and supply patience (readings without room) (${String(PATIENCE)})`,
+  ],
+  builder: [SESSION_OPTIONS.builder, "the Builder's model"],
+  "builder-effort": [STR, "the Builder's effort"],
+  examiner: [STR, "the Examiner's model"],
+  "examiner-effort": [STR, "the Examiner's effort"],
+  reviewer: [COMPARISON_OPTIONS.reviewer, "the Referee's model; a paid campaign needs one"],
+  "reviewer-effort": [STR, "the Referee's effort"],
+  solver: [SETTING_OPTIONS.solver, "the solver's model: part of the setting, fixed once recorded"],
+  "solver-effort": [SETTING_OPTIONS["solver-effort"], "the solver's effort (setting)"],
+  "solver-window": [
+    SETTING_OPTIONS["solver-window"],
+    "the context at which the solver compacts, in tokens (setting)",
+  ],
+  "solve-minutes": [SETTING_OPTIONS["solve-minutes"], "a solve's deadline in minutes (setting)"],
+  "solve-model-turns": [SETTING_OPTIONS["solve-model-turns"], "a solve's model turn limit (setting)"],
+  target: [COMPARISON_OPTIONS.target, `frontier tasks a comparison scores (setting; ${String(SIZE.tasks)})`],
+  solves: [SETTING_OPTIONS.solves, "rollouts per arm on each scored task (setting; 2)"],
+  level: [STR, "the step test's level: one reading at or under it promotes (0.02)"],
+  minutes: [STR, "a Builder conversation's deadline in minutes of its own time (1440)"],
+  turns: [STR, "a Builder conversation's session turn limit (300)"],
+  practice: [STR, "practice tasks released after each reading or promotion, at most half of what is held"],
+  admit: [
+    STR,
     "author-computed checks admitted by name under --hitl (judged items use tools/eval/accept.ts --admit-judge)",
-  promotions: "the promotions after which the campaign ends on the operator's word; none to lift it (none)",
-  moves: "the most campaign moves this run makes",
-  handover: "a directory, outside the repository, to write what the campaign hands over at its end",
-  loaded: "start solves without waiting for the host's load",
-  "dry-run": "print the table's advice and make no move",
-  hitl: "the operator in the loop: freezing, admitting and promoting wait for the operator's word; kept until --no-hitl",
-  revise: "allow mid-campaign exam revisions via revise_exam (default on; --no-revise disables)",
-  "past-stop": "the operator's reason to go on past the stop rule, logged",
-};
+  ],
+  promotions: [
+    STR,
+    "the promotions after which the campaign ends on the operator's word; none to lift it (none)",
+  ],
+  moves: [STR, "the most campaign moves this run makes"],
+  handover: [STR, "a directory, outside the repository, to write what the campaign hands over at its end"],
+  loaded: [BOOL, "start solves without waiting for the host's load"],
+  ablation: [BOOL, "pause cleanly once the campaign reaches 2 confirmed promotions or 4 comparisons"],
+  "dry-run": [BOOL, "print the table's advice and make no move"],
+  hitl: [
+    { type: "boolean" } as const,
+    "the operator in the loop: freezing, admitting and promoting wait for the operator's word; kept until --no-hitl",
+  ],
+  "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
+} as const;
+
+type FlagOptions = { [K in keyof typeof FLAG_SPECS]: (typeof FLAG_SPECS)[K][0] };
+// SAFETY: every key of `FLAG_SPECS` carries its `parseArgs` option spec at index 0.
+const OPTIONS = Object.fromEntries(
+  Object.entries(FLAG_SPECS).map(([name, [spec]]) => [name, spec]),
+) as FlagOptions;
 
 const OPENED = "campaign.opened";
 export const MOVED = "campaign.move";
-/** The Builder conversations in a row that make no campaign move before a campaign ends: a climb is
- *  never met, so three conversations without a move are its block, as a Codex goal is blocked once
- *  the same blocker has held for three turns. */
 export const IDLE = 3;
+export const LED = "led";
+export const CHOSE = "the Builder's own move in its campaign conversation";
 const SCRIPTED = "claude/claude-opus-5-5";
-
-export const flag = (name: string, value: string | undefined): string[] =>
-  value === undefined ? [] : [`--${name}`, value];
 
 export const moved = (
   log: string,
@@ -163,53 +303,43 @@ export const moved = (
   named: JsonObject = {},
 ) => append(log, MOVED, { move, code, why, ...named });
 
-export const prepared = (
-  { seats, values }: Pick<Turn, "seats" | "values">,
-  practice: string | undefined,
-  heldBack?: Parameters<typeof prepareCommand>[1],
-): Promise<number> =>
-  (seats.prepare ?? prepareCommand)(
-    [...packOf(values), ...flag("practice", practice), ...flag("level", values.level)],
+export async function prepared(
+  { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
+  practice: number | undefined,
+  heldBack?: (events: readonly LogEvent[]) => boolean,
+): Promise<number> {
+  return (seats.prepare ?? runPrepare)({
+    campaign: campaign ?? (await openCampaign(packNamed(values))),
+    practice: practice ?? PRACTICE,
+    level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
     heldBack,
-  );
+  });
+}
 
 export const awaitsOperator = (name: string, harness: string): string =>
   `under --hitl a promotion is the operator's word: bun tools/campaign/promote.ts --name ${name} --harness ${harness} --yes, or run this command with --no-hitl`;
 
 export async function promoteMade(
   log: string,
-  name: string | undefined,
   owed: Extract<ScheduledAction, { move: "promote" }>,
 ): Promise<void> {
   moved(log, owed, { harness: owed.harness });
-  await promoteCommand([...flag("name", name), "--harness", owed.harness, "--yes"]);
+  await runPromote(log, owed.harness, "record");
 }
 
 export function revertMade(log: string, owed: Extract<ScheduledAction, { move: "revert" }>): void {
   const from = referenceOf(read(log, TRACE_KINDS)) ?? "starter";
   moved(log, owed, { harness: owed.harness });
-  append(log, "harness.reverted", {
-    harness: owed.harness,
-    from,
-    reason: owed.why,
-  });
+  append(log, "harness.reverted", { harness: owed.harness, from, reason: owed.why });
 }
 
 export const flagsOf = (args: readonly string[]) =>
   parseArgs({ args: [...args], options: OPTIONS, allowNegative: true }).values;
 
 export function flagsHelp(): string {
-  const wide = Math.max(...Object.keys(EXPLAINED).map((named) => named.length));
-  return Object.entries(EXPLAINED)
-    .map(([named, said]) => `  --${named.padEnd(wide)}  ${said}`)
-    .join("\n");
-}
-
-function promptOf(values: Values, was: Opening | null): string | null {
-  const file = values["prompt-file"];
-  const given = (values.prompt ?? (file === undefined ? undefined : readFileSync(file, "utf8")))?.trim();
-  if (given === "") throw new Error("the prompt is empty");
-  return given ?? was?.prompt ?? null;
+  const entries = Object.entries(FLAG_SPECS);
+  const wide = Math.max(...entries.map(([named]) => named.length));
+  return entries.map(([named, [, said]]) => `  --${named.padEnd(wide)}  ${said}`).join("\n");
 }
 
 const counted = (count: number, what: string): void => {
@@ -225,74 +355,29 @@ const seatOf = (
   return named === undefined ? null : { model: named, effort: effort ?? kept?.effort ?? DEFAULTS.effort };
 };
 
-/** Merges move terms from flags and the prior opening, refusing any `--level` change after a
- *  comparison starts. */
-function resolveTerms(events: readonly LogEvent[], was: Opening | null, values: Values): Opening["terms"] {
-  const began = events.findLast(({ kind, data }) => kind === STARTED && isNumber(data.level))?.data.level;
-  if (isNumber(began) && values.level !== undefined && Number(values.level) !== began) {
-    throw new Error(
-      `--level ${values.level}: the campaign's comparisons began at level ${String(began)}, and a term is never moved after a result. Drop the flag; another level is another campaign`,
-    );
-  }
-  return {
-    level: COMPARISON_OPTIONS.level.default,
-    ...was?.terms,
-    ...Object.fromEntries(
-      TERMS.flatMap((term) => (values[term] === undefined ? [] : [[term, values[term]]])),
-    ),
-    ...keyIfDefined("level", isNumber(began) ? String(began) : undefined),
-  };
-}
-
-function validateOpening(
-  opening: Opening,
-  values: Values,
-  seats: "paid" | "scripted",
-  events: readonly LogEvent[],
-): void {
-  if (seats === "paid") {
-    const reviewer = opening.seats.reviewer;
-    if (reviewer === null) {
-      throw new Error("name --reviewer: a paid campaign needs a Referee to rule its rejections");
-    }
-    if (frozenChecker(events) !== null && hasJudge(draftOf(events)?.objective)) {
-      assertKnownReviewer(reviewer.model);
-    }
-  }
-  counted(
-    opening.patience,
-    `--patience ${String(values.patience)}: the moves without a gain the campaign bears in a row`,
-  );
-  const cap = opening.terms.promotions;
-  if (cap !== undefined && cap !== "none") {
-    counted(Number(cap), `--promotions ${cap}: the promotions before the campaign ends`);
-  }
-}
-
-function resolveBudget(
+function resolvePrompt(
   values: Values,
   was: Opening | null,
-  seats: "paid" | "scripted",
-  heard: readonly ControlSignal[],
-): Opening["budget"] {
-  const dollars = heard.at(-1)?.dollars ?? values.budget ?? was?.budget?.dollars;
-  if (seats === "paid" && values.budget === undefined && was?.budget == null) {
-    throw new Error(
-      "name --budget, the dollars this campaign may bill in all: each move is held to what is left of it, and the campaign ends where less is left than one solve is held at",
-    );
-  }
-  const reserve = values.reserve ?? String(was?.budget?.reserve ?? DEFAULTS.reserve);
-  return dollars === undefined ? null : capRead(String(dollars), reserve);
-}
-
-function persistOpening(
   log: string,
   events: readonly LogEvent[],
-  opening: Opening,
-  mode: "write" | "dry-run",
-  heard: readonly ControlSignal[],
-): void {
-  const record: JsonObject = {
+): string {
+  const file = values["prompt-file"];
+  const given = (values.prompt ?? (file === undefined ? undefined : readFileSync(file, "utf8")))?.trim();
+  if (given === "") throw new Error("the prompt is empty");
+  const prompt = given ?? was?.prompt ?? null;
+  if (prompt === null) {
+    throw new Error(`give the prompt the campaign opens from with --prompt: ${log} holds none`);
+  }
+  if (was !== null && was.prompt !== prompt && draftOf(events) !== null) {
+    throw new Error(
+      "the campaign's exam was drafted from another prompt than this command gives: a prompt names one campaign, and another takes a name of its own",
+    );
+  }
+  return prompt;
+}
+
+function openingRecord(opening: Opening): JsonObject {
+  return {
     project: opening.project,
     budget: opening.budget === null ? null : { ...opening.budget },
     patience: opening.patience,
@@ -301,22 +386,10 @@ function persistOpening(
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
-    ...keyIfDefined("revise", opening.revise ? undefined : false),
-    ...keyIfDefined(
-      "parent",
-      opening.parent === null ? undefined : parseJsonAs<JsonObject>(capturedJsonStringify(opening.parent)),
-    ),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
     terms: { ...opening.terms },
   };
-  const { answers: _heard, led: _led, ...kept } = events.findLast(({ kind }) => kind === OPENED)?.data ?? {};
-  if (mode === "dry-run" || (heard.length === 0 && sameJsonValue(kept, record))) return;
-  mkdirSync(dirname(log), { recursive: true });
-  append(log, OPENED, {
-    ...record,
-    ...keyIfDefined("answers", heard.length === 0 ? undefined : heard.map(({ at }) => at)),
-  });
 }
 
 export function opened(
@@ -327,11 +400,17 @@ export function opened(
 ): Opening {
   const events = read(log, CALL_KINDS);
   const was = openingOf(events);
-  const budget = resolveBudget(values, was, seats, heard);
-  const prompt = promptOf(values, was);
-  if (prompt === null) {
-    throw new Error(`give the prompt the campaign opens from with --prompt: ${log} holds none`);
+  const dollars = heard.at(-1)?.dollars ?? values.budget ?? was?.budget?.dollars;
+  if (seats === "paid" && values.budget === undefined && was?.budget == null) {
+    throw new Error(
+      "name --budget, the dollars this campaign may bill in all: each move is held to what is left of it, and the campaign ends where less is left than one solve is held at",
+    );
   }
+  const budget =
+    dollars === undefined
+      ? null
+      : capRead(String(dollars), values.reserve ?? String(was?.budget?.reserve ?? DEFAULTS.reserve));
+  const prompt = resolvePrompt(values, was, log, events);
   const solver = seatOf(
     values.solver,
     values.solver === undefined ? undefined : values["solver-effort"],
@@ -342,18 +421,18 @@ export function opened(
       "name --solver: a campaign that opens from a prompt has no record to take its solver from",
     );
   }
-  if (was !== null && was.prompt !== prompt && draftOf(events) !== null) {
-    throw new Error(
-      "the campaign's exam was drafted from another prompt than this command gives: a prompt names one campaign, and another takes a name of its own",
-    );
-  }
   const resolvedSeats: Opening["seats"] = {
     builder: seatOf(values.builder, values["builder-effort"], was?.seats.builder),
     examiner: seatOf(values.examiner, values["examiner-effort"], was?.seats.examiner),
     reviewer: seatOf(values.reviewer, values["reviewer-effort"], was?.seats.reviewer),
   };
+  const began = events.findLast(({ kind, data }) => kind === STARTED && isNumber(data.level))?.data.level;
+  if (isNumber(began) && values.level !== undefined && Number(values.level) !== began) {
+    throw new Error(
+      `--level ${values.level}: the campaign's comparisons began at level ${String(began)}, and a term is never moved after a result. Drop the flag; another level is another campaign`,
+    );
+  }
   const attended = values.hitl ?? was?.attended ?? false;
-  const revise = values.revise ?? was?.revise ?? true;
   const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
   const opening: Opening = {
     project: projectOf(log, values.project, was),
@@ -362,14 +441,42 @@ export function opened(
     seats: resolvedSeats,
     attended,
     judged,
-    revise,
-    parent: was?.parent ?? null,
     prompt,
     solver,
-    terms: resolveTerms(events, was, values),
+    terms: {
+      level: COMPARISON_OPTIONS.level.default,
+      ...was?.terms,
+      ...Object.fromEntries(
+        TERMS.flatMap((term) => (values[term] === undefined ? [] : [[term, values[term]]])),
+      ),
+      ...keyIfDefined("level", isNumber(began) ? String(began) : undefined),
+    },
   };
-  validateOpening(opening, values, seats, events);
-  persistOpening(log, events, opening, values["dry-run"] ? "dry-run" : "write", heard);
+  if (seats === "paid") {
+    if (resolvedSeats.reviewer === null) {
+      throw new Error("name --reviewer: a paid campaign needs a Referee to rule its rejections");
+    }
+    if (frozenChecker(events) !== null && hasJudge(draftOf(events)?.objective)) {
+      assertKnownReviewer(resolvedSeats.reviewer.model);
+    }
+  }
+  counted(
+    opening.patience,
+    `--patience ${String(values.patience)}: the moves without a gain the campaign bears in a row`,
+  );
+  const cap = opening.terms.promotions;
+  if (cap !== undefined && cap !== "none") {
+    counted(Number(cap), `--promotions ${cap}: the promotions before the campaign ends`);
+  }
+  const record = openingRecord(opening);
+  const { answers: _heard, led: _led, ...kept } = events.findLast(({ kind }) => kind === OPENED)?.data ?? {};
+  if (!values["dry-run"] && (heard.length > 0 || !sameJsonValue(kept, record))) {
+    mkdirSync(dirname(log), { recursive: true });
+    append(log, OPENED, {
+      ...record,
+      ...keyIfDefined("answers", heard.length === 0 ? undefined : heard.map(({ at }) => at)),
+    });
+  }
   return opening;
 }
 
@@ -391,73 +498,53 @@ export function nextId(events: readonly LogEvent[], prefix: string): string {
   const taken = events.flatMap(({ data }) => {
     const id = isString(data.session) && data.session.startsWith(`${prefix}-`) ? data.session : "";
     const nth = Number(id.slice(prefix.length + 1));
-    return id !== "" && Number.isInteger(nth) ? [nth] : [];
+    return Number.isInteger(nth) ? [nth] : [];
   });
   return `${prefix}-${String(Math.max(0, ...taken) + 1)}`;
 }
 
-function termsOf(events: readonly LogEvent[], id: string): string[] {
-  const start = startOf(events, id) ?? {};
-  const cap = asRecord(start.cap);
-  return [
-    ...flag("level", isNumber(start.level) ? String(start.level) : undefined),
-    ...flag("cap", isNumber(cap?.dollars) ? String(cap.dollars) : undefined),
-    ...flag("reserve", isNumber(cap?.reserve) ? String(cap.reserve) : undefined),
-    ...flag("predict", isString(start.prediction) ? start.prediction : undefined),
-  ];
-}
-
-export const packOf = ({ name }: Values): string[] => flag("name", name);
-
-export function sharedOf({ plan, opening, values, seats }: Turn) {
-  const reviewer = seats.unreviewed === true ? null : opening.seats.reviewer;
+export function sharedOf({ plan, opening, values, seats }: Turn): {
+  readonly cap: Cap | undefined;
+  readonly reviewer: Seat | null;
+  readonly pastStop: string | undefined;
+} {
   return {
     cap:
       plan.left == null
-        ? []
-        : ["--cap", plan.left.dollars.toFixed(2), "--reserve", String(plan.left.reserve)],
-    reviewer: reviewer === null ? [] : ["--reviewer", reviewer.model, "--reviewer-effort", reviewer.effort],
-    pastStop: flag("past-stop", values["past-stop"]),
+        ? undefined
+        : { dollars: Number(plan.left.dollars.toFixed(2)), reserve: plan.left.reserve },
+    reviewer: seats.unreviewed === true ? null : opening.seats.reviewer,
+    pastStop: values["past-stop"],
   };
 }
 
 export function examinerRun(turn: Turn, session: string, kind: "draft" | "write") {
-  const { opening, values, seats } = turn;
-  const { examiner } = opening.seats;
-  if (seats.seated === solved && examiner === null) {
+  const { examiner } = turn.opening.seats;
+  if (turn.seats.seated === solved && examiner === null) {
     throw new Error("name --examiner: the campaign needs an Examiner session");
   }
-  const seat = [
-    "--session",
-    session,
-    "--examiner",
-    examiner?.model ?? SCRIPTED,
-    "--examiner-effort",
-    examiner?.effort ?? DEFAULTS.effort,
-  ];
-  const wanting = tasksToAskFor(turn.events, turn.plan);
-  const tasks = wanting > 0 ? String(wanting) : undefined;
-  const reviewer = kind === "write" ? sharedOf(turn).reviewer : [];
-  const repairing = lastReports(turn.events).at(-1)?.data.reading === "check-defects";
-  const fixed = !opening.revise || (starterOwed(turn.events) && !repairing);
   return {
-    args: [
-      ...packOf(values),
-      ...seat,
-      ...reviewer,
-      ...(kind === "write" && fixed ? ["--no-revise"] : []),
-      ...(kind === "draft" ? [] : flag("tasks", tasks)),
-    ],
-    tasks,
+    session,
+    examiner: { model: examiner?.model ?? SCRIPTED, effort: examiner?.effort ?? DEFAULTS.effort },
+    tasks: kind === "draft" ? undefined : tasksToAskFor(turn.events, turn.plan),
   };
 }
 
-export const LED = "led";
-export const CHOSE = "the Builder's own move in its campaign conversation";
-
 type CompareMove = Extract<ScheduledAction, { move: "compare" }>;
 
-interface ComparisonChoice {
+export const readAgainst = (events: readonly LogEvent[], fresh: string, reference: string): boolean =>
+  comparisonsOf(events).some((each) => each.fresh === fresh && each.old === reference);
+
+export function headroomStatus(
+  events: readonly LogEvent[],
+  reference = referenceOf(events) ?? starterIn(events),
+): "none" | "too-hard" | "room" {
+  const last = lastReports(events).findLast(({ data }) => data.old === reference || data.fresh === reference);
+  if (last === undefined) return "room";
+  return evalHeadroom(last.data, last.data.old === reference ? "old" : "fresh");
+}
+
+export function selectComparison(input: {
   readonly events: readonly LogEvent[];
   readonly plan: Plan;
   readonly decided: ScheduledAction;
@@ -466,18 +553,21 @@ interface ComparisonChoice {
   readonly contractHash: () => string;
   readonly hasExaminer: boolean;
   readonly examiningSession: string | null;
-}
-
-export const readAgainst = (events: readonly LogEvent[], fresh: string, reference: string): boolean =>
-  comparisonsOf(events).some((each) => each.fresh === fresh && each.old === reference);
-
-export function selectComparison(
-  input: ComparisonChoice,
-):
+}):
   | { readonly move: CompareMove; readonly froze?: string; readonly note: string }
-  | { readonly refused: string } {
+  | { readonly refused: string; readonly needsTasks?: true } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
+  if (starterOwed(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
+    const nextStep =
+      examiningSession === null
+        ? "Call examine to write more post-promotion tasks before comparing."
+        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing.`;
+    return {
+      refused: `The promoted reference still owes a starter comparison before another candidate can be compared. ${nextStep}`,
+      needsTasks: true,
+    };
+  }
   if (working === reference) {
     return decided.move === "compare"
       ? {
@@ -500,16 +590,26 @@ export function selectComparison(
       refused: `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`,
     };
   }
-  const canExamine = hasExaminer && supplyRun(events, plan) < plan.patience;
-  if (canExamine) {
+  if (hasExaminer && supplyRun(events, plan) < plan.patience) {
+    const nextStep =
+      examiningSession === null
+        ? "Call examine to hold out fresh tasks before comparing another candidate."
+        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing another candidate.`;
+    if (decided.move === "examine" && decided.code === "no-room") {
+      const room = headroomStatus(events, reference);
+      if (room !== "room") {
+        const why =
+          room === "too-hard"
+            ? "The last comparison produced no valid answer on either harness."
+            : "The last comparison left too little scoring headroom for the reference harness.";
+        return { refused: `${why} ${nextStep}`, needsTasks: true };
+      }
+    }
     const repeat = frontierOverlap(events, plan.wanted.target, input.contractHash(), reference);
     if (repeat !== null && repeat.ratio >= OVERLAP_LIMIT) {
-      const nextStep =
-        examiningSession === null
-          ? "Call examine to hold out fresh tasks before comparing another candidate."
-          : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing another candidate.`;
       return {
         refused: `This comparison would draw ${String(repeat.overlap)} of ${String(repeat.total)} frontier tasks (${String(Math.round(repeat.ratio * 100))}%) already scored in comparison ${repeat.priorSession}. ${nextStep}`,
+        needsTasks: true,
       };
     }
   }
@@ -522,29 +622,44 @@ export function selectComparison(
 
 export function comparisonOf(decided: CompareMove, turn: Turn) {
   const { events, values } = turn;
-  const { cap, reviewer, pastStop } = sharedOf(turn);
+  const { cap: sharedCap, reviewer, pastStop } = sharedOf(turn);
   const session = decided.id ?? nextId(events, "g");
-  const terms =
-    decided.id === undefined ? [...flag("level", values.level), ...cap] : termsOf(events, decided.id);
+  const start = decided.id === undefined ? null : (startOf(events, decided.id) ?? {});
+  const startCap = asRecord(start?.cap);
+  const level =
+    start !== null && isNumber(start.level)
+      ? start.level
+      : Number(values.level ?? COMPARISON_OPTIONS.level.default);
+  const cap: Cap | undefined =
+    start === null
+      ? sharedCap
+      : isNumber(startCap?.dollars) && isNumber(startCap?.reserve)
+        ? { dollars: startCap.dollars, reserve: startCap.reserve }
+        : undefined;
+  const predict = start !== null && isString(start.prediction) ? start.prediction : undefined;
   return {
     session,
-    args: [
-      ...packOf(values),
-      "--id",
+    id: session,
+    fresh: decided.fresh,
+    reference: decided.reference,
+    level,
+    defects: Number(COMPARISON_OPTIONS.defects.default),
+    cap,
+    reviewer,
+    predict,
+    pastStop,
+    moved: {
       session,
-      "--new",
-      decided.fresh,
-      "--reference",
-      decided.reference,
-      ...terms,
-      ...reviewer,
-      ...pastStop,
-    ],
+      reference: decided.reference,
+      fresh: decided.fresh,
+      level,
+      ...keyIfDefined("cap", cap === undefined ? undefined : { dollars: cap.dollars, reserve: cap.reserve }),
+      ...keyIfDefined("predict", predict),
+    } satisfies JsonObject,
   };
 }
 
-export function turnOf(source: TurnSource): Turn {
-  const { log, values, opening, seats, held, campaign } = source;
+export function turnOf({ log, values, opening, seats, held, campaign }: TurnSource): Turn {
   const events = read(log);
   return {
     events,
@@ -552,6 +667,7 @@ export function turnOf(source: TurnSource): Turn {
     values,
     seats,
     held,
+    campaign,
     plan: planOf(
       events,
       {
@@ -559,7 +675,6 @@ export function turnOf(source: TurnSource): Turn {
         level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
         target: values.target === undefined ? undefined : Number(values.target),
         pastStop: values["past-stop"],
-        // The checks `--admit` names, each the operator's word.
         admits: (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),
         practice: values.practice === undefined ? PRACTICE : Number(values.practice),
       },

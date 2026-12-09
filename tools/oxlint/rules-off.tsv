@@ -1,6 +1,6 @@
 rule	files	sites	status	reason
 eslint/capitalized-comments	*	1654	off	Most of its sites open with an identifier, a path or a quoted value, whose case is not the comment's to change.
-eslint/complexity	*	47	off	tools/loc/source-policy.ts owns a function's size and the reduce-complexity skill measures branches on a diff; a branch count of 20 decides nothing either reads.
+eslint/complexity	*	47	off	tools/loc/source-policy.ts owns a function's size and the simplify skill measures branches on a diff; a branch count of 20 decides nothing either reads.
 eslint/default-case	*	1	off	A `default` in a switch over a union stops `typescript/switch-exhaustiveness-check` from reporting a missing case, and its one site in src/campaign/move.ts is exhaustive.
 eslint/id-denylist	*	0	off	It checks nothing without a list of names, and the tree has none to forbid.
 eslint/id-length	*	759	off	Its sites are `a` and `b` in comparators, `x` in coordinates and `at` for indices, where a longer name says less.

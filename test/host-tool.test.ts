@@ -17,8 +17,6 @@ describe("hostTool", () => {
     mkdirSync(fakeDir, { recursive: true });
     const fake = join(fakeDir, "git");
     writeFileSync(fake, "#!/bin/sh\nexit 0\n");
-    // A fresh process: the suite's workers share one global across files, so an earlier file asking for
-    // git has already fixed the cached answer.
     const child = Bun.spawn({
       cmd: [
         runtimeProcess.execPath,
@@ -42,8 +40,6 @@ describe("hostTool", () => {
   it.skipIf(runtimeProcess.platform !== "darwin")(
     "takes a tool from wherever the developer directory holds it, and keeps the shim where it holds none",
     () => {
-      // A full Xcode keeps nm in usr/bin and otool only in its default toolchain, which the GitHub
-      // macOS runner selects.
       const developer = join(
         tmpdir(),
         `ana-hosttool-xcode-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -56,8 +52,6 @@ describe("hostTool", () => {
       writeFileSync(join(usrBin, "nm"), "#!/bin/sh\nexit 0\n");
       writeFileSync(join(toolchain, "otool"), "#!/bin/sh\nexit 0\n");
       expect(existsSync("/usr/bin/lipo")).toBe(true);
-      // A spawn without `env` passes the environment the process started with, so xcode-select
-      // sees DEVELOPER_DIR only in a child started with it.
       const child = Bun.spawnSync({
         cmd: [
           runtimeProcess.execPath,

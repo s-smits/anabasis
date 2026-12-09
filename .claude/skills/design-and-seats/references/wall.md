@@ -10,8 +10,10 @@ The information wall is what ensures that a promoted step reflects out-of-sample
 Practice tasks form the Builder's training set and are exposed in full except for the verifier's
 objective measures, which may depend on hidden values: a valid answer's measure is reported only as a
 coarse band of the gain a comparison would read over the author's best recorded answer (`bandOf`,
-`src/builder/tools.ts`), because exact four-digit measures allowed a Builder to solve for a task's
-hidden values and fit its harness to them. Two answers crafted to straddle a band boundary can still
+`src/builder/tools.ts`) and as a zero-raw-value paired sign/tally against the reference harness's
+practice solves (`pairedSummary`), because exact four-digit measures allowed a Builder to solve for a
+task's hidden values and fit its harness to them. Two answers crafted to straddle a band boundary can
+still
 bracket a hidden value, at one solve each and only through a harness that names the task, which
 `AGENTS.md` section 2, item 3, forbids. Held-out tasks form the evaluation test set. If the Builder
 could observe any detail of a held-out task, even which task its candidate won, it could overfit the

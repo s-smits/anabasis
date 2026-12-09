@@ -12,7 +12,7 @@ import type { Supply } from "../../../src/campaign/admission.ts";
 import type { Handover } from "../../../src/campaign/summary.ts";
 import type { ScheduledAction, Ending as CampaignEnding } from "../../../src/campaign/move.ts";
 import type { Seat, Terms } from "../../../src/campaign/opening.ts";
-import type { Measures, Tally } from "../../../src/kernel/compare.ts";
+import type { Carrier, Tally } from "../../../src/kernel/compare.ts";
 import type { EventKind } from "../../../src/kernel/log.ts";
 import type { comparedAs } from "../../../src/kernel/reports.ts";
 import type { Ending as SolveEnding } from "../../../src/kernel/solve.ts";
@@ -21,6 +21,8 @@ import type { Call as TracedCall, Turn as TracedTurn } from "../../../src/kernel
 import type { JsonObject, JsonValue } from "../../../src/meta/json-shape.ts";
 import type { Ruling } from "../../../src/audit/auditor.ts";
 import { hasText } from "../../../src/meta/text.ts";
+
+export type ShownEnding = CampaignEnding | "revise";
 
 export type Tone = "good" | "bad" | "warn" | "info" | "neutral";
 
@@ -59,7 +61,7 @@ export interface CampaignRow {
   readonly status: "running" | "open" | "ended";
   /** The last `campaign.ended`. An environment ending's reason is an error that may quote anything
    *  the failing step saw, so the default tier is sent its kind alone. */
-  readonly ending: { readonly ending: CampaignEnding; readonly why?: string } | null;
+  readonly ending: { readonly ending: ShownEnding; readonly why?: string } | null;
   /** Null for an empty log. An open campaign that last wrote long ago is probably a process stopped
    *  with no ending, which the log cannot say. */
   readonly lastEventAt: string | null;
@@ -146,15 +148,20 @@ export interface ComparisonBar {
   readonly outcomes: Outcomes | null;
   readonly leftOut: LeftOut | null;
   readonly valid: { readonly old: Share; readonly fresh: Share } | null;
+  readonly informative: { readonly old: number; readonly fresh: number } | null;
+  readonly billedPerSolve: { readonly old: number | null; readonly fresh: number | null } | null;
+  readonly medianTurns: { readonly old: number | null; readonly fresh: number | null } | null;
+  readonly detectable: number | null;
   readonly noise: {
     readonly tally: Tally;
     readonly p: number;
     readonly scores: readonly number[];
+    readonly flips: number | null;
   } | null;
   /** Its won and lost tasks by the measure that carried each (`carriedBy`): a headline of 28 won
    *  reads alike whether the new harness answered more tasks or as many more cheaply. Null before
    *  it reports. */
-  readonly carried: { readonly won: Measures; readonly lost: Measures } | null;
+  readonly carried: { readonly won: Carried; readonly lost: Carried } | null;
   readonly rulings: Rulings;
   readonly load: number | null;
   /** The frontier and retained sets fixed at its start and tallied apart, read as `tally` is; the
@@ -210,7 +217,15 @@ export interface HarnessCard {
 export interface SpendPoint {
   readonly at: string;
   readonly move: string;
+  readonly moveIndex: number;
+  readonly step: Move["step"];
+  readonly billed: number;
   readonly cumulative: number;
+}
+
+export interface RoleSpend {
+  readonly role: string;
+  readonly dollars: number;
 }
 
 export interface Counters {
@@ -253,7 +268,7 @@ export interface CampaignReading extends Answer {
   /** Whether the freeze and a promotion wait for the operator's word (`Opening.attended`,
    *  `--hitl`). The table names such a move all the same, and the campaign command waits. */
   readonly attended: boolean;
-  readonly supply: Supply & { readonly doubted: number };
+  readonly supply: Supply & { readonly awaitingReview: number };
   readonly reference: string | null;
   readonly starter: string | null;
   readonly names: Readonly<Record<string, string>>;
@@ -264,6 +279,7 @@ export interface CampaignReading extends Answer {
   readonly promotions: readonly Promotion[];
   readonly harnesses: readonly HarnessCard[];
   readonly spend: readonly SpendPoint[];
+  readonly spendByRole: readonly RoleSpend[];
   readonly counters: Counters;
 }
 
@@ -323,12 +339,14 @@ interface ComparisonTerms {
   readonly prediction: string | null;
 }
 
+export type Carried = Readonly<Record<Carrier, number>>;
+
 export interface ScoredTask {
   readonly task: string;
   readonly taskId: string | null;
   readonly outcome: Outcome | null;
   readonly withheld: Withheld;
-  readonly carried: keyof Measures | null;
+  readonly carried: Carrier | null;
   readonly old: readonly SolveRow[];
   readonly fresh: readonly SolveRow[];
 }
@@ -403,9 +421,9 @@ export interface TaskRow {
   readonly proposedAt: string | null;
 }
 
-/** A held-out task's one place in the draw (`poolOf`): the frontier, or out of it as doubted. */
+/** A held-out task's one place in the draw (`poolOf`): the frontier, or out of it as awaitingReview. */
 export interface TaskDraw {
-  readonly place: "frontier" | "doubted";
+  readonly place: "frontier" | "awaitingReview";
 }
 
 export interface TaskCell {

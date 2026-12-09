@@ -63,15 +63,12 @@ const templateOld = Object.fromEntries(
   ["cut", "one", "two"].map((name) => [name, initGit("rev-parse", name)]),
 );
 
-/** The digest of a commit's whole object but its parent lines, byte for byte, which text read
- *  through UTF-8 could not tell apart. */
 const barParents = (repository: string, sha: string): string =>
   execTextSync("sh", [
     "-c",
     `git -C '${repository}' cat-file commit ${sha} | LC_ALL=C sed '/^parent /d' | git hash-object --stdin`,
   ]).trim();
 
-/** What `contentKey` (`tools/runtime/gate.ts`) keys a static pass by, the fullest of its two keys. */
 const passKey = (repository: string, sha: string): string =>
   execTextSync("git", ["-C", repository, "rev-parse", `${sha}^^{tree}`, `${sha}^{tree}`]).trim();
 
@@ -124,7 +121,6 @@ function sandbox() {
     });
     return { ...result, status: result.exitCode };
   };
-  /** Merges `cut` on the origin as GitHub's merge does, with a merge commit holding its tree. */
   const mergeCut = (): void => {
     git("checkout", "-q", "main");
     git("merge", "-q", "--no-ff", "-m", "merge the cut", "cut");
@@ -368,7 +364,6 @@ describe.concurrent("splitting a stack above a merged pull request", () => {
     const moved = git("rev-parse", "two");
     const result = await run(["1", "--yes"], "MERGED", listed);
     expect(result.status).toBe(1);
-    // Git's own words reach the operator: the lease refused `two`, and atomicity alone held `one`.
     expect(result.stderr).toContain("stale info");
     expect(result.stderr).toContain("atomic push failed");
     expect(result.stdout).not.toContain("Pushed");

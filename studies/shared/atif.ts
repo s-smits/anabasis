@@ -1,22 +1,9 @@
-/**
- * A seat's trace as an ATIF trajectory (Harbor's Agent Trajectory Interchange Format, v1.8, as
- * harbor-framework/harbor's pydantic models define it at 6c9d3d66), so Harbor's tools and
- * Harness²'s can read it beside their own; the study's container solve writes it (`pi-solve.ts`).
- * It is a view of `src/kernel/trace.ts` and reads nothing else. One step is one model turn: its
- * text, its calls, each call's result as an observation linked by the call's id, and its tokens as
- * Harbor's pi agent counts them. A call joins the turn logged last where their numbers match and
- * the next otherwise, since older logs write the turn after the call; a compaction is a system step
- * with its dollars in `extra`; calls no turn ended close the trajectory as an agent step without
- * metrics. What the log never held (prompts, reasoning, non-text content) stays out; what ATIF has
- * no field for goes in `extra` under Harbor's snake case.
- */
 import type { LogEvent } from "#src/kernel/log.ts";
 import { type Call, type Seat, type Turn, tracesIn } from "#src/kernel/trace.ts";
 import { asRecord, isNumber, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 
 const ATIF_VERSION = "ATIF-v1.8";
 
-/** What ATIF names the agent by, which the log does not hold: the caller says. */
 interface Agent {
   readonly name: string;
   readonly version: string;
@@ -87,7 +74,6 @@ function stepOf(calls: readonly Call[], turn: Turn | null, stepId: number): Json
   });
 }
 
-/** Seat `seat`'s solve or session `id` in `events`, as one ATIF trajectory. */
 export function trajectoryOf(events: readonly LogEvent[], seat: Seat, id: string, agent: Agent): JsonObject {
   const steps: JsonObject[] = [];
   let pending: Call[] = [];

@@ -1,46 +1,57 @@
-/**
- * Read remote campaigns through the local readers. One catalogue lists each machine's originals,
- * including its archive. One transfer owner refreshes copies in the existing archive. Copies never
- * become runnable campaigns. A failed transfer leaves the previous copy intact and refuses the read;
- * only whole log lines are published; credentials are excluded and rsync never follows a link.
- *
- *   bun run runs catalogue
- */
-import { Type } from "typebox";
-import { CODEX_AUTH } from "#src/agent/backends/models.ts";
+import { type Static, type TSchema, Type } from "typebox";
+import { Value } from "typebox/value";
+import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
 import { LOG_FILE, read as readLog, truncatePartial } from "#src/kernel/log.ts";
 import { cloneFile, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
 import { hold, release } from "#src/meta/holder.ts";
-import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isNumber } from "#src/meta/json-shape.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { isNumber, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { homedir } from "#src/meta/os.ts";
 import { dirname, isAbsolute, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { pooled } from "#src/meta/pool.ts";
-import { runtimeProcess, warn } from "#src/meta/process.ts";
+import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
-import { runTextOrThrow } from "#src/meta/subprocess.ts";
-import { keepObservation, observationAt, stderrTail } from "./diagnosis.ts";
-import { quoted, rsync, sideOf, sshScript } from "./host-command.ts";
-import { type Bench, benchesOf, type Host, hostNamed, hostsOf } from "./host-config.ts";
-import { answerOf, asked } from "./hosts.ts";
+import { runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
+import { scanText } from "../secrets/rules.ts";
+import {
+  benchesOf,
+  CARRIED,
+  configuredRuntime,
+  type Host,
+  hostNamed,
+  hostsOf,
+  quoted,
+  rsync,
+  RUN_CAP,
+  shellPath,
+  sideOf,
+  sshScript,
+  treeBun,
+} from "./host-config.ts";
 import PACKAGE_PATHS from "./package-paths.py" with { type: "text" };
+import { keepObservation, observationAt, stderrTail } from "./receipt.ts";
 import {
   ARCHIVE,
   archiveOf,
+  CLI,
+  controllerPrep,
   fileStat,
   HERE,
   keepers,
+  namedAt,
+  namedIn,
   originals,
   processes,
   readable,
   readNamed,
+  recordsHere,
+  type Run,
+  runs,
   SEED_FILE,
   writers,
-  type Run,
 } from "./registry.ts";
 
 interface RemoteRun {
@@ -54,6 +65,11 @@ interface RemoteRun {
 }
 
 type Depth = "record" | "whole";
+
+interface Routes {
+  readonly here: readonly string[] | null;
+  readonly away: readonly (readonly [Host, readonly string[]])[];
+}
 
 const PROGRAMS_ONLY = [
   "--include=/trees/",
@@ -86,7 +102,6 @@ const DERIVED_LIST = [...DERIVED];
 export const PACKAGED = `python3 -I -c ${quoted(PACKAGE_PATHS)} ${DERIVED_LIST.map(quoted).join(" ")}`;
 const FIND_FILES = `find . \\( -type d \\( ${DERIVED_LIST.map((name) => `-name ${quoted(name)}`).join(" -o ")} \\) -prune -exec printf '%s/\\0' {} + \\) -o ! -type d -print0`;
 const DELIVERED = join("states", DELIVERABLES.folder);
-// Include `SEED_FILE` so a copied rehearsal seed never reads as a paid campaign in a replay.
 const RECORD = [
   "--include=/log.jsonl",
   "--include=/states/",
@@ -107,22 +122,20 @@ const CATALOGUE = Type.Array(
     bytes: Type.Optional(Type.Unknown()),
   }),
 );
-/** Concurrent rsyncs per sweep, under sshd's default ten-session limit on the shared control socket. */
 const AT_ONCE = 6;
 const WAIT_MS = 200;
+const HOST_MS = 30_000;
+const PREPARED_HOST_MS = 180_000;
 
 export const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
-function entryOf({ name, path }: Run): { name: string; path: string; project: string | null } {
-  return {
-    name,
-    path,
-    project: openingOf(readLog(path, (kind) => kind !== "campaign.opened"))?.project ?? null,
-  };
-}
+const entryOf = ({ name, path }: Run) => ({
+  name,
+  path,
+  project: openingOf(readLog(path, (kind) => kind !== "campaign.opened"))?.project ?? null,
+});
 
-/** Only originals are advertised: a fetched copy cannot claim another machine's campaign. */
 export async function catalogue(): Promise<void> {
   const running = processes();
   const records = await Promise.all(
@@ -166,7 +179,6 @@ export function remoteRuns(lines: readonly string[] | null, host: Host): RemoteR
 
 const isArchived = (run: RemoteRun): boolean =>
   run.path.endsWith(`/${join(ARCHIVE, HERE, run.name, LOG_FILE)}`);
-
 const leaving = (path: string): string => `--exclude=/${path.replaceAll(/[*?[]/gu, String.raw`\$&`)}`;
 
 async function filesOf(host: Host, folder: string): Promise<{ taken: string[]; left: string[] }> {
@@ -174,21 +186,20 @@ async function filesOf(host: Host, folder: string): Promise<{ taken: string[]; l
     await runTextOrThrow(sshScript(host, `cd ${quoted(folder)} && ${FIND_FILES} && ${PACKAGED}`))
   ).split("\0");
   const owned = packagedOf(listed.pop() ?? "");
-  const paths = listed
-    .filter((path) => path.startsWith("./"))
-    .map((path) => path.slice(2))
-    .toSorted();
   const taken: string[] = [];
   const left = new Set<string>();
-  for (const raw of paths) {
+  for (const raw of listed
+    .filter((p) => p.startsWith("./"))
+    .map((p) => p.slice(2))
+    .toSorted()) {
     const pruned = raw.endsWith("/");
     const parts = (pruned ? raw.slice(0, -1) : raw).split("/");
     let outer: string | undefined;
     let prefix = "";
-    for (let index = 0; index < parts.length; index += 1) {
-      const part = parts[index] ?? "";
-      prefix = index === 0 ? part : `${prefix}/${part}`;
-      if (owned.has(prefix) || ((pruned || index + 1 < parts.length) && DERIVED.has(part))) {
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i] ?? "";
+      prefix = i === 0 ? part : `${prefix}/${part}`;
+      if (owned.has(prefix) || ((pruned || i + 1 < parts.length) && DERIVED.has(part))) {
         outer = prefix;
         break;
       }
@@ -229,15 +240,11 @@ async function stageTransfer(
 ): Promise<number> {
   const { into, folder, depth, exists, bytes } = spec;
   mkdirSync(folder, { recursive: true });
-  // A growing log is seeded by a copy-on-write clone so rsync sends only the appended bytes;
-  // `--link-dest` alone re-sends a grown log from byte 0.
   if (bytes !== null && run.bytes !== null && bytes < run.bytes) {
     cloneFile(join(into, LOG_FILE), join(folder, LOG_FILE));
   }
   const { taken, left } =
     depth === "whole" ? await filesOf(host, dirname(run.path)) : { taken: [], left: [] };
-  // On a case-folding disk only the last byte-order member of each case-colliding group is kept, so
-  // upper-case terminfo aliases or Examiner files never abort rsync.
   const foldCase = taken.length > 0 && fileStat(dirname(into).toUpperCase()) !== undefined;
   const last = foldCase ? new Map(taken.map((path) => [path.toLowerCase(), path])) : null;
   const twins = last === null ? [] : taken.filter((path) => last.get(path.toLowerCase()) !== path);
@@ -286,8 +293,7 @@ async function refresh(run: RemoteRun, into: string, host: Host, depth: Depth): 
   const held = join(into, LOG_FILE);
   if (copyOrReuse(run, into, depth) === null) return held;
   const lock = join(dirname(into), `.fetch-${run.name}.lock`);
-  const holder = join(lock, "holder");
-  const stage = join(lock, "stage");
+  const [holder, stage] = [join(lock, "holder"), join(lock, "stage")];
   const previous = join(stage, "previous");
   mkdirSync(lock, { recursive: true });
   while (!hold(holder)) await Bun.sleep(WAIT_MS);
@@ -383,11 +389,6 @@ export async function syncRuns(
   return [...brought.filter((log) => log !== null), ...left.map((run) => run.path)];
 }
 
-export const recordsHere = ({ name, host, store }: Pick<Bench, "name" | "host" | "store">): string =>
-  host === undefined
-    ? store.replace(/^~\//u, `${homedir()}/`)
-    : join(dirname(archiveOf(runtimeProcess.cwd())), "bench", name);
-
 export async function fetchBenches(): Promise<string[]> {
   const copied: string[] = [];
   for (const bench of benchesOf()) {
@@ -395,10 +396,8 @@ export async function fetchBenches(): Promise<string[]> {
     if (host === undefined) continue;
     const into = recordsHere(bench);
     mkdirSync(into, { recursive: true });
-    // rsync reads a relative path from the remote home folder, whereas a quoted `~` is literal.
-    const from = `${sideOf(host, store.replace(/^~\//u, ""))}/`;
     try {
-      await rsync(from, `${into}/`, ...EXCLUDED, ...PROGRAMS_ONLY);
+      await rsync(`${sideOf(host, store.replace(/^~\//u, ""))}/`, `${into}/`, ...EXCLUDED, ...PROGRAMS_ONLY);
       copied.push(into);
     } catch (error) {
       warn(`${name} on ${host.name}: the benchmark score store was not copied: ${errorMessage(error)}`);
@@ -407,18 +406,18 @@ export async function fetchBenches(): Promise<string[]> {
   return copied;
 }
 
-export async function takeRetired(host: Host, act: "take" | "describe"): Promise<void> {
+export async function takeRetired(host: Host, act: "take" | "describe", before?: number): Promise<void> {
   const archive = archiveOf(runtimeProcess.cwd());
   const [answer] = await asked(["catalogue"], [host]);
   const failed: string[] = [];
   for (const run of remoteRuns(answer?.lines ?? null, host)) {
     const from = dirname(run.path);
-    const copy = join(archive, host.name, run.name);
-    const own = join(archive, HERE, run.name);
+    const [copy, own] = [join(archive, host.name, run.name), join(archive, HERE, run.name)];
     const held = [own, copy].find(
       (folder) => fileStat(folder)?.isDirectory() === true && fileStat(join(folder, LOG_FILE)) !== undefined,
     );
     if (!isArchived(run) || run.open || run.kept || run.bytes === null || held === undefined) continue;
+    if (before !== undefined && (fileStat(join(held, LOG_FILE))?.mtimeMs ?? Infinity) > before) continue;
     try {
       const differing = (
         await rsync(
@@ -432,7 +431,6 @@ export async function takeRetired(host: Host, act: "take" | "describe"): Promise
         )
       )
         .split("\n")
-        // A line starting with `.` reports contents unchanged whose times or modes alone differ.
         .filter((line) => line !== "" && !line.startsWith("."));
       if (differing.length > 0) {
         console.log(
@@ -487,6 +485,161 @@ export async function readableAcross(names: readonly string[] = [], depth: Depth
 export async function logAcross(named: string, depth: Depth = "whole"): Promise<string> {
   const stat = fileStat(named);
   if (stat === undefined) return (await readAcross(named, depth)).path;
-  if (stat.isDirectory() && fileStat(join(named, LOG_FILE)) !== undefined) return join(named, LOG_FILE);
-  return named;
+  return stat.isDirectory() && fileStat(join(named, LOG_FILE)) !== undefined ? join(named, LOG_FILE) : named;
+}
+
+export function carriedTo(host: Host): Readonly<Record<string, string>> {
+  const merged = {
+    ...Object.fromEntries(CARRIED.map((key) => [key, runtimeProcess.env[key] ?? ""] as const)),
+    ...host.settings,
+    ANA_RUN_CAP: String(host.capacity ?? RUN_CAP),
+  };
+  const sent = Object.entries(merged).filter(([, value]) => value !== "");
+  for (const [key, value] of sent) {
+    if (scanText(key, value).length > 0) {
+      throw new Error(`${host.name}: the value of ${key} looks like a credential, and none travels`);
+    }
+  }
+  return Object.fromEntries(sent);
+}
+
+function scriptCommand(
+  host: Host,
+  script: string,
+  args: readonly string[],
+  mode: "prepared" | "configured" = "prepared",
+): string[] {
+  if (!/^(tools|\.claude\/skills)\//.test(script) || script.split("/").some((p) => p === ".." || p === "")) {
+    throw new Error("a host script must be a repository-relative tools or skill path");
+  }
+  const runtime = host.prepared === true ? host : configuredRuntime(host);
+  const env = (runtime.envFiles ?? []).map((file) => ` --env-file=${shellPath(file)}`).join("");
+  const carried = Object.entries(carriedTo(host)).map(([key, value]) => `${key}=${quoted(value)} `);
+  const enter =
+    mode === "prepared" && host.prepared !== true ? controllerPrep(host) : `cd ${shellPath(host.tree)}`;
+  return sshScript(
+    host,
+    `${enter}\n${carried.join("")}ANA_HOP=1 ${treeBun(runtime.bun)}${env} ${quoted(script)} ${args.map(quoted).join(" ")}`,
+  );
+}
+
+export const verbOn = (host: Host, args: readonly string[]): Promise<number> => scriptOn(host, CLI, args);
+
+export const scriptOn = (host: Host, script: string, args: readonly string[]): Promise<number> =>
+  capturedSpawn(scriptCommand(host, script, args, "prepared"), {
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  }).exited;
+
+export async function on(args: readonly string[]): Promise<void> {
+  const [name, ...verb] = args;
+  runtimeProcess.exitCode = await verbOn(hostNamed(name), verb);
+}
+
+export async function hosts(args: readonly string[]): Promise<void> {
+  const all = hostsOf();
+  if (all.length === 0) console.log("no host: ANA_HOSTS names none in this environment");
+  const started = performance.now();
+  await Promise.all(
+    all.map(async (host) => {
+      const timeout = host.prepared === true ? HOST_MS : PREPARED_HOST_MS;
+      const said = await runCaptured(scriptCommand(host, CLI, ["status", ...args], "prepared"), { timeout });
+      const late =
+        said.signal === null
+          ? `answered with exit ${String(said.exitCode)}`
+          : `no answer in ${String(timeout / 1000)} s`;
+      console.log(
+        `── ${host.name} (${((performance.now() - started) / 1000).toFixed(1)} s)\n${said.stdout}${said.stderr}${said.exitCode === 0 ? "" : `  ${host.name} ${late}`}`.trimEnd(),
+      );
+    }),
+  );
+}
+
+export function holds(names: readonly string[]): void {
+  const here = new Set(runs().map(({ name }) => name));
+  for (const name of names.filter((one) => here.has(one))) console.log(name);
+}
+
+export const asked = (
+  args: readonly string[],
+  targets = hostsOf(),
+  mode: "prepared" | "configured" = "prepared",
+) => askedScript(CLI, args, targets, mode);
+
+export function answerOf<S extends TSchema>(schema: S, lines: readonly string[] | null): Static<S> | null;
+export function answerOf(schema: TSchema, lines: readonly string[] | null): JsonValue | null {
+  if (lines === null) return null;
+  try {
+    const value = capturedJsonParse(lines.join("\n"));
+    return Value.Check(schema, value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function askedScript(
+  script: string,
+  args: readonly string[],
+  all = hostsOf(),
+  mode: "prepared" | "configured" = "prepared",
+): Promise<{ host: Host; lines: string[] | null; elapsedMs: number }[]> {
+  const started = performance.now();
+  return await Promise.all(
+    all.map(async (host) => {
+      const { stdout, exitCode, signal } = await runCaptured(scriptCommand(host, script, args, mode), {
+        timeout: mode === "prepared" && host.prepared !== true ? PREPARED_HOST_MS : HOST_MS,
+      });
+      const elapsedMs = Math.round(performance.now() - started);
+      if (exitCode !== 0) {
+        warn(
+          `${host.name} did not answer ${args[0] ?? ""} (${signal === null ? `exit ${String(exitCode)}` : "timed out"}, ${(elapsedMs / 1000).toFixed(1)} s)`,
+        );
+      }
+      return {
+        host,
+        lines: exitCode === 0 ? stdout.split("\n").filter((line) => line !== "") : null,
+        elapsedMs,
+      };
+    }),
+  );
+}
+
+export async function holders(
+  names: readonly string[],
+  here: ReadonlySet<string>,
+): Promise<Map<string, Host>> {
+  const held = new Map<string, Host>();
+  if (names.length === 0) return held;
+  for (const { host, lines } of await asked(["holds", ...names])) {
+    if (lines === null && names.every((name) => here.has(name))) {
+      warn(`${host.name}: not checked for another original of ${names.join(", ")}`);
+      continue;
+    }
+    if (lines === null) throw new Error(`${host.name}: cannot locate a campaign without its answer`);
+    for (const name of lines.filter((one) => names.includes(one))) {
+      const other = held.get(name);
+      if (other !== undefined) {
+        throw new Error(`${name} names a campaign on ${other.name} and on ${host.name}`);
+      }
+      held.set(name, host);
+    }
+  }
+  return held;
+}
+
+export async function routed(verb: string, args: readonly string[]): Promise<Routes> {
+  const names = args.includes("--here") ? [] : namedIn(verb, args);
+  if (names.length === 0) return { here: args, away: [] };
+  const here = new Set(runs().map(({ name }) => name));
+  const held = await holders(names, here);
+  const duplicate = names.find((name) => here.has(name) && held.has(name));
+  if (duplicate !== undefined) throw new Error(`${duplicate}: more than one original campaign`);
+  const at = namedAt(verb, args);
+  const rest = args.filter((_, index) => !at.includes(index));
+  const away = [...new Set(names.flatMap((name) => held.get(name) ?? []))].map(
+    (host) => [host, [verb, ...names.filter((name) => held.get(name) === host), ...rest]] as const,
+  );
+  const local = names.filter((name) => !held.has(name));
+  return { here: local.length > 0 ? [...local, ...rest] : null, away };
 }

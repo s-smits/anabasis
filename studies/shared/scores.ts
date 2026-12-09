@@ -1,10 +1,4 @@
-/**
- * Harbor trial score reader and paired arm comparison (`trials.py`, `flipP`, `isSignificant`).
- * Non-results (`null` scores, provider/crash endings, non-timeout Harbor exceptions) leave the
- * denominators; a pairing needs complete `streams` on both sides and reports mean percentage-point
- * gaps, seeded 95% bootstrap intervals and exact paired sign-flip p-values.
- */
-import { flipP, isSignificant, isSignificantTwoSided } from "#src/kernel/compare.ts";
+import { wilcoxonP, isSignificant, isSignificantTwoSided } from "#src/kernel/compare.ts";
 import { CALL_KINDS, read } from "#src/kernel/log.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
@@ -22,8 +16,6 @@ export interface Trial {
   readonly turns: number | null;
   readonly calls: number | null;
   readonly seconds: number | null;
-  /** `started_at` in Harbor's `result.json`, which orders a task's trials; a trial with none goes
-   *  after those that have one. */
   readonly started: string | null;
 }
 
@@ -79,8 +71,6 @@ function trialOf(line: JsonObject): Trial {
       if (CALL_KINDS.has(kind)) calls += 1;
     }
   }
-  // Harbor records an agent or a verifier that threw; only the agent's own timeout is the side's fail,
-  // as `wall-ended` is in a campaign.
   const thrown = asRecord(harbor?.exception_info)?.exception_type;
   const lost = (ending !== null && NON_RESULT.has(ending)) || (isString(thrown) && thrown !== AGENT_TIMEOUT);
   return {
@@ -97,8 +87,6 @@ function trialOf(line: JsonObject): Trial {
 }
 
 export function trialsOf(printed: string): Trial[] {
-  // Ties keep the printed order, Harness²'s run folders in name order (`_run_dirs`), since Harbor's
-  // trial names are random.
   return printed
     .split("\n")
     .filter((line) => line.trim() !== "")
@@ -120,7 +108,6 @@ function scoresByTask(trials: readonly Trial[]): Map<string, number[]> {
   return by;
 }
 
-/** What every reading counts, so a non-result retried later takes no stream's or half's place. */
 function scored(trials: readonly Trial[]): (Trial & { readonly score: number })[] {
   return trials.filter((each): each is Trial & { readonly score: number } => each.score !== null);
 }
@@ -190,14 +177,12 @@ export function readArms(
     won: units.filter((each) => each > 0).length,
     lost: units.filter((each) => each < 0).length,
     tied: units.filter((each) => each === 0).length,
-    p: flipP(units),
+    p: wilcoxonP(units),
     step: isSignificant(units, level),
     eitherWay: isSignificantTwoSided(units, level),
   };
 }
 
-/** An arm's trials split by the campaign's mirrored halves (`pairsOf`): within each task, in the
- *  order they started, the first and last of each four against the two between. */
 export function halves(trials: readonly Trial[]): [Trial[], Trial[]] {
   const seen = new Map<string, number>();
   const first: Trial[] = [];
@@ -210,7 +195,6 @@ export function halves(trials: readonly Trial[]): [Trial[], Trial[]] {
   return [first, last];
 }
 
-/** One stream of an arm whose harness changes between attempts, as Harness²'s improver's does, read alone. */
 export function streamOf(trials: readonly Trial[], stream: number): Trial[] {
   return [...Map.groupBy(scored(trials), ({ task }) => task).values()].flatMap((own) =>
     own.slice(stream, stream + 1),

@@ -1,17 +1,3 @@
-/**
- * A campaign over a seeded log (`seed.ts`) with a script in each model seat and no model called, so a
- * campaign's path can be walked before it is paid for. Everything under the seats is a paid campaign's;
- * flags and defaults are the rehearsed command's, except that no `--cap` is needed and the flags that
- * name a model are refused. A solve's script answers `pass`, `fail` or `none`: `--held` gives it under
- * the reference and new harnesses as `old:new` (default `none:pass`, a step), `--starter` under the
- * starter (default `none`). `--supply N` adds copies of the source's answered tasks, so a climb of
- * more than one epoch can be rehearsed.
- *
- *   bun run runs rehearse --name <seed> <the flags of tools/campaign/harness-builder.ts> [--supply N]
- *     [--held none:pass] [--starter none]
- *   bun run runs rehearse --name <seed> --id <comparison> <the flags of tools/campaign/checkpoint.ts> ...
- *   bun run runs rehearse --name <seed> --no-comparison <the flags of tools/campaign/session.ts> ...
- */
 import {
   createModels,
   fauxAssistantMessage,
@@ -19,33 +5,32 @@ import {
   fauxToolCall,
   type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
+import type { Reader } from "#src/audit/auditor.ts";
+import { type Examined, examine, type Session } from "#src/examiner/session.ts";
+import { openHarness } from "#src/harness/open.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
-import { LOG_FILE, read } from "#src/kernel/log.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
+import { LOG_FILE, read } from "#src/kernel/log.ts";
 import { examinerSessions, verdictsOf } from "#src/kernel/solves.ts";
 import type { Task } from "#src/kernel/verify.ts";
-import { type Examined, examine, type Session } from "#src/examiner/session.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isFunction, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
+import { shellQuote } from "#src/sandbox/isolation.ts";
 import { ANSWER_FILE } from "#src/tools/answer.ts";
 import { selectedCodingTools } from "#src/tools/coding.ts";
-import { openHarness } from "#src/harness/open.ts";
-import { shellQuote } from "#src/sandbox/isolation.ts";
 import { campaignLog, starter } from "../campaign/campaign.ts";
-import { stagedExamOf } from "../campaign/exam.ts";
 import { checkpointCommand } from "../campaign/checkpoint.ts";
+import { packControls, stagedExamOf } from "../campaign/exam.ts";
 import { harnessBuilder } from "../campaign/harness-builder.ts";
 import type { Seated } from "../campaign/round.ts";
-import type { Reader } from "#src/audit/auditor.ts";
 import { sessionCommand } from "../campaign/session.ts";
-import { packControls } from "../m0/stored-sweep.ts";
+import { codeLine } from "./manage.ts";
 import { Misused, SEED_FILE } from "./registry.ts";
-import { codeLine } from "./seed.ts";
 
 const ENDS = ["pass", "fail", "none"] as const;
 type End = (typeof ENDS)[number];
@@ -58,23 +43,14 @@ interface Script {
   readonly starter: End;
 }
 
-interface DraftedSource {
-  readonly graded: Control[];
-  readonly later: Task[];
-  readonly answered: Task[];
-}
-
 const COPY = "rehearsal_copy";
-
 const OWN = new Set(["held", "starter", "supply", "no-comparison"]);
-
 const TOOL_USE = { stopReason: "toolUse" } as const;
-/** The meter refuses to run without a list price; what a rehearsal meters at it is no cost. */
 const PRICE = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
 const GUIDE = "harness/agent/BUILT_AGENTS.md";
 const SUMMARISER = "You are a context summarization assistant.";
+const VOTES_IN_FLIGHT = 16;
 
-/** A seed's sessions number their tasks afresh, so a task is matched by what it asks, its id aside. */
 const contentOf = ({ family, publicInput, hidden }: Task): string => {
   const record = asRecord(publicInput);
   const own =
@@ -84,19 +60,7 @@ const contentOf = ({ family, publicInput, hidden }: Task): string => {
   return hashJsonValue({ family, publicInput: own, hidden });
 };
 
-function passedOn(
-  args: readonly string[],
-  tokens: readonly { kind: string; index: number; name?: string; inlineValue?: boolean | undefined }[],
-  own: ReadonlySet<string>,
-): string[] {
-  const dropped = new Set(
-    tokens.flatMap(({ kind, index, name, inlineValue }) => {
-      if (kind !== "option" || name === undefined || !own.has(name)) return [];
-      return inlineValue === false ? [index, index + 1] : [index];
-    }),
-  );
-  return args.filter((_, index) => !dropped.has(index));
-}
+const endOf = (word: string): End | undefined => ENDS.find((end) => end === word);
 
 export function sidesOf(flag: string): Sides {
   const [old, fresh, ...more] = flag.split(":").map(endOf);
@@ -108,24 +72,22 @@ export function sidesOf(flag: string): Sides {
   return { old, fresh };
 }
 
-function endOf(word: string): End | undefined {
-  return ENDS.find((end) => end === word);
-}
-
 function answersOf(graded: readonly Control[], log: string | null) {
-  const verdicts = log === null ? [] : [...verdictsOf(read(log)).values()];
-  const solved = verdicts.flatMap(({ task, answer, files, checker }) =>
-    log === null || task === null || answer === undefined || checker === null || checker.kind === "faulty"
+  const solved =
+    log === null
       ? []
-      : [
-          {
-            taskId: task,
-            answer,
-            files: readAnswerFiles(log, files ?? []),
-            refusedBy: checker.kind === "pass" ? null : "a check",
-          },
-        ],
-  );
+      : [...verdictsOf(read(log)).values()].flatMap(({ task, answer, files, checker }) =>
+          task === null || answer === undefined || checker === null || checker.kind === "faulty"
+            ? []
+            : [
+                {
+                  taskId: task,
+                  answer,
+                  files: readAnswerFiles(log, files ?? []),
+                  refusedBy: checker.kind === "pass" ? null : "a check",
+                },
+              ],
+        );
   const known = new Map<string, Partial<Record<"pass" | "fail", Control>>>();
   for (const control of [...graded, ...solved]) {
     const end = control.refusedBy === null ? "pass" : "fail";
@@ -134,19 +96,18 @@ function answersOf(graded: readonly Control[], log: string | null) {
   return known;
 }
 
-/** A script that ran out fails as a provider would, so it is retried as a provider failure; a
- *  compaction's summary takes no turn of the script. */
 function scripted(calls: readonly (readonly [string, JsonObject] | FauxResponseFactory)[], asked: number) {
-  const faux = fauxProvider({
-    models: [{ id: "script", contextWindow: 200_000, cost: PRICE }],
-  });
+  const faux = fauxProvider({ models: [{ id: "script", contextWindow: 200_000, cost: PRICE }] });
   let next = 0;
   const answer: FauxResponseFactory = (context, ...rest) => {
     faux.appendResponses([answer]);
-    const summarising = context.messages.some(
-      ({ role, content }) => role === "system" && isString(content) && content.startsWith(SUMMARISER),
-    );
-    if (summarising) return fauxAssistantMessage("A scripted session holds nothing to summarise.");
+    if (
+      context.messages.some(
+        ({ role, content }) => role === "system" && isString(content) && content.startsWith(SUMMARISER),
+      )
+    ) {
+      return fauxAssistantMessage("A scripted session holds nothing to summarise.");
+    }
     const at = next++;
     const call = calls[at];
     if (call !== undefined) {
@@ -168,11 +129,9 @@ function scriptedBuilder() {
   const choose: FauxResponseFactory = (context) => {
     const last = JSON.stringify(context.messages.at(-1));
     const comparing = context.messages.some(
-      (message) =>
-        message.role === "system" &&
-        message.toolsAdded?.some(({ name: tool }) => tool === "compare") === true,
+      (m) => m.role === "system" && m.toolsAdded?.some(({ name }) => name === "compare") === true,
     );
-    if (compared && last.includes("Call examine") && !examined) {
+    if (compared && (last.includes("Call examine") || last.includes("refused the compare")) && !examined) {
       [changed, compared, examined] = [true, false, true];
       return fauxAssistantMessage(fauxToolCall("examine", {}), TOOL_USE);
     }
@@ -199,8 +158,6 @@ function scriptedBuilder() {
   );
 }
 
-const VOTES_IN_FLIGHT = 16;
-
 function scriptedJudge(): Reader {
   const faux = fauxProvider({ models: [{ id: "script-judge", contextWindow: 200_000, cost: PRICE }] });
   const vote: FauxResponseFactory = (context) => {
@@ -212,8 +169,9 @@ function scriptedJudge(): Reader {
       hashJsonValue(shown.slice(after("Answer B:"), shown.indexOf("Criteria to judge:"))),
     ];
     const better = one === other ? "neither" : one < other ? "A" : "B";
-    const block = shown.slice(after("Criteria to judge:"));
-    const ids = [...block.matchAll(/(?:\\n|\n)- ([a-z][a-z0-9-]*):/gu)].map(([, id = ""]) => id);
+    const ids = [
+      ...shown.slice(after("Criteria to judge:")).matchAll(/(?:\\n|\n)- ([a-z][a-z0-9-]*):/gu),
+    ].map(([, id = ""]) => id);
     const payload = Object.fromEntries(
       ids.flatMap((id) => Object.entries({ [`${id}_reason`]: "scripted", [id]: better })),
     );
@@ -249,8 +207,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
       setting: campaign.setting({ ...campaign.test, ...scripted([], 0) }),
       solve: async (task, harness, kill, comparison) => {
         const side = await sideOf(harness.dir);
-        const admission = examinerSessions(read(campaign.log)).has(comparison);
-        const wanted = admission
+        const wanted = examinerSessions(read(campaign.log)).has(comparison)
           ? script.held.old
           : { old: script.held.old, new: script.held.fresh, starter: script.starter }[side];
         const copied = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
@@ -267,14 +224,11 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
             `${task.taskId} has no answer on record that the checks ${wanted === "pass" ? "accepted" : "rejected"}, so the script gave none`,
           );
         }
-        const selected = await selectedOf(harness.dir);
-        const bash = selected.includes("bash");
+        const bash = (await selectedOf(harness.dir)).includes("bash");
         const put = (path: string, content: string): readonly [string, JsonObject] =>
           bash
             ? ["bash", { command: `printf %s ${shellQuote(content)} > ${path}` }]
             : ["write", { path, content }];
-        // A delivered file goes by `bash` in base64 chunks, as a command is one shell argument of at most
-        // 128 KiB on Linux; without `bash` the text ones go by `write`, and a binary one is left out.
         const delivered = (control?.files ?? []).flatMap(({ path, text, base64 }) => {
           const at = `${DELIVERABLES.folder}/${path}`;
           if (!bash) return text === undefined ? [] : [put(at, text)];
@@ -293,7 +247,6 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           campaign.limits.turns + 1,
         );
         const done = await campaign.solveOnce(task, harness, { ...campaign.test, ...by }, kill, comparison);
-        const { ending } = done;
         const failed: readonly string[] = {
           pass: [],
           fail: ["rejected"],
@@ -301,11 +254,11 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
         }[wanted];
         const held =
           failed.length === 0
-            ? ending.outcome === "pass"
-            : ending.outcome === "fail" && failed.includes(ending.kind);
+            ? done.ending.outcome === "pass"
+            : done.ending.outcome === "fail" && failed.includes(done.ending.kind);
         if (!held && !missing) {
           strayed.push(
-            `${done.solve}: ${task.taskId} under the ${side === "starter" ? "starter" : `${side === "old" ? "reference" : "new"} harness`} was scripted to ${wanted === "none" ? "give no answer" : wanted} and ended ${JSON.stringify(ending)}`,
+            `${done.solve}: ${task.taskId} under the ${side === "starter" ? "starter" : `${side === "old" ? "reference" : "new"} harness`} was scripted to ${wanted === "none" ? "give no answer" : wanted} and ended ${JSON.stringify(done.ending)}`,
           );
         }
         return done;
@@ -314,7 +267,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
   };
 }
 
-function draftedSource(name: string): DraftedSource {
+function draftedSource(name: string) {
   const log = campaignLog(name);
   const staged = stagedExamOf(log);
   if (staged === null) {
@@ -325,8 +278,9 @@ function draftedSource(name: string): DraftedSource {
   const seed = asRecord(capturedJsonParse(readFileSync(join(dirname(log), SEED_FILE), "utf8")));
   const sourceLog = isString(seed?.from) ? join(seed.from, LOG_FILE) : null;
   const source = sourceLog === null ? [] : read(sourceLog);
+  const proposals = proposalsOf(source);
   const asked = new Map(
-    proposalsOf(source).flatMap(({ task }) => (task === null ? [] : [[task.taskId, contentOf(task)]])),
+    proposals.flatMap(({ task }) => (task === null ? [] : [[task.taskId, contentOf(task)]])),
   );
   const passes = [...verdictsOf(source).values()].flatMap(({ task, answer, files, checker }) => {
     const content = task === null ? undefined : asked.get(task);
@@ -335,14 +289,14 @@ function draftedSource(name: string): DraftedSource {
       : [];
   });
   const held = new Set(proposalsOf(read(log)).map(({ version }) => version));
-  const later = proposalsOf(source).flatMap(({ version, task, session }) =>
-    task !== null && session !== null && !held.has(version) ? [task] : [],
-  );
   const passed = new Set(passes.map(({ taskId }) => taskId));
-  const answered = proposalsOf(source).flatMap(({ task }) =>
-    task !== null && passed.has(contentOf(task)) ? [task] : [],
-  );
-  return { graded: [...packControls(staged.bundle), ...passes], later, answered };
+  return {
+    graded: [...packControls(staged.bundle), ...passes],
+    later: proposals.flatMap(({ version, task, session }) =>
+      task !== null && session !== null && !held.has(version) ? [task] : [],
+    ),
+    answered: proposals.flatMap(({ task }) => (task !== null && passed.has(contentOf(task)) ? [task] : [])),
+  };
 }
 
 function scriptedExaminer(
@@ -365,13 +319,14 @@ function scriptedExaminer(
         publicInput: { ...asRecord(source.publicInput), [COPY]: { of: source.taskId, n: copies } },
       });
     }
-    const batch = [...own, ...copied].map(({ family, publicInput, hidden }) => ({
+    const all = [...own, ...copied];
+    const batch = all.map(({ family, publicInput, hidden }) => ({
       family,
       public_input: publicInput,
       hidden: hidden ?? null,
     }));
     return [
-      ...[...own, ...copied].flatMap((task, index): (readonly [string, JsonObject])[] => {
+      ...all.flatMap((task, index): (readonly [string, JsonObject])[] => {
         const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
         const answer =
           answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);
@@ -381,15 +336,10 @@ function scriptedExaminer(
           : [["try_answer", { ...instance, answer: answer.answer }]];
       }),
       ...(batch.length === 0 ? [] : [["propose_tasks", { tasks: batch }] as const]),
-      // Twice, since a first finish before the host has the tasks it needs is declined once.
-      ...Array.from(
-        { length: 2 },
-        () =>
-          [
-            "finish",
-            { note: batch.length === 0 ? "The source holds no further task." : "The source's next tasks." },
-          ] as const,
-      ),
+      [
+        "finish",
+        { note: batch.length === 0 ? "The source holds no further task." : "The source's next tasks." },
+      ] as const,
     ];
   };
   return (request, wall) => {
@@ -433,30 +383,33 @@ export async function rehearse(args: readonly string[]): Promise<void> {
       reviewer: { type: "string" },
     },
   });
-  const { held } = values;
   const least = isString(values.starter) ? endOf(values.starter) : undefined;
   const seated = (["builder", "solver", "reviewer"] as const).filter((seat) => values[seat] !== undefined);
-  if (seated.length > 0) {
-    // A reviewer named here would be a live one, paid to read scripted fails.
-    throw new Error(`a rehearsal seats no model: drop --${seated.join(", --")}`);
-  }
-  if (!isString(held) || least === undefined || !isString(values.name)) throw new Misused();
+  if (seated.length > 0) throw new Error(`a rehearsal seats no model: drop --${seated.join(", --")}`);
+  if (!isString(values.held) || least === undefined || !isString(values.name)) throw new Misused();
   const drafted = draftedSource(values.name);
   const seeded = dirname(campaignLog(values.name));
   if (existsSync(join(seeded, SEED_FILE))) {
     console.log(codeLine(resolve(import.meta.dir, "..", ".."), seeded));
   }
-  const { graded } = drafted;
   const strayed: string[] = [];
-  const seats = scriptedSeats({ held: sidesOf(held), starter: least }, graded, strayed);
-  const flags = passedOn(args, tokens, OWN);
+  const seats = scriptedSeats({ held: sidesOf(values.held), starter: least }, drafted.graded, strayed);
+  const dropped = new Set(
+    tokens.flatMap((t) =>
+      t.kind === "option" && OWN.has(t.name)
+        ? t.inlineValue === false
+          ? [t.index, t.index + 1]
+          : [t.index]
+        : [],
+    ),
+  );
+  const flags = args.filter((_, index) => !dropped.has(index));
   try {
     if (values["no-comparison"] !== true && !isString(values.id)) {
       const left = await harnessBuilder(flags, {
         seated: seats,
-        // The opening a seed copied names its source's reviewer, a live model.
         unreviewed: true,
-        examine: scriptedExaminer(drafted.later, drafted.answered, Number(values.supply), graded),
+        examine: scriptedExaminer(drafted.later, drafted.answered, Number(values.supply), drafted.graded),
       });
       if (left.move === "end" && left.ending === "environment") {
         strayed.push(`campaign ended environment (${left.why}) instead of finishing as scripted`);
@@ -469,10 +422,7 @@ export async function rehearse(args: readonly string[]): Promise<void> {
     for (const each of strayed) console.error(`⚠ ${each}`);
     throw error;
   }
-  if (strayed.length === 0) {
-    console.log("the rehearsal went as scripted");
-    return;
-  }
+  if (strayed.length === 0) return console.log("the rehearsal went as scripted");
   for (const each of strayed) console.error(`⚠ ${each}`);
   console.error("the rehearsal did not go as scripted: read each named solve's trace in the log");
   runtimeProcess.exitCode = 1;

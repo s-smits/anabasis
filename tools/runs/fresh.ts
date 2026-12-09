@@ -1,57 +1,64 @@
-/**
- * A measured campaign from a blank project in one command. It names the run
- * `<pack>-fresh-<model>[-<suffix>]-<host>` (`-r<n>` where taken) and the project `<pack>-fresh`,
- * makes a worktree kept for that run alone at `--at` (default `HEAD`), and starts it by `launch`
- * (`manage.ts`). The prompt is `<pack>-prompt.txt` in `ANA_PROMPTS`. `--model` names one model for
- * every seat or four in order, and `--effort` four letters of `lmhx`: Builder, Examiner, Referee,
- * solver. Without `--host`, placement picks the machine (`leastOccupied`, `placement.ts`); a peer's own `fresh` is told `--placed` so it does not place
- * the run again over itself alone. Several packs are planned as one (`plan`), and nothing launches
- * while a login it takes is missing from its host. A solve's limits are the campaign's (`LIMITS`,
- * `tools/campaign/campaign.ts`) unless flags after `--` name others.
- *
- *   bun run runs fresh <pack> [<pack> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800]
- *     [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--yes] [-- <more of the campaign command's flags>]
- */
-import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { CODEX } from "#src/agent/backends/models.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree } from "#src/meta/git.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
-import { type Host, hostNamed, ownName } from "./host-config.ts";
-import { verbOn } from "./hosts.ts";
-import { preparedHost, publishedAt } from "./code.ts";
+import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { modelNamed } from "../campaign/campaign.ts";
 import {
-  codexPresent,
-  freshFleet,
-  freshHost,
-  freshHosts,
-  freshLogin,
-  loginPool,
-  loginPresent,
-  placeFresh,
-} from "./placement.ts";
-import { modelNamed } from "../m0/stored-sweep.ts";
+  type Host,
+  hostNamed,
+  hostsOf,
+  localClusterForRoot,
+  ownName,
+  rawLocalForRoot,
+  RUN_CAP,
+} from "./host-config.ts";
+import { minuteLoads } from "./load.ts";
+import {
+  allowedLogins,
+  atCap,
+  billsLogin,
+  fullOn,
+  liveEverywhere,
+  noLogin,
+  plainOnly,
+  readLogins,
+  readNotClosed,
+  room,
+  tokenOf,
+} from "./logins.ts";
 import { launch } from "./manage.ts";
-import { everyRun, HERE, harnessesOf, Misused, ownArgs } from "./registry.ts";
-import { payerOf, seatFlagsOf } from "./live.ts";
-import { billsLogin, readLogins } from "./logins.ts";
+import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
+import { everyRun, harnessesOf, HERE, Misused, ownArgs, preparedHost, publishedAt } from "./registry.ts";
+import { asked, localCatalogue, remoteRuns, verbOn } from "./snapshots.ts";
 
+interface Occupancy {
+  readonly host: Host | undefined;
+  readonly live: number;
+  readonly capacity: number;
+  readonly familiar?: boolean;
+  readonly sameLogin?: number;
+  readonly load?: number | undefined;
+}
+interface FreshHost {
+  readonly host: Host | undefined;
+  readonly capacity: number;
+  readonly projects: readonly (string | null)[];
+  readonly load?: number | undefined;
+}
 type Values = ReturnType<typeof parsed>["values"];
-
 interface Planning extends Pick<Values, "login" | "logins"> {
   readonly named: string | undefined;
   readonly flags: readonly string[];
   readonly read: typeof readLogins;
 }
-
 interface Planned {
   readonly pack: string;
   readonly host: Host | undefined;
   readonly login: string | undefined;
 }
-
 interface Start extends Values {
   readonly label: string;
   readonly seated: readonly string[];
@@ -59,13 +66,188 @@ interface Start extends Values {
   readonly commit: string;
 }
 
+const LOAD_WAIT_MS = 5000;
+const CODEX_STATES: readonly CodexAuthState[] = ["ready", "expired", "missing", "invalid"];
 const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
-  gpt: { id: "openai-codex/gpt-6.1-sol", effort: "hhhh" },
+  gpt: { id: "openai-codex/gpt-6.2-sol", effort: "xxhh" },
+  local: { id: "local/inkling-2-mini", effort: "hhhh" },
 } as const;
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
 const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;
+
+const busyness = ({ load = 0, live }: Occupancy): number => (live === 0 ? load / 2 : load);
+
+function loginPool(wanted: string | undefined): string[] {
+  const configured = allowedLogins(runtimeProcess.env);
+  if (wanted === undefined) return configured;
+  const chosen = wanted.split(",").map((login) => login.trim());
+  if (chosen.some((login) => login === "" || !configured.includes(login))) {
+    throw new Error("--logins must name allowed logins");
+  }
+  return chosen;
+}
+
+const capacityOf = (value: string | undefined): number => {
+  const capacity = Number(value ?? RUN_CAP);
+  if (!Number.isSafeInteger(capacity) || capacity < 1) {
+    throw new Error("ANA_RUN_CAP takes a positive integer");
+  }
+  return capacity;
+};
+
+export function leastOccupied(rows: readonly Occupancy[]): Host | undefined {
+  const open = rows.filter((row) => row.live < row.capacity);
+  const loaded = open.every((row) => row.load !== undefined);
+  const chosen = open.toSorted(
+    (a, b) =>
+      (a.sameLogin ?? 0) - (b.sameLogin ?? 0) ||
+      (loaded ? busyness(a) - busyness(b) : 0) ||
+      Number(b.familiar ?? false) - Number(a.familiar ?? false) ||
+      a.live - b.live,
+  )[0];
+  if (chosen === undefined) throw new Error("no host has room for a fresh campaign");
+  return chosen.host;
+}
+
+export const takes = (host: Host | undefined, pack: string): boolean =>
+  host?.packs?.includes(pack) ?? !hostsOf().some((one) => one.packs?.includes(pack) === true);
+
+async function freshHosts(): Promise<FreshHost[]> {
+  const known = hostsOf();
+  const [answers, { order }] = await Promise.all([
+    asked(["catalogue"]),
+    minuteLoads([undefined, ...known], LOAD_WAIT_MS),
+  ]);
+  if (answers.length !== known.length) throw new Error("the host list changed during placement");
+  const loadOf = (host: Host | undefined) => order.find((each) => each.host === host)?.share;
+  return [
+    {
+      host: undefined,
+      capacity: capacityOf(runtimeProcess.env.ANA_RUN_CAP),
+      projects: localCatalogue().map((run) => run.project),
+      load: loadOf(undefined),
+    },
+    ...answers.map(({ host, lines }) => ({
+      host,
+      capacity: host.capacity ?? RUN_CAP,
+      projects: remoteRuns(lines, host).map((run) => run.project),
+      load: loadOf(known.find((each) => each.name === host.name)),
+    })),
+  ];
+}
+
+function runHostPool(value: string | undefined, known: readonly Host[]): ReadonlySet<string> | null {
+  const trimmed = value?.trim();
+  if (trimmed === undefined || trimmed === "" || trimmed === "all") return null;
+  const valid = new Set([HERE, ...known.map((host) => host.name)]);
+  const chosen = trimmed.split(",").map((name) => name.trim());
+  if (chosen.some((name) => name === "" || !valid.has(name))) {
+    throw new Error(`ANA_RUN_HOSTS takes "all" or configured host names (${[...valid].join(", ")})`);
+  }
+  return new Set(chosen);
+}
+
+export async function placeFresh(
+  pack: string,
+  counted?: readonly Live[],
+  choices?: readonly FreshHost[],
+  login?: string,
+): Promise<Host | undefined> {
+  const allowed = runHostPool(runtimeProcess.env.ANA_RUN_HOSTS, hostsOf());
+  const fleet = counted ?? (await freshFleet());
+  return leastOccupied(
+    (choices ?? (await freshHosts())).map((choice) => {
+      const name = choice.host?.name ?? HERE;
+      const there = fleet.filter((run) => run.host === name);
+      const open =
+        (allowed === null || allowed.has(name)) &&
+        takes(choice.host, pack) &&
+        fullOn(runtimeProcess.env, login, name, fleet) === null;
+      return {
+        host: choice.host,
+        capacity: open ? choice.capacity : 0,
+        live: there.length,
+        familiar: choice.projects.includes(`${pack}-fresh`),
+        sameLogin: login === undefined ? 0 : there.filter((run) => run.login === login).length,
+        load: choice.load,
+      };
+    }),
+  );
+}
+
+async function freshFleet(): Promise<Live[]> {
+  const { live, unasked } = await liveEverywhere();
+  if (unasked.length > 0) {
+    throw new Error(`cannot place a campaign without its live count: ${unasked.join(", ")}`);
+  }
+  return live;
+}
+
+export async function freshLogin(
+  requested: string | undefined,
+  live: readonly Live[],
+  read: typeof readLogins = readNotClosed,
+  allowed = allowedLogins(runtimeProcess.env),
+): Promise<string | undefined> {
+  const { env } = runtimeProcess;
+  if (requested === undefined && allowed.length === 0 && plainOnly(env)) return undefined;
+  const full = atCap(env, allowed, live);
+  if (requested !== undefined) {
+    if (atCap(env, [requested], live).size > 0) {
+      throw new Error(`login ${requested} is at its live-run cap across the fleet`);
+    }
+    const [reading] = tokenOf(env, requested) === undefined ? [] : await read([requested], env);
+    if (reading !== undefined && "error" in reading && /messages HTTP 40[13]/.test(reading.error)) {
+      throw new Error(`login ${requested} is refused by the provider: ${reading.error}`);
+    }
+    return requested;
+  }
+  const chosen = room(
+    await read(
+      allowed.filter((l) => !full.has(l)),
+      env,
+    ),
+    allowed,
+    full,
+  )[0];
+  if (chosen === undefined) {
+    throw new Error(noLogin(env, allowed) ?? "no allowed login has room for a fresh campaign");
+  }
+  return chosen;
+}
+
+export async function loginPresent(host: Host, login: string): Promise<boolean> {
+  const [result] = await asked(["active", "--here", "--login", login], [host]);
+  if (result?.lines === null || result === undefined) {
+    throw new Error(`${host.name}: cannot check login presence`);
+  }
+  const answer = result.lines.join("\n");
+  if (answer !== "true" && answer !== "false") throw new Error(`${host.name}: invalid login presence answer`);
+  return answer === "true";
+}
+
+async function codexPresent(host: Host): Promise<CodexAuthState | "unknown"> {
+  const [result] = await asked(["active", "--here", "--codex"], [host]);
+  const answer = result?.lines?.join("\n").trim() ?? "";
+  return CODEX_STATES.find((state) => answer === `"${state}"`) ?? "unknown";
+}
+
+export function freshHost(
+  pack: string,
+  fleet: readonly Live[],
+  named: string,
+  payer: string | undefined,
+): Host | undefined {
+  const host = named === "here" ? undefined : hostNamed(named);
+  const where = host?.name ?? "here";
+  const refused = takes(host, pack)
+    ? fullOn(runtimeProcess.env, payer, where, fleet)
+    : `${where} does not take ${pack}, by the packs ANA_HOSTS reserves`;
+  if (refused !== null) throw new Error(refused);
+  return host;
+}
 
 function parsed(own: readonly string[]) {
   return parseArgs({
@@ -81,17 +263,33 @@ function parsed(own: readonly string[]) {
       as: { type: "string" },
       host: { type: "string" },
       placed: { type: "boolean", default: false },
+      ablation: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
     },
   });
 }
 
+function loadLocalEnv(): void {
+  const raw = rawLocalForRoot(runtimeProcess.cwd());
+  if (raw !== undefined && (runtimeProcess.env.ANA_LOCAL ?? "").trim() === "") {
+    runtimeProcess.env.ANA_LOCAL = raw;
+  }
+}
+
 function modelOf(model: string): { id: string; effort: string; label: string } {
   const named = Object.entries(NAMED).find(([one]) => one === model);
-  if (named !== undefined) return { ...named[1], label: named[0] };
+  if (named !== undefined) {
+    if (named[0] !== "local") return { ...named[1], label: named[0] };
+    loadLocalEnv();
+    const cluster = localClusterForRoot(runtimeProcess.cwd());
+    const id = cluster?.model === undefined ? named[1].id : `local/${cluster.model}`;
+    modelNamed(id);
+    return { id, effort: named[1].effort, label: named[0] };
+  }
   if (!model.includes("/")) {
     throw new Error(`--model takes ${Object.keys(NAMED).join("|")} or a served model's <provider>/<id>`);
   }
+  if (model.startsWith("local/")) loadLocalEnv();
   modelNamed(model);
   return { id: model, effort: "hhhh", label: model.split("/").at(-1) ?? model };
 }
@@ -103,8 +301,7 @@ export function seats(model: string, effort: string | undefined): { label: strin
   }
   const models = SEATS.map((_, seat) => modelOf(names[names.length === 1 ? 0 : seat] ?? ""));
   const letters = effort ?? models.map((one, seat) => one.effort[seat]).join("");
-  const level = (letter: string) => Object.entries(LEVELS).find(([one]) => one === letter)?.[1];
-  const levels = letters.split("").map(level);
+  const levels = letters.split("").map((l) => Object.entries(LEVELS).find(([one]) => one === l)?.[1]);
   if (levels.length !== SEATS.length || levels.includes(undefined)) {
     throw new Error("--effort takes four of lmhx, for the Builder, the Examiner, the Referee and the solver");
   }
@@ -125,17 +322,14 @@ function preflightSeats(seated: readonly string[], more: readonly string[]): boo
       "--admit-judge was removed: the Examiner chooses dynamically during d-1, and unattended openings with a first-party reviewer auto-admit judged items",
     );
   }
-  const bySeat = seatFlagsOf([...seated, ...more]);
-  return Object.values(bySeat).some((model) => model?.startsWith(`${CODEX}/`) === true);
+  return Object.values(seatFlagsOf([...seated, ...more])).some((m) => m?.startsWith(`${CODEX}/`) === true);
 }
 
 export async function fresh(args: readonly string[], read: typeof readLogins = readLogins): Promise<void> {
   const own = ownArgs(args);
   const more = args.slice(own.length + 1);
   const { values, positionals } = parsed(own);
-  if (positionals.length === 0) {
-    throw new Misused();
-  }
+  if (positionals.length === 0) throw new Misused();
   if (
     positionals.some((name) => !isSafePathSegment(name)) ||
     (values.as !== undefined && !isSafePathSegment(values.as))
@@ -222,8 +416,9 @@ async function codexCarried(host: Host | undefined): Promise<boolean> {
 async function announced(planned: readonly Planned[], yes: boolean): Promise<boolean> {
   console.log("fresh batch plan");
   for (const [index, { pack, host, login }] of planned.entries()) {
-    const paid = login === undefined ? "" : `; login ${login}`;
-    console.log(`${String(index + 1)}. ${pack} -> ${host?.name ?? HERE}${paid}`);
+    console.log(
+      `${String(index + 1)}. ${pack} -> ${host?.name ?? HERE}${login === undefined ? "" : `; login ${login}`}`,
+    );
   }
   const pairs = new Map(
     planned.flatMap(({ host, login }) =>
@@ -244,7 +439,7 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
   );
   if (!start.yes) return console.log("nothing is launched without --yes");
   if (login !== undefined && !(await carried(host, login))) return;
-  const forwarded = [
+  runtimeProcess.exitCode = await verbOn(await preparedHost(host, start.commit), [
     "fresh",
     pack,
     "--at",
@@ -258,11 +453,11 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
     "--placed",
     ...(start.effort === undefined ? [] : ["--effort", start.effort]),
     ...(login === undefined ? [] : ["--login", login]),
+    ...(start.ablation ? ["--ablation"] : []),
     "--yes",
     "--",
     ...start.more,
-  ];
-  runtimeProcess.exitCode = await verbOn(await preparedHost(host, start.commit), forwarded);
+  ]);
 }
 
 async function startFresh(pack: string, login: string | undefined, start: Start): Promise<void> {
@@ -278,11 +473,10 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
     ? start.as
     : [start.as, ownName()].filter((part) => part !== undefined).join("-");
   const base = [pack, "fresh", start.label, ...(suffix === undefined ? [] : [suffix])].join("-");
-  // The first of `base`, `base-r2`, `base-r3` ... that no campaign or worktree holds.
   const nameOf = (n: number): string => (n === 1 ? base : `${base}-r${String(n)}`);
-  const taken = (one: string): boolean => held.has(one) || existsSync(join(beside, `anabasis-${one}`));
-  const free = (n: number): string => (taken(nameOf(n)) ? free(n + 1) : nameOf(n));
-  const name = free(1);
+  let n = 1;
+  while (held.has(nameOf(n)) || existsSync(join(beside, `anabasis-${nameOf(n)}`))) n += 1;
+  const name = nameOf(n);
   if (!isSafePathSegment(name)) throw new Error("the campaign name exceeds the path-segment limit");
   const tree = join(beside, `anabasis-${name}`);
   const flags = [
@@ -294,6 +488,7 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
     start.budget,
     "--handover",
     harnessesOf(here, name),
+    ...(start.ablation ? ["--ablation"] : []),
     ...start.seated,
     ...start.more,
   ];
@@ -308,7 +503,6 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
   try {
     await launch([name, ...(login === undefined ? [] : ["--login", login]), "--yes", "--", ...flags]);
   } catch (error) {
-    // A tree refused before its campaign's folder is made would send the next fresh to `-r2`.
     runtimeProcess.chdir(here);
     if (!existsSync(join(tree, ".ana", "d2", name))) gitMaybe(here, "worktree", "remove", tree);
     throw error;

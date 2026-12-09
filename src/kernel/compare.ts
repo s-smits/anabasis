@@ -34,6 +34,7 @@ export interface JudgeWeights {
   readonly code: number;
   readonly judge: number;
   readonly step?: number;
+  readonly tieBreak?: true;
 }
 
 export interface Vote {
@@ -63,9 +64,14 @@ interface Sides {
 }
 
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
-  const { code, judge, step } = asRecord(asRecord(data.judge)?.weights) ?? {};
+  const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
   if (!isNumber(code) || !isNumber(judge)) return undefined;
-  return { code, judge, ...keyIfDefined("step", isNumber(step) ? step : undefined) };
+  return {
+    code,
+    judge,
+    ...keyIfDefined("step", isNumber(step) ? step : undefined),
+    ...keyIfDefined("tieBreak", tieBreak === true ? true : undefined),
+  };
 }
 
 function votesIn(events: readonly LogEvent[], comparison: string, upTo: number) {
@@ -104,7 +110,6 @@ function plusTotalChances(sizes: readonly number[], share: number): Float64Array
   return chances;
 }
 
-const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
 const sumOf = (values: readonly number[]) => values.reduce((sum, one) => sum + one, 0);
 const chanceOfAtLeast = (chances: Float64Array, from: number) =>
   chances.subarray(Math.max(0, from)).reduce((sum, one) => sum + one, 0);
@@ -129,12 +134,6 @@ export function signedRanks(differences: readonly number[]): number[] {
   });
 }
 
-function scaledMargins(differences: readonly number[]) {
-  const sizes = differences.flatMap((one) => (one === 0 ? [] : [Math.abs(one)]));
-  const unit = sizes.every(Number.isInteger) ? Math.max(1, sizes.reduce(gcd, 0)) : 1;
-  return { scaled: sizes.map((size) => size / unit), unit };
-}
-
 function stepThreshold(sizes: readonly number[], level: number): number {
   const fair = plusTotalChances(sizes, 0.5);
   let tail = 0;
@@ -145,18 +144,18 @@ function stepThreshold(sizes: readonly number[], level: number): number {
   return 0;
 }
 
-export function rawFlipP(differences: readonly number[]): number {
-  const { scaled, unit } = scaledMargins(differences);
-  const from = Math.ceil((sumOf(differences) + sumOf(scaled) * unit) / (2 * unit));
-  return Math.min(1, chanceOfAtLeast(plusTotalChances(scaled, 0.5), from));
+export function signFlipP(differences: readonly number[]): number {
+  const sizes = differences.flatMap((one) => (one === 0 ? [] : [Math.abs(one)]));
+  const from = Math.ceil((sumOf(differences) + sumOf(sizes)) / 2);
+  return Math.min(1, chanceOfAtLeast(plusTotalChances(sizes, 0.5), from));
 }
 
-export function flipP(differences: readonly number[]): number {
-  return rawFlipP(signedRanks(differences));
+export function wilcoxonP(differences: readonly number[]): number {
+  return signFlipP(signedRanks(differences));
 }
 
 export function isSignificant(scores: readonly number[], level: number): boolean {
-  return flipP(scores) <= level;
+  return wilcoxonP(scores) <= level;
 }
 
 export function isSignificantTwoSided(scores: readonly number[], level: number): boolean {
@@ -176,23 +175,20 @@ export function scoresIn(test: unknown): number[] {
 }
 
 export function power(differences: readonly number[], share: number, level: number): number {
-  const { scaled } = scaledMargins(signedRanks(differences));
-  return Math.min(1, chanceOfAtLeast(plusTotalChances(scaled, share), stepThreshold(scaled, level)));
+  const sizes = signedRanks(differences).map(Math.abs);
+  return Math.min(1, chanceOfAtLeast(plusTotalChances(sizes, share), stepThreshold(sizes, level)));
 }
 
 export function detectable(differences: readonly number[], level: number): number | null {
-  const { scaled } = scaledMargins(signedRanks(differences));
-  const threshold = stepThreshold(scaled, level);
-  let [lo, hi] = [50, 101];
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (chanceOfAtLeast(plusTotalChances(scaled, mid / 100), threshold) >= DETECTION_CHANCE) hi = mid;
-    else lo = mid + 1;
+  const sizes = signedRanks(differences).map(Math.abs);
+  const threshold = stepThreshold(sizes, level);
+  for (let pct = 50; pct <= 100; pct += 1) {
+    if (chanceOfAtLeast(plusTotalChances(sizes, pct / 100), threshold) >= DETECTION_CHANCE) return pct / 100;
   }
-  return lo <= 100 ? lo / 100 : null;
+  return null;
 }
 
-export function sweepOf(level: number): number {
+export function minSweep(level: number): number {
   let sweep = 1;
   while (0.5 ** sweep > level) sweep += 1;
   return sweep;
@@ -221,14 +217,40 @@ export function objectiveRuleIn(data: JsonObject): ObjectiveRule | undefined {
   return { direction, ...keyIfDefined("scale", scale === "unit" ? "unit" : undefined) };
 }
 
-function judgedOpen(pair: Paired): boolean {
-  if (pair.judged === undefined) return false;
-  const expected = Math.min(pair.old.filter(Boolean).length, pair.fresh.filter(Boolean).length);
-  return (
-    pair.judged.votes.length < expected ||
-    pair.judged.votes.some(({ judge, holistic }) => judge !== 0 || holistic !== 0)
-  );
+export function objectiveCeiling(
+  rule: { readonly direction: "lower" | "higher"; readonly scale?: "unit" },
+  best: number | undefined,
+): number | null {
+  if (best !== undefined) {
+    return rule.scale === "unit"
+      ? rule.direction === "higher"
+        ? Math.min(1, best)
+        : Math.max(0, best)
+      : best;
+  }
+  return rule.scale === "unit" ? (rule.direction === "higher" ? 1 : 0) : null;
 }
+
+function hasScoredJudgeVote(weights: JudgeWeights, votes: readonly Vote[]): boolean {
+  return !isZeroGain(orderFreeSum(votes.map((vote) => floored(judgedGain(weights, 0, vote)))));
+}
+
+export function judgedOpen(pair: Paired): boolean {
+  if (pair.judged === undefined) return false;
+  const { weights, votes } = pair.judged;
+  if (weights.tieBreak === true) {
+    if (!needsTieBreak(pair)) return false;
+    return votes.length === 0 || hasScoredJudgeVote(weights, votes);
+  }
+  if (pair.objective !== undefined) return false;
+  const expected = Math.min(pair.old.filter(Boolean).length, pair.fresh.filter(Boolean).length);
+  return votes.length < expected || hasScoredJudgeVote(weights, votes);
+}
+
+const meanOf = (values: readonly (number | null)[]): number | null => {
+  const nums = values.filter(isNumber);
+  return nums.length === 0 ? null : sumOf(nums) / nums.length;
+};
 
 export function informative(
   pair: Paired,
@@ -239,8 +261,24 @@ export function informative(
   const valid = pair[side].filter(Boolean).length;
   if (valid === 0) return knownValidAnswers.has(pair.task);
   if (valid < pair[side].length || judgedOpen(pair)) return true;
-  const other = pair.objective?.[side === "old" ? "fresh" : "old"] ?? [];
-  return gapAgainst(pair, side, [...other, bests.get(pair.task) ?? null]);
+  const rule = pair.objective;
+  if (rule === undefined) return false;
+  const other = meanOf(rule[side === "old" ? "fresh" : "old"]);
+  const best = bests.get(pair.task);
+  const ceiling = best === undefined ? null : objectiveCeiling(rule, best);
+  return gapAgainst(pair, side, [other, ceiling]);
+}
+
+export function spreadApart(pair: Paired, side: "old" | "fresh"): boolean {
+  const rule = pair.objective;
+  if (rule === undefined) return false;
+  const own = rule[side].filter(isNumber);
+  if (own.length < 2) return false;
+  const [low, high] = [Math.min(...own), Math.max(...own)];
+  return (
+    gainOver(rule, rule.direction === "lower" ? low : high, rule.direction === "lower" ? high : low) >=
+    GAP_FLOOR
+  );
 }
 
 export function gapAgainst(
@@ -250,9 +288,9 @@ export function gapAgainst(
 ): boolean {
   const rule = pair.objective;
   if (rule === undefined) return false;
-  const own = rule[side].filter(isNumber);
-  const known = [...own, ...against.filter(isNumber)];
-  return own.some((mine) => known.some((other) => gainOver(rule, other, mine) >= GAP_FLOOR));
+  const avg = meanOf(rule[side]);
+  if (avg === null) return false;
+  return against.filter(isNumber).some((other) => gainOver(rule, other, avg) >= GAP_FLOOR);
 }
 
 export function gainOver(
@@ -262,7 +300,10 @@ export function gainOver(
 ): number {
   if (!isNumber(one) || !isNumber(other)) return 0;
   const delta = rule.direction === "lower" ? other - one : one - other;
-  if (rule.scale === "unit") return delta;
+  if (rule.scale === "unit") {
+    const snapped = Math.round(delta * 1e9) / 1e9;
+    return snapped === 0 ? 0 : snapped;
+  }
   const larger = Math.max(Math.abs(one), Math.abs(other));
   if (larger < ZERO_FLOOR) return 0;
   return Math.max(-1, Math.min(1, delta / larger));
@@ -275,10 +316,34 @@ function codeGain(pair: Paired, f: number, o: number): number {
   return rule === undefined ? 0 : gainOver(rule, rule.fresh[f], rule.old[o]);
 }
 
+function validCodeGains(pair: Paired): number[] {
+  const gains: number[] = [];
+  for (const [f, freshValid] of pair.fresh.entries()) {
+    for (const [o, oldValid] of pair.old.entries()) {
+      if (freshValid && oldValid) gains.push(floored(codeGain(pair, f, o)));
+    }
+  }
+  return gains;
+}
+
+const TIE_EPSILON = 1e-12;
+const isZeroGain = (total: number): boolean => Math.abs(total) <= TIE_EPSILON;
+
+export function needsTieBreak(pair: Paired): boolean {
+  if (pair.judged?.weights.tieBreak !== true) return false;
+  const gains = validCodeGains(pair);
+  return gains.length > 0 && isZeroGain(orderFreeSum(gains));
+}
+
 export function judgedGain(weights: JudgeWeights, code: number, vote: Vote): number {
   const meanVote = 0.5 * (vote.judge + vote.holistic);
-  if (weights.code === 0) return meanVote;
   const step = weights.step ?? JUDGE_STEP;
+  if (weights.tieBreak === true) {
+    const g = floored(code);
+    if (g !== 0) return g;
+    return Math.abs(meanVote) >= 1 ? Math.sign(meanVote) * step : 0;
+  }
+  if (weights.code === 0) return Math.abs(meanVote) >= 1 ? Math.sign(meanVote) : 0;
   return (weights.code * code + weights.judge * step * meanVote) / (weights.code + weights.judge);
 }
 
@@ -309,12 +374,16 @@ export function pointsOf(pair: Paired): Measures {
     }
   }
   const each = POINTS_SCALE / (pair.fresh.length * pair.old.length);
+  const codeTotal = orderFreeSum(gains);
   const { weights, votes = [] } = pair.judged ?? {};
+  const tieBreak = weights?.tieBreak === true;
   const objective =
-    weights === undefined || votes.length === 0
-      ? orderFreeSum(gains)
+    weights === undefined || votes.length === 0 || (tieBreak && !isZeroGain(codeTotal))
+      ? codeTotal
       : (orderFreeSum(
-          votes.map((vote) => judgedGain(weights, floored(codeGain(pair, vote.fresh, vote.old)), vote)),
+          votes.map((vote) =>
+            floored(judgedGain(weights, tieBreak ? 0 : floored(codeGain(pair, vote.fresh, vote.old)), vote)),
+          ),
         ) *
           gains.length) /
         votes.length;
@@ -343,10 +412,18 @@ export function differenceOf(pair: Paired): number {
   return wholePoints(validity + objective);
 }
 
-export function carriedBy({ validity, objective }: Measures): keyof Measures | null {
+export type Carrier = "validity" | "code" | "judge";
+
+export function carriedBy(pair: Paired): Carrier | null {
+  const { validity, objective } = pointsOf(pair);
   const sign = Math.sign(wholePoints(validity + objective));
   if (sign === 0) return null;
-  return Math.sign(wholePoints(validity)) === sign ? "validity" : "objective";
+  if (Math.sign(wholePoints(validity)) === sign) return "validity";
+  const { judged } = pair;
+  if (judged === undefined) return "code";
+  const silent = judged.votes.map((vote) => ({ ...vote, judge: 0, holistic: 0 }));
+  const code = pointsOf({ ...pair, judged: { ...judged, votes: silent } }).objective;
+  return Math.sign(wholePoints(code)) === sign ? "code" : "judge";
 }
 
 export function unsolved({ old, fresh }: Paired): boolean {
@@ -355,7 +432,7 @@ export function unsolved({ old, fresh }: Paired): boolean {
 
 export function testOf(differences: readonly number[]): Tally & { readonly p: number } {
   const count = (sign: number) => differences.filter((one) => Math.sign(one) === sign).length;
-  return { wins: count(1), losses: count(-1), ties: count(0), p: flipP(differences) };
+  return { wins: count(1), losses: count(-1), ties: count(0), p: wilcoxonP(differences) };
 }
 
 export function scored(pairs: readonly Paired[]) {

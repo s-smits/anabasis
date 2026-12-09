@@ -1,5 +1,3 @@
-// Command fakes for the host boundary. They run only under a temporary fixture's PATH and never
-// contact ssh, rsync, a provider or a real repository. Each call leaves its arguments as evidence.
 import {
   chmodSync,
   mkdirSync,
@@ -17,8 +15,6 @@ import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
 const COMMIT = "a".repeat(40);
 const REPO = join(import.meta.dir, "../..");
 
-// A file `NAME` in `FAKE_NOW`, once written, stands for the variable at later calls, since a verb's
-// child sees no change to the verb's environment.
 const RECORD = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const fake = (name) => existsSync(process.env.FAKE_NOW + "/" + name) ? readFileSync(process.env.FAKE_NOW + "/" + name, "utf8") : process.env[name];
@@ -31,6 +27,7 @@ const peer = JSON.parse(process.env.FAKE_FLEET ?? "{}")[args.at(-2)] ?? {};
 if (fake("FAKE_OFFLINE") === "1" || peer.offline) process.exit(255);
 if (peer.timeout && script.includes("ANA_HOP")) await Bun.sleep(50000);
 if (peer.freshExit && script.includes("ANA_HOP") && script.includes("fresh")) process.exit(peer.freshExit);
+if (peer.controller && script.includes("ana-code") && !script.includes("ANA_HOP")) { console.log(process.env.FAKE_PREPARED); process.exit(0); }
 if (peer.active !== undefined && peer.execute && script.includes("'active'")) { console.log(peer.active); process.exit(0); }
 if (peer.alerts !== undefined && script.includes("'alerts'")) { console.log(peer.alerts); process.exit(0); }
 if (process.env.FAKE_EXECUTE === "1" || peer.execute || script.includes("rm -rf -- ") || (process.env.FAKE_PREPARE_EXECUTE === "1" && !script.includes("ANA_HOP"))) {
@@ -59,7 +56,6 @@ const left = args.filter((arg) => arg.startsWith("--exclude=/") && arg !== "--ex
 if (args.includes("-n")) { const real = Bun.spawnSync(["/usr/bin/rsync", "-a", "-n", "-c", "--itemize-changes", ...left, from + "/", into], {env: {...process.env, PATH: "/usr/bin:/bin"}}); process.stdout.write(real.stdout); process.exit(real.exitCode); }
 if (process.env.FAKE_TRANSFER_FAIL === "1" || (process.env.FAKE_TRANSFER_FAIL_FROM !== undefined && from.includes(process.env.FAKE_TRANSFER_FAIL_FROM))) { mkdirSync(into, {recursive: true}); writeFileSync(into + "log.jsonl", "partial"); process.exit(23); }
 mkdirSync(into, {recursive: true}); const copied = Bun.spawnSync(["/usr/bin/rsync", "-a", ...args.filter((arg) => arg.startsWith("--include=") || arg.startsWith("--exclude=")), from + "/", into], {env: {...process.env, PATH: "/usr/bin:/bin"}}); process.stderr.write(copied.stderr); process.exit(copied.exitCode);`,
-  // A written `FAKE_FETCH_STARTS` names a log that gains a comparison's start at the next fetch alone.
   "git": `${RECORD}
 import { mkdirSync, rmSync } from "node:fs";
 if (args.includes("fetch")) {
@@ -129,8 +125,6 @@ export function fakeHosts() {
     FAKE_COMMIT: COMMIT,
     FAKE_PREPARED: join(root, "prepared"),
     FAKE_NOW: join(root, "now"),
-    // A child's own temporary root, as the suite gives each test file, so a sweep under test cannot
-    // release the machine's real seat roots.
     ANA_TEST_TMPDIR: root,
   };
   let nextDriver = 0;

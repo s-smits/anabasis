@@ -1,5 +1,3 @@
-// The one reader of the open stacks' chains (`tools/runtime/pulls.ts`): the chains of bases, what
-// stands beneath and above a pull request, and the stack landed and followed first.
 import { describe, expect, it } from "bun:test";
 import { beneath, chainAbove, chains, firstStack, type Pull, stackHolding } from "../tools/runtime/pulls.ts";
 
@@ -14,7 +12,6 @@ const pull = (number: number, head: string, base: string): Pull => ({
 const numbers = (pulls: readonly Pull[] | undefined): number[] => (pulls ?? []).map((each) => each.number);
 
 describe("the chains of bases", () => {
-  // main <- a #1 <- b #2 <- c #3, a fork d #9 off a, a lone #7, and #5 on a merged branch.
   const open = [
     pull(7, "lone", "main"),
     pull(3, "c", "b"),

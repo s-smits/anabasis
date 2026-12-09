@@ -1,12 +1,3 @@
-/**
- * The Claude Code harness tree as Harness² edits it (`harness2/core/tree.py` with the
- * `CLAUDE_CODE_SURFACE` of `claude_code.py`, Apache-2.0, Google LLC, at 1cfe254 with the fork's
- * commits): the editable paths, reading and writing a tree, the repair that names an untriggered
- * skill in `CLAUDE.md`, validation, and the install into the layout `claude -p` discovers. Local
- * changes: one `python3` child compile-checks every script, so it judges by that Python's grammar;
- * a non-JSON hooks file is reported with JavaScript's parse message; `diversity` and `validate`'s
- * census are left out, since at k=1 neither decides anything.
- */
 import {
   copyFileSync,
   cpSync,
@@ -37,7 +28,6 @@ const SCRIPT_REF = new RegExp(
   `(?:python3?\\s+)((?:\\.claude/skills/(?:${WORD}|-)+/)?scripts/(?:${WORD}|[.\\-])+\\.py)`,
   "gu",
 );
-/** JobBench's own readers (`RESERVED_SCRIPTS`), which the agent may call without shipping them. */
 const RESERVED = new Set(["read_doc.py", "pack.py", "unpack.py"]);
 const HOOK_EVENTS = [
   "Notification",
@@ -54,7 +44,6 @@ const HOOK_EVENTS = [
   "UserPromptSubmit",
 ];
 const HOOK_TYPES = ["agent", "command", "prompt"];
-/** The README stubs `write_tree` seeds and `read_tree` skips, verbatim from `claude_code.py`. */
 const STUBS: readonly (readonly [string, string])[] = [
   [
     "scripts/README.md",
@@ -74,7 +63,6 @@ const STUBS: readonly (readonly [string, string])[] = [
   ],
 ];
 const STUB_PATHS = new Set(STUBS.map(([rel]) => rel));
-/** What `install_tree` generates itself and so never copies: settings and the agents directory. */
 const GENERATED = [".claude/settings.json", ".claude/settings.local.json", ".claude/agents"];
 const SKIP = ["__pycache__"];
 const COMPILE = `import json, sys
@@ -141,12 +129,10 @@ function skillNames(tree: Tree): string[] {
   return [...new Set([...tree.keys()].flatMap((rel) => SKILL.exec(rel)?.[1] ?? []))].toSorted();
 }
 
-/** The frontmatter match in the body's first 600 characters, as `re.search(..., re.M)` finds it. */
 function frontmatter(body: string | undefined, rule: RegExp): RegExpExecArray | null {
   return rule.exec(pySlice(body ?? "", 0, 600));
 }
 
-/** `autotrigger`: give every skill a trigger line in `CLAUDE.md` unless that would pass the cap. */
 export function autotrigger(tree: Tree): string[] {
   const fixed: string[] = [];
   for (const name of skillNames(tree)) {
@@ -253,7 +239,6 @@ function skillErrors(tree: Tree, body: string): string[] {
   return errs;
 }
 
-/** `validate`: throw every problem joined by ` | `, in Python's order. */
 export function validate(tree: Tree): void {
   const body = alwaysOn(tree);
   const errs: string[] = [];
@@ -290,7 +275,6 @@ export function validate(tree: Tree): void {
   if (errs.length > 0) throw new Error(errs.join(" | "));
 }
 
-/** `_agent_file`: a `sub_agents/<name>/AGENT.md` as a Claude Code agent whose `name:` is its directory. */
 function agentFile(name: string, text: string): string {
   const lead = pyLstrip(text);
   const split = lead.startsWith("---") ? lead.slice(3).indexOf("\n---") : -1;
@@ -307,8 +291,6 @@ export function installTree(treeDir: string, dest: string): void {
   mkdirSync(dest, { recursive: true });
   if (existsSync(join(treeDir, ALWAYS_ON))) copyFileSync(join(treeDir, ALWAYS_ON), join(dest, ALWAYS_ON));
   const claudeDir = join(dest, ".claude");
-  // Links stay links, as the export and the carry keep them: a copy file by file would drop a link to a
-  // folder, such as a virtual environment's `lib64 -> lib`.
   const kept = (path: string) => {
     const rel = relative(treeDir, path);
     return (

@@ -4,6 +4,8 @@
 // as pending, and the host does not spell the pause's wait out for itself.
 import { describe, expect, it } from "bun:test";
 import {
+  ABLATION_AFTER,
+  ablationPause,
   ANSWERED,
   boundedPause,
   PAUSE,
@@ -100,7 +102,14 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-3", starter: "s" }, 8000),
       event(
         "comparison.reported",
-        { session: "g-3", old: "h1", fresh: "s", reading: "no-step", scored: { differences: [-1, 0] } },
+        {
+          session: "g-3",
+          old: "h1",
+          fresh: "s",
+          reading: "no-step",
+          level: 0.05,
+          scored: { differences: [-1, -1, -1, -1, -1] },
+        },
         10_000,
       ),
     ];
@@ -130,7 +139,14 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-2", starter: "s" }, 400_000),
       event(
         "comparison.reported",
-        { session: "g-2", old: "h1", fresh: "s", reading: "no-step", scored: { differences: [-1, 0] } },
+        {
+          session: "g-2",
+          old: "h1",
+          fresh: "s",
+          reading: "no-step",
+          level: 0.05,
+          scored: { differences: [-1, -1, -1, -1, -1] },
+        },
         1_500_000,
       ),
     ];
@@ -152,5 +168,91 @@ describe("an operator's word", () => {
     expect(boundedPause([...halted, word({ word: "stop" })], 0)).toBe(false);
     expect(boundedPause([event("campaign.opened", {}), word({ word: "pause" })], 0)).toBe(false);
     expect(pauseSince(halted, 0)?.data.after).toBe("reported");
+  });
+
+  it("triggers ablationPause at 2 confirmed net promotions or 4 settled comparisons, waits for starter confirmation, and yields once on resume", () => {
+    const minutes = 30 * 60;
+    const comp = (n: number, reading: string, old = "s", fresh = `h${String(n)}`, scored?: JsonObject) => [
+      event("comparison.started", { session: `g-${String(n)}`, starter: "s" }, n * 1000),
+      event(
+        "comparison.reported",
+        {
+          session: `g-${String(n)}`,
+          old,
+          fresh,
+          reading,
+          ...(scored === undefined ? {} : { level: 0.05, scored }),
+        },
+        n * 1000 + 500,
+      ),
+    ];
+    const confirmed = { differences: [-1, -1, -1, -1, -1] };
+    const failed = { differences: [0, 0, 0, 0, 0] };
+
+    const threeNoStep = [
+      event("campaign.opened", {}),
+      ...comp(1, "no-step"),
+      ...comp(2, "no-step"),
+      ...comp(3, "no-step"),
+    ];
+    expect(ablationPause(threeNoStep)).toBeNull();
+
+    const fourNoStep = [...threeNoStep, ...comp(4, "no-step")];
+    expect(ablationPause(fourNoStep)).toBe("--ablation (4 comparisons, 0 promotions)");
+
+    const fourUnpromoted = [...threeNoStep, ...comp(4, "step")];
+    expect(ablationPause(fourUnpromoted)).toBeNull();
+
+    const twoPromosUnread = [
+      event("campaign.opened", {}),
+      ...comp(1, "step", "s", "h1"),
+      event("harness.promoted", { harness: "h1" }, 1600),
+      ...comp(2, "no-step", "h1", "s", confirmed),
+      ...comp(3, "step", "h1", "h2"),
+      event("harness.promoted", { harness: "h2" }, 3600),
+    ];
+    expect(ablationPause(twoPromosUnread)).toBeNull();
+
+    const twoPromosConfirmed = [...twoPromosUnread, ...comp(4, "no-step", "h2", "s", confirmed)];
+    expect(ablationPause(twoPromosConfirmed)).toBe("--ablation (2 promotions in 4 comparisons)");
+
+    const twoPromosRevertedPending = [...twoPromosUnread, ...comp(4, "no-step", "h2", "s", failed)];
+    expect(ablationPause(twoPromosRevertedPending)).toBeNull();
+
+    const oneNetAfterRevert = [
+      event("campaign.opened", {}),
+      ...comp(1, "step", "s", "h1"),
+      event("harness.promoted", { harness: "h1" }, 1600),
+      ...comp(2, "no-step", "h1", "s", confirmed),
+      ...comp(3, "step", "h1", "h2"),
+      event("harness.promoted", { harness: "h2" }, 3600),
+      event("harness.reverted", { harness: "h1", from: "h2" }, 3900),
+    ];
+    expect(ablationPause(oneNetAfterRevert)).toBeNull();
+    expect(ablationPause([...oneNetAfterRevert, ...comp(4, "no-step", "h1", "h3")])).toBe(
+      "--ablation (4 comparisons, 1 promotion)",
+    );
+
+    const pausedWord = word(
+      { word: PAUSE, why: "--ablation (4 comparisons, 0 promotions)", after: ABLATION_AFTER },
+      5000,
+    );
+    const afterAblation = [...fourNoStep, pausedWord];
+    expect(boundedPause(afterAblation, 0)).toBe(true);
+    expect(boundedPause([...afterAblation, word({ word: "stop" }, 5100)], 0)).toBe(false);
+    expect(pauseSince(afterAblation, 0)?.data.after).toBe(ABLATION_AFTER);
+    expect(paused(afterAblation, 0, START + 5100, minutes)).toBe(false);
+    expect(ablationPause(afterAblation)).toBeNull();
+    expect(ablationPause([...afterAblation, word({ word: "stop" }, 5100)])).toBeNull();
+
+    const manualEarlier = [
+      event("campaign.opened", {}),
+      word({ word: PAUSE, why: "runs pause --after reported", after: "reported", base: 0 }, 100),
+      ...comp(1, "no-step"),
+      ...comp(2, "no-step"),
+      ...comp(3, "no-step"),
+      ...comp(4, "no-step"),
+    ];
+    expect(ablationPause(manualEarlier)).toBe("--ablation (4 comparisons, 0 promotions)");
   });
 });

@@ -6,7 +6,7 @@ import { present } from "./helpers/matchers.ts";
 
 const fixtures: string[] = [];
 const PREPARE =
-  'import { preparedHost } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
+  'import { preparedHost } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; console.log(await preparedHost(hostsOf()[0]!, process.env.FAKE_COMMIT!));';
 
 afterAll(() => {
   for (const root of fixtures) rmSync(root, { recursive: true, force: true });
@@ -25,8 +25,6 @@ describe.concurrent("remote controller lifecycle", () => {
         const made = fixture();
         const lock = join(made.root, "git", "ana-code", `${made.commit}.lock`);
         mkdirSync(lock, { recursive: true });
-        // The holder is orphaned at once and touches `released` as it ends, so a run that waited for it
-        // finds the file, where a bound of seconds could be overrun on a loaded host.
         const released = join(made.root, "released");
         const live = kind.startsWith("live");
         const holder = live
@@ -34,7 +32,6 @@ describe.concurrent("remote controller lifecycle", () => {
               .stdout.toString()
               .trim()
           : "99999999";
-        // A lock that names no holder, left by a shell killed before it wrote one, lapses by its age.
         if (kind !== "unnamed") writeFileSync(join(lock, "pid"), holder);
         if (kind !== "live" && kind !== "dead") utimesSync(lock, new Date(0), new Date(0));
         const result = await made.runAsync(PREPARE, { FAKE_EXECUTE: "1" });
@@ -91,10 +88,10 @@ describe.concurrent("controller pruning and cursor storage", () => {
     const recovered = fixture();
     const [cached, retried] = await Promise.all([
       made.runAsync(
-        'import { readControllers } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const first = await readControllers(hosts); const second = await readControllers(hosts); console.log(JSON.stringify([first[0]?.tree, second[0]?.tree]));',
+        'import { readControllers } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const first = await readControllers(hosts); const second = await readControllers(hosts); console.log(JSON.stringify([first[0]?.tree, second[0]?.tree]));',
       ),
       recovered.runAsync(
-        'import { rmSync, writeFileSync } from "node:fs"; import { readControllers } from "REPOSITORY/tools/runs/code.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const flag = `${process.env.FAKE_NOW}/FAKE_OFFLINE`; writeFileSync(flag, "1"); const missed = await readControllers(hosts); rmSync(flag); const ready = await readControllers(hosts); console.log(JSON.stringify([missed[0], ready[0]?.tree]));',
+        'import { rmSync, writeFileSync } from "node:fs"; import { readControllers } from "REPOSITORY/tools/runs/registry.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; const hosts = hostsOf(); const flag = `${process.env.FAKE_NOW}/FAKE_OFFLINE`; writeFileSync(flag, "1"); const missed = await readControllers(hosts); rmSync(flag); const ready = await readControllers(hosts); console.log(JSON.stringify([missed[0], ready[0]?.tree]));',
       ),
     ]);
     expect(cached.code).toBe(0);

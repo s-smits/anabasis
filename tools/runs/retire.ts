@@ -1,16 +1,3 @@
-/**
- * Retires what the checkouts no longer use and keeps every campaign's traces.
- *
- *   bun --env-file=.env.runs run runs retire [--days 1] [--yes]
- *
- * A worktree other than the main one is deleted once nothing has used it for `TREE_DAYS` (no
- * process works in or names it, it holds no run log, its last commit and top entries are older);
- * one with an uncommitted change stays for `DIRTY_DAYS`. Its campaigns leave for the archive after
- * `--days`, so traces gather within a day while the tree waits a week. Controllers are pruned by
- * `code.ts` alone. A local branch no worktree holds goes after `TREE_DAYS` too. A commit only a
- * deleted tree or branch held keeps a local, unpushed tag `retired/<sha9>`. One sweep reads the
- * process table, worktree listing and head times once, and one rev-list decides every tag.
- */
 import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, type Worktree as Tree, worktreeList } from "#src/meta/git.ts";
@@ -21,13 +8,11 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { claimed, releaseLeft } from "#src/sandbox/sandbox-root.ts";
-import { controllersOf } from "./code.ts";
 import { benchesOf, hostsOf, RUNNER_SLOTS } from "./host-config.ts";
-import { takeRetired, syncRuns } from "./snapshots.ts";
-import { stillRunning } from "./diagnosis.ts";
-import { unlaunchedSeed } from "./receipt.ts";
-import { archived, archiveOf, HERE, Misused, processes, runs } from "./registry.ts";
-import { release, unreleasedSandboxes } from "./stop.ts";
+import { release, unreleasedSandboxes } from "./manage.ts";
+import { stillRunning, unlaunchedSeed } from "./receipt.ts";
+import { archived, archiveOf, controllersOf, HERE, Misused, processes, runs } from "./registry.ts";
+import { syncRuns, takeRetired } from "./snapshots.ts";
 
 export interface Sweep {
   readonly main: string;
@@ -36,29 +21,19 @@ export interface Sweep {
   readonly yes: boolean;
 }
 
-/** Unreleased sandbox directories recorded in each run's log, indexed by log path. */
 type Open = Map<string, ReturnType<typeof unreleasedSandboxes>>;
 
-/** A worktree or branch nothing uses stays this long, and a tree with an uncommitted change twice
- *  as long, after which the change is too far behind to apply. */
 const TREE_DAYS = 7;
 const DIRTY_DAYS = 14;
-
 const say = (sweep: Sweep, line: string) => console.log(`${sweep.yes ? "" : "would: "}${line}`);
 const daysSince = (sweep: Sweep, ms: number) => (sweep.now - ms) / DAY_MS;
 
-/** Moves to the archive every run no process writes or keeps whose log has not grown for `days`,
- *  and deletes every such seed no launch went on from, each after the roots it left `open` are
- *  released as a stop would. Returns the logs it moved or deleted, or would. */
 export async function archiveIdle(sweep: Sweep, open: Open): Promise<Set<string>> {
-  const moved = new Set<string>();
-  const taken = new Set<string>();
-  const own = archiveOf(sweep.main, HERE);
+  const [moved, taken, own] = [new Set<string>(), new Set<string>(), archiveOf(sweep.main, HERE)];
   for (const run of [...runs(sweep.main), ...archived(sweep.main).filter(unlaunchedSeed)]) {
-    if (daysSince(sweep, lstatSync(run.path).mtimeMs) < sweep.days) continue;
-    // Read again for each run: one launched while the sweep ran is live.
-    if (stillRunning(run, processes())) continue;
-    // A root a live process claims is held, whatever the process table says of its run.
+    if (daysSince(sweep, lstatSync(run.path).mtimeMs) < sweep.days || stillRunning(run, processes())) {
+      continue;
+    }
     const left = (open.get(run.path) ?? []).filter(({ root }) => !claimed(root));
     await release(run, processes(), sweep.yes ? "release" : "describe", left);
     const from = run.end === "solve.finished" ? run.path : dirname(run.path);
@@ -68,8 +43,6 @@ export async function archiveIdle(sweep: Sweep, open: Open): Promise<Set<string>
       if (sweep.yes) rmSync(from, { recursive: true, force: true });
       continue;
     }
-    // Its name, or its name after its tree's where that is taken (two trees' live solve logs share a
-    // file name).
     const name = run.end === "solve.finished" ? join(".live", basename(run.path)) : run.name;
     const to = [name, `${name}.${basename(run.tree)}`]
       .map((each) => join(own, each))
@@ -83,18 +56,11 @@ export async function archiveIdle(sweep: Sweep, open: Open): Promise<Set<string>
     taken.add(to);
     if (!sweep.yes) continue;
     mkdirSync(dirname(to), { recursive: true });
-    // mv, which copies across volumes (a worktree under /tmp on Linux).
     runTextSyncOrThrow(["mv", from, to]);
   }
   return moved;
 }
 
-/**
- * Collects every seat root and scratch folder on this machine that nobody will release
- * (`src/sandbox/sandbox-root.ts`), and what each run here left open, for `archiveIdle` to release as it
- * takes the run. A root a run here still names as open is spared until then; the rest go by their
- * claims: a dead claimant's at once, an unclaimed one after `TREE_DAYS` without a write.
- */
 export async function releaseScratch(sweep: Sweep, parents: readonly string[]): Promise<Open> {
   const open: Open = new Map();
   for (const run of runs(sweep.main)) {
@@ -113,17 +79,13 @@ export async function releaseScratch(sweep: Sweep, parents: readonly string[]): 
   return open;
 }
 
-/** Every process's command line and working directory, read at once: a tree any names is in use. */
-function users(): string[] {
-  // lsof exits 1 when a process left between its reads, so its answer is read as given.
-  const cwds = decodeOutput(runSync(["lsof", "-a", "-d", "cwd", "-Fn"]).stdout)
+const users = (): string[] => [
+  ...runTextSyncOrThrow(["ps", "-axo", "args="]).split("\n"),
+  ...decodeOutput(runSync(["lsof", "-a", "-d", "cwd", "-Fn"]).stdout)
     .split("\n")
-    .flatMap((line) => (line.startsWith("n") ? [`${line.slice(1)}/`] : []));
-  return [...runTextSyncOrThrow(["ps", "-axo", "args="]).split("\n"), ...cwds];
-}
+    .flatMap((line) => (line.startsWith("n") ? [`${line.slice(1)}/`] : [])),
+];
 
-/** Tags each of `tips` that nothing else keeps reachable (no ref but the branches `leaving`, no
- *  head but `staying`'s), with one rev-list for all. */
 function keepCommits(
   sweep: Sweep,
   tips: readonly string[],
@@ -149,8 +111,6 @@ function keepCommits(
   }
 }
 
-/** The trees nothing has used for `TREE_DAYS`, outermost last so a nested tree goes first; a run
- *  log in `archiving` counts as gone. */
 function idleTrees(sweep: Sweep, trees: readonly Tree[], archiving: ReadonlySet<string>): Tree[] {
   const logs = new Set(runs(sweep.main).flatMap((run) => (archiving.has(run.path) ? [] : [run.tree])));
   const controllers = controllersOf(sweep.main);
@@ -204,8 +164,6 @@ function idleBranches(sweep: Sweep, trees: readonly Tree[]): { name: string; tip
     });
 }
 
-/** Deletes every worktree but the main one, and every local branch no worktree holds, that nothing
- *  has used for `TREE_DAYS`, tagging commits nothing else holds. */
 export function retireUnused(sweep: Sweep, archiving: ReadonlySet<string>): void {
   const [first, ...others] = worktreeList(sweep.main);
   const doomed = idleTrees(sweep, others, archiving);
@@ -217,9 +175,7 @@ export function retireUnused(sweep: Sweep, archiving: ReadonlySet<string>): void
     staying.flatMap((tree) => tree.head ?? []),
   );
   for (const tree of sweep.yes ? doomed : []) {
-    // Asked again: a session may have come back to it during the sweep.
     if (users().some((line) => line.includes(tree.path))) continue;
-    // Toolchains and module caches hold entries without write permission.
     runSync(["chmod", "-R", "u+w", tree.path]);
     rmSync(tree.path, { recursive: true, force: true });
   }
@@ -236,24 +192,15 @@ export function retireUnused(sweep: Sweep, archiving: ReadonlySet<string>): void
   if (sweep.yes && names.length > 0) gitText(sweep.main, "branch", "-D", ...names);
 }
 
-/**
- * The check runner's slots in this machine's home (`RUNNER_SLOTS`) that no task has used for
- * `TREE_DAYS`, each with the files beside it (`<slot>.status`, `.run.sh`, `.task.sh`), moved to the
- * Trash, from which the operator empties it. A slot is a clone and its packages kept warm for the
- * next check, so one a machine no longer sends checks to would otherwise stay for good, at gigabytes
- * a slot. Returns what goes, or would.
- */
 export function trashIdleSlots(sweep: Sweep, home = homedir()): string[] {
   const folder = join(home, RUNNER_SLOTS);
   const entries = existsSync(folder) ? readdirSync(folder) : [];
   const seen = users();
   const doomed = entries
     .filter((entry) => /-slot-\d+$/u.test(entry))
-    .map((slot) =>
-      [slot, ...entries.filter((entry) => entry.startsWith(`${slot}.`))].map((entry) => join(folder, entry)),
-    )
+    .map((slot) => [slot, ...entries.filter((e) => e.startsWith(`${slot}.`))].map((e) => join(folder, e)))
     .filter(([slot = "", ...beside]) => {
-      const idle = daysSince(sweep, Math.max(...[slot, ...beside].map((path) => lstatSync(path).mtimeMs)));
+      const idle = daysSince(sweep, Math.max(...[slot, ...beside].map((p) => lstatSync(p).mtimeMs)));
       if (idle < TREE_DAYS || seen.some((line) => line.includes(slot))) return false;
       say(sweep, `${slot}: no check for ${idle.toFixed(1)} days, to the Trash`);
       return true;
@@ -267,7 +214,6 @@ export function trashIdleSlots(sweep: Sweep, home = homedir()): string[] {
       throw new Error(decodeOutput(moved.stderr).trim() || `exit ${String(moved.exitCode)}`);
     }
   } catch (error) {
-    // Nothing is deleted outright: a slot the Trash does not take stays for the next sweep.
     console.error(`${trash.join(" ")} left the idle slots where they are: ${errorMessage(error)}`);
     runtimeProcess.exitCode = 1;
   }
@@ -282,8 +228,6 @@ export async function retire(args: readonly string[]): Promise<void> {
   const days = Number(values.days);
   if (!Number.isFinite(days) || days < 0) throw new Misused();
   const sweep: Sweep = { main: mainTree(runtimeProcess.cwd()), days, now: Date.now(), yes: values.yes };
-  // The benchmark machines, kept clear; read before the sweep, so a name no entry holds refuses before
-  // anything moves.
   const cleared = new Set(benchesOf().flatMap(({ host }) => (host === undefined ? [] : [host.name])));
   console.log(
     `retire at ${new Date(sweep.now).toISOString()}${sweep.yes ? "" : ": nothing is done without --yes"}`,
@@ -301,11 +245,13 @@ export async function retire(args: readonly string[]): Promise<void> {
         await syncRuns([], { from: host.name, depth: "record" });
         await syncRuns([], { from: host.name, depth: "whole", closed: true });
       }
-      if (!cleared.has(host.name)) continue;
-      say(sweep, `${host.name}: takes what its copy here holds whole; --yes copies first and can take more`);
-      await takeRetired(host, sweep.yes ? "take" : "describe");
+      const before = cleared.has(host.name) ? undefined : sweep.now - TREE_DAYS * DAY_MS;
+      say(
+        sweep,
+        `${host.name}: takes what its copy here holds whole${before === undefined ? "" : ` after ${String(TREE_DAYS)} days`}; --yes copies first and can take more`,
+      );
+      await takeRetired(host, sweep.yes ? "take" : "describe", before);
     } catch (error) {
-      // One host that does not answer holds up no other.
       console.error(`${host.name}: ${errorMessage(error)}`);
       runtimeProcess.exitCode = 1;
     }

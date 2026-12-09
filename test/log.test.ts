@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { append, type EventKind, read, truncatePartial } from "../src/kernel/log.ts";
+import { append, read, truncatePartial } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   appendFileSync,
@@ -58,20 +58,16 @@ describe("the log", () => {
     const path = fresh();
     const whole = append(path, "verdict", { pass: true });
     const kept = readFileSync(path, "utf8");
-    // A kill inside a write leaves a line without its newline, here longer than one block read back.
     const left = `{"at":"2026-10-07T00:00:00.000Z","kind":"solve.call","data":{"text":"${"é".repeat(40_000)}`;
     appendFileSync(path, left);
     expect(read(path)).toEqual([whole]);
     expect(read(path, new Set(["solve.call"] as const))).toEqual([whole]);
-    // A read cuts nothing: only an append, which holds the lock, knows no writer is in flight.
     expect(readFileSync(path, "utf8")).toBe(kept + left);
     const next = append(path, "solve.started", { task: "t1" });
     expect(readFileSync(path, "utf8")).toBe(`${kept}${JSON.stringify(next)}\n`);
     appendFileSync(path, left);
     const proposed = append(path, "task.proposed", { version: "v1" });
     expect(read(path)).toEqual([whole, next, proposed]);
-    // A whole line that is no event still refuses, and a log of one cut line alone is an empty history
-    // that takes its first event.
     appendFileSync(path, '{"at":"2026-10-07T00:00:00.000Z","kind":"verd\n');
     expect(() => read(path)).toThrow(`${path}:4 is not a log event`);
     const only = fresh();
@@ -97,8 +93,6 @@ describe("the log", () => {
       }
     `,
     );
-    // The file size limit, its signal ignored, makes the second append's write come up short, as a full
-    // disk would.
     const limited = Bun.spawnSync(
       ["/bin/sh", "-c", `trap '' XFSZ; ulimit -f 2; exec "$0" "$@"`, process.execPath, script, path],
       {
@@ -127,51 +121,6 @@ describe("the log", () => {
       "task v1 logs its gate twice",
     );
     expect(read(path)).toEqual([proposed, gated]);
-  });
-
-  it("takes one exam revision, only once every non-ladder comparison has reported, and no comparison after it, over every log of up to four such events", () => {
-    const events = [
-      ["exam.revised", { kind: "tune", why: "w" }],
-      ["comparison.started", { session: "g-1", old: "a", fresh: "b" }],
-      ["comparison.started", { session: "g-2", old: "a", fresh: "b", ladder: true }],
-      ["comparison.reported", { session: "g-1" }],
-      ["comparison.reported", { session: "g-2", ladder: true }],
-    ] as const;
-    const logsOf = (length: number): (typeof events)[number][][] =>
-      length === 0 ? [[]] : logsOf(length - 1).flatMap((head) => events.map((one) => [...head, one]));
-    const refusalOf = (kind: EventKind, revised: boolean, open: readonly string[]): string | null => {
-      if (revised && (kind === "comparison.started" || kind === "exam.revised")) {
-        return `no ${kind} after exam.revised; the campaign continues in its successor`;
-      }
-      if (kind !== "exam.revised") return null;
-      return open.length === 0 ? null : "cannot revise the exam while a comparison is open";
-    };
-    let checked = 0;
-    for (const order of [1, 2, 3, 4].flatMap(logsOf)) {
-      const path = fresh();
-      const [started, reported] = [new Set<string>(), new Set<string>()];
-      let revised = false;
-      const kept: EventKind[] = [];
-      for (const [kind, data] of order) {
-        const refusal = refusalOf(
-          kind,
-          revised,
-          [...started].filter((each) => !reported.has(each)),
-        );
-        if (refusal !== null) {
-          expect(() => append(path, kind, data)).toThrow(refusal);
-          continue;
-        }
-        append(path, kind, data);
-        kept.push(kind);
-        revised ||= kind === "exam.revised";
-        if (kind === "comparison.started" && !("ladder" in data)) started.add(data.session);
-        if (kind === "comparison.reported") reported.add(data.session);
-      }
-      expect(read(path).map(({ kind }) => kind)).toEqual(kept);
-      checked += 1;
-    }
-    expect(checked).toBe(5 + 25 + 125 + 625);
   });
 
   it("refuses a release from another process after a concurrent dispute, keeping the log readable", async () => {

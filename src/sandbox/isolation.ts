@@ -14,15 +14,14 @@ import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import { LINUX_BWRAP_ID, bwrapCommandArgs, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
-import type { EnvValues } from "../agent/backends/scrub-env.ts";
-import { covers, moveBlockingRules, sbRule } from "./seatbelt-path-guard.ts";
-import { seatbeltBaseRules } from "./seatbelt-base.ts";
+import { covers, moveBlockingRules, sbRule, seatbeltBaseRules } from "./darwin-seatbelt.ts";
 import type { SolveIsolationPolicy } from "./base.ts";
 import {
   ancestorDirectories,
   canonicalForms,
   canonicalRoots,
   darwinToolchainInstallRoots,
+  type EnvValues,
   hostToolchainEnv,
   toolchainPathDirs,
   traversalMetadataRules,
@@ -67,12 +66,9 @@ interface CommandDirectories {
   toolTree?: string | null;
 }
 
-export function toolTreeSearchDirs(toolTree: string, scope: "campaign" | "portable" = "campaign"): string[] {
+export function toolTreeSearchDirs(toolTree: string): string[] {
   if (!existsSync(toolTree)) return [];
-  const found: string[] = [
-    join(toolTree, "bin"),
-    ...(scope === "campaign" ? [join(toolTree, TOOL_HOST_DIR)] : []),
-  ].filter(existsSync);
+  const found: string[] = [join(toolTree, "bin")].filter(existsSync);
   const queue: { dir: string; depth: number }[] = [{ dir: toolTree, depth: 0 }];
   for (let visited = 0; visited < TOOL_TREE_MAX_DIRS && visited < queue.length; visited += 1) {
     const next = queue[visited];
@@ -86,7 +82,7 @@ export function toolTreeSearchDirs(toolTree: string, scope: "campaign" | "portab
           (entry) =>
             entry.isDirectory() &&
             entry.name !== "node_modules" &&
-            !(scope === "portable" && depth === 0 && entry.name === TOOL_HOST_DIR),
+            !(depth === 0 && entry.name === TOOL_HOST_DIR),
         )
         .map((entry) => join(dir, entry.name));
       for (const child of children.toSorted(compareCodeUnits)) queue.push({ dir: child, depth: depth + 1 });
@@ -165,12 +161,11 @@ function darwinCommandProfile(
 ) {
   const closed = hostRoots();
   const userTemp = userTempRules();
-  const sharedTmp = canonicalRoots(["/tmp", "/var/tmp", ...userTemp.roots]);
+  const sharedTmp = userTemp.shared;
   const readDenies = [...new Set([...base.deniedReadRoots, ...closed])].toSorted();
   const { roots: readAllows, manifests } = commandReadAllows(base, readDenies, dirs, sharedTmp);
   const profile = [
     ...seatbeltBaseRules(base),
-    "(deny process-info* (target others))",
     '(deny process-exec* (literal "/bin/launchctl"))',
     "(allow file-read*)",
     ...(base.network
@@ -193,6 +188,7 @@ function darwinCommandProfile(
     ...sbRule("allow file-read* file-read-metadata", "subpath", readAllows),
     ...sbRule("allow file-read* file-read-metadata", "literal", manifests),
     ...sbRule("deny file-read* file-read-metadata file-write*", "subpath", closed),
+    ...moveBlockingRules(base.deniedReadRoots),
     ...sbRule("allow file-read* file-read-metadata", "subpath", scratchRoots),
     ...sbRule("allow file-write*", "subpath", scratchRoots),
     ...sbRule("deny file-write*", "subpath", keptRoots),
@@ -206,7 +202,6 @@ function darwinCommandProfile(
       "/dev/autofs_nowait",
     ]),
     String.raw`(allow file-write* (regex #"^/dev/fd/[0-9]+$"))`,
-    ...moveBlockingRules(base.deniedReadRoots),
     "",
   ].join("\n");
   return { profile, readAllows };
@@ -227,7 +222,7 @@ export function commandIsolationPolicy(
     const { profile, readAllows } = darwinCommandProfile(base, shared.scratchRoots, shared.keptRoots, dirs);
     return { ...shared, profile, readAllowRoots: readAllows, readDenies: [] };
   }
-  const readDenies = [...new Set([...base.deniedReadRoots, tmpdir(), "/tmp", "/var/tmp"])].toSorted();
+  const readDenies = [...new Set([...base.deniedReadRoots, tmpdir(), "/tmp", "/var/tmp", "/run"])].toSorted();
   return {
     ...shared,
     profile: null,

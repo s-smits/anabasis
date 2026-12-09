@@ -38,8 +38,6 @@ describe("owned runtime value types", () => {
 });
 
 describe("isObject", () => {
-  // `typeof null` is "object", so a predicate without this exclusion asks each caller to add `value !==
-  // null`, and callers that forget throw a TypeError on null.
   it("excludes null while admitting every other object", () => {
     for (const value of [null, undefined, "", 0]) expect(isObject(value)).toBe(false);
     for (const value of [{}, [], new Date(0)]) expect(isObject(value)).toBe(true);
@@ -148,11 +146,11 @@ describe("runCaptured", () => {
     expect(result).toEqual({ exitCode: 3, signal: null, stdout: "out\n", stderr: "err\n" });
   });
 
-  it("drains a short post-exit burst, returns immediately on normal exit, and cuts a chatty grandchild", async () => {
+  it("returns immediately on normal exit, ends with its child, and cuts a chatty grandchild", async () => {
     const fast = await runCaptured(["/bin/echo", "fast"]);
     expect(fast).toEqual({ exitCode: 0, signal: null, stdout: "fast\n", stderr: "" });
-    const flushed = await runCaptured(["/bin/sh", "-c", "(sleep 0.05; echo a; sleep 0.05; echo b) & exit 0"]);
-    expect(flushed).toEqual({ exitCode: 0, signal: null, stdout: "a\nb\n", stderr: "" });
+    const late = await runCaptured(["/bin/sh", "-c", "echo now; (sleep 0.2; echo late) & exit 0"]);
+    expect(late).toEqual({ exitCode: 0, signal: null, stdout: "now\n", stderr: "" });
     const started = performance.now();
     const chatty = await runCaptured([
       "/bin/sh",
@@ -165,7 +163,7 @@ describe("runCaptured", () => {
   });
 });
 
-describe("runCaptured with group", () => {
+describe("runCaptured's process group", () => {
   const root = mkdtempSync(join(tmpdir(), "ana-captured-group-"));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   let seed = 11;
@@ -199,9 +197,7 @@ describe("runCaptured with group", () => {
     try {
       const names = Array.from({ length: 8 }, (_, k) => `t${String(k)}`);
       const started = performance.now();
-      const results = await Promise.all(
-        names.map((name) => runCaptured(["/bin/sh", tree(name, 2, true)], { group: true })),
-      );
+      const results = await Promise.all(names.map((name) => runCaptured(["/bin/sh", tree(name, 2, true)])));
       expect(performance.now() - started).toBeLessThan(5000);
       expect(results.map(({ exitCode }) => exitCode)).toEqual(names.map(() => 0));
       const pids = names.flatMap(pidsOf);
@@ -214,10 +210,52 @@ describe("runCaptured with group", () => {
     }
   });
 
-  it("leaves the same shape of tree running without group, so the reap test can fail", async () => {
-    await runCaptured(["/bin/sh", tree("solo", 1, true)]);
-    const alive = pidsOf("solo").filter(processAnswers);
-    for (const pid of alive) runtimeProcess.kill(pid, "SIGKILL");
-    expect(alive.length).toBeGreaterThan(0);
+  const host = (name: string, ownTerm: boolean) => {
+    const pids = join(root, `${name}.pids`);
+    const shell = join(root, `${name}.sh`);
+    writeFileSync(
+      shell,
+      `i=0; while [ $i -lt 20 ]; do /bin/sleep 30 & echo $! >> ${pids}; i=$((i+1)); done\necho $$ >> ${pids}\nexec /bin/sleep 30\n`,
+    );
+    const script = join(root, `${name}.ts`);
+    const subprocess = join(import.meta.dir, "..", "src", "meta", "subprocess.ts");
+    const own = ownTerm ? `process.on("SIGTERM", () => setTimeout(() => process.exit(7), 100));\n` : "";
+    writeFileSync(
+      script,
+      `import { runCaptured } from ${JSON.stringify(subprocess)};\n${own}await runCaptured(["/bin/sh", ${JSON.stringify(shell)}]);\n`,
+    );
+    return { script, pids: () => pidsOf(name) };
+  };
+  const gone = async (pids: number[]) => {
+    for (let waited = 0; waited < 1000 && pids.some(processAnswers); waited += 20) await Bun.sleep(20);
+    return pids.filter(processAnswers);
+  };
+
+  it("passes an interrupt on to the whole group, and dies of it unless its host handles the signal", async () => {
+    const cases = [
+      ...(["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => ({ signal, ownTerm: false })),
+      { signal: "SIGTERM" as const, ownTerm: true },
+    ];
+    const outcomes = await Promise.all(
+      cases.map(async ({ signal, ownTerm }, k) => {
+        const { script, pids } = host(`h${String(k)}`, ownTerm);
+        const parent = capturedSpawn([process.execPath, script], quiet);
+        try {
+          for (let waited = 0; waited < 5000 && pids().length < 21; waited += 20) await Bun.sleep(20);
+          parent.kill(signal);
+          await parent.exited;
+          return {
+            ended: parent.signalCode ?? parent.exitCode,
+            left: await gone(pids()),
+            seen: pids().length,
+          };
+        } finally {
+          for (const pid of pids().filter(processAnswers)) runtimeProcess.kill(pid, "SIGKILL");
+        }
+      }),
+    );
+    expect(outcomes).toEqual(
+      cases.map(({ signal, ownTerm }) => ({ ended: ownTerm ? 7 : signal, left: [], seen: 21 })),
+    );
   });
 });

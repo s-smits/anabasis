@@ -1,5 +1,3 @@
-// A seat's root: claimed once, refused a second claim, and released with its commands' leftovers ended;
-// a sweep never releases a root a live process holds (`src/sandbox/sandbox-root.ts`).
 import { describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -63,7 +61,6 @@ async function ready(check: () => boolean): Promise<void> {
 }
 
 describe("a seat's root", () => {
-  // A second claim's cleanup must not remove the first's command profiles under one session id.
   it("is claimed once, refused to a second claim before anything in it is touched, and free again once released", async () => {
     const { parent, root } = unclaimed();
     const release = await claimRoot(root);
@@ -95,8 +92,6 @@ describe("a seat's root", () => {
     }
   });
 
-  // A command the host kills must not leave its child running, which would write its home again
-  // after the release and run on, forking.
   it.skipIf(!onDarwin)(
     "ends a process working in it, and spares one working beside it",
     async () => {
@@ -157,8 +152,6 @@ describe("a seat's root", () => {
     20_000,
   );
 
-  // A killed parent can finish a fork between a pass's listing and its read, so its child shows up a
-  // pass later.
   it.skipIf(!onDarwin)(
     "ends a child no listing held until its parent read as gone",
     async () => {
@@ -300,8 +293,6 @@ describe("what a seat left", () => {
     expect([folder, claimOf(folder)].map(there)).toEqual([false, false]);
   });
 
-  // A killed campaign releases nothing and says nothing of whose its roots were, so roots and verifier
-  // cells would pile up on a host.
   it("is released by a sweep once its claimant is gone, and never while that process lives", async () => {
     const { parent, root } = unclaimed();
     const holder = claimant(root);
@@ -324,8 +315,6 @@ describe("what a seat left", () => {
     }
   }, 20_000);
 
-  // A drafting seat stopped and seeded afresh under its name must not be refused its root by the one
-  // its killed predecessor left.
   it("is released by the next claim of it once its claimant is gone, and refused to it while that process lives", async () => {
     const { parent, root } = unclaimed();
     const holder = claimant(root);
@@ -335,8 +324,6 @@ describe("what a seat left", () => {
       expect(existsSync(join(root, "home"))).toBe(true);
       holder.kill("SIGKILL");
       await holder.exited;
-      // Two concurrent claims racing on the dead claimant's root must let only one win and leave
-      // its live root intact.
       const raced = await Promise.allSettled([claimRoot(root), claimRoot(root)]);
       const won = raced.flatMap((each) => (each.status === "fulfilled" ? [each.value] : []));
       const lost = raced.flatMap((each) => (each.status === "rejected" ? [String(each.reason)] : []));
@@ -356,8 +343,6 @@ describe("what a seat left", () => {
     }
   }, 20_000);
 
-  // A tree from before the claim names no owner, so only its age speaks, and a root a run still names
-  // is its caller's to hold.
   it("takes an unclaimed root only once nothing has written it since the bound, and none it is told to spare", async () => {
     const parent = mkdtempSync(join(tmpdir(), "ana-seat-root-"));
     const at = (name: string) => join(parent, name);
@@ -389,8 +374,6 @@ describe("what a seat left", () => {
     rmSync(parent, { recursive: true, force: true });
   });
 
-  // Claude Code works in its home in the host's folder and outlives its query's close, writing its
-  // state into a folder already removed.
   it.skipIf(!onDarwin)(
     "ends a process working in the host's folder, so nothing is written back after the release",
     async () => {

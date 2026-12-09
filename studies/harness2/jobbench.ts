@@ -67,7 +67,15 @@ export const SCRUB = [
   "AWS_SESSION_TOKEN",
   "AWS_BEARER_TOKEN_BEDROCK",
 ];
-/** `_EXTRACT_DRIVER` of `harness2/benchmarks/jobbench.py`, verbatim. */
+export const NO_INLINE_IMAGES = `import re
+_convert = mod.convert_file_to_text
+mod.convert_file_to_text = lambda path: re.sub(r"data:image/[\\w.+-]+;base64,[A-Za-z0-9+/=]+", "embedded-image", str(_convert(path)))
+`;
+/**
+ * `_EXTRACT_DRIVER` of `harness2/benchmarks/jobbench.py`, but for `NO_INLINE_IMAGES`: each base64
+ * image a converter inlines (mammoth's `.docx` markdown) reads as a placeholder before the character
+ * cut, which a chart's bytes otherwise fill, hiding the text after it.
+ */
 const EXTRACT_DRIVER = `import importlib.util, json, sys
 from pathlib import Path
 
@@ -75,7 +83,7 @@ judge_py, run_dir = sys.argv[1], Path(sys.argv[2])
 spec = importlib.util.spec_from_file_location("_jb_judge_extractor", judge_py)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-files = {}
+${NO_INLINE_IMAGES}files = {}
 for f in sorted(p for p in run_dir.rglob("*") if p.is_file()):
     rel = str(f.relative_to(run_dir))
     try:

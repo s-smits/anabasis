@@ -1,9 +1,5 @@
-// The harness-versions script of the harness-audit skill, over a campaign written with the log's own
-// `append`: the starter, a child one session froze from it, and a copy of the child kept under a digest
-// it does not open as, which the listing must name. A shared tool tree (`tree-*`) beside them is no
-// harness.
 import { afterAll, describe, expect, it } from "bun:test";
-import type { Version } from "#skills/harness-audit/scripts/harness-versions.ts";
+import type { Version } from "#skills/design-and-seats/scripts/harness-versions.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   cpSync,
@@ -19,7 +15,8 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
+import { writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-harness-versions-test-")));
@@ -27,9 +24,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const log = join(root, "log.jsonl");
 const states = join(root, "states");
 mkdirSync(states);
-const script = join(import.meta.dir, "../.claude/skills/harness-audit/scripts/harness-versions.ts");
+const script = join(import.meta.dir, "../.claude/skills/design-and-seats/scripts/harness-versions.ts");
 
-/** Write a harness, and keep it under the digest it opens as, as a session's freeze does. */
 async function keep(write: (dir: string) => void, into = states): Promise<string> {
   const dir = join(root, "scratch");
   write(dir);
@@ -39,7 +35,7 @@ async function keep(write: (dir: string) => void, into = states): Promise<string
 }
 
 const starter = await keep(writeStarter);
-const child = await keep((dir) => writeHarness(dir, EXAMPLE));
+const child = await keep((dir) => writeHarness(dir, EXAMPLE_HARNESS));
 const misnamed = "0".repeat(64);
 cpSync(join(states, child), join(states, misnamed), { recursive: true });
 mkdirSync(join(states, "tree-x", "bin"), { recursive: true });

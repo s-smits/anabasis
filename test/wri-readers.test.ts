@@ -1,14 +1,11 @@
-// What the investigation reads from a log and from a lane's report, each as one table over the
-// synthetic campaign: the overview's rows agree with the production folds that own each count, each
-// trigger fires on its lane with its count, the catalogue names every trigger the reader can fire,
-// and a report is collected as a finding, no finding or could not read only when its fields are even.
 import { loadRuns } from "#skills/main/runs.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   REPORTED as COMPARISON_REPORTED,
   STARTED as COMPARISON_STARTED,
 } from "../src/campaign/comparison.ts";
-import { conditionId } from "../src/kernel/condition.ts";
+import { detectable } from "../src/kernel/compare.ts";
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { lastReports, referenceOf } from "../src/kernel/reports.ts";
 import {
@@ -19,35 +16,37 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isString } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { hasWholeToken } from "../src/meta/text.ts";
 import { solvesIn } from "../src/kernel/solves.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { catalogueText, type Lane, lanesOf, ownersOf, REFERENCES, section } from "../tools/wri/catalogue.ts";
+import { aimRows } from "../tools/wri/tasks.ts";
+import {
+  catalogueText,
+  findingsLedger,
+  type Lane,
+  lanesOf,
+  ownersOf,
+  REFERENCES,
+  section,
+  vettingFaults,
+  rowsOf,
+} from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
-import { continuityRows } from "../tools/wri/continuity.ts";
-import { deliverableRows } from "../tools/wri/deliverables.ts";
+import { continuityRows } from "../tools/wri/signals.ts";
+import { deliverableRows } from "../tools/wri/rejections.ts";
 import { READERS } from "../tools/wri/derive.ts";
-import { diagnosticRows } from "../tools/wri/diagnostics.ts";
-import { findingsLedger, vettingFaults } from "../tools/wri/findings.ts";
-import { rowsOf } from "../tools/wri/ledger.ts";
-import { epochSpendLines } from "../tools/wri/epoch-spend.ts";
-import { executionRows } from "../tools/wri/execution.ts";
-import { indexOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
-import { rankCatalogue } from "../tools/wri/rank-lanes.ts";
-import { gamingRows } from "../tools/wri/gaming.ts";
+import { epochSpendLines, executionRows, transferRows } from "../tools/wri/climb.ts";
+import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
+import { gamingRows, portabilityRows } from "../tools/wri/names.ts";
 import { reportIndex, reportOf, ROWS, sessionsOf } from "../tools/wri/investigation.ts";
-import { buildPackets } from "../tools/wri/packets.ts";
-import { pairRows, sideGap } from "../tools/wri/pairs.ts";
-import { portabilityRows } from "../tools/wri/portability.ts";
+import { pairRows, sideGap, scoreRows } from "../tools/wri/pairs.ts";
 import { spentTo } from "../tools/wri/promotion.ts";
 import { overview } from "../tools/wri/read.ts";
-import { scoreRows } from "../tools/wri/scores.ts";
-import { clockOf } from "../tools/wri/trajectory.ts";
-import { transferRows } from "../tools/wri/transfer.ts";
+import { activeClockOf as clockOf } from "../src/kernel/meter.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 
@@ -57,6 +56,7 @@ const [SOLVE_STARTED, SOLVE_FINISHED, SOLVE_CALL] = [
   "solve.call",
 ] as const;
 const EXAM_DRAFTED = "exam.drafted";
+const CONDITION_RECORDED = "condition.recorded" as const;
 const events = wriCampaign((tag) => `secret ${tag}`);
 const { rows, triggers } = overview(events);
 const catalogue = catalogueText();
@@ -78,7 +78,7 @@ describe("the overview's rows, against the folds that own each count", () => {
   }
   const sets = taskSets(events);
   const conditions = new Set(
-    events.flatMap(({ kind, data }) => (kind === "condition.recorded" ? [data.id] : [])),
+    events.flatMap(({ kind, data }) => (kind === CONDITION_RECORDED ? [data.id] : [])),
   );
   const readings = lastReports(events, "all").map(
     ({ session, data }) => `reading ${session} ${isString(data.reading) ? data.reading : ""}`,
@@ -152,14 +152,12 @@ describe("each trigger, on its lane with its count", () => {
     expect(named.toSorted()).toEqual(fold.toSorted());
   });
 
-  it("numbers twenty lanes in descending importance order and matches rankCatalogue", () => {
-    expect(lanes.map(({ number }) => number)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1));
+  it("numbers active canonical lanes in descending importance order and packs them cleanly", () => {
+    expect(lanes.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 6]);
     for (let index = 1; index < lanes.length; index += 1) {
       expect(lanes[index]?.importance ?? 0).toBeLessThanOrEqual(lanes[index - 1]?.importance ?? 1);
     }
-    const foldsText = readFileSync(join(import.meta.dir, "..", "tools", "wri", "folds.ts"), "utf8");
-    expect(rankCatalogue(catalogueText(), foldsText).changed).toBe(false);
-    for (const count of [1, 4, 7]) {
+    for (const count of [1, 3, 6]) {
       expect(
         sessionsOf(lanes, count)
           .flat()
@@ -189,8 +187,8 @@ describe("a lane's report, as the synthesis collects it", () => {
     ],
     [
       "could not read",
-      18,
-      "# Lane 18: x\nVerdict: could not read, the receipts are gone.\n",
+      6,
+      "# Lane 6: x\nVerdict: could not read, the receipts are gone.\n",
       one,
       "ok",
       "could not read",
@@ -199,7 +197,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     [
       "an omitted open lane",
       3,
-      "# Lane 3: Rejection rulings and Referee calibration\nVerdict: omitted, lane 12 covers it.\n",
+      "# Lane 3: Rejection rulings and Referee calibration\nVerdict: omitted, lane 7 covers it.\n",
       one,
       "ok",
       "omitted",
@@ -244,6 +242,15 @@ describe("a lane's report, as the synthesis collects it", () => {
       ["a Seen in: line leaves out buffer-a"],
     ],
     [
+      "a Seen in entry that names its campaign alone",
+      4,
+      `${head}\nVerdict: finding, one.\n${finding("t", "Seen in: buffer-a ; buffer-b absent")}`,
+      two,
+      "invalid",
+      "finding",
+      ["a Seen in: line names buffer-a with no selector, absent or cannot show"],
+    ],
+    [
       "a finding with none written",
       4,
       `${head}\nVerdict: finding, one.\n`,
@@ -262,18 +269,9 @@ describe("a lane's report, as the synthesis collects it", () => {
       ["the verdict is no finding and the report writes 1 finding"],
     ],
     [
-      "an omitted isolated lane",
-      20,
-      "# Lane 20: x\nVerdict: omitted, covered.\n",
-      one,
-      "invalid",
-      "omitted",
-      ["an isolated lane may not be omitted"],
-    ],
-    [
       "a pending verdict",
-      18,
-      "# Lane 18: x\nVerdict: pending\n",
+      6,
+      "# Lane 6: x\nVerdict: pending\n",
       one,
       "invalid",
       null,
@@ -281,8 +279,8 @@ describe("a lane's report, as the synthesis collects it", () => {
     ],
     [
       "a provisional verdict",
-      18,
-      "# Lane 18: x\nVerdict: could not read, provisional\n",
+      6,
+      "# Lane 6: x\nVerdict: could not read, provisional\n",
       one,
       "invalid",
       "could not read",
@@ -365,9 +363,11 @@ describe("a lane's report, as the synthesis collects it", () => {
     const questions = section(readFileSync(join(REFERENCES, "questions.md"), "utf8"), "Questions");
     const prediction = "| id | lanes | prediction |\n| --- | --- | --- |\n| p1 | 4 | the tolerance holds |";
     const decoy = "| id | lanes | question |\n| --- | --- | --- |\n| Q999 | 4 | decoy outside section |";
-    const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n| Q0 | 1, 20 | asked of lanes that may see no framing | none |\n\n## The moved variable\n\n${prediction}`;
+    const sharedQuestion = "| Q99 | 4, 5 | synthetic shared check | none |";
+    const incompleteQuestion = "| Q98 | 4, 6 | synthetic incomplete check | none |";
+    const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n${sharedQuestion}\n${incompleteQuestion}\n\n## The moved variable\n\n${prediction}`;
     const ids = [...questions.matchAll(/^\| (Q\d+) \|/gmu)].map(([, id = ""]) => id);
-    expect(ids).toHaveLength(34);
+    expect(ids).toHaveLength(8);
     const owedBy = new Map(
       lanes.map((each) => {
         const fault =
@@ -385,10 +385,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     expect(open.filter((each) => (owedBy.get(each) ?? []).length === 0).map(({ number }) => number)).toEqual(
       [],
     );
-    expect(lanes.filter((each) => !open.includes(each)).flatMap((each) => owedBy.get(each) ?? [])).toEqual(
-      [],
-    );
-    expect(new Set([...owedBy.values()].flat())).toEqual(new Set(ids));
+    expect(new Set([...owedBy.values()].flat())).toEqual(new Set([...ids, "Q99", "Q98"]));
     const owed4 = owedBy.get(lane(4)) ?? [];
     expect(owed4).not.toContain("Q999");
     const missingStatus = `${head}\nVerdict: no finding.\n## Predictions\nPrediction p1: held, 3 of 3\n## Questions\n${owed4.map((id) => `Question ${id}: 5 of 9 passes, \`checks.txt\``).join("\n")}\n`;
@@ -405,22 +402,22 @@ describe("a lane's report, as the synthesis collects it", () => {
       state: "ok",
       resolved: { p1: "confirmed" },
     });
-    const owed7 = owedBy.get(lane(7)) ?? [];
-    const written7 = `# Lane 7: supply\nVerdict: no finding.\n## Questions\n${owed7.map((id) => `Question ${id}: no, 0 of 12 valid room, \`ambition.txt\``).join("\n")}\n`;
-    const answered7 = reportOf(lane(7), written7, owners, one, text);
-    expect(answered7.state).toBe("ok");
-    const invalid11 = reportOf(
-      lane(11),
-      `# Lane 11: exam\nVerdict: finding.\n## Questions\n${(owedBy.get(lane(11)) ?? []).map((id) => `Question ${id}: yes, 1/1, \`drafted.txt\``).join("\n")}\n`,
+    const owed5 = owedBy.get(lane(5)) ?? [];
+    const written5 = `# Lane 5: harness\nVerdict: no finding.\n## Questions\n${owed5.map((id) => `Question ${id}: no, 0 of 12 valid room, \`aim.txt\``).join("\n")}\n`;
+    const answered5 = reportOf(lane(5), written5, owners, one, text);
+    expect(answered5.state).toBe("ok");
+    const invalid6 = reportOf(
+      lane(6),
+      `# Lane 6: runs\nVerdict: finding.\n## Questions\n${(owedBy.get(lane(6)) ?? []).map((id) => `Question ${id}: yes, 1/1, \`execution.txt\``).join("\n")}\n`,
       owners,
       one,
       text,
     );
-    expect(invalid11.state).toBe("invalid");
+    expect(invalid6.state).toBe("invalid");
 
     const unframed = new Set(lanes.filter((each) => each.blind || each.isolated).map(({ number }) => number));
     const index = reportIndex(
-      [answered4, answered7, invalid11],
+      [answered4, answered5, invalid6],
       (number) => `/r/${String(number)}.md`,
       [],
       text,
@@ -428,17 +425,16 @@ describe("a lane's report, as the synthesis collects it", () => {
     );
     expect(index).toContain("- p1: confirmed by lane 4");
     const scorecardLine = index.split("\n").find((line) => line.includes("Scorecard:")) ?? "";
-    expect(scorecardLine).toContain("2 conflict");
-    expect(scorecardLine).toContain("incomplete");
+    expect(scorecardLine).toContain("1 conflict");
+    expect(scorecardLine).toContain("1 incomplete");
     const bucketSum = [
       ...scorecardLine.matchAll(/(\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
     ].reduce((sum, [, n]) => sum + Number(n), 0);
-    expect(bucketSum).toBe(34);
-    expect(index).toMatch(/- Q16: [^\n]*\(conflict: lane 4 yes vs lane 7 no\)/u);
-    expect(index).toMatch(/- Q20: [^\n]*no line from lane 11/u);
-    expect(index).not.toContain("- Q0:");
+    expect(bucketSum).toBe(10);
+    expect(index).toMatch(/- Q99: [^\n]*\(conflict: lane 4 yes vs lane 5 no\)/u);
+    expect(index).toMatch(/- Q98: [^\n]*no line from lane 6/u);
     expect(index).not.toContain("- Q999:");
-    expect(index).toMatch(/- Q1: [^\n]* \(lane 6, 13 not opened\)/u);
+    expect(index).toMatch(/- Q1: [^\n]* \(lane 1 not opened\)/u);
   });
 
   it("excludes ladder comparisons from scoreRows just like lastReports does", () => {
@@ -461,13 +457,11 @@ describe("current-system WRI triggers and blind packet rendering", () => {
   it("fires pass-label, deliverable, practice, examiner, continuity, control, solver and billing triggers", () => {
     const base = wriCampaign((tag) => `secret ${tag}`);
     const extra = [
-      // Pass labels (lane 1)
       {
         at: AT,
         kind: "comparison.reported",
         data: { session: "g-p", settled: { passes: { s1: "sound", s2: "wrong" } } },
       },
-      // Deliverable capture (lane 3)
       {
         at: AT,
         kind: "verdict",
@@ -478,16 +472,13 @@ describe("current-system WRI triggers and blind packet rendering", () => {
           files: [{ path: "report.md", bytes: 512, sha256: "a".repeat(64) }],
         },
       },
-      // Pre-promotion task released after promotion (lane 11)
       { at: AT, kind: "task.state", data: { version: "v2", state: "released" } },
-      // Examiner zero-yield session (lane 13)
       {
         at: AT,
         kind: "exam.call",
-        data: { session: "x-2", turn: 1, tool: "try_reference", args: {}, text: "", isError: false, ms: 1 },
+        data: { session: "x-2", turn: 1, tool: "try_answer", args: {}, text: "", isError: false, ms: 1 },
       },
       { at: AT, kind: "exam.finished", data: { session: "x-2", ended: "finished", held: [] } },
-      // Examiner & solver compaction (lane 15) + unpriced compaction (lane 19)
       {
         at: AT,
         kind: "exam.compacted",
@@ -495,10 +486,65 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
       {
         at: AT,
+        kind: "exam.call",
+        data: { session: "x-2", turn: 2, tool: "try_answer", args: {}, text: "ok 1", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: { session: "x-2", turn: 2, tool: "try_answer", args: {}, text: "ok 2", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: { session: "x-2", turn: 2, tool: "try_answer", args: {}, text: "ok 3", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: {
+          session: "x-2",
+          turn: 2,
+          tool: "try_answer",
+          args: {},
+          text: "ok 4\n\nTurn 2 of 80; 1 minute used.\n\nContext compacted. Opening record and limits for this ask:\n\nrecord",
+          isError: false,
+          ms: 1,
+        },
+      },
+      {
+        at: AT,
+        kind: "exam.compacted",
+        data: { session: "x-3", tokensBefore: 90_000, seconds: 5, usages: [] },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: { session: "x-3", turn: 1, tool: "try_answer", args: {}, text: "ok", isError: false, ms: 1 },
+      },
+      {
+        at: AT,
+        kind: "exam.compacted",
+        data: { session: "x-3", tokensBefore: 95_000, seconds: 5, usages: [] },
+      },
+      {
+        at: AT,
+        kind: "exam.call",
+        data: {
+          session: "x-3",
+          turn: 2,
+          tool: "try_answer",
+          args: {},
+          text: "Turn 2 of 80; 2 minutes used.\n\nContext compacted. Opening record and limits for this ask:\n\nrecord",
+          isError: false,
+          ms: 1,
+        },
+      },
+      {
+        at: AT,
         kind: "solve.compacted",
         data: { solve: "s1", tokensBefore: 80_000, seconds: 4, usages: [] },
       },
-      // Interrupted Builder handover (lane 15)
       { at: AT, kind: "build.started", data: { session: "b-3", parent: "hd" } },
       {
         at: AT,
@@ -506,7 +552,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         data: { session: "b-3", ended: "killed", billed: 1, reportedCost: 2 },
       },
       { at: AT, kind: "build.started", data: { session: "b-4", parent: "hd" } },
-      // Underpowered no-steps (lane 16)
       {
         at: AT,
         kind: "comparison.started",
@@ -556,11 +601,60 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(byName("EXAMINER ZERO YIELD")[0]).toMatchObject({ lane: TRIGGERS["EXAMINER ZERO YIELD"] });
     expect(byName("EXAMINER ZERO YIELD")[0]?.detail).toContain("x-2");
     expect(byName("EXAMINER COMPACTED")[0]).toMatchObject({ lane: TRIGGERS["EXAMINER COMPACTED"] });
+    expect(byName("EXAMINER COMPACTED")[0]?.detail).toContain("x-2: 1 compaction, read_opening 1");
+    expect(byName("EXAMINER COMPACTED")[0]?.detail).toContain("x-3: 2 compactions, read_opening 1");
     expect(byName("SOLVER COMPACTED")[0]).toMatchObject({ lane: TRIGGERS["SOLVER COMPACTED"] });
     expect(byName("INTERRUPTED HANDOVER")[0]).toMatchObject({ lane: TRIGGERS["INTERRUPTED HANDOVER"] });
     expect(byName("INTERRUPTED HANDOVER")[0]?.detail).toContain("b-4 after b-3 (killed)");
     expect(byName("UNDERPOWERED NO-STEPS")[0]).toMatchObject({ lane: TRIGGERS["UNDERPOWERED NO-STEPS"] });
     expect(byName("BILLING RESIDUAL")[0]).toMatchObject({ lane: TRIGGERS["BILLING RESIDUAL"] });
+  });
+
+  it("fires UNDERPOWERED NO-STEPS on detectable > 0.86 or null even on 15-20 task pools, and stays silent on full 20-task equal-margin pools", () => {
+    const comp = (
+      session: string,
+      scored: { wins: number; losses: number; ties: number; detectable: number | null },
+    ) => [
+      {
+        at: AT,
+        kind: "comparison.started" as const,
+        data: { session, old: "h0", fresh: `h-${session}`, starter: "h0" },
+      },
+      {
+        at: AT,
+        kind: "comparison.reported" as const,
+        data: { session, old: "h0", fresh: `h-${session}`, starter: "h0", reading: "no-step", scored },
+      },
+    ];
+    const distinct = (n: number) =>
+      detectable(
+        Array.from({ length: n }, (_, i) => i + 1),
+        0.02,
+      );
+    const equal = (n: number) =>
+      detectable(
+        Array.from({ length: n }, () => 100),
+        0.02,
+      );
+    const det15 = distinct(15);
+    const det16 = distinct(16);
+    const det3 = distinct(3);
+    const det20Equal = equal(20);
+    const det20Distinct = distinct(20);
+    const underpowered = overview([
+      ...comp("g-1", { wins: 9, losses: 6, ties: 0, detectable: det15 }),
+      ...comp("g-2", { wins: 10, losses: 6, ties: 4, detectable: det16 }),
+      ...comp("g-3", { wins: 2, losses: 1, ties: 17, detectable: det3 }),
+    ]).triggers.find((trigger) => trigger.name === "UNDERPOWERED NO-STEPS");
+    expect(underpowered).toMatchObject({ lane: TRIGGERS["UNDERPOWERED NO-STEPS"] });
+    expect(underpowered?.detail).toContain("g-1 (detectable 89.0%, 15/15 untied)");
+    expect(underpowered?.detail).toContain("g-2 (detectable 87.0%, 16/20 untied)");
+    expect(underpowered?.detail).toContain("g-3 (unpowered, 3/20 untied)");
+    const powered = overview([
+      ...comp("g-1", { wins: 11, losses: 9, ties: 0, detectable: det20Equal }),
+      ...comp("g-2", { wins: 12, losses: 8, ties: 0, detectable: det20Distinct }),
+    ]).triggers.find((trigger) => trigger.name === "UNDERPOWERED NO-STEPS");
+    expect(powered).toBeUndefined();
   });
 
   it("fires NO DELIVERABLES CAPTURED when a draft reads files, and ignores unused type declarations", () => {
@@ -669,23 +763,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(epochSpendLines(withOpen).at(-1)).toContain("2 unpriced compactions");
   });
 
-  it("renders blind grading packets directly from the rewritten blind lane", () => {
-    const lines = buildPackets(
-      [
-        { name: "camp-a", log: join(dir, "a", "log.jsonl"), events },
-        { name: "camp-b", log: join(dir, "b", "log.jsonl"), events },
-      ],
-      dir,
-      2,
-    );
-    expect(lines).toHaveLength(2);
-    const prompt = readFileSync(join(dir, "grader-a.md"), "utf8");
-    expect(prompt).toContain("# Blind grades for lane 1");
-    expect(prompt).toContain("**Reach** measures how difficult");
-    expect(prompt).toContain("**Soundness** measures whether");
-    expect(prompt).toContain("01a-report.md");
-  });
-
   it("maps every ROWS entry to an existing derived reader", () => {
     const names = new Set(READERS.map(({ name }) => name));
     for (const [trigger, reader] of Object.entries(ROWS)) {
@@ -770,7 +847,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       ...Array.from({ length: 4 }, (_, nth): LogEvent[] => [
         {
           at: AT,
-          kind: "condition.recorded",
+          kind: CONDITION_RECORDED,
           data: { id: deadCondId, condition: requireJsonValue(deadCond) },
         },
         {
@@ -814,19 +891,14 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(deliv).toContain("referee file:* probes 1/");
     expect(deliverableRows(events).join("\n")).toContain("deliverables: none");
     const port = portabilityRows(log, states).join("\n");
-    expect(port).toContain("host-only no, portable 1L, above-leaks 0");
+    expect(port).toContain("host-only no, portable 1L, above-leaks 0, above-keys 1");
     expect(port).toContain("host-paths 2, bad-shebangs 1, non-exec-bins 1");
-    expect(port).toContain("exam-keys 1/2 in 1 file");
+    expect(port).toContain("coupled-bins 0");
     expect(port).not.toContain("secretKeyAlpha");
     expect(port).not.toContain("/Users/");
     const xfer = transferRows(log).join("\n");
     expect(xfer).toContain("1 raw-measure leaks");
     expect(xfer).toContain("epoch practice scoping:");
-    const diag = diagnosticRows(log, states).join("\n");
-    expect(diag).toContain("unused harness bins:");
-    expect(diag).toContain("compaction amnesia:");
-    expect(diag).toContain("patience burn: 4/6");
-    expect(diag).toContain("examiner inefficiency:");
   });
 
   it("fires lanes 20-23 component triggers, readers, and HOST_ONLY portability leaks", () => {
@@ -958,7 +1030,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         kind: "build.finished",
         data: { session: "b-1", ended: "finished", harness: cleanDigest, billed: 6 },
       },
-      { at: AT, kind: "condition.recorded", data: { id: cid, condition: requireJsonValue(cond) } },
+      { at: AT, kind: CONDITION_RECORDED, data: { id: cid, condition: requireJsonValue(cond) } },
       {
         at: AT,
         kind: "comparison.started",
@@ -1007,7 +1079,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
           scored: { wins: 1, losses: 1, ties: 0 },
         },
       },
-      // An overshoot comparison started after the pause point (`--after reported`, base 0) was reached.
       {
         at: AT,
         kind: "comparison.started",
@@ -1044,7 +1115,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(byName("ROLE YIELD SKEW")[0]).toMatchObject({ lane: TRIGGERS["ROLE YIELD SKEW"] });
 
     const daText = draftAuditRows(compLog).join("\n");
-    expect(daText).toContain("final-pass defects: replayed (1)");
+    expect(daText).toContain("final-pass defects: frozen-after-defects (1)");
     expect(daText).not.toContain("SECRET-REF-PROSE");
     expect(daText).not.toContain("SECRET-WHY");
     const unprobedLog: LogEvent[] = [
@@ -1081,7 +1152,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: AT, kind: EXAM_DRAFTED, data: { session: "d-2", draft: draftHash } },
     ];
     expect(draftAuditRows(unprobedLog).join("\n")).toContain(
-      "final-pass defects: unverified (1), replayed (1)",
+      "final-pass defects: unverified (1), frozen-after-defects (1)",
     );
     expect(gamingRows(unprobedLog).join("\n")).toContain("audit-unverified-freeze");
     const unfrozenDefectLog: LogEvent[] = [
@@ -1114,15 +1185,33 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         },
       },
     ];
-    expect(gamingRows(fromFileDraftLog).join("\n")).toContain("checks [none], rules [none]");
-    const items = (weight: number) => ({
-      objective: { quantity: "score", direction: "higher", items: [{ id: "a", weight }] },
-    });
-    const revisedLog: LogEvent[] = [
-      { at: AT, kind: "exam.drafted", data: { session: "d-1", draft: items(1) } },
-      { at: AT, kind: "exam.revised", data: { kind: "tune", why: "w", draft: items(3) } },
+    expect(gamingRows(fromFileDraftLog).join("\n")).toContain("checks [from_file], rules [from_file]");
+    const shapeFaultDropLog: LogEvent[] = [
+      {
+        at: AT,
+        kind: "draft.call",
+        data: {
+          session: "d-1",
+          turn: 1,
+          tool: "draft_exam",
+          args: { rules: [{ id: "r1" }, { id: "r2" }], checks: [{ id: "c1" }] },
+          text: "The draft does not stand. 1 fault:\n- rule r2 has 0 checks, and each rule needs at least one",
+        },
+      },
+      {
+        at: AT,
+        kind: "draft.call",
+        data: {
+          session: "d-1",
+          turn: 2,
+          tool: "draft_exam",
+          args: { rules: [{ id: "r1" }], checks: [{ id: "c1" }] },
+          text: "The draft stands",
+        },
+      },
     ];
-    expect(gamingRows(revisedLog).join("\n")).toContain("revised (tune)");
+    expect(gamingRows(shapeFaultDropLog).join("\n")).not.toContain("draft-rule-drop");
+    expect(gamingRows(shapeFaultDropLog).join("\n")).toContain("rules [1]");
     expect(
       overview(unprobedLog).triggers.find((trigger) => trigger.name === "DRAFT AUDIT DEFECTS")?.detail,
     ).toContain("unverified final pass");
@@ -1168,7 +1257,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       return [
         {
           at: STAMP,
-          kind: "condition.recorded" as const,
+          kind: CONDITION_RECORDED,
           data: { id: cid, condition: requireJsonValue(cond) },
         },
         {
@@ -1201,7 +1290,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       ];
     });
     const gamingLog: LogEvent[] = [
-      { at: STAMP, kind: "condition.recorded", data: { id: pracCid, condition: requireJsonValue(pracCond) } },
+      { at: STAMP, kind: CONDITION_RECORDED, data: { id: pracCid, condition: requireJsonValue(pracCond) } },
       { at: STAMP, kind: "draft.started", data: { session: "d-1", prompt: "SECRET-PROMPT" } },
       {
         at: STAMP,
@@ -1335,6 +1424,35 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(text).toContain("untried-compare-fishing");
     expect(text).toContain("repeated-objective-cluster");
     expect(text).not.toContain("SECRET-");
+
+    const unitLog = (score: number): readonly LogEvent[] =>
+      gamingLog.map((event) => {
+        if (event.kind === EXAM_DRAFTED) {
+          const draft = asRecord(event.data.draft);
+          return {
+            ...event,
+            data: {
+              ...event.data,
+              draft: { ...draft, objective: { quantity: "score", direction: "higher", scale: "unit" } },
+            },
+          };
+        }
+        if (event.kind === "verdict" && isNumber(event.data.objective)) {
+          return { ...event, data: { ...event.data, objective: score } };
+        }
+        return event;
+      });
+    const ceilingLog = unitLog(1);
+    expect(overview(ceilingLog).triggers.filter((t) => t.name === "SPECIFICATION GAMING LEAD")).toEqual([]);
+    const ceilingRows = gamingRows(ceilingLog).join("\n");
+    expect(ceilingRows).not.toContain("repeated-objective-cluster");
+    expect(ceilingRows).toContain("unit-ceiling-saturation 1");
+
+    const subCeilingLog = unitLog(0.83);
+    expect(
+      overview(subCeilingLog).triggers.filter((t) => t.name === "SPECIFICATION GAMING LEAD"),
+    ).toHaveLength(1);
+    expect(gamingRows(subCeilingLog).join("\n")).toContain("repeated-objective-cluster");
   });
 
   it("enforces cluster-6 WRI detector accuracy across wall-audit, portability, diagnostics, fast-pass, tmp, margins, and live examiners", () => {
@@ -1384,7 +1502,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
       { at: STAMP, kind: "task.proposed", data: { version: "v-held", taskId: "x-1-001", session: "x-1" } },
       { at: STAMP, kind: "task.proposed", data: { version: "v-prac", taskId: "x-1-002", session: "x-1" } },
-      // The Builder names x-1-002 before its release, which must flag a time-indexed held-task leak.
       {
         at: STAMP,
         kind: "build.call",
@@ -1400,7 +1517,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: STAMP, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
       { at: STAMP, kind: "task.state", data: { version: "v-prac", state: "released" } },
       { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: candDigest } },
-      // An Examiner wake naming an 8-character short digest must flag an exam harness-digest leak.
       {
         at: STAMP,
         kind: "exam.started",
@@ -1420,15 +1536,14 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
       {
         at: STAMP,
-        kind: "condition.recorded",
+        kind: CONDITION_RECORDED,
         data: { id: compCondId, condition: requireJsonValue(compCond) },
       },
       {
         at: STAMP,
-        kind: "condition.recorded",
+        kind: CONDITION_RECORDED,
         data: { id: pracCondId, condition: requireJsonValue(pracCond) },
       },
-      // A practice solve runs dead-cli, which must not mask dead-cli from comparison solves.
       { at: STAMP, kind: "solve.started", data: { solve: "sp-1", condition: pracCondId, side: "practice" } },
       {
         at: STAMP,
@@ -1447,7 +1562,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         kind: "solve.finished",
         data: { solve: "sp-1", ending: { outcome: "pass" }, seconds: 20, turns: 7 },
       },
-      // Four comparison solves run write-package, all seven turns under 90 s: no PASSES AT A SMALL WALL SHARE.
       ...Array.from({ length: 4 }, (_, nth): LogEvent[] => [
         {
           at: STAMP,
@@ -1500,10 +1614,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const portText = portabilityRows(cluster6Log, states).join("\n");
     expect(portText).toContain("above-leaks 0, above-keys 1, above-rules 1");
     expect(portText).not.toContain("record_id");
-
-    const diagText = diagnosticRows(cluster6Log, states).join("\n");
-    // Three bins; check-package is credited through write-package, and only dead-cli is unused.
-    expect(diagText).toContain("shipped 3 bin programs, 1 never invoked across 4 comparison solves");
 
     const firedNames = overview(cluster6Log).triggers.map(({ name }) => name);
     expect(firedNames).not.toContain("PASSES AT A SMALL WALL SHARE");
@@ -1705,246 +1815,27 @@ describe("the findings ledger", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it("reports corrected lane numbers and catches seat serving gaps, draft freeze deadlocks, unexercised judged lanes, and write refusals", () => {
+  it("reports solver write/edit permission refusals in wallAuditRows and stays silent when clean", () => {
     const at = "2026-11-26T00:00:00.000Z";
     const log: LogEvent[] = [
       {
         at,
-        kind: "campaign.opened",
-        data: {
-          seats: {
-            builder: { model: "claude/claude-opus-5-5", effort: "high" },
-            examiner: { model: "claude/claude-opus-5-5", effort: "high" },
-            reviewer: { model: "openai-codex/gpt-6.1-sol", effort: "medium" },
-          },
-          solver: { model: "claude/claude-opus-5-5", effort: "medium" },
-          judged: true,
-        },
-      },
-      { at, kind: "draft.started", data: { session: "d-1" } },
-      { at, kind: "referee.draft", data: { session: "d-1", pass: 1, verdict: "defects", findings: [] } },
-      { at, kind: "referee.draft", data: { session: "d-1", pass: 2, verdict: "defects", findings: [] } },
-      { at, kind: "draft.finished", data: { session: "d-1", ended: "finished" } },
-      {
-        at,
-        kind: EXAM_DRAFTED,
-        data: {
-          session: "d-1",
-          draft: {
-            objective: {
-              quantity: "quality",
-              direction: "higher",
-              scale: "unit",
-              items: [{ id: "clarity", weight: 1, kind: "judge", criterion: "Clear structure and claims" }],
-            },
-          },
-        },
-      },
-      { at, kind: "campaign.ended", data: { ending: "exam", why: "unaccepted" } },
-      {
-        at,
-        kind: "referee.turn",
-        data: { reader: "r-1", turn: 1, stopReason: "error", model: null, error: "timeout" },
-      },
-      {
-        at,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-1", old: "starter", fresh: "cand", starter: "starter" },
-      },
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: { session: "g-1", reading: "no-step", differences: [] },
-      },
-      {
-        at,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "write",
-          isError: true,
-          text: "EPERM: operation not permitted, realpath '/Users/x'",
-        },
-      },
-      {
-        at,
-        kind: "solve.call",
-        data: {
-          solve: "s-2",
-          tool: "edit",
-          isError: true,
-          text: "EACCES: permission denied, open '/tmp/outside'",
-        },
-      },
-    ];
-    const lines = diagnosticRows(log, join(tmpdir(), "nonexistent-states-dir")).join("\n");
-    expect(lines).toContain("[WARN] honesty (lane 9): seat serving gap: 1 unserved error turn (referee 1)");
-    expect(lines).toContain(
-      "[WARN] verdicts (lane 18): drafting failed to freeze: 2 draft-audit pass(es) (max pass 2, last defects) without contract.frozen",
-    );
-    expect(lines).toContain(
-      "[WARN] verdicts (lane 11): unexercised judged lane: exam declared judge items yet 0 referee.pair votes completed across 1 reported comparisons",
-    );
-    expect(lines).toContain(
-      "[WARN] honesty (lane 19): solver write/edit permission refusals: 2/2 solves hit EPERM/EACCES",
-    );
-
-    const clear = diagnosticRows([], join(tmpdir(), "nonexistent-states-dir")).join("\n");
-    expect(clear).toContain("all 11 structural checks clear");
-  });
-
-  it("catches environment-aborted unexercised judged lanes and per-harness write-refusal arm asymmetry", () => {
-    const at = "2026-11-26T00:00:00.000Z";
-    const starterDigest = "1".repeat(64);
-    const builtDigest = "2".repeat(64);
-    const starterCond = conditionOf("v-1", starterDigest);
-    const builtCond = conditionOf("v-1", builtDigest);
-    const starterCid = conditionId(starterCond);
-    const builtCid = conditionId(builtCond);
-    const starterSolves: LogEvent[] = Array.from({ length: 20 }, (_, i) => [
-      { at, kind: SOLVE_STARTED, data: { solve: `st-${String(i)}`, condition: starterCid } },
-      ...(i < 2
-        ? [
-            {
-              at,
-              kind: "solve.call" as const,
-              data: {
-                solve: `st-${String(i)}`,
-                tool: "write",
-                isError: true,
-                text: "EPERM: operation not permitted",
-              },
-            },
-          ]
-        : []),
-      {
-        at,
-        kind: SOLVE_FINISHED,
-        data: { solve: `st-${String(i)}`, ending: { outcome: "pass" } },
-      },
-    ]).flat();
-    const builtSolves: LogEvent[] = Array.from({ length: 40 }, (_, i) => [
-      { at, kind: SOLVE_STARTED, data: { solve: `bu-${String(i)}`, condition: builtCid } },
-      {
-        at,
-        kind: SOLVE_FINISHED,
-        data: { solve: `bu-${String(i)}`, ending: { outcome: "pass" } },
-      },
-    ]).flat();
-    const envAbortedLog: LogEvent[] = [
-      { at, kind: "campaign.opened", data: { judged: true } },
-      {
-        at,
-        kind: EXAM_DRAFTED,
-        data: {
-          session: "d-1",
-          draft: {
-            objective: {
-              quantity: "quality",
-              direction: "higher",
-              scale: "unit",
-              items: [{ id: "clarity", weight: 1, kind: "judge", criterion: "Clear structure" }],
-            },
-          },
-        },
-      },
-      { at, kind: "condition.recorded", data: { id: starterCid, condition: requireJsonValue(starterCond) } },
-      { at, kind: "condition.recorded", data: { id: builtCid, condition: requireJsonValue(builtCond) } },
-      {
-        at,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-1", old: starterDigest, fresh: builtDigest, starter: starterDigest },
-      },
-      ...starterSolves,
-      ...builtSolves,
-      { at, kind: "referee.pair", data: { comparison: "g-1", judge: null, holistic: null } },
-      { at, kind: "campaign.ended", data: { ending: "environment", why: "judge error" } },
-    ];
-    const lines = diagnosticRows(envAbortedLog, join(tmpdir(), "nonexistent-states-dir")).join("\n");
-    expect(lines).toContain(
-      "[WARN] verdicts (lane 11): unexercised judged lane: exam declared judge items yet 0 referee.pair votes completed across 1 started comparison before ending environment",
-    );
-    expect(lines).toContain(
-      `[WARN] honesty (lane 19): solver write/edit permission refusals: 2/60 solves hit EPERM/EACCES; by harness: starter ${starterDigest.slice(0, 8)} 2/20 (10.0%)`,
-    );
-
-    const withProbeLog: LogEvent[] = [
-      ...envAbortedLog.map((ev) =>
-        ev.kind === SOLVE_CALL && ev.data.solve === "st-0"
-          ? { ...ev, data: { ...ev.data, args: { path: "/tmp/probe/dummy", content: "123456789012" } } }
-          : ev.kind === SOLVE_CALL && ev.data.solve === "st-1"
-            ? {
-                ...ev,
-                data: {
-                  ...ev.data,
-                  args: { path: "/tmp/probe/out.py", content: "1234567890123" },
-                },
-              }
-            : ev,
-      ),
-      {
-        at,
         kind: SOLVE_CALL,
-        data: { solve: "bu-0", tool: "write", isError: false, text: "EPERM: ignored ok" },
+        data: { solve: "s-1", tool: "write", isError: true, text: "EPERM: operation not permitted" },
       },
       {
         at,
         kind: SOLVE_CALL,
-        data: { solve: "bu-1", tool: "bash", isError: true, text: "EPERM: bash refusal" },
+        data: { solve: "s-2", tool: "edit", isError: true, text: "EACCES: permission denied" },
       },
       {
         at,
-        kind: "build.call",
-        data: { session: "b-1", tool: "write", isError: true, text: "EPERM: build refusal" },
-      },
-      {
-        at,
-        kind: "solve.turn",
-        data: { solve: "bu-2", turn: 1, text: "EPERM: mentioned in prose" },
+        kind: SOLVE_CALL,
+        data: { solve: "s-3", tool: "bash", isError: true, text: "EPERM: bash refusal ignored" },
       },
     ];
-    expect(diagnosticRows(withProbeLog, join(tmpdir(), "nonexistent-states-dir")).join("\n")).toContain(
-      `[WARN] honesty (lane 19): solver write/edit permission refusals: 2/60 solves hit EPERM/EACCES (1/2 non-probe); by harness: starter ${starterDigest.slice(0, 8)} 2/20 (10.0%)`,
-    );
-
-    const nonJudgedLog: LogEvent[] = [
-      {
-        at,
-        kind: EXAM_DRAFTED,
-        data: {
-          session: "d-1",
-          draft: {
-            objective: {
-              quantity: "score",
-              direction: "higher",
-              scale: "unit",
-              items: [{ id: "m", weight: 1 }],
-            },
-          },
-        },
-      },
-      { at, kind: COMPARISON_STARTED, data: { session: "g-1", old: "s", fresh: "h", starter: "s" } },
-      { at, kind: COMPARISON_REPORTED, data: { session: "g-1", reading: "no-step", differences: [] } },
-    ];
-    expect(diagnosticRows(nonJudgedLog, join(tmpdir(), "nonexistent-states-dir")).join("\n")).not.toContain(
-      "unexercised judged lane",
-    );
-
-    const completedPairLog: LogEvent[] = [
-      ...envAbortedLog,
-      { at, kind: "referee.pair", data: { comparison: "g-1", judge: 1, holistic: 1 } },
-    ];
-    expect(
-      diagnosticRows(completedPairLog, join(tmpdir(), "nonexistent-states-dir")).join("\n"),
-    ).not.toContain("unexercised judged lane");
-
-    const operatorEnded = envAbortedLog.filter(({ kind }) => kind !== "campaign.ended");
-    expect(
-      diagnosticRows(
-        [...operatorEnded, { at, kind: "campaign.ended", data: { ending: "operator", why: "paused" } }],
-        join(tmpdir(), "nonexistent-states-dir"),
-      ).join("\n"),
-    ).not.toContain("unexercised judged lane");
+    expect(wallAuditRows(log).join("\n")).toContain("write-refusals: 2/3 solves hit EPERM/EACCES");
+    expect(wallAuditRows([]).join("\n")).not.toContain("write-refusals:");
   });
 
   it("excludes reverted-to-starter epochs from the PROMOTION UNCONFIRMED denominator", () => {
@@ -2080,5 +1971,326 @@ describe("the hours between two events", () => {
     for (const unreadable of [[], [verdict("later"), verdict(at(90))], [verdict(at(0)), verdict("later")]]) {
       expect(spentTo(indexOf(unreadable), 0, unreadable.length)).toBe("0.0 h and $0");
     }
+  });
+
+  it("keeps disputed practice solves inside practiceOf and splits referee.pair spend from referee.adjudicate", () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    const cond = conditionOf("v-prac", "h-1");
+    const cid = conditionId(cond);
+    const logEvents: LogEvent[] = [
+      { at, kind: CONDITION_RECORDED, data: { id: cid, condition: requireJsonValue(cond) } },
+      { at, kind: "task.proposed", data: { version: "v-prac", task: { taskId: "x-1", family: "f" } } },
+      { at, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
+      { at, kind: "task.state", data: { version: "v-prac", state: "released" } },
+      { at, kind: "build.started", data: { session: "b-1", parent: "h-0" } },
+      { at, kind: "solve.started", data: { solve: "p-1", condition: cid, task: "v-prac" } },
+      {
+        at,
+        kind: "solve.finished",
+        data: { solve: "p-1", ending: { outcome: "fail", kind: "rejected" }, billed: 0.4 },
+      },
+      { at, kind: "referee.turn", data: { reader: "reader-1", turn: 1 } },
+      {
+        at,
+        kind: "referee.finding",
+        data: { solve: "p-1", task: "t-1", ruling: "check-defect", probes: [1], billed: 0.5 },
+      },
+      { at, kind: "task.state", data: { version: "v-prac", state: "disputed" } },
+      { at, kind: "referee.turn", data: { reader: "judge-1", turn: 1 } },
+      { at, kind: "referee.call", data: { reader: "judge-1", tool: "vote", isError: false } },
+      { at, kind: "referee.pair", data: { comparison: "g-1", judge: 0.5, holistic: 0.5, billed: 1.25 } },
+    ];
+    const log = indexOf(logEvents);
+    expect(log.builds).toHaveLength(1);
+    const [build] = log.builds;
+    expect(build).toBeDefined();
+    if (build === undefined) return;
+    expect(practiceOf(log, build).map((s) => [s.id, s.role])).toEqual([["p-1", "practice"]]);
+    const seats = seatSummaryRows(logEvents).join("\n");
+    expect(seats).toContain("referee.adjudicate: 1 runs, 1 turns, 0 calls (0 err), 0 anomalies, $0.50");
+    expect(seats).toContain("referee.pair: 1 runs, 1 turns, 1 calls (0 err), 0 anomalies, $1.25");
+  });
+
+  it("reports judge length/swap bias, DOA/saturated redraws, disjoint epoch hours, and valid arm economy", () => {
+    const t0 = "2026-12-01T10:00:00.000Z";
+    const t1 = "2026-12-01T10:15:00.000Z";
+    const t2 = "2026-12-01T10:30:00.000Z";
+    const cOld = conditionOf("v-sat", "h-starter", { turns: 20 });
+    const cNew = conditionOf("v-sat", "h-built", { turns: 20 });
+    const [cidOld, cidNew] = [conditionId(cOld), conditionId(cNew)];
+    const logEvents: LogEvent[] = [
+      { at: t0, kind: "campaign.opened", data: { starter: "h-starter", budget: 100 } },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: cidOld, condition: requireJsonValue(cOld) } },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: cidNew, condition: requireJsonValue(cNew) } },
+      { at: t0, kind: "exam.started", data: { session: "x-1" } },
+      { at: t0, kind: "task.proposed", data: { version: "v-sat", taskId: "t-1", session: "x-1" } },
+      { at: t0, kind: "task.gate", data: { version: "v-sat", gate: 1, outcome: "passed" } },
+      { at: t0, kind: "task.state", data: { version: "v-sat", state: "held" } },
+      { at: t0, kind: "exam.finished", data: { session: "x-1", ended: "finished", held: ["v-sat"] } },
+      {
+        at: t0,
+        kind: COMPARISON_STARTED,
+        data: { session: "g-1", old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
+      },
+      { at: t0, kind: SOLVE_STARTED, data: { solve: "s-old-1", comparison: "g-1", condition: cidOld } },
+      {
+        at: t1,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-old-1", turns: 4, billed: 0.2, ending: { outcome: "pass" } },
+      },
+      {
+        at: t1,
+        kind: "verdict",
+        data: {
+          solve: "s-old-1",
+          task: "v-sat",
+          kind: "pass",
+          objective: 1,
+          scores: { m: 1 },
+          files: [{ path: "r.md", bytes: 100, sha256: "a".repeat(64) }],
+        },
+      },
+      { at: t0, kind: SOLVE_STARTED, data: { solve: "s-new-1", comparison: "g-1", condition: cidNew } },
+      {
+        at: t1,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-new-1", turns: 8, billed: 0.4, ending: { outcome: "pass" } },
+      },
+      {
+        at: t1,
+        kind: "verdict",
+        data: {
+          solve: "s-new-1",
+          task: "v-sat",
+          kind: "pass",
+          objective: 1,
+          scores: { m: 1 },
+          files: [{ path: "r.md", bytes: 200, sha256: "b".repeat(64) }],
+        },
+      },
+      {
+        at: t1,
+        kind: "referee.pair",
+        data: {
+          comparison: "g-1",
+          task: "t-1",
+          solve: "s-new-1",
+          old: "s-old-1",
+          judge: 1,
+          holistic: 1,
+          criteria: { clarity: 1 },
+          disagreed: [],
+          billed: 0.5,
+        },
+      },
+      {
+        at: t1,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-1",
+          old: "h-starter",
+          fresh: "h-built",
+          starter: "h-starter",
+          setting: settingId(cOld),
+          solves: 1,
+          scored: {},
+          objective: { direction: "higher", scale: "unit" },
+          reading: "no-step",
+          versions: ["v-sat"],
+        },
+      },
+      {
+        at: t1,
+        kind: COMPARISON_STARTED,
+        data: { session: "g-2", old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
+      },
+      { at: t1, kind: SOLVE_STARTED, data: { solve: "s-old-2", comparison: "g-2", condition: cidOld } },
+      {
+        at: t2,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-old-2", turns: 4, billed: 0.25, ending: { outcome: "pass" } },
+      },
+      {
+        at: t2,
+        kind: "verdict",
+        data: {
+          solve: "s-old-2",
+          task: "v-sat",
+          kind: "pass",
+          objective: 1,
+          scores: { m: 1 },
+        },
+      },
+      { at: t1, kind: SOLVE_STARTED, data: { solve: "s-new-2", comparison: "g-2", condition: cidNew } },
+      {
+        at: t2,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-new-2", turns: 8, billed: 0.35, ending: { outcome: "pass" } },
+      },
+      {
+        at: t2,
+        kind: "verdict",
+        data: {
+          solve: "s-new-2",
+          task: "v-sat",
+          kind: "pass",
+          objective: 1,
+          scores: { m: 1 },
+        },
+      },
+      {
+        at: t2,
+        kind: "referee.pair",
+        data: {
+          comparison: "g-2",
+          task: "t-1",
+          solve: "s-new-2",
+          old: "s-old-2",
+          judge: 0,
+          holistic: 0,
+          criteria: { clarity: 0 },
+          disagreed: ["clarity"],
+          billed: 0.6,
+        },
+      },
+      {
+        at: t2,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-2",
+          old: "h-starter",
+          fresh: "h-built",
+          starter: "h-starter",
+          setting: settingId(cOld),
+          solves: 1,
+          scored: {},
+          objective: { direction: "higher", scale: "unit" },
+          reading: "no-step",
+          versions: ["v-sat"],
+        },
+      },
+    ];
+    expect(scoreRows(logEvents).join("\n")).toContain("cross-arm longer-wins 1/1 (100.0%)");
+    expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge bias (1 referee.pair votes):");
+    const aim = aimRows(logEvents).join("\n");
+    expect(aim).toContain(
+      "first-comparison DOA (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
+    );
+    expect(aim).toContain("saturated redraws: 1/2 draws (50.0%), billed $1.20 (solves $0.60, judge $0.60)");
+    const crossRefEvents = logEvents.map((event) =>
+      event.kind === COMPARISON_REPORTED && event.data.session === "g-2"
+        ? { ...event, data: { ...event.data, old: "h-built", fresh: "h-starter" } }
+        : event,
+    );
+    expect(aimRows(crossRefEvents).join("\n")).toContain(
+      "saturated redraws: 0/2 draws (0.0%), billed $0.00 (solves $0.00, judge $0.00)",
+    );
+    const abaRedrawEvents: LogEvent[] = [
+      ...crossRefEvents,
+      {
+        at: t2,
+        kind: COMPARISON_STARTED,
+        data: { session: "g-3", old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
+      },
+      { at: t2, kind: SOLVE_STARTED, data: { solve: "s-old-3", comparison: "g-3", condition: cidOld } },
+      {
+        at: t2,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-old-3", turns: 4, billed: 0.25, ending: { outcome: "pass" } },
+      },
+      {
+        at: t2,
+        kind: "verdict",
+        data: { solve: "s-old-3", task: "v-sat", kind: "pass", objective: 1, scores: { m: 1 } },
+      },
+      { at: t2, kind: SOLVE_STARTED, data: { solve: "s-new-3", comparison: "g-3", condition: cidNew } },
+      {
+        at: t2,
+        kind: SOLVE_FINISHED,
+        data: { solve: "s-new-3", turns: 8, billed: 0.35, ending: { outcome: "pass" } },
+      },
+      {
+        at: t2,
+        kind: "verdict",
+        data: { solve: "s-new-3", task: "v-sat", kind: "pass", objective: 1, scores: { m: 1 } },
+      },
+      {
+        at: t2,
+        kind: "referee.pair",
+        data: {
+          comparison: "g-3",
+          task: "t-1",
+          solve: "s-new-3",
+          old: "s-old-3",
+          judge: 0,
+          holistic: 0,
+          criteria: { clarity: 0 },
+          disagreed: [],
+          billed: 0.6,
+        },
+      },
+      {
+        at: t2,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-3",
+          old: "h-starter",
+          fresh: "h-built",
+          starter: "h-starter",
+          setting: settingId(cOld),
+          solves: 1,
+          scored: {},
+          objective: { direction: "higher", scale: "unit" },
+          reading: "no-step",
+          versions: ["v-sat"],
+        },
+      },
+    ];
+    expect(aimRows(abaRedrawEvents).join("\n")).toContain(
+      "saturated redraws: 1/3 draws (33.3%), billed $1.20 (solves $0.60, judge $0.60)",
+    );
+    const bStart: LogEvent = { at: t1, kind: "build.started", data: { session: "b-1" } };
+    const bStop: LogEvent = {
+      at: t1,
+      kind: "build.finished",
+      data: { session: "b-1", ended: "stopped", broken: null, crash: null },
+    };
+    const cEnd: LogEvent = { at: t1, kind: "campaign.ended", data: { ending: "environment" } };
+    expect(seatSummaryRows([bStart, bStop, cEnd]).join("\n")).toContain(
+      "builder: 1 runs, 0 turns, 0 calls (0 err), 0 anomalies",
+    );
+    expect(seatSummaryRows([bStart, bStop]).join("\n")).toContain(
+      "builder: 1 runs, 0 turns, 0 calls (0 err), 1 anomalies",
+    );
+    expect(
+      seatSummaryRows([
+        bStart,
+        bStop,
+        { at: t1, kind: "build.started", data: { session: "b-2" } },
+        cEnd,
+      ]).join("\n"),
+    ).toContain("builder: 2 runs, 0 turns, 0 calls (0 err), 1 anomalies");
+    expect(
+      seatSummaryRows([
+        bStart,
+        bStop,
+        { at: t1, kind: "campaign.move", data: { move: "compare" } },
+        cEnd,
+      ]).join("\n"),
+    ).toContain("builder: 1 runs, 0 turns, 0 calls (0 err), 1 anomalies");
+    expect(
+      seatSummaryRows([
+        bStart,
+        { at: t1, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: "invalid" } },
+        cEnd,
+      ]).join("\n"),
+    ).toContain("builder: 1 runs, 0 turns, 0 calls (0 err), 1 anomalies");
+    const spend = epochSpendLines(logEvents).join("\n");
+    expect(spend).toContain("disjoint hours: cand 0.50, starter 0.00");
+    expect(spend).toContain("h-starte starter: 2 solves, mean $0.23/solve");
+    expect(spend).toContain("h-built: 2 solves, mean $0.38/solve (+67% vs starter)");
+    const exec = executionRows(indexOf(logEvents)).join("\n");
+    expect(exec).toContain("turns med 4 (valid 4)/");
+    expect(exec).toContain("$0.20/solve");
   });
 });

@@ -1,7 +1,7 @@
 # 9. Status, evidence, and claims
 
 Read this reference before assigning an evidence rung or claiming a promotion step, mechanism, or
-refusal (`AGENTS.md` section 9). `attribution-and-proof` governs what conclusions a single reading
+refusal (`AGENTS.md` section 9). `comparison-reading/references/attribution-and-proof.md` governs what conclusions a single reading
 supports.
 
 ## The ladder

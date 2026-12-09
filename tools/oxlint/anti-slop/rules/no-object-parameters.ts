@@ -1,17 +1,8 @@
-import { defineRule } from "@oxlint/plugins";
-
-import type { ESTree } from "@oxlint/plugins";
-
-import {
-  functionParameterBindingName,
-  functionParameterTypeAnnotation,
-} from "../shared/function-parameters.ts";
-import {
-  createTypeAliasEnvironment,
-  resolvedTypeMatches,
-  type TypeAliasEnvironment,
-} from "../shared/type-alias-resolution.ts";
+// no fix
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
+import { functionParameterBindingName, functionParameterTypeAnnotation } from "../shared.ts";
+import { createTypeAliasEnvironment, resolvedTypeMatches, type TypeAliasEnvironment } from "../types.ts";
 
 type ParameterOwner =
   | ESTree.ArrowFunctionExpression
@@ -22,24 +13,11 @@ type ParameterOwner =
   | ESTree.TSFunctionType
   | ESTree.TSMethodSignature;
 
-function memberType(member: ESTree.TSSignature): ESTree.TSType | null {
-  if (member.type !== "TSPropertySignature" && member.type !== "TSIndexSignature") return null;
-  return member.typeAnnotation?.typeAnnotation ?? null;
-}
+const memberType = (member: ESTree.TSSignature): ESTree.TSType | null =>
+  member.type === "TSPropertySignature" || member.type === "TSIndexSignature"
+    ? (member.typeAnnotation?.typeAnnotation ?? null)
+    : null;
 
-/**
- * A function parameter whose declared type is `object`, wherever in the annotation the word ends
- * up.
- *
- * `object` says the value is not a primitive and stops there. A parameter declared that way
- * accepts anything any caller has, so the signature rejects nothing, and the narrowing the
- * function needs before it can read a field happens inside it instead, and then again inside the
- * next function it passes the value to. A parameter is where a type earns the most, because it is
- * the one declaration both sides read.
- *
- * There is no fix: the repair is an owner-provided type parsed at its boundary, so the edit is a
- * new contract in another file and every call site.
- */
 export const noObjectParametersRule = defineRule({
   meta: {
     type: "problem",
@@ -69,48 +47,41 @@ export const noObjectParametersRule = defineRule({
       environment !== null &&
       resolvedTypeMatches(type, environment, (resolved, matches) => {
         if (resolved.type === "TSObjectKeyword") return true;
-        if (resolved.type === "TSParenthesizedType") {
-          return matches(resolved.typeAnnotation);
-        }
+        if (resolved.type === "TSParenthesizedType") return matches(resolved.typeAnnotation);
         if (resolved.type === "TSArrayType") return matches(resolved.elementType);
         if (resolved.type === "TSTypeOperator") {
           return resolved.typeAnnotation !== undefined && matches(resolved.typeAnnotation);
         }
         if (resolved.type === "TSTupleType") {
-          // A tuple member carries its type past the `?` or `...` it may be spelled with.
-          return resolved.elementTypes.some((element) =>
-            matches(
-              element.type === "TSOptionalType" || element.type === "TSRestType"
-                ? element.typeAnnotation
-                : element,
-            ),
+          return resolved.elementTypes.some((el) =>
+            matches(el.type === "TSOptionalType" || el.type === "TSRestType" ? el.typeAnnotation : el),
           );
         }
         if (resolved.type === "TSTypeLiteral") {
-          return resolved.members.some((member) => {
-            const declared = memberType(member);
+          return resolved.members.some((m) => {
+            const declared = memberType(m);
             return declared !== null && matches(declared);
           });
         }
         if (resolved.type === "TSTypeReference") {
-          // A weak collection is where `object` is the language's own constraint rather than an unread
-          // input: a `WeakMap` key has to be an object (`COMPILED` in `src/kernel/contract.ts`), so
-          // naming an owner type is the wrong repair.
           const owner = resolved.typeName;
           if (owner.type === "Identifier" && (owner.name === "WeakMap" || owner.name === "WeakSet")) {
             return false;
           }
           return (resolved.typeArguments?.params ?? []).some(matches);
         }
-        if (resolved.type === "TSIntersectionType") return resolved.types.some(matches);
-        return resolved.type === "TSUnionType" && resolved.types.some(matches);
+        return (
+          (resolved.type === "TSIntersectionType" || resolved.type === "TSUnionType") &&
+          resolved.types.some(matches)
+        );
       });
 
     const checkParameters = (node: ParameterOwner) => {
       for (const parameter of node.params) {
         const annotation = functionParameterTypeAnnotation(parameter);
-        if (annotation === null || annotation === undefined) continue;
-        if (!resolvesToObject(annotation.typeAnnotation)) continue;
+        if (annotation === null || annotation === undefined || !resolvesToObject(annotation.typeAnnotation)) {
+          continue;
+        }
         context.report({
           node: annotation.typeAnnotation,
           messageId: "objectParameter",

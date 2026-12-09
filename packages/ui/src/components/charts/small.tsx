@@ -1,95 +1,45 @@
 import { memo, useMemo } from "react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import type { ComparisonBar, SpendPoint } from "../../models.ts";
-import { carriedText, MEASURES } from "../../views/campaign-data.ts";
+import {
+  Area,
+  Bar,
+  type BarShapeProps,
+  CartesianGrid,
+  ComposedChart,
+  Rectangle,
+  ReferenceLine,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type { Move, Promotion, RoleSpend, SpendPoint } from "../../models.ts";
+import { promotionSpendMarks, spendRoles } from "../../views/campaign-data.ts";
 import { money, time } from "../../views/format.ts";
 import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
 
-// The Campaign pane's two small charts: each comparison's won tasks by the measure that carried them,
-// and spend by move; both memoised on their input arrays.
-
-interface CarriedRow {
-  readonly key: string;
-  readonly validity: number;
-  readonly objective: number;
-  readonly bar: ComparisonBar;
-}
-
 const ACCENT = "var(--ana-accent)";
 const BORDER = "var(--ana-border)";
-/** Opacities telling validity from objective wins within the one accent colour, so outcome colours
- *  keep their meaning (`DESIGN.md`). */
-const STRENGTH = { validity: 1, objective: 0.6 } as const satisfies Record<(typeof MEASURES)[number], number>;
-const MARGIN = { top: 12, right: 16, bottom: 4, left: 0 } as const;
+const MARGIN = { top: 22, right: 16, bottom: 4, left: 0 } as const;
 
-function CarriedTooltip({
-  active,
-  payload,
-}: {
-  active?: boolean;
-  payload?: readonly { payload?: CarriedRow }[];
-}) {
-  const row = payload?.[0]?.payload;
-  const carried = row?.bar.carried ?? null;
-  if (active !== true || row === undefined || carried === null) return null;
-  return (
-    <div className="ana-chart-tooltip">
-      <strong>{row.key}</strong>
-      <span className="ana-num">Won on {carriedText(carried.won)}</span>
-      <span className="ana-num">Lost on {carriedText(carried.lost)}</span>
-    </div>
-  );
-}
+const STEP_COLOR: Record<Move["step"], string> = {
+  comparison: ACCENT,
+  examiner: "var(--ana-dim)",
+  builder: "var(--ana-faint)",
+};
 
-export function CarriedKey() {
-  return (
-    <ul className="ana-legend-list">
-      {MEASURES.map((measure) => (
-        <li key={measure}>
-          <span
-            aria-hidden
-            className="ana-swatch"
-            style={{ background: ACCENT, opacity: STRENGTH[measure] }}
-          />
-          <span>{measure}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
+const FALLBACK_ROLE = "color-mix(in srgb, var(--ana-faint) 60%, var(--ana-card))";
 
-export const CarriedChart = memo(function CarriedChart({ bars }: { bars: readonly ComparisonBar[] }) {
-  const rows: CarriedRow[] = useMemo(
-    () => bars.flatMap((bar) => (bar.carried === null ? [] : [{ key: bar.id, ...bar.carried.won, bar }])),
-    [bars],
-  );
-  return (
-    <ChartContainer>
-      <BarChart accessibilityLayer data={rows} margin={MARGIN}>
-        <CartesianGrid vertical={false} />
-        <XAxis dataKey="key" interval={0} tickLine={false} axisLine={{ stroke: BORDER }} />
-        <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={40} />
-        <ChartTooltip
-          cursor={{ fill: "var(--ana-card-2)" }}
-          isAnimationActive={false}
-          content={<CarriedTooltip />}
-        />
-        {MEASURES.map((measure) => (
-          <Bar
-            key={measure}
-            name={measure}
-            dataKey={measure}
-            stackId="won"
-            fill={ACCENT}
-            fillOpacity={STRENGTH[measure]}
-            isAnimationActive={false}
-            maxBarSize={28}
-          />
-        ))}
-      </BarChart>
-    </ChartContainer>
-  );
-});
+const ROLE_COLOR: Record<string, string> = {
+  solver: ACCENT,
+  examiner: "var(--ana-dim)",
+  builder: "var(--ana-faint)",
+  referee: "var(--ana-warn)",
+  diagnoser: FALLBACK_ROLE,
+};
+
+const STEP_WORD: Record<Move["step"], string> = {
+  comparison: "Comparison",
+  examiner: "Examiner",
+  builder: "Builder",
+};
 
 function SpendTooltip({
   active,
@@ -102,41 +52,133 @@ function SpendTooltip({
   if (active !== true || point === undefined) return null;
   return (
     <div className="ana-chart-tooltip">
-      <strong>{point.move}</strong>
-      <span className="ana-num">{money(point.cumulative)} billed by its end</span>
+      <strong>
+        {point.move} · {STEP_WORD[point.step]}
+      </strong>
+      <span className="ana-num">{money(point.billed)} this move</span>
+      <span className="ana-num">{money(point.cumulative)} cumulative</span>
       <small>{time(point.at)}</small>
     </div>
   );
 }
 
-/** Cumulative billed cost across moves on an auto-scaled axis: scaled to the whole budget, early
- *  spend would lie flat along the floor; the cap shows in the card's header. */
-export const SpendChart = memo(function SpendChart({ spend }: { spend: readonly SpendPoint[] }) {
+export const SpendChart = memo(function SpendChart({
+  spend,
+  spendByRole,
+  promotions,
+  names,
+  onOpen,
+}: {
+  spend: readonly SpendPoint[];
+  spendByRole: readonly RoleSpend[];
+  promotions: readonly Promotion[];
+  names: Readonly<Record<string, string>>;
+  onOpen: (move: number) => void;
+}) {
+  const roles = useMemo(() => spendRoles(spendByRole), [spendByRole]);
+  const marks = useMemo(() => promotionSpendMarks(spend, promotions, names), [spend, promotions, names]);
+  const openAt = (index: number | string | null | undefined) => {
+    if (index == null || index === "") return;
+    const point = spend[Number(index)];
+    if (point !== undefined) onOpen(point.moveIndex);
+  };
   return (
-    <ChartContainer>
-      <AreaChart accessibilityLayer data={[...spend]} margin={MARGIN}>
-        <CartesianGrid vertical={false} />
-        <XAxis dataKey="move" tickLine={false} axisLine={{ stroke: BORDER }} minTickGap={16} />
-        <YAxis
-          domain={[0, "auto"]}
-          tickFormatter={(value: number) => `$${value.toFixed(Number.isInteger(value) ? 0 : 2)}`}
-          tickLine={false}
-          axisLine={false}
-          width={48}
-        />
-        <ChartTooltip cursor={{ stroke: BORDER }} isAnimationActive={false} content={<SpendTooltip />} />
-        <Area
-          dataKey="cumulative"
-          type="linear"
-          stroke={ACCENT}
-          strokeWidth={2}
-          fill={ACCENT}
-          fillOpacity={0.1}
-          isAnimationActive={false}
-          dot={{ r: 2, fill: ACCENT, strokeWidth: 0 }}
-          activeDot={{ r: 4, fill: ACCENT, stroke: "var(--ana-card)", strokeWidth: 2 }}
-        />
-      </AreaChart>
-    </ChartContainer>
+    <>
+      {roles.length === 0 ? null : (
+        <div className="ana-role-mix">
+          <div
+            className="ana-role-bar"
+            role="img"
+            aria-label={roles.map((r) => `${r.label} ${money(r.dollars)} (${String(r.pct)}%)`).join(", ")}
+          >
+            {roles.map((row) => (
+              <span
+                key={row.role}
+                style={{ flexGrow: row.dollars, background: ROLE_COLOR[row.role] ?? FALLBACK_ROLE }}
+                title={`${row.label}: ${money(row.dollars)} (${String(row.pct)}%)`}
+              />
+            ))}
+          </div>
+          <ul className="ana-legend-list is-quiet">
+            {roles.map((row) => (
+              <li key={row.role}>
+                <span
+                  aria-hidden
+                  className="ana-swatch"
+                  style={{ background: ROLE_COLOR[row.role] ?? FALLBACK_ROLE }}
+                />
+                <span>{row.label}</span>
+                <span className="ana-num">
+                  {money(row.dollars)} ({row.pct}%)
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ChartContainer>
+        <ComposedChart
+          accessibilityLayer
+          data={[...spend]}
+          margin={MARGIN}
+          onClick={(state) => openAt(state.activeTooltipIndex)}
+        >
+          <CartesianGrid vertical={false} />
+          <XAxis dataKey="move" tickLine={false} axisLine={{ stroke: BORDER }} minTickGap={16} />
+          <YAxis
+            domain={[0, "auto"]}
+            tickFormatter={(value: number) => `$${value.toFixed(Number.isInteger(value) ? 0 : 2)}`}
+            tickLine={false}
+            axisLine={false}
+            width={48}
+          />
+          <ChartTooltip cursor={{ stroke: BORDER }} isAnimationActive={false} content={<SpendTooltip />} />
+          <Bar
+            dataKey="billed"
+            name="Move spend"
+            maxBarSize={22}
+            isAnimationActive={false}
+            className="ana-comparisons-bar"
+            shape={(props: BarShapeProps) => {
+              const point = spend[props.index];
+              return (
+                <Rectangle
+                  {...props}
+                  fill={point === undefined ? ACCENT : STEP_COLOR[point.step]}
+                  fillOpacity={0.5}
+                />
+              );
+            }}
+          />
+          <Area
+            dataKey="cumulative"
+            name="Cumulative billed"
+            type="linear"
+            stroke={ACCENT}
+            strokeWidth={2}
+            fill={ACCENT}
+            fillOpacity={0.08}
+            isAnimationActive={false}
+            dot={{ r: 2, fill: ACCENT, strokeWidth: 0 }}
+            activeDot={{ r: 4, fill: ACCENT, stroke: "var(--ana-card)", strokeWidth: 2 }}
+          />
+          {marks.map((mark, index) => (
+            <ReferenceLine
+              key={`${mark.move}-${String(index)}`}
+              x={mark.move}
+              stroke="var(--ana-text)"
+              strokeOpacity={0.55}
+              strokeDasharray={mark.toStarter ? "4 3" : "2 3"}
+              label={{
+                value: mark.label,
+                position: "top",
+                fill: "var(--ana-dim)",
+                fontSize: 11,
+              }}
+            />
+          ))}
+        </ComposedChart>
+      </ChartContainer>
+    </>
   );
 });

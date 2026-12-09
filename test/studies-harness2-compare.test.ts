@@ -1,8 +1,3 @@
-/**
- * What fixes a JobBench comparison's terms and reads its result: a draw from unread professions,
- * sides no reader can name, terms written once, an A/A beside each reading, and a further judging
- * with no rollout. No model is called.
- */
 import { afterAll, describe, expect, it } from "bun:test";
 import { chmodSync } from "node:fs";
 import {
@@ -17,6 +12,7 @@ import {
   sidesOf,
   splitRubrics,
 } from "../studies/harness2/compare.ts";
+import { MAX_CHARS_PER_FILE } from "../studies/harness2/jobbench.ts";
 import {
   existsSync,
   mkdirSync,
@@ -437,10 +433,6 @@ describe("a derived tree", () => {
   });
 });
 
-/**
- * The whole path on stand-ins: `claude` writes one report and bills half a dollar, and the judge
- * takes the benchmark's rubric file.
- */
 describe("a comparison run through the scorer, on stand-ins", () => {
   const COMPARE = new URL("../studies/harness2/compare.ts", import.meta.url).pathname;
   const place = join(root, "whole");
@@ -472,9 +464,11 @@ const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
 // The scorer's question before its first rollout, python -m pip --version: this interpreter has one.
 if (args[0] === "-m") process.exit(0);
-// A wider cut's launch is python -c <driver> <judge.py> <cap> <judge.py's flags>; judgeExtract's has no cap.
-const capped = args[0] === "-c" && /^\\d+$/.test(args[3] ?? "");
-if (args[0] === "-c" && !capped) process.exit(1);
+// A judge's launch is python -c <driver> <judge.py> <cap> <judge.py's flags>, a wider cut's cap above
+// the default; judgeExtract's has no cap.
+const judging = args[0] === "-c" && /^\\d+$/.test(args[3] ?? "");
+const capped = judging && Number(args[3]) > ${String(MAX_CHARS_PER_FILE)};
+if (args[0] === "-c" && !judging) process.exit(1);
 if (capped) appendFileSync(${JSON.stringify(join(place, "capped.jsonl"))}, JSON.stringify(args) + "\\n");
 appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ judge: flag("--evaluated-model") }) + "\\n");
 const handed = JSON.parse(readFileSync(flag("--rubrics-file"), "utf8")).rubrics;

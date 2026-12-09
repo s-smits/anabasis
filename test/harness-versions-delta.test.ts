@@ -1,7 +1,3 @@
-// What moved between kept harnesses, file by file and line by line, and each version against its
-// parent, over a campaign written with the log's own `append`. The third version is a led session's
-// checkpoint with no `harness.version`, so its parent is read from the earlier checkpoint (`madeOf`),
-// and its tree holds a bytecode cache and an installed package that no file line may name.
 import { afterAll, describe, expect, it } from "bun:test";
 import { append } from "../src/kernel/log.ts";
 import {
@@ -19,7 +15,8 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
+import { writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { diffOf } from "../tools/wri/trajectory.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
@@ -29,7 +26,7 @@ const camp = join(root, "camp");
 const log = join(camp, "log.jsonl");
 const states = join(camp, "states");
 mkdirSync(states, { recursive: true });
-const script = join(import.meta.dir, "../.claude/skills/harness-audit/scripts/harness-versions.ts");
+const script = join(import.meta.dir, "../.claude/skills/design-and-seats/scripts/harness-versions.ts");
 
 async function keep(write: (dir: string) => void): Promise<string> {
   const dir = join(root, "scratch");
@@ -41,13 +38,13 @@ async function keep(write: (dir: string) => void): Promise<string> {
 
 const starter = await keep(writeStarter);
 const child = await keep((dir) =>
-  writeHarness(dir, { ...EXAMPLE, guide: "Use the checker.\nRead the task.\n" }),
+  writeHarness(dir, { ...EXAMPLE_HARNESS, guide: "Use the checker.\nRead the task.\n" }),
 );
 const grand = await keep((dir) => {
   writeHarness(dir, {
-    ...EXAMPLE,
+    ...EXAMPLE_HARNESS,
     guide: "Use the checker.\nRead the task twice.\n",
-    programs: { ...EXAMPLE.programs, "plan-shifts": "#!/bin/sh\necho planned\n" },
+    programs: { ...EXAMPLE_HARNESS.programs, "plan-shifts": "#!/bin/sh\necho planned\n" },
   });
   mkdirSync(join(dir, ".toolchain", "bin", "__pycache__"), { recursive: true });
   writeFileSync(join(dir, ".toolchain", "bin", "__pycache__", "cache.pyc"), "bytes");

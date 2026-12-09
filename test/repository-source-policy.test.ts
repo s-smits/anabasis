@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { countNonBlank } from "../tools/loc/nonblank-loc.ts";
 import {
   AGENTS_MD_BYTE_CEILING,
   breaches,
   corpus,
+  countNonBlank,
   directionChecked,
   NEW_FILE_CEILING,
   NEW_FUNCTION_CEILING,
@@ -57,8 +57,6 @@ describe("source policy", () => {
     expect(facts.literals.has("tpl-word")).toBe(true);
     expect(facts.calls.has("accept")).toBe(true);
     expect(facts.calls.has("go")).toBe(false);
-    // A bare `#` inside a regex literal must not hold the scanner: the scan ends and the code after the
-    // literal is read.
     const hashed = scanTokens('const c = /##/;\nfunction after() { seen("late"); }\n');
     expect(hashed.calls.has("seen")).toBe(true);
     expect(hashed.literals.has("late")).toBe(true);

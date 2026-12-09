@@ -1,12 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Deterministic overlap, churn, ordering and proof-cache pre-pass for `consolidate-stack`:
- * `analyze.ts [--top <n>] [--limit <n>]`. One lightweight `gh pr list` (`openPulls`, avoiding
- * GraphQL's node overflow on deep stacks) plus local `git diff --numstat` spans surface Mode B
- * churn hotspots (`gross/net >= 1.3x` or `>= 3` PR touches), Mode A zero-rewrite adjacent fold
- * blocks, `gate.ts` `checkerDigest` and `src/sandbox/linux-bwrap.ts` flags, `not-slop.tsv` ordering
- * edges and tier inversions.
- */
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { gitMaybe, gitOutput } from "#src/meta/git.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
@@ -66,8 +58,6 @@ interface StackAnalysis {
   readonly warnings: readonly string[];
 }
 
-/** Per-path addition and deletion totals from `git diff --numstat`, binaries (`-`) counting as 0.
- */
 export function parseNumstat(raw: string): Map<string, FileStat> {
   const found = new Map<string, FileStat>();
   for (const line of raw.split("\n")) {

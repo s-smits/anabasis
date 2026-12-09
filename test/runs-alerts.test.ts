@@ -1,4 +1,3 @@
-// The alerts over the live runs: the fold from one look's rows to its lines, and the verb over real logs.
 import { afterAll, describe, expect, it } from "bun:test";
 import { rmSync } from "../src/meta/filesystem.ts";
 import { type AlertState, alertsOf, type HostRows, type Row } from "../tools/runs/alerts.ts";
@@ -74,7 +73,6 @@ describe("the fold of one look", () => {
     expect(after5.lines.at(-1)).toContain("ready to pause, 5 promotions checked (ceiling reached)");
     expect(after5.lines.at(-1)).toEndWith("bun run runs pause r --yes");
 
-    // Re-running with no new starter read does not repeat the prompt.
     expect(alertsOf(after5.next, here(p5Read)).lines).toEqual([]);
   });
 

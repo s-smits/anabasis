@@ -21,13 +21,13 @@ Trace backwards (deliverable → trace → solver prompt/tools → export → Bu
 | Harness content | Builder | never hand-edit (`AGENTS.md` §2) |
 | Builder visibility | `src/builder/`, §1 list | expose public fact within rule 3 |
 | Reward signal | `src/kernel/compare.ts`, operator | operator decision after `promotion-tuner` replay |
-| Exam scope/difficulty | `src/examiner/`, `examiner-complexity` | revise ladder, prompts or query |
+| Exam scope/difficulty | `src/examiner/`, `design-and-seats` | revise ladder, prompts or query |
 | Solver conditions | operator (§3) | operator decision |
 | Base model capability | nobody | report as model limit |
 
 ## Recurrence & 8-question gate
 
-A fresh blinded session counts each shape across archived campaigns/domains/harnesses (`runs replay`, `table.ts`, `harness-versions.ts`, `grades.ts`, `runs source --has`; multiple runs on one pack = 1 context). Advance only if all 8 pass:
+A fresh blinded session counts each shape across archived campaigns/domains/harnesses (`runs replay`, `table.ts`, `harness-versions.ts`, `reading.ts --zone`, `runs source --has`; multiple runs on one pack = 1 context). Advance only if all 8 pass:
 1. Stated without referencing the comparison?
 2. **Mirror test**: still proposed if the outcome flipped?
 3. Recurs across ≥2 independent contexts (exempt for clear implementation defects)?
@@ -39,7 +39,7 @@ A fresh blinded session counts each shape across archived campaigns/domains/harn
 
 ## Dispositions & examples
 
-Classify each card as **Defect**, **Instrument fact**, **Limit of the claim**, **Lead** (`predictions-<run>.md`), **Domain choice** (operator), or **Dropped** (citing failed gate #):
+Classify each card as **Defect**, **Instrument fact**, **Limit of the claim**, **Lead** (`.ana/wri/predictions/<run>.md`), **Domain choice** (operator), or **Dropped** (citing failed gate #):
 - *"Guide stated 20 turns / 30 min outside campaign"* → Defect (`studies/shared/pi-solve.ts` / `portableGuide`).
 - *"7 dangling symlinks in moved export"* → Defect in export.
 - *"Tool assumed build-workspace path"* → Lead (counted across saved checkpoints).

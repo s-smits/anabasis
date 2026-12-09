@@ -1,4 +1,4 @@
-import type { OptionalEnvValues } from "../../src/agent/backends/scrub-env.ts";
+import type { OptionalEnvValues } from "../../src/sandbox/policy.ts";
 import { isString } from "../../src/meta/json-shape.ts";
 import { asError } from "../../src/meta/runtime-values.ts";
 
@@ -17,8 +17,6 @@ export function spawnTextSync(command: string, args: readonly string[], options:
   const input = isString(stdin) ? encoder.encode(stdin) : stdin;
   let result: Bun.SyncSubprocess<"pipe", "pipe">;
   try {
-    // Bun passes a snapshot of the original environment when `env` is omitted, so a child would not see
-    // keys a test deleted from `Bun.env`.
     result = Bun.spawnSync({
       cmd: [command, ...args],
       stdin: input,
@@ -55,8 +53,6 @@ export function execTextSync(
   options: TextCommandOptions = {},
 ): string {
   const result = spawnTextSync(command, args, options);
-  // Bun renders and matches a thrown `Error` by its message alone, so the failure context goes in the
-  // message rather than in properties.
   if (result.error !== null || result.status !== 0 || result.signal !== null) {
     const cause =
       result.status === null || result.status === 0

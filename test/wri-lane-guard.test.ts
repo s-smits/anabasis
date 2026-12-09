@@ -1,5 +1,3 @@
-// The wri-lane agent's hook refuses a lane's writes outside its report, its spends and its reads of an
-// env file, and lets every read and reader through, so the hard rules a tool call can break hold in code.
 import { describe, expect, it } from "bun:test";
 import { refusalOf } from "../tools/wri/lane-guard.ts";
 import { existsSync, readFileSync } from "../src/meta/filesystem.ts";
@@ -25,7 +23,6 @@ describe("the lane guard", () => {
     expect(refusalOf("Write", { file_path: `${WRI}/lanes/cross-domain.md` })).not.toBeNull();
     expect(refusalOf("Write", { file_path: `${WRI}/plan.md` })).not.toBeNull();
     expect(refusalOf("Edit", { file_path: "/Users/x/anabasis/.ana/d2/run/log.jsonl" })).not.toBeNull();
-    // A path that climbs out of the lanes folder is read where it lands.
     expect(
       refusalOf("Write", { file_path: `${WRI}/lanes/../../../campaign/run/lanes/01-report.md` }),
     ).not.toBeNull();
@@ -77,7 +74,6 @@ describe("the lane guard", () => {
   });
 
   it("reads what a command runs and where it writes, never what it only names", () => {
-    // Each of these was refused by an earlier guard in a lane session, replayed.
     for (const ok of [
       "cd /a/anabasis && sed -n 360,395p tools/campaign/harness-builder.ts; grep -n parent tools/campaign/session.ts",
       String.raw`grep -rn "runs copy\|seedFrom" tools/wri/*.ts | head`,
@@ -98,6 +94,9 @@ describe("the lane guard", () => {
         "a campaign command",
       ],
       ["ANA_CHECK_HOST=1 bun run runs move foo --host h", "a run's life"],
+      ["bun run runs bench foo", "a run's life"],
+      ["bun run runs local restart", "a run's life"],
+      ["bun tools/wri/wri.ts --out /tmp/wri collect", "the primary's step"],
       ['bash -c "bun run runs stop x"', "a run's life"],
       ["echo $(bun run runs pause x)", "a run's life"],
       ["claude -p hello", "a paid session"],
@@ -259,7 +258,6 @@ describe("the lane guard", () => {
   });
 
   it("reads a word inside quotes and substitutions whole, so a campaign's path runs only as the command", () => {
-    // The shapes of recorded lane refusals that read nothing but a campaign's files.
     for (const ok of [
       `L=/a/.ana/d2/r/log.jsonl; for k in a b; do jq -c "select(.kind==\\"$k\\") | .data | keys" "$L" | head -2; done`,
       `jq -c "select(.kind==\\"x\\")" < /a/data/runs/h/r/log.jsonl`,
@@ -275,7 +273,6 @@ describe("the lane guard", () => {
     ]) {
       expect(bash(ok)).toBeNull();
     }
-    // The nearest refused cases: what runs, writes or names an env file inside the same shapes.
     for (const [refused, why] of [
       [
         String.raw`jq "select(.k==\"x\")" /a/x; /a/.ana/d2/r/states/h/.toolchain/bin/check`,
@@ -305,7 +302,6 @@ describe("the lane guard", () => {
   it("is the hook the agent type runs", () => {
     const agent = readFileSync(join(import.meta.dir, "..", ".claude", "agents", "wri-lane.md"), "utf8");
     expect(agent).toContain("tools/wri/lane-guard.ts");
-    // Grep and Glob read files too, and a guard that crashes refuses rather than passes.
     expect(agent).toContain("Read|Grep|Glob|");
     expect(agent).toContain('bun "$f" || exit 2');
     expect(existsSync(join(import.meta.dir, "..", "tools", "wri", "lane-guard.ts"))).toBe(true);

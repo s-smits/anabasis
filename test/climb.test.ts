@@ -1,19 +1,11 @@
-// The climb, simulated: a campaign over the fixture pack with a script in each model seat, where a
-// task's difficulty is its base and a harness's strength a number its guide carries; each Builder edit
-// raises it by two, and each Examiner session writes tasks either side of the reference's strength. It
-// proves the host's part of the climb and nothing of a model: a scripted Builder promotes, gets harder
-// tasks written, promotes again on them, and ends on its budget of moves. Its solves run under the real
-// wall and take minutes, so it runs by name: `ANA_CLIMB=1 bun run test -- test/climb.test.ts`.
-
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
 import {
-  barLines,
+  climbReportData,
   type Epoch,
-  epochLine,
   epochsOf,
-  riskLines,
   starterOwed,
+  tasksByEpoch,
   unselectedOf,
 } from "../src/campaign/climb.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
@@ -39,7 +31,7 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { ANSWER_FILE } from "../src/tools/answer.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
-import { validityOf } from "../tools/campaign/close.ts";
+import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { fixtureTasks, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
@@ -52,15 +44,12 @@ const NAME = `test-climb-${String(runtimeProcess.pid)}`;
 const TASKS = fixtureTasks(7);
 const STARTER_STRENGTH = 3;
 const RAISE = 2;
-/** One past the reference's strength, which it answers on some solves and not all, so the task
- *  is informative (`informative`, `evalHeadroom`); and harder ones, some past any harness so far. */
 const ABOVE = [1, 1, 1, 1, 1, 1, 2, 3];
 const IDLE: readonly [string, JsonObject] = ["finish", { note: "Nothing further." }];
 const tried = new Map<string, number>();
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-climb-")));
 const folder = join(REPO, ".ana", "d2", NAME);
 
-// A log written here as `test/wall-practice.test.ts` writes one, for the epochs' reading.
 const AT = "2026-10-10T00:00:00.000Z";
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
 const condition = (task: string, harness: string): Condition => ({
@@ -125,9 +114,6 @@ describe("the climb", () => {
         "check-product",
         "--practice",
         "2",
-        // Drawn by hash from every epoch at once, 8 of the third epoch's 19 tasks leave the comparison
-        // one win short; the draw takes the newest epoch first (`scoredSet`), so the third epoch reads
-        // its step at the target.
         "--target",
         "8",
         "--patience",
@@ -157,8 +143,6 @@ describe("the climb", () => {
                 ["finish", { note: "Three scripted improvements in one conversation." }],
               ]),
           setting: campaign.setting({ ...campaign.test, ...scriptedModel([]) }),
-          // One past its strength on every other solve, since a task the reference always fails or
-          // always answers leaves no room.
           solve: async (task, harness, kill, comparison) => {
             const base = asRecord(task.publicInput)?.base;
             const key = `${JSON.stringify(task.publicInput)} ${harness.dir}`;
@@ -196,8 +180,6 @@ describe("the climb", () => {
           });
         },
       };
-      // A campaign that ends on its moves has not stopped; led by its Builder, the improvements are
-      // made inside one conversation.
       const ending = await harnessBuilder([...flags, "--moves", "24"], seats);
       const moves = of("campaign.move").map(({ move }) => (isString(move) ? move : "?"));
       const promotions = of("harness.promoted");
@@ -231,8 +213,6 @@ describe("the climb", () => {
       }
       const hardest = (epoch: Epoch) =>
         Math.max(0, ...epoch.tasks.map((version) => baseOf.get(version) ?? 0));
-      // The first conversation made every improvement, and none after it changed a harness; a
-      // finish does not end the campaign there.
       const later = of("build.finished").slice(1);
       expect(later.map(({ changed }) => changed)).not.toContain(true);
       expect(promotions.length).toBeGreaterThanOrEqual(2);
@@ -269,8 +249,6 @@ describe("the chance of a false promotion among an epoch's attempts", () => {
   const started = event("comparison.started", { session: "g-1", old: "S", fresh: "h2", starter: "S" });
 
   it("sums the attempts' rates by the rule's design, every reading against the reference one, unsuccessful ones included", () => {
-    // Each reading is an attempt: `h2`'s two readings are two, and `h3`'s report carries the test's
-    // own rate, so a step and a repeat it bought are not one.
     const rated = event(REPORTED, {
       ...attempt("g-3", "S", "h3").data,
       frontier: { differences: [0], falseRate: 0.05 },
@@ -292,12 +270,19 @@ describe("the chance of a false promotion among an epoch's attempts", () => {
     expect(total).toContain("formal bound");
     const small = { ...rated, data: { ...rated.data, frontier: { differences: [0], falseRate: 0.018 } } };
     expect(riskLines([started, small])[0]).toContain("false-promotion risk 1.8%;");
+    const edge = { ...rated, data: { ...rated.data, frontier: { differences: [0], falseRate: 0.001 } } };
+    expect(riskLines([started, edge])[0]).toContain(" 0.1%;");
+    expect(riskLines([started, edge])[0]).not.toContain("under 0.1%");
+    const capped: LogEvent[] = [
+      started,
+      { ...rated, data: { ...rated.data, frontier: { differences: [0], falseRate: 0.6 } } },
+      event("harness.promoted", { harness: "h2" }),
+      event(REPORTED, { ...attempt("g-4", "h2", "h3").data, frontier: { differences: [0], falseRate: 0.6 } }),
+    ];
+    expect(riskLines(capped).at(-2)).toContain(" 100%");
   });
 
   it("counts the A/A controls that could read a step and those that read one, one-sided at the level, beside the design's rate, and lets them set none of it", () => {
-    // Three controls tie every task and cannot read a step; the fourth wins three of four untied tasks
-    // (p 5/16) and could have read one only at four of four (p 1/16). A control that could not read a
-    // step is not counted as one that read none.
     const ties = [0, 0, 0];
     const log = [
       started,
@@ -335,8 +320,6 @@ describe("the chance of a false promotion among an epoch's attempts", () => {
     expect(riskLines(log)[2]).toStartWith(
       "Campaign-wide estimated false-promotion risk across all epochs: 50%",
     );
-    // Four tasks all one way read a step at 0.10 (p 1/16): one error. The other way reads none
-    // one-sided.
     const lucky = [
       started,
       attempt("g-1", "S", "h2", [1, 1, 1, 1]),
@@ -384,14 +367,12 @@ describe("the chance of a false promotion among an epoch's attempts", () => {
       points: { validity: 120, objective: 10 },
       valid: { old: [1, 1, 2], fresh: [0, 0, 4] },
     });
-    // Candidate fails validity while the reference passed every solve: its A/A is objective-only.
     const freshOnlyFail = event(REPORTED, {
       ...attempt("g-fresh-fail", "S", "h2", [1, 1, 1, 1]).data,
       noise: { differences: [1, 1, 1, 1], flips: 0 },
       points: { validity: -80, objective: 25 },
       valid: { old: [0, 0, 4], fresh: [1, 1, 2] },
     });
-    // Reference has only all-fail and all-pass tasks (no partial validity): its A/A is objective-only.
     const allOrNoneOld = event(REPORTED, {
       ...attempt("g-obj", "S", "h2", [1, -1, 1, -1]).data,
       points: { validity: 0, objective: 25 },
@@ -521,20 +502,34 @@ describe("a campaign against its bars", () => {
   const allWon = [1, 1, 1, 1, 1, 1];
 
   it("counts promotions confirmed, read short of a step, and never read against the starter", () => {
-    const [climb] = barLines([
+    const log = [
       opened,
+      event("solve.finished", { session: "g-1", billed: 12.5 }),
       reported("g-1", "S", "h1"),
       promotedTo("h1", "S"),
+      event("solve.finished", { session: "g-2", billed: 99 }),
       againstStarter("g-2", "h1", 6),
       reported("g-3", "h1", "h2"),
       promotedTo("h2", "h1"),
       againstStarter("g-4", "h2", 5),
       againstStarter("g-5", "h2", 6),
       promotedTo("h3", "h2"),
-    ]);
+    ];
+    const [climb] = barLines(log);
     expect(climb).toBe(
       "- Climb: 3 promotions, 1 confirmed (milestone: 6) (fresh post-promotion tasks alone: a step 0, a step for the starter 0, no step 0, too few 1); 1 failed Starter Pack check, 1 awaiting Starter Pack check.",
     );
+    const [e0, e1] = epochsOf(log);
+    if (e0 && e1) {
+      expect(epochLine(e0)).toContain("as setup (epoch 0)");
+      expect(epochLine(e1)).toContain("as rung 1 of the climb");
+    }
+    expect(promotionCosts(log).get("h1")).toContain("$12.50 billed");
+    expect([...promotionCosts(log).keys()]).toEqual(["h1", "h2", "h3"]);
+    expect(
+      epochsOf([opened, event(REPORTED, { ...reported("g-x", "S", "h1").data, reading: 42 })])[0]
+        ?.comparisons[0]?.reading,
+    ).toBe("");
     expect(barLines([opened])[0]).toContain("0 promotions, 0 confirmed");
     const [withReverts] = barLines([
       opened,
@@ -743,8 +738,6 @@ describe("a campaign against its bars", () => {
       validity: { controls: 0, errors: 0 },
       objective: { controls: 1, errors: 0 },
     });
-    // A difference within the floor the score ties at is no split (1.9e-9 is left unnamed); 2% apart is
-    // a split.
     const every = (measures: readonly [number, number]) =>
       Object.fromEntries(["t0", "t1", "t2", "t3", "t4", "t5"].map((task) => [task, measures]));
     const measured = (measures: readonly [number, number]) =>
@@ -786,7 +779,7 @@ describe("a campaign against its bars", () => {
         reading,
         versions: tasks6,
         scored: { differences: [...diffs] },
-        valid: { old: [2, 2, 2], fresh: [2, 2, 2], informative: { old: 2, fresh: 2 } },
+        valid: { old: [2, 2, 2], fresh: [2, 2, 2], informative: { old: 4, fresh: 4 } },
       }),
     ];
     const base: LogEvent[] = [
@@ -822,10 +815,30 @@ describe("a campaign against its bars", () => {
     expect(nextAction(reverted, plan).move).toBe("build");
     expect(stopRule(reverted)).toMatchObject({ sinceStep: 1, stop: false });
     expect(barLines(reverted)[0]).toContain("2 promotions (1 revert), 1 confirmed");
-    // Downstream readers that count harness.promoted never conflate a revert with a promotion,
-    // and the Examiner's record distinguishes a revert from a promotion.
     expect(reverted.filter(({ kind }) => kind === "harness.promoted")).toHaveLength(2);
     expect(reverted.filter(({ kind }) => kind === "harness.reverted")).toHaveLength(1);
     expect(taskHistory(reverted, []).promoted).toContain("reverted to an earlier harness");
+    expect(
+      tasksByEpoch([
+        event("task.gate", { version: "kept", outcome: "passed" }),
+        event("task.gate", { version: "dropped", outcome: "rejected" }),
+      ]),
+    ).toEqual([["kept"]]);
+    expect(
+      climbReportData([
+        event(REPORTED, {
+          session: "g-v",
+          level: 0.1,
+          noise: { differences: [1, -1], flips: 1 },
+          valid: { old: [0, 0, 2] },
+        }),
+        event(REPORTED, {
+          session: "g-o",
+          level: 0.1,
+          noise: { differences: [1, -1], flips: 0 },
+          valid: { old: [0, 2, 0] },
+        }),
+      ]).controls.map(({ slice }) => slice),
+    ).toEqual(["validity", "objective"]);
   });
 });

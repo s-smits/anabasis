@@ -1,6 +1,3 @@
-// What a campaign runs by (`src/campaign/opening.ts`): its opening as the log records it, and the plan
-// (`planOf`) read beside the log.
-
 import { describe, expect, it } from "bun:test";
 import { openingOf, planOf } from "../src/campaign/opening.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
@@ -40,47 +37,13 @@ describe("what a campaign runs by", () => {
       patience: 6,
       unprepared: false,
       practice: null,
-      wanted: { target: 24, level: 0.1, solves: 2 },
+      wanted: { target: 20, level: 0.1, solves: 2 },
       pastStop: null,
       left: { dollars: 360, reserve: 10 },
       prompted: false,
       admits: [],
       promotions: null,
-      canRevise: true,
     });
-    expect(planOf([event("campaign.opened", { ...opened.data, revise: false })], ASKED).canRevise).toBe(
-      false,
-    );
-  });
-
-  it("reads a successor opening's carried fields with defaults for omitted counters", () => {
-    const carriedFor = (carried: Record<string, number | boolean>) =>
-      openingOf([
-        event("campaign.opened", {
-          ...opened.data,
-          parent: { campaign: "a", revised: "h", kind: "tune", carried },
-        }),
-      ])?.parent?.carried;
-    expect(carriedFor({ spent: 2, attempts: 1, tunedThisEpoch: true })).toEqual({
-      spent: 2,
-      sinceStep: 0,
-      attempts: 1,
-      tunedThisEpoch: true,
-    });
-    expect(carriedFor({})?.tunedThisEpoch).toBe(false);
-  });
-
-  it("reads no parent from a successor opening missing any required parent field", () => {
-    const full = { campaign: "a", revised: "h", kind: "tune", carried: {} };
-    const parentWithout = (drop: string) =>
-      openingOf([
-        event("campaign.opened", {
-          ...opened.data,
-          parent: Object.fromEntries(Object.entries(full).filter(([key]) => key !== drop)),
-        }),
-      ])?.parent ?? null;
-    expect(["campaign", "revised", "kind"].map(parentWithout)).toEqual([null, null, null]);
-    expect(parentWithout("none")?.campaign).toBe("a");
   });
 
   it("plans the operator's cap of promotions as its opening keeps it, and none where lifted or unnamed", () => {

@@ -1,16 +1,3 @@
-/**
- * A `bun` for tests of the gate's callers, `.githooks/pre-push` and `bun run land`, standing at the
- * gate's step boundary only. Installs, `bun run …` and the size policy's script are logged with the
- * commit they ran at, and pass unless ANA_FAKE_FAIL names that commit and script (`<sha> lint`);
- * ANA_FAKE_DROP names one whose runner gives no verdict, exiting ANA_FAKE_DROP_CODE (255) the first
- * ANA_FAKE_DROPS times (1), and a routed step whose ANA_CHECK_HOST is ANA_FAKE_DOWN exits so too.
- * Anything else, such as `tools/runtime/gate.ts`, runs on the real Bun. ANA_FAKE_TOGETHER=N holds
- * each install until N have started (about five seconds at most), so parallel gates overlap in the
- * log; ANA_FAKE_LATE's install ends half a second later. A test step prints ANA_FAKE_SUITE and
- * takes two seconds, the whole suite first touching ANA_FAKE_SUITE_TOUCH; it logs `workers <sha>
- * <ANA_TEST_WORKERS> <ANA_TEST_BAIL>`, and an install under a named ANA_CHECK_HOST logs `where
- * <sha> <ANA_CHECK_HOST>`.
- */
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "../../src/meta/filesystem.ts";
 import { join } from "../../src/meta/path.ts";
 import { capturedExecPath } from "../../src/meta/process.ts";
@@ -76,15 +63,12 @@ export const logLines = (log: string): string[] =>
         .filter((line) => line.length > 0)
     : [];
 
-/** Where each pass the fake saw began, as `<commit> <ANA_CHECK_HOST>`, for the passes that named one. */
 export const wherePassesRan = (log: string): string[] =>
   logLines(log).flatMap((line) => {
     const [kind, commit = "", place = ""] = line.split("\t");
     return kind === "where" ? [`${commit} ${place}`] : [];
   });
 
-/** Each gate the fake saw, in order, as `<commit> <what its test step ran>`: `suite`, the nearby
- *  files of a static pass, or `-` for none. */
 export function gatesRun(log: string): string[] {
   const rows = logLines(log).map((line) => line.split("\t"));
   return rows.flatMap(([commit = "", args = ""]) => {

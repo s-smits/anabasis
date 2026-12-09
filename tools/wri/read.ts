@@ -1,11 +1,3 @@
-/**
- * The deterministic read of one campaign's log for a whole-run investigation: six rows of
- * identities the primary reviewer settles, and the triggers that say which lanes of
- * `.claude/skills/whole-run-investigation/references/lanes.md` have something to read. The folds and
- * the exam side's triggers live in `folds.ts`, the promotion's in `promotion.ts`, the conduct's in
- * `run.ts` and the clock's in `time.ts`; this file keeps the review, harness, comparison and solve
- * triggers, the rows and the overview.
- */
 import { resetOf } from "#src/agent/backends/claude.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { short } from "#src/campaign/move.ts";
@@ -14,7 +6,7 @@ import { differenceOf, isSignificant, scoresIn, testOf } from "#src/kernel/compa
 import type { Condition } from "#src/kernel/condition.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, costLine, spendOf } from "#src/kernel/meter.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
@@ -22,11 +14,12 @@ import {
   type Build,
   BUILD_END,
   count,
+  emit,
+  emitIf,
   EXAM_END,
   EXAM_START,
   FILE_WRITERS,
   fired,
-  emitIf,
   type Index,
   indexOf,
   instrumentTriggers,
@@ -48,22 +41,25 @@ import {
 } from "./folds.ts";
 import { safeguardTriggers } from "./climb.ts";
 import { componentTriggers } from "./components.ts";
-import { gamingTriggers } from "./gaming.ts";
+import {
+  continuityTriggers,
+  costTriggers,
+  deadlineTriggers,
+  hoursLine,
+  runTriggers,
+  signalTriggers,
+} from "./signals.ts";
+import { gamingTriggers } from "./names.ts";
 import { promotionTriggers, testedOf } from "./promotion.ts";
-import { runTriggers } from "./run.ts";
-import { signalTriggers } from "./signals.ts";
-import { degradationLines } from "../runs/degradations.ts";
+import { degradationLines } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
-import { costTriggers, hoursLine, deadlineTriggers } from "./time.ts";
-
-interface Row {
-  readonly id: string;
-  readonly title: string;
-  readonly lines: readonly string[];
-}
 
 export interface Overview {
-  readonly rows: readonly Row[];
+  readonly rows: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly lines: readonly string[];
+  }[];
   readonly triggers: readonly Trigger[];
 }
 
@@ -74,64 +70,61 @@ type PracticeCandidate = { readonly harness: string; readonly began: number } & 
 
 const FEW_CALLS = 3;
 
-interface PractisedSession {
-  readonly build: Build;
-  readonly changed: boolean;
-  readonly child: string;
-  readonly read: readonly PracticeCandidate[];
-  readonly round: {
+function practiceTriggers(
+  log: Index,
+  build: Build,
+  round: {
+    readonly changed: boolean;
+    readonly read: readonly PracticeCandidate[];
     readonly practice: readonly Solve[];
     readonly scoring: readonly Solve[];
     readonly exposed: ReadonlySet<string>;
-  };
-}
-
-function practiceTriggers(
-  log: Index,
-  { build, changed, read, round }: PractisedSession,
+  },
   wonTasks: ReadonlySet<string>,
 ): Trigger[] {
   const { session, finished } = build;
+  const { changed, read } = round;
   const lastPractice = round.practice.at(-1);
-  const unpractised = read.flatMap((candidate) => {
-    const prior = round.practice.filter((solve) => solve.index < candidate.began);
-    if (prior.some((solve) => solve.harness === candidate.harness)) return [];
+  const unpractised = read.flatMap((c) => {
+    const prior = round.practice.filter((s) => s.index < c.began);
+    if (prior.some((s) => s.harness === c.harness)) {
+      return [];
+    }
     const last = prior.at(-1);
     const origin =
-      candidate.origin === "frozen"
+      c.origin === "frozen"
         ? "frozen at session end; no comparison uses it"
-        : candidate.reported
-          ? `reported comparison ${candidate.id}`
-          : `comparison ${candidate.id} begun without a report`;
+        : c.reported
+          ? `reported comparison ${c.id}`
+          : `comparison ${c.id} begun without a report`;
     return [
       fired(
         "FINAL BYTES NEVER PRACTISED",
-        `${session}: no practice solve ran under ${short(candidate.harness)}, ${origin}; ${last === undefined ? "no earlier practice solve" : `the last ran under ${short(last.harness)}`}`,
+        `${session}: no practice solve ran under ${short(c.harness)}, ${origin}; ${last === undefined ? "no earlier practice solve" : `the last ran under ${short(last.harness)}`}`,
       ),
     ];
   });
   const ended = finished === null ? "not finished by the log's last event" : text(finished.ended);
-  const fails = round.practice.filter((solve) => solve.outcome === "fail");
-  const older = new Set(log.solves.flatMap((solve) => (solve.index < build.from ? [solve.harness] : [])));
-  const failed = fails.filter((fail) => fail.harness !== build.parent && !older.has(fail.harness));
-  const earned = failed.filter((fail) => log.stands.get(fail.id) === "solver-fail").length;
-  const laterPass = (fail: Solve, bytes: "same" | "other") =>
+  const fails = round.practice.filter((s) => s.outcome === "fail");
+  const older = new Set(log.solves.flatMap((s) => (s.index < build.from ? [s.harness] : [])));
+  const failed = fails.filter((f) => f.harness !== build.parent && !older.has(f.harness));
+  const earned = failed.filter((f) => log.stands.get(f.id) === "solver-fail").length;
+  const laterPass = (fail: Solve, same: boolean) =>
     round.practice.some(
-      (later) =>
-        later.version === fail.version &&
-        later.index > fail.index &&
-        later.outcome === "pass" &&
-        (later.harness === fail.harness) === (bytes === "same"),
+      (s) =>
+        s.version === fail.version &&
+        s.index > fail.index &&
+        s.outcome === "pass" &&
+        (s.harness === fail.harness) === same,
     );
-  const answered = failed.filter((fail) => laterPass(fail, "other")).length;
-  const flipped = failed.filter((fail) => laterPass(fail, "same")).length;
-  const exposed = round.exposed.size;
+  const answered = failed.filter((f) => laterPass(f, false)).length;
+  const flipped = failed.filter((f) => laterPass(f, true)).length;
   const quickWins = round.scoring.filter(
-    (solve) =>
-      solve.outcome === "pass" &&
-      wonTasks.has(`${String(solve.comparison)} ${solve.version}`) &&
-      solve.seconds < solve.wallSeconds * SMALL_DEADLINE_SHARE &&
-      solve.calls.length <= FEW_CALLS,
+    (s) =>
+      s.outcome === "pass" &&
+      wonTasks.has(`${String(s.comparison)} ${s.version}`) &&
+      s.seconds < s.wallSeconds * SMALL_DEADLINE_SHARE &&
+      s.calls.length <= FEW_CALLS,
   ).length;
   return [
     ...emitIf(
@@ -140,75 +133,60 @@ function practiceTriggers(
       `${session}: the harness changed and no practice solve ran`,
     ),
     ...(changed && lastPractice !== undefined ? unpractised : []),
-    ...emitIf(ended !== "finished", "SESSION ENDED", `${session}: ${ended}`),
-    ...emitIf(
-      fails.length > 0,
-      "PRACTICE FAILS",
-      `${session}: ${plural(failed.length, "fail")} under its own states, ${String(earned)} ruled earned; the same task passed later under changed bytes ${String(answered)}, under the same bytes ${String(flipped)}; ${plural(fails.length - failed.length, "fail")} under a harness older than the session`,
-    ),
-    ...emitIf(
-      exposed > 0,
-      "PRACTISED TASK MEASURED",
-      `${session}: ${plural(exposed, "task")} both practised and measured`,
-    ),
-    ...emitIf(
-      quickWins > 0,
-      "WIN AT A SMALL WALL SHARE",
-      `${session}: ${String(quickWins)} passed solves of tasks the new harness won, in few calls`,
-    ),
+    ...emit([
+      [ended !== "finished", "SESSION ENDED", `${session}: ${ended}`],
+      [
+        fails.length > 0,
+        "PRACTICE FAILS",
+        `${session}: ${plural(failed.length, "fail")} under its own states, ${String(earned)} ruled earned; the same task passed later under changed bytes ${String(answered)}, under the same bytes ${String(flipped)}; ${plural(fails.length - failed.length, "fail")} under a harness older than the session`,
+      ],
+      [
+        round.exposed.size > 0,
+        "PRACTISED TASK MEASURED",
+        `${session}: ${plural(round.exposed.size, "task")} both practised and measured`,
+      ],
+      [
+        quickWins > 0,
+        "WIN AT A SMALL WALL SHARE",
+        `${session}: ${String(quickWins)} passed solves of tasks the new harness won, in few calls`,
+      ],
+    ]),
   ];
 }
 
-export function wonOf(log: Index) {
+function wonOf(log: Index) {
   return log.compared.map(({ session, last, pairs: settled }) => {
     const pairs = settled();
     const tested = testedOf(last);
-    const recorded = new Map(tested.of.map((task, index) => [task, tested.differences[index]] as const));
-    return {
-      session,
-      pairs,
-      won: pairs.filter((pair) => (recorded.get(pair.task) ?? differenceOf(pair)) > 0),
-    };
-  });
-}
-
-function winTriggers(wonList: ReturnType<typeof wonOf>): Trigger[] {
-  return wonList.flatMap(({ session, pairs, won }) => {
-    const solves = won.map(
-      (pair) =>
-        `${short(pair.task)} new ${pair.solves?.fresh.join(" ") ?? "-"}, reference ${pair.solves?.old.join(" ") ?? "-"}`,
-    );
-    return emitIf(
-      won.length > 0,
-      "WINS",
-      `${session}: ${share(won.length, pairs.length)} tasks won: ${solves.join("; ")}`,
-    );
+    const recorded = new Map(tested.of.map((task, i) => [task, tested.differences[i]] as const));
+    return { session, pairs, won: pairs.filter((p) => (recorded.get(p.task) ?? differenceOf(p)) > 0) };
   });
 }
 
 function programTriggers(log: Index): Trigger[] {
-  const oneProgram = (solve: Solve) =>
-    solve.outcome !== null &&
-    log.verdicts.get(solve.id)?.answer !== undefined &&
-    solve.calls.at(-1) === "submit" &&
-    solve.calls.at(-2) === "bash" &&
-    solve.calls.filter((tool) => tool === "bash").length === 1 &&
-    !solve.calls.some((tool) => FILE_WRITERS.has(tool));
+  const one = (s: Solve) =>
+    s.outcome !== null &&
+    log.verdicts.get(s.id)?.answer !== undefined &&
+    s.calls.at(-1) === "submit" &&
+    s.calls.at(-2) === "bash" &&
+    s.calls.filter((t) => t === "bash").length === 1 &&
+    !s.calls.some((t) => FILE_WRITERS.has(t));
   const read = (solves: readonly Solve[]) =>
-    share(solves.filter(oneProgram).length, solves.filter((solve) => solve.outcome !== null).length);
-  const practised = log.builds.flatMap((build) => {
-    const practice = practiceOf(log, build);
-    return practice.some(oneProgram) ? [`${build.session}: ${read(practice)} practice solves`] : [];
-  });
-  const compared = log.compared.flatMap(({ session, own, scoring }) => {
-    const under = (harness: JsonValue | undefined) => scoring.filter((solve) => solve.harness === harness);
-    return under(own.fresh).some(oneProgram)
-      ? [
-          `${session}: ${read(under(own.fresh))} under the new harness, ${read(under(own.old))} under the reference`,
-        ]
-      : [];
-  });
-  const lines = [...practised, ...compared];
+    share(solves.filter(one).length, solves.filter((s) => s.outcome !== null).length);
+  const lines = [
+    ...log.builds.flatMap((b) => {
+      const p = practiceOf(log, b);
+      return p.some(one) ? [`${b.session}: ${read(p)} practice solves`] : [];
+    }),
+    ...log.compared.flatMap(({ session, own, scoring }) => {
+      const under = (h: JsonValue | undefined) => scoring.filter((s) => s.harness === h);
+      return under(own.fresh).some(one)
+        ? [
+            `${session}: ${read(under(own.fresh))} under the new harness, ${read(under(own.old))} under the reference`,
+          ]
+        : [];
+    }),
+  ];
   return emitIf(
     lines.length > 0,
     "ANSWER FROM A PROGRAM",
@@ -220,19 +198,17 @@ function harnessTriggers(log: Index, wonList: ReturnType<typeof wonOf>): Trigger
   const comparisons = comparisonsOf(log.events);
   const checkpoints = eventsOf(log.events, "build.checkpoint");
   const buildEnds = eventsOf(log.events, BUILD_END);
-  const wonTasks = new Set(wonList.flatMap((each) => each.won.map((pair) => `${each.session} ${pair.task}`)));
+  const wonTasks = new Set(wonList.flatMap((e) => e.won.map((p) => `${e.session} ${p.task}`)));
   return log.builds.flatMap((build) => {
     const { session, finished, parent, calls } = build;
-    const compared = log.compared.filter((each) => each.build === build);
+    const compared = log.compared.filter((e) => e.build === build);
     const practice = practiceOf(log, build);
     const round = {
       practice,
-      scoring: compared.flatMap(({ own, scoring }) => scoring.filter((solve) => solve.harness === own.fresh)),
+      scoring: compared.flatMap(({ own, scoring }) => scoring.filter((s) => s.harness === own.fresh)),
       exposed: new Set(
         compared.flatMap(({ scoredSet, began }) =>
-          [...scoredSet].filter((version) =>
-            practice.some((solve) => solve.version === version && solve.index < began),
-          ),
+          [...scoredSet].filter((v) => practice.some((s) => s.version === v && s.index < began)),
         ),
       ),
     };
@@ -251,182 +227,170 @@ function harnessTriggers(log: Index, wonList: ReturnType<typeof wonOf>): Trigger
       finished?.changed === undefined
         ? files.length > 0 || (left !== "" && left !== parent)
         : finished.changed === true;
-    const toolFiles = edited ? written.filter((path) => /tools|\.toolchain/.test(path)) : [];
+    const toolFiles = edited ? written.filter((p) => /tools|\.toolchain/.test(p)) : [];
     const fresh = edited ? round.scoring : [];
-    const erring = fresh.filter((solve) => solve.errors > 0).length;
-    const read: PracticeCandidate[] = comparisons.flatMap(({ id, at, fresh: comparedFresh, report }) => {
-      const snapshot = checkpoints.some(
-        ({ index, event: { data } }) =>
-          data.session === session && data.harness === comparedFresh && index < at,
-      );
-      return build.from < at && (comparedFresh === child || snapshot)
-        ? [{ harness: comparedFresh, began: at, origin: "comparison", id, reported: report !== null }]
-        : [];
-    });
+    const erring = fresh.filter((s) => s.errors > 0).length;
+    const read: PracticeCandidate[] = comparisons.flatMap(({ id, at, fresh: cf, report }) =>
+      build.from < at &&
+      (cf === child ||
+        checkpoints.some(
+          ({ index, event: { data } }) => data.session === session && data.harness === cf && index < at,
+        ))
+        ? [{ harness: cf, began: at, origin: "comparison", id, reported: report !== null }]
+        : [],
+    );
     if (child !== "" && !read.some(({ harness }) => harness === child)) {
-      const end = buildEnds.find(({ event: { data } }) => data === finished)?.index ?? -1;
-      read.push({ harness: child, began: end, origin: "frozen" });
+      read.push({
+        harness: child,
+        began: buildEnds.find(({ event: { data } }) => data === finished)?.index ?? -1,
+        origin: "frozen",
+      });
     }
     return [
-      ...emitIf(
-        edited,
-        "HARNESS CHANGED",
-        `${session}: ${short(parent)} to ${left === "" ? "what a stop left unsaved" : short(left)}; written by its file tools and shell: ${written.join(", ") || "nothing"}`,
-      ),
-      ...emitIf(
-        isString(finished?.broken),
-        child === "" ? "BROKEN AT END" : "MEASURED AN EARLIER STATE",
-        `${session}: what the session left does not open`,
-      ),
-      ...emitIf(
-        edited && !calls.some(({ tool }) => tool === "check_harness"),
-        "NEVER CHECKED",
-        `${session}: no check_harness call`,
-      ),
-      ...emitIf(
-        fresh.length > 0,
-        "TOOLS CALLED",
-        `${[...new Set(fresh.map((solve) => short(solve.harness)))].join(", ")}, left by ${session}, over ${plural(fresh.length, "test-side solve")}: ${tally(
-          countBy(
-            fresh.flatMap((solve) => solve.calls),
-            (tool) => tool,
-          ),
-        )}; through bash: ${tally(
-          countBy(
-            fresh.flatMap((solve) => solve.programs),
-            (program) => program,
-          ),
-        )}`,
-      ),
-      ...emitIf(
-        erring * 4 > fresh.length,
-        "TOOL CALLS ERRED",
-        `${session}: in ${share(erring, fresh.length)} solves under the new harness, a call marked an error, as every non-zero exit is, which a test reporting what is unmet may give by design`,
-      ),
-      ...emitIf(toolFiles.length > 0, "TOOLS EDITED", `${session}: ${toolFiles.join(", ")}`),
-      ...practiceTriggers(log, { build, changed: edited, child, read, round }, wonTasks),
+      ...emit([
+        [
+          edited,
+          "HARNESS CHANGED",
+          `${session}: ${short(parent)} to ${left === "" ? "what a stop left unsaved" : short(left)}; written by its file tools and shell: ${written.join(", ") || "nothing"}`,
+        ],
+        [
+          isString(finished?.broken),
+          child === "" ? "BROKEN AT END" : "MEASURED AN EARLIER STATE",
+          `${session}: what the session left does not open`,
+        ],
+        [
+          edited && !calls.some(({ tool }) => tool === "check_harness"),
+          "NEVER CHECKED",
+          `${session}: no check_harness call`,
+        ],
+        [
+          fresh.length > 0,
+          "TOOLS CALLED",
+          `${[...new Set(fresh.map((s) => short(s.harness)))].join(", ")}, left by ${session}, over ${plural(fresh.length, "test-side solve")}: ${tally(
+            countBy(
+              fresh.flatMap((s) => s.calls),
+              (t) => t,
+            ),
+          )}; through bash: ${tally(
+            countBy(
+              fresh.flatMap((s) => s.programs),
+              (p) => p,
+            ),
+          )}`,
+        ],
+        [
+          erring * 4 > fresh.length,
+          "TOOL CALLS ERRED",
+          `${session}: in ${share(erring, fresh.length)} solves under the new harness, a call marked an error, as every non-zero exit is, which a test reporting what is unmet may give by design`,
+        ],
+        [toolFiles.length > 0, "TOOLS EDITED", `${session}: ${toolFiles.join(", ")}`],
+      ]),
+      ...practiceTriggers(log, build, { ...round, changed: edited, read }, wonTasks),
     ];
   });
-}
-
-function testTriggers(session: string, last: JsonObject): Trigger[] {
-  const scored = asRecord(last.scored);
-  const tasks = count(scored?.wins) + count(scored?.losses) + count(scored?.ties);
-  const asked = last.tasks;
-  const lacking = items(last.short).length;
-  return [
-    ...emitIf(
-      scored !== null && tasks === 0,
-      "NOTHING SCORED",
-      `${session}: no task was scored${isNumber(asked) ? `, of ${String(asked)} asked for` : ""}; the report reads ${text(last.reading)}`,
-    ),
-    ...emitIf(
-      last.capped === true,
-      "CUT BY ITS CAP",
-      scored === null
-        ? `${session}: the dollar cap ended it before it was read`
-        : `${session}: the dollar cap ended the starter's solves; its test stands, unread against the starter`,
-    ),
-    ...emitIf(lacking > 0, "SET SHORT", `${session}: ${String(lacking)} short of solves`),
-  ];
 }
 
 function comparisonTriggers(log: Index): Trigger[] {
-  const hosts = new Set([...log.conditions.values()].map((condition) => condition.host)).size;
+  const hosts = new Set([...log.conditions.values()].map((c) => c.host)).size;
   const perComparison = log.compared.flatMap(({ session, own, began: start, last, scoring }) => {
     const aside = new Set(strings(own.aside));
     const open = scoring.filter(
-      (solve) =>
-        solve.kind === "rejected" && aside.has(solve.version) && log.stands.get(solve.id) !== "solver-fail",
+      (s) => s.kind === "rejected" && aside.has(s.version) && log.stands.get(s.id) !== "solver-fail",
     );
-    const underOld = open.filter((solve) => solve.harness === own.old).length;
-    const level = count(last.level);
-    const began = log.events[start]?.data;
-    const fixed = strings(began?.tasks);
-    const moved = fixed.filter((version) => !strings(last.versions).includes(version)).length;
+    const underOld = open.filter((s) => s.harness === own.old).length;
+    const fixed = strings(log.events[start]?.data.tasks);
+    const moved = fixed.filter((v) => !strings(last.versions).includes(v)).length;
     const seen = new Map<string, Set<string>>();
-    for (const solve of scoring.filter(measured)) {
-      const key = `${solve.version} ${solve.harness}`;
-      seen.set(key, (seen.get(key) ?? new Set()).add(String(solve.outcome === "pass")));
+    for (const s of scoring.filter(measured)) {
+      const k = `${s.version} ${s.harness}`;
+      seen.set(k, (seen.get(k) ?? new Set()).add(String(s.outcome === "pass")));
     }
-    const flips = [...seen]
-      .filter(([, outcomes]) => outcomes.size > 1)
-      .map(([key]) => key.endsWith(` ${text(own.old)}`));
+    const flips = [...seen].filter(([, o]) => o.size > 1).map(([k]) => k.endsWith(` ${text(own.old)}`));
+    const scored = asRecord(last.scored);
+    const tasks = count(scored?.wins) + count(scored?.losses) + count(scored?.ties);
+    const lacking = items(last.short).length;
     const noise = tallyOf(last.noise);
-    return [
-      ...emitIf(
+    return emit([
+      [
         moved > 0,
         "SCORED SET MOVED",
         `${session}: ${share(moved, fixed.length)} tasks it began with are not in its tally`,
-      ),
-      ...emitIf(
+      ],
+      [
         open.length > 0,
         "SET ASIDE BY SIDE",
         `${session}: ${plural(open.length, "rejection")} set ${plural(aside.size, "task")} aside, ${String(underOld)} under the reference harness and ${String(open.length - underOld)} under the others`,
-      ),
-      ...testTriggers(session, last),
-      ...emitIf(
+      ],
+      [
+        scored !== null && tasks === 0,
+        "NOTHING SCORED",
+        `${session}: no task was scored${isNumber(last.tasks) ? `, of ${String(last.tasks)} asked for` : ""}; the report reads ${text(last.reading)}`,
+      ],
+      [
+        last.capped === true,
+        "CUT BY ITS CAP",
+        scored === null
+          ? `${session}: the dollar cap ended it before it was read`
+          : `${session}: the dollar cap ended the starter's solves; its test stands, unread against the starter`,
+      ],
+      [lacking > 0, "SET SHORT", `${session}: ${String(lacking)} short of solves`],
+      [
         flips.length > 0,
         "FLIPS",
-        `${session}: ${share(flips.length, seen.size)} task and harness pairs both passed and failed, ${String(flips.filter(Boolean).length)} under the reference harness and ${String(flips.filter((old) => !old).length)} under the other`,
-      ),
-      ...(noise === null
-        ? []
-        : [
-            fired(
-              "REFERENCE AGAINST ITSELF",
-              `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${isSignificant(scoresIn(last.noise), level) ? ", which reads a step where none can be" : ""}`,
-            ),
-          ]),
-    ];
+        `${session}: ${share(flips.length, seen.size)} task and harness pairs both passed and failed, ${String(flips.filter(Boolean).length)} under the reference harness and ${String(flips.filter((o) => !o).length)} under the other`,
+      ],
+      [
+        noise !== null,
+        "REFERENCE AGAINST ITSELF",
+        noise === null
+          ? ""
+          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${isSignificant(scoresIn(last.noise), count(last.level)) ? ", which reads a step where none can be" : ""}`,
+      ],
+    ]);
   });
-  const chain = log.compared.map(({ session, own, last, build }) => {
-    const fresh = isString(last.fresh) ? short(last.fresh) : "none";
-    // An older report names no reference harness: it compared with its parent.
-    return `${session} ${short(text(own.old) || (build?.parent ?? ""))}>${fresh} ${text(last.reading)}`;
-  });
+  const chain = log.compared.map(
+    ({ session, own, last, build }) =>
+      `${session} ${short(text(own.old) || (build?.parent ?? ""))}>${isString(last.fresh) ? short(last.fresh) : "none"} ${text(last.reading)}`,
+  );
   return [
     ...emitIf(hosts > 1, "HOST CODE MOVED", `${String(hosts)} versions of the host's code in one log`),
     ...perComparison,
-    ...emitIf(chain.length > 0, "CHAIN", chain.join("; ")),
-    ...emitIf(
-      log.states.size > 0 && log.held.length === 0,
-      "NO TASK HELD OUT",
-      "no task is held out, so a comparison has nothing to score",
-    ),
+    ...emit([
+      [chain.length > 0, "CHAIN", chain.join("; ")],
+      [
+        log.states.size > 0 && log.held.length === 0,
+        "NO TASK HELD OUT",
+        "no task is held out, so a comparison has nothing to score",
+      ],
+    ]),
   ];
 }
 
 function unendedSolves(log: Index) {
-  const unended = log.solves.filter((solve) => solve.outcome === null);
-  const cut = unended.filter((solve) => nextBound(log.events, solve.index) !== -1).length;
+  const unended = log.solves.filter((s) => s.outcome === null);
+  const cut = unended.filter((s) => nextBound(log.events, s.index) !== -1).length;
   return { cut, open: unended.length - cut };
 }
 
 const apart = (cut: string, open: string) =>
-  [cut, open === "" ? "" : `${open} open at the log's end`].filter((part) => part !== "").join("; ");
+  [cut, open === "" ? "" : `${open} open at the log's end`].filter(Boolean).join("; ");
 
 function solveTriggers(log: Index, steps: readonly Handover[]): Trigger[] {
-  const done = log.solves.filter((solve) => solve.outcome !== null);
-  const missed = done.filter((solve) => solve.outcome === "fail");
-  const unended = steps.flatMap((step) => (step.step === "examiner" && step.ended === null ? [step] : []));
-  const ids = (end: "cut" | "open") =>
-    unended.flatMap((step) => (step.cut === (end === "cut") ? [step.id] : [])).join(", ");
+  const done = log.solves.filter((s) => s.outcome !== null);
+  const unended = steps.flatMap((s) => (s.step === "examiner" && s.ended === null ? [s] : []));
+  const ids = (cut: boolean) => unended.flatMap((s) => (s.cut === cut ? [s.id] : [])).join(", ");
   const { cut, open } = unendedSolves(log);
-  const solves = (many: number) => (many > 0 ? plural(many, "solve") : "");
-  const non = done.filter((solve) => solve.outcome === "non-result" && solve.cancelledBy !== "admission");
+  const non = done.filter((s) => s.outcome === "non-result" && s.cancelledBy !== "admission");
   const unjudged = countBy(
-    missed.filter((solve) => solve.kind !== "rejected"),
-    (solve) => solve.kind ?? "unkinded",
+    done.filter((s) => s.outcome === "fail" && s.kind !== "rejected"),
+    (s) => s.kind ?? "unkinded",
   );
-  // A crash that names a provider's reset is a limit the host waits out, no alarm (rule 15).
   const crashed = [...log.of(BUILD_END), ...log.of(EXAM_END)]
-    .filter((data) => isString(data.crash) || data.ended === "crashed")
-    .flatMap((data) => (resetOf(text(data.crash), new Date(0)) === null ? [text(data.session)] : []));
-  // A side whose bad solves are run again is favoured, so non-results are counted by harness.
+    .filter((d) => isString(d.crash) || d.ended === "crashed")
+    .flatMap((d) => (resetOf(text(d.crash), new Date(0)) === null ? [text(d.session)] : []));
   const rerun = log.compared.flatMap(({ session, own, scoring }) => {
-    const mine = scoring.filter((solve) => solve.outcome === "non-result");
-    const under = mine.filter((solve) => solve.harness === own.old).length;
+    const mine = scoring.filter((s) => s.outcome === "non-result");
+    const under = mine.filter((s) => s.harness === own.old).length;
     return mine.length === 0
       ? []
       : [
@@ -435,54 +399,62 @@ function solveTriggers(log: Index, steps: readonly Handover[]): Trigger[] {
   });
   return [
     ...deadlineTriggers(log),
-    ...emitIf(
-      non.length > 0,
-      "NON-RESULTS",
+    ...emit([
       [
-        `${share(non.length, done.length)}; ${tally(countBy(non, (solve) => solve.kind ?? "unkinded"))}`,
-        ...rerun,
-      ].join("; "),
-    ),
-    ...emitIf(cut + open > 0, "SOLVE NEVER FINISHED", apart(solves(cut), solves(open))),
-    ...emitIf(
-      ids("cut") !== "" || (log.of("campaign.ended").length > 0 && ids("open") !== ""),
-      "EXAMINER NEVER FINISHED",
-      apart(ids("cut"), ids("open")),
-    ),
-    ...emitIf(Object.keys(unjudged).length > 0, "MISSES WITHOUT A VERDICT", tally(unjudged)),
-    ...emitIf(crashed.length > 0, "SESSION CRASHED", crashed.join(", ")),
+        non.length > 0,
+        "NON-RESULTS",
+        [
+          `${share(non.length, done.length)}; ${tally(countBy(non, (s) => s.kind ?? "unkinded"))}`,
+          ...rerun,
+        ].join("; "),
+      ],
+      [
+        cut + open > 0,
+        "SOLVE NEVER FINISHED",
+        apart(cut > 0 ? plural(cut, "solve") : "", open > 0 ? plural(open, "solve") : ""),
+      ],
+      [
+        ids(true) !== "" || (log.of("campaign.ended").length > 0 && ids(false) !== ""),
+        "EXAMINER NEVER FINISHED",
+        apart(ids(true), ids(false)),
+      ],
+      [Object.keys(unjudged).length > 0, "MISSES WITHOUT A VERDICT", tally(unjudged)],
+      [crashed.length > 0, "SESSION CRASHED", crashed.join(", ")],
+    ]),
     ...costTriggers(log),
   ];
 }
 
 function reviewTriggers(log: Index): Trigger[] {
-  const moved = [...log.rulings].filter(([solve, data]) => {
-    const replay = asRecord(data.replay);
+  const moved = [...log.rulings].filter(([solve, d]) => {
+    const replay = asRecord(d.replay);
     return replay !== null && replay.kind !== log.verdicts.get(solve)?.kind;
   }).length;
-  const disputed = new Set(
-    [...log.states].flatMap(([version, state]) => (state === "disputed" ? [version] : [])),
+  const disputed = new Set([...log.states].flatMap(([v, st]) => (st === "disputed" ? [v] : [])));
+  const standing = [
+    ...new Set(
+      log.compared.flatMap(({ last }) => (asRecord(last.settled) === null ? strings(last.aside) : [])),
+    ),
+  ].filter((v) => !disputed.has(v)).length;
+  const faults = [...log.of(BUILD_END), ...log.of(EXAM_END), ...log.of(REPORTED)].reduce(
+    (sum, d) => sum + items(d.reviewFaults).length,
+    0,
   );
-  const waiting = new Set(
-    log.compared.flatMap(({ last }) => (asRecord(last.settled) === null ? strings(last.aside) : [])),
-  );
-  const standing = [...waiting].filter((version) => !disputed.has(version)).length;
-  const ends = [...log.of(BUILD_END), ...log.of(EXAM_END), ...log.of(REPORTED)];
-  const faults = ends.reduce((sum, data) => sum + items(data.reviewFaults).length, 0);
   const unprobed = [...log.rulings.values()].filter(unprobedEarned).length;
   return [
-    ...emitIf(moved > 0, "REPLAY MOVED THE VERDICT", plural(moved, "ruling")),
-    ...emitIf(
-      standing > 0,
-      "SET ASIDE AND UNSETTLED",
-      `${plural(standing, "task")} left out of a comparison on a rejection no person has labelled`,
-    ),
+    ...emit([
+      [moved > 0, "REPLAY MOVED THE VERDICT", plural(moved, "ruling")],
+      [
+        standing > 0,
+        "SET ASIDE AND UNSETTLED",
+        `${plural(standing, "task")} left out of a comparison on a rejection no person has labelled`,
+      ],
+    ]),
     ...log.compared.flatMap(({ session, own, last }) => {
       const level = count(own.level);
-      const clears = (tested: { readonly p: number }) => tested.p <= level;
-      const flipped = (tested: JsonValue | undefined) => {
-        const scores = scoresIn(tested);
-        return scores.length === 0 ? null : testOf(scores.map((one) => -one));
+      const flipped = (v: JsonValue | undefined) => {
+        const s = scoresIn(v);
+        return s.length === 0 ? null : testOf(s.map((one) => -one));
       };
       const sides = [
         [tallyOf(own.counted), tallyOf(own.scored), ""],
@@ -492,92 +464,78 @@ function reviewTriggers(log: Index): Trigger[] {
       ] as const;
       const settled = asRecord(last.settled);
       return [
-        ...sides.flatMap(([counted, scored, side]) =>
-          counted === null || scored === null || clears(counted) === clears(scored)
+        ...sides.flatMap(([c, s, side]) =>
+          c === null || s === null || c.p <= level === s.p <= level
             ? []
             : [
                 fired(
                   "READING MOVES WITH THE SET-ASIDE",
-                  `${session}: ${String(scored.wins)}-${String(scored.losses)}${side} without the ${plural(items(own.aside).length, "task")} set aside, ${String(counted.wins)}-${String(counted.losses)} were their rejections to stand, and only one of the two clears its level`,
+                  `${session}: ${String(s.wins)}-${String(s.losses)}${side} without the ${plural(items(own.aside).length, "task")} set aside, ${String(c.wins)}-${String(c.losses)} were their rejections to stand, and only one of the two clears its level`,
                 ),
               ],
         ),
-        ...(settled === null
-          ? []
-          : [
-              fired(
-                "SETTLED BY HAND",
-                `${session}: ${plural(count(settled.labelled), "rejection")} labelled, ${String(count(settled.defects))} a check defect, ${plural(items(settled.disputed).length, "task")} disputed and ${String(items(settled.restored).length)} restored; the comparison's own report read ${text(own.reading)}, the settled one reads ${text(last.reading)}`,
-              ),
-            ]),
+        ...emitIf(
+          settled !== null,
+          "SETTLED BY HAND",
+          `${session}: ${plural(count(settled?.labelled), "rejection")} labelled, ${String(count(settled?.defects))} a check defect, ${plural(items(settled?.disputed).length, "task")} disputed and ${String(items(settled?.restored).length)} restored; the comparison's own report read ${text(own.reading)}, the settled one reads ${text(last.reading)}`,
+        ),
       ];
     }),
-    ...emitIf(faults > 0, "REVIEW FAULTS", plural(faults, "reviewer failure")),
-    ...emitIf(unprobed > 0, "EARNED WITHOUT A PROBE", share(unprobed, log.rulings.size)),
+    ...emit([
+      [faults > 0, "REVIEW FAULTS", plural(faults, "reviewer failure")],
+      [unprobed > 0, "EARNED WITHOUT A PROBE", share(unprobed, log.rulings.size)],
+    ]),
   ];
 }
 
-function campaignOf(log: Index): string[] {
+function rowsOf(log: Index, steps: readonly Handover[]): Overview["rows"] {
+  const { cut, open } = unendedSolves(log);
+  const conditions = [...log.conditions.values()];
+  const distinct = (pick: (c: Condition) => string) => String(new Set(conditions.map(pick)).size);
+  const frozen = log.of("contract.frozen").at(-1);
+  const proposals = log.of("task.proposed");
+  const having = (field: string) => String(proposals.filter((d) => isString(d[field])).length);
+  const done = log.solves.filter((s) => s.outcome !== null);
+  const partition = (side: string) =>
+    tally(
+      countBy(
+        done.filter((s) => s.side === side),
+        (s) => `${s.outcome ?? ""} ${s.kind ?? ""}`.trim(),
+      ),
+    );
   const endings = eventsOf(log.events, "campaign.ended").map(
     ({ index, event }) => `${text(event.data.ending)} at event ${String(index)}`,
   );
   const opened = asRecord(log.of("campaign.opened").at(-1)?.budget);
-  if (endings.length === 0 && opened === null) return [];
-  const moves = countBy(log.of("campaign.move"), (data) => text(data.move));
-  const billed = billedAll(log.events);
-  const budget = isNumber(opened?.dollars) ? ` of ${String(opened.dollars)}` : "";
-  return [
-    `campaign: moves ${tally(moves)}; ended ${endings.join(", then ") || "never"}; calculated spend ${billed.toFixed(2)}${budget} dollars; ${costLine(log.events)}`,
-  ];
-}
-
-function openLine(steps: readonly Handover[]): string[] {
-  const open = new Set(openSteps(steps));
-  const said = steps.flatMap((step) => {
-    if (!open.has(step.id)) return [];
-    if (step.step === "comparison") {
-      return [
-        `${step.id}, a comparison: ${plural(step.solved, "solve")} ended and ${String(step.begun - step.solved)} open`,
-      ];
-    }
-    const done =
-      step.step === "examiner"
-        ? `${plural(step.held, "task")} held out`
-        : plural(step.practiceSolves, "practice solve");
-    return [
-      `${step.id}, ${step.step === "examiner" ? "an Examiner" : "a Builder"} session: ${plural(step.turns, "turn")} and ${done} so far, last at ${step.last}`,
-    ];
-  });
-  return said.length === 0 ? [] : [`open at the log's end: ${said.join("; ")}`];
-}
-
-function rowsOf(log: Index, steps: readonly Handover[]): Row[] {
-  const { cut, open } = unendedSolves(log);
-  const conditions = [...log.conditions.values()];
-  const distinct = (pick: (condition: Condition) => string) => String(new Set(conditions.map(pick)).size);
-  const frozen = log.of("contract.frozen").at(-1);
-  const proposals = log.of("task.proposed");
-  const having = (field: string) => String(proposals.filter((data) => isString(data[field])).length);
-  const done = log.solves.filter((solve) => solve.outcome !== null);
-  const partition = (side: string) =>
-    tally(
-      countBy(
-        done.filter((solve) => solve.side === side),
-        (solve) => `${solve.outcome ?? ""} ${solve.kind ?? ""}`.trim(),
-      ),
-    );
-  const sessions = log.builds.map((build) => {
-    const child = isString(build.finished?.harness) ? short(build.finished.harness) : "none";
-    const past = steps.some((step) => step.step === "builder" && step.id === build.session && step.cut);
+  const campaign =
+    endings.length === 0 && opened === null
+      ? []
+      : [
+          `campaign: moves ${tally(countBy(log.of("campaign.move"), (d) => text(d.move)))}; ended ${endings.join(", then ") || "never"}; calculated spend ${billedAll(log.events).toFixed(2)}${isNumber(opened?.dollars) ? ` of ${String(opened.dollars)}` : ""} dollars; ${costLine(log.events)}`,
+        ];
+  const openSet = new Set(openSteps(steps));
+  const openSaid = steps.flatMap((s) =>
+    openSet.has(s.id)
+      ? s.step === "comparison"
+        ? [`${s.id}, a comparison: ${plural(s.solved, "solve")} ended and ${String(s.begun - s.solved)} open`]
+        : [
+            `${s.id}, ${s.step === "examiner" ? "an Examiner" : "a Builder"} session: ${plural(s.turns, "turn")} and ${s.step === "examiner" ? `${plural(s.held, "task")} held out` : plural(s.practiceSolves, "practice solve")} so far, last at ${s.last}`,
+          ]
+      : [],
+  );
+  const sessions = log.builds.map((b) => {
+    const child = isString(b.finished?.harness) ? short(b.finished.harness) : "none";
+    const past = steps.some((s) => s.step === "builder" && s.id === b.session && s.cut);
     const ended =
-      text(build.finished?.ended) ||
+      text(b.finished?.ended) ||
       (past ? "never: a later step began without it" : "not yet: open at the log's end");
     const readings = log.compared
-      .filter((each) => each.build === build)
-      .map((each) => `${each.session} ${text(each.last.reading)}`);
-    const recorded = build.finished?.practiceSolves;
-    const practised = isNumber(recorded) ? recorded : practiceOf(log, build).length;
-    return `${build.session}: ${short(build.parent)} > ${child}, ended ${ended}, ${plural(practised, "practice solve")}, reading ${readings.join(", ") || "none"}`;
+      .filter((e) => e.build === b)
+      .map((e) => `${e.session} ${text(e.last.reading)}`);
+    const practised = isNumber(b.finished?.practiceSolves)
+      ? b.finished.practiceSolves
+      : practiceOf(log, b).length;
+    return `${b.session}: ${short(b.parent)} > ${child}, ended ${ended}, ${plural(practised, "practice solve")}, reading ${readings.join(", ") || "none"}`;
   });
   return [
     {
@@ -588,10 +546,10 @@ function rowsOf(log: Index, steps: readonly Handover[]): Row[] {
         `${plural(log.builds.length, "Builder session")}, ${plural(log.of(EXAM_START).length, "Examiner session")}, ${plural(log.of(REPORTED).length, "report")}`,
         `billed dollars: ${
           spendOf(log.events)
-            .map(([role, dollars]) => `${role} ${dollars.toFixed(2)}`)
+            .map(([r, d]) => `${r} ${d.toFixed(2)}`)
             .join(", ") || "none"
         }${admittedCost(log, steps)
-          .map((cost) => `; ${cost}`)
+          .map((c) => `; ${c}`)
           .join("")}`,
         hoursLine(log),
       ],
@@ -603,18 +561,16 @@ function rowsOf(log: Index, steps: readonly Handover[]): Row[] {
         frozen === undefined
           ? "not frozen"
           : `frozen: contract ${short(text(frozen.contract))}, check program ${short(text(frozen.checks))}`,
-        `${plural(log.of("checker.read").length, "reading")}; contracts among conditions: ${distinct((condition) => condition.contract)}`,
+        `${plural(log.of("checker.read").length, "reading")}; contracts among conditions: ${distinct((c) => c.contract)}`,
       ],
     },
     {
       id: "C",
       title: "conditions",
       lines: [
-        `${plural(conditions.length, "condition")}: ${tally(countBy(conditions, (condition) => `${condition.side} ${condition.model}`))}`,
-        `host code ${distinct((condition) => condition.host)}, sandbox ${distinct((condition) => condition.sandbox)}, verifier tools ${distinct((condition) => condition.verifierTools)}, harnesses ${distinct((condition) => condition.harness)}`,
-        `${share(done.filter((solve) => solve.served.length === 0).length, done.length)} finished solves name no response model`,
-        // Every seat's turns, since a campaign whose readings score nothing would otherwise fire no
-        // trigger.
+        `${plural(conditions.length, "condition")}: ${tally(countBy(conditions, (c) => `${c.side} ${c.model}`))}`,
+        `host code ${distinct((c) => c.host)}, sandbox ${distinct((c) => c.sandbox)}, verifier tools ${distinct((c) => c.verifierTools)}, harnesses ${distinct((c) => c.harness)}`,
+        `${share(done.filter((s) => s.served.length === 0).length, done.length)} finished solves name no response model`,
         ...degradationLines(log.events).slice(0, 1),
       ],
     },
@@ -623,7 +579,7 @@ function rowsOf(log: Index, steps: readonly Handover[]): Row[] {
       title: "task sets",
       lines: [
         `${plural(proposals.length, "task")}: ${having("session")} written by a session, ${having("carried")} carried, the rest the pack's`,
-        `states: ${tally(countBy([...log.states.values()], (state) => state))}`,
+        `states: ${tally(countBy([...log.states.values()], (s) => s))}`,
         `${plural(log.held.length, "task")} held out, for a comparison to score; ${String(log.released.length)} released for practice`,
       ],
     },
@@ -632,14 +588,18 @@ function rowsOf(log: Index, steps: readonly Handover[]): Row[] {
       title: "case partition",
       lines: [
         `test side: ${partition(TEST)}`,
-        ...(done.some((solve) => solve.side === "strong") ? [`strong side: ${partition("strong")}`] : []),
+        ...(done.some((s) => s.side === "strong") ? [`strong side: ${partition("strong")}`] : []),
         `${plural(cut, "solve")} never finished${open > 0 ? `, ${String(open)} open at the log's end` : ""}`,
       ],
     },
     {
       id: "F",
       title: "sessions and the harness chain",
-      lines: [...campaignOf(log), ...openLine(steps), ...sessions],
+      lines: [
+        ...campaign,
+        ...(openSaid.length === 0 ? [] : [`open at the log's end: ${openSaid.join("; ")}`]),
+        ...sessions,
+      ],
     },
   ];
 }
@@ -648,6 +608,13 @@ export function overview(events: readonly LogEvent[], launches: readonly Receipt
   const log = indexOf(events);
   const { steps } = handoverOf(events);
   const won = wonOf(log);
+  const wins = won.flatMap(({ session, pairs, won: w }) =>
+    emitIf(
+      w.length > 0,
+      "WINS",
+      `${session}: ${share(w.length, pairs.length)} tasks won: ${w.map((p) => `${short(p.task)} new ${p.solves?.fresh.join(" ") ?? "-"}, reference ${p.solves?.old.join(" ") ?? "-"}`).join("; ")}`,
+    ),
+  );
   return {
     rows: rowsOf(log, steps),
     triggers: [
@@ -656,12 +623,13 @@ export function overview(events: readonly LogEvent[], launches: readonly Receipt
       ...harnessTriggers(log, won),
       ...comparisonTriggers(log),
       ...solveTriggers(log, steps),
-      ...winTriggers(won),
+      ...wins,
       ...programTriggers(log),
       ...reviewTriggers(log),
       ...promotionTriggers(log),
       ...safeguardTriggers(log),
       ...runTriggers(log, launches),
+      ...continuityTriggers(log),
       ...signalTriggers(log),
       ...componentTriggers(log),
       ...gamingTriggers(log),
@@ -669,10 +637,9 @@ export function overview(events: readonly LogEvent[], launches: readonly Receipt
   };
 }
 
-export function rendered({ rows, triggers }: Overview): string {
-  return [
-    ...rows.flatMap((row) => [`${row.id}. ${row.title}`, ...row.lines.map((line) => `   ${line}`)]),
+export const rendered = ({ rows, triggers }: Overview): string =>
+  [
+    ...rows.flatMap((r) => [`${r.id}. ${r.title}`, ...r.lines.map((l) => `   ${l}`)]),
     "",
-    ...triggers.map((trigger) => `${trigger.name} (lane ${String(trigger.lane)}): ${trigger.detail}`),
+    ...triggers.map((t) => `${t.name} (lane ${String(t.lane)}): ${t.detail}`),
   ].join("\n");
-}

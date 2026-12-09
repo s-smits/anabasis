@@ -1,4 +1,4 @@
-import { type ScheduledAction, decidedLine, type Ending } from "../../../../src/campaign/move.ts";
+import { type ScheduledAction, decidedLine } from "../../../../src/campaign/move.ts";
 import { openSteps } from "../../../../src/campaign/summary.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
@@ -8,7 +8,7 @@ import { endedOf, patienceOf } from "../../../../src/kernel/reports.ts";
 import { billedAll, billedParts } from "../../../../src/kernel/meter.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
-import { recordedSetting } from "../../../../tools/campaign/setting.ts";
+import { recordedSetting } from "../../../../tools/campaign/campaign.ts";
 import { decidedOn } from "../../../../tools/runs/view.ts";
 import {
   type CampaignList,
@@ -19,11 +19,22 @@ import {
   type NextMove,
   NO_PROJECT,
   type Query,
+  type ShownEnding,
   type Tier,
 } from "../models.ts";
 import type { Reading } from "./context.ts";
-import { campaignIn, doubtedIn, epochsIn, type Log, once, openingIn, reportsIn, stopIn } from "./folds.ts";
-import { harnessesIn, promotionsIn, spendIn } from "./lineage.ts";
+import {
+  campaignIn,
+  awaitingReviewIn,
+  epochsIn,
+  type Log,
+  once,
+  openingIn,
+  reportsIn,
+  stopIn,
+  unsettledCount,
+} from "./folds.ts";
+import { harnessesIn, promotionsIn, spendByRoleIn, spendIn } from "./lineage.ts";
 import {
   campaignAt,
   campaignsFound,
@@ -36,7 +47,6 @@ import {
 } from "./logs.ts";
 import { barsIn, movesIn, starterIn, steppedOf } from "./moves.ts";
 import { examTier } from "./trace.ts";
-import { unsettledCount } from "./withheld.ts";
 
 const ENDINGS = [
   "budget",
@@ -48,8 +58,8 @@ const ENDINGS = [
   "control",
   "finished",
   "revise",
-] as const satisfies readonly Ending[];
-const WORDED: ReadonlySet<Ending> = new Set([
+] as const satisfies readonly ShownEnding[];
+const WORDED: ReadonlySet<ShownEnding> = new Set([
   "budget",
   "stop",
   "exam",
@@ -59,11 +69,10 @@ const WORDED: ReadonlySet<Ending> = new Set([
   "finished",
 ]);
 const ENVIRONMENT_WITHHELD = "withheld in the default tier: it quotes the error that ended a session";
-const REVISE_WITHHELD = "withheld in the default tier: exam revision detail is on the exam side";
 
-const reasonSaid = (ending: Ending, tier: Tier): boolean => examTier(tier) || WORDED.has(ending);
+const reasonSaid = (ending: ShownEnding, tier: Tier): boolean => examTier(tier) || WORDED.has(ending);
 
-function endingOf(log: Log): { readonly ending: Ending; readonly why: string } | null {
+function endingOf(log: Log): { readonly ending: ShownEnding; readonly why: string } | null {
   const ended = endedOf(log.events);
   const ending = ENDINGS.find((each) => each === ended?.ending);
   return ended === null || ending === undefined ? null : { ending, why: ended.why };
@@ -124,7 +133,7 @@ const nextIn = once((log) => {
 function nextShown(decided: ScheduledAction, tier: Tier): NextMove {
   const shown =
     decided.move === "end" && !reasonSaid(decided.ending, tier)
-      ? { ...decided, why: decided.ending === "revise" ? REVISE_WITHHELD : ENVIRONMENT_WITHHELD }
+      ? { ...decided, why: ENVIRONMENT_WITHHELD }
       : decided;
   return { ...shown, line: decidedLine(shown) };
 }
@@ -162,7 +171,7 @@ const coreIn = once((log) => {
     prompt: openingIn(log)?.prompt ?? null,
     terms: openingIn(log)?.terms ?? {},
     attended: openingIn(log)?.attended ?? false,
-    supply: { ...campaign.supply, doubted: doubtedIn(log).size },
+    supply: { ...campaign.supply, awaitingReview: awaitingReviewIn(log).size },
     reference: campaign.reference,
     starter: starterIn(log),
     names: Object.fromEntries(namesOf(log.events)),
@@ -172,6 +181,7 @@ const coreIn = once((log) => {
     promotions: promotionsIn(log),
     harnesses: harnessesIn(log),
     spend: spendIn(log),
+    spendByRole: spendByRoleIn(log),
     counters: {
       withoutGain: sinceStep,
       patience: patienceOf(log.events),

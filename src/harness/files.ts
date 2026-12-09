@@ -28,6 +28,7 @@ const HOST_PATH_RE = /(?:\/Users\/|\/home\/|\/opt\/homebrew\/|\/private\/tmp\/|\
 const HOST_SHEBANG_RE = /^#!\s*\/(?:Users|home|opt\/homebrew|Library)\//u;
 export const CAMPAIGN_FILE_RE =
   /public\/(?:task\.json|files\/|resources\/)|\banswer-format\.json\b|\banswer\.json\b|\bpublicInput\b/gu;
+export const PROGRAMS_OF = "programs-of:";
 const HOST_REF_RE = new RegExp(`${CAMPAIGN_FILE_RE.source}|\\bsubmit\\b`, "gu");
 const STARTER_PORTABLE = portableGuide(STARTER_GUIDE);
 const MIN_KEY_LEN = 4;
@@ -44,12 +45,6 @@ interface WrittenFile {
   readonly executable: boolean;
 }
 
-export interface HarnessSize {
-  readonly guide: number;
-  readonly files: number;
-  readonly lines: number;
-}
-
 interface QuotedSpan {
   readonly path: string;
   readonly line: number;
@@ -64,8 +59,7 @@ interface TaskStrings {
 
 type MetadataMarks = ReadonlyMap<string, { readonly site: string; readonly name: string }>;
 
-export const nonblank = (body: string): number =>
-  body.split("\n").filter((line) => line.trim() !== "").length;
+const nonblank = (body: string): number => body.split("\n").filter((line) => line.trim() !== "").length;
 
 function resolved(path: string): string {
   const kept: string[] = [];
@@ -182,8 +176,8 @@ function walkTree(state: string, scope: "full" | "own") {
 export const ownFiles = (state: string): { readonly root: string; readonly paths: readonly string[] } =>
   walkTree(state, "own");
 
-export function writtenFiles(state: string, scope: "full" | "own" = "full") {
-  const { root, paths, brokenLinks, treeFiles } = walkTree(state, scope);
+function writtenFiles(state: string) {
+  const { root, paths, brokenLinks, treeFiles } = walkTree(state, "full");
   const guideFile = join(state, GUIDE_PATH);
   const entries = [
     ...paths.map((path) => [path, join(root, path)] as const),
@@ -192,10 +186,12 @@ export function writtenFiles(state: string, scope: "full" | "own" = "full") {
   const written: WrittenFile[] = [];
   let [guide, lines] = [0, 0];
   for (const [path, file] of entries) {
-    const [stat, text] = [lstatSync(file), readFileSync(file, "utf8")];
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink()) continue;
+    const text = readFileSync(file, "utf8");
     if (path === "guide") guide = nonblank(text);
     else lines += nonblank(text);
-    if (!stat.isSymbolicLink()) written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
+    written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
   }
   const size = existsSync(state) ? { guide, files: paths.length, lines } : null;
   return { written, brokenLinks, treeFiles, size };
@@ -214,6 +210,8 @@ export function formatKeys(node: JsonValue | undefined): string[] {
   return [...own, ...enums, ...formatKeys(held.items)];
 }
 
+const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
+
 export function readHarnessFiles(
   stateDir: string,
   answerKeys: readonly string[],
@@ -221,23 +219,22 @@ export function readHarnessFiles(
 ) {
   const { written, brokenLinks, treeFiles, size } = writtenFiles(stateDir);
   const examKeys = answerKeys.filter((key) => !hasWholeToken(STARTER_PORTABLE, key));
-  let [hostPaths, hostShebangs, plainBins, filesWithKeys, campaignRefs] = [0, 0, 0, 0, 0];
-  const matchedKeys = new Set<string>();
+  let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const campaignRefFiles: string[] = [];
+  const coupledBins: string[] = [];
   for (const { path, text, executable } of written) {
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
     plainBins += Number((path.startsWith("bin/") || hostOnly) && !executable);
-    if (path !== "guide" && !hostOnly) {
-      const refs = (text.match(CAMPAIGN_FILE_RE) ?? []).length;
-      campaignRefs += refs;
-      if (refs > 0) campaignRefFiles.push(path);
-    }
-    if (!hostOnly) {
-      const matched = examKeys.filter((key) => hasWholeToken(text, key));
-      for (const key of matched) matchedKeys.add(key);
-      filesWithKeys += Number(matched.length > 0);
+    if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
+    if (
+      !hostOnly &&
+      path.startsWith("bin/") &&
+      JSON_CLI_RE.test(text) &&
+      examKeys.filter((key) => hasWholeToken(text, key)).length >= 2
+    ) {
+      coupledBins.push(path);
     }
   }
   const guideEntry = written.find(({ path }) => path === "guide");
@@ -262,11 +259,16 @@ export function readHarnessFiles(
     hostPaths,
     hostShebangs,
     plainBins,
-    campaignRefs,
     campaignRefFiles: campaignRefFiles.toSorted(),
-    matchedKeys,
-    filesWithKeys,
+    coupledBins: coupledBins.toSorted(),
   };
+}
+
+export function harnessPortabilitySummary(info: ReturnType<typeof readHarnessFiles>) {
+  const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
+  const ratio = toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`;
+  const hazards = info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks;
+  return { guide, toolFiles, toolLines, ratio, hazards, coupledBins: info.coupledBins };
 }
 
 export function stripHostOnly(harnessDir: string): { readonly removed: readonly string[] } {
@@ -290,7 +292,7 @@ export function stripHostOnly(harnessDir: string): { readonly removed: readonly 
     }
     rmSync(hostDir, { recursive: true });
   }
-  for (const dir of toolTreeSearchDirs(root, "portable")) {
+  for (const dir of toolTreeSearchDirs(root)) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       const rel = relative(root, full);
@@ -306,7 +308,7 @@ export function stripHostOnly(harnessDir: string): { readonly removed: readonly 
   return { removed: removed.toSorted() };
 }
 
-export function stringsIn(value: JsonValue | undefined): string[] {
+function stringsIn(value: JsonValue | undefined): string[] {
   if (isString(value)) return [value];
   if (Array.isArray(value)) return value.flatMap(stringsIn);
   const record = asRecord(value);
@@ -327,7 +329,7 @@ function bigramIndex(wanted: ReadonlySet<string> | null, length: number) {
   return pairs;
 }
 
-export function spansOf(
+function spansOf(
   tasks: readonly TaskStrings[],
   length = QUOTE_WORDS,
   wanted: ReadonlySet<string> | null = null,
@@ -349,7 +351,7 @@ export function spansOf(
   return { spans, common: common.length };
 }
 
-export function quotedSpans(
+function quotedSpans(
   path: string,
   text: string,
   spans: ReadonlyMap<string, ReadonlySet<string>>,
@@ -446,4 +448,166 @@ export function namedTasks(
     }
   }
   return found;
+}
+
+const LEAK_MIN_TOKEN = 6;
+const LEAK_PREFIX_CHARS = 8;
+const LEAK_IDENTIFIER = /\d|[_.:]|^.+\p{Lu}/u;
+const LEAK_HEX = /^[0-9a-f]{8,64}$/;
+
+type LeakKind = "id" | "family" | "phrase" | "public" | "version";
+
+interface TaskLeakHit {
+  readonly path: string;
+  readonly line: number;
+  readonly kind: LeakKind;
+  readonly text: string;
+  readonly tasks: readonly string[];
+}
+
+interface TaskLeakTarget {
+  readonly version: string;
+  readonly taskId: string | null;
+  readonly family: string | null;
+  readonly publicInput: JsonValue | undefined;
+}
+
+function buildLeakIndex(
+  harnesses: readonly { readonly entries: readonly (readonly [string, string])[] }[],
+  tasks: readonly TaskLeakTarget[],
+) {
+  const wantedWords = new Set<string>();
+  const wantedSpans = new Set<string>();
+  const unique = new Set(harnesses.flatMap(({ entries }) => entries.map(([, whole]) => whole)));
+  for (const whole of unique) {
+    for (const word of whole.match(TOKEN_RE) ?? []) {
+      if ((word.length >= LEAK_MIN_TOKEN && LEAK_IDENTIFIER.test(word)) || LEAK_HEX.test(word)) {
+        wantedWords.add(word);
+      }
+    }
+    const words = wordsOf(whole);
+    for (let from = 0; from + QUOTE_WORDS <= words.length; from += 1) {
+      wantedSpans.add(words.slice(from, from + QUOTE_WORDS).join(" "));
+    }
+  }
+  const tokens = new Map<string, { readonly kind: LeakKind; readonly tasks: Set<string> }>();
+  const add = (kind: LeakKind, text: string, task: string) => {
+    const token = tokens.get(text) ?? { kind, tasks: new Set<string>() };
+    token.tasks.add(task);
+    tokens.set(text, token);
+  };
+  const publics = new Map<string, Set<string>>();
+  const families = new Map<string, Set<string>>();
+  const versions = new Map<string, string>();
+  const inputs: TaskStrings[] = [];
+  const scanWords = new Set(wantedWords);
+  for (const { taskId, family } of tasks) {
+    if (taskId !== null) scanWords.add(taskId);
+    if (family !== null) scanWords.add(family);
+  }
+  const hasKept = wantedWords.size > 0 || wantedSpans.size > 0;
+  for (const { version, taskId, family, publicInput } of tasks) {
+    const name = taskId ?? version.slice(0, LEAK_PREFIX_CHARS);
+    versions.set(version, name);
+    if (taskId !== null) add("id", taskId, name);
+    if (family !== null) families.set(family, (families.get(family) ?? new Set()).add(name));
+    if (!hasKept) continue;
+    const strings = stringsIn(publicInput);
+    inputs.push({ name, strings });
+    for (const word of strings.flatMap((t) => t.match(TOKEN_RE) ?? []).filter((w) => scanWords.has(w))) {
+      publics.set(word, (publics.get(word) ?? new Set()).add(name));
+    }
+  }
+  for (const [word, holders] of publics) {
+    if (
+      !tokens.has(word) &&
+      word.length >= LEAK_MIN_TOKEN &&
+      holders.size <= RARE_TASKS &&
+      LEAK_IDENTIFIER.test(word)
+    ) {
+      for (const task of holders) add("public", word, task);
+    }
+  }
+  const byPrefix = Map.groupBy(versions, ([version]) => version.slice(0, LEAK_PREFIX_CHARS));
+  const escaped = (name: string) => name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const bounded = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${body}(?![\\p{L}\\p{N}_-])`, "iu");
+  const familyRules = [...families].map(([family, holders]) => ({
+    family,
+    tasks: [...holders],
+    rule: bounded(escaped(family)),
+  }));
+  const familyAny =
+    familyRules.length === 0
+      ? null
+      : bounded(`(?:${familyRules.map(({ family }) => escaped(family)).join("|")})`);
+  return {
+    tokens,
+    publics,
+    versions,
+    byPrefix,
+    familyRules,
+    familyAny,
+    phrases: spansOf(inputs, QUOTE_WORDS, wantedSpans),
+  };
+}
+
+export function scanTaskLeaks(
+  harnesses: readonly { readonly digest: string; readonly entries: readonly (readonly [string, string])[] }[],
+  tasks: readonly TaskLeakTarget[],
+) {
+  const index = buildLeakIndex(harnesses, tasks);
+  const scanOne = (whole: string): Omit<TaskLeakHit, "path">[] => {
+    const hits = whole.split("\n").flatMap((text, at): Omit<TaskLeakHit, "path">[] => {
+      const line = at + 1;
+      const words = [...new Set(text.match(TOKEN_RE))].flatMap((word): Omit<TaskLeakHit, "path">[] => {
+        const token = index.tokens.get(word);
+        const named = LEAK_HEX.test(word)
+          ? (index.byPrefix.get(word.slice(0, LEAK_PREFIX_CHARS)) ?? []).filter(([v]) => v.startsWith(word))
+          : [];
+        return [
+          ...(token === undefined ? [] : [{ line, kind: token.kind, text: word, tasks: [...token.tasks] }]),
+          ...(named.length === 0
+            ? []
+            : [{ line, kind: "version" as const, text: word, tasks: named.map(([, task]) => task) }]),
+        ];
+      });
+      const famHits =
+        index.familyAny?.test(text) === true
+          ? index.familyRules
+              .filter(({ rule }) => rule.test(text))
+              .map(({ family, tasks: famTasks }) => ({
+                line,
+                kind: "family" as const,
+                text: family,
+                tasks: famTasks,
+              }))
+          : [];
+      return [...words, ...famHits];
+    });
+    return [
+      ...hits,
+      ...quotedSpans("", whole, index.phrases.spans).map(({ line, text, tasks: spanTasks }) => ({
+        line,
+        kind: "phrase" as const,
+        text,
+        tasks: spanTasks,
+      })),
+    ];
+  };
+  const byContent = new Map<string, Omit<TaskLeakHit, "path">[]>();
+  const scanned = harnesses.map(({ digest, entries }) => ({
+    digest,
+    hits: entries.flatMap(([path, whole]) => {
+      const cached = byContent.get(whole) ?? scanOne(whole);
+      byContent.set(whole, cached);
+      return cached.map((hit) => ({ path, ...hit }));
+    }),
+  }));
+  return {
+    scanned,
+    ids: [...index.tokens.values()].filter((t) => t.kind === "id").length,
+    versions: index.versions,
+    familyCount: index.familyRules.length,
+    publics: index.publics,
+  };
 }

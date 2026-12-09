@@ -1,6 +1,3 @@
-// Bounded exhaustive and seeded LCG property checks for same-domain longitudinal version
-// backtracking (`domainOf`, `parseReleaseTag`, `versionGap`, `attentionOf`, `buildBacktrack`,
-// `formatBacktrack`). Pure in-memory inputs, zero mocks or sleeps.
 import { describe, expect, it } from "bun:test";
 import { domainOf } from "#tools/runs/registry.ts";
 import {
@@ -116,7 +113,6 @@ describe("versionGap and attentionOf monotonicity (bounded exhaustive over semve
         expect(samePack.tier).toBe(expectedTier);
       }
     }
-    // A newer earlier release sits closer, with higher weight (`v0.11.4` before `v0.11.2`).
     const ordered: readonly Semver[] = [
       { major: 0, minor: 13, patch: 0, tag: "v0.13.0" },
       { major: 0, minor: 12, patch: 2, tag: "v0.12.2" },
@@ -195,7 +191,6 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
       expect(item.attention.gap).toBeLessThan(2);
       expect(["direct", "near"]).toContain(item.attention.tier);
     }
-    // Cohorts sorted monotonically by ascending version gap, never containing distant/other-setting/newer.
     for (let index = 0; index < report.cohorts.length; index += 1) {
       const cohort = report.cohorts[index];
       expect(cohort?.attention.tier).not.toBe("distant");
@@ -218,7 +213,6 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
     const rendered = formatBacktrack(report).join("\n");
     expect(rendered).toContain("after v0.12.2");
     expect(rendered).toContain("Nearest prior release: after v0.12.2");
-    // Distant releases must not leak into expanded per-run rows.
     const expandedSection = rendered.split("## Direct & near runs")[1]?.split("\n## ")[0] ?? "";
     expect(expandedSection).not.toContain("after v0.10.2");
     expect(expandedSection).not.toContain("after v0.9.1");

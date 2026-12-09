@@ -1,12 +1,7 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
-
-import { subpathAlias } from "../shared/subpath-alias.ts";
 import type { RuleExample } from "../../rule-examples.ts";
+import { subpathAlias } from "../../ana/shared.ts";
 
-/**
- * An import that climbs three or more directories is spelled through its package's subpath alias:
- * `#src/meta/path.ts`, not `../../../../src/meta/path.ts`.
- */
 export const preferSubpathImportRule = defineRule({
   meta: {
     type: "suggestion",
@@ -17,12 +12,12 @@ export const preferSubpathImportRule = defineRule({
         {
           before: 'import { join } from "../../../../src/meta/path.ts";',
           after: 'import { join } from "#src/meta/path.ts";',
-          path: ".claude/skills/zip-run/scripts/pack.ts",
+          path: ".claude/skills/oracle-handover/scripts/open-pulls.ts",
         },
         {
           before: 'const { receipts } = await import("../../../../tools/runs/receipt.ts");',
           after: 'const { receipts } = await import("#tools/runs/receipt.ts");',
-          path: ".claude/skills/zip-run/scripts/pack.ts",
+          path: ".claude/skills/oracle-handover/scripts/open-pulls.ts",
         },
       ] satisfies RuleExample[],
     },
@@ -43,7 +38,6 @@ export const preferSubpathImportRule = defineRule({
     function check(source: ESTree.Node): void {
       const option = context.options?.[0];
       const listed = option instanceof Object && !Array.isArray(option) ? option.relativeOnly : undefined;
-      // The source text rather than the value, because the fix keeps the quote the line used.
       const spelled = context.sourceCode.getText(source);
       const specifier = spelled.slice(1, -1);
       const alias = subpathAlias(

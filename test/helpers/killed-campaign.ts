@@ -1,9 +1,3 @@
-// One run of the campaign command over the fixture pack with a script in each seat, in its own process
-// so `test/campaign-kill.test.ts` can SIGKILL it and run it again: `bun test/helpers/killed-campaign.ts
-// <root> <name> <moves>`. Each script is a function of the log alone, so the run after a kill is seated
-// as the first was. While `<root>/<name>.hold` exists, an Examiner session waits inside its first
-// request, so a kill from outside lands before its tasks.
-
 import { examine } from "../../src/examiner/session.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { dirname, join } from "../../src/meta/path.ts";
@@ -16,7 +10,6 @@ import { fixtureTasks, gradedOf, layOutPack, OPENED_FROM, scriptedModel } from "
 
 export const PACK_TASKS = fixtureTasks(16);
 const WRITTEN = 8;
-/** The base of session `id`'s first task: a session's tasks are its own, whatever a killed one wrote. */
 const baseOf = (id: string): number => 1000 * Number(id.replaceAll(/\D/gu, ""));
 
 const written = Array.from({ length: 12 * WRITTEN }, (_, index) => {
@@ -80,6 +73,5 @@ if (import.meta.main) {
     seats,
   );
   if (strayed.length > 0) throw new Error(`solves that ended otherwise than scripted: ${strayed.join("; ")}`);
-  // A faux provider's handles would hold the process open.
   runtimeProcess.exit(0);
 }

@@ -1,15 +1,3 @@
-/**
- * A word the operator leaves for a running campaign: one `campaign.word` event the campaign reads
- * at the next move's boundary (`pendingSignals`, `src/campaign/signal.ts`), never waited for. `--stop
- * "<why>"` ends it (ending `operator`; run again, it goes on from the log), `--tasks "<why>"` has
- * an Examiner write tasks before anything else is built or compared, and `--budget <dollars>` sets
- * the total from there on. No seat reads a word or its reason. This command and the campaign both
- * append to one log; each append is one whole-line write.
- *
- *   bun tools/campaign/signal.ts --name buffer --stop "the host is needed for something else"
- *   bun tools/campaign/signal.ts --name buffer --tasks "the last three batches all tied"
- *   bun tools/campaign/signal.ts --name buffer --budget 250
- */
 import { openingOf } from "#src/campaign/opening.ts";
 import { ANSWERED, type Answered } from "#src/campaign/signal.ts";
 import { append, read } from "#src/kernel/log.ts";
@@ -28,7 +16,6 @@ const OPTIONS = {
 export function wordCommand(args: readonly string[]): Answered {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   const { name, stop, tasks, budget } = values;
-  // One flag per kind of word (`ANSWERED`).
   const [word, ...more] = ANSWERED.filter((kind) => values[kind] !== undefined);
   if (name === undefined || word === undefined || more.length > 0) {
     throw new Error('name --name and one word: --stop "<why>", --tasks "<why>" or --budget <dollars>');

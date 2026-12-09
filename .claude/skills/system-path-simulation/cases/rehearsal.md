@@ -9,7 +9,7 @@ bun run runs seed --from <campaign folder> --points
 bun run runs seed --from <campaign folder> --name sim-<what> [--before <session-or-comparison> | --events <n>] [--as-ran]
 ```
 
-`--points` lists valid cut indices without writing anything, including session starts, `build.checkpoint`, `build.finished`, every `comparison.started`, comparison readings, promotions, reverts, and Referee reviews. `--events <index>` cuts immediately before that event (`<index + 1>` cuts after it); `--before <id>` cuts immediately before a Builder, Examiner, draft, or comparison (`g-<n>`) start; omitting both copies the full quiescent log. `--as-ran` locates or checks out a worktree matching the code digest from the last condition before the cut (`treeAsRan`, `tools/runs/seed.ts`); both `rehearse` and `live-seat.ts start` emit a `code:` line indicating whether the executing tree matches the seed's source code. A seed with zero frontier tasks scores nothing; to vary practice tasks, cut before the first release and run `bun tools/campaign/prepare.ts <pack flags> --name sim-<what> --practice 2`.
+`--points` lists valid cut indices without writing anything, including session starts, `build.checkpoint`, `build.finished`, every `comparison.started`, comparison readings, promotions, reverts, and Referee reviews. `--events <index>` cuts immediately before that event (`<index + 1>` cuts after it); `--before <id>` cuts immediately before a Builder, Examiner, draft, or comparison (`g-<n>`) start; omitting both copies the full quiescent log. `--as-ran` locates or checks out a worktree matching the code digest from the last condition before the cut (`treeAsRan`, `tools/runs/manage.ts`); both `rehearse` and `live-seat.ts start` emit a `code:` line indicating whether the executing tree matches the seed's source code. A seed with zero frontier tasks scores nothing; to vary practice tasks, cut before the first release and run `bun tools/campaign/prepare.ts <pack flags> --name sim-<what> --practice 2`.
 
 ```sh
 bun run runs rehearse --name sim-<what> --session b-2 --no-comparison                              # Builder session
@@ -26,7 +26,7 @@ bun run runs rehearse --name sim-<what> [--held old:new] [--starter pass|fail|no
 - **Examiner**: `scriptedExaminer` proposes subsequent tasks from the source campaign followed by up to `--supply N` copies of answered tasks.
 - **Judge**: on judged contracts, `scriptedJudge` deterministically votes by answer digest so swapped orders agree.
 
-Assuming four frontier tasks, two solves per side, `--level 0.10`, and no objective difference (`test/round.test.ts`; at the default 0.02 level a `step` requires at least six untied wins via `sweepOf`, `src/kernel/compare.ts`):
+Assuming four frontier tasks, two solves per side, `--level 0.10`, and no objective difference (`test/round.test.ts`; at the default 0.02 level a `step` requires at least six untied wins via `minSweep`, `src/kernel/compare.ts`):
 
 | script | reading | why |
 | --- | --- | --- |

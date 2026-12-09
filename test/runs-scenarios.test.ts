@@ -1,4 +1,3 @@
-// The operator's fleet workflows through public verbs. Every transport is a temporary executable.
 import { afterAll, describe, expect, it } from "bun:test";
 import { append } from "../src/kernel/log.ts";
 import {
@@ -58,7 +57,6 @@ function catalogue(made: ReturnType<typeof fixture>, packs: readonly string[]) {
 
 describe.concurrent("fleet workflows", () => {
   it("a local fresh refused after its worktree is made removes that worktree, so the next fresh takes the plain name", async () => {
-    // The install fails, the tree holding no package.json, before any campaign folder is made.
     const made = fixture();
     mkdirSync(join(made.root, "anabasis-prompts"));
     writeFileSync(join(made.root, "anabasis-prompts", "sample-prompt.txt"), "fixture prompt\n");
@@ -71,13 +69,16 @@ describe.concurrent("fleet workflows", () => {
       join(codexHome, "auth.json"),
       JSON.stringify({ tokens: { access_token: `e30.${payload}.sig`, refresh_token: "r" } }),
     );
-    const fresh = (yes: boolean) =>
+    const fresh = (yes: boolean, extra: readonly string[] = []) =>
       made.runScriptAsync(
         CLI,
-        ["fresh", "sample", "--model", "gpt", "--host", "here", ...(yes ? ["--yes"] : [])],
+        ["fresh", "sample", "--model", "gpt", "--host", "here", ...extra, ...(yes ? ["--yes"] : [])],
         { CODEX_HOME: codexHome },
       );
     const planned = (out: string) => /would make (\S+) at/.exec(out)?.[1];
+    const dryAblation = await fresh(false, ["--ablation"]);
+    expect(dryAblation.code).toBe(0);
+    expect(dryAblation.out).toContain("--ablation");
     const tree = planned((await fresh(false)).out);
     expect(tree).toBeDefined();
     const refused = await fresh(true);
@@ -89,7 +90,7 @@ describe.concurrent("fleet workflows", () => {
   it("a batch sends its whole remote plan sequentially and stops on any failed launch exit", async () => {
     const made = fixture();
     const packs = ["sample", "domain"];
-    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
+    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, "--ablation", "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
     const env = {
       ANA_LOGINS: LOGINS.join(","),
       ANA_LOGIN_RUNS: "1",
@@ -100,9 +101,11 @@ describe.concurrent("fleet workflows", () => {
     expect(result.out.indexOf("fresh batch plan")).toBeLessThan(
       result.out.indexOf("prepare a detached controller"),
     );
-    expect(
-      made.recorded().filter((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),
-    ).toHaveLength(2);
+    const remoteFresh = made
+      .recorded()
+      .filter((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true);
+    expect(remoteFresh).toHaveLength(2);
+    expect(remoteFresh.every((call) => call.args.at(-1)?.includes("--ablation") === true)).toBe(true);
     const failed = await made.runAsync(command, {
       ...env,
       FAKE_FLEET: JSON.stringify({ [made.host.ssh]: { freshExit: 7 } }),
@@ -137,8 +140,6 @@ describe.concurrent("fleet workflows", () => {
   });
 
   it("continue refuses --after next with another commit before it pauses anything", async () => {
-    // `next` may stop a run inside a comparison, which the start at another commit then refuses,
-    // leaving the run stopped.
     const made = fixture();
     const source = campaign(made, "local", made.main);
     const before = readFileSync(source.log, "utf8");
@@ -157,7 +158,7 @@ describe.concurrent("fleet workflows", () => {
     const target = join(made.root, "substitute");
     mkdirSync(target);
     symlinkSync(target, join(made.root, `ana-ssh-${String(process.getuid?.() ?? process.pid)}`));
-    const result = await made.runScriptAsync(CLI, ["hosts", "--health"], { ANA_TEST_TMPDIR: made.root });
+    const result = await made.runScriptAsync(CLI, ["hosts"], { ANA_TEST_TMPDIR: made.root });
     expect(result.code).toBe(1);
     expect(result.err).toContain("control directory must be private");
     expect(made.recorded().some((call) => call.tool === "ssh")).toBe(false);
@@ -193,7 +194,6 @@ describe.concurrent("fleet workflows", () => {
     const made = fixture();
     campaign(made, "local", made.main);
     const order = join(made.root, "order");
-    // Each stands in for its process and says when it is ended.
     const role = (name: string) =>
       Bun.spawn(
         ["sh", "-c", `trap 'echo ${name} >> "$0"; exit 0' TERM; while :; do sleep 0.05; done`, order],

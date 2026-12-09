@@ -33,11 +33,11 @@ each draft, and an empty home directory.
 
 ### Tools
 
-- **Examiner** (`src/examiner/write.ts`, `revise.ts`): standard coding tools in its home, `propose_tasks`,
-  `read_example`, `read_opening`, `read_reviews`, `retire_tasks`, `read_exam`, `revise_exam`,
+- **Examiner** (`src/examiner/write.ts`): standard coding tools in its home, `propose_tasks`,
+  `read_example`, `read_opening`, `read_reviews`, `retire_tasks`,
   `finish`, and `try_answer`, which runs the checks against the Examiner's own answer (a pass on a
   held-out task is logged as `task.feasible`). The host writes `metrics.json` into the home before
-  each session, with one `starterTrace` per scored task. The Examiner has no tool that solves under
+  each session, with one `referenceTrace` per scored task. The Examiner has no tool that solves under
   the reference harness: reference outcomes reach it only through comparisons and `metrics.json`.
   Logs written before v0.14 may hold session-tagged `try_reference` solves; `countedSolves` still
   excludes them from every fold. A drafting session exposes `draft_exam` in place of the task gate

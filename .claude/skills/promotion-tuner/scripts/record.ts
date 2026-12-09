@@ -1,9 +1,4 @@
-/**
- * Comparison archive for decision-rule replays: every reported comparison from campaigns opened
- * since a release tag or date, reduced to per-solve validity, objective, billed dollars, turns and
- * seconds. Forked campaigns inherit parent comparisons, so `once` keeps each in the earliest
- * campaign that recorded it.
- */
+import { campaignLogs, rehearsed } from "#skills/main/logs.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { judgeIn, objectiveRuleIn, type Paired } from "#src/kernel/compare.ts";
@@ -18,7 +13,6 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { packOf } from "#tools/runs/registry.ts";
-import { campaignLogs, rehearsed } from "#skills/main/logs.ts";
 
 export interface Solve {
   readonly valid: boolean;
@@ -44,24 +38,18 @@ export interface Comparison {
   readonly pack: string;
   readonly opened: number;
   readonly session: string;
-  /** A candidate against the reference, the reference against the starter, or a dedicated A/A noise run. */
   readonly kind: "candidate" | "starter" | "noise";
   readonly old: string;
   readonly fresh: string;
   readonly level: number;
   readonly reading: string;
   readonly tasks: readonly Task[];
-  /** The reference against itself on halves of its solves, empty under two solves a side. */
   readonly aa: readonly Task[];
   readonly after: { readonly promoted: readonly string[]; readonly readings: number };
-  /** Whether the promotion this comparison's step made was confirmed by its starter read
-   *  (`epochsOf`); null where the next promotion is of another harness, there is none, or no
-   *  starter read reported. */
   readonly confirmed: boolean | null;
 }
 
 const AT = '{"at":"';
-
 const numberOr = (value: unknown) => (isNumber(value) ? value : null);
 
 export function paired(task: Task): Paired {
@@ -118,23 +106,23 @@ function taskOf(
   };
 }
 
-/** The reference's halves mirrored as `comparison.ts` reads them (`halves: "mirrored"`, with the
- *  report's objective and judge); null at an odd count of solves. */
 export function selfTerms(events: readonly LogEvent[], { session, data }: Reported) {
   const { old, setting, solves } = data;
   const start = startOf(events, session);
   const noise = start?.noise === true;
   if (!isString(old) || !isString(setting) || !isNumber(solves) || (!noise && solves % 2 !== 0)) return null;
-  const sides = {
-    old,
-    fresh: old,
-    setting,
-    comparison: session,
-    objective: objectiveRuleIn(data),
-    judge: start === undefined ? undefined : judgeIn(start),
-    halves: "mirrored" as const,
+  return {
+    sides: {
+      old,
+      fresh: old,
+      setting,
+      comparison: session,
+      objective: objectiveRuleIn(data),
+      judge: start === undefined ? undefined : judgeIn(start),
+      halves: "mirrored" as const,
+    },
+    solves: noise ? solves : solves / 2,
   };
-  return { sides, solves: noise ? solves : solves / 2 };
 }
 
 export function readsStarter(events: readonly LogEvent[], { session, data }: Reported): boolean {
@@ -214,33 +202,11 @@ export function once(comparisons: readonly Comparison[]): Comparison[] {
   return [...copies.values()].flatMap(([first]) => first ?? []);
 }
 
-/** The time `from` names: a release tag's commit, or a date. */
 export function timeOf(from: string): number {
   const asDate = Date.parse(from);
   return Number.isNaN(asDate) ? Date.parse(gitText(".", "log", "-1", "--format=%cI", from)) : asDate;
 }
 
-async function readRecord(home: string | null, names: readonly string[], from: number) {
-  const comparisons: Comparison[] = [];
-  const unread: string[] = [];
-  for (const { name, path } of await campaignLogs(home, names, "")) {
-    const head = await Bun.file(path)
-      .slice(0, AT.length + 24)
-      .text();
-    if (!(Date.parse(head.slice(AT.length)) >= from)) continue;
-    try {
-      const events = read(path, TRACE_KINDS);
-      if (!rehearsed(events)) comparisons.push(...comparisonsIn(name, events));
-    } catch (error) {
-      unread.push(`${name}: ${errorMessage(error)}`);
-    }
-    Bun.gc(true);
-  }
-  return { comparisons, unread };
-}
-
-/** The record, from `file` where it is given and exists, else read from the logs and kept in
- *  `file`. */
 export async function recordOf({
   file,
   home,
@@ -259,7 +225,21 @@ export async function recordOf({
     const kept = JSON.parse(readFileSync(file, "utf8")) as Comparison[];
     return { comparisons: kept.filter(({ opened }) => opened >= from), unread: [] };
   }
-  const { comparisons, unread } = await readRecord(home, names, from);
+  const comparisons: Comparison[] = [];
+  const unread: string[] = [];
+  for (const { name, path } of await campaignLogs(home, names, "")) {
+    const head = await Bun.file(path)
+      .slice(0, AT.length + 24)
+      .text();
+    if (!(Date.parse(head.slice(AT.length)) >= from)) continue;
+    try {
+      const events = read(path, TRACE_KINDS);
+      if (!rehearsed(events)) comparisons.push(...comparisonsIn(name, events));
+    } catch (error) {
+      unread.push(`${name}: ${errorMessage(error)}`);
+    }
+    Bun.gc(true);
+  }
   if (file !== null) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(comparisons));

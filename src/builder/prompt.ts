@@ -1,13 +1,11 @@
 import { GAP_FLOOR, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
 import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
-import { HOST_ONLY } from "../harness/starter.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { INSTALLER_TOLD, type NetworkReach } from "../tools/command.ts";
-import { CONTEXT_OUTPUT_LIMIT } from "../../vendor/claude-mem/ContextBudget.ts";
-import { MEMORY_FILE } from "./memory.ts";
+import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 
 interface TaskPractice {
   readonly solves: readonly string[];
@@ -82,7 +80,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
 };
 
-const HANDOVER = `The next session starts in a fresh home reading only ${MEMORY_FILE} (plain file, newest-first up to ${String(CONTEXT_OUTPUT_LIMIT)} characters). Update it before calling finish.`;
+const HANDOVER = `The next session starts in a fresh home reading only ${MEMORY_FILE} (plain file, newest-first up to ${String(MEMORY_LIMIT)} characters). Update it before calling finish.`;
 
 export interface Used {
   readonly turns: number;
@@ -109,12 +107,11 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "You are the Builder. Build and refine a Built Harness (programs and operating guide) for a separate solving model in one domain. The host owns verification, acceptance and scoring.",
     `${GOAL} Measured tasks include unseen families; never name a task, copy its text or embed its answer in harness/.`,
     [
-      'Use practice tasks to diagnose general gaps in method, tooling and deliverable verification: run `practice` (including `under: "reference"`) and inspect both tool calls AND delivered files side-by-side via `read_trace(solve, file=...)` (checking deliverable integrity, diagnostics, clarity and omitted requirements—especially when the objective includes judged criteria). Single solves are noisy; narrow practice-fitted recipes fail to transfer.',
-      `General, composable programs under .toolchain/ transfer across unseen tasks and external workspaces; prune unused scripts and stale prose. Keep \`agent/BUILT_AGENTS.md\` lean above \`${HOST_ONLY}\` (concise portable tool invocation and high-leverage verification habits, storing longer reference docs under \`.toolchain/\` for on-demand reading) and put all campaign paths (\`public/task.json\`, \`answer.json\`, \`submit\`), rule IDs and campaign wrappers strictly under \`${HOST_ONLY}\`, which export strips. Let the solver use its full budget for discovery, diagnostics and reopening deliverables.`,
-      "",
-      "The solver is pi's coding agent; harness/ (see HARNESS.md) holds `agent/tools-spec.json`, `.toolchain/` (relative paths/symlinks only, never your home path) and `agent/BUILT_AGENTS.md`. You may revise or rewrite from scratch, kept/ or starter; the solver always decides what it writes and submits.",
+      'Use practice tasks to diagnose general gaps in method, tooling, and deliverable verification: run `practice` (including `under: "reference"`) and inspect both tool calls AND delivered files side-by-side via `read_trace(solve, file=...)` (checking deliverable integrity, diagnostics, sensitivity, clarity, and omitted requirements). Single solves are noisy; narrow practice-fitted recipes fail to transfer.',
+      "Build general, composable CLIs in `.toolchain/bin/` and reusable domain libraries on `PYTHONPATH` (via `.toolchain/env.sh`) that spare every solve the turns of writing routine diagnostics, estimators, and deliverable checks afresh. Keep tools practice solves run and prune unused ones. Keep `agent/BUILT_AGENTS.md` lean—one-line triggers plus high-leverage verification habits, storing reference docs under `.toolchain/` for on-demand reading—and pass ordinary workspace files as arguments, never campaign task or answer JSON.",
+      "See `HARNESS.md` for harness/ layout and portability constraints. You may revise or rewrite from scratch, `kept/`, or starter; the solver always decides what it writes and submits.",
     ].join("\n"),
-    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(GAP_FLOOR * 100)}% ${gapBasis(objective)} (plus swapped pairwise judging when declared). Retained tasks guard against regressions. Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading so you can spot prompt bloat or rushed solves; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
+    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(GAP_FLOOR * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading so you can spot prompt bloat or rushed solves; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
     "Use read, edit and write with paths relative to home (e.g. harness/agent/BUILT_AGENTS.md), and bash for everything else.",
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
@@ -157,10 +154,8 @@ export function firstMessage(
   past: Past,
 ): string {
   const judged = hasJudge(contract.objective);
-  const label = judged ? "the code-scored part of the objective" : "the objective";
-  const names = [
-    judged ? `${label} (${contract.objective?.quantity ?? ""})` : (contract.objective?.quantity ?? ""),
-  ];
+  const label = judged ? "the code objective" : "the objective";
+  const names = judged ? [] : [contract.objective?.quantity ?? ""];
   const name = () => names.shift() ?? label;
   const listed = tasks.map(({ taskId, family, solves, passed, measures, left, reference }) => {
     if (left) {

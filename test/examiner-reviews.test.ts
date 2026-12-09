@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { taskHistory } from "../src/examiner/record.ts";
-import { readReviews, reviewInventoryLine, reviewSummariesByTask } from "../src/examiner/reviews.ts";
+import { readReviews, reviewInventoryLine } from "../src/examiner/reviews.ts";
 import { examine } from "../src/examiner/session.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
@@ -277,13 +277,9 @@ describe("Examiner review projection (read_reviews)", () => {
     const shown = [
       "Showing 1-7 of 7 matching review records",
       "[pair] c-1 | task=t-1 | cross | judge-gap=1 holistic-gap=1 (opposed)",
-      "pass 1: better=A; Answer A states exact error bars and units.",
-      "pass 2 (swapped): better=B; Answer B includes the full sensitivity table.",
-      "pass 1: better=B; Answer B avoids unsupported extrapolation.",
       "check=check-unseen-primary",
       "extracts: 4 files (1 empty, 1 faults, 2 truncated)",
       "[pair] c-1 | task=t-1 | mirror |",
-      "reason unavailable",
       "[pair] c-1 | task=t-1 | cross | incomplete",
       "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed (+1 reused)",
       "probe #1: fail->pass moved=[check-units]",
@@ -306,6 +302,9 @@ describe("Examiner review projection (read_reviews)", () => {
       "c-open",
       "check-hidden-unfinished",
       "errored vote must be ignored",
+      "exact error bars",
+      "sensitivity table",
+      "unsupported extrapolation",
       "non-vote tool must be ignored",
       "unfinished comparison secret",
       "provider timeout",
@@ -417,9 +416,7 @@ describe("Examiner review projection (read_reviews)", () => {
       flipSigns: true,
     });
     expect(perturbed).toBe(baseline);
-    expect(baseline).toContain("pass 1: better=A; Answer A verifies boundary cases.");
-    expect(baseline).toContain("pass 2 (swapped): better=B; Answer B verifies boundary cases.");
-    expect(baseline).not.toContain("reason unavailable");
+    expect(baseline).not.toContain("verifies boundary cases");
   });
 
   it("caps a page by count, newest first", () => {
@@ -537,13 +534,6 @@ describe("Examiner review projection (read_reviews)", () => {
     });
     log.report("c-1", HARNESS_OLD, HARNESS_FRESH, ["v-graded", "v-tied"]);
 
-    const summaries = reviewSummariesByTask(log.events);
-    expect(summaries.get("graded")).toBe(
-      "reviews 1/1 pairs, swap-disagreed 1/2, holistic opposed clarity, extracts 1f/1t",
-    );
-    expect(summaries.get("tied")).toBe("reviews 1/1 pairs (all tied), swap-disagreed 0/2");
-    expect(summaries.get("halfzero")).toBe("reviews 1/1 pairs, swap-disagreed 0/2");
-    expect(summaries.get("inc")).toBe("reviews 0/1 pairs");
     const halfzero = readReviews(log.file(), { limit: 20 });
     expect(halfzero).toContain("task=halfzero | cross | judge-gap=0 holistic-gap=1 (tie)");
     expect(halfzero).toContain("clarity: tie, swap-consistent, holistic=tie");
@@ -553,8 +543,6 @@ describe("Examiner review projection (read_reviews)", () => {
       ["graded", "tied", "prac"].map((taskId) => ({ taskId, family: "fixture" })),
     );
     const allLines = told.groups.flatMap((group) => group.lines);
-    expect(allLines.find((line) => line.startsWith("graded "))).toContain("holistic opposed clarity");
-    expect(allLines.find((line) => line.startsWith("tied "))).toContain("reviews 1/1 pairs (all tied)");
     expect(allLines.find((line) => line.startsWith("prac "))).toBe("prac (fixture)");
     expect(told.reviews).toBe(
       "Reported reviews in read_reviews (newest first): 8 pairs (1 swap-disagreed, 1 holistic-opposed).",

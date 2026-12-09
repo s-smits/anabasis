@@ -1,4 +1,3 @@
-// Keeping a campaign going: the turn a keeper takes, and the login it moves the run to.
 import { afterAll, describe, expect, it } from "bun:test";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -7,7 +6,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { seats } from "../tools/runs/fresh.ts";
 import { keeperOf, nextLogin, roomFor, type Turn, turnOf } from "../tools/runs/keep.ts";
-import { stateOf } from "../tools/runs/state.ts";
+import { stateOf } from "../tools/runs/receipt.ts";
 import { billsLogin, fiveHourWith, type Reading } from "../tools/runs/logins.ts";
 import { WAIT_HOURS } from "../tools/runs/manage.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
@@ -55,8 +54,6 @@ describe("the turn a keeper takes", () => {
       expect(turn([event(ENDED, { ending })], false)).toBe("done");
     }
     expect(turn([event(ENDED, { ending: "revise", successor: "sample-rev2" })], false)).toBe("done");
-    // A wait the launch before this one recorded is not this launch's to move, or the keeper that just
-    // moved the run would move it again during its first calls.
     expect(turn([waited(2), event("exam.call", { session: "x-1" })], true, 1)).toBe("watch");
   });
 
@@ -82,6 +79,18 @@ describe("the turn a keeper takes", () => {
     ]);
     expect(paused).toMatchObject({ kind: "stopped", pause: { why: "runs pause --after reported" } });
     expect(turnOf(paused, NOW, HOUR)).toBe("done");
+    const ablated = kept([
+      event("campaign.word", {
+        word: "pause",
+        why: "--ablation (4 comparisons, 0 promotions)",
+        after: "ablation",
+      }),
+    ]);
+    expect(ablated).toMatchObject({
+      kind: "stopped",
+      pause: { why: "--ablation (4 comparisons, 0 promotions)" },
+    });
+    expect(turnOf(ablated, NOW, HOUR)).toBe("done");
   });
 });
 
@@ -118,7 +127,6 @@ it("reads a login's five hours with a run added: a live login's pace shared over
     ...read("2", 10),
     fiveHour: { pct, resetsAt: hoursLeft === null ? null : new Date(NOW + hoursLeft * HOUR).toISOString() },
   });
-  // 20% in the first hour, 4 left: the two runs add 80 more, so a third adds 40 on top.
   const rows: [Reading, number, number | null][] = [
     [five(20, 4), 2, 140],
     [five(10, 4), 2, 70],
@@ -135,7 +143,6 @@ it("reads a login's five hours with a run added: a live login's pace shared over
     if (expected === null) expect(said).toBeNull();
     else expect(said).toBeCloseTo(expected);
   }
-  // A window about to reset leaves nothing to spend.
   expect(fiveHourWith(five(90, 0.01), 3, NOW)).toBeLessThan(100);
 });
 
@@ -266,7 +273,6 @@ describe("a keeper's looks, scripted", () => {
       ];
       await dead.look(NOW);
       expect(dead.state.acted).toEqual(["start 3"]);
-      // A transiently closed login still waits; once every pool login is permanently refused, exit.
       dead.state.acted = [];
       dead.state.pool = ["2", "3"];
       dead.state.readings = [read("3", 100)];
@@ -371,35 +377,9 @@ describe("a keeper's looks, scripted", () => {
       acted: ["start 3"],
     });
   });
-
-  it("leaves the successor to its own keeper when a run ends on revise", async () => {
-    const handed: string[] = [];
-    const said: string[] = [];
-    const events: LogEvent[] = [event(ENDED, { ending: "revise", successor: "sample-rev2" })];
-    const look = keeperOf("sample", async () => ["3", "2"], WAIT_MS, {
-      events: () => events,
-      stands: (ev, now) => stateOf(ev, { writing: false, kept: false }, now),
-      last: () => ({ login: "2", flags: [`--builder=${OPUS}`] }),
-      fleet: () => Promise.resolve({ live: [], unasked: [] }),
-      read: (wanted) =>
-        Promise.resolve([read("3", 10), read("2", 50)].filter((r) => wanted.includes(r.login))),
-      checkStart: () => Promise.resolve(),
-      stop: () => Promise.resolve(),
-      start: () => Promise.resolve("running" as const),
-      handoff: (successor) => handed.push(successor),
-      say: (line) => said.push(line),
-      env: { ANA_LOGIN_RUNS: "2" },
-    });
-    expect(await look(NOW)).toBe(true);
-    expect(handed).toEqual(["sample-rev2"]);
-    expect(said).toEqual(["sample ended on revise: kept no longer"]);
-  });
 });
 
 describe.concurrent("going on with a live run after a pause", () => {
-  /** `continue --after next` of a live campaign whose comparisons began at 0.02, on `level`; the
-   *  dry run's refusal comes from the real opening (`opened`). Each case takes 60 s, as a whole
-   *  suite's word, run end and polls outlast 20 s. */
   async function goOnLive(level: string) {
     const made = fakeHosts();
     fixtures.push(made.root);

@@ -474,7 +474,13 @@ describe("the Builder's filter over that reading", () => {
       c.compared(id, { old, fresh: HB }, tallied(reading, wins, ties, losses));
     }
     c.compared("g-5", { old: HA, fresh: HB }, null);
-    const told = formatComparisonHistory(campaignOf(c.events()).steps);
+    c.compared("g-9", { old: HA, fresh: HB }, tallied("not-scored", 2, 2));
+    const handoverSteps = campaignOf(c.events()).steps;
+    const firstCmp = handoverSteps.find((s) => s.step === "comparison");
+    if (firstCmp) {
+      expect(formatComparisonHistory([{ ...firstCmp, reading: "step", tally: null }])).toEqual([]);
+    }
+    const told = formatComparisonHistory(handoverSteps);
     expect(told).toHaveLength(6);
     expect(told[0]).toMatch(/aaaaaaaa.*00000000.*4 tasks.*4 won.*0 lost.*0 tied.*a step/u);
     for (const [index, [, old, , wins, losses, ties, meaning]] of readings.entries()) {

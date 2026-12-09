@@ -1,14 +1,10 @@
-// The decision table searched rather than sampled: an environment answers each move the production
-// `decide` returns with every outcome a seat or a comparison could give, and a breadth-first search
-// from seeds at each campaign stage checks the invariants below on every log it reaches. The
-// environment invents only what seats and comparisons write, and the search must reach every row and
-// ending, so it cannot pass by exploring nothing.
 import { describe, expect, it } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignState, type Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
+import { minSweep } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
 import {
@@ -20,7 +16,6 @@ import {
   poolOf,
   referenceOf,
   releaseOrder,
-  supplySaturation,
 } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
@@ -56,21 +51,24 @@ const PLAN: Plan = {
   left: null,
   promotions: null,
 };
-/** What a comparison can report, as the counts of tasks each side answered validly on none, one or
- *  both of its two solves. The Builder's own comparisons take the first three. */
 const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
-  { reading: "step", tally: [5, 0, 3], old: [3, 3, 2], fresh: [0, 2, 6] },
-  { reading: "no-step", tally: [2, 2, 4], old: [3, 3, 2], fresh: [3, 3, 2] },
+  { reading: "step", tally: [5, 0, 3], old: [2, 4, 2], fresh: [0, 4, 4] },
+  { reading: "no-step", tally: [2, 2, 4], old: [2, 4, 2], fresh: [2, 4, 2] },
   { reading: "no-step", tally: [0, 0, 8], old: [0, 0, 8], fresh: [0, 0, 8] },
   { reading: "no-step", tally: [0, 0, 8], old: [8, 0, 0], fresh: [8, 0, 0] },
   { reading: "not-scored", tally: [0, 0, 0], old: [0, 0, 0], fresh: [0, 0, 0] },
 ];
-/** Starter comparison outcome where the promoted reference (`old`) beats the starter (`fresh`) at `PLAN.wanted.level`. */
 const CONFIRMED_STARTER: Reading = {
   reading: "no-step",
   tally: [0, 5, 3],
+  old: [0, 4, 4],
+  fresh: [2, 4, 2],
+};
+const LOW_ROOM_STARTER: Reading = {
+  reading: "no-step",
+  tally: [0, 5, 3],
   old: [0, 2, 6],
-  fresh: [3, 3, 2],
+  fresh: [2, 4, 2],
 };
 const BUILDER_COMPARES = {
   move: "compare",
@@ -144,9 +142,6 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
       ];
     }
     case "build": {
-      // A led Builder makes its own moves in its session: it leaves a harness, and may then ask for
-      // that harness's comparison, which admission takes or refuses, before or after it has the
-      // Examiner hold out more tasks.
       const harness = `h${String(count(events, "build.finished") + 1)}`;
       const built = event("build.finished", { session: id, harness, changed: true, ended: "finished" });
       const crashed = event("build.finished", {
@@ -172,7 +167,8 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
       ];
     }
     case "compare": {
-      const readings = move.fresh === "starter" ? [CONFIRMED_STARTER, ...READINGS] : READINGS;
+      const readings =
+        move.fresh === "starter" ? [CONFIRMED_STARTER, LOW_ROOM_STARTER, ...READINGS] : READINGS;
       return compared(events, move, readings, plan.wanted.level);
     }
     case "promote": {
@@ -191,8 +187,6 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
     case "prepare": {
       return [[event("task.state", { version: heldVersions(events)[0] ?? "none", state: "released" })]];
     }
-    // A draft is the Examiner's whole opening session, whose exam the other seeds start from; an
-    // ending has no answer.
     case "draft":
     case "end": {
       return [];
@@ -208,7 +202,8 @@ const reportsOf = (events: readonly LogEvent[]) =>
   );
 const roomFor = (data: JsonObject) => {
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
-  return !isNumber(informative) || informative > 0;
+  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? minSweep(data.level) : 1;
+  return !isNumber(informative) || informative >= floor;
 };
 
 function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledAction): string | null {
@@ -217,8 +212,6 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   const promotedAt = events.findLastIndex(
     ({ kind }) => kind === PROMOTED_EVENT || kind === "harness.reverted",
   );
-  // Safety: the operator's stop holds over every row, and the budget's reserve over every move that
-  // bills; reading the exam and promoting a step already read bill nothing.
   const stopped = events.some(({ kind, data }) => kind === "campaign.word" && data.word === "stop");
   if (stopped && decided.move !== "end") return "a stop the operator left did not end the campaign";
   const spent = plan.left !== null && plan.left.dollars < plan.left.reserve;
@@ -242,9 +235,6 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   if (revertOwed && (decided.move === "build" || (decided.move === "compare" && decided.id === undefined))) {
     return `chose ${decided.move} on unconfirmed reference ${reference} instead of reverting`;
   }
-  // Termination: in one active epoch, readings of built harnesses that left room and read no step
-  // since the last revert (plus each revert since the active promotion) never outnumber the
-  // improvement patience, and readings that left nothing to gain never run past the supply patience.
   const activeAt = activePromotionAt(events);
   const revertsInEpoch = events.filter(({ kind }, at) => at > activeAt && kind === "harness.reverted").length;
   const lastRevertAt = events.findLastIndex(({ kind }) => kind === "harness.reverted");
@@ -260,7 +250,6 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   if (roomless > plan.patience + 1) {
     return `${String(roomless)} readings in a row left nothing to gain, past a patience of ${String(plan.patience)}`;
   }
-  // Lineage: each reference descends from the last by a step read against it, or reverts to the last confirmed reference.
   if (decided.move === "promote") {
     const { harness } = decided;
     if (harness === reference || harness === STARTER) {
@@ -289,8 +278,6 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
     const { old, fresh } = sidesOf(events, decided);
     if (old === fresh) return `compared ${old} with itself`;
     if (old !== reference) return `compared against ${old}, which is not the reference ${reference}`;
-    // No second draw: a pair is drawn again only where its last reading tested nothing or left no
-    // room, never after a step (which promotes) or a no-step with room (the Builder changes it).
     const last = reports.findLast((one) => one.old === old && one.fresh === fresh);
     if (last?.reading === "step") {
       return `compared ${fresh} again after it read a step, instead of promoting it`;
@@ -304,7 +291,6 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
 
 function explore(start: readonly LogEvent[], plan: Plan, depth: number): State[] {
   const seen: State[] = [];
-  // The host opens every campaign with its terms, so the stop rule reads the plan's patience.
   let frontier: (readonly LogEvent[])[] = [[event("campaign.opened", { patience: plan.patience }), ...start]];
   for (let step = 0; step <= depth; step += 1) {
     const layer = frontier.map((events) => ({ events, decided: nextAction(events, plan) }));
@@ -376,12 +362,6 @@ const STARTS: readonly { name: string; start: readonly LogEvent[]; plan: Plan; d
     plan: PLAN,
     depth: 2,
   },
-  {
-    name: "a revised exam",
-    start: [...OPENED, event("exam.revised", { kind: "tune", why: "refined rubric" })],
-    plan: PLAN,
-    depth: 1,
-  },
 ];
 
 const SEARCHED = STARTS.map(({ name, start, plan, depth }) => ({
@@ -391,7 +371,6 @@ const SEARCHED = STARTS.map(({ name, start, plan, depth }) => ({
   states: explore(start, plan, depth),
 }));
 const ALL = SEARCHED.flatMap(({ states }) => states);
-// A few logs for each start, row and move, for checks too dear to put to every searched log.
 const SAMPLED = SEARCHED.flatMap(({ name, plan, states }) =>
   [...Map.groupBy(states, ({ decided }) => `${name} ${decided.code} ${decided.move}`).values()].flatMap(
     (group) => group.slice(0, 25).map((state) => ({ plan, ...state })),
@@ -481,8 +460,6 @@ describe("the decision table, searched", () => {
     });
   }
 
-  // The two rows above every other are put to logs on which each lower row answered, a few for each
-  // start, row and move, so that a row moved above them meets a log on which it would answer too.
   it("ends on the operator's stop, and on a spent budget all but a move that bills nothing, wherever each row answered", () => {
     const stop = event("campaign.word", { word: "stop" });
     for (const { plan, events, decided } of SAMPLED) {
@@ -495,9 +472,6 @@ describe("the decision table, searched", () => {
     }
   });
 
-  // What the pool's lists mean, stated from their definitions rather than from how `poolOf` finds
-  // them, so a changed rule for which task is easy or doubted passes and a list that drops, repeats
-  // or crosses tasks does not. A release of fewer tasks takes the front of a larger one.
   it("partitions the held tasks into the pool's lists, and releases the front of one order from its pool", () => {
     const seen = { frontier: 0, longOrder: 0 };
     for (const { events } of SAMPLED) {
@@ -507,7 +481,7 @@ describe("the decision table, searched", () => {
       const promotedAt = activePromotionAt(events);
       const inherited = new Set(taskSets(events.slice(0, Math.max(0, promotedAt))).held);
       expect(pool.frontier).toEqual(
-        held.filter((task) => !inherited.has(task) && !pool.doubted.includes(task)),
+        held.filter((task) => !inherited.has(task) && !pool.awaitingReview.includes(task)),
       );
       const order = releaseOrder(events, pool.frontier, held.length, "seed").map(([task]) => task);
       seen.longOrder += order.length >= 2 ? 1 : 0;
@@ -518,7 +492,6 @@ describe("the decision table, searched", () => {
         expect(fewer).toEqual(order.slice(0, taken));
       }
     }
-    // No searched log holds an unruled rejection, so `doubted` is always empty here.
     expect(Object.values(seen).every((times) => times > 0)).toBe(true);
   });
 
@@ -555,7 +528,7 @@ describe("the decision table, searched", () => {
       const decided = nextAction(events, plan);
       return decided.move === "examine" ? decided.why.split(":")[0] : decided.move;
     };
-    const written = ["n-1", "n-2", "n-3", "n-4", "n-5", "n-6", "n-7", "n-8"].flatMap(heldOut);
+    const written = Array.from({ length: 12 }, (_, i) => `n-${String(i + 1)}`).flatMap(heldOut);
     expect([
       woke(promoted),
       woke([
@@ -572,9 +545,9 @@ describe("the decision table, searched", () => {
       "harness h1 was promoted",
       "harness h1 was promoted",
       "harness h1 was promoted",
-      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
-      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
-      "harness h1 was promoted with 0 new tasks (need at least 6 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
+      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
       "end",
       "compare",
     ]);
@@ -601,13 +574,13 @@ describe("the decision table, searched", () => {
       }),
     ];
     const lists = (labels: JsonObject) => {
-      const { frontier, doubted } = poolOf(aside(labels));
-      return { frontier, doubted };
+      const { frontier, awaitingReview } = poolOf(aside(labels));
+      return { frontier, awaitingReview };
     };
     expect([lists({}), lists({ "o-d-1": "check-defect" }), lists({ "o-d-1": "solver-fail" })]).toEqual([
-      { frontier: [], doubted: ["d-1"] },
-      { frontier: [], doubted: ["d-1"] },
-      { frontier: ["d-1"], doubted: [] },
+      { frontier: [], awaitingReview: ["d-1"] },
+      { frontier: [], awaitingReview: ["d-1"] },
+      { frontier: ["d-1"], awaitingReview: [] },
     ]);
   });
 
@@ -620,7 +593,6 @@ describe("the decision table, searched", () => {
         "exam",
         "no-room",
         "revert",
-        "revised",
         "step",
         "stop",
         "tasks",
@@ -646,15 +618,10 @@ describe("the decision table, searched", () => {
       "exam",
       "no-room",
       "operator",
-      "revise",
       "stop",
     ]);
   });
 
-  // The trade-offs `AGENTS.md` section 1 names, shown to be reachable rather than asserted absent.
-  // Each release is one task fewer to compare, so releasing what was owed may lower what is owed
-  // next but never raise it: a task held out before the last promotion spends the allowance as a
-  // frontier task does, though it leaves the frontier as it was.
   it("never owes more practice in total after releasing the oldest or newest held task it owed", () => {
     let inheritedAfterPromotion = 0;
     for (const { events } of ALL) {
@@ -702,13 +669,10 @@ describe("the decision table, searched", () => {
   });
 
   it("subtracts current-epoch non-frontier releases from practice allowance, keeps inherited tasks from triggering empty-campaign examine, and preserves sticky roomful counts in stopRule", () => {
-    // 1. Exhausted current-epoch task released after a report spends allowance just like inherited tasks.
     const held = (version: string): LogEvent[] => [
       event("task.proposed", { version }),
       event("task.gate", { version, gate: 1, outcome: "passed" }),
     ];
-    // At level 0.1, comparisonFloor(0.1) = 4 + 2 = 6; hold 1 already-released task (t-0)
-    // and 7 frontier tasks (t-1..t-7), so allowance is 7 - 6 = 1.
     const base: LogEvent[] = [
       ...["t-0", "t-1", "t-2", "t-3", "t-4", "t-5", "t-6", "t-7"].flatMap(held),
       event("task.state", { version: "t-0", state: "released" }),
@@ -717,7 +681,6 @@ describe("the decision table, searched", () => {
     const afterRelease = [...base, event("task.state", { version: "t-1", state: "released" })];
     expect(practiceDue(afterRelease, 3, 0.1)).toBeNull();
 
-    // 2. Post-promotion campaign with practice=0 and only inherited held tasks does not say "holds no task".
     const inheritedOnly: LogEvent[] = [
       READ,
       event("contract.frozen", { contract: "c", checks: "k" }),
@@ -727,7 +690,6 @@ describe("the decision table, searched", () => {
     const move = nextAction(inheritedOnly, { ...PLAN, practice: 0 });
     expect(move.why).not.toContain("the campaign holds no task");
 
-    // 3. A second no-room report on the same (fresh, old) pair keeps counts:true from its earlier roomful report.
     const sticky: LogEvent[] = [
       event("build.checkpoint", { session: "b-1", harness: "h1" }),
       event(REPORTED_EVENT, {
@@ -786,8 +748,6 @@ describe("the decision table, searched", () => {
       }),
     ];
 
-    // 1. Prior-epoch failed tasks (held and released, earlier comparison order) must neither enter
-    // the frontier nor crowd current-epoch failed tasks out of releaseOrder's first half.
     const priorTasks = ["old-1", "old-2", "old-3", "old-4"];
     const epochTasks = ["cur-1", "cur-2", "cur-3", "cur-4"];
     const g1Solves = priorTasks.flatMap((task, index) => {
@@ -850,8 +810,6 @@ describe("the decision table, searched", () => {
     const chosen = releaseOrder(crossEpoch, pool.frontier, 2, "seed").map(([version]) => version);
     expect(chosen).toEqual(["cur-1", "cur-2"]);
 
-    // 2. Small Examiner batches after a comparison release at most half (rounded down) instead of
-    // flipping newTasksLimit to Infinity; a 16-task post-promotion batch still releases full practice.
     const report = (session: string, versions: string[]) =>
       event(REPORTED_EVENT, {
         session,
@@ -902,165 +860,6 @@ describe("the decision table, searched", () => {
       }),
     ];
     expect(practiceDue(afterPromoConfirmed, 6, 0.02)?.to).toBe(8);
-  });
-
-  it("wakes Examiner on supply saturation without granting repeat-compare permission or excusing patience", () => {
-    const tasks = Array.from({ length: 20 }, (_, index) => `sat-${String(index + 1)}`);
-    const setting = cond("sat-1", STARTER).setting;
-    const makeRun = (solvesPerArm: number, refSide: "old" | "fresh", reference = STARTER) => {
-      const oldH = refSide === "old" ? reference : "h1";
-      const freshH = refSide === "old" ? "h1" : STARTER;
-      const solveEvents: LogEvent[] = [];
-      for (const task of tasks) {
-        const cOld = cond(task, oldH);
-        const cFresh = cond(task, freshH);
-        solveEvents.push(cOld.recorded, cFresh.recorded);
-        for (const [side, c, scores] of [
-          ["old", cOld, [0.98, 0.99, 0.98]],
-          ["fresh", cFresh, [0.97, 0.99, 0.98]],
-        ] as const) {
-          for (let k = 0; k < solvesPerArm; k += 1) {
-            const id = `${side}-${task}-${String(k)}`;
-            solveEvents.push(
-              event("solve.started", { solve: id, condition: c.id, comparison: "g-sat" }),
-              event("verdict", {
-                solve: id,
-                task,
-                kind: "pass",
-                objective: scores[k] ?? 0.98,
-              }),
-              event("solve.finished", {
-                solve: id,
-                ending: { outcome: "pass", kind: "submitted" },
-                turns: 3,
-                billed: 0.2,
-              }),
-            );
-          }
-        }
-      }
-      const events: LogEvent[] = [
-        READ,
-        ...(reference === STARTER
-          ? []
-          : [
-              event(PROMOTED_EVENT, { harness: reference }),
-              event("exam.finished", { session: "x-2", ended: "finished" }),
-            ]),
-        ...tasks.flatMap(heldOut),
-        event("build.finished", { session: "b-1", harness: "h1", changed: true, ended: "finished" }),
-        event("comparison.started", {
-          session: "g-sat",
-          old: oldH,
-          fresh: freshH,
-          starter: STARTER,
-          setting,
-          solves: solvesPerArm,
-        }),
-        ...solveEvents,
-        event(REPORTED_EVENT, {
-          session: "g-sat",
-          old: oldH,
-          fresh: freshH,
-          starter: STARTER,
-          level: PLAN.wanted.level,
-          setting,
-          solves: solvesPerArm,
-          objective: { direction: "higher", scale: "unit" },
-          versions: tasks,
-          reading: "no-step",
-          scored: { differences: tasks.map(() => 0) },
-          valid: {
-            old: [0, 0, tasks.length],
-            fresh: [0, 0, tasks.length],
-            informative: { old: tasks.length, fresh: tasks.length },
-          },
-          aside: [],
-        }),
-      ];
-      return events;
-    };
-
-    const saturationOf = (events: readonly LogEvent[], side: "old" | "fresh" = "old") => {
-      const index = events.findLastIndex(({ kind }) => kind === REPORTED_EVENT);
-      return supplySaturation(events, { index, session: "g-sat", data: events[index]?.data ?? {} }, side);
-    };
-    const edited = (events: readonly LogEvent[], edit: (one: LogEvent) => LogEvent | null) =>
-      events.flatMap((one) => edit(one) ?? []);
-    const reported = (events: readonly LogEvent[], patch: (data: JsonObject) => JsonObject) =>
-      edited(events, (one) => (one.kind === REPORTED_EVENT ? { ...one, data: patch(one.data) } : one));
-    const scored = (events: readonly LogEvent[], objective: number | null) =>
-      edited(events, (one) => {
-        if (one.kind !== "verdict") return one;
-        const { objective: _dropped, ...rest } = one.data;
-        return { ...one, data: objective === null ? rest : { ...rest, objective } };
-      });
-    const even = makeRun(2, "old");
-    const lower = (data: JsonObject): JsonObject => ({
-      ...data,
-      objective: { direction: "lower", scale: "unit" },
-    });
-    const open = (data: JsonObject): JsonObject => ({ ...data, objective: { direction: "higher" } });
-    const bested = [
-      ...reported(even, open),
-      ...tasks.map((version) => event("task.feasible", { version, objective: { measure: 0.99 } })),
-    ];
-    const failing = (solves: readonly string[]) =>
-      edited(even, (one) =>
-        one.kind === "solve.finished" && solves.some((solve) => one.data.solve === solve)
-          ? { ...one, data: { ...one.data, ending: { outcome: "fail", kind: "rejected" } } }
-          : one,
-      );
-    const cases: readonly [string, readonly LogEvent[], boolean][] = [
-      ["even", even, true],
-      ["odd", makeRun(1, "old"), true],
-      ["fresh reference", makeRun(2, "fresh"), true],
-      ["mid-range objective", scored(even, 0.5), false],
-      ["a step reading", reported(even, (data) => ({ ...data, reading: "step" })), false],
-      ["one invalid reference solve in twenty tasks", failing(["old-sat-1-0"]), true],
-      ["two invalid reference solves", failing(["old-sat-1-0", "old-sat-2-0"]), false],
-      ["eleven tasks", reported(even, (data) => ({ ...data, versions: tasks.slice(9) })), false],
-      ["no objective rule", reported(even, ({ objective: _dropped, ...data }) => data), false],
-      ["no objective values", scored(even, null), false],
-      ["an open scale without bests", reported(even, open), false],
-      ["an open scale under the pool's bests", bested, true],
-      ["a lower-is-better unit scale near 0", reported(scored(even, 0.01), lower), true],
-      ["a lower-is-better unit scale near 1", reported(even, lower), false],
-    ];
-    expect(
-      cases.map(([name, events]) => [
-        name,
-        saturationOf(events, name === "fresh reference" ? "fresh" : "old") !== null,
-      ]),
-    ).toEqual(cases.map(([name, , saturated]) => [name, saturated]));
-    const wake = nextAction(even, { ...PLAN, practice: 0, wanted: { target: 12, level: 0.1, solves: 2 } });
-    expect(wake.move).toBe("examine");
-    expect(wake.code).toBe("no-room");
-    expect(stopRule(even).sinceStep).toBe(1);
-    const owed = nextAction(makeRun(2, "old", "h0"), {
-      ...PLAN,
-      practice: 0,
-      wanted: { target: 12, level: 0.1, solves: 2 },
-    });
-    expect([owed.move, owed.move === "compare" ? owed.fresh : null]).toEqual(["compare", "starter"]);
-
-    const afterExam: LogEvent[] = [
-      ...even,
-      event("exam.finished", {
-        session: "x-2",
-        held: ["n1", "n2", "n3", "n4", "n5", "n6"],
-        proposed: 6,
-        refused: [],
-        ended: "finished",
-      }),
-      ...["n1", "n2", "n3", "n4", "n5", "n6"].flatMap(heldOut),
-    ];
-    const afterWake = nextAction(afterExam, {
-      ...PLAN,
-      practice: 0,
-      wanted: { target: 12, level: 0.1, solves: 2 },
-    });
-    expect(afterWake.move).toBe("build");
   });
 
   it("resets pre-revert no-step patience at harness.reverted while bounding revert cycles and preserving checkpoints", () => {

@@ -1,8 +1,7 @@
-/** Shared table and cell formatting for skill scripts (`--format md` or `--format tsv`). */
 import type { Tally } from "#src/kernel/compare.ts";
+import { printed as markdownTable } from "#src/meta/text.ts";
 import type { CommandArgs } from "./cli.ts";
 
-/** Placeholder for inapplicable counts or rates with a zero denominator. */
 export const MISSING = "-";
 
 export const money = (value: number | null): string => (value === null ? MISSING : value.toFixed(0));
@@ -15,9 +14,9 @@ export function printed(
   rows: readonly (readonly string[])[],
   format: "md" | "tsv" = "md",
 ): string {
-  if (format === "tsv") return [head, ...rows].map((row) => row.join("\t")).join("\n");
-  const line = (row: readonly string[]) => `| ${row.join(" | ")} |`;
-  return [line(head), line(head.map(() => "---")), ...rows.map(line)].join("\n");
+  return format === "tsv"
+    ? [head, ...rows].map((row) => row.join("\t")).join("\n")
+    : markdownTable(head, rows);
 }
 
 export function countsLine(counts: Readonly<Record<string, number>>, empty = "none"): string {

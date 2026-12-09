@@ -1,12 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Traces which seats import changed files and names their wall tests: `seat-view.ts [--base <rev>]
- * [--file <path>]...`. Rule 3 keeps Builder and solver messages byte-identical when protected exam
- * facts change; this follows the gate's `importsOf` from each seat's owners and prints the shortest
- * import chain, the relevant wall tests and their test command. By default it compares the working
- * tree, untracked files included, with the merge base of HEAD's upstream, else `origin/main`; the
- * import graph always comes from the working tree.
- */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, repoRoot } from "#src/meta/git.ts";
@@ -16,8 +8,6 @@ import { importsOf, lines } from "#tools/runtime/gate.ts";
 
 type Seat = "Builder" | "solver" | "Examiner" | "Referee";
 
-/** One test that proves what the wall keeps from a seat: its file, and its `describe` or `it` name.
- */
 interface WallTest {
   readonly file: string;
   readonly name: string;
@@ -46,7 +36,6 @@ export const SEATS = {
       "src/builder/tools.ts",
       "src/builder/session.ts",
       "tools/campaign/campaign-actions.ts",
-      "tools/campaign/campaign-status.ts",
       "tools/campaign/campaign-terms.ts",
       "tools/campaign/harness-builder.ts",
     ],
@@ -116,8 +105,6 @@ function importsIn(root: string): ImportsOf {
   return (file) => importsOf(root, file);
 }
 
-/** Every file the owners reach, with the shortest chain of imports from an owner to it, the owner
- *  first and the file last. */
 function reachOf(owners: readonly string[], graph: ImportsOf): Map<string, readonly string[]> {
   const chains = new Map<string, readonly string[]>(owners.map((owner) => [owner, [owner]]));
   let layer = [...owners];

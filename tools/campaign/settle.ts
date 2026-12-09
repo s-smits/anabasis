@@ -1,8 +1,3 @@
-/**
- * Settle a comparison's reading by hand: a person in the loop, with a record.
- *
- *   bun tools/campaign/settle.ts --name truss --session g-1
- */
 import { passesIn, reported, swapped, toLabel, UNSETTLED } from "#src/campaign/comparison.ts";
 import { settleReading } from "#src/campaign/settle.ts";
 import { draw } from "#src/kernel/compare.ts";
@@ -41,10 +36,6 @@ const OPTIONS = {
 } as const;
 const SAMPLED = 3;
 
-/**
- * Every rejection that set its task aside, plus up to `SAMPLED` earned rejections and passes, drawn
- * by the comparison's id so the same draw comes back whenever asked.
- */
 export function packetOf(
   { aside, others }: ReturnType<typeof toLabel>,
   passed: readonly string[],
@@ -55,11 +46,9 @@ export function packetOf(
   return { rejections: [...aside, ...of(others, "solver-fail")], passes: of(passed, "passes") };
 }
 
-/** Writes one file per drawn answer and `labels.json` with an empty entry each. */
 function drawPacket(campaign: Campaign, events: readonly LogEvent[], session: string, dir: string) {
   const { rejections, passes } = packetOf(toLabel(events, session), passesIn(events, session), session);
   if (rejections.length + passes.length === 0) return { rejections, passes };
-  // The tasks an Examiner session wrote are in the log and in no pack.
   const tasks = [...writtenTasks(events), ...campaign.tasks];
   const verdicts = verdictsOf(events);
   mkdirSync(dir, { recursive: true });
@@ -68,7 +57,6 @@ function drawPacket(campaign: Campaign, events: readonly LogEvent[], session: st
     const packet = {
       solve,
       task: tasks.find((task) => task.taskId === verdict?.task) ?? null,
-      // The whole public contract: a label read on the rules alone misses a convention.
       contract: campaign.contract,
       answer: verdict?.answer ?? null,
       ...keyIfDefined("files", verdict?.files && shownFiles(campaign.log, verdict.files)),
@@ -82,8 +70,6 @@ function drawPacket(campaign: Campaign, events: readonly LogEvent[], session: st
   return { rejections, passes };
 }
 
-/** Refused where an entry is neither empty nor a known word; null while one is still empty, since
- *  nothing is recorded until none is. */
 function labelsIn<Word extends string>(
   file: string,
   entries: JsonValue | undefined,
@@ -100,8 +86,6 @@ function labelsIn<Word extends string>(
   return open.length > 0 ? null : labels;
 }
 
-/** The Referee's agreement with the labels, and each settled comparison's decision read again with
- *  the overturned verdicts swapped in. */
 export function labelLines(events: readonly LogEvent[]): string[] {
   const labels = settledLabels(events);
   const measured = agreement(events, labels);
@@ -152,7 +136,6 @@ export async function settleCommand(args: readonly string[]): Promise<number> {
       return 0;
     }
   }
-  // A packet with nothing in it is answered as it is drawn.
   const rejections = answered === null ? new Map() : labelsIn(file, answered.rejections, RULINGS);
   const passes = answered === null ? new Map() : labelsIn(file, answered.passes, PASS_LABELS);
   if (rejections === null || passes === null) {

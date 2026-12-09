@@ -1,6 +1,3 @@
-// A seed is a campaign's folder under another name, its log cut where a question starts. A rehearsal's
-// script takes each task's answers from the record and writes the one its side was scripted to; its
-// scripted Examiner proves each task it can through try_answer and puts its tasks to the gate.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { LOG_FILE } from "../src/kernel/log.ts";
@@ -21,7 +18,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import type { Campaign } from "../tools/campaign/round.ts";
 import { scriptedSeats, sidesOf } from "../tools/runs/rehearse.ts";
 import { sweep } from "./helpers/examiner-seat.ts";
-import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/seed.ts";
+import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/manage.ts";
 import { draftCommand } from "../tools/eval/draft.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -45,7 +42,6 @@ afterAll(() => {
   sweep();
 });
 
-/** A minimal campaign log; seed artefacts are built only by the seed compartment. */
 function campaignAt(name: string, lines: readonly string[], tail = ""): string {
   const folder = join(root, name);
   mkdirSync(folder, { recursive: true });

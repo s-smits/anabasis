@@ -6,6 +6,7 @@ import {
   judgedPairs,
   judgeIn,
   type JudgeWeights,
+  needsTieBreak,
   type Paired,
   pointsOf,
   type Vote,
@@ -41,10 +42,13 @@ describe("the judged composite gain", () => {
     expect(cases).toHaveLength(25 + 3 * 7 * 25);
   });
 
-  it("values the smallest judged win, one item of four, at its share of the judge step on a 1:1 mix and a judged-only exam", () => {
+  it("requires unanimous swapped votes on judged-only exams and keeps mixed historical weights scaled by JUDGE_STEP", () => {
     const single = 0.5 / 4;
     expect(judgedGain({ code: 1, judge: 1 }, 0, vote(single, 0))).toBeCloseTo((JUDGE_STEP * single) / 4, 12);
-    expect(judgedGain({ code: 0, judge: 1 }, 0, vote(single, 0))).toBe(0.0625);
+    expect(judgedGain({ code: 0, judge: 1 }, 0, vote(single, 0))).toBe(0);
+    expect(judgedGain({ code: 0, judge: 1 }, 0, vote(0.5, 0.5))).toBe(0);
+    expect(judgedGain({ code: 0, judge: 1 }, 0, vote(1, 1))).toBe(1);
+    expect(judgedGain({ code: 0, judge: 1 }, 0, vote(-1, -1))).toBe(-1);
     expect(judgedGain({ code: 1, judge: 1 }, 0.25, vote(0, 0))).toBeCloseTo(0.25 / 2, 12);
   });
 });
@@ -91,19 +95,21 @@ describe("judged points", () => {
     expect(judged.objective).toBeCloseTo(gain * 2 * (1000 / 4), 9);
   });
 
-  it("floors the code gain alone, so a judged win of one item of four counts on any mix and code noise on none", () => {
+  it("floors both code and judged gains at GAP_FLOOR so micro-noise scores zero while real gains count", () => {
     const tied: Paired = {
       task: "t-2",
       fresh: [true],
       old: [true],
       objective: { direction: "higher", scale: "unit", fresh: [0.505], old: [0.5] },
     };
+    const micro = { fresh: 0, old: 0, judge: 0.5 / 4, holistic: 0 };
+    const unanimous = { fresh: 0, old: 0, judge: 1, holistic: 1 };
     for (const weights of [...WEIGHTS, { code: 9, judge: 1 }]) {
       const scoredAt = (votes: Vote[]) => pointsOf({ ...tied, judged: { weights, votes } }).objective;
-      const single = { fresh: 0, old: 0, judge: 0.5 / 4, holistic: 0 };
-      expect(scoredAt([single])).toBeCloseTo(judgedGain(weights, 0, single) * 1000, 9);
-      expect(scoredAt([single])).toBeGreaterThan(0);
+      expect(scoredAt([micro])).toBe(0);
       expect(scoredAt([vote(0, 0)])).toBe(0);
+      const big = judgedGain(weights, 0, unanimous);
+      expect(scoredAt([unanimous])).toBeCloseTo(big >= 0.01 ? big * 1000 : 0, 9);
     }
   });
 
@@ -121,20 +127,86 @@ describe("judged points", () => {
     });
   });
 
-  it("treats all-tied judged pairs as non-informative while keeping split or unjudged pairs open", () => {
-    const allValid: Paired = {
-      task: "t-tie",
+  it("scopes judgedOpen strictly to pure-prose pairs while closing saturated code-objective pairs", () => {
+    const pureProse: Paired = {
+      task: "t-prose",
+      fresh: [true],
+      old: [true],
+    };
+    const tied = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [vote(0, 0)] } };
+    const missingVote = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [] } };
+    const split = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [vote(0.5, 0)] } };
+    const holisticSplit = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [vote(0, -1)] } };
+    const unanimous = { ...pureProse, judged: { weights: { code: 0, judge: 1 }, votes: [vote(1, 1)] } };
+    const cancelling = {
+      ...pureProse,
+      fresh: [true, true],
+      old: [true, true],
+      judged: { weights: { code: 0, judge: 1 }, votes: [vote(1, 1), vote(-1, -1)] },
+    };
+    expect(informative(tied, "old", new Set())).toBe(false);
+    expect(informative(missingVote, "old", new Set())).toBe(true);
+    expect(informative(split, "old", new Set())).toBe(false);
+    expect(informative(holisticSplit, "old", new Set())).toBe(false);
+    expect(informative(unanimous, "old", new Set())).toBe(true);
+    expect(informative(cancelling, "old", new Set())).toBe(false);
+
+    const saturatedCode: Paired = {
+      task: "t-code",
       fresh: [true],
       old: [true],
       objective: { direction: "higher", scale: "unit", fresh: [0.8], old: [0.8] },
+      judged: { weights: { code: 1, judge: 1 }, votes: [vote(1, 1)] },
     };
-    const tied = { ...allValid, judged: { weights: { code: 9, judge: 1 }, votes: [vote(0, 0)] } };
-    const missingVote = { ...allValid, judged: { weights: { code: 9, judge: 1 }, votes: [] } };
-    const split = { ...allValid, judged: { weights: { code: 9, judge: 1 }, votes: [vote(0.5, 0)] } };
-    const holisticSplit = { ...allValid, judged: { weights: { code: 9, judge: 1 }, votes: [vote(0, -1)] } };
-    expect(informative(tied, "old", new Set(), new Map([["t-tie", 0.8]]))).toBe(false);
-    expect(informative(missingVote, "old", new Set(), new Map([["t-tie", 0.8]]))).toBe(true);
-    expect(informative(split, "old", new Set(), new Map([["t-tie", 0.8]]))).toBe(true);
-    expect(informative(holisticSplit, "old", new Set(), new Map([["t-tie", 0.8]]))).toBe(true);
+    expect(informative(saturatedCode, "old", new Set(), new Map([["t-code", 0.8]]))).toBe(false);
+
+    const tb: JudgeWeights = { code: 1, judge: 1, tieBreak: true };
+    const tbPair = (
+      fresh: boolean[],
+      old: boolean[],
+      f: (number | null)[],
+      o: (number | null)[],
+      votes: Vote[] = [],
+    ): Paired => ({
+      task: "t-tb",
+      fresh,
+      old,
+      objective: { direction: "higher", scale: "unit", fresh: f, old: o },
+      judged: { weights: tb, votes },
+    });
+    expect(needsTieBreak(saturatedCode)).toBe(false);
+    expect(needsTieBreak(tbPair([false], [false], [null], [null]))).toBe(false);
+    expect(needsTieBreak(tbPair([true], [false], [0.8], [null]))).toBe(false);
+    expect(needsTieBreak(tbPair([true], [true], [0.8], [0.5]))).toBe(false);
+    expect(needsTieBreak(tbPair([true], [true], [0.8], [0.8]))).toBe(true);
+    expect(judgedGain(tb, 0.2, vote(-1, -1))).toBe(0.2);
+    expect(judgedGain(tb, 0, vote(-1, -1))).toBe(-JUDGE_STEP);
+    expect(
+      informative(tbPair([true], [true], [0.8], [0.8], []), "old", new Set(), new Map([["t-tb", 0.8]])),
+    ).toBe(true);
+    expect(
+      informative(
+        tbPair([true], [true], [0.8], [0.8], [vote(0, 0)]),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.8]]),
+      ),
+    ).toBe(false);
+    expect(
+      informative(
+        tbPair([true], [true], [0.8], [0.8], [vote(0, 1)]),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.8]]),
+      ),
+    ).toBe(false);
+    expect(
+      informative(
+        tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.8]]),
+      ),
+    ).toBe(true);
   });
 });

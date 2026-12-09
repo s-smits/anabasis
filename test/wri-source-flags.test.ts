@@ -1,5 +1,3 @@
-// `runs source` says how each launch's flags and login moved from the launch before, and never a
-// path, an env file's name or a login.
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

@@ -6,8 +6,9 @@ import { textOr } from "#src/meta/text.ts";
 import { pathsUnder } from "./open.ts";
 
 const MACOS_HOST_ROOT =
-  /(?:^|[\s"'=:(]|-[IL])(\/(?:Users|opt\/homebrew|usr\/local\/Cellar|Library|Applications|Volumes|System|var\/folders|private\/(?:var|tmp))\/)/u;
-const PORTABILITY_GUARD = /\b(?:uname|OSTYPE|Darwin)\b|\[\s*-[defx]\s+/u;
+  /(?:^|[\s"'=:(]|-[IL])(\/(?:Users|opt\/homebrew|usr\/local\/Cellar|Library|Applications|Volumes|System|var\/folders|private\/(?:var|tmp))\/[^\s"'`:;)]*)/gu;
+const OS_GUARD = /\b(?:uname|OSTYPE|Darwin)\b/u;
+const PATH_GUARD = /\[\s*-[defx]\s+["']?(\/[^\s"'\]]+)/gu;
 
 export const UNAME_PLACES = new Map([
   ["Linux x86_64", "linux-x64"],
@@ -101,9 +102,12 @@ function foreignEnv(full: string, place: Place): string | null {
   const syntax = bashSyntaxFault(full);
   if (syntax !== null || place.mac) return syntax;
   const active = readFileSync(full, "utf8").split("\n").map(stripShellComment).join("\n");
-  return !PORTABILITY_GUARD.test(active) && MACOS_HOST_ROOT.test(active)
-    ? "references a macOS host path"
-    : null;
+  if (OS_GUARD.test(active)) return null;
+  const guarded = [...active.matchAll(PATH_GUARD)].map((match) => (match[1] ?? "").replace(/\/+$/u, ""));
+  const unguarded = [...active.matchAll(MACOS_HOST_ROOT)]
+    .map((match) => (match[1] ?? "").replace(/\/+$/u, ""))
+    .some((path) => !guarded.some((root) => path === root || path.startsWith(`${root}/`)));
+  return unguarded ? "references a macOS host path" : null;
 }
 
 export function foreignHead(head: Buffer, place: Place = CONTAINER): string | null {

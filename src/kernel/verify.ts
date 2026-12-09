@@ -136,7 +136,7 @@ export const OBJECTIVE: BriefTruthCheck = {
 export const HOST_TOOLS_FILE = "host-tools.json";
 
 interface ResolvedVerifierTool {
-  readonly kind: "pack" | "host";
+  readonly kind: "pack" | "draft" | "host";
   readonly path: string;
   readonly sha256: string;
 }
@@ -233,7 +233,7 @@ export function resolveVerifierTool(
     packBin ?? (lookup.manifest.tools.has(name) ? Bun.which(name, { PATH: lookup.hostPath }) : null);
   if (bin === null) return null;
   return {
-    kind: packBin !== null && !lookup.manifest.draft ? "pack" : "host",
+    kind: packBin === null ? "host" : lookup.manifest.draft ? "draft" : "pack",
     path: bin,
     sha256: sha256OfFile(realpathSync(bin)),
   };

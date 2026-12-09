@@ -309,6 +309,28 @@ describe("control tallies, faults, and instruments", () => {
     const engOk = await reading({ ...sound, brief: engObj, verify: weighed, found: () => "pack" });
     expect(engOk.checks.at(-1)).toMatchObject({ id: "objective", instrument: "ngspice", missing: [] });
     expect(authoredFaults(engOk.checks, new Set(["span"]))).toEqual([]);
+    const draftEng = await reading({ ...sound, brief: engObj, verify: weighed, found: () => "draft" });
+    expect(draftEng.checks.at(-1)).toMatchObject({
+      id: "objective",
+      instrument: "draft:ngspice",
+      missing: [],
+    });
+    expect(authoredFaults(draftEng.checks, new Set(["mass", "span"]))).toEqual([
+      matching(/objective runs Examiner-staged ngspice.*--admit objective/u),
+    ]);
+    expect(authoredFaults(draftEng.checks, new Set(["mass", "span", "objective"]))).toEqual([]);
+    expect(
+      unadmitted([
+        {
+          at: "2026-10-12T00:00:00.000Z",
+          kind: "checker.read",
+          data: {
+            rows: draftEng.checks.map(({ id, instrument }) => ({ id, instrument })),
+            admitted: ["mass", "span"],
+          },
+        },
+      ]),
+    ).toEqual(["objective"]);
 
     let n = 0;
     const drifting: Verifier = async (t, a) => {

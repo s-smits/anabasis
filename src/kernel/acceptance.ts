@@ -25,7 +25,10 @@ import {
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
 export const AUTHOR = "author";
+export const DRAFT_TOOL = "draft:";
 export const JUDGE = "judge";
+export const isAuthoredInstrument = (instrument: string): boolean =>
+  instrument === AUTHOR || instrument.startsWith(DRAFT_TOOL);
 
 export interface Control {
   readonly taskId: string;
@@ -44,7 +47,7 @@ interface Idle {
   readonly verdict: Verdict;
 }
 
-export type ToolAvailability = boolean | "pack" | "host";
+export type ToolAvailability = boolean | "pack" | "draft" | "host";
 
 interface CheckReading {
   readonly id: string;
@@ -308,10 +311,14 @@ function acceptance(
   found: (toolId: string) => ToolAvailability,
 ): { readonly checks: readonly CheckReading[]; readonly faults: readonly string[] } {
   const graded = runs.map(({ task, verdicts: [verdict] }) => ({ task, verdict }));
-  const toolInfo = (tools: readonly string[]) => ({
-    instrument: tools.filter((tool) => found(tool) === true || found(tool) === "pack").join(", ") || AUTHOR,
-    missing: tools.filter((tool) => found(tool) === false),
-  });
+  const toolInfo = (tools: readonly string[]) => {
+    const pack = tools.filter((tool) => found(tool) === true || found(tool) === "pack");
+    const staged = tools.filter((tool) => found(tool) === "draft");
+    return {
+      instrument: pack.join(", ") || staged.map((tool) => `${DRAFT_TOOL}${tool}`).join(", ") || AUTHOR,
+      missing: tools.filter((tool) => found(tool) === false),
+    };
+  };
   const applicable = new Map(
     [...byId.values()].map((task) => [
       task.taskId,
@@ -438,8 +445,10 @@ export async function readChecker(given: Read) {
 export function authoredFaults(checks: readonly CheckReading[], admitted: ReadonlySet<string>): string[] {
   return checks.flatMap(({ id, instrument }) => [
     ...when(
-      instrument === AUTHOR && !admitted.has(id),
-      `${id} is decided by its author's own computation and no installed instrument: it stands on the operator's word alone (--admit ${id})`,
+      isAuthoredInstrument(instrument) && !admitted.has(id),
+      instrument === AUTHOR
+        ? `${id} is decided by its author's own computation and no installed instrument: it stands on the operator's word alone (--admit ${id})`
+        : `${id} runs Examiner-staged ${instrument.slice(DRAFT_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`,
     ),
     ...when(
       instrument === JUDGE && !admitted.has(id),
@@ -455,10 +464,10 @@ export function unadmitted(
 ): string[] {
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
   const kept = new Set(admitted ?? (Array.isArray(reading?.admitted) ? reading.admitted : []));
-  const want = scope === "judge" ? JUDGE : AUTHOR;
+  const matches = scope === "judge" ? (value: string) => value === JUDGE : isAuthoredInstrument;
   return (Array.isArray(reading?.rows) ? reading.rows : []).flatMap((row) => {
     const { id, instrument } = asRecord(row) ?? {};
-    return isString(id) && instrument === want && !kept.has(id) ? [id] : [];
+    return isString(id) && isString(instrument) && matches(instrument) && !kept.has(id) ? [id] : [];
   });
 }
 

@@ -727,8 +727,15 @@ describe.concurrent("staging and offline reading", () => {
     writeFileSync(join(libDir, "factor.txt"), "6\n");
     const customOk = await draftReading(customDir, customDraft, 2, home);
     expect(customOk.faults).toEqual([]);
-    // Rule 10: Examiner-installed tools cannot bypass operator admission (`authoredFaults` stays 1).
-    expect(authoredFaults(customOk.read?.reading.checks ?? [], new Set())).toHaveLength(1);
+    expect(customOk.read?.reading.checks.map(({ id, instrument }) => [id, instrument])).toEqual([
+      ["check-product", "draft:scale-engine"],
+    ]);
+    const customFaults = authoredFaults(customOk.read?.reading.checks ?? [], new Set());
+    expect(customFaults).toHaveLength(1);
+    expect(customFaults[0]).toMatch(
+      /check-product runs Examiner-staged scale-engine.*--admit check-product/u,
+    );
+    expect(authoredFaults(customOk.read?.reading.checks ?? [], new Set(["check-product"]))).toEqual([]);
     rmSync(home, { recursive: true, force: true });
     // After `home` is gone, the frozen staged bundle still runs offline and pins the installed executable directly.
     const frozen = stageExam(customDir, customDraft);

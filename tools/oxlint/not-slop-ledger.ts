@@ -1,32 +1,15 @@
-/**
- * The not-slop ledger: every slop finding a reader looked at and answered no, with the reason. The
- * slop cleaner is heuristic, so a site is answered once and every reader of the findings (`bun run
- * lint`, `bun run simplify`, the pre-commit slop report) drops what the ledger lists. One ledger
- * answers both the per-file rules and the whole-tree scans, whose copied blocks span two files; an
- * inline `oxlint-disable` would survive an edit to the line it excuses. Tab-separated with one
- * sorted row per answer, so `.gitattributes` merges it by union; `bun run not-slop` writes and
- * prunes it.
- */
 import { boundText } from "../../src/meta/bounded-text.ts";
 import { sha256 } from "../../src/meta/digest.ts";
 import { compareCodeUnits } from "../../src/meta/stable-json.ts";
 import { PLUGINS } from "./plugins.ts";
 
 export const NOT_SLOP_LEDGER = "tools/oxlint/not-slop.tsv";
-
-const COLUMNS = ["id", "rule", "path", "answered", "reason", "excerpt"] as const;
-
 export const TREE_RULE_PREFIX = "tree/";
 
-/** Words a reason needs before it is one: "fine" and "not slop" say nothing a reviewer can check. */
+const COLUMNS = ["id", "rule", "path", "answered", "reason", "excerpt"] as const;
 const REASON_WORDS = 3;
-
 const EXCERPT_BYTES = 100;
-
 const ID = /^[0-9a-f]{12}$/u;
-
-/** The rule that keeps this ledger the only store for a slop answer: answering it here would
- *  reopen the other store. */
 const INLINE_ANSWER_RULE = "ana/no-inline-slop-answer";
 const NO_COMMENTS_RULE = "ana/no-comments";
 
@@ -51,8 +34,6 @@ export interface Ledger {
 
 const collapsed = (text: string): string => text.replaceAll(/\s+/gu, " ").trim();
 
-/** One order whatever order a scan found the places in and whatever the host's locale, so an id is
- *  the same on every host. */
 const ordered = (places: readonly Place[]): Place[] =>
   places.toSorted(
     (left, right) => compareCodeUnits(left.path, right.path) || compareCodeUnits(left.text, right.text),
@@ -63,14 +44,15 @@ export function siteId(rule: string, places: readonly Place[]): string {
   return sha256([rule, ...parts].join("\0")).slice(0, 12);
 }
 
-export function siteExcerpt(places: readonly Place[]): string {
-  const text = collapsed(
-    ordered(places)
-      .map((place) => place.text)
-      .join(" "),
-  );
-  return boundText(text, EXCERPT_BYTES).shown;
-}
+export const siteExcerpt = (places: readonly Place[]): string =>
+  boundText(
+    collapsed(
+      ordered(places)
+        .map((place) => place.text)
+        .join(" "),
+    ),
+    EXCERPT_BYTES,
+  ).shown;
 
 export function unanswerable(rule: string): string | null {
   if (rule.startsWith(TREE_RULE_PREFIX)) return null;
@@ -143,19 +125,17 @@ export async function ledgerOnDisk(root = "."): Promise<Ledger> {
   return readLedger((await file.exists()) ? await file.text() : "");
 }
 
-export function staleLedgerProblems(
+export const staleLedgerProblems = (
   ledger: Ledger,
   seen: ReadonlySet<string>,
   include: (answer: Answer) => boolean,
-): string[] {
-  return [
-    ...ledger.unread.map((problem) => `${NOT_SLOP_LEDGER}: ${problem}`),
-    ...ledger.answers.flatMap((answer) =>
-      include(answer) && !seen.has(answer.id)
-        ? [
-            `${NOT_SLOP_LEDGER}: ${answer.id} ${answer.rule} ${answer.path}: no finding has this id any more; bun run not-slop -- prune`,
-          ]
-        : [],
-    ),
-  ];
-}
+): string[] => [
+  ...ledger.unread.map((problem) => `${NOT_SLOP_LEDGER}: ${problem}`),
+  ...ledger.answers.flatMap((answer) =>
+    include(answer) && !seen.has(answer.id)
+      ? [
+          `${NOT_SLOP_LEDGER}: ${answer.id} ${answer.rule} ${answer.path}: no finding has this id any more; bun run not-slop -- prune`,
+        ]
+      : [],
+  ),
+];

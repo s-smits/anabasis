@@ -1,15 +1,3 @@
-/**
- * Divides a stack at a pull request and, once it has merged, moves what stands above onto the
- * trunk, so a stack can land in parts. `land --merge` leaves those above holding the old trunk, and
- * a rebase can need commits redone by hand and loses their passes. So each commit above the merged
- * head is copied with only its parents changed (same tree, author, dates and message, written as
- * objects, touching no worktree), keeping the trees `contentKey` (`tools/runtime/gate.ts`)
- * remembers a pass by. A trunk whose tree moved past the merged head is refused. Without `--yes`
- * nothing moves; on a pull request still open the copy runs against a throwaway merge commit.
- * Members are read from the chain of bases, so a second run finishes what a first could not.
- *
- *   bun run split -- <pull request> [--yes]
- */
 import { repoRoot } from "../../src/meta/git.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
@@ -27,7 +15,7 @@ import {
   stackHolding,
   trunkOf,
 } from "./pulls.ts";
-import { leasedPush } from "./restack.ts";
+import { leasedPush } from "./landing.ts";
 
 const USAGE = "usage: bun run split -- <pull request> [--yes]";
 
@@ -37,13 +25,12 @@ interface Cut {
   readonly headRefOid: string;
 }
 
-/** Latin-1 reads each byte as one character and writes it back, so a name or message in another
- *  encoding survives, where UTF-8 text would replace what it cannot read. */
 function copies(root: string, commits: readonly string[], from: string, onto: string): Map<string, string> {
   const copied = new Map([[from, onto]]);
   for (const commit of commits) {
-    const { stdout } = runSync(["git", "cat-file", "commit", commit], { cwd: root });
-    const raw = Buffer.from(stdout).toString("latin1");
+    const raw = Buffer.from(runSync(["git", "cat-file", "commit", commit], { cwd: root }).stdout).toString(
+      "latin1",
+    );
     const end = raw.indexOf("\n\n");
     const parents = raw
       .slice(0, end)
@@ -57,9 +44,6 @@ function copies(root: string, commits: readonly string[], from: string, onto: st
   return copied;
 }
 
-/** Makes `members` one native stack on `base`, bottom first, dissolving the native stack that holds
- *  the bottom first; a lone pull request needs none. Members come from the chain of bases, which no
- *  step here moves, so a run cut short is finished by the next. */
 function relink(root: string, members: readonly Pull[], base: string): void {
   const [bottom] = members;
   if (bottom === undefined) return;
@@ -72,19 +56,6 @@ function relink(root: string, members: readonly Pull[], base: string): void {
   console.log(`Linked ${numbers.map((number) => `#${number}`).join(" ")} on ${base}.`);
 }
 
-function divide(root: string, number: number): void {
-  const open = openPulls(root);
-  const cut = open.find((pull) => pull.number === number);
-  const above = cut === undefined ? [] : chainAbove(open, cut);
-  if (cut === undefined || above.length === 0) {
-    throw new Error(`no open pull request is based on #${String(number)}'s head.`);
-  }
-  relink(root, [...beneath(open, cut), cut], trunkOf(root));
-  relink(root, above, cut.headRefName);
-}
-
-/** Prints the copy, and with `yes` pushes it; a refused push throws Git's own text, so the operator
- *  sees which lease failed. */
 function split(root: string, number: number, yes: boolean): void {
   const {
     state,
@@ -94,7 +65,14 @@ function split(root: string, number: number, yes: boolean): void {
     ghOrThrow(root, ["pr", "view", String(number), "--json", "state,headRefName,headRefOid"]),
   );
   if (yes && state === "OPEN") {
-    divide(root, number);
+    const open = openPulls(root);
+    const cut = open.find((pull) => pull.number === number);
+    const above = cut === undefined ? [] : chainAbove(open, cut);
+    if (cut === undefined || above.length === 0) {
+      throw new Error(`no open pull request is based on #${String(number)}'s head.`);
+    }
+    relink(root, [...beneath(open, cut), cut], trunkOf(root));
+    relink(root, above, cut.headRefName);
     return;
   }
   const merged = state === "MERGED";
@@ -112,8 +90,7 @@ function split(root: string, number: number, yes: boolean): void {
     : git(root, ["commit-tree", `${head}^{tree}`, "-p", trunkHead, "-p", head, "-m", "the merge to come"]);
   if (!gitSays(root, ["diff", "--quiet", onto, head])) {
     throw new Error(
-      `${trunk} at ${short(onto)} holds another tree than #${String(number)}'s head, so a copy would keep no pass. ` +
-        `Replay these by hand (stack-pr, section 8).`,
+      `${trunk} at ${short(onto)} holds another tree than #${String(number)}'s head, so a copy would keep no pass. Replay these by hand (stack-pr, section 8).`,
     );
   }
   const range = [...holding.map((pull) => pull.headRefOid), "--not", head, onto];
@@ -143,22 +120,22 @@ function split(root: string, number: number, yes: boolean): void {
   console.log("bun run land -- <top> --sanitize shows the passes again on the new heads.");
 }
 
-function main(argv: readonly string[]): number {
-  const parsed = argsOr(argv, USAGE, { yes: { type: "boolean", default: false } });
-  if (parsed === null) return 2;
-  const { values, positionals } = parsed;
-  const number = Number(positionals[0]);
-  if (positionals.length !== 1 || !Number.isInteger(number) || number <= 0) {
-    console.error(USAGE);
-    return 2;
-  }
-  try {
-    split(repoRoot(), number, values.yes);
-    return 0;
-  } catch (error) {
-    console.error(`split: ${errorMessage(error)}`);
-    return 1;
+if (import.meta.main) {
+  const parsed = argsOr(Bun.argv.slice(2), USAGE, { yes: { type: "boolean", default: false } });
+  if (parsed === null) runtimeProcess.exit(2);
+  else {
+    const number = Number(parsed.positionals[0]);
+    if (parsed.positionals.length !== 1 || !Number.isInteger(number) || number <= 0) {
+      console.error(USAGE);
+      runtimeProcess.exit(2);
+    } else {
+      try {
+        split(repoRoot(), number, parsed.values.yes);
+        runtimeProcess.exit(0);
+      } catch (error) {
+        console.error(`split: ${errorMessage(error)}`);
+        runtimeProcess.exit(1);
+      }
+    }
   }
 }
-
-if (import.meta.main) runtimeProcess.exit(main(Bun.argv.slice(2)));

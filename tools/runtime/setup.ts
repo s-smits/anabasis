@@ -16,7 +16,6 @@ export type WallStatus =
   | "apparmor-restricted"
   | "unsupported"
   | "passed";
-type HooksStatus = "enabled" | "unset";
 type BinaryStatus = "ok" | "missing";
 
 export interface SetupProbe {
@@ -24,7 +23,7 @@ export interface SetupProbe {
   readonly bunPin: string | null;
   readonly wall: WallStatus;
   readonly deps: BinaryStatus;
-  readonly hooks: HooksStatus;
+  readonly hooks: "enabled" | "unset";
   readonly envFile: BinaryStatus;
   readonly claudeOAuth: readonly string[];
   readonly codexAuth: CodexAuthState;
@@ -44,11 +43,6 @@ interface SetupReport {
   readonly ready: boolean;
   readonly rows: readonly SetupRow[];
   readonly actions: readonly string[];
-}
-
-interface InputStep {
-  readonly buffer: string;
-  readonly outcome: "continue" | "submit" | "cancel";
 }
 
 const REPO_ROOT = join(import.meta.dir, "../..");
@@ -92,30 +86,29 @@ export function readBunPin(root: string): string | null {
     const manifest = asRecord(capturedJsonParse(readFileSync(join(root, "package.json"), "utf8")));
     const manager = manifest?.packageManager;
     const engine = asRecord(manifest?.engines)?.bun;
-    if (!isString(manager) || !isString(engine) || manager !== `bun@${engine}`) return null;
-    return engine;
+    return isString(manager) && isString(engine) && manager === `bun@${engine}` ? engine : null;
   } catch {
     return null;
   }
 }
 
-export function cleanPastedToken(raw: string): string {
-  return Array.from(raw.replaceAll("\u001B[200~", "").replaceAll("\u001B[201~", ""))
+export const cleanPastedToken = (raw: string): string =>
+  Array.from(raw.replaceAll("\u001B[200~", "").replaceAll("\u001B[201~", ""))
     .filter((ch) => {
       const code = ch.codePointAt(0) ?? 0;
       return code > 32 && code !== 127 && !/\s/u.test(ch);
     })
     .join("");
-}
 
-export function feedHiddenInput(buffer: string, chunk: string): InputStep {
+export function feedHiddenInput(
+  buffer: string,
+  chunk: string,
+): { readonly buffer: string; readonly outcome: "continue" | "submit" | "cancel" } {
   if (chunk.includes("\u0003") || chunk.includes("\u0004")) return { buffer, outcome: "cancel" };
   if (chunk === "\r" || chunk === "\n") return { buffer: cleanPastedToken(buffer), outcome: "submit" };
-  const stripped = chunk.replaceAll("\u001B[200~", "").replaceAll("\u001B[201~", "");
   let next = buffer;
-  for (const ch of stripped) {
-    if (ch === "\u007F" || ch === "\b") next = next.slice(0, -1);
-    else next += ch;
+  for (const ch of chunk.replaceAll("\u001B[200~", "").replaceAll("\u001B[201~", "")) {
+    next = ch === "\u007F" || ch === "\b" ? next.slice(0, -1) : next + ch;
   }
   return { buffer: next, outcome: "continue" };
 }
@@ -124,17 +117,13 @@ export function upsertEnvValue(existing: string, key: string, value: string): st
   const eol = existing.includes("\r\n") ? "\r\n" : "\n";
   const escaped = key.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
   const pattern = new RegExp(String.raw`^\s*(?:export\s+)?${escaped}=`, "u");
-  const lines = existing.split(/\r?\n/u);
   let replaced = false;
   const kept: string[] = [];
-  for (const line of lines) {
-    if (pattern.test(line)) {
-      if (!replaced) {
-        kept.push(`${key}=${value}`);
-        replaced = true;
-      }
-    } else {
-      kept.push(line);
+  for (const line of existing.split(/\r?\n/u)) {
+    if (!pattern.test(line)) kept.push(line);
+    else if (!replaced) {
+      kept.push(`${key}=${value}`);
+      replaced = true;
     }
   }
   if (replaced) return kept.join(eol);
@@ -147,10 +136,9 @@ export function tokenCommandRefusal(terminal: "tty" | "non-tty", env: Env): stri
   if (marker !== undefined) {
     return `refused under ${marker}: run \`bun run setup --token\` in your own terminal so the token never enters a session transcript`;
   }
-  if (terminal === "non-tty") {
-    return "refused without an interactive terminal: run `bun run setup --token` directly in your own terminal";
-  }
-  return null;
+  return terminal === "non-tty"
+    ? "refused without an interactive terminal: run `bun run setup --token` directly in your own terminal"
+    : null;
 }
 
 export function assessSetup(probe: SetupProbe): SetupReport {
@@ -161,7 +149,10 @@ export function assessSetup(probe: SetupProbe): SetupReport {
   const hasCodex = probe.codexAuth === "ready" || probe.codexAuth === "expired";
   const hasAnyCredential =
     hasClaude || hasCodex || probe.anthropicApiKey === "ok" || probe.openrouterApiKey === "ok";
-
+  const apiKeys = [
+    ...(probe.anthropicApiKey === "ok" ? ["ANTHROPIC_API_KEY"] : []),
+    ...(probe.openrouterApiKey === "ok" ? ["OPENROUTER_API_KEY"] : []),
+  ];
   const rows: SetupRow[] = [
     {
       component: "Bun",
@@ -173,11 +164,7 @@ export function assessSetup(probe: SetupProbe): SetupReport {
             ? `${probe.bunVersion} (matches pin)`
             : `${probe.bunVersion} (pin is ${probe.bunPin})`,
     },
-    {
-      component: "OS wall",
-      state: wallOk ? "ok" : "missing",
-      detail: WALL_DETAIL[probe.wall],
-    },
+    { component: "OS wall", state: wallOk ? "ok" : "missing", detail: WALL_DETAIL[probe.wall] },
     {
       component: "Dependencies",
       state: depsOk ? "ok" : "missing",
@@ -200,15 +187,12 @@ export function assessSetup(probe: SetupProbe): SetupReport {
         ? `set (${probe.claudeOAuth.join(", ")}); verify with \`bun run runs usage\``
         : "unset (run `bun run setup --token` in your terminal)",
     },
-    {
-      component: "Codex login",
-      state: hasCodex ? "ok" : "optional",
-      detail: CODEX_DETAIL[probe.codexAuth],
-    },
+    { component: "Codex login", state: hasCodex ? "ok" : "optional", detail: CODEX_DETAIL[probe.codexAuth] },
     {
       component: "API keys",
-      state: probe.anthropicApiKey === "ok" || probe.openrouterApiKey === "ok" ? "ok" : "optional",
-      detail: apiKeysDetail(probe.anthropicApiKey, probe.openrouterApiKey),
+      state: apiKeys.length > 0 ? "ok" : "optional",
+      detail:
+        apiKeys.length > 0 ? `set (${apiKeys.join(", ")})` : "unset (ANTHROPIC_API_KEY, OPENROUTER_API_KEY)",
     },
     {
       component: "Tools",
@@ -216,24 +200,19 @@ export function assessSetup(probe: SetupProbe): SetupReport {
       detail: `rg: ${probe.rg}, python3: ${probe.python3}`,
     },
   ];
-
-  const actions: string[] = [];
-  if (!bunOk && probe.bunPin !== null) {
-    actions.push(`Install pinned Bun: curl -fsSL https://bun.com/install | bash -s "bun-v${probe.bunPin}"`);
-  }
-  if (probe.wall === "missing-bwrap") {
-    actions.push("Install bubblewrap: sudo apt-get install -y bubblewrap");
-  }
-  if (probe.wall === "apparmor-restricted") {
-    actions.push("Allow unprivileged userns: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
-  }
-  if (!depsOk || probe.hooks === "unset" || probe.envFile === "missing") {
-    actions.push("Apply local setup and test OS wall: bun run setup --apply");
-  }
-  if (!hasAnyCredential) {
-    actions.push("Configure a Claude login in your terminal: bun run setup --token");
-  }
-
+  const actions: string[] = [
+    ...(!bunOk && probe.bunPin !== null
+      ? [`Install pinned Bun: curl -fsSL https://bun.com/install | bash -s "bun-v${probe.bunPin}"`]
+      : []),
+    ...(probe.wall === "missing-bwrap" ? ["Install bubblewrap: sudo apt-get install -y bubblewrap"] : []),
+    ...(probe.wall === "apparmor-restricted"
+      ? ["Allow unprivileged userns: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"]
+      : []),
+    ...(!depsOk || probe.hooks === "unset" || probe.envFile === "missing"
+      ? ["Apply local setup and test OS wall: bun run setup --apply"]
+      : []),
+    ...(hasAnyCredential ? [] : ["Configure a Claude login in your terminal: bun run setup --token"]),
+  ];
   return { ready: bunOk && wallOk && depsOk && hasAnyCredential, rows, actions };
 }
 
@@ -248,8 +227,11 @@ export function formatReport(report: SetupReport): string {
       'Ready. Follow README.md ("Run it") to start a --dry-run campaign in a dedicated worktree.',
     );
   } else {
-    const heading = report.ready ? "Ready (recommended next):" : "Next:";
-    lines.push("", heading, ...report.actions.map((action) => `  - ${action}`));
+    lines.push(
+      "",
+      report.ready ? "Ready (recommended next):" : "Next:",
+      ...report.actions.map((action) => `  - ${action}`),
+    );
   }
   return lines.join("\n");
 }
@@ -265,20 +247,11 @@ export function ensureEnvFile(root: string): string {
 
 export function writeEnvFileAtomic(root: string, key: string, value: string): string {
   const target = ensureEnvFile(root);
-  const updated = upsertEnvValue(readFileSync(target, "utf8"), key, value);
   const temp = join(root, `.env.tmp.${String(runtimeProcess.pid)}`);
-  writeFileSync(temp, updated, { mode: 0o600 });
+  writeFileSync(temp, upsertEnvValue(readFileSync(target, "utf8"), key, value), { mode: 0o600 });
   chmodSync(temp, 0o600);
   renameSync(temp, target);
   return target;
-}
-
-function apiKeysDetail(anthropic: BinaryStatus, openrouter: BinaryStatus): string {
-  const set = [
-    ...(anthropic === "ok" ? ["ANTHROPIC_API_KEY"] : []),
-    ...(openrouter === "ok" ? ["OPENROUTER_API_KEY"] : []),
-  ];
-  return set.length > 0 ? `set (${set.join(", ")})` : "unset (ANTHROPIC_API_KEY, OPENROUTER_API_KEY)";
 }
 
 function probeSandbox(platform: string, wallCheck: "untested" | "passed"): WallStatus {
@@ -286,22 +259,15 @@ function probeSandbox(platform: string, wallCheck: "untested" | "passed"): WallS
   if (platform === "darwin") return "darwin";
   if (platform !== "linux") return "unsupported";
   if (Bun.which("bwrap") === null) return "missing-bwrap";
-  const apparmor = zeroExitText(runSync(["sysctl", "-n", "kernel.apparmor_restrict_unprivileged_userns"]));
-  return apparmor === "1" ? "apparmor-restricted" : "linux-ready";
-}
-
-function claudeKeysIn(env: Env): string[] {
-  const numbered = Object.entries(env)
-    .flatMap(([key, value]) => (hasText(value) && NUMBERED_CLAUDE_TOKEN.test(key) ? [key] : []))
-    .toSorted();
-  return hasText(env[CLAUDE_TOKEN]) ? [CLAUDE_TOKEN, ...numbered] : numbered;
+  return zeroExitText(runSync(["sysctl", "-n", "kernel.apparmor_restrict_unprivileged_userns"])) === "1"
+    ? "apparmor-restricted"
+    : "linux-ready";
 }
 
 async function probeDeps(root: string): Promise<BinaryStatus> {
   if (!existsSync(join(root, "node_modules"))) return "missing";
   try {
-    const { claudeExecutable } = await import("../../src/agent/backends/claude.ts");
-    claudeExecutable();
+    (await import("../../src/agent/backends/claude.ts")).claudeExecutable();
     return "ok";
   } catch {
     return "missing";
@@ -309,7 +275,10 @@ async function probeDeps(root: string): Promise<BinaryStatus> {
 }
 
 async function probeLocal(root: string, wallCheck: "untested" | "passed"): Promise<SetupProbe> {
-  const env = runtimeProcess.env;
+  const { env } = runtimeProcess;
+  const numbered = Object.entries(env)
+    .flatMap(([key, value]) => (hasText(value) && NUMBERED_CLAUDE_TOKEN.test(key) ? [key] : []))
+    .toSorted();
   return {
     bunVersion: Bun.version,
     bunPin: readBunPin(root),
@@ -317,7 +286,7 @@ async function probeLocal(root: string, wallCheck: "untested" | "passed"): Promi
     deps: await probeDeps(root),
     hooks: gitMaybe(root, "config", "core.hooksPath") === ".githooks" ? "enabled" : "unset",
     envFile: existsSync(join(root, ".env")) ? "ok" : "missing",
-    claudeOAuth: claudeKeysIn(env),
+    claudeOAuth: hasText(env[CLAUDE_TOKEN]) ? [CLAUDE_TOKEN, ...numbered] : numbered,
     codexAuth: codexAuthStatus(),
     anthropicApiKey: hasText(env.ANTHROPIC_API_KEY) ? "ok" : "missing",
     openrouterApiKey: hasText(env.OPENROUTER_API_KEY) ? "ok" : "missing",
@@ -326,15 +295,8 @@ async function probeLocal(root: string, wallCheck: "untested" | "passed"): Promi
   };
 }
 
-async function runStep(cmd: readonly string[], root: string, env: Env = runtimeProcess.env): Promise<number> {
-  return await capturedSpawn([...cmd], {
-    cwd: root,
-    env,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  }).exited;
-}
+const runStep = (cmd: readonly string[], root: string, env: Env = runtimeProcess.env): Promise<number> =>
+  capturedSpawn([...cmd], { cwd: root, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited;
 
 async function applyLocal(root: string): Promise<number> {
   const pin = readBunPin(root);
@@ -363,8 +325,7 @@ async function applyLocal(root: string): Promise<number> {
     const code = await runStep(cmd, root, env);
     if (code !== 0) return code;
   }
-  const report = assessSetup(await probeLocal(root, "passed"));
-  console.log(`\n${formatReport(report)}`);
+  console.log(`\n${formatReport(assessSetup(await probeLocal(root, "passed")))}`);
   return 0;
 }
 
@@ -454,6 +415,4 @@ async function main(): Promise<number> {
   return report.ready ? 0 : 1;
 }
 
-if (import.meta.main) {
-  runtimeProcess.exitCode = await main();
-}
+if (import.meta.main) runtimeProcess.exitCode = await main();

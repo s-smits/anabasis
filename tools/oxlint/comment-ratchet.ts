@@ -16,22 +16,18 @@ interface CommentMeta {
   readonly fileRole: "rule" | "other";
 }
 
-interface RatchetRead {
+export const isRuleSourcePath = (relativePath: string): boolean => RULE_SOURCE_PATH.test(relativePath);
+
+export const isExemptComment = ({ value, placement, fileRole }: CommentMeta): boolean =>
+  placement !== "normal" ||
+  SAFETY_MARKER.test(value) ||
+  DIRECTIVE_PREFIX.test(value) ||
+  (fileRole === "rule" && NO_FIX_NOTE.test(value));
+
+export function readCommentRatchet(text: string): {
   readonly entries: Map<string, number>;
   readonly unread: string[];
-}
-
-export function isRuleSourcePath(relativePath: string): boolean {
-  return RULE_SOURCE_PATH.test(relativePath);
-}
-
-export function isExemptComment({ value, placement, fileRole }: CommentMeta): boolean {
-  if (placement !== "normal") return true;
-  if (SAFETY_MARKER.test(value) || DIRECTIVE_PREFIX.test(value)) return true;
-  return fileRole === "rule" && NO_FIX_NOTE.test(value);
-}
-
-export function readCommentRatchet(text: string): RatchetRead {
+} {
   const [header, ...rows] = text.split("\n");
   const entries = new Map<string, number>();
   const unread: string[] = [];
@@ -45,13 +41,11 @@ export function readCommentRatchet(text: string): RatchetRead {
     const count = Number(rawCount);
     if (cells.length !== 2 || path === "" || !/^[1-9]\d*$/u.test(rawCount) || !Number.isSafeInteger(count)) {
       unread.push(`line ${String(index + 2)}: invalid ratchet row "${row}"`);
-      continue;
-    }
-    if (entries.has(path)) {
+    } else if (entries.has(path)) {
       unread.push(`line ${String(index + 2)}: duplicate ratchet path "${path}"`);
-      continue;
+    } else {
+      entries.set(path, count);
     }
-    entries.set(path, count);
   }
   return { entries, unread };
 }
@@ -66,6 +60,5 @@ export function formatCommentRatchet(counts: ReadonlyMap<string, number>): strin
 
 export function loadCommentRatchet(repoRoot: string): ReadonlyMap<string, number> {
   const path = join(repoRoot, COMMENT_RATCHET_FILE);
-  if (!existsSync(path)) return new Map();
-  return readCommentRatchet(readFileSync(path, "utf8")).entries;
+  return existsSync(path) ? readCommentRatchet(readFileSync(path, "utf8")).entries : new Map();
 }

@@ -1,10 +1,3 @@
-/**
- * Reads a campaign's check program offline (Phase C). Every control runs through the checks twice;
- * author-computed checks stay faults until admitted (`--admit`, `--admit-authored`) and judged
- * objective items until `--admit-judge`.
- *
- *   bun tools/eval/accept.ts --name <campaign> [--admit a,b | --admit-authored] [--admit-judge] [--freeze [--despite <why>]]
- */
 import { openingOf } from "#src/campaign/opening.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
 import {
@@ -114,11 +107,15 @@ export async function runAccept(
   }
   const events = read(log);
   const reviewer = openingOf(events)?.seats.reviewer;
-  const admitsJudge = opts.judge === true || [...admitted].some((id) => judgedIds.has(id));
-  if (admitsJudge && hasJudge(contract.objective) && reviewer != null) {
+  if (
+    (opts.judge === true || [...admitted].some((id) => judgedIds.has(id))) &&
+    hasJudge(contract.objective) &&
+    reviewer != null
+  ) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
   }
-  const auditError = opts.freeze === true && (opts.despite?.trim() ?? "") === "" ? unaudited(events) : null;
+  const despite = opts.despite?.trim() ?? "";
+  const auditError = opts.freeze === true && despite === "" ? unaudited(events) : null;
   if (auditError !== null) {
     throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
   }
@@ -137,7 +134,7 @@ export async function runAccept(
     authored: opts.authored === true,
     judge: opts.judge === true,
     freeze: opts.freeze === true,
-    despite: opts.despite?.trim() ?? "",
+    despite,
   });
   const { runs, checks, idle, unformed, rejected } = reading;
   console.log(`${String(runs.length)} controls twice`);
@@ -173,7 +170,10 @@ export async function runAccept(
 async function acceptCommand(args: readonly string[]): Promise<number> {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   return runAccept(await openCampaign(packNamed(values)), {
-    admit: (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),
+    admit: (values.admit ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
     authored: values["admit-authored"],
     judge: values["admit-judge"],
     freeze: values.freeze,

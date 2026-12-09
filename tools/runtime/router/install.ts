@@ -1,14 +1,3 @@
-/**
- * Installs the local Bun router (`~/.local/bin/bun`) and the check-runner bundle
- * (`~/.local/share/ana-runner/`). The router runs the Bun the active worktree pins and routes
- * checks locally or across `ANA_HOSTS` (`run.ts`); one install serves every worktree. It installs
- * by directory rename so running tasks are undisturbed, refreshes only the `INSTALLED` receipt when
- * the bytes already match, backs up unmanaged files as `<path>.before-router-<time>`, and warns
- * where a login shell resolves `bun` elsewhere.
- *
- *   bun tools/runtime/router/install.ts
- */
-import { runtimeProcess } from "#src/meta/process.ts";
 import {
   lstatSync,
   mkdirSync,
@@ -17,14 +6,14 @@ import {
   rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { dirname, join } from "#src/meta/path.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { gitMaybe } from "#src/meta/git.ts";
+import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { dirname, join } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 
 const RECEIPT = "INSTALLED";
 const TREE = join(import.meta.dir, "..", "..", "..");
-/** What the installed runner is made of: this folder, and what `run.ts` bundles from beyond it. */
 export const RUNNER_SOURCE = [
   "tools/runtime/router",
   "tools/runs/host-config.ts",
@@ -33,12 +22,8 @@ export const RUNNER_SOURCE = [
 ];
 
 const say = (line: string): void => console.log(`router: ${line}`);
-
 const present = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-
-function textAt(path: string): string | null {
-  return present(path) ? readFileSync(path, "utf8") : null;
-}
+const textAt = (path: string): string | null => (present(path) ? readFileSync(path, "utf8") : null);
 
 async function payload(): Promise<Map<string, string>> {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, "run.ts")], target: "bun" });
@@ -52,22 +37,7 @@ async function payload(): Promise<Map<string, string>> {
   ]);
 }
 
-function warnOfPath(shim: string): void {
-  const shell = runtimeProcess.env.SHELL ?? "/bin/sh";
-  const found = decodeOutput(runSync([shell, "-lic", "command -v bun"], { timeout: 30_000 }).stdout)
-    .trim()
-    .split("\n")
-    .at(-1);
-  if (found !== shim) {
-    say(
-      `a login shell's bun is ${found ?? "missing"}, not the router: put this last in ${shell}'s startup file`,
-    );
-    say(`  export PATH="$HOME/.local/bin:$PATH"`);
-  }
-}
-
 async function main(): Promise<void> {
-  // The `$HOME` the router itself reads.
   const home = runtimeProcess.env.HOME ?? "";
   if (home === "") throw new Error("HOME is not set, so there is no ~/.local to install into");
   const shim = join(home, ".local", "bin", "bun");
@@ -76,8 +46,10 @@ async function main(): Promise<void> {
   const router = readFileSync(join(import.meta.dir, "bun"), "utf8");
   const ours = present(join(dir, RECEIPT));
   const commit = gitMaybe(TREE, "rev-parse", "HEAD") ?? "an unknown commit";
-  const changed = gitMaybe(TREE, "status", "--porcelain", "--untracked-files=no", "--", ...RUNNER_SOURCE);
-  const dirty = (changed ?? "") === "" ? "" : ", dirty";
+  const dirty =
+    (gitMaybe(TREE, "status", "--porcelain", "--untracked-files=no", "--", ...RUNNER_SOURCE) ?? "") === ""
+      ? ""
+      : ", dirty";
   const stamp = new Date().toISOString().replaceAll(/[-:]/gu, "").replace(/\..*$/u, "");
   const receipt = `${capturedJsonStringify({ commit: `${commit}${dirty}`, tree: TREE, installed: stamp }, null, 2)}\n`;
   if (
@@ -85,8 +57,6 @@ async function main(): Promise<void> {
     textAt(shim) === router &&
     [...files].every(([name, text]) => textAt(join(dir, name)) === text)
   ) {
-    // The bytes match, so the receipt names this commit: else `runs sync` reads a lag no install
-    // clears.
     const next = join(dir, `${RECEIPT}.new-${String(runtimeProcess.pid)}`);
     writeFileSync(next, receipt);
     renameSync(next, join(dir, RECEIPT));
@@ -115,7 +85,17 @@ async function main(): Promise<void> {
     renameSync(next, shim);
     say(`wrote ${shim} and ${dir}, from ${commit}${dirty}`);
   }
-  warnOfPath(shim);
+  const shell = runtimeProcess.env.SHELL ?? "/bin/sh";
+  const found = decodeOutput(runSync([shell, "-lic", "command -v bun"], { timeout: 30_000 }).stdout)
+    .trim()
+    .split("\n")
+    .at(-1);
+  if (found !== shim) {
+    say(
+      `a login shell's bun is ${found ?? "missing"}, not the router: put this last in ${shell}'s startup file`,
+    );
+    say(`  export PATH="$HOME/.local/bin:$PATH"`);
+  }
 }
 
 if (import.meta.main) await main();

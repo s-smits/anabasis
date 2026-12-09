@@ -1,13 +1,14 @@
 import * as ts from "typescript5";
 import manifest from "../../package.json" with { type: "json" };
 import { dirname, join } from "../../src/meta/path.ts";
+import type { TreeFinding } from "./tree-findings.ts";
 
 interface ImportedBinding {
   readonly home: string;
   readonly name: string;
 }
 
-export interface ImportGraph {
+interface ImportGraph {
   readonly prodReaders: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
   readonly testReaders: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
   readonly reexported: ReadonlyMap<string, ReadonlySet<string>>;
@@ -23,20 +24,21 @@ interface MutableImportGraph {
   readonly starTest: Set<string>;
 }
 
-const K = ts.SyntaxKind;
+interface ExportedDecl {
+  readonly name: string;
+  readonly localName: string;
+  readonly node: ts.Identifier;
+  readonly role: "callable" | "other";
+}
 
+const K = ts.SyntaxKind;
 const TEST_PATH =
   /(?:^|\/)(?:test|tests|__tests__|__mocks__|fixtures?)\/|\.(?:test|spec|bun-tests)\.|test-support\./u;
-
-export const OPTED_OUT =
-  /@ts-nocheck|@generated\b|\bauto-?generated\b|\bdo not edit\b|^\/\/\s*vendored from\s+\S/iu;
-
+const OPTED_OUT = /@ts-nocheck|@generated\b|\bauto-?generated\b|\bdo not edit\b|^\/\/\s*vendored from\s+\S/iu;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u;
-
 const ALIASES: readonly (readonly [string, string])[] = Object.entries(manifest.imports).map(
   ([key, target]) => [key.slice(0, -1), target.slice(2, -1)] as const,
 );
-
 const WRAPPER_KINDS = new Set([
   K.ParenthesizedExpression,
   K.AsExpression,
@@ -44,31 +46,26 @@ const WRAPPER_KINDS = new Set([
   K.NonNullExpression,
   K.TypeAssertionExpression,
 ]);
-
-const AWAIT_WRAPPER_KINDS = new Set([...WRAPPER_KINDS, K.AwaitExpression]);
 const INLINE_FROM = /\bfrom\s*["'][^"'\n]*?((?:src|tools|packages|studies)\/[\w./-]+\.(?:ts|tsx|mts))["']/gu;
 
 export const isTestPath = (path: string): boolean => TEST_PATH.test(path);
 
-export const lineOf = (file: ts.SourceFile, node: ts.Node): number =>
+const lineOf = (file: ts.SourceFile, node: ts.Node): number =>
   file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
 
-export const endLineOf = (file: ts.SourceFile, node: ts.Node): number =>
+const endLineOf = (file: ts.SourceFile, node: ts.Node): number =>
   file.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
 
-export const isFunctionValue = (
-  node: ts.Node | undefined,
-): node is ts.ArrowFunction | ts.FunctionExpression =>
+const isFunctionValue = (node: ts.Node | undefined): boolean =>
   node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
 
-export const isExported = (node: ts.Node): boolean =>
-  ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((one) => one.kind === K.ExportKeyword);
+const hasModifier = (node: ts.Node, kind: ts.SyntaxKind): boolean =>
+  ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((one) => one.kind === kind);
 
-export function bare(node: ts.Expression, mode: "syntax" | "unwrap-await" = "syntax"): ts.Expression {
-  const kinds = mode === "unwrap-await" ? AWAIT_WRAPPER_KINDS : WRAPPER_KINDS;
+function bare(node: ts.Expression): ts.Expression {
   let at = node;
-  while (kinds.has(at.kind)) {
-    // SAFETY: every kind in `WRAPPER_KINDS` and `AwaitExpression` carries `.expression: ts.Expression`.
+  while (WRAPPER_KINDS.has(at.kind)) {
+    // SAFETY: every kind in `WRAPPER_KINDS` carries `.expression: ts.Expression`.
     at = (at as ts.ParenthesizedExpression).expression;
   }
   return at;
@@ -102,7 +99,7 @@ function resolveImport(from: string, specifier: string, files: ReadonlySet<strin
   );
 }
 
-export function importsOf(
+function importsOf(
   path: string,
   file: ts.SourceFile,
   files: ReadonlySet<string>,
@@ -118,8 +115,8 @@ export function importsOf(
     if (bindings === undefined) continue;
     if (ts.isNamespaceImport(bindings)) bound.set(bindings.name.text, { home, name: "*" });
     else {
-      for (const element of bindings.elements) {
-        bound.set(element.name.text, { home, name: (element.propertyName ?? element.name).text });
+      for (const el of bindings.elements) {
+        bound.set(el.name.text, { home, name: (el.propertyName ?? el.name).text });
       }
     }
   }
@@ -134,17 +131,11 @@ function recordEdge(graph: MutableImportGraph, from: string, home: string, name:
     return;
   }
   const map = test ? graph.testReaders : graph.prodReaders;
-  let byName = map.get(home);
-  if (byName === undefined) {
-    byName = new Map();
-    map.set(home, byName);
-  }
-  let set = byName.get(name);
-  if (set === undefined) {
-    set = new Set();
-    byName.set(name, set);
-  }
+  const byName = map.get(home) ?? new Map<string, Set<string>>();
+  const set = byName.get(name) ?? new Set<string>();
   set.add(from);
+  byName.set(name, set);
+  map.set(home, byName);
 }
 
 function recordImportDecl(node: ts.ImportDeclaration, add: (specifier: string, name: string) => void): void {
@@ -188,28 +179,6 @@ function recordDynamicEdge(node: ts.Node, add: (specifier: string, name: string)
   }
 }
 
-function recordReexport(graph: MutableImportGraph, home: string, name: string): void {
-  let forwarded = graph.reexported.get(home);
-  if (forwarded === undefined) {
-    forwarded = new Set();
-    graph.reexported.set(home, forwarded);
-  }
-  forwarded.add(name);
-}
-
-function recordTestStringImport(node: ts.Node, paths: ReadonlySet<string>, starTest: Set<string>): void {
-  if (
-    !ts.isStringLiteralLike(node) ||
-    ts.isImportDeclaration(node.parent) ||
-    ts.isExportDeclaration(node.parent)
-  ) {
-    return;
-  }
-  for (const [, target = ""] of node.text.matchAll(INLINE_FROM)) {
-    if (paths.has(target)) starTest.add(target);
-  }
-}
-
 export function buildImportGraph(parsed: ReadonlyMap<string, ts.SourceFile>): ImportGraph {
   const paths = new Set(parsed.keys());
   const graph: MutableImportGraph = {
@@ -228,7 +197,9 @@ export function buildImportGraph(parsed: ReadonlyMap<string, ts.SourceFile>): Im
       const home = resolveImport(path, specifier, paths);
       if (home === undefined) return;
       recordEdge(graph, path, home, name);
-      recordReexport(graph, home, name);
+      const forwarded = graph.reexported.get(home) ?? new Set<string>();
+      forwarded.add(name);
+      graph.reexported.set(home, forwarded);
     };
     const testFile = isTestPath(path);
     const visit = (node: ts.Node): void => {
@@ -236,11 +207,197 @@ export function buildImportGraph(parsed: ReadonlyMap<string, ts.SourceFile>): Im
       else if (ts.isExportDeclaration(node)) recordExportDecl(node, addReexport);
       else {
         recordDynamicEdge(node, addImport);
-        if (testFile) recordTestStringImport(node, paths, graph.starTest);
+        if (
+          testFile &&
+          ts.isStringLiteralLike(node) &&
+          !ts.isImportDeclaration(node.parent) &&
+          !ts.isExportDeclaration(node.parent)
+        ) {
+          for (const [, target = ""] of node.text.matchAll(INLINE_FROM)) {
+            if (paths.has(target)) graph.starTest.add(target);
+          }
+        }
       }
       ts.forEachChild(node, visit);
     };
     visit(file);
   }
   return graph;
+}
+
+const fileOptedOut = (file: ts.SourceFile): boolean =>
+  OPTED_OUT.test(file.text.slice(0, file.statements[0]?.getStart(file)));
+
+function localExportAliases(file: ts.SourceFile): Map<string, string[]> {
+  const aliases = new Map<string, string[]>();
+  for (const statement of file.statements) {
+    if (
+      !ts.isExportDeclaration(statement) ||
+      statement.moduleSpecifier !== undefined ||
+      statement.exportClause === undefined ||
+      !ts.isNamedExports(statement.exportClause)
+    ) {
+      continue;
+    }
+    for (const el of statement.exportClause.elements) {
+      const local = (el.propertyName ?? el.name).text;
+      aliases.set(local, [...(aliases.get(local) ?? []), el.name.text]);
+    }
+  }
+  return aliases;
+}
+
+function exportedDecls(file: ts.SourceFile): ExportedDecl[] {
+  const seen = new Set<string>();
+  const out: ExportedDecl[] = [];
+  const aliases = localExportAliases(file);
+  const add = (
+    node: ts.Identifier,
+    visibility: "direct" | "default" | "aliased",
+    role: "callable" | "other",
+  ): void => {
+    const direct = visibility === "default" ? ["default"] : visibility === "direct" ? [node.text] : [];
+    for (const exportedName of [...direct, ...(aliases.get(node.text) ?? [])]) {
+      if (seen.has(exportedName)) continue;
+      seen.add(exportedName);
+      out.push({ name: exportedName, localName: node.text, node, role });
+    }
+  };
+  for (const statement of file.statements) {
+    const visibility = hasModifier(statement, K.ExportKeyword)
+      ? hasModifier(statement, K.DefaultKeyword)
+        ? "default"
+        : "direct"
+      : "aliased";
+    if (
+      ts.isFunctionDeclaration(statement) ||
+      ts.isClassDeclaration(statement) ||
+      ts.isInterfaceDeclaration(statement) ||
+      ts.isTypeAliasDeclaration(statement) ||
+      ts.isEnumDeclaration(statement)
+    ) {
+      if (statement.name !== undefined) {
+        const role =
+          ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) ? "callable" : "other";
+        add(statement.name, visibility, role);
+      }
+      continue;
+    }
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const one of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(one.name)) continue;
+      const role =
+        one.initializer !== undefined && isFunctionValue(bare(one.initializer)) ? "callable" : "other";
+      add(one.name, visibility, role);
+    }
+  }
+  return out;
+}
+
+function selfUses(file: ts.SourceFile, name: string, declNode: ts.Identifier): number {
+  let count = 0;
+  const walk = (node: ts.Node): void => {
+    if (node === declNode) return;
+    if (ts.isIdentifier(node) && node.text === name) {
+      const parent = node.parent;
+      const ignored =
+        ts.isExportSpecifier(parent) ||
+        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+        (ts.isPropertyAssignment(parent) && parent.name === node) ||
+        (ts.isPropertySignature(parent) && parent.name === node);
+      if (!ignored) count += 1;
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(file);
+  return count;
+}
+
+export function deadExports(owned: ReadonlyMap<string, ts.SourceFile>, graph: ImportGraph): TreeFinding[] {
+  const rows: TreeFinding[] = [];
+  for (const [path, file] of owned) {
+    if (isTestPath(path) || fileOptedOut(file)) continue;
+    for (const decl of exportedDecls(file)) {
+      const prod = graph.starProd.has(path) ? 1 : (graph.prodReaders.get(path)?.get(decl.name)?.size ?? 0);
+      const tests = graph.starTest.has(path) ? 1 : (graph.testReaders.get(path)?.get(decl.name)?.size ?? 0);
+      if (prod > 0) continue;
+      const line = lineOf(file, decl.node);
+      if (tests === 0) {
+        rows.push({
+          kind: "no-unused-export",
+          path,
+          line,
+          detail: `\`${decl.name}\` is exported and no other module imports it; drop \`export\` or delete it`,
+        });
+      } else if (decl.role === "callable" && selfUses(file, decl.localName, decl.node) === 0) {
+        const testFiles = [...(graph.testReaders.get(path)?.get(decl.name) ?? [])].toSorted();
+        const who =
+          testFiles.length === 1
+            ? (testFiles[0] ?? "tests")
+            : tests === 1
+              ? "1 test file"
+              : `${String(tests)} test files`;
+        rows.push({
+          kind: "no-test-only-export",
+          path,
+          line,
+          detail: `\`${decl.name}\` is unused in its own module and imported only by ${who}`,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+export function unusedReexports(
+  owned: ReadonlyMap<string, ts.SourceFile>,
+  graph: ImportGraph,
+  allPaths: ReadonlySet<string>,
+): TreeFinding[] {
+  const rows: TreeFinding[] = [];
+  for (const [path, file] of owned) {
+    if (
+      isTestPath(path) ||
+      fileOptedOut(file) ||
+      /(?:^|\/)index\.tsx?$/u.test(path) ||
+      graph.starProd.has(path) ||
+      graph.starTest.has(path)
+    ) {
+      continue;
+    }
+    const imported = importsOf(path, file, allPaths);
+    const readFromHere = (name: string): boolean =>
+      (graph.prodReaders.get(path)?.get(name)?.size ?? 0) > 0 ||
+      (graph.testReaders.get(path)?.get(name)?.size ?? 0) > 0;
+    for (const statement of file.statements) {
+      if (
+        !ts.isExportDeclaration(statement) ||
+        statement.exportClause === undefined ||
+        !ts.isNamedExports(statement.exportClause)
+      ) {
+        continue;
+      }
+      const from =
+        statement.moduleSpecifier !== undefined && ts.isStringLiteral(statement.moduleSpecifier)
+          ? statement.moduleSpecifier.text
+          : null;
+      if (from?.startsWith("node:") === true) continue;
+      const unread = statement.exportClause.elements.flatMap((el) => {
+        const local = (el.propertyName ?? el.name).text;
+        const exported = el.name.text;
+        return (from === null && !imported.has(local)) || readFromHere(exported) ? [] : [`\`${exported}\``];
+      });
+      if (unread.length === 0) continue;
+      const line = lineOf(file, statement);
+      const [verb, them] = unread.length === 1 ? ["is", "it"] : ["are", "them"];
+      rows.push({
+        kind: "no-unused-reexport",
+        path,
+        line,
+        detail: `${unread.join(", ")} ${verb} re-exported here and no file imports ${them} from this module`,
+        places: [{ path, line, end: endLineOf(file, statement) }],
+      });
+    }
+  }
+  return rows;
 }

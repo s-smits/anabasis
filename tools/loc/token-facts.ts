@@ -1,16 +1,10 @@
-// Token-level source facts from TypeScript 7's native scanner: the native port exports no stable parser
-// API (AST internals sit under `unstable/`), so these tools read token streams rather than parse trees.
-// Trivia is skipped, so banned literals inside comments raise no finding.
-
 import { SyntaxKind } from "typescript/unstable/ast";
-import { type Scanner, computeLineStarts, createScanner } from "typescript/unstable/ast/scanner";
+import { computeLineStarts, createScanner } from "typescript/unstable/ast/scanner";
 
 interface TokenFacts {
   literals: Set<string>;
-  /** Identifiers immediately followed by "(", except those preceded by `function`. */
   calls: Set<string>;
   worstFunction: { lines: number; name: string };
-  /** Closed brace-bodied function frames; expression-bodied arrows are not counted. */
   functionCount: number;
   spans: { name: string; start: number; end: number }[];
 }
@@ -23,27 +17,8 @@ const LITERAL_KINDS = new Set<SyntaxKind>([
   SyntaxKind.TemplateTail,
 ]);
 
-interface ScanState {
-  scanner: Scanner;
-  lineStarts: number[];
-  literals: Set<string>;
-  calls: Set<string>;
-  worst: { lines: number; name: string };
-  functionCount: number;
-  prevKind: SyntaxKind;
-  prevPrevKind: SyntaxKind;
-  prevIdentifier: string;
-  lastNamedIdentifier: string;
-  braceDepth: number;
-  parenDepth: number;
-  pending: { startLine: number; parenDepth: number; name: string } | null;
-  open: { startLine: number; depth: number; name: string }[];
-  spans: { name: string; start: number; end: number }[];
-}
-
 function lineOf(lineStarts: number[], pos: number): number {
-  let lo = 0;
-  let hi = lineStarts.length - 1;
+  let [lo, hi] = [0, lineStarts.length - 1];
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     if ((lineStarts[mid] ?? 0) <= pos) lo = mid;
@@ -52,115 +27,81 @@ function lineOf(lineStarts: number[], pos: number): number {
   return lo + 1;
 }
 
-function noteIdentifiersAndCalls(state: ScanState, kind: SyntaxKind): void {
-  if (LITERAL_KINDS.has(kind)) state.literals.add(state.scanner.getTokenValue());
-  if (kind === SyntaxKind.Identifier) {
-    state.prevIdentifier = state.scanner.getTokenText();
-    state.lastNamedIdentifier = state.prevIdentifier;
-    if (state.pending && state.prevKind === SyntaxKind.FunctionKeyword) {
-      state.pending.name = state.prevIdentifier;
-    }
-  }
-  if (kind === SyntaxKind.OpenParenToken) {
-    if (state.prevKind === SyntaxKind.Identifier && state.prevPrevKind !== SyntaxKind.FunctionKeyword) {
-      state.calls.add(state.prevIdentifier);
-    }
-    state.parenDepth += 1;
-  }
-  if (kind === SyntaxKind.CloseParenToken) state.parenDepth -= 1;
-}
-
-function trackFunctionFrames(state: ScanState, kind: SyntaxKind): void {
-  if (kind === SyntaxKind.FunctionKeyword || kind === SyntaxKind.EqualsGreaterThanToken) {
-    state.pending = {
-      startLine: lineOf(state.lineStarts, state.scanner.getTokenStart()),
-      parenDepth: state.parenDepth,
-      name: state.lastNamedIdentifier,
-    };
-  } else if (
-    state.pending &&
-    kind !== SyntaxKind.OpenBraceToken &&
-    state.prevKind === SyntaxKind.EqualsGreaterThanToken
-  ) {
-    state.pending = null;
-  }
-  if (kind === SyntaxKind.OpenBraceToken) {
-    state.braceDepth += 1;
-    if (state.pending && state.parenDepth === state.pending.parenDepth) {
-      state.open.push({
-        startLine: state.pending.startLine,
-        depth: state.braceDepth,
-        name: state.pending.name,
-      });
-      state.pending = null;
-    }
-  }
-  if (kind === SyntaxKind.CloseBraceToken) {
-    const top = state.open.at(-1);
-    if (top && top.depth === state.braceDepth) {
-      state.open.pop();
-      state.functionCount += 1;
-      const endLine = lineOf(state.lineStarts, state.scanner.getTokenStart());
-      state.spans.push({ name: top.name, start: top.startLine, end: endLine });
-      const lines = endLine - top.startLine + 1;
-      if (lines > state.worst.lines) state.worst = { lines, name: `${top.name}@${top.startLine}` };
-    }
-    state.braceDepth -= 1;
-  }
-}
-
 export function scanTokens(text: string): TokenFacts {
-  const state: ScanState = {
-    scanner: createScanner(/* skipTrivia */ true, undefined, text),
-    lineStarts: computeLineStarts(text),
-    literals: new Set(),
-    calls: new Set(),
-    worst: { lines: 0, name: "" },
-    functionCount: 0,
-    prevKind: SyntaxKind.Unknown,
-    prevPrevKind: SyntaxKind.Unknown,
-    prevIdentifier: "",
-    lastNamedIdentifier: "<anonymous>",
-    braceDepth: 0,
-    parenDepth: 0,
-    pending: null,
-    open: [],
-    spans: [],
-  };
-  // Without a parser driving the scanner, a `}` closing a template substitution scans as a plain
-  // `CloseBraceToken`. Re-scan it as a template token so the remaining template text is not parsed
-  // as code.
+  const scanner = createScanner(true, undefined, text);
+  const lineStarts = computeLineStarts(text);
+  const literals = new Set<string>();
+  const calls = new Set<string>();
+  const spans: { name: string; start: number; end: number }[] = [];
+  const open: { startLine: number; depth: number; name: string }[] = [];
   const templateStack: number[] = [];
-  // Token-only scanning never re-scans `/` as a regular expression, and TypeScript 7's scanner
-  // stalls on a bare `#` inside one (for example `/##/`). Advance past any stalled offset to avoid
-  // an infinite loop.
-  let lastEnd = -1;
-  for (let kind = state.scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = state.scanner.scan()) {
-    const end = state.scanner.getTokenEnd();
+  let worst = { lines: 0, name: "" };
+  let [functionCount, braceDepth, parenDepth, lastEnd] = [0, 0, 0, -1];
+  let [prevKind, prevPrevKind] = [SyntaxKind.Unknown, SyntaxKind.Unknown];
+  let [prevIdentifier, lastNamedIdentifier] = ["", "<anonymous>"];
+  let pending: { startLine: number; parenDepth: number; name: string } | null = null;
+  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
+    const end = scanner.getTokenEnd();
     if (end === lastEnd) {
-      state.scanner.resetTokenState(end + 1);
+      scanner.resetTokenState(end + 1);
       continue;
     }
     lastEnd = end;
-    if (kind === SyntaxKind.TemplateHead) templateStack.push(state.braceDepth);
+    if (kind === SyntaxKind.TemplateHead) templateStack.push(braceDepth);
     if (
       kind === SyntaxKind.CloseBraceToken &&
       templateStack.length > 0 &&
-      state.braceDepth === templateStack.at(-1)
+      braceDepth === templateStack.at(-1)
     ) {
-      kind = state.scanner.reScanTemplateToken(/* isTaggedTemplate */ false);
+      kind = scanner.reScanTemplateToken(false);
       if (kind === SyntaxKind.TemplateTail) templateStack.pop();
     }
-    noteIdentifiersAndCalls(state, kind);
-    trackFunctionFrames(state, kind);
-    state.prevPrevKind = state.prevKind;
-    state.prevKind = kind;
+    if (LITERAL_KINDS.has(kind)) literals.add(scanner.getTokenValue());
+    if (kind === SyntaxKind.Identifier) {
+      prevIdentifier = scanner.getTokenText();
+      lastNamedIdentifier = prevIdentifier;
+      if (pending && prevKind === SyntaxKind.FunctionKeyword) pending.name = prevIdentifier;
+    }
+    if (kind === SyntaxKind.OpenParenToken) {
+      if (prevKind === SyntaxKind.Identifier && prevPrevKind !== SyntaxKind.FunctionKeyword) {
+        calls.add(prevIdentifier);
+      }
+      parenDepth += 1;
+    } else if (kind === SyntaxKind.CloseParenToken) {
+      parenDepth -= 1;
+    }
+    if (kind === SyntaxKind.FunctionKeyword || kind === SyntaxKind.EqualsGreaterThanToken) {
+      pending = {
+        startLine: lineOf(lineStarts, scanner.getTokenStart()),
+        parenDepth,
+        name: lastNamedIdentifier,
+      };
+    } else if (
+      pending &&
+      kind !== SyntaxKind.OpenBraceToken &&
+      prevKind === SyntaxKind.EqualsGreaterThanToken
+    ) {
+      pending = null;
+    }
+    if (kind === SyntaxKind.OpenBraceToken) {
+      braceDepth += 1;
+      if (pending?.parenDepth === parenDepth) {
+        open.push({ startLine: pending.startLine, depth: braceDepth, name: pending.name });
+        pending = null;
+      }
+    } else if (kind === SyntaxKind.CloseBraceToken) {
+      const top = open.at(-1);
+      if (top?.depth === braceDepth) {
+        open.pop();
+        functionCount += 1;
+        const endLine = lineOf(lineStarts, scanner.getTokenStart());
+        spans.push({ name: top.name, start: top.startLine, end: endLine });
+        const lines = endLine - top.startLine + 1;
+        if (lines > worst.lines) worst = { lines, name: `${top.name}@${top.startLine}` };
+      }
+      braceDepth -= 1;
+    }
+    [prevPrevKind, prevKind] = [prevKind, kind];
   }
-  return {
-    literals: state.literals,
-    calls: state.calls,
-    worstFunction: state.worst,
-    functionCount: state.functionCount,
-    spans: state.spans,
-  };
+  return { literals, calls, worstFunction: worst, functionCount, spans };
 }

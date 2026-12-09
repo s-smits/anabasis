@@ -1,16 +1,7 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
+import { importTracker, isOneArgumentCall, isOneOf, isUnder } from "../shared.ts";
 
-import { isOneOf, isUnder } from "../shared/file-role.ts";
-import { importTracker } from "../shared/import-fix.ts";
-import { isOneArgumentCall } from "../shared/statements.ts";
-
-/**
- * Flags hand-rolled caught-error rendering (`cause instanceof Error ? cause.message :
- * String(cause)` and `cause instanceof Error ? cause : new Error(String(cause))`) outside
- * `src/meta/runtime-values.ts` and `packages/ui`, rewriting a bare identifier subject to
- * `errorMessage(cause)` or `asError(cause)` and reporting complex ones.
- */
 const OWNER = "src/meta/runtime-values.ts";
 
 export const noHandRolledErrorRenderRule = defineRule({
@@ -38,67 +29,58 @@ export const noHandRolledErrorRenderRule = defineRule({
   },
   createOnce(context) {
     const imports = importTracker("runtime-values.ts", OWNER);
+    const rendersSubject = (node: ESTree.Expression, subject: string): boolean =>
+      isOneArgumentCall(node) &&
+      node.callee.type === "Identifier" &&
+      (node.callee.name === "String" || node.callee.name === "errorMessage") &&
+      context.sourceCode.getText(node.arguments[0]) === subject;
 
-    function instanceofSubject(test: ESTree.Expression): string | null {
-      if (test.type !== "BinaryExpression" || test.operator !== "instanceof") return null;
-      if (test.right.type !== "Identifier" || test.right.name !== "Error") return null;
-      return context.sourceCode.getText(test.left);
-    }
-
-    function rendersSubject(node: ESTree.Expression, subject: string): boolean {
-      if (!isOneArgumentCall(node)) return false;
-      if (node.callee.type !== "Identifier") return false;
-      if (node.callee.name !== "String" && node.callee.name !== "errorMessage") return false;
-      return context.sourceCode.getText(node.arguments[0]) === subject;
-    }
-
-    /**
-     * Only a plain name moves: `load() instanceof Error ? …` calls `load` again for the message,
-     * and a member may be a getter answering differently each time, which the rewrite would quietly
-     * change.
-     */
     function reportAs(node: ESTree.ConditionalExpression, subject: string, owner: string): void {
-      const report = { node, messageId: "handRolled", data: { subject, owner } };
-      const stable = node.test.type === "BinaryExpression" && node.test.left.type === "Identifier";
-      if (!stable) {
+      const report = { node, messageId: "handRolled" as const, data: { subject, owner } };
+      if (node.test.type === "BinaryExpression" && node.test.left.type === "Identifier") {
+        context.report({
+          ...report,
+          fix: (fixer) => [
+            fixer.replaceText(node, `${owner}(${subject})`),
+            imports.fix(fixer, owner, context.filename),
+          ],
+        });
+      } else {
         context.report(report);
-        return;
       }
-      context.report({
-        ...report,
-        fix: (fixer) => [
-          fixer.replaceText(node, `${owner}(${subject})`),
-          imports.fix(fixer, owner, context.filename),
-        ],
-      });
     }
 
     return {
       before: () => !isOneOf(context.filename, [OWNER]) && !isUnder(context.filename, "packages/ui"),
-
       Program: (node) => imports.read(node),
-
       ConditionalExpression(node) {
-        const subject = instanceofSubject(node.test);
-        if (subject === null) return;
+        const { test, alternate } = node;
+        if (
+          test.type !== "BinaryExpression" ||
+          test.operator !== "instanceof" ||
+          test.right.type !== "Identifier" ||
+          test.right.name !== "Error"
+        ) {
+          return;
+        }
+        const subject = context.sourceCode.getText(test.left);
         const consequent = context.sourceCode.getText(node.consequent);
-
-        if (consequent === `${subject}.message` && rendersSubject(node.alternate, subject)) {
+        if (consequent === `${subject}.message` && rendersSubject(alternate, subject)) {
           reportAs(node, subject, "errorMessage");
           return;
         }
-
-        const { alternate } = node;
-        if (alternate.type !== "NewExpression") return;
+        if (alternate.type !== "NewExpression" || alternate.arguments.length !== 1) return;
         const [argument] = alternate.arguments;
-        const rebuilt =
+        if (
+          consequent === subject &&
           alternate.callee.type === "Identifier" &&
           alternate.callee.name === "Error" &&
-          alternate.arguments.length === 1 &&
           argument !== undefined &&
           argument.type !== "SpreadElement" &&
-          rendersSubject(argument, subject);
-        if (consequent === subject && rebuilt) reportAs(node, subject, "asError");
+          rendersSubject(argument, subject)
+        ) {
+          reportAs(node, subject, "asError");
+        }
       },
     };
   },

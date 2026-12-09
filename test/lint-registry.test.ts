@@ -1,9 +1,3 @@
-/**
- * The records lint keeps beside its rules: the plugin map (`tools/oxlint/plugins.ts`),
- * `.oxlintrc.json`, the fixer declarations, the core rules left off and the not-slop ledger. A
- * drifted entry configures, exempts or answers nothing while lint stays green, so each case names
- * what drifted.
- */
 import { describe, expect, it } from "bun:test";
 import config from "../.oxlintrc.json" with { type: "json" };
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
@@ -32,7 +26,6 @@ import { TREE_FINDING_ARGUMENTS } from "../tools/oxlint/tree-findings.ts";
 import { type Diagnostic, lintSite, OXLINT_BINARY } from "../tools/runtime/lint.ts";
 import { present } from "./helpers/matchers.ts";
 
-/** How every rule and scan kind is named, and what its prefix makes it (HABITS 12.13). */
 const RULE_NAME = /^(?:no|prefer|require|max)-[a-z]+(?:-[a-z]+)*$/u;
 const DOCUMENTS = [
   "tools/oxlint/HABITS.md",
@@ -40,9 +33,7 @@ const DOCUMENTS = [
   "tools/oxlint/rules-off.tsv",
   ".claude/skills/simplify/SKILL.md",
 ];
-/** `ana/no-comments` or `tree/no-unused-export` spelled in prose. */
-const PREFIXED = /(?<![\w./-])(?:ana|anti-slop|implicit-state|tree)\/[a-z][a-z0-9-]*[a-z0-9](?![\w/.-])/gu;
-/** A backticked name in the fixer record, which names plugin rules alone. */
+const PREFIXED = /(?<![\w./-])(?:ana|anti-slop|tree)\/[a-z][a-z0-9-]*[a-z0-9](?![\w/.-])/gu;
 const BACKTICKED = /`((?:no|prefer|require|max)-[a-z-]+)`/gu;
 const FIXABLE = /fixable: "code"/u;
 const TOP: Readonly<Record<string, JsonValue>> = config.rules;
@@ -119,7 +110,6 @@ describe("the fixer declarations", () => {
   });
 });
 
-/** One row of `tools/oxlint/rules-off.tsv`: a core rule, the files it is off for (`*` for all), and why. */
 const OFF = read("tools/oxlint/rules-off.tsv")
   .trimEnd()
   .split("\n")
@@ -160,7 +150,6 @@ describe("the core rules left off", () => {
   });
 
   it("decides every rule Oxlint offers in scope: configured, or a row with its sentence", () => {
-    // To a file instead of a pipe: under Bun on Linux a piped listing is cut short with exit 0.
     const folder = mkdtempSync(join(tmpdir(), "ana-oxlint-rules-"));
     const listing = join(folder, "rules.json");
     const listed = Bun.spawnSync({

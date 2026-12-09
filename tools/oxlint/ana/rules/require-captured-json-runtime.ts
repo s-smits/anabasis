@@ -1,7 +1,6 @@
 import { defineRule } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
-import { isOneOf, isUnder } from "../shared/file-role.ts";
-import { importTracker } from "../shared/import-fix.ts";
+import { calleeName, importTracker, isOneOf, isUnder } from "../shared.ts";
 
 const CAPTURED = new Map([
   [
@@ -10,15 +9,8 @@ const CAPTURED = new Map([
   ],
   ["JSON.stringify", { binding: "capturedJsonStringify", advice: "" }],
 ]);
-
 const MODULE = "src/meta/json-runtime.ts";
-const OWNER = [MODULE];
 
-/**
- * Requires `src/` and `vendor/` modules (outside `src/meta/json-runtime.ts`) to call
- * `capturedJsonParse` / `parseJsonAs<T>` and `capturedJsonStringify` instead of ambient
- * `JSON.parse` (`any`) and `JSON.stringify`. Auto-fixes the call and adds the import.
- */
 export const requireCapturedJsonRuntimeRule = defineRule({
   meta: {
     type: "problem",
@@ -47,33 +39,20 @@ export const requireCapturedJsonRuntimeRule = defineRule({
   createOnce(context) {
     const imports = importTracker("json-runtime.ts", MODULE);
     return {
-      // A dev-time reporter under tools/ loads no generated module, so the global it reaches cannot
-      // have been replaced.
       before: () =>
         (isUnder(context.filename, "src") || isUnder(context.filename, "vendor")) &&
-        !isOneOf(context.filename, OWNER),
-
+        !isOneOf(context.filename, [MODULE]),
       Program: (node) => imports.read(node),
-
       CallExpression(node) {
-        const { callee } = node;
-        const spelled =
-          callee.type === "Identifier"
-            ? callee.name
-            : callee.type === "MemberExpression" &&
-                callee.object.type === "Identifier" &&
-                callee.property.type === "Identifier" &&
-                !callee.computed
-              ? `${callee.object.name}.${callee.property.name}`
-              : "";
+        const spelled = calleeName(node) ?? "";
         const captured = CAPTURED.get(spelled);
         if (captured === undefined) return;
         context.report({
-          node: callee,
+          node: node.callee,
           messageId: "ambient",
           data: { global: spelled, binding: captured.binding, advice: captured.advice },
           fix: (fixer) => [
-            fixer.replaceText(callee, captured.binding),
+            fixer.replaceText(node.callee, captured.binding),
             imports.fix(fixer, captured.binding, context.filename),
           ],
         });

@@ -158,12 +158,12 @@ export function seatFork(
   if (!Number.isInteger(atTurn) || atTurn < 1) {
     throw new Error(`--at-turn ${at}: expected a positive integer`);
   }
-  const seed = parseJsonAs<{ readonly from: string }>(readFileSync(join(folder, SEED_FILE), "utf8"));
-  const dirs = [folder, seed.from];
-  let fork: ClaudeFork | null = null;
-  if (from.endsWith(".jsonl")) {
-    fork = { transcript: from, atTurn };
-  } else {
+  const dirs = [
+    folder,
+    parseJsonAs<{ readonly from: string }>(readFileSync(join(folder, SEED_FILE), "utf8")).from,
+  ];
+  let fork: ClaudeFork | null = from.endsWith(".jsonl") ? { transcript: from, atTurn } : null;
+  if (fork === null) {
     if (!isSafePathSegment(from)) throw new Error(`--fork-from ${from}: name a session or a .jsonl path`);
     for (const dir of dirs) {
       const events = read(join(dir, LOG_FILE));
@@ -172,7 +172,7 @@ export function seatFork(
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
       if (!existsSync(transcript)) continue;
       const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;
-      if (turn === null || turn === undefined) {
+      if (turn == null) {
         throw new Error(`--at-turn ${String(atTurn)}: session ${from} recorded fewer ${seat} turns`);
       }
       fork = { transcript, atTurn: turn };
@@ -227,14 +227,13 @@ export function harnessNamed(flags: {
 }
 
 export function packNamed(flags: { readonly name?: string | undefined }, also = ""): CampaignArgs {
-  const { name } = flags;
-  if (name === undefined) throw new Error(`name --name${also}`);
-  if (draftOf(read(campaignLog(name), TRACE_KINDS)) === null) {
+  if (flags.name === undefined) throw new Error(`name --name${also}`);
+  if (draftOf(read(campaignLog(flags.name), TRACE_KINDS)) === null) {
     throw new Error(
-      `campaign ${name} holds no exam of its own, which only a campaign that opened from a prompt drafts (tools/campaign/harness-builder.ts --prompt)`,
+      `campaign ${flags.name} holds no exam of its own, which only a campaign that opened from a prompt drafts (tools/campaign/harness-builder.ts --prompt)`,
     );
   }
-  return { name };
+  return { name: flags.name };
 }
 
 export function codeOf(tree: string) {
@@ -262,32 +261,24 @@ export function codeOf(tree: string) {
     }
   };
   visit([], named(asRecord(resolved?.workspaces)?.[""]));
-  const trees = CODE_TREES.map((part) => {
-    const dir = join(tree, part);
-    return existsSync(dir) ? treeContent(dir) : null;
-  });
+  const trees = CODE_TREES.map((part) =>
+    existsSync(join(tree, part)) ? treeContent(join(tree, part)) : null,
+  );
   return {
-    runtime: {
-      ...Object.fromEntries(RUNTIME.map((name) => [name, pins[name] ?? "unpinned"])),
-      bun: Bun.version,
-    },
+    runtime: { ...Object.fromEntries(RUNTIME.map((n) => [n, pins[n] ?? "unpinned"])), bun: Bun.version },
     host: hashJsonValue([...trees, resolved === null ? null : Object.fromEntries(production)]),
   };
 }
 
 let here: ReturnType<typeof codeOf> | undefined;
 
-function recordedUnder({
-  contract,
-  checks,
-  tools,
-  limits,
-}: {
+function recordedUnder(given: {
   readonly contract: Contract;
   readonly checks: string;
   readonly tools: string;
   readonly limits: Limits;
 }) {
+  const { contract, checks, tools, limits } = given;
   const engines = pinnedEngines({ checks, tools });
   const verifierTools =
     existsSync(join(tools, HOST_TOOLS_FILE)) || engines.some(({ external }) => external)
@@ -367,12 +358,7 @@ export async function openCampaign(args: CampaignArgs) {
     );
   let solves = 0;
   const written = args.trial ?? log;
-  const seatSession = (seat: "builder" | "examiner") =>
-    hostSession({
-      webSearch: seat === "builder",
-      cacheTtl: "1h",
-      persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
-    });
+  const persistDir = join(dirname(log), CLAUDE_SESSIONS_DIR);
   return {
     repo: REPO,
     trees,
@@ -435,8 +421,8 @@ export async function openCampaign(args: CampaignArgs) {
       effort,
       models: hostSession({ webSearch: false, cacheTtl: "5m" }),
     }),
-    builder: seatSession("builder"),
-    examiner: seatSession("examiner"),
+    builder: hostSession({ webSearch: true, cacheTtl: "1h", persistDir }),
+    examiner: hostSession({ webSearch: false, cacheTtl: "1h", persistDir }),
   };
 }
 
@@ -685,13 +671,10 @@ export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
       `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
     );
   }
-  const whole =
-    isNumber(minutes) &&
-    isNumber(target) &&
-    (modelTurns === null || isNumber(modelTurns)) &&
-    (solver === null ||
-      (isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window))));
-  if (!whole) return null;
+  if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
+  const hasSolver =
+    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window));
+  if (solver !== null && !hasSolver) return null;
   const lastSolves = eventsOf(events, STARTED).at(-1)?.event.data.solves;
   return {
     solver:

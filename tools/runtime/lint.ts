@@ -1,11 +1,3 @@
-/**
- * `bun run lint`, without a Node binary underneath it, and with the not-slop ledger applied. oxlint
- * keeps no answered finding but an inline `oxlint-disable` comment, so this reads its JSON report
- * and applies `tools/oxlint/not-slop.tsv` (`not-slop-ledger.ts` says why a ledger): an answered
- * finding is dropped, the rest print in oxlint's one-line spelling, each heuristic one with the id
- * that answers it. A row that no longer names a finding fails the run, as an unused disable comment
- * does.
- */
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
@@ -23,22 +15,14 @@ import { PLUGINS } from "../oxlint/plugins.ts";
 import { renderedExamples, ruleExamples } from "../oxlint/rule-examples.ts";
 
 const ROOTS = ["src", "tools", "vendor", "test", "packages", ".claude", "studies"];
-
-/** The repository root, which oxlint runs from and every reported path is relative to. */
 const ROOT = new URL("../..", import.meta.url).pathname;
-
 export const OXLINT_BINARY = "node_modules/oxlint/bin/oxlint";
-
 const OPTIONAL_PLUGINS = new Set(PLUGINS.keys());
-/** The rule list of a disable comment, up to its `--` description or the end of the comment. */
 const DISABLE_RULES = /(?:oxlint|eslint)-disable(?:-next-line|-line)?\b(.*?)(?:--|\*\/|$)/su;
-
-/** Per worktree, for `bun run not-slop -- answer`. */
 const SITES_CACHE = "ana/lint-sites.json";
 
 export interface Diagnostic {
   message: string;
-  /** `ana(no-deep-nesting)`; absent on an unused disable comment. */
   code?: string;
   severity: string;
   help?: string;
@@ -54,7 +38,6 @@ export interface LintSite {
   excerpt: string;
 }
 
-/** The native `tsgolint`, resolved past the `node` shim. Throws naming the package that is absent. */
 export function tsgolintPath(): string {
   const platform = `${runtimeProcess.platform}-${runtimeProcess.arch}`;
   const specifier = `@oxlint-tsgolint/${platform}/tsgolint`;
@@ -89,9 +72,6 @@ function ruleOf(diagnostic: Diagnostic): string {
   return match === null ? (diagnostic.code ?? "") : `${match[1]}/${match[2]}`;
 }
 
-/**
- * The site a heuristic finding reports, or null for a finding the ledger cannot answer.
- */
 export function lintSite(diagnostic: Diagnostic, bytes: Uint8Array): LintSite | null {
   const rule = ruleOf(diagnostic);
   if (unanswerable(rule) !== null) return null;
@@ -112,6 +92,16 @@ export function lintSite(diagnostic: Diagnostic, bytes: Uint8Array): LintSite | 
   };
 }
 
+export function optionalFinding(diagnostic: Diagnostic, bytes: Uint8Array): boolean {
+  const plugin = /^([\w-]+)\(/u.exec(diagnostic.code ?? "")?.[1];
+  if (plugin !== undefined) return OPTIONAL_PLUGINS.has(plugin);
+  const span = diagnostic.labels?.[0]?.span;
+  if (span === undefined) return false;
+  const text = new TextDecoder().decode(bytes.subarray(span.offset, span.offset + span.length));
+  const rules = (DISABLE_RULES.exec(text)?.[1] ?? text).split(/[\s,]+/u).filter(Boolean);
+  return rules.length > 0 && rules.every((rule) => OPTIONAL_PLUGINS.has(rule.split("/")[0] ?? ""));
+}
+
 export async function withSites(
   diagnostics: readonly Diagnostic[],
 ): Promise<{ diagnostic: Diagnostic; site: LintSite | null; optional: boolean }[]> {
@@ -126,17 +116,6 @@ export async function withSites(
   );
 }
 
-/** True for a finding of an optional plugin, or an unused disable comment that names only their rules. */
-export function optionalFinding(diagnostic: Diagnostic, bytes: Uint8Array): boolean {
-  const plugin = /^([\w-]+)\(/u.exec(diagnostic.code ?? "")?.[1];
-  if (plugin !== undefined) return OPTIONAL_PLUGINS.has(plugin);
-  const span = diagnostic.labels?.[0]?.span;
-  if (span === undefined) return false;
-  const text = new TextDecoder().decode(bytes.subarray(span.offset, span.offset + span.length));
-  const rules = (DISABLE_RULES.exec(text)?.[1] ?? text).split(/[\s,]+/u).filter((rule) => rule !== "");
-  return rules.length > 0 && rules.every((rule) => OPTIONAL_PLUGINS.has(rule.split("/")[0] ?? ""));
-}
-
 function rendered(diagnostic: Diagnostic, site: LintSite | null): string {
   const span = diagnostic.labels?.[0]?.span;
   const at = `${diagnostic.filename}:${span?.line ?? 0}:${span?.column ?? 0}`;
@@ -146,15 +125,9 @@ function rendered(diagnostic: Diagnostic, site: LintSite | null): string {
   return `${at}: ${what} ${diagnostic.message}${help}${site === null ? "" : ` [not-slop ${site.id}]`}`;
 }
 
-/**
- * Each rule that reported, once, in the order its first finding printed, with the before-and-after
- * pairs it keeps (`tools/oxlint/rule-examples.ts`). A rule with none, which is every core rule,
- * prints nothing here.
- */
 export function examplesFor(diagnostics: readonly Diagnostic[]): string[] {
   const examples = ruleExamples();
-  const rules = [...new Set(diagnostics.map(ruleOf))];
-  const blocks = rules.flatMap((rule) => {
+  const blocks = [...new Set(diagnostics.map(ruleOf))].flatMap((rule) => {
     const pairs = examples.get(rule) ?? [];
     return pairs.length === 0 ? [] : [renderedExamples(rule, pairs)];
   });
@@ -163,25 +136,14 @@ export function examplesFor(diagnostics: readonly Diagnostic[]): string[] {
     : ["What each rule above reports, and a shape that passes it:", ...blocks.flat()];
 }
 
-/** True when the clone at `cwd` sets `ana.lintStrict`, git's own boolean spellings included. */
-export function strictByConfig(cwd: string): boolean {
-  return (
-    zeroExitText(runSync(["git", "config", "--type=bool", "--get", "ana.lintStrict"], { cwd })) === "true"
-  );
-}
+export const strictByConfig = (cwd: string): boolean =>
+  zeroExitText(runSync(["git", "config", "--type=bool", "--get", "ana.lintStrict"], { cwd })) === "true";
 
-export function sitesCachePath(): string | null {
-  return zeroExitText(
+export const sitesCachePath = (): string | null =>
+  zeroExitText(
     runSync(["git", "rev-parse", "--path-format=absolute", "--git-path", SITES_CACHE], { cwd: ROOT }),
   );
-}
 
-/**
- * The roots a whole-tree run lints. `packages/ui` keeps its own lock and `node_modules`; without
- * its React types the type-aware rules report findings that are not there, so it waits for `bun run
- * ui:deps` and says so. Its own `tsconfig.json`, with `jsx` and `DOM`, is the one the type-aware
- * rules read for its files.
- */
 function lintRoots(): readonly string[] {
   if (existsSync(`${ROOT}/packages/ui/node_modules`)) return ROOTS;
   console.error("lint: packages/ui has no node_modules, so a whole-tree run leaves it out. bun run ui:deps");
@@ -189,32 +151,22 @@ function lintRoots(): readonly string[] {
 }
 
 async function main(): Promise<number> {
-  // `ANA_LINT_PATHS` replaces the roots with one path per line: the pre-commit hook sets it to the
-  // staged files.
-  const explicit = Bun.env.ANA_LINT_PATHS?.split("\n").filter((line) => line !== "") ?? [];
+  const explicit = Bun.env.ANA_LINT_PATHS?.split("\n").filter(Boolean) ?? [];
   const roots = explicit.length > 0 ? ROOTS : lintRoots();
   const args = Bun.argv.slice(2);
-  // A run held to the optional plugin rules: asked for, or the clone's own default.
   const strict = args.includes("--strict") || Bun.env.ANA_LINT_STRICT === "1" || strictByConfig(ROOT);
   const extra = args.filter((argument) => argument !== "--strict");
   const flags = [
-    // `.oxlintrc.json` sets this too. It is here for `bun run lint -c <one-rule-config>` (HABITS.md
-    // 12.13), where a scratch config without the option reports zero for every type-aware rule and says
-    // nothing about why.
     "--type-aware",
     "--deny-warnings",
     "--report-unused-disable-directives",
-    // A commit may stage only files .oxlintrc.json ignores, such as the copied pi sources; without the
-    // flag oxlint refuses the empty set with no report, which reads as a failed lint.
     ...(explicit.length > 0 ? ["--no-error-on-unmatched-pattern", ...explicit] : roots),
   ];
-  // A caller naming its own format reads oxlint's output directly, ledger unapplied.
   if (extra.some((argument) => argument === "-f" || argument.startsWith("--format"))) {
     const cmd = [runtimeProcess.execPath, OXLINT_BINARY, ...flags, ...extra];
     const env = { ...Bun.env, OXLINT_TSGOLINT_PATH: tsgolintPath() };
     return Bun.spawnSync({ cmd, cwd: ROOT, env, stdout: "inherit", stderr: "inherit" }).exitCode ?? 1;
   }
-
   const { diagnostics, exitCode } = await oxlintDiagnostics([...flags, ...extra]);
   const ledger = await ledgerOnDisk(ROOT);
   const answered = new Set(ledger.answers.map((answer) => answer.id));
@@ -226,7 +178,6 @@ async function main(): Promise<number> {
     extra.length === 0 &&
     (explicit.length > 0 ? explicit.includes(path) : roots.some((root) => path.startsWith(`${root}/`)));
   const seen = new Set(found.flatMap(({ site }) => (site === null ? [] : [site.id])));
-  // The ledger answers the optional plugins alone, so only a run held to their rules reads it.
   const problems = strict
     ? staleLedgerProblems(
         ledger,
@@ -234,7 +185,6 @@ async function main(): Promise<number> {
         (answer) => !answer.rule.startsWith(TREE_RULE_PREFIX) && linted(answer.path),
       )
     : [];
-
   const cache = sitesCachePath();
   const sites = unanswered.flatMap(({ site }) => (site === null ? [] : [site]));
   if (cache !== null) await Bun.write(cache, JSON.stringify(sites));
@@ -259,7 +209,6 @@ async function main(): Promise<number> {
         ]),
   ];
   if (lines.length > 0) console.log(lines.join("\n"));
-  // oxlint failing with nothing to report failed on its own account: a config it could not read.
   if (diagnostics.length === 0 && exitCode !== 0) return exitCode;
   return shown.length + problems.length === 0 ? 0 : 1;
 }

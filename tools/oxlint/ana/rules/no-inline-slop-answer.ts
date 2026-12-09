@@ -1,18 +1,9 @@
+// no fix
 import { defineRule } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 
-/**
- * Flags inline `oxlint-disable` / `eslint-disable` comments that silence an `ana/*` or
- * `anti-slop/*` rule (or name no rule at all), requiring heuristic findings to be answered in
- * `tools/oxlint/not-slop.tsv` via `bun run not-slop -- answer <id> "<why>"`. Core oxlint rule
- * disables are exempt. There is no fix.
- */
-
-/** A directive at the start of a comment, and the rule list before any ` -- reason`. */
 const DIRECTIVE =
   /^\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?:\s+(?<rules>(?!--\s).*?))?(?:\s+--\s.*)?\s*$/su;
-
-/** A rule in that list from one of the two plugins the ledger answers for. */
 const SLOP_RULE = /(?:^|[\s,])(?<rule>(?:ana|anti-slop)\/[\w-]+)/gu;
 
 export const noInlineSlopAnswerRule = defineRule({
@@ -53,8 +44,9 @@ export const noInlineSlopAnswerRule = defineRule({
             continue;
           }
           const named = [...rules.matchAll(SLOP_RULE)].map((match) => match.groups?.rule ?? "");
-          if (named.length === 0) continue;
-          context.report({ node: comment, messageId: "inlineAnswer", data: { rules: named.join(", ") } });
+          if (named.length > 0) {
+            context.report({ node: comment, messageId: "inlineAnswer", data: { rules: named.join(", ") } });
+          }
         }
       },
     };

@@ -1,12 +1,3 @@
-/**
- * Repository test runner: `bun test --parallel` ordered slowest-first from
- * `test/.test-timings.json` (`--update-timings`, `--max-concurrency=4`), with workers sized by
- * `workerCount` (`ANA_TEST_WORKERS` overrides; at most 4 for browser UI files; `ANA_TEST_BAIL=1`
- * passes `--bail`). An output-idle wall (`IDLE_WALL_SECONDS`, scaled by host load) ends a wedged
- * run with SIGTERM then SIGKILL and reruns unfinished files in one workerless process, keeping any
- * failure already reported. Runs in a scratch directory under `SUITE_SCRATCH_ROOT`, cleaned on exit
- * or by `bun run runs retire`.
- */
 import { boundText } from "../../src/meta/bounded-text.ts";
 import {
   existsSync,
@@ -20,8 +11,6 @@ import { availableParallelism, loadavg } from "../../src/meta/os.ts";
 import { join, resolve } from "../../src/meta/path.ts";
 import { processAnswers, runtimeProcess } from "../../src/meta/process.ts";
 import { compareCodeUnits } from "../../src/meta/stable-json.ts";
-import { SUITE_SCRATCH_ROOT } from "../../src/sandbox/policy.ts";
-import { claim, releaseRoot } from "../../src/sandbox/sandbox-root.ts";
 import {
   decodeOutput,
   interruptAndReapProcessGroup,
@@ -29,6 +18,8 @@ import {
   runSync,
   terminateAndReapProcessGroupId,
 } from "../../src/meta/subprocess.ts";
+import { SUITE_SCRATCH_ROOT } from "../../src/sandbox/policy.ts";
+import { claim, releaseRoot } from "../../src/sandbox/sandbox-root.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const TIMINGS = join(REPO_ROOT, "test/.test-timings.json");
@@ -47,11 +38,12 @@ const OPERAND_FLAGS = new Set([
   "--cwd",
 ]);
 const IDLE_WALL_SECONDS = 180;
-/** With any of the first three set Bun prints no `(pass)` line, so every passing file would read as
- *  unreported; under `GITHUB_ACTIONS` it prints forms the parser does not read. */
 const AGENT_MARKERS = new Set(["CLAUDECODE", "AGENT", "REPL_ID", "GITHUB_ACTIONS"]);
+const GRACE_MS = 15_000;
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 export const PER_TEST_WALL_MS = 60_000;
+
 const COMMON_FLAGS = [
   "--max-concurrency=4",
   `--timeout=${String(PER_TEST_WALL_MS)}`,
@@ -70,34 +62,11 @@ interface WalledRun {
   errors: number;
 }
 
-type ProcessOutput = Omit<WalledRun, "exitCode">;
-
-interface OutputReader {
-  run: ProcessOutput;
-  scanLine: (line: string) => void;
-}
-
-interface WallState {
-  lastOutputAt: number;
-  walled: boolean;
-}
-
-const GRACE_MS = 15_000;
-
 type Reason = "stands" | "already-failed" | "none-left" | "never-finished" | "unhandled-error";
 
-interface Attribution {
-  rerun: readonly string[] | null;
-  exitCode: number;
-  because: Reason;
-  subject: readonly string[];
-}
+let active: Bun.Subprocess | null = null;
 
-/** One spelling for a file: Darwin reaches its temp root through `/var`, which is `/private/var`, and Bun
- *  prints the header from the path it opened, so otherwise every file there reads as never reported. */
-function fileIdentity(path: string): string {
-  return existsSync(path) ? realpathSync(path) : path;
-}
+const fileIdentity = (path: string): string => (existsSync(path) ? realpathSync(path) : path);
 
 function hostLoad(): number {
   const pinned = Bun.env.ANA_TEST_HOST_LOAD;
@@ -114,8 +83,6 @@ function workerCount(override: string | undefined): number {
   const cores = availableParallelism();
   return Math.max(2, cores - 2 - Math.round(Math.max(0, hostLoad() - cores) / 2));
 }
-
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 function testFilesUnder(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true })
@@ -154,72 +121,30 @@ function scanRequest(requested: readonly string[]) {
   return { cwd, fileIndexes };
 }
 
-/** Bun treats an unknown path as a filter and would silently run only its neighbours. */
 function requestedFiles(requested: readonly string[]): string[] {
   const { cwd, fileIndexes } = scanRequest(requested);
-  const files = requested.filter((_, index) => fileIndexes.includes(index));
-  const resolved: string[] = [];
-  for (const file of files) {
+  return fileIndexes.flatMap((index) => {
+    const file = requested[index] ?? "";
     const full = resolve(cwd, file);
     if (!existsSync(full)) throw new Error(`requested test file does not exist: ${file}`);
-    if (statSync(full).isDirectory()) {
-      resolved.push(...testFilesUnder(full).map(fileIdentity));
-    } else {
-      resolved.push(fileIdentity(full));
-    }
-  }
-  return resolved;
+    return statSync(full).isDirectory() ? testFilesUnder(full).map(fileIdentity) : [fileIdentity(full)];
+  });
 }
 
 function testCommand(requested: readonly string[], workers: string | undefined): string[] {
   requestedFiles(requested);
-  // Four tests at once a file, as most spawn children. Workers share one global, so no test may lean on a
-  // fresh one: isolating file after file is where Bun's spawnSync loses a child's exit (oven-sh/bun#34069).
-  // Browser files each start a server and Chrome, so they run on fewer workers.
   const browsers = workers === undefined && requested.some((path) => path.includes("packages/ui/test"));
+  const count = browsers ? Math.min(4, workerCount(workers)) : workerCount(workers);
   const command = [
     runtimeProcess.execPath,
     "test",
-    `--parallel=${String(browsers ? Math.min(4, workerCount(workers)) : workerCount(workers))}`,
+    `--parallel=${String(count)}`,
     "--no-isolate",
     ...COMMON_FLAGS,
   ];
-  // `./test` names the directory. Bun reads a bare `test` as a filter on every path it discovers,
-  // which takes in any ignored tree holding a test file, such as a bundle copied under `notes/`.
   return requested.length === 0 ? [...command, "./test"] : [...command, ...requested];
 }
 
-function interruptReader(
-  norm: (p: string) => string,
-  interrupted: Set<string>,
-  incomplete: Set<string>,
-): (line: string) => boolean {
-  let list: "running" | "not-started" | null = null;
-  return (line) => {
-    if (line.startsWith("Interrupted while still running:")) {
-      list = "running";
-      return true;
-    }
-    if (/^\d+ file\(s\) had not started:$/.test(line)) {
-      list = "not-started";
-      return true;
-    }
-    if (list !== null && /^ {2}\S/.test(line)) {
-      const testPath = norm(line);
-      (list === "running" ? interrupted : incomplete).add(testPath);
-      return true;
-    }
-    list = null;
-    const ended = /^✗ (.+?) \((worker crashed|aborted:|no live workers)/.exec(line);
-    if (ended === null) return false;
-    const [, testPath = "", how] = ended;
-    (how === "worker crashed" ? interrupted : incomplete).add(norm(testPath));
-    return true;
-  };
-}
-
-/** Each descendant's pid, CPU share and command line as the wall fired. Returns the pids: the group kill
- *  cannot reach one that started its own session, and the tree is observable only before its parent goes. */
 async function describeTree(pid: number): Promise<number[]> {
   const ps = Bun.spawn(["ps", "-axo", "pid=,ppid=,%cpu=,args="], { stdout: "pipe", stderr: "ignore" });
   const rows = (await new Response(ps.stdout).text())
@@ -250,7 +175,7 @@ async function killStrays(pids: number[]): Promise<void> {
     try {
       runtimeProcess.kill(pid, "SIGKILL");
     } catch {
-      // the stray may have exited between the scan and the kill
+      // Stray may have exited between scan and kill.
     }
   }
   for (let elapsed = 0; elapsed < 500 && strays.some(processAnswers); elapsed += 10) await Bun.sleep(10);
@@ -270,17 +195,17 @@ function endNaming(roots: readonly string[]): void {
     try {
       runtimeProcess.kill(Number(pid), "SIGKILL");
     } catch {
-      // it may have exited since the scan
+      // Process may have exited since scan.
     }
   }
 }
 
-let active: Bun.Subprocess | null = null;
-
-function startWall(child: Bun.Subprocess, state: WallState): ReturnType<typeof setInterval> {
+function startWall(
+  child: Bun.Subprocess,
+  state: { lastOutputAt: number; walled: boolean },
+): ReturnType<typeof setInterval> {
   const ticker = setInterval(() => {
     const busy = hostLoad();
-    // Scaled by load the suite's own workers cannot reach, so a real wedge still ends at the flat wall.
     const wall = Math.round(IDLE_WALL_SECONDS * Math.max(1, busy / availableParallelism()));
     if (state.walled || performance.now() - state.lastOutputAt < wall * 1000) return;
     state.walled = true;
@@ -290,8 +215,9 @@ function startWall(child: Bun.Subprocess, state: WallState): ReturnType<typeof s
         `idle-wall: no output for ${String(wall)} s at a load average of ${busy.toFixed(1)} on ${String(availableParallelism())} cores; interrupting the test run.`,
       );
       const descendants = await describeTree(child.pid);
-      const reaped = await interruptAndReapProcessGroup(child, GRACE_MS);
-      if (!reaped) console.error("idle-wall: some process in the group survived SIGKILL.");
+      if (!(await interruptAndReapProcessGroup(child, GRACE_MS))) {
+        console.error("idle-wall: some process in the group survived SIGKILL.");
+      }
       await killStrays(descendants);
     })().catch((cause: unknown) => {
       killProcessGroup(child, "SIGKILL");
@@ -301,8 +227,8 @@ function startWall(child: Bun.Subprocess, state: WallState): ReturnType<typeof s
   return ticker;
 }
 
-function outputReader(cwd: string): OutputReader {
-  const run: ProcessOutput = {
+function outputReader(cwd: string) {
+  const run: Omit<WalledRun, "exitCode"> = {
     reported: new Set<string>(),
     failed: new Set<string>(),
     interrupted: new Set<string>(),
@@ -321,26 +247,41 @@ function outputReader(cwd: string): OutputReader {
           .replaceAll("\\", "/"),
       ),
     );
-  const readInterrupt = interruptReader(norm, run.interrupted, run.incomplete);
+  let list: "running" | "not-started" | null = null;
   const scanLine = (line: string): void => {
-    if (readInterrupt(line)) return;
+    if (line.startsWith("Interrupted while still running:")) {
+      list = "running";
+      return;
+    }
+    if (/^\d+ file\(s\) had not started:$/.test(line)) {
+      list = "not-started";
+      return;
+    }
+    if (list !== null && /^ {2}\S/.test(line)) {
+      (list === "running" ? run.interrupted : run.incomplete).add(norm(line));
+      return;
+    }
+    list = null;
+    const ended = /^✗ (.+?) \((worker crashed|aborted:|no live workers)/.exec(line);
+    if (ended !== null) {
+      (ended[2] === "worker crashed" ? run.interrupted : run.incomplete).add(norm(ended[1] ?? ""));
+      return;
+    }
     if (/^\S+\.(?:test|spec)\.[cm]?[jt]sx?:$/.test(line)) {
       run.inFlight = fileIdentity(resolve(cwd, line.slice(0, -1)));
       return;
     }
-    const header = run.inFlight;
-    if (header === null || !/^\((?:pass|fail|skip|todo)\) /.test(line)) {
+    if (run.inFlight === null || !/^\((?:pass|fail|skip|todo)\) /.test(line)) {
       if (line.startsWith("# Unhandled error")) run.errors++;
       return;
     }
-    run.reported.add(header);
-    if (line.startsWith("(fail) ")) run.failed.add(header);
+    run.reported.add(run.inFlight);
+    if (line.startsWith("(fail) ")) run.failed.add(run.inFlight);
   };
   return { run, scanLine };
 }
 
 async function runSandboxed(command: string[], temporaryRoot: string, cwd: string): Promise<WalledRun> {
-  // Its own process group, so the wall or its exit ends every descendant at once and no grandchild outlives it.
   const child = Bun.spawn(command, {
     cwd: REPO_ROOT,
     env: {
@@ -353,7 +294,7 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
     detached: true,
   });
   active = child;
-  const state: WallState = { lastOutputAt: performance.now(), walled: false };
+  const state = { lastOutputAt: performance.now(), walled: false };
   let pending = "";
   const { run, scanLine } = outputReader(cwd);
   const relay = async (
@@ -381,9 +322,15 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
   return { ...run, exitCode: state.walled ? null : exitCode };
 }
 
-function attribute(first: WalledRun, asked: readonly string[]): Attribution {
-  // An error Bun printed outside any test is in its exit code and in no result line, so running those
-  // files again could return zero and take the error with it.
+function attribute(
+  first: WalledRun,
+  asked: readonly string[],
+): {
+  rerun: readonly string[] | null;
+  exitCode: number;
+  because: Reason;
+  subject: readonly string[];
+} {
   if (first.errors > 0) {
     return { rerun: null, exitCode: first.exitCode ?? 1, because: "unhandled-error", subject: [] };
   }
@@ -400,40 +347,39 @@ function attribute(first: WalledRun, asked: readonly string[]): Attribution {
       ...asked.filter((file) => !first.reported.has(file) || file === first.inFlight),
     ]),
   ];
-  if (remaining.length === 0) return { rerun: null, exitCode: 1, because: "none-left", subject: remaining };
-  return { rerun: remaining, exitCode: 1, because: "never-finished", subject: remaining };
+  return remaining.length === 0
+    ? { rerun: null, exitCode: 1, because: "none-left", subject: remaining }
+    : { rerun: remaining, exitCode: 1, because: "never-finished", subject: remaining };
 }
 
 async function main(): Promise<number> {
-  // A short fresh parent, so no socket path a test makes outgrows its limit, apart from TMPDIR: Darwin's
-  // compiler ignores TMPDIR, while the isolation profiles use its original value to admit compiler scratch.
   mkdirSync(SUITE_SCRATCH_ROOT, { recursive: true });
   const temporaryRoot = mkdtempSync(`${SUITE_SCRATCH_ROOT}/`);
   claim(temporaryRoot);
   const roots = [temporaryRoot, realpathSync(temporaryRoot)];
   const requested = Bun.argv.slice(2);
-  const endOn = (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => () => {
-    if (active !== null) killProcessGroup(active, signal);
-    endNaming(roots);
-    const exit = () => runtimeProcess.exit(130);
-    releaseRoot(temporaryRoot).then(exit, exit);
-  };
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) runtimeProcess.once(signal, endOn(signal));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    runtimeProcess.once(signal, () => {
+      if (active !== null) killProcessGroup(active, signal);
+      endNaming(roots);
+      const exit = () => runtimeProcess.exit(130);
+      releaseRoot(temporaryRoot).then(exit, exit);
+    });
+  }
   const relative = (files: Iterable<string>) =>
     [...files]
       .map((file) => (file.startsWith(`${REPO_ROOT}/`) ? file.slice(REPO_ROOT.length + 1) : file))
       .join(" ");
-  const askedFor = () =>
-    requested.length === 0
-      ? readdirSync(join(REPO_ROOT, "test"))
-          .filter((name) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name))
-          .toSorted(compareCodeUnits)
-          .map((name) => fileIdentity(join(REPO_ROOT, "test", name)))
-      : requestedFiles(requested);
   try {
-    const { cwd } = scanRequest(requested);
+    const { cwd, fileIndexes } = scanRequest(requested);
     const first = await runSandboxed(testCommand(requested, Bun.env.ANA_TEST_WORKERS), temporaryRoot, cwd);
-    const asked = askedFor();
+    const asked =
+      requested.length === 0
+        ? readdirSync(join(REPO_ROOT, "test"))
+            .filter((name) => TEST_FILE.test(name))
+            .toSorted(compareCodeUnits)
+            .map((name) => fileIdentity(join(REPO_ROOT, "test", name)))
+        : requestedFiles(requested);
     const step = attribute(first, asked);
     if (step.because !== "stands") {
       const silence = "the suite was ended by the idle wall";
@@ -447,13 +393,12 @@ async function main(): Promise<number> {
       console.error(said[step.because]);
     }
     if (step.rerun === null) return step.exitCode;
-    const { fileIndexes } = scanRequest(requested);
     const again = await runSandboxed(
       [
         runtimeProcess.execPath,
         "test",
         ...COMMON_FLAGS,
-        ...requested.filter((_argument, index) => !fileIndexes.includes(index)),
+        ...requested.filter((_, index) => !fileIndexes.includes(index)),
         ...step.rerun,
       ],
       temporaryRoot,
@@ -465,8 +410,6 @@ async function main(): Promise<number> {
     return again.exitCode ?? 1;
   } finally {
     endNaming(roots);
-    // A test the idle wall ended can leave something under the root its removal fails on, and a suite
-    // with no failure would otherwise exit 1 over it.
     await releaseRoot(temporaryRoot).catch(() => {
       console.error(`test-suite: ${temporaryRoot} is still in use, and is left to the daily sweep`);
     });

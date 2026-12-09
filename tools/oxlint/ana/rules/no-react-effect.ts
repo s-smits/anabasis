@@ -1,23 +1,19 @@
+// no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
-import { isOneOf, isTestFile } from "../shared/file-role.ts";
+import { isOneOf, isTestFile } from "../shared.ts";
 
-/**
- * Disallows `useEffect`, `useLayoutEffect`, and `useInsertionEffect` outside
- * `packages/ui/src/mount.ts` (`useMountEffect`) and test files: derive values during render, reset
- * state with `key`, handle user actions in event handlers, attach nodes via callback refs, or
- * subscribe via `useSyncExternalStore`. There is no fix.
- */
-
-/** The one file that may call an effect: the owner of `useMountEffect`. */
 const EFFECT_OWNERS = ["packages/ui/src/mount.ts"];
-
 const EFFECTS = new Set(["useEffect", "useLayoutEffect", "useInsertionEffect"]);
 
 function effectCalled(callee: ESTree.Expression): string | null {
-  if (callee.type === "Identifier") return EFFECTS.has(callee.name) ? callee.name : null;
-  if (callee.type !== "MemberExpression" || callee.property.type !== "Identifier") return null;
-  return EFFECTS.has(callee.property.name) ? callee.property.name : null;
+  const name =
+    callee.type === "Identifier"
+      ? callee.name
+      : callee.type === "MemberExpression" && callee.property.type === "Identifier"
+        ? callee.property.name
+        : null;
+  return name !== null && EFFECTS.has(name) ? name : null;
 }
 
 export const noReactEffectRule = defineRule({
@@ -48,7 +44,6 @@ export const noReactEffectRule = defineRule({
   createOnce(context) {
     return {
       before: () => !isTestFile(context.filename) && !isOneOf(context.filename, EFFECT_OWNERS),
-
       CallExpression(node) {
         const hook = effectCalled(node.callee);
         if (hook !== null) context.report({ node, messageId: "effect", data: { hook } });

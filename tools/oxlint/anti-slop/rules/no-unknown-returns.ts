@@ -1,13 +1,7 @@
-import { defineRule } from "@oxlint/plugins";
-
-import type { ESTree } from "@oxlint/plugins";
-
-import {
-  createTypeAliasEnvironment,
-  resolvedTypeMatches,
-  type TypeAliasEnvironment,
-} from "../shared/type-alias-resolution.ts";
+// no fix
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
+import { createTypeAliasEnvironment, resolvedTypeMatches, type TypeAliasEnvironment } from "../types.ts";
 
 type FunctionWithReturnType =
   | ESTree.ArrowFunctionExpression
@@ -18,12 +12,6 @@ type FunctionWithReturnType =
   | ESTree.TSFunctionType
   | ESTree.TSMethodSignature;
 
-/**
- * A function whose written return type is `unknown`, so every caller receives a value it has to
- * narrow before it can do anything with it.
- *
- * There is no fix: the repair is the return type, which is the work the `unknown` avoided.
- */
 export const noUnknownReturnsRule = defineRule({
   meta: {
     type: "problem",
@@ -53,9 +41,7 @@ export const noUnknownReturnsRule = defineRule({
       environment !== null &&
       resolvedTypeMatches(type, environment, (resolved, matches) => {
         if (resolved.type === "TSUnknownKeyword") return true;
-        if (resolved.type === "TSParenthesizedType") {
-          return matches(resolved.typeAnnotation);
-        }
+        if (resolved.type === "TSParenthesizedType") return matches(resolved.typeAnnotation);
         if (resolved.type === "TSUnionType") return resolved.types.some(matches);
         if (
           resolved.type !== "TSTypeReference" ||
@@ -70,9 +56,9 @@ export const noUnknownReturnsRule = defineRule({
 
     const checkReturnType = (node: FunctionWithReturnType) => {
       const annotation = node.returnType;
-      if (annotation === null || annotation === undefined) return;
-      if (!resolvesToUnknown(annotation.typeAnnotation)) return;
-      context.report({ node: annotation.typeAnnotation, messageId: "unknownReturn" });
+      if (annotation !== null && annotation !== undefined && resolvesToUnknown(annotation.typeAnnotation)) {
+        context.report({ node: annotation.typeAnnotation, messageId: "unknownReturn" });
+      }
     };
 
     return {

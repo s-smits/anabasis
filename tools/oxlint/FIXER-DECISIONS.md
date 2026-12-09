@@ -1,6 +1,6 @@
 # Which rules fix, and which only report
 
-Every `ana`, `anti-slop`, and `implicit-state` rule gates at `error`. **Four carry an autofixer; the rest intentionally report without fixing.**
+Every `ana` and `anti-slop` rule gates at `error`. **Four carry an autofixer; the rest intentionally report without fixing.**
 
 ## Criteria for an autofixer
 
@@ -26,7 +26,6 @@ Each states `no fix` in its source (`test/lint-registry.test.ts` enforces this):
 - **Type design (6)**: `no-unproven-unknown-parameter`, `no-unknown-returns`, `no-unknown-type-aliases`, `no-unsafe-dictionary-type`, `no-runtime-typeof`, `require-safety-comment-for-type-assertion`.
 - **Structural & boundary invariants (9)**: `no-comments`, `no-side-effect-in-predicate`, `no-hand-rolled-sleep`, `no-hand-read-argv`, `no-react-effect`, `no-lifetime-outside-owner`, `no-module-mocking`, `no-object-parameters`, `no-inline-slop-answer`.
 - **Semantic ambiguity (2)**: `no-transposed-argument`, `no-hand-spelled-git`.
-- **Implicit-state (3)**: `no-coupled-flags`, `no-marker-file-state`, `no-age-based-lock`.
 
 ## Fixable findings cannot use the ledger
 

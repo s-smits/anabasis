@@ -20,7 +20,7 @@ import {
 import { gitOutput, gitText, repoRoot } from "#src/meta/git.ts";
 import { basename, extname, join, resolve } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
-import { onCheckout } from "#tools/runtime/ci-runs.ts";
+import { onCheckout } from "#tools/runtime/landing.ts";
 import { DOCUMENTATION, importsOf, lines, short, testsNear, uiTestsNear } from "#tools/runtime/gate.ts";
 import { beneath, chains, openPulls, type Pull, ranksOf } from "#tools/runtime/pulls.ts";
 import { scanText } from "#tools/secrets/rules.ts";

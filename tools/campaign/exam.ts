@@ -83,12 +83,10 @@ export function checkProgram(bundle: string, to: string): string {
   return to;
 }
 
-export function readPack(bundle: string) {
-  return {
-    brief: parseJsonAs<PackBrief>(readFileSync(join(bundle, BRIEF_FILE), "utf8")),
-    tasks: parseJsonAs<Task[]>(readFileSync(join(bundle, TASKS_FILE), "utf8")),
-  };
-}
+export const readPack = (bundle: string) => ({
+  brief: parseJsonAs<PackBrief>(readFileSync(join(bundle, BRIEF_FILE), "utf8")),
+  tasks: parseJsonAs<Task[]>(readFileSync(join(bundle, TASKS_FILE), "utf8")),
+});
 
 export function toolOnPath(bundle: string): (toolId: string) => ToolAvailability {
   const tools = join(bundle, ".toolchain");
@@ -97,31 +95,32 @@ export function toolOnPath(bundle: string): (toolId: string) => ToolAvailability
 
 export function packControls(bundle: string): Control[] {
   const { accept, reject } = parseJsonAs<PackControls>(readFileSync(join(bundle, CONTROLS_FILE), "utf8"));
+  const toControl = (
+    taskId: string,
+    answer: JsonValue,
+    files: ControlFile[] | undefined,
+    refusedBy: string | null,
+  ): Control => ({
+    taskId,
+    answer,
+    refusedBy,
+    ...keyIfDefined("files", files && textFiles(files)),
+  });
   return [
-    ...accept.map(({ taskId, artifact, files }) => ({
-      taskId,
-      answer: artifact,
-      refusedBy: null,
-      ...keyIfDefined("files", files && textFiles(files)),
-    })),
-    ...reject.map(({ taskId, artifact, files, expectedCheckId }) => ({
-      taskId,
-      answer: artifact,
-      refusedBy: expectedCheckId,
-      ...keyIfDefined("files", files && textFiles(files)),
-    })),
+    ...accept.map(({ taskId, artifact, files }) => toControl(taskId, artifact, files, null)),
+    ...reject.map(({ taskId, artifact, files, expectedCheckId }) =>
+      toControl(taskId, artifact, files, expectedCheckId),
+    ),
   ];
 }
 
-export function contractOf(brief: PackBrief, answerFormat: JsonValue): Contract {
-  return {
-    answerFormat,
-    conventions: brief.conventions ?? "",
-    rules: brief.ruleDecisions.filter((rule) => rule.visibility === "public"),
-    scope: brief.scope ?? brief.domain,
-    ...keyIfDefined("objective", brief.objective),
-  };
-}
+export const contractOf = (brief: PackBrief, answerFormat: JsonValue): Contract => ({
+  answerFormat,
+  conventions: brief.conventions ?? "",
+  rules: brief.ruleDecisions.filter((rule) => rule.visibility === "public"),
+  scope: brief.scope ?? brief.domain,
+  ...keyIfDefined("objective", brief.objective),
+});
 
 export function packageOf(checks: string, task: Task): TaskPackage {
   const cited = applicableTruthChecks(readBrief(checks), task).flatMap((check) => check.citedDecisionIds);
@@ -129,10 +128,8 @@ export function packageOf(checks: string, task: Task): TaskPackage {
 }
 
 export function sweepResources(brief: PackBrief): PublicResource[] {
-  const rows = (list: readonly JsonObject[], keys: readonly string[]): JsonObject[] =>
-    list.map((row) =>
-      Object.fromEntries(keys.flatMap((key) => (row[key] === undefined ? [] : [[key, row[key]]]))),
-    );
+  const pick = (row: JsonObject, keys: readonly string[]): JsonObject =>
+    Object.fromEntries(keys.flatMap((key) => (row[key] === undefined ? [] : [[key, row[key]]])));
   const named: [string, JsonValue[]][] = [
     [
       "public-scope",
@@ -168,19 +165,18 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
     ],
     [
       "public-rule-decisions",
-      rows(
-        brief.ruleDecisions.filter((decision) => decision.visibility === "public"),
-        ["id", "visibility", "statement", "source", "families", "publicInputPaths"],
-      ),
+      brief.ruleDecisions
+        .filter((decision) => decision.visibility === "public")
+        .map((row) => pick(row, ["id", "visibility", "statement", "source", "families", "publicInputPaths"])),
     ],
   ];
   return named.flatMap(([name, content]) => (content.length > 0 ? [publicResource(name, content)] : []));
 }
 
-function examStaged(dir: string, draft: Draft): Staged {
+const examStaged = (dir: string, draft: Draft): Staged => {
   const root = join(dir, "exams", hashJsonValue(draft).slice(0, NAMED));
   return { bundle: join(root, "bundle"), checks: join(root, "checks") };
-}
+};
 
 export function stagedExamOf(log: string): Staged | null {
   const draft = draftOf(read(log, TRACE_KINDS));
@@ -249,7 +245,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
     conventions: draft.conventions,
     ruleDecisions: draft.rules.map((rule) => ({ ...rule, visibility: "public" })),
     truthChecks: draft.checks.map(({ id, rule, rules, assertion, tools }) => {
-      const [first, ...more] = (tools ?? []).filter(isSafePathSegment);
+      const safe = (tools ?? []).filter(isSafePathSegment);
       return {
         id,
         assertion,
@@ -260,7 +256,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
           filePaths: ["$"],
           publicInputPaths: ["$"],
           hidden,
-          ...keyIfDefined("requiredToolIds", first === undefined ? undefined : [first, ...more]),
+          ...keyIfDefined("requiredToolIds", safe.length > 0 ? safe : undefined),
           evidence: { kind: "authored" },
         },
       };

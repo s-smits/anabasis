@@ -1,16 +1,14 @@
-import { defineRule } from "@oxlint/plugins";
-
-import type { ESTree } from "@oxlint/plugins";
-
+// no fix
+import { defineRule, type ESTree } from "@oxlint/plugins";
+import type { RuleExample } from "../../rule-examples.ts";
+import { lexicalTypeParameterNames } from "../shared.ts";
 import {
   createTypeAliasEnvironment,
   hasVisibleTypeBinding,
   resolvedTypeMatches,
   type TypeAliasEnvironment,
   typeReferenceName,
-} from "../shared/type-alias-resolution.ts";
-import { lexicalTypeParameterNames } from "../shared/lexical-type-parameters.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+} from "../types.ts";
 
 type DeclaredType = ESTree.TSInterfaceDeclaration | ESTree.TSTypeAliasDeclaration;
 
@@ -19,12 +17,7 @@ interface Outward {
   readonly reference: (reference: ESTree.TSTypeReference) => void;
 }
 
-/**
- * The built-in containers that hand their reader a value, and which type argument that value is. A
- * `Set<unknown>` is left out on purpose: it is asked only whether it holds a value nothing has
- * parsed yet (`INTERRUPTED.has(ended)`).
- */
-const CONTAINER_SLOTS: ReadonlyMap<string, number> = new Map([
+const CONTAINER_SLOTS = new Map([
   ["Array", 0],
   ["ReadonlyArray", 0],
   ["Promise", 0],
@@ -34,16 +27,21 @@ const CONTAINER_SLOTS: ReadonlyMap<string, number> = new Map([
   ["WeakMap", 1],
 ]);
 
-function ownMembers(declared: DeclaredType): readonly ESTree.TSSignature[] {
-  if (declared.type === "TSInterfaceDeclaration") return declared.body.body;
-  return declared.typeAnnotation.type === "TSTypeLiteral" ? declared.typeAnnotation.members : [];
-}
+const ownMembers = (declared: DeclaredType): readonly ESTree.TSSignature[] =>
+  declared.type === "TSInterfaceDeclaration"
+    ? declared.body.body
+    : declared.typeAnnotation.type === "TSTypeLiteral"
+      ? declared.typeAnnotation.members
+      : [];
 
-function memberName(member: ESTree.TSPropertySignature): string | null {
-  if (member.computed) return null;
-  if (member.key.type === "Identifier") return member.key.name;
-  return member.key.type === "Literal" ? String(member.key.value) : null;
-}
+const memberName = (member: ESTree.TSPropertySignature): string | null =>
+  member.computed
+    ? null
+    : member.key.type === "Identifier"
+      ? member.key.name
+      : member.key.type === "Literal"
+        ? String(member.key.value)
+        : null;
 
 function tupleElement(element: ESTree.TSTupleElement): ESTree.TSType {
   const written = element.type === "TSNamedTupleMember" ? element.elementType : element;
@@ -52,24 +50,23 @@ function tupleElement(element: ESTree.TSTupleElement): ESTree.TSType {
     : written;
 }
 
-function isExported(node: ESTree.Node): boolean {
-  return node.parent?.type === "ExportNamedDeclaration" || node.parent?.type === "ExportDefaultDeclaration";
-}
+const isExported = (node: ESTree.Node): boolean =>
+  node.parent?.type === "ExportNamedDeclaration" || node.parent?.type === "ExportDefaultDeclaration";
 
 function moduleLocalTypes(program: ESTree.Program): Map<string, readonly DeclaredType[]> {
   const locals = new Map<string, DeclaredType[]>();
   for (const statement of program.body) {
-    if (statement.type !== "TSInterfaceDeclaration" && statement.type !== "TSTypeAliasDeclaration") continue;
-    locals.set(statement.id.name, [...(locals.get(statement.id.name) ?? []), statement]);
+    if (statement.type === "TSInterfaceDeclaration" || statement.type === "TSTypeAliasDeclaration") {
+      locals.set(statement.id.name, [...(locals.get(statement.id.name) ?? []), statement]);
+    }
   }
   return locals;
 }
 
-/** Every type a value of this type hands its reader: all of it but a function's parameters. */
 function walkOutward(type: ESTree.TSType, on: Outward): void {
   if (type.type === "TSTypeReference") {
     on.reference(type);
-    for (const argument of type.typeArguments?.params ?? []) walkOutward(argument, on);
+    for (const arg of type.typeArguments?.params ?? []) walkOutward(arg, on);
   } else if (type.type === "TSUnionType" || type.type === "TSIntersectionType") {
     for (const member of type.types) walkOutward(member, on);
   } else if (type.type === "TSArrayType") {
@@ -99,25 +96,16 @@ function walkMembers(members: readonly ESTree.TSSignature[], on: Outward): void 
   }
 }
 
-function walkDeclared(declared: DeclaredType, on: Outward): void {
-  if (declared.type === "TSInterfaceDeclaration") walkMembers(declared.body.body, on);
-  else walkOutward(declared.typeAnnotation, on);
-}
+const walkDeclared = (declared: DeclaredType, on: Outward): void =>
+  declared.type === "TSInterfaceDeclaration"
+    ? walkMembers(declared.body.body, on)
+    : walkOutward(declared.typeAnnotation, on);
 
-function isPublic(element: ESTree.PropertyDefinition | ESTree.MethodDefinition): boolean {
-  return (
-    element.key.type !== "PrivateIdentifier" &&
-    element.accessibility !== "private" &&
-    element.accessibility !== "protected"
-  );
-}
+const isPublic = (element: ESTree.PropertyDefinition | ESTree.MethodDefinition): boolean =>
+  element.key.type !== "PrivateIdentifier" &&
+  element.accessibility !== "private" &&
+  element.accessibility !== "protected";
 
-/**
- * A named type that stands where `unknown` or `any` is, directly or through other aliases.
- *
- * There is no fix: the repair is the type the name was avoiding, and a name exists because
- * someone did not want to write it.
- */
 export const noUnknownTypeAliasesRule = defineRule({
   meta: {
     type: "problem",
@@ -125,14 +113,8 @@ export const noUnknownTypeAliasesRule = defineRule({
       description:
         "Disallow named types that resolve to unknown or any: an alias, an exported type's member or class field, a local type an export hands out, or an exported type parameter default.",
       examples: [
-        {
-          before: "type Payload = unknown;",
-          after: "type Payload = SolveStarted | SolveFinished;",
-        },
-        {
-          before: "type Answer = AnswerFile | unknown;",
-          after: "type Answer = AnswerFile | null;",
-        },
+        { before: "type Payload = unknown;", after: "type Payload = SolveStarted | SolveFinished;" },
+        { before: "type Answer = AnswerFile | unknown;", after: "type Answer = AnswerFile | null;" },
         {
           before: "export interface Request {\n  artifact: unknown;\n}",
           after: "export interface Request {\n  artifact: JsonValue;\n}",
@@ -198,8 +180,6 @@ export const noUnknownTypeAliasesRule = defineRule({
       }
     };
 
-    // A module-local type named where an export hands a value out is read in other modules too:
-    // its members are judged as an exported type's are, and so are the local types it names.
     const leakedThrough = (via: string): Outward => {
       const outward: Outward = {
         property: (member) => {
@@ -216,8 +196,13 @@ export const noUnknownTypeAliasesRule = defineRule({
         reference: (reference) => {
           const name = typeReferenceName(reference);
           const declared = name === null ? undefined : locals.get(name);
-          if (name === null || declared === undefined) return;
-          if (lexicalTypeParameterNames(reference, context.sourceCode.visitorKeys).has(name)) return;
+          if (
+            name === null ||
+            declared === undefined ||
+            lexicalTypeParameterNames(reference, context.sourceCode.visitorKeys).has(name)
+          ) {
+            return;
+          }
           for (const local of declared) {
             if (reached.has(local)) continue;
             reached.add(local);
@@ -227,6 +212,7 @@ export const noUnknownTypeAliasesRule = defineRule({
       };
       return outward;
     };
+
     const exportedOutward = (via: string): Outward => ({
       property: () => true,
       reference: leakedThrough(via).reference,
@@ -235,12 +221,13 @@ export const noUnknownTypeAliasesRule = defineRule({
     const checkExported = (declared: DeclaredType): void => {
       if (!isExported(declared)) return;
       for (const parameter of declared.typeParameters?.params ?? []) {
-        if (parameter.default === null || !hidesUnknown(parameter.default)) continue;
-        context.report({
-          node: parameter,
-          messageId: "unknownDefault",
-          data: { parameter: parameter.name.name, declared: declared.id.name },
-        });
+        if (parameter.default !== null && hidesUnknown(parameter.default)) {
+          context.report({
+            node: parameter,
+            messageId: "unknownDefault",
+            data: { parameter: parameter.name.name, declared: declared.id.name },
+          });
+        }
       }
       checkMembers(declared, ownMembers(declared));
       walkDeclared(declared, exportedOutward(declared.id.name));
@@ -249,32 +236,6 @@ export const noUnknownTypeAliasesRule = defineRule({
     const checkFunction = (node: ESTree.Function | ESTree.ArrowFunctionExpression, via: string): void => {
       const returned = node.returnType?.typeAnnotation;
       if (returned !== undefined) walkOutward(returned, exportedOutward(via));
-    };
-
-    const checkClass = (node: ESTree.Class): void => {
-      if (node.id === null || !isExported(node)) return;
-      const via = node.id.name;
-      for (const element of node.body.body) {
-        if (element.type === "MethodDefinition") {
-          if (isPublic(element)) checkFunction(element.value, via);
-          continue;
-        }
-        if (element.type !== "PropertyDefinition" && element.type !== "TSAbstractPropertyDefinition") {
-          continue;
-        }
-        const type = element.typeAnnotation?.typeAnnotation;
-        if (!isPublic(element) || type === undefined || element.key.type !== "Identifier") continue;
-        if (element.key.name === "cause") continue;
-        if (hidesUnknown(type)) {
-          context.report({
-            node: element.key,
-            messageId: "unknownMember",
-            data: { member: element.key.name, declared: via },
-          });
-        } else {
-          walkOutward(type, exportedOutward(via));
-        }
-      }
     };
 
     return {
@@ -286,28 +247,55 @@ export const noUnknownTypeAliasesRule = defineRule({
       TSInterfaceDeclaration: checkExported,
       TSTypeAliasDeclaration(node) {
         if (hidesUnknown(node.typeAnnotation)) {
-          context.report({
-            node: node.id,
-            messageId: "unknownAlias",
-            data: { alias: node.id.name },
-          });
+          context.report({ node: node.id, messageId: "unknownAlias", data: { alias: node.id.name } });
         }
         checkExported(node);
       },
-      ClassDeclaration: checkClass,
+      ClassDeclaration(node) {
+        if (node.id === null || !isExported(node)) return;
+        const via = node.id.name;
+        for (const el of node.body.body) {
+          if (el.type === "MethodDefinition") {
+            if (isPublic(el)) checkFunction(el.value, via);
+            continue;
+          }
+          if (el.type !== "PropertyDefinition" && el.type !== "TSAbstractPropertyDefinition") continue;
+          const type = el.typeAnnotation?.typeAnnotation;
+          if (
+            !isPublic(el) ||
+            type === undefined ||
+            el.key.type !== "Identifier" ||
+            el.key.name === "cause"
+          ) {
+            continue;
+          }
+          if (hidesUnknown(type)) {
+            context.report({
+              node: el.key,
+              messageId: "unknownMember",
+              data: { member: el.key.name, declared: via },
+            });
+          } else {
+            walkOutward(type, exportedOutward(via));
+          }
+        }
+      },
       FunctionDeclaration(node) {
         if (isExported(node)) checkFunction(node, node.id?.name ?? "default");
       },
       VariableDeclarator(node) {
-        const declaration = node.parent;
-        if (declaration.type !== "VariableDeclaration" || !isExported(declaration)) return;
-        if (node.id.type !== "Identifier") return;
+        if (
+          node.parent.type !== "VariableDeclaration" ||
+          !isExported(node.parent) ||
+          node.id.type !== "Identifier"
+        ) {
+          return;
+        }
         const via = node.id.name;
         const annotated = node.id.typeAnnotation?.typeAnnotation;
         if (annotated !== undefined) walkOutward(annotated, exportedOutward(via));
-        const init = node.init;
-        if (init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression") {
-          checkFunction(init, via);
+        if (node.init?.type === "ArrowFunctionExpression" || node.init?.type === "FunctionExpression") {
+          checkFunction(node.init, via);
         }
       },
     };

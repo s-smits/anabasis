@@ -11,7 +11,7 @@ Expands `AGENTS.md` §12. Read before editing code; write idiomatic code from th
 
 ## 12.2 How lint runs
 
-`bun run lint` runs type-aware Oxlint across `src`, `tools`, `vendor`, `test`, `packages`, `.claude` and `studies` (`--deny-warnings`, `--report-unused-disable-directives`; `packages/ui` runs once `bun run ui:deps` is installed). Three local plugins run alongside built-ins: `ana`, `anti-slop`, and `implicit-state`.
+`bun run lint` runs type-aware Oxlint across `src`, `tools`, `vendor`, `test`, `packages`, `.claude` and `studies` (`--deny-warnings`, `--report-unused-disable-directives`; `packages/ui` runs once `bun run ui:deps` is installed). Two local plugins run alongside built-ins: `ana` and `anti-slop`.
 
 - **Always run strict mode**: `bun run lint -- --strict` (or `ANA_LINT_STRICT=1` / `git config ana.lintStrict true`). Plugin findings fail only in strict mode; CI runs strict mode and `main` must stay at zero.
 - Extra args forward to Oxlint. Four plugin rules carry `[fix]` autofixers (`--fix`); `tools/oxlint/FIXER-DECISIONS.md` documents why others only report.
@@ -150,7 +150,3 @@ If a rule cites a moved owner, update the rule in the same change.
 ## 12.13 Implicit state
 
 Implicit state machines hide behind coupled booleans, marker files, or file timestamps, letting readers drift. Give every state one typed owner (discriminated union, phase record, or process handle).
-
-- `implicit-state/no-coupled-flags` → replace coupled booleans with a single mode union.
-- `implicit-state/no-marker-file-state` → store phase in one record instead of marker-file existence.
-- `implicit-state/no-age-based-lock` → check holder liveness (PID, lease, exclusive open) instead of file age.

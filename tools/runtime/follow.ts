@@ -1,24 +1,12 @@
 #!/usr/bin/env bun
-/**
- * Moves this checkout to the top of the open stack on a branch `stack-pr<top>`, or to `main` where
- * no pull request is open. The top is read by the same chain reader as `bun run land`
- * (`firstStack`, `tools/runtime/pulls.ts`), and an earlier `stack-pr<N>` branch is deleted. The
- * branch is reset to the top, so a commit made on it is not kept; tracked changes are stashed and
- * popped back by the stash's own commit. A branch another worktree has checked out is refused,
- * since git before 2.42 resets it under that worktree.
- *
- *   bun run follow
- *   bun run follow -- --if-safe    # move only where `hazards` finds nothing, else say why and stay
- */
+import { lstatSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, repoRoot } from "#src/meta/git.ts";
+import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
-import { lstatSync } from "#src/meta/filesystem.ts";
-import { join } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { firstStack, openPulls, type Pull, trunkOf } from "./pulls.ts";
 
-/** The trunk is the one branch beside `stack-pr<N>` that follow owns. */
 interface Target {
   readonly trunk: string;
   readonly name: string;
@@ -28,7 +16,6 @@ interface Target {
 }
 
 const STACK_BRANCH = /^stack-pr\d+$/;
-/** A git operation under way leaves one of these in the git folder; a move then would cut it. */
 const UNDER_WAY = [
   "index.lock",
   "MERGE_HEAD",
@@ -38,14 +25,9 @@ const UNDER_WAY = [
   "rebase-merge",
   "rebase-apply",
 ];
-/** Work a switch would pull files from under: git itself, or Bun landing, checking or installing. A
- *  long-lived watcher such as `runs loadwatch` holds its code in memory and is no reason. */
 const WORKING = /^\S*git\b|\b(land|gate|test|typecheck|lint|install|preflight|simplify)\b|tools\/runtime\//;
-/** A file touched this recently means someone is editing here now. */
 const QUIET_MS = 10 * 60_000;
 
-/** Where `follow` moves a checkout for the open stack `line`: `stack-pr<top>` tracking the top's
- *  branch, or the trunk where `line` is empty. The branch is named here alone. */
 export function targetOf(line: readonly Pull[], trunk: string): Target {
   const top = line.at(-1);
   return top === undefined
@@ -59,8 +41,6 @@ export function targetOf(line: readonly Pull[], trunk: string): Target {
       };
 }
 
-/** The command lines of other processes working in `root`; this one runs from `tools/runtime/`,
- *  which `WORKING` names, so it is left out. */
 function workingIn(root: string): string[] {
   const listed = runSync(["lsof", "-a", "-d", "cwd", "-c", "bun", "-c", "git", "-Fpn"]);
   if (listed.exitCode === null) return [];
@@ -71,28 +51,25 @@ function workingIn(root: string): string[] {
     else if (line === `n${root}` && pid !== String(runtimeProcess.pid)) pids.push(pid);
   }
   if (pids.length === 0) return [];
-  const commands = decodeOutput(runSync(["ps", "-o", "command=", "-p", pids.join(",")]).stdout);
-  return commands.split("\n").filter((command) => WORKING.test(command));
+  return decodeOutput(runSync(["ps", "-o", "command=", "-p", pids.join(",")]).stdout)
+    .split("\n")
+    .filter((command) => WORKING.test(command));
 }
 
-/** Why moving the checkout at `root` to `target` now could lose or disturb work, one reason a line,
- *  or none where the move is safe. Uncommitted changes are no reason in themselves, since `follow`
- *  carries them, only where they would not merge onto the new top. Each check reads git or the file
- *  system and moves nothing. */
+const changedAt = (at: string): number | null => {
+  try {
+    return lstatSync(at).mtimeMs;
+  } catch {
+    return null;
+  }
+};
+
 export function hazards(root: string, target: Target, now = Date.now()): string[] {
   const { name, upstream } = target;
-  const found: string[] = [];
-  const changedAt = (at: string): number | null => {
-    try {
-      return lstatSync(at).mtimeMs;
-    } catch {
-      return null;
-    }
-  };
   const gitDir = gitText(root, "rev-parse", "--absolute-git-dir");
   const under = UNDER_WAY.filter((marker) => changedAt(join(gitDir, marker)) !== null);
-  // The checks below take the index, which a git operation under way holds.
   if (under.length > 0) return [`a git operation is under way here (${under.join(", ")})`];
+  const found: string[] = [];
   const was = gitMaybe(root, "symbolic-ref", "--short", "-q", "HEAD");
   if (was !== null && was !== name && was !== target.trunk && !STACK_BRANCH.test(was)) {
     found.push(`the checkout is on ${was}, which follow does not own`);
@@ -113,26 +90,24 @@ export function hazards(root: string, target: Target, now = Date.now()): string[
   }
   const theirs = gitText(root, "diff", "--name-status", "--no-renames", "-z", "HEAD", upstream).split("\0");
   const changedByTop = theirs.filter((_, index) => index % 2 === 1);
-  // Any file here at a path the top adds is in the way, ignored ones too: the switch refuses to
-  // overwrite those as well, so no ignored local file is lost unseen.
   const inWay = changedByTop.filter(
     (path, index) => theirs[index * 2] === "A" && changedAt(join(root, path)) !== null,
   );
   if (inWay.length > 0) found.push(`files the top adds are here already: ${inWay.slice(0, 5).join(", ")}`);
   const changes = gitText(root, "stash", "create");
-  const merges =
-    changes === "" ||
-    gitMaybe(root, "merge-tree", "--write-tree", "--no-messages", "--merge-base=HEAD", upstream, changes) !==
-      null;
-  if (!merges) {
-    const both = listed("diff", "--name-only", "--no-renames", "HEAD", changes).filter((path) =>
-      changedByTop.includes(path),
+  if (
+    changes !== "" &&
+    gitMaybe(root, "merge-tree", "--write-tree", "--no-messages", "--merge-base=HEAD", upstream, changes) ===
+      null
+  ) {
+    const both = listed("diff", "--name-only", "--no-renames", "HEAD", changes).filter((p) =>
+      changedByTop.includes(p),
     );
     found.push(`uncommitted changes would conflict with the top: ${both.slice(0, 5).join(", ")}`);
   }
   const working = workingIn(root);
   if (working.length > 0) {
-    found.push(`work is running here: ${working.map((command) => command.slice(0, 80)).join("; ")}`);
+    found.push(`work is running here: ${working.map((c) => c.slice(0, 80)).join("; ")}`);
   }
   return found;
 }
@@ -184,26 +159,25 @@ export function follow(root: string, target: Target): string[] {
   return said;
 }
 
-function main(argv: readonly string[]): string[] {
-  const { values } = parseArgs({ args: [...argv], options: { "if-safe": { type: "boolean" } } });
-  const root = repoRoot();
-  gitText(root, "fetch", "-q", "--prune", "origin");
-  const target = targetOf(firstStack(openPulls(root)), trunkOf(root));
-  const moves =
-    gitMaybe(root, "symbolic-ref", "--short", "-q", "HEAD") !== target.name ||
-    gitText(root, "rev-parse", "HEAD") !== gitText(root, "rev-parse", target.upstream);
-  const unsafe = values["if-safe"] === true && moves ? hazards(root, target) : [];
-  return unsafe.length > 0
-    ? [
-        `skip: not moving to ${target.name} at ${target.upstream} this time`,
-        ...unsafe.map((why) => `  ${why}`),
-      ]
-    : follow(root, target);
-}
-
 if (import.meta.main) {
   try {
-    console.log(main(Bun.argv.slice(2)).join("\n"));
+    const { values } = parseArgs({ args: Bun.argv.slice(2), options: { "if-safe": { type: "boolean" } } });
+    const root = repoRoot();
+    gitText(root, "fetch", "-q", "--prune", "origin");
+    const target = targetOf(firstStack(openPulls(root)), trunkOf(root));
+    const moves =
+      gitMaybe(root, "symbolic-ref", "--short", "-q", "HEAD") !== target.name ||
+      gitText(root, "rev-parse", "HEAD") !== gitText(root, "rev-parse", target.upstream);
+    const unsafe = values["if-safe"] === true && moves ? hazards(root, target) : [];
+    console.log(
+      (unsafe.length > 0
+        ? [
+            `skip: not moving to ${target.name} at ${target.upstream} this time`,
+            ...unsafe.map((w) => `  ${w}`),
+          ]
+        : follow(root, target)
+      ).join("\n"),
+    );
   } catch (error) {
     console.error(`follow: ${errorMessage(error).replaceAll("\n", " ")}`);
     runtimeProcess.exit(1);

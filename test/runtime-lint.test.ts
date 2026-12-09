@@ -58,8 +58,6 @@ export function complete(value: "ok" | "failed"): void {
         {
           cwd: dir,
           timeout: 30_000,
-          // The same escape from the `node` shim that `bun run lint` takes, or the result would hang on
-          // whether the shell carries a Node binary.
           env: { ...Bun.env, OXLINT_TSGOLINT_PATH: tsgolintPath() },
         },
       );
@@ -95,7 +93,6 @@ describe("optional lint findings", () => {
     "// oxlint-disable-next-line banana/no-peel",
   ].join("\n");
   const bytes = new TextEncoder().encode(source);
-  // oxlint's spans for an unused comment: the whole comment, or the one rule of it that went unused.
   const unused = (text: string, from = 0): Diagnostic => {
     const offset = source.indexOf(text, from);
     return {
@@ -115,7 +112,6 @@ describe("optional lint findings", () => {
   it("takes the repository plugins' findings and unused comments that name only their rules", () => {
     expect(optionalFinding(coded("anti-slop(no-module-mocking)"), bytes)).toBe(true);
     expect(optionalFinding(coded("ana(no-comments)"), bytes)).toBe(true);
-    expect(optionalFinding(coded("implicit-state(no-coupled-flags)"), bytes)).toBe(true);
     expect(
       optionalFinding(unused("// oxlint-disable-next-line anti-slop/no-module-mocking -- why a/b"), bytes),
     ).toBe(true);

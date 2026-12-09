@@ -1,13 +1,14 @@
+// no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
-import { inlineFunctionArgument } from "../shared/statements.ts";
+import { inlineFunctionArgument } from "../shared.ts";
 
-/**
- * Flags `new Promise((resolve) => setTimeout(resolve, ms))` where the executor's sole statement
- * passes its `resolve` parameter directly to `setTimeout`. Callers should wait on the condition
- * (`Promise.withResolvers()` or a bounded poll) or call `Bun.sleep` for an intentional clock wait.
- * There is no fix.
- */
+function soleExpression(body: ESTree.FunctionBody | ESTree.Expression): ESTree.Expression | null {
+  if (body.type !== "BlockStatement") return body;
+  const [statement] = body.body;
+  return body.body.length === 1 && statement?.type === "ExpressionStatement" ? statement.expression : null;
+}
+
 export const noHandRolledSleepRule = defineRule({
   meta: {
     type: "suggestion",
@@ -32,28 +33,21 @@ export const noHandRolledSleepRule = defineRule({
     },
   },
   createOnce(context) {
-    /** The one expression an executor body is, or null when it holds anything more than that. */
-    function only(body: ESTree.FunctionBody | ESTree.Expression): ESTree.Expression | null {
-      if (body.type !== "BlockStatement") return body;
-      const [statement] = body.body;
-      if (body.body.length !== 1 || statement?.type !== "ExpressionStatement") return null;
-      return statement.expression;
-    }
-
     return {
       NewExpression(node) {
         if (node.callee.type !== "Identifier" || node.callee.name !== "Promise") return;
         const executor = inlineFunctionArgument(node);
-        if (executor === null) return;
-        const call = only(executor.body);
-        if (call?.type !== "CallExpression") return;
-        if (call.callee.type !== "Identifier" || call.callee.name !== "setTimeout") return;
+        const call = executor === null ? null : soleExpression(executor.body);
+        if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return;
+        if (call.callee.name !== "setTimeout") return;
         const [callback] = call.arguments;
-        if (callback?.type !== "Identifier") return;
-        const settles = executor.params.some(
-          (parameter) => parameter.type === "Identifier" && parameter.name === callback.name,
-        );
-        if (settles) context.report({ node, messageId: "fixedPause" });
+        if (
+          callback?.type === "Identifier" &&
+          executor?.params.some((param) => param.type === "Identifier" && param.name === callback.name) ===
+            true
+        ) {
+          context.report({ node, messageId: "fixedPause" });
+        }
       },
     };
   },

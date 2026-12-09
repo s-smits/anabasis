@@ -1,3 +1,4 @@
+// no fix
 import { defineRule } from "@oxlint/plugins";
 import { relative, resolve } from "#src/meta/path.ts";
 import {
@@ -7,12 +8,6 @@ import {
   loadCommentRatchet,
 } from "../../comment-ratchet.ts";
 import type { RuleExample } from "../../rule-examples.ts";
-
-/**
- * Bans prose comments (line, block, and JSDoc) outside machine-enforced comments (`SAFETY:`,
- * lint/formatter/TS directives, empty-catch comments, shebangs, and rule `no fix` declarations),
- * using `tools/oxlint/comment-ratchet.tsv` as a per-file decreasing ceiling. There is no fix.
- */
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const RATCHET = loadCommentRatchet(REPO_ROOT);
@@ -45,65 +40,41 @@ export const noCommentsRule = defineRule({
   },
   createOnce(context) {
     const emptyCatchRanges: { readonly start: number; readonly end: number }[] = [];
-
     return {
       before: () => {
         emptyCatchRanges.length = 0;
         return true;
       },
-
       CatchClause(node) {
         if (node.body.body.length === 0) {
           emptyCatchRanges.push({ start: node.body.start, end: node.body.end });
         }
       },
-
       "Program:exit"(program) {
         const candidate = relative(REPO_ROOT, resolve(context.filename)).replaceAll("\\", "/");
         const path = candidate.startsWith("../") || candidate === ".." ? "" : candidate;
         const fileRole = isRuleSourcePath(path) ? "rule" : "other";
         const ceiling = path === "" ? 0 : (RATCHET.get(path) ?? 0);
         const nonExempt = context.sourceCode.getAllComments().filter((comment) => {
-          const insideEmptyCatch = emptyCatchRanges.some(
-            (range) => comment.start >= range.start && comment.end <= range.end,
-          );
-          const placement =
-            comment.type === "Shebang" ? "shebang" : insideEmptyCatch ? "empty-catch" : "normal";
+          const empty = emptyCatchRanges.some((r) => comment.start >= r.start && comment.end <= r.end);
+          const placement = comment.type === "Shebang" ? "shebang" : empty ? "empty-catch" : "normal";
           return !isExemptComment({ value: comment.value, placement, fileRole });
         });
-
         if (ceiling === 0) {
-          for (const comment of nonExempt) {
-            context.report({ node: comment, messageId: "bannedComment" });
-          }
+          for (const comment of nonExempt) context.report({ node: comment, messageId: "bannedComment" });
           return;
         }
-
+        const data = {
+          actual: String(nonExempt.length),
+          ceiling: String(ceiling),
+          ratchet: COMMENT_RATCHET_FILE,
+        };
         if (nonExempt.length > ceiling) {
           for (const comment of nonExempt.slice(ceiling)) {
-            context.report({
-              node: comment,
-              messageId: "aboveRatchet",
-              data: {
-                actual: String(nonExempt.length),
-                ceiling: String(ceiling),
-                ratchet: COMMENT_RATCHET_FILE,
-              },
-            });
+            context.report({ node: comment, messageId: "aboveRatchet", data });
           }
-          return;
-        }
-
-        if (nonExempt.length < ceiling) {
-          context.report({
-            node: program,
-            messageId: "staleRatchet",
-            data: {
-              actual: String(nonExempt.length),
-              ceiling: String(ceiling),
-              ratchet: COMMENT_RATCHET_FILE,
-            },
-          });
+        } else if (nonExempt.length < ceiling) {
+          context.report({ node: program, messageId: "staleRatchet", data });
         }
       },
     };

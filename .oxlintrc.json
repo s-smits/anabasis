@@ -12,10 +12,6 @@
     {
       "name": "ana",
       "specifier": "./tools/oxlint/ana/index.ts"
-    },
-    {
-      "name": "implicit-state",
-      "specifier": "./tools/oxlint/implicit-state/index.ts"
     }
   ],
   "overrides": [
@@ -249,9 +245,6 @@
     "eslint/valid-typeof": "error",
     "eslint/vars-on-top": "error",
     "eslint/yoda": "error",
-    "implicit-state/no-age-based-lock": "error",
-    "implicit-state/no-coupled-flags": "error",
-    "implicit-state/no-marker-file-state": "error",
     "import/default": "error",
     "import/extensions": "error",
     "import/first": "error",

@@ -1,5 +1,4 @@
 import { eslintCompatPlugin } from "@oxlint/plugins";
-
 import { noCommentsRule } from "./rules/no-comments.ts";
 import { noHandReadArgvRule } from "./rules/no-hand-read-argv.ts";
 import { noHandRolledErrorRenderRule } from "./rules/no-hand-rolled-error-render.ts";
@@ -14,11 +13,6 @@ import { noUnprovenUnknownParameterRule } from "./rules/no-unproven-unknown-para
 import { requireCapturedJsonRuntimeRule } from "./rules/require-captured-json-runtime.ts";
 import { requireMetaRuntimeImportRule } from "./rules/require-meta-runtime-import.ts";
 
-/**
- * Repository-owned custom lint rules (`ana/*`), registered at `error` in `.oxlintrc.json` and
- * enforced under `bun run lint -- --strict` or `ANA_LINT_STRICT=1`; `vendor` is ignored there.
- * Cross-file structural scans run in `bun run simplify` (`tools/oxlint/simplify-census.ts`).
- */
 const anaPlugin = eslintCompatPlugin({
   meta: { name: "ana" },
   rules: {
@@ -38,5 +32,5 @@ const anaPlugin = eslintCompatPlugin({
   },
 });
 
-// oxlint-disable-next-line import/no-default-export -- Oxlint loads a JS plugin from its module's default export (`jsPlugins` in .oxlintrc.json)
+// oxlint-disable-next-line import/no-default-export -- Oxlint loads a JS plugin from its module's default export
 export default anaPlugin;

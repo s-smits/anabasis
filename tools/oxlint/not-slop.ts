@@ -1,10 +1,3 @@
-/**
- * `bun run not-slop`: answer a slop finding no, and keep the ledger to findings that still exist.
- * With no command it prints every row and each one no finding bears out; `-- answer <id> <reason…>`
- * answers a site lint, simplify or the pre-commit report printed; `-- prune` removes every row no
- * finding bears out, the failure `bun run lint` (plugin rows) and `bun run simplify -- --gate`
- * (tree rows) also enforce.
- */
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { type LintSite, oxlintDiagnostics, sitesCachePath, withSites } from "../runtime/lint.ts";
@@ -18,12 +11,6 @@ import {
   TREE_RULE_PREFIX,
 } from "./not-slop-ledger.ts";
 import { type TreeSite, treeSites } from "./tree-findings.ts";
-
-const COMMANDS = new Map<string, (rest: readonly string[]) => Promise<number>>([
-  ["", status],
-  ["answer", writeAnswer],
-  ["prune", prune],
-]);
 
 const isTree = (row: Pick<Answer, "rule">): boolean => row.rule.startsWith(TREE_RULE_PREFIX);
 
@@ -48,15 +35,12 @@ async function lastLintSites(): Promise<LintSite[]> {
   return file !== null && (await file.exists()) ? parseJsonAs<LintSite[]>(await file.text()) : [];
 }
 
-/** A tree row is judged against a fresh scan and a lint row against a fresh lint of its file; a
- *  file that is gone bears out nothing. */
 async function staleAnswers(answers: readonly Answer[]): Promise<Answer[]> {
   const trees = answers.some(isTree) ? treeSites().map((site) => site.id) : [];
   const files = [...new Set(answers.flatMap((row) => (isTree(row) ? [] : [row.path])))];
-  const present = await Promise.all(
-    files.map(async (path) => ((await Bun.file(path).exists()) ? [path] : [])),
-  );
-  const linted = present.flat();
+  const linted = (
+    await Promise.all(files.map(async (path) => ((await Bun.file(path).exists()) ? [path] : [])))
+  ).flat();
   const found =
     linted.length === 0
       ? []
@@ -65,16 +49,14 @@ async function staleAnswers(answers: readonly Answer[]): Promise<Answer[]> {
   return answers.filter((row) => !live.has(row.id));
 }
 
-/** A row the ledger cannot read would be dropped by the rewrite. */
-function unwritable(ledger: Ledger): string | null {
-  if (ledger.unread.length === 0) return null;
-  return [`${NOT_SLOP_LEDGER} has rows it cannot read; fix them first:`, ...ledger.unread].join("\n  ");
-}
+const unwritable = (ledger: Ledger): string | null =>
+  ledger.unread.length === 0
+    ? null
+    : [`${NOT_SLOP_LEDGER} has rows it cannot read; fix them first:`, ...ledger.unread].join("\n  ");
 
 async function writeAnswer([id = "", ...words]: readonly string[]): Promise<number> {
-  const cached = (await lastLintSites()).find((one) => one.id === id);
   const site =
-    cached ??
+    (await lastLintSites()).find((one) => one.id === id) ??
     treeSites()
       .map(treeSite)
       .find((one) => one.id === id);
@@ -126,11 +108,18 @@ async function status(): Promise<number> {
   return stale.length + ledger.unread.length === 0 ? 0 : 1;
 }
 
-async function main(): Promise<number> {
+const COMMANDS = new Map<string, (rest: readonly string[]) => Promise<number>>([
+  ["", status],
+  ["answer", writeAnswer],
+  ["prune", prune],
+]);
+
+if (import.meta.main) {
   const [command = "", ...rest] = runtimeProcess.argv.slice(2);
   const run = COMMANDS.get(command);
-  if (run === undefined) return refuse("usage: bun run not-slop [-- answer <id> <reason…> | -- prune]");
-  return run(rest);
+  runtimeProcess.exit(
+    run === undefined
+      ? refuse("usage: bun run not-slop [-- answer <id> <reason…> | -- prune]")
+      : await run(rest),
+  );
 }
-
-if (import.meta.main) runtimeProcess.exit(await main());

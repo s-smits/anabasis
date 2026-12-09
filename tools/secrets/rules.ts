@@ -1,15 +1,9 @@
-// Credential patterns forbidden from entering Git history. Child process environments are built from an
-// explicit allowlist rather than scrubbed, so this is the sole credential rule set. Rules match value
-// shapes rather than variable names alone, which would fire on documentation and tests discussing
-// credentials.
-
 import { boundText } from "../../src/meta/bounded-text.ts";
 
 interface SecretRule {
   id: string;
   what: string;
   pattern: RegExp;
-  /** Capture group containing the secret value; defaults to the full match when omitted. */
   valueGroup?: number;
 }
 
@@ -17,7 +11,6 @@ const RULES: readonly SecretRule[] = [
   {
     id: "url-credentials",
     what: "credentials embedded in a URL",
-    // Capture only the password segment, ignoring 1-3 character placeholders such as `postgres://u:p@host`.
     pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@"']+:([^/\s@"']{4,})@/gi,
     valueGroup: 1,
   },
@@ -53,17 +46,11 @@ const RULES: readonly SecretRule[] = [
       /["'`]?\b([A-Za-z0-9_-]*(?:api[_-]?key|apikey|secret|token|passwd|password|credential|private[_-]?key)[A-Za-z0-9_-]*)["'`]?\s*[:=]\s*["'`]([^"'`\n]{8,})["'`]/gi,
     valueGroup: 2,
   },
-] as const;
+];
 
-// Heuristic filter for fixture placeholders (including the example password `hunter2`); real
-// credentials may occasionally match these tokens, so fixtures should still use obvious synthetic
-// markers.
 const PLACEHOLDER =
   /fake|dummy|example|sample|placeholder|redacted|scrubbed|changeme|change-me|secret|password|passwd|hunter2|deadbeef|foo|bar|baz|todo|xxx|1234|test|\bnone\b|\bnull\b|\byour\b|your[-_]|\.\.\.|\$\{|\{\{|<[A-Za-z]/i;
-
 const REPEATED = /(.)\1{5,}/;
-
-/** Inline waiver token, verbose so waivers stand out in diffs and in `git grep`. */
 export const WAIVER = "secret-scan-allow";
 
 export interface SecretHit {
@@ -71,13 +58,9 @@ export interface SecretHit {
   line: number;
   rule: string;
   what: string;
-  /** Redacted excerpt of the source line; the matched credential itself is never echoed. */
   masked: string;
 }
 
-/** Single-case alphabetic strings (with optional separators and no digits) read as identifiers or
- *  prose; the 16-character floor keeps separator-free passphrases such as
- *  `correcthorsebatterystaple` reported. */
 function isWordy(value: string): boolean {
   if (!/^[A-Za-z][A-Za-z_\-. ]*$/.test(value)) return false;
   if (value !== value.toLowerCase() && value !== value.toUpperCase()) return false;
@@ -91,7 +74,6 @@ function scanLine(path: string, line: number, text: string): SecretHit[] {
     for (const match of text.matchAll(rule.pattern)) {
       const value = match[rule.valueGroup ?? 0] ?? "";
       if (PLACEHOLDER.test(value) || REPEATED.test(value) || isWordy(value)) continue;
-      // Redact before truncating so truncation cannot split the matched value and leave part of it visible.
       const redacted = value ? text.split(value).join(`[redacted ${value.length} chars]`) : text;
       hits.push({ path, line, rule: rule.id, what: rule.what, masked: boundText(redacted, 200).shown });
     }

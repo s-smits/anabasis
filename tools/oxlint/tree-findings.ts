@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "../../src/meta/filesystem.ts";
+import { existsSync, readdirSync, readFileSync } from "../../src/meta/filesystem.ts";
+import { gitMaybe } from "../../src/meta/git.ts";
 import { dirname, join } from "../../src/meta/path.ts";
 import { AUTHORED_ROOTS, corpus } from "../loc/source-policy.ts";
 import {
@@ -10,9 +11,7 @@ import {
   TREE_RULE_PREFIX,
 } from "./not-slop-ledger.ts";
 import type { RuleExample } from "./rule-examples.ts";
-import { buildImportGraph, isTestPath, parsedSources } from "./tree-ast.ts";
-import { envExamples, staleReferences } from "./tree-stale-reference.ts";
-import { deadExports, unusedReexports } from "./tree-structure.ts";
+import { buildImportGraph, deadExports, isTestPath, parsedSources, unusedReexports } from "./tree-ast.ts";
 
 type TreeFindingKind = keyof typeof TREE_FINDING_ARGUMENTS;
 
@@ -113,7 +112,7 @@ const READER_ROOTS = [
 ] as const;
 const READ_AS_SOURCE = [".ts", ".tsx", ".mts", ".mjs", ".js", ".py", ".json"];
 const OWNED_ROOTS = [...AUTHORED_ROOTS, ".claude"];
-const UNREAD = ["tools/oxlint/anti-slop/", "vendor/pi-claude-bridge/"];
+const UNREAD = ["vendor/pi-claude-bridge/"];
 const PROSE_ROOTS = [...READER_ROOTS, "docs", ".github", ".codex", ".config", ".harness"];
 const PROSE_SUFFIXES = [".md", ".cjs", ".zsh", ".sh", ".yml", ".yaml", ".toml", ".html"];
 const ROOT_FILES = [
@@ -132,12 +131,25 @@ const DECLARATION_FILE = /\.d\.m?ts$/u;
 const SCHEMA_TAG = /["']([a-z][a-z0-9-]*)\/v(\d+)["']/gu;
 const RELATIVE = /["'](\.\.?\/[^"'\s]*)["']/gu;
 const SPELLED_PATH = /[\w./-]*[\w-]\.(?:ts|tsx|mts|mjs|js|cjs)(?!\w)/gu;
+const REF_PATH =
+  /(?<![\w./#@:$-])((?:src|tools|test|packages|docs|vendor|studies|starters|\.claude)\/[\w./@+-]*)/gu;
+const SPAN = /`([^`\n]+)`/gu;
+const PLACEHOLDER_AFTER = /^[<*{[$…]/u;
+const ONE_LETTER_STEM = /\/[A-Za-z]\.\w+$/u;
+const TRAILING = /[.,;:)]+$/u;
+const STALE_UNREAD = ["vendor/", "studies/", "docs/transfer.md", "docs/v1.md"];
+const COMMENT_LINE = /^\s*(?:\/\/|\/?\*)/u;
+const COMMENTED = /\.(?:ts|tsx|mts)$/u;
+const SETTING = /\bANA_[A-Z0-9_]*[A-Z0-9]\b/gu;
+const ENV_EXAMPLE = /^\.env(?:\.[\w-]+)*\.example$/u;
+const SETTING_DOCS = /^AGENTS\.md$|(?:^|\/)SKILL\.md$/u;
+const READS_SETTINGS = /\.(?:ts|tsx|mts|mjs|js|cjs|sh|zsh|py|json|yml|yaml|toml)$|^\.githooks\//u;
 
 const fileName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 function codeOf(path: string, text: string): string {
-  const comment = path.endsWith(".py") ? /^\s*#/u : /^\s*(?:\/\/|\/?\*)/u;
   if (path.endsWith(".json")) return text;
+  const comment = path.endsWith(".py") ? /^\s*#/u : /^\s*(?:\/\/|\/?\*)/u;
   return text
     .split("\n")
     .map((line) => (comment.test(line) ? "" : line))
@@ -219,6 +231,71 @@ export function unreadModules(
   });
 }
 
+function present(document: string, path: string): boolean {
+  for (let dir = dirname(document); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, path))) return true;
+    if (dir === "." || dir === "/" || dir === "") return false;
+  }
+}
+
+function staleReferences(texts: ReadonlyMap<string, string>): TreeFinding[] {
+  const cited: { path: string; line: number; cited: string[] }[] = [];
+  for (const [path, text] of texts) {
+    const prose = path.endsWith(".md");
+    if (STALE_UNREAD.some((root) => path.startsWith(root)) || !(prose || COMMENTED.test(path))) continue;
+    for (const [index, line] of text.split("\n").entries()) {
+      if (!prose && !COMMENT_LINE.test(line)) continue;
+      const gone = [...line.matchAll(SPAN)]
+        .flatMap(([, span = ""]) =>
+          [...span.matchAll(REF_PATH)].flatMap((match) => {
+            const one = (match[1] ?? "").replace(TRAILING, "");
+            const after = span.slice(match.index + match[0].length);
+            const skip = PLACEHOLDER_AFTER.test(after) || one.includes("...") || ONE_LETTER_STEM.test(one);
+            return skip ? [] : [one];
+          }),
+        )
+        .filter((one) => !present(path, one));
+      if (gone.length > 0) cited.push({ path, line: index + 1, cited: gone });
+    }
+  }
+  const unique = [...new Set(cited.flatMap((one) => one.cited))];
+  const skip =
+    unique.length === 0
+      ? new Set<string>()
+      : new Set(
+          (
+            gitMaybe(
+              ".",
+              "check-ignore",
+              "--no-index",
+              ...unique.flatMap((one) => (one.endsWith("/") ? [one] : [one, `${one}/`])),
+            ) ?? ""
+          )
+            .split("\n")
+            .map((one) => one.replace(/\/$/u, "")),
+        );
+  const missing = cited.flatMap(({ path, line, cited: gone }): TreeFinding[] => {
+    const names = [...new Set(gone.filter((one) => !skip.has(one.replace(/\/$/u, ""))))];
+    if (names.length === 0) return [];
+    const detail = `${names.map((name) => `\`${name}\``).join(", ")} ${names.length === 1 ? "names" : "name"} nothing in this tree`;
+    return [{ kind: "no-stale-reference", path, line, detail }];
+  });
+  const read = new Set(
+    [...texts].flatMap(([path, text]) => (READS_SETTINGS.test(path) ? (text.match(SETTING) ?? []) : [])),
+  );
+  const unread = [...texts].flatMap(([path, text]): TreeFinding[] =>
+    SETTING_DOCS.test(path) || ENV_EXAMPLE.test(path)
+      ? text.split("\n").flatMap((line, index): TreeFinding[] => {
+          const names = [...new Set(line.match(SETTING))].filter((name) => !read.has(name));
+          if (names.length === 0) return [];
+          const detail = `${names.map((name) => `\`${name}\``).join(", ")} documented, and no code reads it`;
+          return [{ kind: "no-stale-reference", path, line: index + 1, detail }];
+        })
+      : [],
+  );
+  return [...missing, ...unread];
+}
+
 function sitePlaces(finding: TreeFinding, files: ReadonlyMap<string, string>): Place[] {
   if (finding.line === 0) return [{ path: finding.path, text: "" }];
   const places = finding.places ?? [{ path: finding.path, line: finding.line, end: finding.line }];
@@ -233,7 +310,10 @@ function sitePlaces(finding: TreeFinding, files: ReadonlyMap<string, string>): P
 
 export function treeSites(): TreeSite[] {
   const files = corpus(READER_ROOTS, READ_AS_SOURCE);
-  const prose = new Map([...corpus(PROSE_ROOTS, PROSE_SUFFIXES), ...envExamples()]);
+  const envFiles = readdirSync(".")
+    .filter((name) => ENV_EXAMPLE.test(name))
+    .map((name) => [name, readFileSync(name, "utf8")] as const);
+  const prose = new Map([...corpus(PROSE_ROOTS, PROSE_SUFFIXES), ...envFiles]);
   for (const path of ROOT_FILES) if (existsSync(path)) prose.set(path, readFileSync(path, "utf8"));
   const parsable = new Map([...files].filter(([path]) => PARSABLE.test(path) && !path.startsWith("vendor/")));
   const ownedFiles = new Map(
@@ -243,11 +323,10 @@ export function treeSites(): TreeSite[] {
         !UNREAD.some((tree) => path.startsWith(tree)),
     ),
   );
-  const authoredFiles = new Map(
-    [...ownedFiles].filter(([path]) => AUTHORED_ROOTS.some((root) => path.startsWith(`${root}/`))),
-  );
   const parsedOwned = parsedSources(ownedFiles);
-  const parsedAuthored = new Map([...parsedOwned].filter(([path]) => authoredFiles.has(path)));
+  const parsedAuthored = new Map(
+    [...parsedOwned].filter(([path]) => AUTHORED_ROOTS.some((root) => path.startsWith(`${root}/`))),
+  );
   const extraFiles = new Map(
     [...parsable].filter(
       ([path, text]) => !ownedFiles.has(path) && /(?:\bfrom\s*["'][.#]|\bimport\s*\(|\bexport\b)/u.test(text),
@@ -255,12 +334,11 @@ export function treeSites(): TreeSite[] {
   );
   const parsedAll = new Map([...parsedOwned, ...parsedSources(extraFiles)]);
   const graph = buildImportGraph(parsedAll);
-  const allPaths = new Set(parsedAll.keys());
   const code = new Map([...files].map(([path, text]) => [path, codeOf(path, text)]));
   const all = new Map([...files, ...prose]);
   return [
     ...deadExports(parsedAuthored, graph),
-    ...unusedReexports(parsedOwned, graph, allPaths),
+    ...unusedReexports(parsedOwned, graph, new Set(parsedAll.keys())),
     ...supersededSchemaTags(code),
     ...unreadModules(code, prose),
     ...staleReferences(all),

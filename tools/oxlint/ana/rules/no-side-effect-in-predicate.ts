@@ -1,16 +1,10 @@
+// no fix
 import { defineRule } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
-import { identifierName, inlineFunctionArgument, isNamedMember } from "../shared/statements.ts";
-
-/**
- * Flags inline callbacks passed to `filter`, `find`, `findLast`, `findIndex`, `some`, or `every`
- * whose body calls a collection-mutating method (`add`, `set`, `delete`, `push`, `unshift`,
- * `clear`). There is no fix.
- */
+import { identifierName, inlineFunctionArgument, isNamedMember } from "../shared.ts";
 
 const PREDICATE_METHODS = new Set(["filter", "find", "findLast", "findIndex", "some", "every"]);
-
-const MUTATIONS = new Set(["add", "set", "delete", "push", "unshift", "clear"]);
+const MUTATIONS = ["add", "set", "delete", "push", "unshift", "clear"];
 
 export const noSideEffectInPredicateRule = defineRule({
   meta: {
@@ -42,13 +36,14 @@ export const noSideEffectInPredicateRule = defineRule({
         const predicate = inlineFunctionArgument(node);
         if (predicate === null) return;
         const body = context.sourceCode.getText(predicate.body);
-        const found = [...MUTATIONS].find((name) => new RegExp(String.raw`\.${name}\s*\(`, "u").test(body));
-        if (found === undefined) return;
-        context.report({
-          node: callee.property,
-          messageId: "mutates",
-          data: { method: callee.property.name, mutation: found },
-        });
+        const found = MUTATIONS.find((name) => new RegExp(String.raw`\.${name}\s*\(`, "u").test(body));
+        if (found !== undefined) {
+          context.report({
+            node: callee.property,
+            messageId: "mutates",
+            data: { method: callee.property.name, mutation: found },
+          });
+        }
       },
     };
   },

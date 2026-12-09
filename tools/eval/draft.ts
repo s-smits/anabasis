@@ -1,17 +1,6 @@
-/**
- * One Examiner drafting session (`bun tools/eval/draft.ts`): runs offline check reading and bounded
- * Draft Auditor review, then records `checker.read` / `contract.frozen` on accepted drafts.
- */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { CLAUDE_SESSIONS_DIR } from "#src/agent/backends/claude-transcript.ts";
-import { DEFECTS_AFTER_STANDING, unaudited } from "#src/campaign/scheduler.ts";
-import { openingOf, type Seat } from "#src/campaign/opening.ts";
-import { draftOf } from "#src/examiner/draft.ts";
-import { type Examined, examine, type Session } from "#src/examiner/session.ts";
-import { codeObjective } from "#src/kernel/contract.ts";
-import { OBJECTIVE } from "#src/kernel/verify.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { nonRetryableProvider } from "#src/kernel/solve.ts";
+import type { Reader } from "#src/audit/auditor.ts";
 import {
   type DraftAuditCase,
   type DraftAuditFinding,
@@ -20,25 +9,32 @@ import {
   replayDraftProbes,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import type { Reader } from "#src/audit/auditor.ts";
+import { openingOf, type Seat } from "#src/campaign/opening.ts";
+import { DEFECTS_AFTER_STANDING, unaudited } from "#src/campaign/scheduler.ts";
+import { draftOf } from "#src/examiner/draft.ts";
+import { type Examined, examine, type Session } from "#src/examiner/session.ts";
+import { codeObjective } from "#src/kernel/contract.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { nonRetryableProvider } from "#src/kernel/solve.ts";
+import { OBJECTIVE } from "#src/kernel/verify.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
+  type AskedSetting,
   campaignLog,
   examinerSession,
   FORK_OPTIONS,
   hostSession,
   modelNamed,
+  recordedSetting,
   REPO,
   seatFork,
-  stayAwake,
-  worktreesOf,
-  type AskedSetting,
-  recordedSetting,
   SETTING_OPTIONS,
   settingAsked,
+  stayAwake,
+  worktreesOf,
 } from "../campaign/campaign.ts";
 import { draftReading } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
@@ -66,26 +62,27 @@ const OPTIONS = {
   target: { type: "string" },
 } as const;
 
-function auditLimitFaults(
+const auditFailure = (error: string): Error =>
+  new Error(`the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`);
+
+const auditLimitFaults = (
   unverified: readonly string[],
   newChecks: readonly string[],
   newItems: readonly string[],
-): readonly string[] {
-  return [
-    ...unverified,
-    ...(unverified.length === 0
-      ? []
-      : [
-          "draft audit limit reached in this session: restore the audited example task content so prior probes can replay, or finish this session",
-        ]),
-    ...(newChecks.length === 0
-      ? []
-      : [`new unaudited check(s) added after audit limit: ${newChecks.join(", ")}`]),
-    ...(newItems.length === 0
-      ? []
-      : [`new unaudited rubric item(s) added after audit limit: ${newItems.join(", ")}`]),
-  ];
-}
+): readonly string[] => [
+  ...unverified,
+  ...(unverified.length === 0
+    ? []
+    : [
+        "draft audit limit reached in this session: restore the audited example task content so prior probes can replay, or finish this session",
+      ]),
+  ...(newChecks.length === 0
+    ? []
+    : [`new unaudited check(s) added after audit limit: ${newChecks.join(", ")}`]),
+  ...(newItems.length === 0
+    ? []
+    : [`new unaudited rubric item(s) added after audit limit: ${newItems.join(", ")}`]),
+];
 
 function draftAuditGate(given: {
   readonly session: string;
@@ -191,9 +188,7 @@ function finishDraft(log: string, id: string, last: DraftSeen | undefined): void
   const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
   const error = stood ? unaudited(after) : null;
   if (error !== null && error !== DEFECTS_AFTER_STANDING && !nonRetryableProvider(error)) {
-    throw new Error(
-      `the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`,
-    );
+    throw auditFailure(error);
   }
   if (!stood || error !== null || last === undefined) return;
   const unattended = openingOf(after)?.attended !== true;
@@ -230,8 +225,7 @@ async function recoverStandingDraft(given: {
   }
   const { faults, read: seen } = await draftReading(dirname(log), standing, jobs);
   if (faults.length > 0 || seen === undefined) return null;
-  const auditPrior = draftAuditGate({ session: priorSession, prompt, log, auditor, reader });
-  const auditFaults = await auditPrior(seen);
+  const auditFaults = await draftAuditGate({ session: priorSession, prompt, log, auditor, reader })(seen);
   const afterError = unaudited(read(log));
   if (afterError !== null && afterError !== DEFECTS_AFTER_STANDING) {
     if (nonRetryableProvider(afterError)) {
@@ -239,9 +233,7 @@ async function recoverStandingDraft(given: {
       console.log(JSON.stringify(crashed, null, 2));
       return crashed;
     }
-    throw new Error(
-      `the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${afterError}`,
-    );
+    throw auditFailure(afterError);
   }
   if (auditFaults.length > 0) return null;
   finishDraft(log, priorSession, seen);
@@ -267,12 +259,10 @@ export async function runDraft(input: {
   readonly audit?: DraftAuditor | null | undefined;
 }): Promise<Examined> {
   const { name, id, examiner, session = examine } = input;
-  const [tries, minutes, turns, jobs] = [
-    input.tries ?? Number(OPTIONS.tries.default),
-    input.minutes ?? Number(OPTIONS.minutes.default),
-    input.turns ?? Number(OPTIONS.turns.default),
-    input.jobs ?? Number(OPTIONS.jobs.default),
-  ];
+  const tries = input.tries ?? Number(OPTIONS.tries.default);
+  const minutes = input.minutes ?? Number(OPTIONS.minutes.default);
+  const turns = input.turns ?? Number(OPTIONS.turns.default);
+  const jobs = input.jobs ?? Number(OPTIONS.jobs.default);
   const log = campaignLog(name);
   const events = read(log);
   const opening = openingOf(events);
@@ -341,13 +331,12 @@ export async function draftCommand(
   if (name === undefined || id === undefined || examiner === undefined) {
     throw new Error("name --name, --session and --examiner");
   }
-  const log = campaignLog(name);
   return runDraft({
     name,
     id,
     examiner: { model: examiner, effort: values["examiner-effort"] },
     reviewer: { model: values.reviewer, effort: values["reviewer-effort"] },
-    setting: settingAsked(values, recordedSetting(read(log))),
+    setting: settingAsked(values, recordedSetting(read(campaignLog(name)))),
     tries: Number(values.tries),
     minutes: Number(values.minutes),
     turns: Number(values.turns),

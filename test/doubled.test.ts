@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { doubled } from "../tools/runtime/doubled.ts";
-import type { Pull } from "../tools/runtime/pulls.ts";
+import { doubled, type Pull } from "../tools/runtime/pulls.ts";
 
 const pull = (number: number, head: string, base: string, oid = head): Pull => ({
   number,
@@ -22,7 +21,6 @@ const numbersOf = (found: ReturnType<typeof doubled>) =>
   found.map(({ pull: one, repeats }) => [one.number, repeats.map((other) => other.number)]);
 
 describe("pull requests that repeat another's commits", () => {
-  // main <- a (#529) <- b (#530) <- c (#531)
   const holds = history({ a: "main", b: "a", c: "b" });
 
   it("names a pull request whose head holds another's that is not beneath it", () => {

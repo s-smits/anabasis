@@ -1,51 +1,30 @@
-// Pre-commit and repository-wide secret scanner, one rule set over three scopes: `--staged` scans lines
-// added in the index (`bun run commit:check`), a range scans lines a push adds (`scanAdded`, the
-// pre-push hook), and no argument scans every tracked file (`bun run secrets`, the gate and CI). Staged
-// mode reads added lines only: re-reporting committed lines teaches operators to bypass the check.
-
 import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
-import { type SecretHit, WAIVER, scanText } from "./rules.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
 import { hostTool } from "../../src/meta/host-tool.ts";
+import { runtimeProcess } from "../../src/meta/process.ts";
 import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
+import { type SecretHit, WAIVER, scanText } from "./rules.ts";
 
-/** Dotenv files are refused by path, even when staged with `git add -f`; templates are exempt from
- *  this path rule but still receive the content scan. */
 const ENV_FILE = /(^|\/)\.env(\.|$)/;
 const ENV_TEMPLATE = /(^|\/)\.env\.([\w-]+\.)?(example|sample|template|dist)$/;
-
-/** Skip these generated formats in the content scan; credentials inside them are not detected. */
 const SKIP_CONTENT = [/\.lock$/, /\.min\.js$/, /\.map$/];
 
-interface ScanAddedResult {
+interface ScanResult {
   hits: SecretHit[];
   refusedPaths: string[];
 }
 
-interface ScanTreeResult {
-  hits: SecretHit[];
-  refusedPaths: string[];
-}
-
-function git(args: string[]): string {
-  return runTextSyncOrThrow([hostTool("git"), "-c", "core.quotePath=false", ...args], {
+const git = (args: string[]): string =>
+  runTextSyncOrThrow([hostTool("git"), "-c", "core.quotePath=false", ...args], {
     maxBuffer: CAPTURE_MAX_BYTES,
   });
-}
 
-export function refusedPath(path: string): boolean {
-  return ENV_FILE.test(path) && !ENV_TEMPLATE.test(path);
-}
+export const refusedPath = (path: string): boolean => ENV_FILE.test(path) && !ENV_TEMPLATE.test(path);
+const scannable = (path: string): boolean => !SKIP_CONTENT.some((skip) => skip.test(path));
 
-function scannable(path: string): boolean {
-  return !SKIP_CONTENT.some((skip) => skip.test(path));
-}
-
-export function scanAdded(range: readonly string[]): ScanAddedResult {
-  const staged = git(["diff", ...range, "--name-only", "--diff-filter=ACMR"])
+export function scanAdded(range: readonly string[]): ScanResult {
+  const refusedPaths = git(["diff", ...range, "--name-only", "--diff-filter=ACMR"])
     .split("\n")
-    .filter(Boolean);
-  const refusedPaths = staged.filter(refusedPath);
+    .filter((path) => path !== "" && refusedPath(path));
   const diff = git(["diff", ...range, "--unified=0", "--no-color", "--diff-filter=ACMR"]);
   const hits: SecretHit[] = [];
   let path = "";
@@ -62,34 +41,30 @@ export function scanAdded(range: readonly string[]): ScanAddedResult {
       continue;
     }
     if (!row.startsWith("+")) continue;
-    if (path && scannable(path)) for (const hit of scanText(path, row.slice(1))) hits.push({ ...hit, line });
+    if (path && scannable(path)) {
+      for (const hit of scanText(path, row.slice(1))) hits.push({ ...hit, line });
+    }
     line += 1;
   }
   return { hits, refusedPaths };
 }
 
-function scanTree(): ScanTreeResult {
+function scanTree(): ScanResult {
   const tracked = git(["ls-files"]).split("\n").filter(Boolean);
   const hits: SecretHit[] = [];
   for (const path of tracked.filter(scannable)) {
-    if (!existsSync(path)) continue;
-    if (!statSync(path).isFile()) continue;
+    if (!existsSync(path) || !statSync(path).isFile()) continue;
     const text = readFileSync(path, "utf8");
-    if (text.includes("\0")) continue; // binary
-    hits.push(...scanText(path, text));
+    if (!text.includes("\0")) hits.push(...scanText(path, text));
   }
   return { hits, refusedPaths: tracked.filter(refusedPath) };
 }
 
 export function report(hits: SecretHit[], refusedPaths: string[]): string {
-  const lines: string[] = [];
-  for (const path of refusedPaths) {
-    lines.push(`  ${path}: a dotenv file may not be committed — it is a credential store`);
-  }
-  for (const hit of hits) {
-    lines.push(`  ${hit.path}:${hit.line}: ${hit.what} (${hit.rule})`, `    ${hit.masked}`);
-  }
-  return lines.join("\n");
+  return [
+    ...refusedPaths.map((path) => `  ${path}: a dotenv file may not be committed — it is a credential store`),
+    ...hits.flatMap((hit) => [`  ${hit.path}:${hit.line}: ${hit.what} (${hit.rule})`, `    ${hit.masked}`]),
+  ].join("\n");
 }
 
 function main(): void {

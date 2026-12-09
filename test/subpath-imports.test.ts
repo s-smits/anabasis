@@ -1,10 +1,6 @@
-/**
- * The `#src/*` and `#tools/*` aliases, read the same way by the fixers that write an import and by
- * the unread-module tree scan that resolves a specifier to the module it names.
- */
 import { describe, expect, it } from "bun:test";
 import { resolve } from "../src/meta/path.ts";
-import { importSpecifier } from "../tools/oxlint/ana/shared/import-fix.ts";
+import { importSpecifier } from "../tools/oxlint/ana/shared.ts";
 import { unreadModules } from "../tools/oxlint/tree-findings.ts";
 
 const SKILL_SCRIPT = ".claude/skills/launch-run/scripts/fixture.ts";

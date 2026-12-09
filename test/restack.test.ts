@@ -1,13 +1,10 @@
-// The replay `bun run land --sanitize` makes of a chain whose parent moved (`restacked`,
-// `tools/runtime/restack.ts`), over real commits: each pull request's own commits move onto the new
-// head beneath it, and none of the parent's old commits come with them.
 import { afterAll, describe, expect, it } from "bun:test";
 import { gitText } from "#src/meta/git.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import type { Pull } from "#tools/runtime/pulls.ts";
-import { type FormerHead, restacked, Unreplayable } from "#tools/runtime/restack.ts";
+import { type FormerHead, restacked, Unreplayable } from "#tools/runtime/landing.ts";
 
 const co = mkdtempSync(join(tmpdir(), "ana-restack-"));
 afterAll(() => rmSync(co, { recursive: true, force: true }));
@@ -37,7 +34,6 @@ step("a.txt", "a\n");
 const a = step("a2.txt", "a2\n");
 const b = step("b.txt", "b\n");
 const c = step("c.txt", "c\n");
-// #1 rewritten under its children, as a fix folded into its last commit is.
 git("switch", "-q", "--detach", a);
 writeFileSync(join(co, "a2.txt"), "a2, fixed\n");
 git("commit", "-q", "-a", "--amend", "--no-edit");
@@ -68,7 +64,6 @@ describe("restacking a chain whose parent moved", () => {
     expect(git("rev-list", "--count", `${fixed}..${c1}`)).toBe("2");
     expect(show(c1, "a2.txt")).toBe("a2, fixed");
     expect(show(c1, "c.txt")).toBe("c");
-    // The merge base beneath the rewritten parent is `a`'s parent, from which the old a2.txt would come across.
     expect(git("merge-base", fixed, b)).not.toBe(a);
   });
 

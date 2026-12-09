@@ -1,8 +1,3 @@
-/**
- * One Examiner task-writing session.
- *
- *   bun tools/eval/examine.ts --name truss --session x-1 --examiner claude/claude-opus-5-5
- */
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Seat } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
@@ -14,6 +9,7 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
+  type AskedSetting,
   campaignLog,
   FORK_OPTIONS,
   hostSession,
@@ -21,13 +17,12 @@ import {
   openCampaign,
   PACK_OPTIONS,
   packNamed,
+  recordedSetting,
   REPO,
   seatFork,
-  stayAwake,
-  type AskedSetting,
-  recordedSetting,
   SETTING_OPTIONS,
   settingAsked,
+  stayAwake,
 } from "../campaign/campaign.ts";
 import type { Campaign } from "../campaign/round.ts";
 

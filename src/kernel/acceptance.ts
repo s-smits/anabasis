@@ -397,7 +397,7 @@ function acceptance(
 
 function deliverableControlNotes(runs: readonly ControlAnswerRun[]): Finding[] {
   return runs.flatMap(({ taskId, refusedBy, files = [] }) => {
-    if (refusedBy !== null || files.length === 0) return [];
+    if (refusedBy !== null) return [];
     return files.flatMap((file) => {
       const issues = deliverableAnomalies(file);
       return issues.length === 0

@@ -17,6 +17,7 @@ import {
 } from "../kernel/solves.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
 import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import { countBy } from "../meta/tally.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/auditor.ts";
 import { fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
@@ -250,13 +251,10 @@ function rulingCounts(
 }
 
 function candidateFailKinds(solves: readonly Ran[], fresh: string): Readonly<Record<string, number>> {
-  const counts: Record<string, number> = {};
-  for (const solve of solves) {
-    if (solve.under.harness !== fresh || solve.ending?.outcome !== "fail") continue;
-    const kind = text(solve.ending.kind) ?? "fail";
-    counts[kind] = (counts[kind] ?? 0) + 1;
-  }
-  return counts;
+  return countBy(
+    solves.filter(({ under, ending }) => under.harness === fresh && ending?.outcome === "fail"),
+    ({ ending }) => text(ending?.kind) ?? "fail",
+  );
 }
 
 function sideMeanOf(solves: readonly Ran[], harness: string): SideMean | null {

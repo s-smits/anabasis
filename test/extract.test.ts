@@ -3,8 +3,15 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type AnswerFile, textFiles } from "../src/kernel/answer-files.ts";
-import { answerImages, EXTRACT, extract, headOf } from "../src/kernel/extract.ts";
+import { type AnswerFile, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import {
+  answerImages,
+  deliverableAnomalies,
+  EXTRACT,
+  extract,
+  formatDeliveredFiles,
+  headOf,
+} from "../src/kernel/extract.ts";
 
 const zipped = (path: string, entries: Record<string, string>): AnswerFile => {
   const [file] = textFiles([
@@ -68,6 +75,27 @@ describe("the offline file extractor", () => {
       formulaError: 0,
       zeroRefFormulaCount: 2,
     });
+    expect(
+      deliverableAnomalies(
+        workbook([[cell("A1", "<f>1/0</f><v>#DIV/0!</v>", "e"), cell("A2", "<f>SUM(B1:B3)</f>")]]),
+      ),
+    ).toEqual(["1 formula error", "1 uncached formula", "1 zero-ref formula"]);
+    expect(deliverableAnomalies(workbook([[cell("A1", "<f>SUM(B1:B3)</f><v>6</v>")]]))).toEqual([]);
+    expect(deliverableAnomalies(plain("bad.ipynb", "{not json"))).toEqual(["extract fault"]);
+    expect(deliverableAnomalies(plain("empty.md", "  "))).toEqual(["empty extract"]);
+    const bigDocx = zipped("big.docx", {
+      "word/document.xml": `<w:document><w:p><w:r><w:t>${"é".repeat(3_000_000)}</w:t></w:r></w:p></w:document>`,
+    });
+    expect(extract(bigDocx).hostFault).toContain("exceeded");
+    expect(deliverableAnomalies(bigDocx)).toEqual([]);
+    const store = mkdtempSync(join(tmpdir(), "ana-extract-fmt-"));
+    try {
+      const log = join(store, "log.jsonl");
+      const saved = keepAnswerFiles(log, [plain("empty.md", ""), plain("ok.md", "hi")]);
+      expect(formatDeliveredFiles(log, saved)).toBe("empty.md (0 B; empty extract), ok.md (2 B)");
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
   });
 
   it("reads shared, inline and escaped strings by row, and stops a sheet after its empty-row run", () => {

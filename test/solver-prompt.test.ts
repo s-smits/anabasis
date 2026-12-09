@@ -124,10 +124,11 @@ describe("the solver's system prompt", () => {
       expect(commandLimits(systemPrompt({ ...TOLD, wallSeconds }))).toEqual([300, 900, reserve]);
     }
     for (const program of ["pynite-python", "python3", "f2py"]) expect(prompt).toContain(program);
-    const many = Array.from({ length: 23 }, (_, index) => `tool-${String(index + 1).padStart(2, "0")}`);
+    const many = Array.from({ length: 21 }, (_, index) => `tool-${String(index + 1).padStart(2, "0")}`);
+    expect(systemPrompt({ ...TOLD, programs: many.slice(0, 20) })).not.toContain("more");
     const listed = systemPrompt({ ...TOLD, programs: many });
     expect(listed).toContain("tool-20");
-    expect(listed).toContain("3 more");
+    expect(listed).toContain("1 more");
     expect(listed).not.toContain("tool-21");
   });
 });
@@ -303,6 +304,9 @@ describe("what a solve opens with", () => {
 
   it("lists installed .toolchain/docs/ paths in solver environment only when present", () => {
     expect(systemPrompt(TOLD)).not.toContain("Reference docs this harness installed");
+    expect(
+      systemPrompt({ ...TOLD, docs: [{ name: "audit.md", path: "/kept/.toolchain/docs/audit.md" }] }),
+    ).not.toContain("Reference docs this harness installed");
     const withDocs = systemPrompt({
       ...TOLD,
       docsDir: "/kept/.toolchain/docs",

@@ -14,16 +14,19 @@ function codexAuthFile(): string {
   return join(Bun.env.CODEX_HOME ?? join(homedir(), ".codex"), CODEX_AUTH);
 }
 
+function inlineCodexAuth(): string | null {
+  const raw = Bun.env[CODEX_AUTH_ENV];
+  return raw !== undefined && raw.trim() !== "" ? raw : null;
+}
+
 export function hasCodexAuth(): boolean {
-  const inline = Bun.env[CODEX_AUTH_ENV];
-  return (inline !== undefined && inline.trim() !== "") || existsSync(codexAuthFile());
+  return inlineCodexAuth() !== null || existsSync(codexAuthFile());
 }
 
 export function codexCredential(): OAuthCredential {
-  const inline = Bun.env[CODEX_AUTH_ENV];
-  const fromEnv = inline !== undefined && inline.trim() !== "";
-  const source = fromEnv ? CODEX_AUTH_ENV : codexAuthFile();
-  const raw = fromEnv ? inline : readFileSync(codexAuthFile(), "utf8");
+  const inline = inlineCodexAuth();
+  const source = inline === null ? codexAuthFile() : CODEX_AUTH_ENV;
+  const raw = inline ?? readFileSync(source, "utf8");
   const tokens = asRecord(asRecord(capturedJsonParse(raw))?.tokens);
   const access = tokens?.access_token;
   const refresh = tokens?.refresh_token;

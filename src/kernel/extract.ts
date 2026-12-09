@@ -3,6 +3,7 @@ import { capturedJsonParse, parseJsonAs } from "../meta/json-runtime.ts";
 import { keysIf } from "../meta/optional-key.ts";
 import { delimiter } from "../meta/path.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
+import { plural } from "../meta/text.ts";
 import { zipMembers } from "../meta/zip.ts";
 import { toolchainPathDirs } from "../sandbox/policy.ts";
 import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
@@ -30,7 +31,7 @@ export interface Extracted {
   readonly text: string;
   readonly formulas: Formulas | null;
   readonly fault: string | null;
-  readonly hostFault?: boolean;
+  readonly hostFault?: string;
 }
 
 class HostExtractorError extends Error {}
@@ -161,12 +162,13 @@ export function extract(file: AnswerFile): Extracted {
       text: notebook ? notebookOf(file.text) : file.text,
     };
   } catch (error) {
+    const fault = `could not read ${path}: ${String(error)}`;
     return {
       ...base,
       kind: "binary",
       text: file.text ?? "",
-      fault: `could not read ${path}: ${String(error)}`,
-      ...keysIf(error instanceof HostExtractorError, () => ({ hostFault: true })),
+      fault,
+      ...keysIf(error instanceof HostExtractorError, () => ({ hostFault: fault })),
     };
   }
 }
@@ -221,33 +223,33 @@ export function answerImages(file: AnswerFile): { readonly path: string; readonl
   return file.base64 === "" ? [] : [{ path: file.path, bytes }];
 }
 
+const FORMULA_ANOMALIES = [
+  ["formulaError", "formula error"],
+  ["uncachedFormula", "uncached formula"],
+  ["zeroRefFormulaCount", "zero-ref formula"],
+] as const;
+
 export function deliverableAnomalies(file: AnswerFile): string[] {
   const extracted = extract(file);
-  if (extracted.hostFault === true) return [];
+  if (extracted.hostFault !== undefined) return [];
   if (extracted.fault !== null) return ["extract fault"];
-  const notes: string[] = [];
-  if (extracted.formulas !== null) {
-    const { formulaError, uncachedFormula, zeroRefFormulaCount } = extracted.formulas;
-    if (formulaError > 0) notes.push(`${String(formulaError)} formula error${formulaError === 1 ? "" : "s"}`);
-    if (uncachedFormula > 0) {
-      notes.push(`${String(uncachedFormula)} uncached formula${uncachedFormula === 1 ? "" : "s"}`);
-    }
-    if (zeroRefFormulaCount > 0) {
-      notes.push(`${String(zeroRefFormulaCount)} zero-ref formula${zeroRefFormulaCount === 1 ? "" : "s"}`);
-    }
-  }
-  if (extracted.kind !== "binary" && extracted.text.trim() === "") notes.push("empty extract");
-  return notes;
+  const { formulas } = extracted;
+  return [
+    ...(formulas === null
+      ? []
+      : FORMULA_ANOMALIES.flatMap(([key, label]) =>
+          formulas[key] > 0 ? [plural(formulas[key], label)] : [],
+        )),
+    ...(extracted.kind !== "binary" && extracted.text.trim() === "" ? ["empty extract"] : []),
+  ];
 }
 
 export function formatDeliveredFiles(log: string, files: readonly FileManifest[]): string {
-  if (files.length === 0) return "";
-  const loaded = new Map(readAnswerFiles(log, files).map((file) => [file.path, file]));
-  return files
-    .map(({ path, bytes }) => {
-      const raw = loaded.get(path);
-      const issues = raw === undefined ? [] : deliverableAnomalies(raw);
-      return `${path} (${String(bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
+  return readAnswerFiles(log, files)
+    .map((raw) => {
+      const issues = deliverableAnomalies(raw);
+      const bytes = Buffer.from(raw.base64, "base64").length;
+      return `${raw.path} (${String(bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
     })
     .join(", ");
 }

@@ -429,11 +429,7 @@ export function releaseOrder(
   const rest = pool.filter((version) => !takenSet.has(version) && !failedSet.has(version));
   const familyByVersion = new Map(proposalsOf(events).map(({ version, family }) => [version, family]));
   const familyOf = (version: string) => familyByVersion.get(version) ?? version;
-  const membersByFamily = new Map<string, string[]>();
-  for (const version of pool) {
-    const family = familyOf(version);
-    membersByFamily.set(family, [...(membersByFamily.get(family) ?? []), version]);
-  }
+  const membersByFamily = Map.groupBy(pool, familyOf);
   const chosen: string[] = [];
   if (membersByFamily.size <= 1) {
     chosen.push(

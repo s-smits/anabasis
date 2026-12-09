@@ -27,9 +27,10 @@ import {
   wholePoints,
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
-import { conditionId, settingId, type Condition } from "../src/kernel/condition.ts";
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 import {
   PATIENCE,
   patienceOf,
@@ -762,19 +763,16 @@ describe("the protocol's measured constants", () => {
       fresh: [true],
       objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.7] },
     };
-    const relPair: Paired = {
-      task: "t2",
-      old: [true],
-      fresh: [true],
-      objective: { direction: "higher", old: [6], fresh: [8] },
-    };
     expect(codeRoomFor(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.4 });
-    expect(codeRoomFor(relPair, "old", undefined)).toEqual({ mean: 6, room: 0.25 });
     expect(
-      judgedOpen({
-        ...unitPair,
-        judged: { weights: { code: 1, judge: 0, tieBreak: true }, votes: [] },
-      }),
+      codeRoomFor(
+        { ...unitPair, objective: { direction: "higher", old: [6], fresh: [8] } },
+        "old",
+        undefined,
+      ),
+    ).toEqual({ mean: 6, room: 0.25 });
+    expect(
+      judgedOpen({ ...unitPair, judged: { weights: { code: 1, judge: 0, tieBreak: true }, votes: [] } }),
     ).toBe(false);
 
     const ev = (kind: LogEvent["kind"], data: LogEvent["data"]): LogEvent => ({
@@ -782,130 +780,95 @@ describe("the protocol's measured constants", () => {
       kind,
       data,
     });
-    const condFor = (harness: string, task: string): Condition => ({
-      contract: "c",
-      task,
-      harness,
-      model: "m",
-      effort: "low",
-      prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-      runtime: {},
-      compaction: "none",
-      solverTools: "t",
-      verifierTools: "v",
-      sandbox: "s",
-      limits: {
-        wallSeconds: 60,
-        turns: 10,
-        shellDefaultSeconds: 10,
-        shellMaxSeconds: 30,
-        concurrency: 1,
-      },
-      host: "h",
-      side: "test",
-    });
-    const makeCond = (harness: string, task: string): [string, LogEvent] => {
-      const c = condFor(harness, task);
+    const setting = settingId(conditionOf("v1", "h0"));
+    const condEv = (task: string, harness: string): [string, LogEvent] => {
+      const c = conditionOf(task, harness);
       const id = conditionId(c);
       return [id, ev("condition.recorded", { id, condition: requireJsonValue(c) })];
     };
-    const [c0, c0Ev] = makeCond("h0", "v1");
-    const [c1, c1Ev] = makeCond("h1", "v1");
-    const setting = settingId(condFor("h0", "v1"));
+    const solved = (
+      id: string,
+      session: string,
+      task: string,
+      condition: string,
+      ending: LogEvent["data"],
+    ) => [
+      ev("solve.started", { solve: id, comparison: session, task, condition }),
+      ev("solve.finished", { solve: id, ending }),
+    ];
+    const reported = (session: string, versions: string[], aside: string[] = []) =>
+      ev("comparison.reported", {
+        session,
+        old: "h0",
+        fresh: "h1",
+        setting,
+        solves: 1,
+        versions,
+        aside,
+        scored: { wins: 0, losses: 0, ties: versions.length, p: 1 },
+      });
+
+    const [[c0, c0Ev], [c1, c1Ev]] = [condEv("v1", "h0"), condEv("v1", "h1")];
     const base: LogEvent[] = [
       ev("campaign.opened", { starter: "h0" }),
       c0Ev,
       c1Ev,
-      ev("task.proposed", { version: "v1" }),
-      ev("task.proposed", { version: "v2" }),
-      ev("task.gate", { version: "v1", gate: 1, outcome: "passed", reference: { valid: 1 } }),
-      ev("task.gate", { version: "v2", gate: 1, outcome: "passed", reference: { valid: 0 } }),
-      ev("task.state", { version: "v1", state: "held" }),
-      ev("task.state", { version: "v2", state: "held" }),
+      ...["v1", "v2"].flatMap((version, i) => [
+        ev("task.proposed", { version }),
+        ev("task.gate", { version, gate: 1, outcome: "passed", reference: { valid: i === 0 ? 1 : 0 } }),
+        ev("task.state", { version, state: "held" }),
+      ]),
       ev("task.feasible", {
         version: "v1",
         objective: { measure: 10, direction: "lower", scores: { q: 0.8 } },
       }),
       ev("task.feasible", { version: "v1", objective: { measure: 10, direction: "lower" } }),
       ev("comparison.started", { session: "g-1", old: "h0", fresh: "h1" }),
-      ev("solve.started", { solve: "s1", comparison: "g-1", task: "v1", condition: c0 }),
-      ev("solve.finished", { solve: "s1", ending: { outcome: "fail", kind: "rejected" } }),
-      ev("comparison.reported", {
-        session: "g-1",
-        old: "h0",
-        fresh: "h1",
-        setting,
-        solves: 1,
-        versions: [],
-        aside: ["v1"],
-        scored: { wins: 0, losses: 0, ties: 0, p: 1 },
-      }),
+      ...solved("s1", "g-1", "v1", c0, { outcome: "fail", kind: "rejected" }),
+      reported("g-1", [], ["v1"]),
     ];
     const p1 = poolOf(base);
-    expect(p1.feasible.has("v1")).toBe(true);
-    expect(p1.feasible.has("v2")).toBe(false);
-    expect(p1.bestScores.get("v1")).toEqual({ q: 0.8 });
-    expect(p1.awaitingReview).toEqual(["v1"]);
-
+    expect([
+      p1.feasible.has("v1"),
+      p1.feasible.has("v2"),
+      p1.bestScores.get("v1"),
+      p1.awaitingReview,
+    ]).toEqual([true, false, { q: 0.8 }, ["v1"]]);
     expect(poolOf([...base, ev("task.state", { version: "v1", state: "held" })]).awaitingReview).toEqual([]);
-    const retallied: LogEvent[] = [
-      ...base,
-      ev("comparison.started", { session: "g-2", old: "h0", fresh: "h1" }),
-      ev("solve.started", { solve: "s2", comparison: "g-2", task: "v1", condition: c0 }),
-      ev("solve.finished", { solve: "s2", ending: { outcome: "pass" } }),
-      ev("solve.started", { solve: "s3", comparison: "g-2", task: "v1", condition: c1 }),
-      ev("solve.finished", { solve: "s3", ending: { outcome: "pass" } }),
-      ev("comparison.reported", {
-        session: "g-2",
-        old: "h0",
-        fresh: "h1",
-        setting,
-        solves: 1,
-        versions: ["v1"],
-        aside: [],
-        scored: { wins: 0, losses: 0, ties: 1, p: 1 },
-      }),
-    ];
-    expect(poolOf(retallied).awaitingReview).toEqual([]);
+    expect(
+      poolOf([
+        ...base,
+        ev("comparison.started", { session: "g-2", old: "h0", fresh: "h1" }),
+        ...solved("s2", "g-2", "v1", c0, { outcome: "pass" }),
+        ...solved("s3", "g-2", "v1", c1, { outcome: "pass" }),
+        reported("g-2", ["v1"]),
+      ]).awaitingReview,
+    ).toEqual([]);
 
     const tasks = ["f1", "f2", "f3", "f4", "p1", "p2"];
-    const conds = tasks.flatMap((task) => [makeCond("h0", task), makeCond("h1", task)]);
-    const cid = (harness: string, task: string) => conditionId(condFor(harness, task));
     const practiceLog: LogEvent[] = [
       ev("campaign.opened", { starter: "h0" }),
-      ...conds.map(([, e]) => e),
+      ...tasks.flatMap((t) => [condEv(t, "h0")[1], condEv(t, "h1")[1]]),
       ...tasks.flatMap((version) => [
         ev("task.proposed", { version, family: "f" }),
         ev("task.gate", { version, gate: 1, outcome: "passed" }),
         ev("task.state", { version, state: "held" }),
       ]),
       ev("comparison.started", { session: "g-1", old: "h0", fresh: "h1" }),
-      ...["f1", "f2", "f3", "f4"].flatMap((task) => [
-        ev("solve.started", { solve: `o-${task}`, comparison: "g-1", task, condition: cid("h0", task) }),
-        ev("solve.finished", { solve: `o-${task}`, ending: { outcome: "fail", kind: "no-answer" } }),
-        ev("solve.started", { solve: `n-${task}`, comparison: "g-1", task, condition: cid("h1", task) }),
-        ev("solve.finished", { solve: `n-${task}`, ending: { outcome: "fail", kind: "no-answer" } }),
-      ]),
-      ...["p1", "p2"].flatMap((task) => [
-        ev("solve.started", { solve: `o-${task}`, comparison: "g-1", task, condition: cid("h0", task) }),
-        ev("solve.finished", { solve: `o-${task}`, ending: { outcome: "pass" } }),
-        ev("solve.started", { solve: `n-${task}`, comparison: "g-1", task, condition: cid("h1", task) }),
-        ev("solve.finished", { solve: `n-${task}`, ending: { outcome: "pass" } }),
-      ]),
-      ev("comparison.reported", {
-        session: "g-1",
-        old: "h0",
-        fresh: "h1",
-        setting,
-        solves: 1,
-        versions: ["f1", "f2", "f3", "f4", "p1", "p2"],
-        aside: [],
-        scored: { wins: 0, losses: 0, ties: 6, p: 1 },
+      ...tasks.flatMap((t) => {
+        const ending = t.startsWith("f") ? { outcome: "fail", kind: "no-answer" } : { outcome: "pass" };
+        return [
+          ...solved(`o-${t}`, "g-1", t, conditionId(conditionOf(t, "h0")), ending),
+          ...solved(`n-${t}`, "g-1", t, conditionId(conditionOf(t, "h1")), ending),
+        ];
       }),
+      reported("g-1", tasks),
       ev("task.state", { version: "f1", state: "released" }),
     ];
-    const picked = releaseOrder(practiceLog, ["f2", "f3", "f4", "p1", "p2"], 3, "seed").map(([v]) => v);
-    expect(picked.filter((v) => v.startsWith("f"))).toHaveLength(1);
-    expect(picked.filter((v) => v.startsWith("p"))).toHaveLength(2);
+    const picked = releaseOrder(practiceLog, tasks.slice(1), 3, "seed").map(([v]) => v);
+    expect([
+      picked.filter((v) => v.startsWith("f")).length,
+      picked.filter((v) => v.startsWith("p")).length,
+    ]).toEqual([1, 2]);
   });
 });

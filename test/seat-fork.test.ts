@@ -132,6 +132,11 @@ describe("seatFork", () => {
           seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "pass" }, [], []),
         }),
       ).rejects.toThrow("--fork-from requires --moves of at least 1");
+      await expect(
+        harnessBuilder(["--name", simName, "--moves", "1", "--nudge", "focus"], {
+          seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "pass" }, [], []),
+        }),
+      ).rejects.toThrow("go together");
       expect(read(simLog)).toHaveLength(1);
     } finally {
       rmSync(simDir, { recursive: true, force: true });

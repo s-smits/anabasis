@@ -58,16 +58,16 @@ export function formatComparisonHistory(steps: readonly Handover[]): string[] {
       step.validity === null
         ? ""
         : ` Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`;
+    const { carried: stepCarried } = step;
     const carriedParts =
-      step.carried === null
+      stepCarried === null
         ? []
         : (["validity", "code", "judge"] as const).flatMap((by) => {
-            const [w, l] = step.carried?.[by] ?? [0, 0];
+            const [w, l] = stepCarried[by];
             return w > 0 || l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
           });
     const carried = carriedParts.length === 0 ? "" : ` Carried by: ${carriedParts.join(", ")}.`;
     const failParts = Object.entries(step.candidateFails)
-      .filter(([, count]) => count > 0)
       .toSorted(([a], [b]) => a.localeCompare(b))
       .map(([kind, count]) => `${String(count)} ${kind}`);
     const fails = failParts.length === 0 ? "" : ` Candidate fails: ${failParts.join(", ")}.`;

@@ -13,7 +13,14 @@ import {
 import { Type } from "typebox";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
-import { type BuildRequest, build, layPractice, type PracticeTask, session } from "../src/builder/session.ts";
+import {
+  type BuildRequest,
+  build,
+  building,
+  layPractice,
+  type PracticeTask,
+  session,
+} from "../src/builder/session.ts";
 import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
 import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
 import { formatKeys, namedTasks, readHarnessFiles } from "../src/harness/files.ts";
@@ -1238,7 +1245,13 @@ describe.concurrent("a Builder session", () => {
         ],
       },
     };
-    const withAuthor = await setup([call("practice", { tasks: ["t-1"] }), finish], [], false, CHECK, rubric);
+    const pairedCalls = [
+      call("practice", { tasks: ["t-1"], under: "reference" }),
+      call("write", { path: GUIDE_PATH, content: "Candidate.\n" }),
+      call("practice", { tasks: ["t-1"] }),
+      finish,
+    ];
+    const withAuthor = await setup(pairedCalls, [], false, CHECK, rubric);
     append(withAuthor.request.log, FEASIBLE, {
       version: "v1",
       session: "x-1",
@@ -1251,7 +1264,15 @@ describe.concurrent("a Builder session", () => {
         scores: { accuracy: 0.96, coverage: 0.92, diagnostics: 0.94 },
       },
     });
+    const preview = await building(withAuthor.request);
+    expect(preview.tools.map(({ name }) => name)).toContain("practice");
+    expect(preview.opening).toContain("t-1");
+    expect(preview.nudge).toContain("0 of ");
+    expect(preview.finish).not.toContain("compare");
+
+    const refScores = { accuracy: 0.9, coverage: 0.875, diagnostics: 0.65 };
     const scoresByTask = { accuracy: 0.955, coverage: 0.87, diagnostics: 0.64 };
+    let authorCalls = 0;
     await session(
       {
         ...withAuthor.request,
@@ -1261,8 +1282,8 @@ describe.concurrent("a Builder session", () => {
             solve: ran.solve,
             task: task.task.taskId,
             kind: "pass",
-            objective: 0.856,
-            scores: scoresByTask,
+            objective: authorCalls === 0 ? 0.82 : 0.856,
+            scores: authorCalls++ === 0 ? refScores : scoresByTask,
           });
           return ran;
         },
@@ -1270,17 +1291,20 @@ describe.concurrent("a Builder session", () => {
       withAuthor,
       withAuthor.walled,
     );
-    const [authorReply] = withAuthor
+    const authorReply = withAuthor
       .of(BUILD_CALL)
-      .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
+      .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []))
+      .at(-1);
     expect(authorReply).toContain(
       "Items (vs author): accuracy level, coverage 1 to 10% worse, diagnostics 10 to 50% worse.",
     );
+    expect(authorReply).toContain("Items vs reference: accuracy ahead, coverage tied, diagnostics behind.");
     for (const raw of ["0.955", "0.87", "0.64", "0.96", "0.92", "0.94"]) {
       expect(authorReply).not.toContain(raw);
     }
 
-    const noAuthor = await setup([call("practice", { tasks: ["t-1"] }), finish], [], false, CHECK, rubric);
+    const noAuthor = await setup(pairedCalls, [], false, CHECK, rubric);
+    let noAuthorCalls = 0;
     await session(
       {
         ...noAuthor.request,
@@ -1291,7 +1315,9 @@ describe.concurrent("a Builder session", () => {
             task: task.task.taskId,
             kind: "pass",
             objective: 0.65,
-            scores: { accuracy: 0.995, coverage: 0.94, diagnostics: 0.35 },
+            ...(noAuthorCalls++ === 0
+              ? {}
+              : { scores: { accuracy: 0.995, coverage: 0.94, diagnostics: 0.35 } }),
           });
           return ran;
         },
@@ -1299,12 +1325,14 @@ describe.concurrent("a Builder session", () => {
       noAuthor,
       noAuthor.walled,
     );
-    const [ceilingReply] = noAuthor
+    const ceilingReply = noAuthor
       .of(BUILD_CALL)
-      .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
+      .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []))
+      .at(-1);
     expect(ceilingReply).toContain(
       "Items (vs 1.0): accuracy level, coverage 1 to 10% worse, diagnostics 50 to 90% worse.",
     );
+    expect(ceilingReply).not.toContain("Items vs reference:");
     for (const raw of ["0.995", "0.94", "0.35"]) {
       expect(ceilingReply).not.toContain(raw);
     }
@@ -2383,7 +2411,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("run", String.raw`#!/bin/sh\n# json.loads answer\n# import usedmod\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md"',
         }),
         call("practice", { tasks: ["t-1"] }),
         install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
@@ -2406,6 +2434,25 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     await build({
       ...s.request,
       id: `b-use-${s.scratch.slice(-6)}`,
+      practise: async (task, dir, digest, kill) => {
+        const ran = await s.request.practise(task, dir, digest, kill);
+        for (const [turn, toolName, args, isError] of [
+          [2, "bash", { command: "run" }, true],
+          [3, "read", { path: "docs/used-guide.md" }, false],
+          [4, "edit", { edits: [{ newText: "import editmod" }] }, false],
+          [5, "bash", { command: "run" }, true],
+        ] as const) {
+          append(s.request.log, "solve.call", {
+            solve: ran.solve,
+            turn,
+            tool: toolName,
+            args,
+            isError,
+            text: "",
+          });
+        }
+        return ran;
+      },
       contract: {
         ...CONTRACT,
         answerFormat: {
@@ -2416,13 +2463,15 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       },
     });
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
-    expect(checked?.text).toContain("Docs: unused-guide.md.\n");
+    expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
     expect(checked?.text).toContain(
-      "Practice use: run 1/1. Unused in practice: hello 0/1, late (unpractised).\n",
+      "Practice use: run 1/1 (2 failed calls). Unused in practice: hello 0/1, late (unpractised).\n",
     );
     expect(checked?.text).toContain("Unused Python modules in practice: deadmod 0/1.\n");
     expect(checked?.text).toContain("Unused docs in practice: unused-guide.md 0/1.\n");
     expect(checked?.text).not.toContain("usedmod");
+    expect(checked?.text).not.toContain("editmod");
+    expect(checked?.text).not.toContain("cli 0/");
     expect(checked?.text).toContain(
       "Programs parsing campaign answer keys (bin/late): exported harnesses run without this exam's schema.",
     );

@@ -743,15 +743,23 @@ describe("a task the reference passed every attempt on", () => {
       solve: "t-3",
       files: [
         { path: "secret-tool-output.csv", bytes: 42, sha256: "a".repeat(64) },
+        { path: "second-output.csv", bytes: 7, sha256: "c".repeat(64) },
         { path: "blank.txt", bytes: 0, sha256: "b".repeat(64) },
       ],
     });
     const withFiles = taskHistory(log.events, [fixture("t1")]);
     expect(withFiles.metrics.tasks[0]?.referenceTrace).toMatchObject({
-      deliveredFiles: 2,
+      deliveredFiles: 3,
       emptyDeliverables: 1,
     });
     expect(JSON.stringify(withFiles.metrics.tasks)).not.toContain("secret-tool-output.csv");
+    log.add("verdict", {
+      solve: "t-3",
+      files: [{ path: "one.csv", bytes: 10, sha256: "a".repeat(64) }],
+    });
+    expect(taskHistory(log.events, [fixture("t1")]).metrics.tasks[0]?.referenceTrace).toMatchObject({
+      deliveredFiles: 1,
+    });
   });
 
   it("tags reference-every tasks with zero code headroom as saturated while leaving open-headroom tasks untagged", () => {

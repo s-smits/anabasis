@@ -8,7 +8,7 @@ import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer
 import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
-import { priceKey, type Spent } from "../kernel/meter.ts";
+import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
 import { labelsIn, ranUnder, rulingsOf, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
 import {
   applicableTruthChecks,
@@ -142,6 +142,14 @@ function hostRuling(verdict: LoggedVerdict, replay: Verdict | null): AuditFindin
       );
 }
 
+const isDirectFinding = (data: LogEvent["data"]): boolean =>
+  !isString(data.reusedFrom) && data.walled !== true && !isString(data.error);
+
+function afterCheckerRead(events: readonly LogEvent[]) {
+  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
+  return { since, scoped: events.slice(since + 1) };
+}
+
 function priorReuseMatch(
   data: LogEvent["data"],
   ruled: string | null | undefined,
@@ -149,7 +157,7 @@ function priorReuseMatch(
   blocking: readonly string[],
   blockingKey: string,
 ): { readonly ruling: "check-defect" | "unclear"; readonly check: string | null } | null {
-  if (isString(data.reusedFrom) || data.walled === true || isString(data.error)) return null;
+  if (!isDirectFinding(data)) return null;
   if (ruled === "check-defect" && isString(data.check) && blocking.includes(data.check)) {
     return { ruling: "check-defect", check: data.check };
   }
@@ -169,8 +177,7 @@ function reusedRuling(
   taskId: string,
   blocking: readonly string[],
 ): { readonly finding: AuditFinding; readonly from: string } | null {
-  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  const scoped = events.slice(since + 1);
+  const { since, scoped } = afterCheckerRead(events);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
@@ -223,12 +230,7 @@ function reusedRuling(
     const priorComp = match?.start.comparison;
     if (match === null || !isString(priorComp)) continue;
     const ruled = stands.get(prior);
-    if (
-      ruled === "solver-fail" &&
-      !isString(data.reusedFrom) &&
-      data.walled !== true &&
-      !isString(data.error)
-    ) {
+    if (ruled === "solver-fail" && isDirectFinding(data)) {
       clearVerdict(prior);
       continue;
     }
@@ -254,25 +256,18 @@ function priorCheckDefects(
   refusing: ReadonlyMap<string, Refusing>,
   currentSolve: string,
 ): readonly (readonly [string, number])[] {
-  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  const scoped = events.slice(since + 1);
+  const { scoped } = afterCheckerRead(events);
   const rulings = rulingsOf(scoped);
   const stands = standsOf(scoped);
   const bySolve = new Map<string, string>();
-  for (const { event } of eventsOf(scoped, "referee.finding")) {
-    const { solve, check, reusedFrom, walled, error } = event.data;
-    if (
-      !isString(solve) ||
-      solve === currentSolve ||
-      !isString(check) ||
-      isString(reusedFrom) ||
-      walled === true ||
-      isString(error)
-    ) {
-      continue;
+  for (const {
+    event: { data },
+  } of eventsOf(scoped, "referee.finding")) {
+    if (isString(data.solve) && isString(data.check) && isDirectFinding(data)) {
+      bySolve.set(data.solve, data.check);
     }
-    bySolve.set(solve, check);
   }
+  bySolve.delete(currentSolve);
   const counts = new Map<string, number>();
   for (const [solve, check] of bySolve) {
     if (
@@ -438,25 +433,6 @@ function rulingTool(given: {
   });
 }
 
-function addSpent(total: Spent | null, next: Spent): Spent {
-  if (total === null) return next;
-  return {
-    turns: total.turns + next.turns,
-    billed: total.billed + next.billed,
-    reportedCost:
-      total.reportedCost !== null && next.reportedCost !== null
-        ? total.reportedCost + next.reportedCost
-        : null,
-    tokens: {
-      input: total.tokens.input + next.tokens.input,
-      output: total.tokens.output + next.tokens.output,
-      cacheRead: total.tokens.cacheRead + next.tokens.cacheRead,
-      cacheWrite: total.tokens.cacheWrite + next.tokens.cacheWrite,
-      cacheWrite1h: total.tokens.cacheWrite1h + next.tokens.cacheWrite1h,
-    },
-  };
-}
-
 export async function runAuditSession(given: {
   readonly id: string;
   readonly reader: Reader;
@@ -489,7 +465,7 @@ export async function runAuditSession(given: {
     env,
     onRetry,
   } = given;
-  let total: Spent | null = null;
+  const totals: Spent[] = [];
   for (;;) {
     const deadline = AbortSignal.timeout((reader.wallSeconds ?? defaultSeconds) * 1000);
     const turns: AssistantMessage[] = [];
@@ -521,7 +497,7 @@ export async function runAuditSession(given: {
       },
       stops: [deadline, reader.kill],
     });
-    total = addSpent(total, spent);
+    totals.push(spent);
     const error = deadline.aborted ? null : (crash ?? turns.at(-1)?.errorMessage ?? null);
     if (
       error === null ||
@@ -530,7 +506,13 @@ export async function runAuditSession(given: {
       !(await waitOut(log, error, undefined, new Date(), reader.kill)) ||
       reader.kill?.aborted === true
     ) {
-      return { reader: id, model: priceKey(reader.model), walled: deadline.aborted, error, ...total };
+      return {
+        reader: id,
+        model: priceKey(reader.model),
+        walled: deadline.aborted,
+        error,
+        ...sumSpent(totals),
+      };
     }
     onRetry?.();
   }

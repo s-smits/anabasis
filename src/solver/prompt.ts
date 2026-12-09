@@ -87,19 +87,18 @@ function duty({ wallSeconds, limits, resources, files, guide }: Told): string {
   ].join(" ");
 }
 
+function listedNames(names: readonly string[], suffix = ""): string {
+  const rest = names.length - LISTED_PROGRAMS;
+  return names.slice(0, LISTED_PROGRAMS).join(", ") + (rest > 0 ? `, and ${String(rest)} more${suffix}` : "");
+}
+
 export function listedPrograms(programs: readonly string[]): string {
-  const rest = programs.length - LISTED_PROGRAMS;
-  return (
-    programs.slice(0, LISTED_PROGRAMS).join(", ") + (rest > 0 ? `, and ${String(rest)} more on PATH` : "")
-  );
+  return listedNames(programs, " on PATH");
 }
 
 export function docsEnvironmentLine(docs: readonly HarnessDoc[], docsDir: string | undefined): string | null {
   if (docs.length === 0 || docsDir === undefined) return null;
-  const names = docs.map(({ name }) => name);
-  const rest = names.length - LISTED_PROGRAMS;
-  const listed = names.slice(0, LISTED_PROGRAMS).join(", ") + (rest > 0 ? `, and ${String(rest)} more` : "");
-  return `Reference docs this harness installed under ${docsDir} (open on demand with read): ${listed}.`;
+  return `Reference docs this harness installed under ${docsDir} (open on demand with read): ${listedNames(docs.map(({ name }) => name))}.`;
 }
 
 function environment({ limits, programs, docs = [], docsDir, wallSeconds, network }: Told): string {

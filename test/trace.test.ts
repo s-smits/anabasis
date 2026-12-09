@@ -7,6 +7,7 @@ import {
   closingOf,
   comparisonToolErrors,
   cutSessions,
+  failedCallPreviews,
   isHighToolErrorRate,
   traceOf,
   tracesIn,
@@ -137,6 +138,14 @@ describe("a trace", () => {
     expect(callText(calls, 1)).toContain("result: listing");
     expect(callText(calls, 2)).toContain("(no result recorded)");
     expect(() => callText(calls, 3)).toThrow(/2 tool calls/u);
+    expect(failedCallPreviews(calls.slice(0, 1))).toEqual([]);
+    expect(failedCallPreviews(calls)).toEqual(["failed calls:", "  #2 bash: (no output)"]);
+    const [passCall, failCall] = calls;
+    if (passCall === undefined || failCall === undefined) throw new Error("expected two calls");
+    const longErr = { ...failCall, text: `a\n${"x".repeat(250)}` };
+    const many = failedCallPreviews([passCall, longErr, longErr, longErr, longErr]);
+    expect(many).toHaveLength(4);
+    expect(many[1]).toBe(`  #2 bash: a ${"x".repeat(238)}`);
   });
   it("reads and bills Referee traces until their finding ends the same reading", () => {
     const log = join(home, "referee.jsonl");

@@ -19,7 +19,9 @@ import {
 import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { HOST_TOOLS_FILE } from "../src/kernel/verify.ts";
+import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/stable-json.ts";
 import { hasWholeToken } from "../src/meta/text.ts";
 import { solvesIn } from "../src/kernel/solves.ts";
 import { taskSets } from "../src/kernel/task.ts";
@@ -1220,7 +1222,17 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     ).toContain("replayed final pass");
     const grText = groundingRows(compLog, examsDir).join("\n");
     expect(grText).toContain("1 drafted check (1 with tools)");
+    expect(grText).toContain("none or unavailable");
     expect(grText).not.toContain("SECRET-FAULT");
+    const tcDir = join(examsDir, hashJsonValue(draftHash).slice(0, 16), "bundle", TOOL_TREE_DIR);
+    mkdirSync(tcDir, { recursive: true });
+    expect(groundingRows(compLog, examsDir)[1]).toContain("origin=absent, host-tools=0, staged-bins=0");
+    expect(groundingRows(compLog, examsDir)[1]).toEndWith("staged-bins=0");
+    writeFileSync(join(tcDir, HOST_TOOLS_FILE), JSON.stringify({ origin: "", tools: ["python3"] }));
+    expect(groundingRows(compLog, examsDir)[1]).toContain("origin=unknown, host-tools=1");
+    mkdirSync(join(tcDir, "bin"), { recursive: true });
+    writeFileSync(join(tcDir, "bin", "sim"), "#!/bin/sh\n");
+    expect(groundingRows(compLog, examsDir)[1]).toEndWith("staged-bins=1 (sim)");
     const waText = wallAuditRows(compLog).join("\n");
     expect(waText).toContain("check-ids 1, held-tasks 1");
     expect(waText).toContain("g-1 (unreached vs uv)");

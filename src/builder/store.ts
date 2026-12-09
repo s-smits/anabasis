@@ -26,6 +26,7 @@ import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { asRecord, isString } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
+import { countBy } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
 import { toolTreeEnv } from "../sandbox/isolation.ts";
 import {
@@ -287,141 +288,82 @@ function countPhrases(rows: readonly (readonly [number, string, string?, (readon
   });
 }
 
-const PY_MODULE = /^[A-Za-z_]\w*$/u;
+const PUBLIC_PY_MODULE = /^[A-Za-z]\w*$/u;
+const MAX_BIN_SOURCE_BYTES = 262_144;
 
 function ownPythonModules(dir: string): string[] {
-  const names = new Set<string>();
-  for (const path of ownFiles(dir).paths) {
-    if (!path.endsWith(".py") || path.startsWith("bin/") || path.startsWith(`${TOOL_HOST_DIR}/`)) continue;
-    const base = basename(path, ".py");
-    const name = base === "__init__" ? basename(dirname(path)) : base === "__main__" ? "" : base;
-    if (name !== "" && !name.startsWith("_") && PY_MODULE.test(name)) names.add(name);
-  }
-  return [...names].toSorted();
+  return [
+    ...new Set(
+      ownFiles(dir).paths.flatMap((path) => {
+        if (!path.endsWith(".py") || path.startsWith("bin/") || path.startsWith(`${TOOL_HOST_DIR}/`)) {
+          return [];
+        }
+        const base = basename(path, ".py");
+        const name = base === "__init__" ? basename(dirname(path)) : base;
+        return PUBLIC_PY_MODULE.test(name) ? [name] : [];
+      }),
+    ),
+  ].toSorted();
 }
 
-function callTexts(calls: readonly ReturnType<typeof traceOf>["calls"][number][]): string[] {
+function toolArgsOf(
+  calls: readonly ReturnType<typeof traceOf>["calls"][number][],
+  fields: Readonly<Record<string, string>>,
+): string[] {
   return calls.flatMap(({ tool: name, args }) => {
-    const record = asRecord(args);
-    if (record === null) return [];
-    if (name === "bash" && isString(record.command)) return [record.command];
-    if (name === "write" && isString(record.content)) return [record.content];
-    if (name === "edit" && Array.isArray(record.edits)) {
-      return record.edits.flatMap((entry) => {
-        const textValue = asRecord(entry)?.newText;
-        return isString(textValue) ? [textValue] : [];
-      });
-    }
-    return [];
+    const field = fields[name];
+    const value = field === undefined ? undefined : asRecord(args)?.[field];
+    if (isString(value)) return [value];
+    return Array.isArray(value)
+      ? value.flatMap((entry) => {
+          const next = asRecord(entry)?.newText;
+          return isString(next) ? [next] : [];
+        })
+      : [];
   });
 }
 
 function binSourcesOf(tree: string, called: ReadonlySet<string>): string[] {
   const binDir = join(tree, "bin");
-  if (!existsSync(binDir)) return [];
-  const texts: string[] = [];
-  for (const name of called) {
+  return [...called].flatMap((name) => {
     const file = join(binDir, name);
     const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (stat?.isFile() === true && stat.size <= 256 * 1024) texts.push(readFileSync(file, "utf8"));
-  }
-  return texts;
-}
-
-function practiceDocUsage(
-  events: readonly LogEvent[],
-  states: string,
-  reference: string,
-  docs: readonly string[],
-): string | null {
-  if (docs.length === 0) return null;
-  const runs = practiceRan(events)
-    .filter(({ under }) => under.harness !== reference)
-    .map(({ id, under }) => {
-      const calls = traceOf(events, "solve", id).calls;
-      const texts = calls.flatMap(({ tool: name, args }) => {
-        const record = asRecord(args);
-        if (record === null) return [];
-        if (name === "read" && isString(record.path)) return [record.path];
-        if (name === "bash" && isString(record.command)) return [record.command];
-        return [];
-      });
-      return {
-        present: new Set(installedDocs(join(states, under.harness, TOOL_TREE_DIR)).map(({ name }) => name)),
-        texts,
-      };
-    });
-  if (runs.length === 0) return null;
-  const unused = docs.flatMap((name) => {
-    const eligible = runs.filter(({ present }) => present.has(name));
-    if (eligible.length === 0) return [];
-    const used = eligible.filter(({ texts }) => texts.some((each) => each.includes(name))).length;
-    return used === 0 ? [`${name} 0/${String(eligible.length)}`] : [];
+    return stat?.isFile() === true && stat.size <= MAX_BIN_SOURCE_BYTES ? [readFileSync(file, "utf8")] : [];
   });
-  return unused.length === 0 ? null : `Unused docs in practice: ${unused.join(", ")}.`;
 }
 
-function practiceModuleUsage(
-  events: readonly LogEvent[],
-  states: string,
-  reference: string,
-  modules: readonly string[],
-): string | null {
-  if (modules.length === 0) return null;
-  const runs = practiceRan(events)
-    .filter(({ under }) => under.harness !== reference)
-    .map(({ id, under }) => {
-      const state = join(states, under.harness);
-      const calls = traceOf(events, "solve", id).calls;
-      const called = new Set(calls.flatMap((call) => callPrograms(call).programs));
-      const sources = [...callTexts(calls), ...binSourcesOf(join(state, TOOL_TREE_DIR), called)];
-      return { present: new Set(ownPythonModules(state)), sources };
-    });
-  if (runs.length === 0) return null;
-  const unused = modules.flatMap((name) => {
-    const eligible = runs.filter(({ present }) => present.has(name));
-    if (eligible.length === 0) return [];
-    const importRe = new RegExp(`(?:\\b(?:import|from)\\s+${name}\\b|-m\\s+${name}\\b)`, "u");
-    const used = eligible.filter(({ sources }) => sources.some((source) => importRe.test(source))).length;
-    return used === 0 ? [`${name} 0/${String(eligible.length)}`] : [];
+function unusedPracticeLine<T>(
+  label: string,
+  items: readonly string[],
+  runs: readonly T[],
+  has: (run: T, name: string) => boolean,
+  used: (run: T, name: string) => boolean,
+): string[] {
+  const unused = items.flatMap((name) => {
+    const eligible = runs.filter((run) => has(run, name));
+    return eligible.length > 0 && !eligible.some((run) => used(run, name))
+      ? [`${name} 0/${String(eligible.length)}`]
+      : [];
   });
-  return unused.length === 0 ? null : `Unused Python modules in practice: ${unused.join(", ")}.`;
+  return unused.length === 0 ? [] : [`${label}: ${unused.join(", ")}.`];
 }
 
-function practiceProgramUsage(
-  events: readonly LogEvent[],
-  states: string,
-  reference: string,
+function programUsageLine(
   programs: readonly string[],
-): string | null {
-  if (programs.length === 0) return null;
-  const runs = practiceRan(events)
-    .filter(({ under }) => under.harness !== reference)
-    .map(({ id, under }) => {
-      const calls = traceOf(events, "solve", id).calls;
-      const called = new Set(calls.flatMap((call) => callPrograms(call).programs));
-      const failedByProgram = new Map<string, number>();
-      for (const call of calls) {
-        if (!call.isError) continue;
-        for (const prog of new Set(callPrograms(call).programs)) {
-          failedByProgram.set(prog, (failedByProgram.get(prog) ?? 0) + 1);
-        }
-      }
-      return {
-        present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
-        called,
-        failedByProgram,
-      };
-    });
-  if (runs.length === 0) return null;
+  runs: readonly {
+    readonly presentPrograms: ReadonlySet<string>;
+    readonly called: ReadonlySet<string>;
+    readonly failedByProgram: Readonly<Record<string, number>>;
+  }[],
+): string[] {
+  if (programs.length === 0) return [];
   const tallies = programs.map((name) => {
-    const eligible = runs.filter(({ present }) => present.has(name));
-    const failed = eligible.reduce((sum, { failedByProgram }) => sum + (failedByProgram.get(name) ?? 0), 0);
+    const eligible = runs.filter(({ presentPrograms }) => presentPrograms.has(name));
     return {
       name,
       total: eligible.length,
       used: eligible.filter(({ called }) => called.has(name)).length,
-      failed,
+      failed: eligible.reduce((sum, { failedByProgram }) => sum + (failedByProgram[name] ?? 0), 0),
     };
   });
   const groups = Map.groupBy(tallies, ({ used }) => (used > 0 ? "ran" : "unused"));
@@ -433,7 +375,64 @@ function practiceProgramUsage(
           : `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
       )
       .join(", ") || "none";
-  return `Practice use: ${listed("ran")}. Unused in practice: ${listed("unused")}.`;
+  return [`Practice use: ${listed("ran")}. Unused in practice: ${listed("unused")}.`];
+}
+
+function practiceUsageLines(
+  events: readonly LogEvent[],
+  states: string,
+  reference: string,
+  wanted: {
+    readonly programs: readonly string[];
+    readonly modules: readonly string[];
+    readonly docs: readonly string[];
+  },
+): string[] {
+  const { programs, modules, docs } = wanted;
+  const ran = practiceRan(events).filter(({ under }) => under.harness !== reference);
+  if (ran.length === 0) return [];
+  const runs = ran.map(({ id, under }) => {
+    const state = join(states, under.harness);
+    const tree = join(state, TOOL_TREE_DIR);
+    const calls = traceOf(events, "solve", id).calls;
+    const called = new Set(calls.flatMap((call) => callPrograms(call).programs));
+    const failedByProgram = countBy(
+      calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
+      (prog) => prog,
+    );
+    return {
+      presentPrograms: new Set(installedPrograms(tree)),
+      presentModules: new Set(ownPythonModules(state)),
+      presentDocs: new Set(installedDocs(tree).map(({ name }) => name)),
+      called,
+      failedByProgram,
+      moduleSources: [
+        ...toolArgsOf(calls, { bash: "command", write: "content", edit: "edits" }),
+        ...binSourcesOf(tree, called),
+      ],
+      docTexts: toolArgsOf(calls, { read: "path", bash: "command" }),
+    };
+  });
+  return [
+    ...programUsageLine(programs, runs),
+    ...unusedPracticeLine(
+      "Unused Python modules in practice",
+      modules,
+      runs,
+      ({ presentModules }, name) => presentModules.has(name),
+      ({ moduleSources }, name) => {
+        const importRe = new RegExp(`(?:\\b(?:import|from)\\s+${name}\\b|-m\\s+${name}\\b)`, "u");
+        return moduleSources.some((source) => importRe.test(source));
+      },
+    ),
+    ...unusedPracticeLine(
+      "Unused docs in practice",
+      docs,
+      runs,
+      ({ presentDocs }, name) => presentDocs.has(name),
+      ({ docTexts }, name) => docTexts.some((each) => each.includes(name)),
+    ),
+  ];
 }
 
 function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string | null = null): string {
@@ -465,32 +464,17 @@ function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string
     bench.tasks.map(({ task }) => task),
   );
   const traceEvents = read(bench.request.log, (kind) => kind.endsWith(".turn"));
-  const usageLine = practiceProgramUsage(
-    traceEvents,
-    bench.request.states,
-    bench.reference.harness.digest,
+  const usageLines = practiceUsageLines(traceEvents, bench.request.states, bench.reference.harness.digest, {
     programs,
-  );
-  const moduleUsageLine = practiceModuleUsage(
-    traceEvents,
-    bench.request.states,
-    bench.reference.harness.digest,
-    ownPythonModules(dir),
-  );
-  const docUsageLine = practiceDocUsage(
-    traceEvents,
-    bench.request.states,
-    bench.reference.harness.digest,
+    modules: ownPythonModules(dir),
     docs,
-  );
+  });
   return [
     "The harness opens.",
     `pi's tools: ${presets.join(", ") || "none"}.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
-    ...(usageLine === null ? [] : [usageLine]),
-    ...(moduleUsageLine === null ? [] : [moduleUsageLine]),
-    ...(docUsageLine === null ? [] : [docUsageLine]),
+    ...usageLines,
     guideLine,
     ...(toolFiles > 0
       ? [`Your files under .toolchain/: ${plural(toolFiles, "file")}, ${plural(toolLines, "line")}.`]

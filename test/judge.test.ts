@@ -226,19 +226,14 @@ describe("the pairwise judge", () => {
     expect(unfinished(read(log))).toEqual([]);
 
     const codeOnly = seated(onSubstance);
-    const codeOnlyContract: Contract = {
-      ...CONTRACT,
-      objective: {
-        quantity: "score",
-        direction: "higher",
-        items: [{ id: "acc", weight: 1 }],
-      },
-    };
     await judgePair(codeOnly.reader, {
       log: codeOnly.log,
       comparison: "g-code",
       task: TASK,
-      contract: codeOnlyContract,
+      contract: {
+        ...CONTRACT,
+        objective: { quantity: "score", direction: "higher", items: [{ id: "acc", weight: 1 }] },
+      },
       first: "s-strong",
       second: "s-weak",
     });
@@ -520,5 +515,21 @@ describe("the pairwise judge", () => {
     const opening = at.sent[0] ?? "";
     expect(opening).toContain("Primary endpoint is 90-day mortality.");
     expect(opening).toContain("END_MARKER");
+    const bigDocx = storedZip([
+      {
+        path: "word/document.xml",
+        text: `<w:document><w:p><w:r><w:t>${"é".repeat(3_000_000)}</w:t></w:r></w:p></w:document>`,
+      },
+    ]).toString("base64");
+    await expect(
+      judgePair(at.reader, {
+        log: at.log,
+        comparison: "g-host-fault",
+        task: { ...TASK, publicInput: { files: [{ path: "big.docx", base64: bigDocx }] } },
+        contract: CONTRACT,
+        first: "s-strong",
+        second: "s-weak",
+      }),
+    ).rejects.toThrow(/host extractor fault/u);
   });
 });

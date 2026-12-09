@@ -327,6 +327,12 @@ it("classifies Codex auth state without exposing tokens", () => {
     Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000), refresh_token: secret } });
     expect(codexAuthStatus(100_000)).toBe("ready");
     expect(codexCredential().refresh).toBe(secret);
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000) } });
+    expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV} holds no ChatGPT login`);
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
+      tokens: { access_token: "h.e30.s", refresh_token: secret },
+    });
+    expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV}: the access token carries no expiry`);
     Bun.env[CODEX_AUTH_ENV] = "{bad";
     expect(codexAuthStatus(100_000)).toBe("invalid");
   } finally {

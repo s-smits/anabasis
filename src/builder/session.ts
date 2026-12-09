@@ -3,7 +3,15 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, isReferenceChange, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eventsOf,
+  isReferenceChange,
+  type LogEvent,
+  read,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import type { Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
@@ -216,13 +224,12 @@ function makeBench(
   parent: string,
   reference: HarnessSnapshot,
   home: string,
-  opts: {
-    readonly clock?: BuildClock;
-    readonly halt?: AbortController;
-    readonly end?: AbortController;
-  } = {},
+  {
+    clock,
+    halt,
+    end,
+  }: { readonly clock: BuildClock; readonly halt: AbortController; readonly end: AbortController },
 ): Bench {
-  const halt = opts.halt ?? new AbortController();
   return {
     request,
     modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
@@ -238,16 +245,16 @@ function makeBench(
     faults: [],
     halt,
     kill: AbortSignal.any([
-      ...(opts.clock === undefined ? [] : [opts.clock.signal]),
+      clock.signal,
       halt.signal,
-      ...(opts.end === undefined ? [] : [opts.end.signal]),
+      end.signal,
       ...(request.kill === undefined ? [] : [request.kill]),
     ]),
     practising: Promise.resolve(),
     steer: async () => undefined,
     fatal: null,
     note: null,
-    within: opts.clock === undefined ? async (action) => await action() : opts.clock.within,
+    within: clock.within,
   };
 }
 
@@ -300,12 +307,12 @@ function openingFor(bench: Bench): string {
   const { request } = bench;
   const recorded = read(request.log, CALL_KINDS);
   const campaign = campaignOf(recorded);
-  const began = recorded.findLastIndex(
-    ({ kind, data }) => kind === BUILD_STARTED && data.session === request.id,
-  );
-  const prior = began === -1 ? recorded : recorded.slice(0, began);
+  const began = eventsOf(recorded, BUILD_STARTED).findLast(
+    ({ event: { data } }) => data.session === request.id,
+  )?.index;
+  const prior = began === undefined ? recorded : recorded.slice(0, began);
   const moved =
-    began !== -1 && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
+    began !== undefined && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
       ? " The reference harness has changed since this conversation began."
       : "";
   return firstMessage(
@@ -331,12 +338,36 @@ function openingFor(bench: Bench): string {
       comparisons: formatComparisonHistory(campaign.steps),
       memory: builderMemoryBlock(
         request.memory,
-        prior.flatMap(({ kind, data }) =>
-          kind === BUILD_STARTED && isString(data.session) ? [data.session] : [],
+        eventsOf(prior, BUILD_STARTED).flatMap(({ event: { data } }) =>
+          isString(data.session) ? [data.session] : [],
         ),
       ),
     },
   );
+}
+
+const joinSections = (...parts: readonly (string | undefined)[]) => parts.filter(Boolean).join("\n\n");
+
+type CampaignHooks = ReturnType<NonNullable<BuildRequest["campaign"]>>;
+
+function builderTools(
+  bench: Bench,
+  baseTools: readonly AgentTool[],
+  readOpening: () => string,
+  campaign: CampaignHooks | undefined,
+): AgentTool[] {
+  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
+  return [
+    ...baseTools,
+    ...(!servedByClaude(bench.request.model.provider) && hasText(tavilyKey)
+      ? [webSearchTool(tavilyKey)]
+      : []),
+    practiceTool(bench),
+    traceTool(bench),
+    openingTool(readOpening, bench.modePrompts.opening),
+    finishTool(bench, campaign?.unmeasured),
+    ...(campaign?.tools ?? []),
+  ];
 }
 
 export async function building(request: BuildRequest) {
@@ -344,7 +375,11 @@ export async function building(request: BuildRequest) {
     openHarness(request.parent),
     openHarness(request.reference),
   ]);
-  const bench = makeBench(request, parent.digest, { dir: request.reference, harness: reference }, "");
+  const bench = makeBench(request, parent.digest, { dir: request.reference, harness: reference }, "", {
+    clock: sessionClock(0, request.limits.wallSeconds),
+    halt: new AbortController(),
+    end: new AbortController(),
+  });
   const campaign = request.campaign?.(bench);
   const first = openingFor(bench);
   const dirs = sessionDirs(request.log, request.id);
@@ -362,19 +397,10 @@ export async function building(request: BuildRequest) {
     toolTree: join(dirs.home, HOME_TOOL_TREE),
     limits: request.limits,
   };
-  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
-  const tools = [
-    ...walledTools(bench, wall, "uv"),
-    ...(!servedByClaude(request.model.provider) && hasText(tavilyKey) ? [webSearchTool(tavilyKey)] : []),
-    practiceTool(bench),
-    traceTool(bench),
-    openingTool(() => first, bench.modePrompts.opening),
-    finishTool(bench, campaign?.unmeasured),
-    ...(campaign?.tools ?? []),
-  ];
+  const tools = builderTools(bench, walledTools(bench, wall, "uv"), () => first, campaign);
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: request.resumeWith ?? [first, campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n"),
+    opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
     nudge: continuation(
       { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves, practised: null },
@@ -414,24 +440,20 @@ async function converse(
     if (told) return "";
     told = true;
     const cue = compacted
-      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${[campaign === undefined ? first : opening(), campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n")}`
+      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), campaign?.hook())}`
       : "";
     compacted = false;
     return `${usedLine(used("during-tools"), limits)}${cue}`;
   };
-  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
-  const tools = [
-    ...walled(bench),
-    ...(!servedByClaude(model.provider) && hasText(tavilyKey) ? [webSearchTool(tavilyKey)] : []),
-    practiceTool(bench),
-    traceTool(bench),
-    openingTool(() => {
+  const tools = builderTools(
+    bench,
+    walled(bench),
+    () => {
       compacted = false;
       return campaign === undefined ? first : opening();
-    }, bench.modePrompts.opening),
-    finishTool(bench, campaign?.unmeasured),
-    ...(campaign?.tools ?? []),
-  ].map((each) => endingWith(each, footer));
+    },
+    campaign,
+  ).map((each) => endingWith(each, footer));
   const halted = () => {
     campaign?.halts?.();
     if (
@@ -452,9 +474,7 @@ async function converse(
     model,
     effort: request.effort,
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening:
-      request.resumeWith ??
-      [first, started, campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n"),
+    opening: request.resumeWith ?? joinSections(first, started, campaign?.hook()),
     tools,
     ...keyIfDefined("env", env),
     trace: { log, of: "build" },

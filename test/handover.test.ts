@@ -673,9 +673,18 @@ describe("the Builder's filter over that reading", () => {
       carried: { validity: [0, 1], code: [1, 0], judge: [0, 0] },
       aside: [],
     });
-    const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
+    const handovers = campaignOf(c.events()).steps;
+    const [told] = formatComparisonHistory(handovers);
     expect(told).toContain("Carried by: validity +0/-1, code +1/-0.");
     expect(told).toContain("Candidate fails: 1 wall-ended.");
     expect(told).not.toMatch(/\bs[12]\b/u);
+    const first = handovers[0];
+    if (first?.step === "comparison") {
+      expect(
+        formatComparisonHistory([
+          { ...first, carried: { validity: [1, 0], code: [0, 0], judge: [0, 0] } },
+        ])[0],
+      ).toContain("Carried by: validity +1/-0.");
+    }
   });
 });

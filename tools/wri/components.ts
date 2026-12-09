@@ -197,28 +197,30 @@ function groundingStats(events: readonly LogEvent[]) {
 
 export function groundingRows(events: readonly LogEvent[], examsDir?: string): string[] {
   const s = groundingStats(events);
-  const draft = examsDir !== undefined && existsSync(examsDir) ? draftOf(events) : null;
-  const toolchain =
-    draft === null
-      ? null
-      : join(examsDir ?? "", hashJsonValue(draft).slice(0, EXAM_HASH_PREFIX), "bundle", TOOL_TREE_DIR);
   let stagedText = "staged toolchain: none or unavailable";
-  if (toolchain !== null && existsSync(toolchain)) {
-    const binDir = join(toolchain, "bin");
-    const stagedNames = existsSync(binDir) ? readdirSync(binDir).toSorted() : [];
-    const hostPath = join(toolchain, HOST_TOOLS_FILE);
-    let [origin, hostTools] = ["absent", 0];
-    if (existsSync(hostPath)) {
-      try {
-        const parsed = asRecord(capturedJsonParse(readFileSync(hostPath, "utf8")));
-        origin = text(parsed?.origin) || "unknown";
-        hostTools = strings(parsed?.tools).length;
-      } catch {
-        origin = "unreadable";
+  if (examsDir !== undefined) {
+    const draft = draftOf(events);
+    const toolchain =
+      draft === null
+        ? null
+        : join(examsDir, hashJsonValue(draft).slice(0, EXAM_HASH_PREFIX), "bundle", TOOL_TREE_DIR);
+    if (toolchain !== null && existsSync(toolchain)) {
+      const binDir = join(toolchain, "bin");
+      const stagedNames = existsSync(binDir) ? readdirSync(binDir).toSorted() : [];
+      const hostPath = join(toolchain, HOST_TOOLS_FILE);
+      let [origin, hostTools] = ["absent", 0];
+      if (existsSync(hostPath)) {
+        try {
+          const parsed = asRecord(capturedJsonParse(readFileSync(hostPath, "utf8")));
+          origin = text(parsed?.origin) || "unknown";
+          hostTools = strings(parsed?.tools).length;
+        } catch {
+          origin = "unreadable";
+        }
       }
+      const suffix = stagedNames.length === 0 ? "" : ` (${stagedNames.join(", ")})`;
+      stagedText = `staged toolchain: host-tools origin=${origin}, host-tools=${String(hostTools)}, staged-bins=${String(stagedNames.length)}${suffix}`;
     }
-    const suffix = stagedNames.length === 0 ? "" : ` (${stagedNames.join(", ")})`;
-    stagedText = `staged toolchain: host-tools origin=${origin}, host-tools=${String(hostTools)}, staged-bins=${String(stagedNames.length)}${suffix}`;
   }
   return [
     `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftEngines)} draft-engine, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,

@@ -769,7 +769,17 @@ describe("a round", () => {
           return side === "fresh" ? PASS : LATE;
         };
       const { report: lost } = await compared(against(LATE));
-      expect(lost).toMatchObject({ scored: { wins: 3, losses: 1 }, short: [], flagged: [] });
+      expect(lost).toMatchObject({
+        scored: { wins: 3, losses: 1 },
+        carried: { validity: [3, 1], code: [0, 0], judge: [0, 0] },
+        short: [],
+        flagged: [],
+      });
+      expect((await compared(against(LATE), { tasks: ["s1"] })).report.carried).toEqual({
+        validity: [0, 1],
+        code: [0, 0],
+        judge: [0, 0],
+      });
       expect((await compared(against(FLAG))).report).toMatchObject({
         scored: lost.scored,
         versions: lost.versions,
@@ -781,6 +791,7 @@ describe("a round", () => {
       );
       expect(both.report).toMatchObject({
         scored: { wins: 3, losses: 0, ties: 1 },
+        carried: { validity: [3, 0], code: [0, 0], judge: [0, 0] },
         flagged: ["s1"],
       });
     }

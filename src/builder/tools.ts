@@ -43,6 +43,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isFunction, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
+import { mean } from "../meta/tally.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { plural } from "../meta/text.ts";
 import { ending as endSession, text, tool } from "../tools/answer.ts";
@@ -344,42 +345,25 @@ function practicePair(
   };
 }
 
-function itemMeansOf(
-  verdicts: ReturnType<typeof verdictsOf>,
-  solves: readonly string[],
-  codeItems: readonly string[],
-): Map<string, number> {
-  const sums = new Map<string, [number, number]>();
-  for (const id of solves) {
-    const scores = scoresOf(verdicts.get(id)?.checker);
-    if (scores === null) continue;
-    for (const item of codeItems) {
-      const value = Object.hasOwn(scores, item) ? scores[item] : undefined;
-      if (value === undefined) continue;
-      const [total, count] = sums.get(item) ?? [0, 0];
-      sums.set(item, [total + value, count + 1]);
-    }
-  }
-  return new Map([...sums].map(([item, [total, count]]) => [item, total / count]));
-}
-
 function itemDeltaText(
   verdicts: ReturnType<typeof verdictsOf>,
   oldSolves: readonly string[],
   freshSolves: readonly string[],
   codeItems: readonly string[],
 ): string {
-  if (codeItems.length === 0) return "";
-  const [oldMeans, freshMeans] = [
-    itemMeansOf(verdicts, oldSolves, codeItems),
-    itemMeansOf(verdicts, freshSolves, codeItems),
-  ];
+  const meanFor = (solves: readonly string[], item: string) =>
+    mean(
+      solves.flatMap((id) => {
+        const scores = scoresOf(verdicts.get(id)?.checker);
+        const value = scores !== null && Object.hasOwn(scores, item) ? scores[item] : undefined;
+        return value === undefined ? [] : [value];
+      }),
+    );
   const parts = codeItems.flatMap((item) => {
-    const [oldVal, freshVal] = [oldMeans.get(item), freshMeans.get(item)];
-    if (oldVal === undefined || freshVal === undefined) return [];
+    const [oldVal, freshVal] = [meanFor(oldSolves, item), meanFor(freshSolves, item)];
+    if (oldVal === null || freshVal === null) return [];
     const gain = gainOver(UNIT_RULE, freshVal, oldVal);
-    const dir = Math.abs(gain) < GAP_FLOOR ? "tied" : gain > 0 ? "ahead" : "behind";
-    return [`${item} ${dir}`];
+    return [`${item} ${Math.abs(gain) < GAP_FLOOR ? "tied" : gain > 0 ? "ahead" : "behind"}`];
   });
   return parts.length === 0 ? "" : ` Items vs reference: ${parts.join(", ")}.`;
 }

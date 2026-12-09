@@ -405,66 +405,23 @@ describe("rejection adjudication and evidence gates", () => {
     expect(peer.sent[0]).not.toContain("Prior check-defect rulings");
     peer.record("verdict", { solve: "s-0", task: "t-1", answer: { span: 9, members: [] }, kind: "pass" });
     peer.record("verdict", { solve: "s-9", task: "t-2", answer: { span: 1, members: [] }, kind: "pass" });
-    peer.record("referee.finding", {
-      solve: "s-prior-1",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-reused",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-      reusedFrom: "s-prior-1",
-    });
-    peer.record("referee.finding", {
-      solve: "s-changed",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-changed",
-      task: "t-0",
-      ruling: "solver-fail",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-label-only",
-      task: "t-0",
-      ruling: "solver-fail",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-overturned",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-    });
+    const priorFindings: readonly JsonObject[] = [
+      { solve: "s-prior-1", ruling: "check-defect", check: "span" },
+      { solve: "s-reused", ruling: "check-defect", check: "span", reusedFrom: "s-prior-1" },
+      { solve: "s-changed", ruling: "check-defect", check: "span" },
+      { solve: "s-changed", ruling: "solver-fail", check: "span" },
+      { solve: "s-label-only", ruling: "solver-fail", check: "span" },
+      { solve: "s-overturned", ruling: "check-defect", check: "span" },
+      { solve: "s-walled", ruling: "check-defect", check: "span", walled: true },
+      { solve: "s-err", ruling: "check-defect", check: "span", error: "boom" },
+      { solve: "s-other-check", ruling: "check-defect", check: "other" },
+      { solve: "s-1", ruling: "check-defect", check: "span" },
+      { solve: "s-nocheck", ruling: "check-defect" },
+    ];
+    for (const row of priorFindings) peer.record("referee.finding", { task: "t-0", ...row });
     peer.record("comparison.reported", {
       session: "g-0",
       settled: { labels: { "s-label-only": "check-defect", "s-overturned": "solver-fail" } },
-    });
-    peer.record("referee.finding", {
-      solve: "s-walled",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-      walled: true,
-    });
-    peer.record("referee.finding", {
-      solve: "s-err",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-      error: "boom",
-    });
-    peer.record("referee.finding", {
-      solve: "s-other-check",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "other",
     });
     await auditRejection(peer.reader, peer.fail());
     expect(peer.sent[1]).toContain(", case/accepted/");
@@ -784,6 +741,8 @@ describe("adversarial draft audit", () => {
     const vacuousVerify: Verifier = async (_task, answer) =>
       asRecord(answer)?.span === -1 ? { kind: "fail", blocking: ["span"] } : { kind: "pass", objective: 10 };
 
+    const badDefect = (finding: JsonObject, summary: string) =>
+      reviewCall({ verdict: "defects", findings: [{ task: "t-1", ...finding }], summary });
     const s = setup([
       callTool("read", { path: "case/t-1/original/deliverables/results.csv" }),
       reviewCall({
@@ -792,74 +751,34 @@ describe("adversarial draft audit", () => {
         summary: "bad sound",
       }),
       reviewCall({ verdict: "defects", findings: [], summary: "empty" }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "no probe yet" }],
-        summary: "missing probe",
-      }),
+      badDefect({ kind: "vacuous-pass", probe: 1, reason: "no probe yet" }, "missing probe"),
       writeAnswer({ span: 999, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
       writeAnswer({ span: -1, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
       callTool("write", { path: "work/t-1/deliverables/results.csv", content: "" }),
       verifyTask("t-1"),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-2", probe: 1, reason: "wrong task" }],
-        summary: "task mismatch",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-1", probe: 2, reason: "actually failed" }],
-        summary: "wrong kind for fail",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [
-          { kind: "objective-defect", task: "t-1", probe: 2, reason: "failed probe has no objective" },
-        ],
-        summary: "wrong kind for objective-defect",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [
-          {
-            kind: "objective-defect",
-            task: "t-1",
-            item: "report",
-            probe: 2,
-            reason: "failed probe with item",
-          },
-        ],
-        summary: "wrong kind for objective-defect with item",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [
-          { kind: "objective-defect", task: "t-1", item: "report", probe: 1, reason: "no item scored" },
-        ],
-        summary: "item on a probe that scored no items",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-1", item: "report", probe: 3, reason: "item off kind" }],
-        summary: "item on a vacuous-pass",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "check-defect", task: "t-1", probe: 1, reason: "actually passed" }],
-        summary: "wrong kind for pass",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "check-defect", task: "t-1", probe: 2, reason: "missing check id" }],
-        summary: "missing check id",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "check-defect", task: "t-1", check: "other", probe: 2, reason: "wrong check" }],
-        summary: "wrong check id",
-      }),
+      badDefect({ kind: "vacuous-pass", task: "t-2", probe: 1, reason: "wrong task" }, "task mismatch"),
+      badDefect({ kind: "vacuous-pass", probe: 2, reason: "actually failed" }, "wrong kind for fail"),
+      badDefect(
+        { kind: "objective-defect", probe: 2, reason: "failed probe has no objective" },
+        "wrong kind for objective-defect",
+      ),
+      badDefect(
+        { kind: "objective-defect", item: "report", probe: 2, reason: "failed probe with item" },
+        "wrong kind for objective-defect with item",
+      ),
+      badDefect(
+        { kind: "objective-defect", item: "report", probe: 1, reason: "no item scored" },
+        "item on a probe that scored no items",
+      ),
+      badDefect(
+        { kind: "vacuous-pass", item: "report", probe: 3, reason: "item off kind" },
+        "item on a vacuous-pass",
+      ),
+      badDefect({ kind: "check-defect", probe: 1, reason: "actually passed" }, "wrong kind for pass"),
+      badDefect({ kind: "check-defect", probe: 2, reason: "missing check id" }, "missing check id"),
+      badDefect({ kind: "check-defect", check: "other", probe: 2, reason: "wrong check" }, "wrong check id"),
       reviewCall({
         verdict: "defects",
         findings: [
@@ -1171,84 +1090,96 @@ describe("adversarial draft audit", () => {
       expect(noopDelete.unverified).toHaveLength(1);
       expect(noopDelete.unverified[0]).toContain("unchanged");
 
-      let seenAnswer: unknown;
-      let seenFiles: readonly string[] = [];
       const addedFile = keepAnswerFiles(log, textFiles([{ path: "extra.csv", text: "x\n1\n" }]));
-      await replayProbeRow({
-        row: {
-          ...probeOne,
-          changes: [
-            { path: "$.members[0].area", value: "7" },
-            { path: "$.drop", value: "null" },
-            { path: "file:extra.csv", value: "<file>" },
-          ],
-          snapshot: {
-            answer: { span: 12, members: [{ area: 7 }] },
-            files: addedFile,
-          },
-        },
-        verify: async (_task, answer, _signal, files) => {
-          seenAnswer = answer;
-          seenFiles = (files ?? []).map(({ path }) => path);
-          return { kind: "pass", objective: 10 };
-        },
-        task: TASK,
-        answer: { span: 12, drop: 1, members: [{ area: 2 }] },
-        files: freshReport,
-        original: async () => ({ kind: "pass", objective: 10 }),
-        log,
-      });
-      expect(seenAnswer).toEqual({ span: 12, members: [{ area: 7 }] });
-      expect(seenFiles).toEqual(["report.md", "extra.csv"]);
-
       const baseRow: DraftProbeRow = {
         ...probeOne,
         snapshot: { answer: { span: 12, members: [{ area: 7 }] }, files: addedFile },
       };
       const { snapshot: _omitted, ...legacyRow } = baseRow;
-      for (const [row, currentAnswer, useLog, want] of [
+      let seen: { answer: unknown; files: readonly string[] } | undefined;
+      const runReplay = (row: DraftProbeRow, answer: JsonObject, useLog = true) =>
+        replayProbeRow({
+          row,
+          verify: async (_task, ans, _signal, files) => {
+            seen = { answer: ans, files: (files ?? []).map(({ path }) => path) };
+            return { kind: "pass", objective: 10 };
+          },
+          task: TASK,
+          answer,
+          files: freshReport,
+          original: async () => ({ kind: "pass", objective: 10 }),
+          ...(useLog ? { log } : {}),
+        });
+      await runReplay(
+        {
+          ...baseRow,
+          changes: [
+            { path: "$.members[0].area", value: "7" },
+            { path: "$.drop", value: "null" },
+            { path: "file:extra.csv", value: "<file>" },
+          ],
+        },
+        { span: 12, drop: 1, members: [{ area: 2 }] },
+      );
+      expect(seen).toStrictEqual({
+        answer: { span: 12, members: [{ area: 7 }] },
+        files: ["report.md", "extra.csv"],
+      });
+      for (const [row, ans, useLog, want] of [
         [{ ...baseRow, changes: [] }, { span: 12 }, true, /no recorded changes/u],
         [
           { ...legacyRow, changes: [{ path: "file:a.csv", value: "<file>" }] },
           { span: 12 },
           true,
-          /legacy file probe/u,
+          /legacy file/u,
         ],
         [
           { ...legacyRow, changes: [{ path: "$.span", value: null }] },
           { span: 12 },
           true,
-          /legacy text-edit probe/u,
+          /legacy text-edit/u,
+        ],
+        [
+          { ...legacyRow, changes: [{ path: "$.missing", value: "1" }] },
+          { span: 12 },
+          true,
+          /not an existing field/u,
         ],
         [
           { ...baseRow, changes: [{ path: "not-a-path", value: "1" }] },
           { span: 12 },
           true,
-          /not a valid JSON path/u,
+          /valid JSON path/u,
         ],
         [
-          { ...baseRow, changes: [{ path: "$.members[5].area", value: "7" }] },
+          { ...baseRow, changes: [{ path: "$.members[1]", value: "null" }] },
+          { span: 12, members: [{ area: 2 }, { area: 3 }] },
+          true,
+          /missing in snapshot/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.members[1].area", value: "7" }] },
           { span: 12, members: [{ area: 2 }] },
           true,
-          /array slot missing/u,
+          /array slot/u,
         ],
         [
           { ...baseRow, changes: [{ path: "$.members[0].area", value: "7" }] },
-          { span: 12, members: "not-array" },
+          { span: 12, members: "bad" },
           true,
-          /array slot missing/u,
+          /array slot/u,
         ],
         [
           { ...baseRow, changes: [{ path: "$.span.nested", value: "7" }] },
           { span: 12 },
           true,
-          /parent is not an object/u,
+          /not an object/u,
         ],
         [
           { ...baseRow, changes: [{ path: "file:extra.csv", value: "<file>" }] },
           { span: 12 },
           false,
-          /requires log path/u,
+          /log path/u,
         ],
         [
           { ...baseRow, changes: [{ path: "file:missing.csv", value: "<file>" }] },
@@ -1257,17 +1188,7 @@ describe("adversarial draft audit", () => {
           /missing in probe snapshot/u,
         ],
       ] as const) {
-        await expect(
-          replayProbeRow({
-            row,
-            verify: async () => ({ kind: "pass", objective: 10 }),
-            task: TASK,
-            answer: currentAnswer,
-            files: freshReport,
-            original: async () => ({ kind: "pass", objective: 10 }),
-            ...(useLog ? { log } : {}),
-          }),
-        ).rejects.toThrow(want);
+        await expect(runReplay(row, ans, useLog)).rejects.toThrow(want);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

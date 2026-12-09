@@ -244,19 +244,17 @@ function callSize(call: Call): string {
   return `(${plural(call.text.length, "character")}${took})`;
 }
 
+const collapse = (text: string) => text.replaceAll(/\s+/gu, " ").trim();
+
 export function failedCallPreviews(calls: readonly Call[]): string[] {
   const failed = calls
-    .map((call, at) => ({ call, num: at + 1 }))
-    .filter(({ call }) => call.isError)
+    .flatMap((call, at) =>
+      call.isError
+        ? [`  #${String(at + 1)} ${call.tool}: ${collapse(call.text).slice(0, 240) || "(no output)"}`]
+        : [],
+    )
     .slice(0, 3);
-  if (failed.length === 0) return [];
-  return [
-    "failed calls:",
-    ...failed.map(({ call, num }) => {
-      const preview = call.text.replaceAll(/\s+/gu, " ").trim().slice(0, 240);
-      return `  #${String(num)} ${call.tool}: ${preview || "(no output)"}`;
-    }),
-  ];
+  return failed.length === 0 ? [] : ["failed calls:", ...failed];
 }
 
 export function callList(calls: readonly Call[]): string {
@@ -264,9 +262,7 @@ export function callList(calls: readonly Call[]): string {
     calls
       .map((call, index) => {
         const command = asRecord(call.args)?.command;
-        const said = (isString(command) ? command : capturedJsonStringify(call.args))
-          .replaceAll(/\s+/g, " ")
-          .trim();
+        const said = collapse(isString(command) ? command : capturedJsonStringify(call.args));
         const line = said.length > ARGUMENT_HEAD ? `${said.slice(0, ARGUMENT_HEAD)}...` : said;
         return `${String(index + 1)} ${call.tool}${call.isError ? " failed" : ""} ${callSize(call)}: ${line}`;
       })

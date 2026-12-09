@@ -23,6 +23,7 @@ import {
   solveEconomyOf,
   spansOf,
   spendOf,
+  sumSpent,
   unionMs,
   waitedMs,
   waitsOf,
@@ -426,23 +427,22 @@ describe("what a log holds billed", () => {
   });
 
   it("closes prior draft spans, sorts overlapping unions, bounds waits, and caps overload samples", () => {
+    const m = (minute: number) => Date.UTC(2026, 10, 1, 0, minute);
     const at = (minute: number, kind: EventKind, data: JsonObject): LogEvent => ({
-      at: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString(),
+      at: new Date(m(minute)).toISOString(),
       kind,
       data,
     });
-    const m = (minute: number) => Date.UTC(2026, 10, 1, 0, minute);
-
-    const spans = spansOf([
-      at(0, "draft.started", { session: "d-1" }),
-      at(5, "draft.started", { session: "d-2" }),
-      at(12, "build.turn", { session: "b-1" }),
-    ]);
-    expect(spans).toEqual([
+    expect(
+      spansOf([
+        at(0, "draft.started", { session: "d-1" }),
+        at(5, "draft.started", { session: "d-2" }),
+        at(12, "build.turn", { session: "b-1" }),
+      ]),
+    ).toEqual([
       { part: "examiner", id: "d-1", from: m(0), until: m(5) },
       { part: "examiner", id: "d-2", from: m(5), until: m(12) },
     ]);
-
     expect(
       unionMs([
         { from: 10, until: 20 },
@@ -460,37 +460,61 @@ describe("what a log holds billed", () => {
         18,
       ),
     ).toBe(4);
-
-    const waits = waitsOf([
-      at(10, "campaign.waited", { ms: 60_000 }),
-      at(12, "campaign.waited", { for: "network", ms: 600_000 }),
-      at(13, "campaign.waited", { for: "other", ms: 60_000 }),
-      at(15, "build.turn", { session: "b-1" }),
-    ]);
-    expect(waits).toEqual([
+    expect(
+      waitsOf([
+        at(10, "campaign.waited", { ms: 60_000 }),
+        at(12, "campaign.waited", { for: "network", ms: 600_000 }),
+        at(13, "campaign.waited", { for: "other", ms: 60_000 }),
+        at(15, "build.turn", { session: "b-1" }),
+      ]),
+    ).toEqual([
       { from: m(12), until: m(15), kind: "network" },
       { from: m(9), until: m(10), kind: "load" },
     ]);
-
-    const lost = overloadOf([
-      at(0, "solve.started", { load: 8, cores: 0 }),
-      at(5, "solve.started", { load: 8, cores: 4 }),
-      at(10, "solve.started", { load: 4, cores: 4 }),
-      at(30, "solve.finished", { load: 4 }),
-    ]);
-    expect(lost(m(0), m(30))).toBe(0.5 * 5 * 60_000);
+    expect(
+      overloadOf([
+        at(0, "solve.started", { load: 8, cores: 0 }),
+        at(5, "solve.started", { load: 8, cores: 4 }),
+        at(7, "campaign.waited", { ms: 60_000 }),
+        at(10, "solve.started", { load: 4, cores: 4 }),
+        at(30, "solve.finished", { load: 4 }),
+      ])(m(5), m(30)),
+    ).toBe(0.5 * 4 * 60_000);
+    expect(overloadOf([at(0, "solve.started", { load: 8, cores: 4 })])(m(20), m(30))).toBe(0);
     expect(
       overloadOf([at(5, "solve.started", { load: 8, cores: 4 }), at(30, "solve.finished", { load: 4 })])(
         m(0),
         m(30),
       ),
     ).toBe(0.5 * 15 * 60_000);
-
     expect(activeClockOf([])(new Date(m(10)).toISOString())).toBe(0);
-    const clock = activeClockOf([at(5, "build.started", { session: "b-1" })]);
-    expect(clock("not-a-date")).toBe(0);
-    expect(clock(new Date(m(5)).toISOString())).toBe(0);
-
+    const clock = activeClockOf([
+      at(5, "build.started", { session: "b-1" }),
+      at(10, "campaign.waited", { ms: 120_000 }),
+    ]);
+    expect([clock("not-a-date"), clock(new Date(m(5)).toISOString())]).toEqual([0, 0]);
+    expect(clock(new Date(m(15)).toISOString())).toBeCloseTo(8 / 60, 10);
+    expect(sumSpent([])).toEqual(NOTHING_SPENT);
+    const s1 = {
+      turns: 2,
+      billed: 1.5,
+      reportedCost: 2,
+      tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cacheWrite1h: 50 },
+    };
+    const s2 = {
+      turns: 3,
+      billed: 0.5,
+      reportedCost: 1,
+      tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cacheWrite1h: 5 },
+    };
+    expect(sumSpent([s1, s2])).toEqual({
+      turns: 5,
+      billed: 2,
+      reportedCost: 3,
+      tokens: { input: 11, output: 22, cacheRead: 33, cacheWrite: 44, cacheWrite1h: 55 },
+    });
+    expect(sumSpent([s1, { ...s2, reportedCost: null }]).reportedCost).toBeNull();
+    expect(sumSpent([{ ...s1, reportedCost: null }, s2]).reportedCost).toBeNull();
     expect(
       solveEconomyOf([
         { outcome: "fail", turns: 99, modelTurns: 20, billed: 1 },

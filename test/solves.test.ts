@@ -92,21 +92,19 @@ describe("a labelled rejection's standing", () => {
 });
 
 describe("calibratedTasks and deliverablesSummary", () => {
-  it("collects only tasks started under a recorded calibrate condition", () => {
+  it("collects calibrate tasks and tallies deliverables bounds with optional solve filter", () => {
     expect(calibratedTasks([])).toEqual(new Set());
-    const events: LogEvent[] = [
-      { at, kind: "condition.recorded", data: { id: "c-cal", condition: { side: "calibrate" } } },
-      { at, kind: "condition.recorded", data: { id: "c-ref", condition: { side: "reference" } } },
-      { at, kind: "condition.recorded", data: { id: 7, condition: { side: "calibrate" } } },
-      { at, kind: "solve.started", data: { solve: "s-1", condition: "c-cal", task: "t-1" } },
-      { at, kind: "solve.started", data: { solve: "s-2", condition: "c-ref", task: "t-2" } },
-      { at, kind: "solve.started", data: { solve: "s-3", condition: "c-cal", task: 9 } },
-      { at, kind: "solve.started", data: { solve: "s-4", condition: 7, task: "t-4" } },
-    ];
-    expect(calibratedTasks(events)).toEqual(new Set(["t-1"]));
-  });
-
-  it("tallies verdicts, file counts, max bytes, and deliverables bounds, with optional solve filter", () => {
+    expect(
+      calibratedTasks([
+        { at, kind: "condition.recorded", data: { id: "c-cal", condition: { side: "calibrate" } } },
+        { at, kind: "condition.recorded", data: { id: "c-ref", condition: { side: "reference" } } },
+        { at, kind: "condition.recorded", data: { id: 7, condition: { side: "calibrate" } } },
+        { at, kind: "solve.started", data: { solve: "s-1", condition: "c-cal", task: "t-1" } },
+        { at, kind: "solve.started", data: { solve: "s-2", condition: "c-ref", task: "t-2" } },
+        { at, kind: "solve.started", data: { solve: "s-3", condition: "c-cal", task: 9 } },
+        { at, kind: "solve.started", data: { solve: "s-4", condition: 7, task: "t-4" } },
+      ]),
+    ).toEqual(new Set(["t-1"]));
     expect(deliverablesSummary([])).toEqual({
       verdicts: 0,
       withFiles: 0,

@@ -384,10 +384,7 @@ function carriedIn(pairs: readonly Paired[]): Readonly<Record<Carrier, readonly 
   const tally: Record<Carrier, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
   for (const pair of pairs) {
     const by = carriedBy(pair);
-    if (by === null) continue;
-    const diff = differenceOf(pair);
-    if (diff > 0) tally[by][0] += 1;
-    else if (diff < 0) tally[by][1] += 1;
+    if (by !== null) tally[by][differenceOf(pair) < 0 ? 1 : 0] += 1;
   }
   return tally;
 }

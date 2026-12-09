@@ -271,6 +271,14 @@ describe("scheduler decision boundaries", () => {
     expect(
       nextAction([...twoRetries, ev("draft.finished", { session: "d-2", ended: "killed", tries: 0 })], PLAN),
     ).toMatchObject({ move: "end", ending: "exam" });
+    const tooWideFamilies = [
+      CHECKED,
+      ...["a1", "a2", "b1", "b2"].flatMap((version) => [
+        ev("task.proposed", { version, family: version[0] ?? "f" }),
+        ev("task.gate", { version, gate: 1, outcome: "passed" }),
+      ]),
+    ];
+    expect(nextAction(tooWideFamilies, { ...PLAN, practice: 1 }).move).not.toBe("prepare");
   });
 
   it("tracks stalledRounds across reference switches, pre-comparison gates, order, and wantsTasks patience", () => {

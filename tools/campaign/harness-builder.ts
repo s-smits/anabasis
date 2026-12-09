@@ -411,7 +411,7 @@ function forkFlagsOf(
   most: number,
   seats: Seats,
 ): Parameters<typeof seatFork>[3] | undefined {
-  if (given["fork-from"] === undefined && given["at-turn"] === undefined && given.nudge === undefined) {
+  if ([given["fork-from"], given["at-turn"], given.nudge].every((value) => value === undefined)) {
     return undefined;
   }
   const builderModel = opening.seats.builder?.model;
@@ -423,7 +423,7 @@ function forkFlagsOf(
     const projected: LogEvent[] = [
       ...raw,
       ...cutSessions(raw).map(({ of, session, ...spent }) => ({
-        at: raw.at(-1)?.at ?? new Date().toISOString(),
+        at: "",
         kind: `${of}.finished` as const,
         data: { session, ended: "killed", crash: null, ...spent },
       })),

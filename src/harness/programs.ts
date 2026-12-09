@@ -1,5 +1,5 @@
 import { CORRECTNESS_MODEL_DIR } from "../meta/bundle-layout.ts";
-import { existsSync, readdirSync, readHeadSync, realpathSync, statSync } from "../meta/filesystem.ts";
+import { readdirSync, readHeadSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
@@ -48,8 +48,8 @@ export interface HarnessDoc {
 export function installedDocs(toolTree: string | null): HarnessDoc[] {
   if (toolTree === null) return [];
   const docsDir = join(toolTree, "docs");
-  if (!existsSync(docsDir)) return [];
-  let [treeReal, docsReal]: [string, string] = ["", ""];
+  let treeReal: string;
+  let docsReal: string;
   try {
     treeReal = realpathSync(toolTree);
     docsReal = realpathSync(docsDir);

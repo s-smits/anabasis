@@ -4,11 +4,12 @@ import type { Contract } from "../kernel/contract.ts";
 import { DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
 import { answerImages, extract, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { sumSpent } from "../kernel/meter.ts";
 import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, text, tool } from "../tools/answer.ts";
@@ -81,8 +82,8 @@ function boundPublicInput(publicInput: JsonValue): {
       const { base64: _omitted, ...rest } = row;
       if (bytes === null) return { value: { ...rest, omittedBytes: row.base64.length, invalidBase64: true } };
       const extracted = extract({ path: row.path, base64: row.base64 });
-      if (extracted.hostFault === true && extracted.fault !== null) {
-        hostFaults.push(`${row.path}: ${extracted.fault}`);
+      if (extracted.hostFault !== undefined) {
+        hostFaults.push(`${row.path}: ${extracted.hostFault}`);
       }
       return extracted.fault === null && extracted.text.trim() !== ""
         ? { preview: { rest, bytes: bytes.length, content: extracted.text } }
@@ -136,20 +137,6 @@ function taskLines({ task, contract, prompt }: JudgeCase): {
   };
 }
 
-interface Spend {
-  readonly billed: number;
-  readonly turns: number;
-  readonly reportedCost: number | null;
-}
-
-const spendOf = (meters: readonly Spend[]): Spend => ({
-  billed: meters.reduce((sum, { billed }) => sum + billed, 0),
-  turns: meters.reduce((sum, { turns }) => sum + turns, 0),
-  reportedCost: meters.every(({ reportedCost }) => isNumber(reportedCost))
-    ? meters.reduce((sum, { reportedCost }) => sum + (reportedCost ?? 0), 0)
-    : null,
-});
-
 function fairCap(parts: readonly string[], budget: number): number {
   let left = Math.max(0, budget - 2 * Math.max(0, parts.length - 1));
   const sizes = parts.map((part) => Buffer.byteLength(part)).toSorted((a, b) => a - b);
@@ -197,7 +184,7 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
       truncated: bounded.slice(1).filter(({ truncated }) => truncated).length,
     },
     hostFaults: extracted.flatMap((file) =>
-      file.hostFault === true && file.fault !== null ? [`${file.path}: ${file.fault}`] : [],
+      file.hostFault === undefined ? [] : [`${file.path}: ${file.hostFault}`],
     ),
   };
 }
@@ -315,10 +302,13 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
     }
   });
   const passes = settled.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []));
+  const { billed, turns, reportedCost } = sumSpent(passes.map(({ meter }) => meter));
   const record = {
     ...baseRecord,
     readers: jobs.map(({ voteId }) => voteId),
-    ...spendOf(passes.map(({ meter }) => meter)),
+    billed,
+    turns,
+    reportedCost,
   };
   const signs = passes.flatMap((pass) => (pass.sign === null ? [] : [pass.sign]));
   if (signs.length < settled.length) {

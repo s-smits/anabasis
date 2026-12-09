@@ -34,7 +34,10 @@ const transcript = `${[
   '"ignored-primitive"',
   JSON.stringify({ type: "system", uuid: "s0", sessionId: "not-a-uuid" }),
   row("user", "u0", { message: { role: "user", content: "Open." } }),
-  assistant("a1-think", "msg_1", [{ type: "thinking", thinking: "hmm" }]),
+  assistant("a1-think", "msg_1", [
+    { type: "text", thinking: "ignored" },
+    { type: "thinking", thinking: "hmm" },
+  ]),
   assistant("a1-tool", "msg_1", [
     { type: "tool_use", id: "tu_1", name: "bash" },
     { type: "text", id: "not-a-tool", text: "running" },
@@ -80,6 +83,11 @@ describe.concurrent("Claude transcript forks and saves", () => {
       [transcript, 0, "out of range"],
       [compacted, 2, "a2-text"],
       [compacted, 4, "a4"],
+      [
+        `${row("user", "u0")}\n${done("a1", "msg_1")}\n${row("system", "cb", { subtype: "compact_boundary" })}\n`,
+        1,
+        "a1",
+      ],
       [splitTurn, 1, "split by a compaction"],
       [`${row("user", "u0")}\n`.replaceAll(sid, "no-uuid"), 1, "no valid sessionId UUID"],
       [`{"broken\n${transcript}`, 1, "JSON"],

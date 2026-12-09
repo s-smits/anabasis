@@ -7,6 +7,7 @@ import { benchesOf } from "../tools/runs/host-config.ts";
 import {
   bench,
   completedBenchPairs,
+  conditionOf,
   defaultBenchLabel,
   heldAs,
   type Plan,
@@ -111,6 +112,11 @@ describe("runs bench", () => {
     expect(steps[6]).toContain("pi:base");
     expect(steps[6]).toContain("--yes && ");
     expect(steps[6]).not.toContain("--yes; ");
+    expect([
+      conditionOf({}),
+      conditionOf({ runtime: "pi", solver: "opus", effort: "high" }),
+      conditionOf({ judgeEffort: "low" }),
+    ]).toEqual(["claude-code", "pi (opus@high)", "claude-code, judged at low"]);
     const low = text(planOf({ judged: " --judge-effort low" }));
     expect(low.map((step) => (step.match(/--judge-effort low/gu) ?? []).length)).toEqual([
       0, 0, 0, 0, 1, 1, 2,

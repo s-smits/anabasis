@@ -10,7 +10,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { installedPrograms, programsOf } from "../src/harness/programs.ts";
+import { installedDocs, installedPrograms, programsOf } from "../src/harness/programs.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -113,5 +113,25 @@ describe("the programs a harness installed", () => {
       ["plan", "plan [task.json]"],
       ["sneak", null],
     ]);
+  });
+
+  it("walks .toolchain/docs/ up to depth 2 while skipping dotfiles, non-directories, and escaping symlinks", () => {
+    const [tree, host, fileTree, linkTree] = [folder(), folder(), folder(), folder()];
+    program(join(host, "secret.md"), "# secret\n", 0o644);
+    program(join(tree, "docs", ".hidden.md"), "# hidden\n", 0o644);
+    program(join(tree, "docs", "a.md"), "# a\n", 0o644);
+    program(join(tree, "docs", "d1", "b.md"), "# b\n", 0o644);
+    program(join(tree, "docs", "d1", "d2", "c.md"), "# c\n", 0o644);
+    program(join(tree, "docs", "d1", "d2", "d3", "deep.md"), "# deep\n", 0o644);
+    symlinkSync(join(host, "secret.md"), join(tree, "docs", "escape.md"));
+    program(join(fileTree, "docs"), "not-a-dir", 0o644);
+    symlinkSync(host, join(linkTree, "docs"));
+    expect(installedDocs(tree).map(({ name }) => name)).toEqual(["a.md", "d1/b.md", "d1/d2/c.md"]);
+    expect([
+      installedDocs(null),
+      installedDocs(host),
+      installedDocs(fileTree),
+      installedDocs(linkTree),
+    ]).toEqual([[], [], [], []]);
   });
 });

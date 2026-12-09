@@ -300,4 +300,16 @@ describe("what a solve opens with", () => {
     expect(message).not.toContain("\uFFFD");
     expect(Buffer.byteLength(message, "utf8")).toBeLessThan(70 * 1024);
   });
+
+  it("lists installed .toolchain/docs/ paths in solver environment only when present", () => {
+    expect(systemPrompt(TOLD)).not.toContain("Reference docs this harness installed");
+    const withDocs = systemPrompt({
+      ...TOLD,
+      docsDir: "/kept/.toolchain/docs",
+      docs: [{ name: "audit.md", path: "/kept/.toolchain/docs/audit.md" }],
+    });
+    expect(withDocs).toContain(
+      "Reference docs this harness installed under /kept/.toolchain/docs (open on demand with read): audit.md.",
+    );
+  });
 });

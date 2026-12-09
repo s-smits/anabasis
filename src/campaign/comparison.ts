@@ -1,5 +1,8 @@
 import {
+  type Carrier,
+  carriedBy,
   detectable,
+  differenceOf,
   power,
   type ObjectiveRule,
   objectiveRuleIn,
@@ -85,6 +88,7 @@ export interface Report {
   readonly reading: Reading;
   readonly objective: ObjectiveRule | null;
   readonly points: Measures | null;
+  readonly carried: Readonly<Record<Carrier, readonly [number, number]>> | null;
   readonly turns: Readonly<
     Record<string, { readonly old: number | null; readonly fresh: number | null }>
   > | null;
@@ -145,6 +149,7 @@ export const NOTHING = {
   settled: null,
   objective: null,
   points: null,
+  carried: null,
   turns: null,
 } as const;
 
@@ -371,7 +376,20 @@ export function compared(all: readonly LogEvent[], fixed: Fixed, labels: Labels)
     turns: turnsOf(solves, pairs),
     objective: fixed.objective ?? null,
     points: pairs.length === 0 ? null : pointsIn(pairs),
+    carried: pairs.length === 0 ? null : carriedIn(pairs),
   };
+}
+
+function carriedIn(pairs: readonly Paired[]): Readonly<Record<Carrier, readonly [number, number]>> {
+  const tally: Record<Carrier, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
+  for (const pair of pairs) {
+    const by = carriedBy(pair);
+    if (by === null) continue;
+    const diff = differenceOf(pair);
+    if (diff > 0) tally[by][0] += 1;
+    else if (diff < 0) tally[by][1] += 1;
+  }
+  return tally;
 }
 
 function pointsIn(pairs: readonly Paired[]): Measures {

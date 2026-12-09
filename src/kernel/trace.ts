@@ -244,6 +244,21 @@ function callSize(call: Call): string {
   return `(${plural(call.text.length, "character")}${took})`;
 }
 
+export function failedCallPreviews(calls: readonly Call[]): string[] {
+  const failed = calls
+    .map((call, at) => ({ call, num: at + 1 }))
+    .filter(({ call }) => call.isError)
+    .slice(0, 3);
+  if (failed.length === 0) return [];
+  return [
+    "failed calls:",
+    ...failed.map(({ call, num }) => {
+      const preview = call.text.replaceAll(/\s+/gu, " ").trim().slice(0, 240);
+      return `  #${String(num)} ${call.tool}: ${preview || "(no output)"}`;
+    }),
+  ];
+}
+
 export function callList(calls: readonly Call[]): string {
   return (
     calls

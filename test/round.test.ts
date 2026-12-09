@@ -596,6 +596,7 @@ describe("a round", () => {
         counted: null,
         objective: null,
         points: { validity: 4000, objective: 0 },
+        carried: { validity: [4, 0], code: [0, 0], judge: [0, 0] },
         turns: Object.fromEntries(HELD.map((task) => [task, { old: null, fresh: 10 }])),
         versions: HELD,
         disputed: [],

@@ -13,6 +13,7 @@ import { plural } from "../meta/text.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
 import { INSTALLER_TOLD, type NetworkReach, reserveSeconds } from "../tools/command.ts";
 import type { CODING_TOOLS } from "../tools/coding.ts";
+import type { HarnessDoc } from "../harness/programs.ts";
 
 export interface PublicTask {
   readonly taskId: string;
@@ -37,6 +38,8 @@ export interface Told {
   readonly resources: number;
   readonly files: number;
   readonly programs: readonly string[];
+  readonly docs?: readonly HarnessDoc[] | undefined;
+  readonly docsDir?: string | undefined;
   readonly network: NetworkReach;
 }
 
@@ -91,8 +94,17 @@ export function listedPrograms(programs: readonly string[]): string {
   );
 }
 
-function environment({ limits, programs, wallSeconds, network }: Told): string {
+export function docsEnvironmentLine(docs: readonly HarnessDoc[], docsDir: string | undefined): string | null {
+  if (docs.length === 0 || docsDir === undefined) return null;
+  const names = docs.map(({ name }) => name);
+  const rest = names.length - LISTED_PROGRAMS;
+  const listed = names.slice(0, LISTED_PROGRAMS).join(", ") + (rest > 0 ? `, and ${String(rest)} more` : "");
+  return `Reference docs this harness installed under ${docsDir} (open on demand with read): ${listed}.`;
+}
+
+function environment({ limits, programs, docs = [], docsDir, wallSeconds, network }: Told): string {
   const listed = listedPrograms(programs);
+  const docsLine = docsEnvironmentLine(docs, docsDir);
   const reach =
     network === "unreached"
       ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
@@ -103,6 +115,7 @@ function environment({ limits, programs, wallSeconds, network }: Told): string {
     `A command runs for at most ${String(limits.shellDefaultSeconds)} seconds unless it names a longer timeout, and ${String(limits.shellMaxSeconds)} seconds is the longest it may name. One that would run into the last ${String(reserveSeconds(wallSeconds))} seconds of the solve time is cut there, so that its result still reaches you; one started within them keeps its own limit, and the end of the solve stops it.`,
     "Nothing a command starts, a background job included, runs on after the command returns.",
     ...(programs.length === 0 ? [] : [`Programs this harness installed run by name: ${listed}.`]),
+    ...(docsLine === null ? [] : [docsLine]),
   ]
     .map((fact) => `- ${fact}`)
     .join("\n");

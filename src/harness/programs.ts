@@ -1,7 +1,7 @@
 import { CORRECTNESS_MODEL_DIR } from "../meta/bundle-layout.ts";
-import { readdirSync, readHeadSync, realpathSync, statSync } from "../meta/filesystem.ts";
+import { existsSync, readdirSync, readHeadSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
-import { dirname, join } from "../meta/path.ts";
+import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 
@@ -38,6 +38,47 @@ function programsAt(toolTree: string | null): { name: string; at: string }[] {
 
 export function installedPrograms(toolTree: string | null): string[] {
   return programsAt(toolTree).map(({ name }) => name);
+}
+
+export interface HarnessDoc {
+  readonly name: string;
+  readonly path: string;
+}
+
+export function installedDocs(toolTree: string | null): HarnessDoc[] {
+  if (toolTree === null) return [];
+  const docsDir = join(toolTree, "docs");
+  if (!existsSync(docsDir)) return [];
+  let [treeReal, docsReal]: [string, string] = ["", ""];
+  try {
+    treeReal = realpathSync(toolTree);
+    docsReal = realpathSync(docsDir);
+    if (!containsPath(docsReal, treeReal) || !statSync(docsReal).isDirectory()) return [];
+  } catch {
+    return [];
+  }
+  const found: HarnessDoc[] = [];
+  const walk = (dir: string, depth: number): void => {
+    for (const name of readdirSync(dir).toSorted(compareCodeUnits)) {
+      if (name.startsWith(".")) continue;
+      const full = join(dir, name);
+      try {
+        const real = realpathSync(full);
+        if (!containsPath(real, treeReal)) continue;
+        const stat = statSync(real);
+        if (stat.isFile()) {
+          const rel = relative(docsReal, full);
+          found.push({ name: rel, path: join(docsDir, rel) });
+        } else if (stat.isDirectory() && depth < 2) {
+          walk(full, depth + 1);
+        }
+      } catch {
+        continue;
+      }
+    }
+  };
+  walk(docsReal, 0);
+  return found;
 }
 
 function accountAt(at: string, tree: string): string | null {

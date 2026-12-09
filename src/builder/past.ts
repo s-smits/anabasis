@@ -58,12 +58,25 @@ export function formatComparisonHistory(steps: readonly Handover[]): string[] {
       step.validity === null
         ? ""
         : ` Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`;
+    const carriedParts =
+      step.carried === null
+        ? []
+        : (["validity", "code", "judge"] as const).flatMap((by) => {
+            const [w, l] = step.carried?.[by] ?? [0, 0];
+            return w > 0 || l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
+          });
+    const carried = carriedParts.length === 0 ? "" : ` Carried by: ${carriedParts.join(", ")}.`;
+    const failParts = Object.entries(step.candidateFails)
+      .filter(([, count]) => count > 0)
+      .toSorted(([a], [b]) => a.localeCompare(b))
+      .map(([kind, count]) => `${String(count)} ${kind}`);
+    const fails = failParts.length === 0 ? "" : ` Candidate fails: ${failParts.join(", ")}.`;
     const pace =
       step.means === null
         ? ""
         : ` Mean solve: $${step.means.fresh.billed.toFixed(2)} / ${step.means.fresh.turns.toFixed(1)} turns vs reference $${step.means.old.billed.toFixed(2)} / ${step.means.old.turns.toFixed(1)} turns.`;
     return [
-      `- Harness ${short(step.fresh)} against harness ${short(step.old)}, one comparison over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied, which reads ${reading}.${validity}${pace}`,
+      `- Harness ${short(step.fresh)} against harness ${short(step.old)}, one comparison over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied, which reads ${reading}.${validity}${carried}${fails}${pace}`,
     ];
   });
 }

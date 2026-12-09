@@ -37,7 +37,7 @@ import {
 } from "../harness/files.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault } from "../harness/place.ts";
-import { installedPrograms } from "../harness/programs.ts";
+import { installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
@@ -328,6 +328,39 @@ function binSourcesOf(tree: string, called: ReadonlySet<string>): string[] {
   return texts;
 }
 
+function practiceDocUsage(
+  events: readonly LogEvent[],
+  states: string,
+  reference: string,
+  docs: readonly string[],
+): string | null {
+  if (docs.length === 0) return null;
+  const runs = practiceRan(events)
+    .filter(({ under }) => under.harness !== reference)
+    .map(({ id, under }) => {
+      const calls = traceOf(events, "solve", id).calls;
+      const texts = calls.flatMap(({ tool: name, args }) => {
+        const record = asRecord(args);
+        if (record === null) return [];
+        if (name === "read" && isString(record.path)) return [record.path];
+        if (name === "bash" && isString(record.command)) return [record.command];
+        return [];
+      });
+      return {
+        present: new Set(installedDocs(join(states, under.harness, TOOL_TREE_DIR)).map(({ name }) => name)),
+        texts,
+      };
+    });
+  if (runs.length === 0) return null;
+  const unused = docs.flatMap((name) => {
+    const eligible = runs.filter(({ present }) => present.has(name));
+    if (eligible.length === 0) return [];
+    const used = eligible.filter(({ texts }) => texts.some((each) => each.includes(name))).length;
+    return used === 0 ? [`${name} 0/${String(eligible.length)}`] : [];
+  });
+  return unused.length === 0 ? null : `Unused docs in practice: ${unused.join(", ")}.`;
+}
+
 function practiceModuleUsage(
   events: readonly LogEvent[],
   states: string,
@@ -364,20 +397,40 @@ function practiceProgramUsage(
   if (programs.length === 0) return null;
   const runs = practiceRan(events)
     .filter(({ under }) => under.harness !== reference)
-    .map(({ id, under }) => ({
-      present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
-      called: new Set(traceOf(events, "solve", id).calls.flatMap((call) => callPrograms(call).programs)),
-    }));
+    .map(({ id, under }) => {
+      const calls = traceOf(events, "solve", id).calls;
+      const called = new Set(calls.flatMap((call) => callPrograms(call).programs));
+      const failedByProgram = new Map<string, number>();
+      for (const call of calls) {
+        if (!call.isError) continue;
+        for (const prog of new Set(callPrograms(call).programs)) {
+          failedByProgram.set(prog, (failedByProgram.get(prog) ?? 0) + 1);
+        }
+      }
+      return {
+        present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
+        called,
+        failedByProgram,
+      };
+    });
   if (runs.length === 0) return null;
   const tallies = programs.map((name) => {
     const eligible = runs.filter(({ present }) => present.has(name));
-    return { name, total: eligible.length, used: eligible.filter(({ called }) => called.has(name)).length };
+    const failed = eligible.reduce((sum, { failedByProgram }) => sum + (failedByProgram.get(name) ?? 0), 0);
+    return {
+      name,
+      total: eligible.length,
+      used: eligible.filter(({ called }) => called.has(name)).length,
+      failed,
+    };
   });
   const groups = Map.groupBy(tallies, ({ used }) => (used > 0 ? "ran" : "unused"));
   const listed = (group: "ran" | "unused") =>
     (groups.get(group) ?? [])
-      .map(({ name, total, used }) =>
-        total === 0 ? `${name} (unpractised)` : `${name} ${String(used)}/${String(total)}`,
+      .map(({ name, total, used, failed }) =>
+        total === 0
+          ? `${name} (unpractised)`
+          : `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
       )
       .join(", ") || "none";
   return `Practice use: ${listed("ran")}. Unused in practice: ${listed("unused")}.`;
@@ -387,6 +440,7 @@ function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string
   const { contract } = bench.request;
   const presets = selectedCodingTools(harness.presets);
   const programs = installedPrograms(harness.toolTree);
+  const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
   const info = readHarnessFiles(dir, [...new Set(formatKeys(contract.answerFormat))], ruleIds);
   const { guide, toolFiles, toolLines, ratio } = harnessPortabilitySummary(info);
@@ -423,12 +477,20 @@ function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string
     bench.reference.harness.digest,
     ownPythonModules(dir),
   );
+  const docUsageLine = practiceDocUsage(
+    traceEvents,
+    bench.request.states,
+    bench.reference.harness.digest,
+    docs,
+  );
   return [
     "The harness opens.",
     `pi's tools: ${presets.join(", ") || "none"}.`,
     `Programs: ${programs.join(", ") || "none"}.`,
+    ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
     ...(usageLine === null ? [] : [usageLine]),
     ...(moduleUsageLine === null ? [] : [moduleUsageLine]),
+    ...(docUsageLine === null ? [] : [docUsageLine]),
     guideLine,
     ...(toolFiles > 0
       ? [`Your files under .toolchain/: ${plural(toolFiles, "file")}, ${plural(toolLines, "line")}.`]

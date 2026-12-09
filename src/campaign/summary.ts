@@ -1,4 +1,4 @@
-import { type Measures, pointsOf, scoresIn, type Tally, testOf } from "../kernel/compare.ts";
+import { type Carrier, type Measures, pointsOf, scoresIn, type Tally, testOf } from "../kernel/compare.ts";
 import { proposalsOf } from "../kernel/history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
@@ -81,6 +81,8 @@ interface Compared {
   readonly validity: number | null;
   readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
   readonly points: Measures | null;
+  readonly carried: Readonly<Record<Carrier, readonly [number, number]>> | null;
+  readonly candidateFails: Readonly<Record<string, number>>;
   readonly means: { readonly old: SideMean; readonly fresh: SideMean } | null;
   readonly aside: number;
   readonly grain: { readonly largest: number; readonly of: number } | null;
@@ -219,9 +221,9 @@ function practiceFails(
 
 function reportFields(report: ReturnType<typeof reported>) {
   if (report === null) {
-    return { reading: null, tally: null, valid: null, points: null, aside: 0, grain: null };
+    return { reading: null, tally: null, valid: null, points: null, carried: null, aside: 0, grain: null };
   }
-  const { reading, points, aside, valid, families, scored: raw } = report;
+  const { reading, points, carried, aside, valid, families, scored: raw } = report;
   const scored = raw !== null && "unbilled" in raw ? testOf(scoresIn(raw)) : raw;
   const sizes = families && Object.values(families).map(({ frontier: f }) => f.wins + f.losses + f.ties);
   return {
@@ -229,6 +231,7 @@ function reportFields(report: ReturnType<typeof reported>) {
     tally: scored && { wins: scored.wins, losses: scored.losses, ties: scored.ties },
     valid: valid && { old: valid.old, fresh: valid.fresh },
     points,
+    carried,
     aside: aside.length,
     grain: sizes && { largest: Math.max(0, ...sizes), of: sizes.reduce((a, b) => a + b, 0) },
   };
@@ -242,6 +245,16 @@ function rulingCounts(
   for (const { id } of solves) {
     const ruling = rulings.get(id);
     if (ruling === "solver-fail" || ruling === "check-defect" || ruling === "unclear") counts[ruling] += 1;
+  }
+  return counts;
+}
+
+function candidateFailKinds(solves: readonly Ran[], fresh: string): Readonly<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const solve of solves) {
+    if (solve.under.harness !== fresh || solve.ending?.outcome !== "fail") continue;
+    const kind = text(solve.ending.kind) ?? "fail";
+    counts[kind] = (counts[kind] ?? 0) + 1;
   }
   return counts;
 }
@@ -288,6 +301,7 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
     cap: isNumber(dollars) ? dollars : null,
     modelTurns: isNumber(told) ? told : null,
     ...reportFields(report),
+    candidateFails: candidateFailKinds(ran, fresh),
     means: oldMean !== null && freshMean !== null ? { old: oldMean, fresh: freshMean } : null,
     validity: pairs.length === 0 ? null : pairs.filter((pair) => pointsOf(pair).validity !== 0).length,
     repeat: repeat === null ? null : { with: repeat.with, tasks: repeat.tasks.length },

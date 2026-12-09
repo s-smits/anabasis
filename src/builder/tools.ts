@@ -5,9 +5,16 @@ import { callPrograms } from "../kernel/call-programs.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
 import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
-import { callList, callText, closingOf, isHighToolErrorRate, traceOf } from "../kernel/trace.ts";
+import {
+  callList,
+  callText,
+  closingOf,
+  failedCallPreviews,
+  isHighToolErrorRate,
+  traceOf,
+} from "../kernel/trace.ts";
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
-import { answerImages, type Extracted, extract, headOf } from "../kernel/extract.ts";
+import { answerImages, type Extracted, extract, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
 import {
   ended,
@@ -337,6 +344,46 @@ function practicePair(
   };
 }
 
+function itemMeansOf(
+  verdicts: ReturnType<typeof verdictsOf>,
+  solves: readonly string[],
+  codeItems: readonly string[],
+): Map<string, number> {
+  const sums = new Map<string, [number, number]>();
+  for (const id of solves) {
+    const scores = scoresOf(verdicts.get(id)?.checker);
+    if (scores === null) continue;
+    for (const item of codeItems) {
+      const value = Object.hasOwn(scores, item) ? scores[item] : undefined;
+      if (value === undefined) continue;
+      const [total, count] = sums.get(item) ?? [0, 0];
+      sums.set(item, [total + value, count + 1]);
+    }
+  }
+  return new Map([...sums].map(([item, [total, count]]) => [item, total / count]));
+}
+
+function itemDeltaText(
+  verdicts: ReturnType<typeof verdictsOf>,
+  oldSolves: readonly string[],
+  freshSolves: readonly string[],
+  codeItems: readonly string[],
+): string {
+  if (codeItems.length === 0) return "";
+  const [oldMeans, freshMeans] = [
+    itemMeansOf(verdicts, oldSolves, codeItems),
+    itemMeansOf(verdicts, freshSolves, codeItems),
+  ];
+  const parts = codeItems.flatMap((item) => {
+    const [oldVal, freshVal] = [oldMeans.get(item), freshMeans.get(item)];
+    if (oldVal === undefined || freshVal === undefined) return [];
+    const gain = gainOver(UNIT_RULE, freshVal, oldVal);
+    const dir = Math.abs(gain) < GAP_FLOOR ? "tied" : gain > 0 ? "ahead" : "behind";
+    return [`${item} ${dir}`];
+  });
+  return parts.length === 0 ? "" : ` Items vs reference: ${parts.join(", ")}.`;
+}
+
 function pairedSummary(
   bench: Pick<Bench, "tasks" | "reference" | "faulty">,
   folded: FoldedPractice,
@@ -344,14 +391,18 @@ function pairedSummary(
   opts: {
     readonly candidate: string | null;
     readonly rule: ObjectiveRule | undefined;
+    readonly codeItems: readonly string[];
     readonly under: "harness" | "reference";
   },
 ): { readonly lineFor: (version: string) => string; readonly summary: string } {
-  const { candidate, rule, under } = opts;
+  const { candidate, rule, codeItems, under } = opts;
   const refDigest = bench.reference.harness.digest;
   const empty = { lineFor: () => "", summary: "" };
   if (candidate === null || candidate === refDigest) return empty;
-  const diffs = new Map<string, { readonly diff: number; readonly repeated: boolean }>();
+  const diffs = new Map<
+    string,
+    { readonly diff: number; readonly repeated: boolean; readonly items: string }
+  >();
   const aaDiffs: number[] = [];
   for (const { version } of bench.tasks) {
     if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
@@ -362,6 +413,7 @@ function pairedSummary(
     diffs.set(version, {
       diff: differenceOf(practicePair(version, oldSolves, freshSolves, folded, rule)),
       repeated: oldSolves.length >= 2 && freshSolves.length >= 2,
+      items: itemDeltaText(folded.verdicts, oldSolves, freshSolves, codeItems),
     });
     if (oldSolves.length >= 2) {
       const even = oldSolves.filter((_, at) => at % 2 === 0);
@@ -394,8 +446,8 @@ function pairedSummary(
       if (entry === undefined) return "";
       const dir = entry.diff > 0 ? "ahead" : entry.diff < 0 ? "behind" : "tied";
       return entry.repeated
-        ? `${prefix}: ${dir}.`
-        : `${prefix}: ${dir} (under 2 solves per arm; weak evidence).`;
+        ? `${prefix}: ${dir}.${entry.items}`
+        : `${prefix}: ${dir} (under 2 solves per arm; weak evidence).${entry.items}`;
     },
     summary,
   };
@@ -478,10 +530,13 @@ function formatPracticeResults(
   const folded = { records: recordsOf(events), verdicts: verdictsOf(events), solves };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
-  const rule = objectiveRuleOf(codeObjective(request.contract.objective));
+  const codeRule = codeObjective(request.contract.objective);
+  const rule = objectiveRuleOf(codeRule);
+  const codeItems = (codeRule?.items ?? []).map(({ id }) => id);
   const { lineFor, summary } = pairedSummary(bench, folded, taskStates(events), {
     candidate: candidateDigest,
     rule,
+    codeItems,
     under,
   });
   const said = flat.map(({ task, solve, ending, lines }, at) => {
@@ -490,10 +545,7 @@ function formatPracticeResults(
       : endingText(ending);
     const against = againstFor(task.version);
     const files = folded.verdicts.get(solve)?.files ?? [];
-    const delivered =
-      files.length === 0
-        ? ""
-        : ` Delivered: ${files.map(({ path, bytes }) => `${path} (${String(bytes)} B)`).join(", ")}.`;
+    const delivered = files.length === 0 ? "" : ` Delivered: ${formatDeliveredFiles(request.log, files)}.`;
     const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
@@ -663,10 +715,9 @@ export function traceTool(bench: Bench): AgentTool {
             : `submitted answer: ${capturedJsonStringify(answer)}`,
           ...(files.length === 0
             ? []
-            : [
-                `delivered files: ${files.map(({ path, bytes }) => `${path} (${String(bytes)} B)`).join(", ")}`,
-              ]),
+            : [`delivered files: ${formatDeliveredFiles(bench.request.log, files)}`]),
           `closing text: ${closingOf(turns) ?? "(none recorded)"}`,
+          ...failedCallPreviews(calls),
           callList(calls),
         ].join("\n"),
       );

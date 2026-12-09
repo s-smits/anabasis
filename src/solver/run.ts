@@ -36,7 +36,7 @@ import {
   sandboxBase,
 } from "../tools/command.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
-import { installedPrograms } from "../harness/programs.ts";
+import { installedDocs, installedPrograms } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
@@ -270,6 +270,7 @@ async function play(
     network = await networkReach(commandWall, {
       ...keyIfDefined("comparison", request.comparison),
     });
+    const docs = installedDocs(harness.toolTree);
     const prompt = systemPrompt({
       tools: defined,
       home: dirs.home,
@@ -278,6 +279,8 @@ async function play(
       limits,
       ...seeded,
       programs: installedPrograms(harness.toolTree),
+      docs,
+      ...keyIfDefined("docsDir", harness.toolTree === null ? undefined : join(harness.toolTree, "docs")),
       network,
     });
     prompts = 1;

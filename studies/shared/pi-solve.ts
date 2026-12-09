@@ -33,8 +33,8 @@ import { ending, text, tool } from "#src/tools/answer.ts";
 import type { SolveClock } from "#src/tools/command.ts";
 import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { installedPrograms } from "#src/harness/programs.ts";
-import { listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
+import { installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
 import { raiseWall, timed, type Wall } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
@@ -191,6 +191,11 @@ async function solve(ask: Asked) {
     readHarnessFiles(ask.harness, [], []).campaignRefFiles.map((file) => basename(file)),
   );
   const visiblePrograms = programs.filter((name) => !campaignBins.has(name));
+  const docs = installedDocs(harness.toolTree);
+  const docsLine = docsEnvironmentLine(
+    docs,
+    harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+  );
   const programLine =
     visiblePrograms.length === 0
       ? ""
@@ -200,7 +205,7 @@ async function solve(ask: Asked) {
     home: cwd,
     guide: harness.guide,
     addendum: duty(ask, harness.guide),
-    environment: `- Commands run in the task workspace with your working directory as cwd.${programLine}`,
+    environment: `- Commands run in the task workspace with your working directory as cwd.${programLine}${docsLine === null ? "" : `\n- ${docsLine}`}`,
   });
   const { route } = ask;
   const served: Served =

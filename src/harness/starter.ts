@@ -76,7 +76,7 @@ Campaigns start from the Starter guide:
 ${STARTER.guide.trimEnd()}
 \`\`\`
 
-- **Lean, portable, non-prescriptive**: campaign solves and exported workspaces read the exact same guide; every solver ignores text after a \`${HOST_ONLY}\` heading, so keep one clean portable guide with no host-only section. Put one-line situational triggers in \`BUILT_AGENTS.md\` (when to run each program or read an on-demand reference note under \`.toolchain/docs/\`) plus concise verification habits (check every stated task requirement against written files and reopen generated deliverables before submitting). Keep detailed domain notes under \`.toolchain/docs/\` for on-demand reading rather than bloating every solve's context or prescribing rigid report formats or brevity. Name no campaign paths, answer fields, or rule IDs.
+- **Lean, portable, non-prescriptive**: campaign solves and exported workspaces read the exact same guide; every solver ignores text after a \`${HOST_ONLY}\` heading, so keep one clean portable guide with no host-only section. Put one-line situational triggers in \`BUILT_AGENTS.md\` (when to run each program or read an on-demand reference note under \`.toolchain/docs/\`; the host lists installed \`.toolchain/docs/\` paths directly in every solve's environment so solvers can open them with \`read\`) plus concise verification habits (check every stated task requirement against written files and reopen generated deliverables before submitting). Keep detailed domain notes under \`.toolchain/docs/\` for on-demand reading rather than bloating every solve's context or prescribing rigid report formats or brevity. Name no campaign paths, answer fields, or rule IDs.
 
 Worked guide:
 

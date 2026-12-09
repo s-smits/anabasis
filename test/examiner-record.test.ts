@@ -964,5 +964,49 @@ describe("a task the reference passed every attempt on", () => {
     expect(wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 })).toContain(
       "High-pass signal (>80%",
     );
+
+    const tooHard = logged();
+    tooHard.hold(["hard-1", "hard-2"]);
+    for (const task of ["hard-1", "hard-2"]) {
+      tooHard.solved("c-1", task, "h1", [false, false]);
+      tooHard.solved("c-1", task, "h2", [false, false]);
+    }
+    tooHard.add("comparison.reported", {
+      session: "c-1",
+      reading: "no-step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting: settingId(condition("any", "any")),
+      versions: ["v-hard-1", "v-hard-2"],
+      aside: [],
+      scored: { differences: [0, 0] },
+      noise: null,
+      valid: { old: [2, 0, 0], fresh: [2, 0, 0], informative: { old: 0, fresh: 0 } },
+    });
+    expect(taskHistory(tooHard.events, [fixture("hard-1"), fixture("hard-2")]).highPass).toBe(false);
+
+    const narrowPass = logged();
+    narrowPass.hold(["ok-1", "ok-2"]);
+    narrowPass.solved("c-1", "ok-1", "h1", [true, true]);
+    narrowPass.solved("c-1", "ok-1", "h2", [true, true]);
+    narrowPass.solved("c-1", "ok-2", "h1", [true, false]);
+    narrowPass.solved("c-1", "ok-2", "h2", [true, true]);
+    narrowPass.add("comparison.reported", {
+      session: "c-1",
+      reading: "no-step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting: settingId(condition("any", "any")),
+      versions: ["v-ok-1", "v-ok-2"],
+      aside: [],
+      scored: { differences: [0, 0] },
+      noise: null,
+      valid: { old: [0, 1, 1], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } },
+    });
+    expect(taskHistory(narrowPass.events, [fixture("ok-1"), fixture("ok-2")]).highPass).toBe(true);
   });
 });

@@ -7,6 +7,7 @@ import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-fi
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { activePromotionAt, lastReports, poolOf } from "../kernel/reports.ts";
+import { EXAMINE_BATCH } from "../kernel/size.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import {
@@ -58,7 +59,10 @@ interface Desk {
   readonly within: <T>(work: () => Promise<T>) => Promise<T>;
   proposed: number;
   readonly seen: Map<string, "now" | "earlier">;
-  readonly answered: Map<string, { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] }>;
+  readonly answered: Map<
+    string,
+    { readonly answer: JsonValue; readonly files?: readonly AnswerFile[]; readonly measure: number | null }
+  >;
   readonly checked: Map<string, Task>;
   readonly planted: Set<string>;
   held: string[];
@@ -267,7 +271,7 @@ function retireTool(desk: Desk): AgentTool {
   return tool({
     name: "retire_tasks",
     description:
-      "Retire held-out tasks that are broken, carry wide reference A/A noise, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room via propose_tasks.",
+      "Retire held-out tasks that are broken, carry wide reference A/A noise, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room up to a full batch via propose_tasks.",
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1 }), {
         minItems: 1,
@@ -308,10 +312,14 @@ function retireTool(desk: Desk): AgentTool {
           });
           const own = desk.held.includes(version);
           desk.held = desk.held.filter((kept) => kept !== version);
+          const replacementCap = Math.min(
+            desk.request.limits.puts,
+            Math.max(desk.request.wanted, EXAMINE_BATCH),
+          );
           if (
             !own &&
             (proposedAt.get(version) ?? -1) > promotedAt &&
-            desk.request.wanted + desk.replaced < desk.request.limits.puts
+            desk.request.wanted + desk.replaced < replacementCap
           ) {
             desk.replaced += 1;
           }
@@ -397,10 +405,23 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));
         desk.checked.set(content, instance);
         if (verdict.kind === "pass") {
-          desk.answered.set(content, {
-            answer,
-            ...keyIfDefined("files", files),
-          });
+          const measure = objectiveOf(verdict);
+          const previous = desk.answered.get(content);
+          const better =
+            previous === undefined ||
+            (measure === null
+              ? previous.measure === null
+              : previous.measure === null ||
+                (contract.objective?.direction === "lower"
+                  ? measure <= previous.measure
+                  : measure >= previous.measure));
+          if (better) {
+            desk.answered.set(content, {
+              answer,
+              ...keyIfDefined("files", files),
+              measure,
+            });
+          }
           desk.planted.add(hashJsonValue(answer));
           recordValidAnswer(events, taskVersion(desk.request.pack(instance)), verdict, answer, files);
         }

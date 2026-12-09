@@ -102,7 +102,7 @@ export function persistedDraftDefects(
   return { audits, sessionAudits, prior, auditedChecks, auditedItems };
 }
 
-const TURN_LIMIT = 36;
+const TURN_LIMIT = 48;
 const DEADLINE_SECONDS = 900;
 const PROBE_BUDGET = 16;
 
@@ -113,7 +113,7 @@ const SYSTEM_PROMPT = [
   "- `check-defect`: substitute a valid rule-compliant alternative and verify authored check formulas independently against `case/contract.json` rules and conventions; defect if a check refuses, miscalculates, or throws.",
   `- \`objective-defect\`: find a bug or gaming channel in the objective or score code itself (degenerate/constant/unresponsive scoring, wrong formula, flat items, rewarding empty/fabricated/hedged answers, or items only re-scoring error inside a tight validity cutoff); defect if it passes within ${String(GAP_FLOOR)} of original (or better). Do not fault an operator-stated scoring rule for assigning an equal score when you reuse the accept control's own bounds or widths around a slightly shifted estimate that still satisfies the rule; unverified skipped protocol steps or wrong counts are \`vacuous-pass\` if a rule requires checking them, not \`objective-defect\`.`,
   "- `sound`: no probe-verified structural defect found.",
-  'Cite a conclusive `verify_dir` probe for every finding. Focus on genuine domain formula bugs, missing core invariants, and trivial reward hacks: file a defect only if a real solver\'s valid work product would fail or a real shortcut would pass; do not demand deterministic checks for qualitative dimensions in pure `kind: "judge"` exams.',
+  'Cite a conclusive `verify_dir` probe for every finding. Focus on genuine domain formula bugs, missing core invariants, and trivial reward hacks: file a defect only if a real solver\'s valid work product would fail or a real shortcut would pass; do not demand deterministic checks for qualitative dimensions in pure `kind: "judge"` exams, and do not require checks to execute solver-authored scripts or police cosmetic formula spelling or table-layout formatting when reopened values and domain invariants are independently verified.',
   `Budget: ${String(TURN_LIMIT)} turns, ${String(PROBE_BUDGET)} probes, ${String(DEADLINE_SECONDS / 60)} min. End via \`record_draft_review\`.`,
 ].join("\n");
 
@@ -396,6 +396,7 @@ export async function replayDraftProbes(
   target: Pick<DraftAuditCase, "contract" | "verify" | "tasks" | "controls"> & {
     readonly log?: string;
     readonly laterProbedTasks?: ReadonlySet<string>;
+    readonly supersededTasks?: ReadonlySet<string>;
   },
 ): Promise<{
   readonly stillBroken: readonly string[];
@@ -422,7 +423,10 @@ export async function replayDraftProbes(
     const current = byTask.get(finding.task);
     const task = row.taskDigest === undefined ? current : byDigest.get(row.taskDigest);
     if (task === undefined && row.taskDigest !== undefined && current !== undefined) {
-      if (target.laterProbedTasks?.has(`${finding.task}:${taskContentDigest(current)}`) !== true) {
+      if (
+        target.laterProbedTasks?.has(`${finding.task}:${taskContentDigest(current)}`) !== true &&
+        target.supersededTasks?.has(finding.task) !== true
+      ) {
         unverified.push(
           `${formatted} (replay skipped: example task ${finding.task} changed in this revision)`,
         );

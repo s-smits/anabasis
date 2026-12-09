@@ -533,6 +533,31 @@ describe("a session that writes tasks", () => {
     await invoke(toolOf(mode, PROPOSE), "propose", { tasks: [instance(7)] });
     expect(mode.result().held).toHaveLength(1);
     expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
+
+    for (const [direction, best, worse] of [
+      ["higher", 0.9, 0.3],
+      ["lower", 0.2, 0.8],
+    ] as const) {
+      const scoredSeat = seat("write", []);
+      const scoredMode = writing(
+        {
+          ...scoredSeat.request,
+          contract: { ...scoredSeat.request.contract, objective: { quantity: "score", direction } },
+          verify: async (_task, answer) => ({
+            kind: "pass",
+            objective: asRecord(answer)?.answer === "best" ? best : worse,
+          }),
+        },
+        undefined,
+      );
+      const tryFn = toolOf(scoredMode, "try_answer");
+      await invoke(tryFn, "specialist", { ...instance(7), answer: { answer: "best", unit: "N" } });
+      await invoke(tryFn, "naive", { ...instance(7), answer: { answer: "worse", unit: "N" } });
+      await invoke(toolOf(scoredMode, PROPOSE), "propose", { tasks: [instance(7)] });
+      expect(scoredSeat.of("task.feasible")).toMatchObject([
+        { answer: { answer: "best", unit: "N" }, objective: { measure: best } },
+      ]);
+    }
   });
 
   it("is given the contract, the checks and the campaign's tasks, and nothing of a solver", async () => {
@@ -649,6 +674,26 @@ describe("a session that writes tasks", () => {
     const short = seat("write", [propose(1), finish]);
     expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 1 });
     expect(short.of("exam.turn")).toHaveLength(2);
+
+    const fullBatch = seat("write", [
+      call("retire_tasks", { tasks: ["t-old"], reason: "saturated" }),
+      call(PROPOSE, { tasks: Array.from({ length: 20 }, (_, i) => instance(i + 20)) }),
+      finish,
+    ]);
+    append(fullBatch.log, "task.proposed", {
+      version: "v-old",
+      taskId: "t-old",
+      task: { taskId: "t-old", family: "fixture", publicInput: {} },
+    });
+    append(fullBatch.log, TASK_ADMISSION, { version: "v-old", gate: 1, outcome: "passed" });
+    append(fullBatch.log, "task.state", { version: "v-old", state: "held" });
+    const batchExam = await examine({
+      ...fullBatch.request,
+      wanted: 20,
+      limits: { ...fullBatch.request.limits, puts: 36 },
+    });
+    expect(batchExam.ended).toBe("supplied");
+    expect(batchExam.held).toHaveLength(20);
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {

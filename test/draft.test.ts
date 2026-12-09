@@ -1166,13 +1166,20 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(2);
+    expect(seenPasses).toHaveLength(3);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2]);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3]);
+    const defectCalls = read(campaignLog(defectName))
+      .filter(({ kind }) => kind === "draft.call")
+      .map(({ data }) => (isString(data.text) ? data.text : ""));
+    expect(defectCalls[0]).toContain("2 targeted audit passes left in this session");
+    expect(defectCalls[1]).toContain("1 targeted audit pass left in this session");
+    expect(defectCalls[2]).toContain("Final draft audit pass used in this session");
+    expect(defectCalls[3]).toContain("draft audit limit reached in this session");
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
     expect(replayed).toMatchObject({ ended: "stands", puts: 3 });
@@ -1593,6 +1600,90 @@ describe.concurrent("campaign draft lifecycle", () => {
     );
     expect(swapPrior).toHaveLength(1);
     expect(swapPrior[0]?.[0]).toContain("example task ex-001 changed in this revision");
+
+    const thirdFirst = { ...firstTask, publicInput: { base: 11 } };
+    const thirdSound: Draft = {
+      ...SOUND,
+      tasks: [thirdFirst, ex2Task, ...tailTasks],
+      accept: SOUND.accept.map((entry) =>
+        entry.task === 0 ? { ...entry, answer: { answer: "66" } } : entry,
+      ),
+    };
+    const rev2Digest = taskContentDigest({
+      taskId: "ex-001",
+      family: revisedFirst.family,
+      publicInput: revisedFirst.publicInput,
+      hidden: revisedFirst.hidden,
+    });
+    const chainName = `${STEM}-audit-three-revisions`;
+    const chainLog = campaignLog(chainName);
+    const chainArgs = opened(chainName, false, { model: SOLVER, effort: "low" });
+    append(chainLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "stale pass 1 hole" }],
+      summary: "pass 1",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(chainLog, "referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "active pass 2 hole" }],
+      summary: "pass 2",
+      probeRows: [{ ...probeRow("hole2"), taskDigest: rev2Digest }],
+      auditedChecks: ["check-product"],
+    });
+    const chainPrior: (readonly string[] | undefined)[] = [];
+    await draftCommand(
+      [...chainArgs, "--session", "d-1", "--tries", "2"],
+      putting(thirdSound),
+      referee((target) => {
+        chainPrior.push(target.priorFindings);
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(chainPrior).toHaveLength(1);
+    expect(chainPrior[0]).toEqual([expect.stringContaining("active pass 2 hole")]);
+    expect(draftOf(read(chainLog))).toEqual(thirdSound);
+
+    const sneakName = `${STEM}-audit-clean-then-sneak`;
+    const sneakLog = campaignLog(sneakName);
+    const sneakArgs = opened(sneakName, false, { model: SOLVER, effort: "low" });
+    append(sneakLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 1 ex1 hole" }],
+      summary: "pass 1",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(sneakLog, "referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-002", probe: 2, reason: "pass 2 ex2 only" }],
+      summary: "pass 2",
+      probeRows: [
+        { ...probeRow("hole1"), id: 1, task: "ex-001", taskDigest: rev2Digest },
+        { ...probeRow("hole2"), id: 2, task: "ex-002", taskDigest: ex2Digest },
+      ],
+      auditedChecks: ["check-product"],
+    });
+    const sneakPrior: (readonly string[] | undefined)[] = [];
+    await draftCommand(
+      [...sneakArgs, "--session", "d-1", "--tries", "2"],
+      putting(thirdSound),
+      referee((target) => {
+        sneakPrior.push(target.priorFindings);
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(sneakPrior).toHaveLength(1);
+    expect(sneakPrior[0]?.some((line) => line.includes("pass 1 ex1 hole"))).toBe(true);
   });
 
   it("validates, stages, and reads weighted rubric objectives with scores export and single-owner rubric faults", async () => {

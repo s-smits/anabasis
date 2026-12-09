@@ -246,9 +246,9 @@ function formatOutcomeLine(
   const headroomLine = isNumber(inf)
     ? `Reference headroom: ${String(inf)} of ${plural(pairs.length, "task")} left scoring headroom.`
     : null;
+  const refRate = refTotal > 0 ? refPassed / refTotal : 0;
   const highPass =
-    (refTotal > 0 && refPassed / refTotal > 0.8) ||
-    (isNumber(inf) && pairs.length > 0 && inf / pairs.length <= 0.2);
+    refRate > 0.8 || (refRate >= 0.5 && isNumber(inf) && pairs.length > 0 && inf / pairs.length <= 0.2);
   const line = [
     `${named}, scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
     `Largest family: ${String(largest)} tasks.`,

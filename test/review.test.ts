@@ -847,7 +847,7 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 36, \d+:\d{2} of 15:00 used/u.test(data.text),
+          /\[Turn 1 of 48, \d+:\d{2} of 15:00 used/u.test(data.text),
       ),
     ).toBe(true);
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft")).toMatchObject([{ data: { pass: 2 } }]);

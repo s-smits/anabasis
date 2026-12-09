@@ -497,7 +497,10 @@ function formatPracticeResults(
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): string {
   const { request } = bench;
-  const events = read(request.log, (kind) => kind.endsWith(".call") && kind !== "solve.call");
+  const events = read(
+    request.log,
+    (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"),
+  );
   const roles = [
     [under === "reference" ? null : ran.harness.digest, "this harness"],
     [bench.reference.harness.digest, "the reference harness"],

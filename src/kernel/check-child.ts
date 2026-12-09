@@ -1,6 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, lockJsonGlobals, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isBoolean, isFunction, isNumber, typeName, unitScore } from "../meta/json-shape.ts";
+import {
+  asRecord,
+  isBoolean,
+  isFunction,
+  isNumber,
+  isString,
+  typeName,
+  unitScore,
+} from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
@@ -119,9 +127,19 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
   if (call.timeoutMs !== undefined && !Number.isFinite(call.timeoutMs)) {
     throw new Error(`check ${port.check.checkId} passed a non-finite tool timeoutMs`);
   }
+  const emptyArray = Array.isArray(call.files) && call.files.length === 0;
+  const files = call.files === undefined || emptyArray ? {} : asRecord(call.files);
+  if (files === null) {
+    throw new Error(
+      `check ${port.check.checkId} passed tool files as ${typeName(call.files)}; pass an object { [filename]: text }`,
+    );
+  }
   const folder = mkdtempSync(join(runtimeProcess.cwd(), "tool-"));
-  for (const [name, text] of Object.entries(call.files ?? {})) {
+  for (const [name, text] of Object.entries(files)) {
     if (!isSafePathSegment(name)) throw new Error(`check ${port.check.checkId} names a tool file ${name}`);
+    if (!isString(text)) {
+      throw new Error(`check ${port.check.checkId} passed non-string content for tool file ${name}`);
+    }
     writeFileSync(join(folder, name), text);
   }
   const child = capturedSpawn({

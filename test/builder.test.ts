@@ -2645,6 +2645,9 @@ describe("harness file checks and practice task mentions", () => {
       kind: "pass",
     });
     append(s.request.log, SOLVE_FINISHED, { solve: "s-vis", ending: { outcome: "pass" } });
+    append(s.request.log, SOLVE_STARTED, { solve: "s-nofiles", condition: cond, task: "t-1" });
+    append(s.request.log, "verdict", { solve: "s-nofiles", answer: { answer: "42" }, kind: "pass" });
+    append(s.request.log, SOLVE_FINISHED, { solve: "s-nofiles", ending: { outcome: "pass" } });
 
     const seen: string[] = [];
     const fauxVision = fauxProvider({
@@ -2664,6 +2667,8 @@ describe("harness file checks and practice task mentions", () => {
       call(READ_TRACE, { solve: "s-vis", file: "report.docx#word/media/chart.png" }),
       call(READ_TRACE, { solve: "s-vis", file: "absent.png" }),
       call(READ_TRACE, { solve: "s-vis", file: "report.docx#no-such.png" }),
+      call(READ_TRACE, { solve: "s-nofiles" }),
+      call(READ_TRACE, { solve: "s-nofiles", file: "answer.json" }),
       finish,
     ];
     fauxVision.setResponses(
@@ -2687,9 +2692,15 @@ describe("harness file checks and practice task mentions", () => {
     expect(calls[0]?.text).toStartWith("plot.png (binary,");
     expect(calls[3]?.text).toStartWith("report.docx#word/media/chart.png\n");
     expect(calls[4]?.isError).toBe(true);
-    expect(calls[4]?.text).toContain("delivered no file absent.png");
+    expect(calls[4]?.text).toContain("delivered no file absent.png (delivered: plot.png, report.docx)");
     expect(calls[5]?.isError).toBe(true);
     expect(calls[5]?.text).toContain("has no viewable image report.docx#no-such.png");
+    expect(calls[6]?.isError).toBe(false);
+    expect(calls[6]?.text).toContain("delivered files: none");
+    expect(calls[7]?.isError).toBe(true);
+    expect(calls[7]?.text).toContain(
+      "delivered no files (submitted answer is shown in read_trace without file)",
+    );
   });
 
   it("backgrounds slow practice past the cutoff, steers results past large tool outputs, waits on yield, and settles before finish", async () => {

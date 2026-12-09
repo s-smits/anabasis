@@ -343,6 +343,46 @@ describe.skipIf(!osIsolationSupport().ok)("a check's tools", () => {
       reason: "hostShell: sh is not on the verifier's tool path",
     });
   });
+
+  it("accept empty tool files array for compatibility and fault non-empty arrays or non-string entries clearly", async () => {
+    const dir = join(root, "tool-files-shape");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "brief.json"),
+      JSON.stringify({
+        correctnessContract: "check-program/v1",
+        truthChecks: [
+          check("emptyArr", "emptyArr", { tools: ["double"] }),
+          check("badArr", "badArr", { tools: ["double"] }),
+          check("badVal", "badVal", { tools: ["double"] }),
+        ],
+      }),
+    );
+    writeFileSync(
+      join(dir, EVALUATOR_FILE),
+      [
+        "export const checks = {",
+        '  emptyArr: async (_r, rt) => (await rt.tools.run({ toolId: "double", files: [], stdin: "4" })).stdout.trim() === "8",',
+        '  badArr: async (_r, rt) => (await rt.tools.run({ toolId: "double", files: [{ path: "a.txt", text: "1" }] })).exitCode === 0,',
+        '  badVal: async (_r, rt) => (await rt.tools.run({ toolId: "double", files: { "a.txt": 42 } })).exitCode === 0,',
+        "};",
+      ].join("\n"),
+    );
+    const v = openVerifier({ checks: dir, tools });
+    expect(await v(task("emptyArr"), {})).toEqual({ kind: "pass" });
+    const badArr = await v(task("badArr"), {});
+    expect(badArr.kind).toBe("faulty");
+    if (badArr.kind === "faulty") {
+      expect(badArr.check).toBe("badArr");
+      expect(badArr.reason).toContain("pass an object { [filename]: text }");
+    }
+    const badVal = await v(task("badVal"), {});
+    expect(badVal.kind).toBe("faulty");
+    if (badVal.kind === "faulty") {
+      expect(badVal.check).toBe("badVal");
+      expect(badVal.reason).toContain("non-string content for tool file a.txt");
+    }
+  });
 });
 
 describe.skipIf(!osIsolationSupport().ok)("a cancel", () => {

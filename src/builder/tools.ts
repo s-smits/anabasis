@@ -653,7 +653,13 @@ async function readDeliveredFile(
   const { solve, path, from } = ask;
   const exact = files.find((each) => each.path === path);
   const kept = exact ?? files.find((each) => path.startsWith(`${each.path}#`));
-  if (kept === undefined) throw new Error(`${solve} delivered no file ${path}`);
+  if (kept === undefined) {
+    throw new Error(
+      files.length === 0
+        ? `${solve} delivered no files (submitted answer is shown in read_trace without file)`
+        : `${solve} delivered no file ${path} (delivered: ${files.map(({ path: name }) => name).join(", ")})`,
+    );
+  }
   const [delivered = { path: kept.path, base64: "" }] = readAnswerFiles(bench.request.log, [kept]);
   const visuals = answerImages(delivered);
   const hit = from === 0 ? visuals.find((each) => each.path === path) : undefined;
@@ -713,9 +719,9 @@ export function traceTool(bench: Bench): AgentTool {
           answer === undefined
             ? "no answer was submitted"
             : `submitted answer: ${capturedJsonStringify(answer)}`,
-          ...(files.length === 0
-            ? []
-            : [`delivered files: ${formatDeliveredFiles(bench.request.log, files)}`]),
+          files.length === 0
+            ? "delivered files: none"
+            : `delivered files: ${formatDeliveredFiles(bench.request.log, files)}`,
           `closing text: ${closingOf(turns) ?? "(none recorded)"}`,
           ...failedCallPreviews(calls),
           callList(calls),

@@ -266,11 +266,8 @@ interface Checkable extends Freezing {
   readonly tasks: readonly { readonly task: PublicTask }[];
 }
 
-function listText(parts: readonly string[]): string {
-  if (parts.length <= 1) return parts[0] ?? "";
-  if (parts.length === 2) return `${parts[0] ?? ""} and ${parts[1] ?? ""}`;
-  return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1) ?? ""}`;
-}
+const LIST_FORMAT = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+const listText = (parts: readonly string[]) => LIST_FORMAT.format(parts);
 
 function countPhrases(rows: readonly (readonly [number, string, string?, (readonly string[])?])[]): string[] {
   return rows.flatMap(([count, unit, suffix = "", names = []]) => {

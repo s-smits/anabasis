@@ -131,7 +131,7 @@ function endingText(ending: Ending): string {
 }
 
 function itemBandsText(against: Against, scores: Readonly<Record<string, number>> | null): string {
-  if (against.codeItems.length === 0 || scores === null) return "";
+  if (scores === null) return "";
   const source = against.itemAuthors === null ? "vs 1.0" : "vs author";
   const parts = against.codeItems.flatMap((id) => {
     const score = Object.hasOwn(scores, id) ? scores[id] : undefined;

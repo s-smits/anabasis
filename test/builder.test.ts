@@ -23,7 +23,7 @@ import {
 } from "../src/builder/session.ts";
 import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
 import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
-import { formatKeys, namedTasks, readHarnessFiles } from "../src/harness/files.ts";
+import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
@@ -418,7 +418,6 @@ describe.concurrent("a Builder session", () => {
     const openedJson = readFileSync(join(home, "practice", "t-bin.json"), "utf8");
     expect(openedJson).toContain("practice/t-bin/files/sub/data.xlsx");
     expect(openedJson).not.toContain(encoded);
-    expect(namedTasks([{ path: "guide", text: encoded, executable: false }], [withBin.task])).toEqual([]);
     layPractice(home, TASKS);
     expect(readdirSync(join(home, "practice")).toSorted()).toEqual(["t-1.json", "t-2.json"]);
   });
@@ -2375,9 +2374,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toContain(
-      String.raw`The harness opens.\npi's tools: bash.\nPrograms: greet, hello, real.\nGuide: 2 lines (0.22x).\nYour files under .toolchain/: 6 files, 9 lines.\nThe guide names 1 answer field (answer); campaign solves and exported harnesses read it alike.\nPractice and comparisons refuse it: it ties .toolchain/lib/inspect.py to this campaign.`,
+      String.raw`The harness opens.\nPrograms: greet, hello, real.\nGuide: 2 lines.\nPractice and comparisons refuse it: it ties .toolchain/lib/inspect.py to this campaign.`,
     );
-    expect(calls[8]).not.toContain("Matches a practice task:");
+    expect(calls[8]).not.toContain("Names a practice task id:");
     expect(calls[9]).toContain(String.raw`42\n`);
     expect(calls[9]).toContain(String.raw`/home\n# The Built Harness`);
     expect(calls[10]).toContain("Successfully replaced 1 block(s)");
@@ -2467,11 +2466,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).toContain(
       "Practice use: run 1/1 (2 failed calls). Unused in practice: hello 0/1, late (unpractised).\n",
     );
-    expect(checked?.text).toContain("Unused Python modules in practice: deadmod 0/1.\n");
-    expect(checked?.text).toContain("Unused docs in practice: unused-guide.md 0/1.\n");
-    expect(checked?.text).not.toContain("usedmod");
-    expect(checked?.text).not.toContain("editmod");
-    expect(checked?.text).not.toContain("cli 0/");
+    expect(checked?.text).not.toContain("Unused Python modules");
+    expect(checked?.text).not.toContain("Unused docs");
     expect(checked?.text).toContain(
       "Programs parsing campaign answer keys (bin/late): exported harnesses run without this exam's schema.",
     );
@@ -2521,23 +2517,6 @@ describe("harness file checks and practice task mentions", () => {
         keptFormatKeys: 0,
         coupledBins: [],
       });
-      const shared = "logistic model with exposure and age as linear terms";
-      const tasks = [
-        {
-          taskId: "task-alpha-1",
-          publicInput: {
-            prompt: `follow up from the later of entry for subject S01-007 (Kaplan-Meier, 365.25, 2024-3-5, age_group) and compute the quarterly regional payroll total accurately every month using ${shared}`,
-          },
-        },
-        {
-          taskId: "task-beta-2",
-          publicInput: { prompt: `estimate annual warehouse throughput under peak load using ${shared}` },
-        },
-        {
-          taskId: "task-gamma-3",
-          publicInput: { prompt: `reconcile laboratory assay batches across clinics using ${shared}` },
-        },
-      ];
       const cleanInfo = readHarnessFiles(clean, answerKeys, ["R-1"]);
       expect(cleanInfo).toMatchObject({
         hasSplit: true,
@@ -2552,18 +2531,6 @@ describe("harness file checks and practice task mentions", () => {
         campaignRefFiles: [],
         coupledBins: [],
       });
-      expect(namedTasks(cleanInfo.written, tasks)).toEqual([]);
-
-      // Six-word generic prose, ordinary domain tokens/dates, and boilerplate shared across >2 tasks
-      // stay silent; rare task codes and rare 8-word quotes carry exact line numbers and text.
-      const proseOnly = [
-        {
-          path: "guide",
-          text: `Follow-up from the later of entry; Kaplan-Meier over 365.25 days, 2024-3-5, age_group; fit ${shared}.\n`,
-          executable: false,
-        },
-      ];
-      expect(namedTasks(proseOnly, tasks)).toEqual([]);
 
       const dirty = join(dir, "dirty");
       mkdirSync(join(dirty, "agent"), { recursive: true });
@@ -2625,11 +2592,6 @@ describe("harness file checks and practice task mentions", () => {
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
         coupledBins: ["bin/json-wrap", "bin/schema-check"],
       });
-      expect(namedTasks(dirtyInfo.written, tasks)).toEqual([
-        "guide names task-alpha-1",
-        'guide:2 uses code "S01-007" from task-alpha-1',
-        'guide:2 quotes task-alpha-1 ("compute the quarterly regional payroll total accurately every month")',
-      ]);
 
       const envHome = join(dir, "env-home");
       const envStates = join(dir, "env-states");

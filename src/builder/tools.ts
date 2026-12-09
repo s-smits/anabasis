@@ -72,6 +72,7 @@ export interface Bench extends Freezing {
   readonly within: <T>(action: () => Promise<T>) => Promise<T>;
   fatal: Error | null;
   note: string | null;
+  environmentNotes?: readonly string[];
   readonly told: Map<"broken" | "untried" | "unread", Set<string>>;
 }
 
@@ -497,7 +498,7 @@ function formatPracticeResults(
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): string {
   const { request } = bench;
-  const events = read(request.log);
+  const events = read(request.log, (kind) => kind.endsWith(".call") && kind !== "solve.call");
   const roles = [
     [under === "reference" ? null : ran.harness.digest, "this harness"],
     [bench.reference.harness.digest, "the reference harness"],
@@ -676,7 +677,10 @@ export function traceTool(bench: Bench): AgentTool {
     }),
     execute: async (args) => {
       const versions = new Set(bench.tasks.map(({ version }) => version));
-      const events = read(bench.request.log);
+      const events = read(
+        bench.request.log,
+        (kind) => (kind.endsWith(".turn") || kind.endsWith(".call")) && !kind.startsWith("solve."),
+      );
       const ran = practiceRan(events).find(({ id }) => id === args.solve);
       const released =
         ran !== undefined &&
@@ -781,7 +785,7 @@ export function endingWith(each: AgentTool, line: (id: string) => string): Agent
     execute: async (args, api, context) => {
       try {
         const result = await each.execute(args, api, context);
-        if (result.kind !== undefined) return result;
+        if (result.kind !== undefined || result.control?.terminate === true) return result;
         const said = line(api.callId);
         if (said === "") return result;
         const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
@@ -800,11 +804,21 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
   return tool({
     name: "finish",
     description: bench.modePrompts.finish,
-    parameters: Type.Object({ note: Type.String({ minLength: 1, maxLength: 700 }) }),
+    parameters: Type.Object({
+      note: Type.String({ minLength: 1, maxLength: 700 }),
+      environment_notes: Type.Optional(
+        Type.Array(Type.String({ minLength: 1 }), {
+          description: "Optional short notes on host, sandbox, or API friction encountered.",
+        }),
+      ),
+    }),
     execute: async (args) => {
       const stands = await finishNotice(bench, unmeasured);
       if (stands !== null) throw new Error(`Not finished. ${stands}`);
       bench.note = args.note.trim();
+      if (args.environment_notes !== undefined && args.environment_notes.length > 0) {
+        bench.environmentNotes = args.environment_notes;
+      }
       return endSession(text("Finished."));
     },
   });

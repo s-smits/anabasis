@@ -113,6 +113,7 @@ function environment({ limits, programs, docs = [], docsDir, wallSeconds, networ
     `${reach} sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
     `A command runs for at most ${String(limits.shellDefaultSeconds)} seconds unless it names a longer timeout, and ${String(limits.shellMaxSeconds)} seconds is the longest it may name. One that would run into the last ${String(reserveSeconds(wallSeconds))} seconds of the solve time is cut there, so that its result still reaches you; one started within them keeps its own limit, and the end of the solve stops it.`,
     "Nothing a command starts, a background job included, runs on after the command returns.",
+    "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
     ...(programs.length === 0 ? [] : [`Programs this harness installed run by name: ${listed}.`]),
     ...(docsLine === null ? [] : [docsLine]),
   ]

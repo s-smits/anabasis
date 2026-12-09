@@ -6,7 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { tmpdir } from "../meta/os.ts";
+import { availableParallelism, tmpdir } from "../meta/os.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { capturedExecPath } from "../meta/process.ts";
@@ -132,6 +132,7 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     NUMEXPR_NUM_THREADS: "1",
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
+    ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
   };
 }
 

@@ -45,7 +45,7 @@ import { type SolveRequest, solve } from "../solver/run.ts";
 import { type AgentRun, type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
-import { openingOf } from "../campaign/opening.ts";
+import { budgetLeft, openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
   copyHarness,
@@ -425,15 +425,17 @@ async function converse(
   const campaign = request.campaign?.(bench);
   const first = opening();
   const turns: AssistantMessage[] = [];
-  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => ({
-    turns: turns.length - (moment === "during-tools" ? 1 : 0),
-    seconds: clock.seconds(),
-    practiceLeft: practiceLeft(
-      bench,
-      request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS),
-    ),
-    practised: bench.opened?.harness.digest ?? null,
-  });
+  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => {
+    const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
+    const remaining = campaign === undefined ? null : budgetLeft(events);
+    return {
+      turns: turns.length - (moment === "during-tools" ? 1 : 0),
+      seconds: clock.seconds(),
+      practiceLeft: practiceLeft(bench, events),
+      practised: bench.opened?.harness.digest ?? null,
+      ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
+    };
+  };
   let told = false;
   let compacted = false;
   const footer = () => {
@@ -553,6 +555,7 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
     practiceSolves: bench.spent,
     faultyChecks: [...bench.faulty],
     reviewFaults: bench.faults,
+    ...keyIfDefined("environmentNotes", bench.environmentNotes),
     seconds: (performance.now() - clock.began) / 1000,
   });
   if (bench.fatal !== null) throw bench.fatal;

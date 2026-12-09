@@ -38,7 +38,14 @@ import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import { criteriaFromRubrics, JUDGE_DETAILS_FILE } from "#tools/runs/bench.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
-import { HARNESS_DIR, HERE, ownPython, placeHarness, sourceNamed } from "../shared/bundle.ts";
+import {
+  answerKeysOfSource,
+  HARNESS_DIR,
+  HERE,
+  ownPython,
+  placeHarness,
+  sourceNamed,
+} from "../shared/bundle.ts";
 import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import { inGroup, REFUSED, type Agent, type Claude } from "./h2/claude.ts";
@@ -358,7 +365,7 @@ async function exportPiTree(
   const origin = await placeHarness(join(part, HARNESS_DIR), source);
   // Hash the kept harness before export stripping or cross-platform Python rebuilds mutate it.
   const harnessDigest = (await openHarness(join(part, HARNESS_DIR))).digest;
-  const { removed } = stripHostOnly(join(part, HARNESS_DIR));
+  const { removed } = stripHostOnly(join(part, HARNESS_DIR), await answerKeysOfSource(source));
   const toolTree = join(part, HARNESS_DIR, TOOL_TREE_DIR);
   const hasTools = existsSync(toolTree);
   const rebuilt = hasTools ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;

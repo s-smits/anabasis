@@ -24,20 +24,13 @@ import {
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { countBy } from "../meta/tally.ts";
-import { plural } from "../meta/text.ts";
+import { hasWholeToken, plural } from "../meta/text.ts";
 import { toolTreeEnv } from "../sandbox/isolation.ts";
-import {
-  formatKeys,
-  harnessPortabilitySummary,
-  namedTasks,
-  ownFiles,
-  readHarnessFiles,
-} from "../harness/files.ts";
+import { formatKeys, readHarnessFiles } from "../harness/files.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
-import { bashSyntaxFault } from "../harness/place.ts";
+import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { text, tool } from "../tools/answer.ts";
@@ -61,6 +54,7 @@ export interface Freezing {
 export const HOME_TOOL_TREE = `harness/${TOOL_TREE_DIR}`;
 
 const LINKED_TREE_BYTES = 100 * 1024 * 1024;
+const ENV_CHECK_MARKER = "ANA_ENV_CHECK_STATUS=";
 
 function treeOverLimit(tree: string): boolean {
   let bytes = 0;
@@ -274,219 +268,94 @@ interface Checkable extends Freezing {
   readonly tasks: readonly { readonly task: PublicTask }[];
 }
 
-const LIST_FORMAT = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
-const listText = (parts: readonly string[]) => LIST_FORMAT.format(parts);
-
-function countPhrases(rows: readonly (readonly [number, string, string?, (readonly string[])?])[]): string[] {
-  return rows.flatMap(([count, unit, suffix = "", names = []]) => {
-    if (count === 0) return [];
-    const detail =
-      names.length === 0
-        ? ""
-        : ` (${names.slice(0, 6).join(", ")}${names.length > 6 ? `, +${String(names.length - 6)} more` : ""})`;
-    return [`${plural(count, unit)}${suffix}${detail}`];
-  });
-}
-
-const PUBLIC_PY_MODULE = /^[A-Za-z]\w*$/u;
-const MAX_BIN_SOURCE_BYTES = 262_144;
-
-function ownPythonModules(dir: string): string[] {
-  return [
-    ...new Set(
-      ownFiles(dir).paths.flatMap((path) => {
-        if (!path.endsWith(".py") || path.startsWith("bin/") || path.startsWith(`${TOOL_HOST_DIR}/`)) {
-          return [];
-        }
-        const base = basename(path, ".py");
-        const name = base === "__init__" ? basename(dirname(path)) : base;
-        return PUBLIC_PY_MODULE.test(name) ? [name] : [];
-      }),
-    ),
-  ].toSorted();
-}
-
-function toolArgsOf(
-  calls: readonly ReturnType<typeof traceOf>["calls"][number][],
-  fields: Readonly<Record<string, string>>,
-): string[] {
-  return calls.flatMap(({ tool: name, args }) => {
-    const field = fields[name];
-    const value = field === undefined ? undefined : asRecord(args)?.[field];
-    if (isString(value)) return [value];
-    return Array.isArray(value)
-      ? value.flatMap((entry) => {
-          const next = asRecord(entry)?.newText;
-          return isString(next) ? [next] : [];
-        })
-      : [];
-  });
-}
-
-function binSourcesOf(tree: string, called: ReadonlySet<string>): string[] {
-  const binDir = join(tree, "bin");
-  return [...called].flatMap((name) => {
-    const file = join(binDir, name);
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    return stat?.isFile() === true && stat.size <= MAX_BIN_SOURCE_BYTES ? [readFileSync(file, "utf8")] : [];
-  });
-}
-
-function unusedPracticeLine<T>(
-  label: string,
-  items: readonly string[],
-  runs: readonly T[],
-  has: (run: T, name: string) => boolean,
-  used: (run: T, name: string) => boolean,
-): string[] {
-  const unused = items.flatMap((name) => {
-    const eligible = runs.filter((run) => has(run, name));
-    return eligible.length > 0 && !eligible.some((run) => used(run, name))
-      ? [`${name} 0/${String(eligible.length)}`]
-      : [];
-  });
-  return unused.length === 0 ? [] : [`${label}: ${unused.join(", ")}.`];
-}
-
 function programUsageLine(
+  events: readonly LogEvent[],
+  states: string,
+  reference: string,
   programs: readonly string[],
-  runs: readonly {
-    readonly presentPrograms: ReadonlySet<string>;
-    readonly called: ReadonlySet<string>;
-    readonly failedByProgram: Readonly<Record<string, number>>;
-  }[],
 ): string[] {
   if (programs.length === 0) return [];
+  const ran = practiceRan(events).filter(({ under }) => under.harness !== reference);
+  if (ran.length === 0) return [];
+  const runs = ran.map(({ id, under }) => {
+    const calls = traceOf(events, "solve", id).calls;
+    return {
+      present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
+      called: new Set(calls.flatMap((call) => callPrograms(call).programs)),
+      failed: countBy(
+        calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
+        (prog) => prog,
+      ),
+    };
+  });
   const tallies = programs.map((name) => {
-    const eligible = runs.filter(({ presentPrograms }) => presentPrograms.has(name));
+    const eligible = runs.filter(({ present }) => present.has(name));
     return {
       name,
       total: eligible.length,
       used: eligible.filter(({ called }) => called.has(name)).length,
-      failed: eligible.reduce((sum, { failedByProgram }) => sum + (failedByProgram[name] ?? 0), 0),
+      failed: eligible.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
     };
   });
-  const groups = Map.groupBy(tallies, ({ used }) => (used > 0 ? "ran" : "unused"));
-  const listed = (group: "ran" | "unused") =>
-    (groups.get(group) ?? [])
+  const format = (group: readonly (typeof tallies)[number][]) =>
+    group
       .map(({ name, total, used, failed }) =>
         total === 0
           ? `${name} (unpractised)`
           : `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
       )
       .join(", ") || "none";
-  return [`Practice use: ${listed("ran")}. Unused in practice: ${listed("unused")}.`];
+  const used = tallies.filter((each) => each.used > 0);
+  const unused = tallies.filter((each) => each.used === 0);
+  return [`Practice use: ${format(used)}. Unused in practice: ${format(unused)}.`];
 }
 
-function practiceUsageLines(
-  events: readonly LogEvent[],
-  states: string,
-  reference: string,
-  wanted: {
-    readonly programs: readonly string[];
-    readonly modules: readonly string[];
-    readonly docs: readonly string[];
-  },
+function namedTaskIds(
+  written: readonly { readonly path: string; readonly text: string }[],
+  tasks: readonly { readonly task: PublicTask }[],
 ): string[] {
-  const { programs, modules, docs } = wanted;
-  const ran = practiceRan(events).filter(({ under }) => under.harness !== reference);
-  if (ran.length === 0) return [];
-  const runs = ran.map(({ id, under }) => {
-    const state = join(states, under.harness);
-    const tree = join(state, TOOL_TREE_DIR);
-    const calls = traceOf(events, "solve", id).calls;
-    const called = new Set(calls.flatMap((call) => callPrograms(call).programs));
-    const failedByProgram = countBy(
-      calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
-      (prog) => prog,
-    );
-    return {
-      presentPrograms: new Set(installedPrograms(tree)),
-      presentModules: new Set(ownPythonModules(state)),
-      presentDocs: new Set(installedDocs(tree).map(({ name }) => name)),
-      called,
-      failedByProgram,
-      moduleSources: [
-        ...toolArgsOf(calls, { bash: "command", write: "content", edit: "edits" }),
-        ...binSourcesOf(tree, called),
-      ],
-      docTexts: toolArgsOf(calls, { read: "path", bash: "command" }),
-    };
+  const ids = tasks.map(({ task: { taskId } }) => taskId).filter((id) => id !== "");
+  if (ids.length === 0) return [];
+  return written.flatMap(({ path, text: content }) => {
+    const hits = ids.filter((id) => hasWholeToken(content, id)).toSorted();
+    return hits.length === 0 ? [] : [`${path} names ${hits.join(", ")}`];
   });
+}
+
+function formatForeign(tree: string | null): string[] {
+  const foreign = tree === null ? [] : foreignTreeFiles(tree);
+  if (foreign.length === 0) return [];
+  const shown = foreign.slice(0, 4).map(({ path, why }) => `${path}: ${why}`);
+  const tail = foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : "";
   return [
-    ...programUsageLine(programs, runs),
-    ...unusedPracticeLine(
-      "Unused Python modules in practice",
-      modules,
-      runs,
-      ({ presentModules }, name) => presentModules.has(name),
-      ({ moduleSources }, name) => {
-        const importRe = new RegExp(`(?:\\b(?:import|from)\\s+${name}\\b|-m\\s+${name}\\b)`, "u");
-        return moduleSources.some((source) => importRe.test(source));
-      },
-    ),
-    ...unusedPracticeLine(
-      "Unused docs in practice",
-      docs,
-      runs,
-      ({ presentDocs }, name) => presentDocs.has(name),
-      ({ docTexts }, name) => docTexts.some((each) => each.includes(name)),
-    ),
+    `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} (${shown.join(", ")}${tail}).`,
   ];
 }
 
-function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string | null = null): string {
-  const { contract } = bench.request;
-  const presets = selectedCodingTools(harness.presets);
+function checkSummary(bench: Checkable, harness: Harness, dir: string, envIssue: string | null): string {
   const programs = installedPrograms(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
-  const ruleIds = [...new Set(contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
-  const info = readHarnessFiles(dir, [...new Set(formatKeys(contract.answerFormat))], ruleIds);
-  const { guide, toolFiles, toolLines, ratio } = harnessPortabilitySummary(info);
-  const guideLine =
-    harness.guide === null
-      ? "Guide: none."
-      : `Guide: ${plural(guide, "line")}${info.hasSplit ? `, of which solvers read only the ${String(info.keptLines)} before its "Validity and score" heading (text after it is ignored)` : ""} (${ratio}).`;
-  const fileIssues = countPhrases([
-    [info.hostPaths, "path", " to this machine"],
-    [info.hostShebangs, "host-specific shebang"],
-    [info.plainBins, "non-executable file", " in bin/"],
-    [info.brokenLinks, "broken link"],
-  ]);
+  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
   const ties = campaignTies(dir, info);
-  const guideIssues = countPhrases([
-    [info.keptHostRefs, "host reference", "", info.keptHostRefNames],
-    [info.keptRuleIds, "rule id", "", info.keptRuleIdNames],
-    [info.keptFormatKeys, "answer field", "", info.keptFormatKeyNames],
-  ]);
-  const mentions = namedTasks(
-    info.written,
-    bench.tasks.map(({ task }) => task),
-  );
-  const traceEvents = read(bench.request.log, (kind) => kind.endsWith(".turn"));
-  const usageLines = practiceUsageLines(traceEvents, bench.request.states, bench.reference.harness.digest, {
-    programs,
-    modules: ownPythonModules(dir),
-    docs,
-  });
+  const faults = [
+    ...(info.hostShebangs > 0 ? [plural(info.hostShebangs, "host-specific shebang")] : []),
+    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/`] : []),
+    ...(info.brokenLinks > 0 ? [plural(info.brokenLinks, "broken link")] : []),
+  ];
+  const mentions = namedTaskIds(info.written, bench.tasks);
+  const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
+  const guideLines = info.size?.guide ?? 0;
   return [
     "The harness opens.",
-    `pi's tools: ${presets.join(", ") || "none"}.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
-    ...usageLines,
-    guideLine,
-    ...(toolFiles > 0
-      ? [`Your files under .toolchain/: ${plural(toolFiles, "file")}, ${plural(toolLines, "line")}.`]
-      : []),
+    ...programUsageLine(events, bench.request.states, bench.reference.harness.digest, programs),
+    harness.guide === null
+      ? "Guide: none."
+      : `Guide: ${plural(guideLines, "line")}${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
     ...(envIssue === null ? [] : [envIssue]),
-    ...(programs.length > 0 && !presets.includes("bash")
-      ? ["The solver has no shell, so it can run none of the programs itself."]
-      : []),
-    ...(fileIssues.length > 0 ? [`Files in harness/ carry ${listText(fileIssues)}.`] : []),
-    ...(guideIssues.length > 0
-      ? [`The guide names ${listText(guideIssues)}; campaign solves and exported harnesses read it alike.`]
-      : []),
+    ...formatForeign(harness.toolTree),
+    ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
     ...(info.coupledBins.length > 0
       ? [
           `Programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
@@ -495,11 +364,9 @@ function opens(bench: Checkable, harness: Harness, dir: string, envIssue: string
     ...(ties.length > 0
       ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
       : []),
-    ...(mentions.length > 0 ? [`Matches a practice task: ${mentions.join("; ")}.`] : []),
+    ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
   ].join("\n");
 }
-
-const ENV_CHECK_MARKER = "ANA_ENV_CHECK_STATUS=";
 
 async function checkEnvScript(wall: CommandSandbox, toolTree: string | null): Promise<string | null> {
   if (toolTreeEnv(toolTree) === undefined) return null;
@@ -529,12 +396,12 @@ export function checkTool(bench: Checkable, wall: CommandSandbox): AgentTool {
   return tool({
     name: "check_harness",
     description:
-      "Validate harness/ (free): tools, programs, guide size, leaks, env.sh, and practice matches.",
+      "Validate harness/ (free): open/freeze check, env.sh, installed programs & docs, practice use, portability, and campaign coupling.",
     parameters: Type.Object({}),
     execute: async () =>
       await frozen(bench, async ({ dir, harness }) => {
         const envIssue = await checkEnvScript(wall, harness.toolTree);
-        return text(opens(bench, harness, dir, envIssue));
+        return text(checkSummary(bench, harness, dir, envIssue));
       }),
   });
 }

@@ -64,6 +64,7 @@ export interface AuditFinding {
   readonly field: string | null;
   readonly reason: string;
   readonly probes: readonly number[];
+  readonly environmentNotes?: readonly string[];
 }
 
 interface Refusing {
@@ -105,6 +106,11 @@ const RULING_PARAMETERS = Type.Object({
   ),
   reason: Type.String({ minLength: 1 }),
   probes: Type.Array(Type.Number(), { description: "Probe numbers supporting the ruling; [] for none." }),
+  environment_notes: Type.Optional(
+    Type.Array(Type.String({ minLength: 1 }), {
+      description: "Optional short notes on host, sandbox, or API friction encountered.",
+    }),
+  ),
 });
 
 export function loggedVerdict(events: readonly LogEvent[], solve: string, log: string): LoggedVerdict | null {
@@ -427,6 +433,12 @@ function rulingTool(given: {
             : null,
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
+        ...keyIfDefined(
+          "environmentNotes",
+          args.environment_notes !== undefined && args.environment_notes.length > 0
+            ? args.environment_notes
+            : undefined,
+        ),
       });
       return ending(text("Recorded."));
     },
@@ -466,8 +478,14 @@ export async function runAuditSession(given: {
     onRetry,
   } = given;
   const totals: Spent[] = [];
+  const clockText = (secs: number) => {
+    const whole = Math.max(0, Math.floor(secs));
+    return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
+  };
   for (;;) {
-    const deadline = AbortSignal.timeout((reader.wallSeconds ?? defaultSeconds) * 1000);
+    const wallSeconds = reader.wallSeconds ?? defaultSeconds;
+    const began = performance.now();
+    const deadline = AbortSignal.timeout(wallSeconds * 1000);
     const turns: AssistantMessage[] = [];
     let told = false;
     const { spent, crash } = await runAgent({
@@ -484,7 +502,10 @@ export async function runAuditSession(given: {
         endingWith(each, () => {
           if (told) return "";
           told = true;
-          return `[Turn ${String(turns.length)} of ${String(most)}${most - turns.length <= 2 ? "; wrap up and record your verdict now" : ""}]`;
+          const elapsed = (performance.now() - began) / 1000;
+          const lowTime = wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
+          const wrap = most - turns.length <= 2 || lowTime;
+          return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
         }),
       ),
       trace: { log, of: "referee" },

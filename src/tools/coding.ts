@@ -84,7 +84,7 @@ function bashTool(wall: CommandSandbox): AgentTool {
       command: Type.String({ description: "Bash command to execute" }),
       timeout: Type.Optional(
         Type.Number({
-          description: `Timeout in seconds: ${String(wall.limits.shellDefaultSeconds)} when omitted, at most ${String(wall.limits.shellMaxSeconds)}; a value outside that range runs at the nearest end of it`,
+          description: `Timeout in seconds (1 to ${String(wall.limits.shellMaxSeconds)}; ${String(wall.limits.shellDefaultSeconds)} when omitted)`,
         }),
       ),
     }),

@@ -1137,7 +1137,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     return of(name, CALLED)
       .map(({ tool, text }) => `${isString(tool) ? tool : ""}: ${isString(text) ? text : ""}`)
       .join("\n")
-      .replaceAll(/\d+:\d\d of/gu, "0:00 of")
+      .replaceAll(/\d+:\d\d (of|elapsed)/gu, "0:00 $1")
       .replaceAll(/took \d+ minutes?/gu, "took 0 minutes")
       .replaceAll(/billed \d+\.\d\d dollars/gu, "billed 0.00 dollars");
   };

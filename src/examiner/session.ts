@@ -77,6 +77,7 @@ interface Mode {
 
 interface Said {
   note: string | null;
+  environmentNotes?: readonly string[];
 }
 
 const REREAD =
@@ -104,9 +105,19 @@ function finishTool(mode: Mode, said: Said, rest: Rest): AgentTool {
   return tool({
     name: "finish",
     description: mode.finish,
-    parameters: Type.Object({ note: Type.String({ minLength: 1 }) }),
+    parameters: Type.Object({
+      note: Type.String({ minLength: 1 }),
+      environment_notes: Type.Optional(
+        Type.Array(Type.String({ minLength: 1 }), {
+          description: "Optional short notes on host, sandbox, or API friction encountered.",
+        }),
+      ),
+    }),
     execute: async (args) => {
       said.note = boundText(args.note, 700).shown;
+      if (args.environment_notes !== undefined && args.environment_notes.length > 0) {
+        said.environmentNotes = args.environment_notes;
+      }
       const woken = mode.result().held.length === 0 ? null : await rest("finished");
       return woken === null ? ending(text("Finished.")) : text(woken);
     },
@@ -160,6 +171,7 @@ async function examining(
         session: current.id,
         ended,
         note: said.note,
+        ...keyIfDefined("environmentNotes", said.environmentNotes),
         ...mode.counted(),
         ...spend,
         seconds: (performance.now() - began) / 1000,
@@ -207,6 +219,7 @@ async function examining(
       compacted = false;
       watchKill(next.kill);
       said.note = null;
+      delete said.environmentNotes;
       clock = clocked();
       const woken = asking(next);
       start();
@@ -221,9 +234,11 @@ async function examining(
     const used = (call: string) => {
       if (call !== lastCall) return "";
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
+      const putsLeft = Math.max(0, current.limits.puts - mode.result().puts);
+      const putsUnit = mode.kind === "draft" ? "draft" : "proposal";
       const opening = compacted ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.opening}` : "";
       compacted = false;
-      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used.${opening}`;
+      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
     const shell = await examinerShell(walls?.shell, mode.enters);
     const reread = openingTool(() => {

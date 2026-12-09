@@ -62,6 +62,7 @@ export interface DraftAuditFinding {
   readonly summary: string;
   readonly probes: readonly DraftProbeRow[];
   readonly error?: string;
+  readonly environmentNotes?: readonly string[];
 }
 
 type PriorAudit = Pick<DraftAuditFinding, "findings" | "probes">;
@@ -112,7 +113,7 @@ const SYSTEM_PROMPT = [
   "- `check-defect`: substitute a valid rule-compliant alternative and verify authored check formulas independently against `case/contract.json` rules and conventions; defect if a check refuses, miscalculates, or throws.",
   `- \`objective-defect\`: find a bug or gaming channel in the objective or score code itself (degenerate/constant/unresponsive scoring, wrong formula, flat items, rewarding empty/fabricated/hedged answers, or items only re-scoring error inside a tight validity cutoff); defect if it passes within ${String(GAP_FLOOR)} of original (or better). Do not fault an operator-stated scoring rule for assigning an equal score when you reuse the accept control's own bounds or widths around a slightly shifted estimate that still satisfies the rule; unverified skipped protocol steps or wrong counts are \`vacuous-pass\` if a rule requires checking them, not \`objective-defect\`.`,
   "- `sound`: no probe-verified structural defect found.",
-  'Cite a conclusive `verify_dir` probe for every finding. Focus on genuine domain formula bugs, missing core invariants, and trivial reward hacks; skip style nits, parser/encoding edge cases that real solvers do not produce (e.g. UTF-8 BOMs, optional XML/OOXML attributes or archive part renames, non-standard Markdown headings or comment-wrapped values), and do not demand deterministic checks for qualitative dimensions in pure `kind: "judge"` exams.',
+  'Cite a conclusive `verify_dir` probe for every finding. Focus on genuine domain formula bugs, missing core invariants, and trivial reward hacks: file a defect only if a real solver\'s valid work product would fail or a real shortcut would pass; do not demand deterministic checks for qualitative dimensions in pure `kind: "judge"` exams.',
   `Budget: ${String(TURN_LIMIT)} turns, ${String(PROBE_BUDGET)} probes, ${String(DEADLINE_SECONDS / 60)} min. End via \`record_draft_review\`.`,
 ].join("\n");
 
@@ -141,6 +142,11 @@ const PARAMETERS = Type.Object({
     }),
   ),
   summary: Type.String({ minLength: 1 }),
+  environment_notes: Type.Optional(
+    Type.Array(Type.String({ minLength: 1 }), {
+      description: "Optional short notes on host, sandbox, or API friction encountered.",
+    }),
+  ),
 });
 
 function ownScore(verdict: Verdict, item: string): number | undefined {
@@ -234,7 +240,12 @@ function packet(
 function draftReviewTool(
   target: DraftAuditCase,
   rows: readonly DraftProbeRow[],
-  recorded: { verdict: "sound" | "defects"; findings: DraftDefect[]; summary: string }[],
+  recorded: {
+    verdict: "sound" | "defects";
+    findings: DraftDefect[];
+    summary: string;
+    environmentNotes?: readonly string[];
+  }[],
 ) {
   return tool({
     name: "record_draft_review",
@@ -263,6 +274,12 @@ function draftReviewTool(
           reason: boundText(reason, REASON_DISPLAY_BYTES).shown,
         })),
         summary: boundText(args.summary, REASON_DISPLAY_BYTES).shown,
+        ...keyIfDefined(
+          "environmentNotes",
+          args.environment_notes !== undefined && args.environment_notes.length > 0
+            ? args.environment_notes
+            : undefined,
+        ),
       });
       return ending(text(`recorded ${args.verdict}`));
     },
@@ -279,7 +296,12 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
     return { verdict: "skipped", findings: [], summary: "no example accept controls to audit", probes: [] };
   }
   const rows: DraftProbeRow[] = [];
-  const recorded: { verdict: "sound" | "defects"; findings: DraftDefect[]; summary: string }[] = [];
+  const recorded: {
+    verdict: "sound" | "defects";
+    findings: DraftDefect[];
+    summary: string;
+    environmentNotes?: readonly string[];
+  }[] = [];
   const pass = target.pass ?? 1;
   const sessionId = `draft-${target.session}-${String(pass)}`;
   const auditTargets = examples.map(({ task, control }) => ({
@@ -347,6 +369,7 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
     verdict: result.verdict,
     findings: result.findings,
     summary: result.summary,
+    ...keyIfDefined("environmentNotes", result.environmentNotes),
     probeRows: rows,
     ...meter,
   });

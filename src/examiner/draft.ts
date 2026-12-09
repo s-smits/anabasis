@@ -21,6 +21,9 @@ import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
+import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
+import { join } from "../meta/path.ts";
+import { foreignTreeFiles } from "../harness/place.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 
 interface DraftedRule {
@@ -615,10 +618,22 @@ export function drafting(
           ...draftFaults(draft, lane),
         ];
         if (unformed.length === 0) desk.tries += 1;
-        const { faults, notes } =
+        const { faults, notes: readNotes } =
           unformed.length > 0
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
+        const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
+        const notes = [
+          ...readNotes,
+          ...(foreign.length === 0
+            ? []
+            : [
+                `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${foreign
+                  .slice(0, 4)
+                  .map(({ path, why }) => `${path}: ${why}`)
+                  .join(", ")}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`,
+              ]),
+        ];
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", {
             session: terms.id,

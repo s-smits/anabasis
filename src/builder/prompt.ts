@@ -87,6 +87,7 @@ export interface Used {
   readonly seconds: number;
   readonly practiceLeft: number;
   readonly practised: string | null;
+  readonly dollarsLeft?: number | undefined;
 }
 
 function tried(harness: string | Error, practice: "counted" | "uncounted"): string {
@@ -124,7 +125,11 @@ export function usedLine(used: Used, limits: Pick<SessionLimits, "wallSeconds" |
     const whole = Math.max(0, Math.floor(seconds));
     return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
   };
-  return `[Session: turn ${String(used.turns + 1)} of ${String(limits.turns)}, ${clock(used.seconds)} of ${clock(limits.wallSeconds)} used, ${plural(used.practiceLeft, "practice solve")} left${used.practised === null ? ", no practice solve has run harness/" : ""}]`;
+  const budget =
+    used.dollarsLeft === undefined
+      ? `${clock(used.seconds)} of ${clock(limits.wallSeconds)} used, ${plural(used.practiceLeft, "practice solve")} left`
+      : `${clock(used.seconds)} elapsed, $${used.dollarsLeft.toFixed(2)} campaign budget left`;
+  return `[Session: turn ${String(used.turns + 1)} of ${String(limits.turns)}, ${budget}${used.practised === null ? ", no practice solve has run harness/" : ""}]`;
 }
 
 export function continuation(
@@ -135,10 +140,14 @@ export function continuation(
   practice: "counted" | "uncounted",
 ): string {
   const minutes = (seconds: number) => String(Math.floor(seconds / 60));
+  const budget =
+    used.dollarsLeft === undefined
+      ? `${minutes(used.seconds)} of ${plural(Number(minutes(limits.wallSeconds)), "minute")} used, ${plural(used.practiceLeft, "practice solve")} left`
+      : `${minutes(used.seconds)} min elapsed, $${used.dollarsLeft.toFixed(2)} campaign budget left`;
   return [
     `You have not called finish, and the session goes on: ending a turn does not end it. It ends when you call finish or at its limits, and what harness/ holds then is ${modePrompts.frozen}.`,
     `The goal, unchanged: ${GOAL}`,
-    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")} and ${minutes(used.seconds)} of ${plural(Number(minutes(limits.wallSeconds)), "minute")} used, ${plural(used.practiceLeft, "practice solve")} left. ${tried(harness, practice)}`,
+    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")} and ${budget}. ${tried(harness, practice)}`,
     "read_opening returns the opening message again.",
   ].join("\n\n");
 }

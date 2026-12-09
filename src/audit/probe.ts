@@ -405,7 +405,6 @@ export function verifyDirTool(given: {
       const answerChanges = diffJson(target.answer, mutatedAnswer);
       const fileDiff = diffFiles(target.files, mutatedFiles);
       const changes = [...answerChanges, ...fileDiff.changes];
-      if (changes.length === 0) throw new Error("work/ matches the original answer and deliverables");
       let before: Verdict;
       try {
         const pending =
@@ -416,6 +415,17 @@ export function verifyDirTool(given: {
       } catch (error) {
         originals.delete(slot);
         throw error;
+      }
+      if (changes.length === 0) {
+        const left = budget - used();
+        return text(
+          [
+            ...(singleSlot ? [] : [`task ${slot}`]),
+            "baseline (work/ unchanged, 0 probes used):",
+            sideText("original", before),
+            `  probe ${String(used())} of ${String(budget)}: ${left === 0 ? "none left" : `${plural(left, "probe")} left`}`,
+          ].join("\n"),
+        );
       }
       const after = await verify(target.task, mutatedAnswer, context.abortSignal, mutatedFiles);
       const row: ProbeRow = {
@@ -581,7 +591,7 @@ export async function inAuditWorkspace<T>(
         stageTargets(dirs.home, checks, contract, targets, singleSlot);
         const network = await networkReach(shell);
         const engines = installedPrograms(shell.toolTree);
-        const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` The exam's declared engines are installed and run by name: ${engines.join(", ")}.`} Use bash freely to inspect, transform, or edit files under work/ (and install packages into your workspace if needed); verify_dir runs the host's immutable checker.`;
+        const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` The exam's declared engines are installed and run by name: ${engines.join(", ")}.`} Write scratch files under your working directory or $TMPDIR (never /tmp — writes under /tmp are denied). Use bash freely to inspect, transform, or edit files under work/ (and install packages into your workspace if needed); verify_dir runs the host's immutable checker.`;
         const env = walledEnv(shell);
         try {
           return await run({

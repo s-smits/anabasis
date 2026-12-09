@@ -169,6 +169,7 @@ const LANE_TRIGGERS = [
       "SESSION ENDED",
       "INTERRUPTED HANDOVER",
       "SEAT BOUNDARY ANOMALY",
+      "ENVIRONMENT NOTES",
     ],
   ],
 ] as const;

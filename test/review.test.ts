@@ -193,7 +193,9 @@ describe("verify_dir workspace probes", () => {
           onRow: (_task, row) => rows.push(row),
           used: () => rows.length,
         });
-        await expect(invoke(tool, {})).rejects.toThrow("matches the original");
+        const baseline = await invoke(tool, {});
+        expect(JSON.stringify(baseline.output)).toContain("baseline (work/ unchanged, 0 probes used):");
+        expect(rows).toHaveLength(0);
         writeFileSync(join(ws.cwd, "work/answer.json"), "not-json");
         await expect(invoke(tool, {})).rejects.toThrow("not valid JSON");
         rmSync(join(ws.cwd, "work/answer.json"));
@@ -842,7 +844,9 @@ describe("adversarial draft audit", () => {
     expect(
       read(s.log).some(
         ({ kind, data }) =>
-          kind === "referee.call" && isString(data.text) && data.text.includes("[Turn 1 of 36]"),
+          kind === "referee.call" &&
+          isString(data.text) &&
+          /\[Turn 1 of 36, \d+:\d{2} of 15:00 used/u.test(data.text),
       ),
     ).toBe(true);
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft")).toMatchObject([{ data: { pass: 2 } }]);

@@ -842,7 +842,11 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         },
       },
       { at: AT, kind: "build.started", data: { session: "b-3", parent: digest } },
-      { at: AT, kind: "build.finished", data: { session: "b-3", ended: "killed", turns: 4 } },
+      {
+        at: AT,
+        kind: "build.finished",
+        data: { session: "b-3", ended: "killed", turns: 4, environmentNotes: ["gcc missing"] },
+      },
       { at: AT, kind: "build.started", data: { session: "b-4", parent: digest } },
       { at: AT, kind: "exam.started", data: { session: "x-2", conversation: "x-1" } },
       { at: AT, kind: "exam.finished", data: { session: "x-2", ended: "finished", held: [], billed: 4 } },
@@ -901,6 +905,8 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const xfer = transferRows(log).join("\n");
     expect(xfer).toContain("1 raw-measure leaks");
     expect(xfer).toContain("epoch practice scoping:");
+    const envNote = overview(log).triggers.find((each) => each.name === "ENVIRONMENT NOTES");
+    expect(envNote?.detail).toContain("b-3: gcc missing");
   });
 
   it("fires lanes 20-23 component triggers, readers, and HOST_ONLY portability leaks", () => {

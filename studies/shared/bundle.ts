@@ -1,16 +1,16 @@
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
-import { read } from "#src/kernel/log.ts";
+import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, relative } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
+import { formatKeys, PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { writeBare, writeStarter } from "#src/harness/starter.ts";
@@ -110,6 +110,14 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
   return { campaign, ending, confirmed: led?.confirmed ?? null };
 }
 
+export async function answerKeysOfSource(source: "base" | "starter" | Source): Promise<string[]> {
+  if (isString(source)) return [];
+  const log = await logAcross(source.campaign);
+  const frozen = eventsOf(read(log, TRACE_KINDS), "contract.frozen").at(-1)?.event.data;
+  const format = asRecord(asRecord(frozen?.contract)?.answerFormat);
+  return format === null ? [] : [...new Set(formatKeys(format))];
+}
+
 export async function bundleArm(
   into: string,
   source: "base" | "starter" | Source,
@@ -119,7 +127,8 @@ export async function bundleArm(
   mkdirSync(part, { recursive: true });
   const origin = await placeHarness(join(part, HARNESS_DIR), source);
   const keptDigest = (await openHarness(join(part, HARNESS_DIR))).digest;
-  const { removed } = stripHostOnly(join(part, HARNESS_DIR));
+  const answerKeys = await answerKeysOfSource(source);
+  const { removed } = stripHostOnly(join(part, HARNESS_DIR), answerKeys);
   await foreignPrograms(join(part, HARNESS_DIR, TOOL_TREE_DIR));
   await openHarness(join(part, HARNESS_DIR));
   runTextSyncOrThrow([

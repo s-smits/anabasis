@@ -427,24 +427,17 @@ describe("live-seat draft visibility", () => {
         root: "b-1",
         turns: 3,
         forkable: 3,
+        errors: 1,
+        slow: 1,
         compactions: [2],
         preCompactionUnlockable: 2,
       },
     ]);
-    expect(catalog.candidates.some((c) => c.kind === "friction" && c.atTurn === 1 && c.preCompaction)).toBe(
-      true,
-    );
-    expect(
-      catalog.candidates.some(
-        (c) => c.kind === "pivot" && c.atTurn === 2 && c.stateNote === "harness clean @bbbb3333",
-      ),
-    ).toBe(true);
     const cut = resolveCutEvent(camp, events, "b-1", 2);
     expect(cut).toMatchObject({
       seat: "build",
       cutEvents: 6,
       preCompaction: true,
-      stateNote: "harness clean @bbbb3333",
     });
     expect(resolveCutEvent(camp, events, "b-1", 3).cutEvents).toBe(8);
 

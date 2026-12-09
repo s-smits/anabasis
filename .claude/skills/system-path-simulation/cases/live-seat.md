@@ -43,13 +43,11 @@ bun .claude/skills/system-path-simulation/scripts/live-seat.ts read --seat <scra
   remote hosts, prefer `stop` over `pkill -f` over SSH.
 - `prompt --tree <worktree> --name sim-<what> -- tools/eval/examine.ts|draft.ts|tools/campaign/harness-builder.ts|session.ts <its flags>`
   renders the exact system prompt, opening, tool descriptions, tool parameter schemas (`=== SCHEMA`),
-  and nudges for Examiner, draft, Builder-led (`harness-builder.ts`, including `examine`, `compare`,
-  `wait`, and `campaign_status`), or standalone Builder (`session.ts`) without launching a model or
-  writing log events.
-- `forks <run or log> [--role draft|exam|build|all] [--all]` scans real `claude-sessions/` and
-  `log.jsonl` turns across `d-1`, persistent `x-*`, and Builder-led `b-1`, curating `friction`,
-  `sink`, `pivot`, and `control` candidates with exact `--events` cuts and harness/home snapshot
-  drift notes.
+  and nudges for Examiner, draft, Builder-led (`harness-builder.ts`, with its `compare` campaign
+  action), or standalone Builder (`session.ts`) without launching a model or writing log events.
+- `forks <run or log> [--role draft|exam|build|all]` scans `claude-sessions/` and `log.jsonl`
+  across `d-1`, persistent `x-*`, and Builder-led `b-1`, listing forkable turn counts, compactions,
+  errors, and slow calls (or `--before <session>` cuts on non-Claude runs).
 - `cut --from <run or dir> --tree <worktree> --name sim-<what> --session <id> --at-turn <k>` cuts
   an aligned seed immediately after turn `k` (validating the transcript fail-closed via
   `transcriptTurns` first) and prints the ready-to-run `live-seat.ts start` command.
@@ -91,8 +89,8 @@ The pi Codex backend (`openai-codex/gpt-6.2-sol`) runs through `live-seat.ts` wi
 `tools/campaign/session.ts` take `--fork-from <session|path.jsonl> --at-turn <k> [--nudge <text>]`,
 refused outside a `sim-<what>` seed and off a Claude seat. For the current Builder-led campaign
 structure (`b-1`), prefer `harness-builder.ts --moves 1 --fork-from b-1 --at-turn <k>` over
-standalone `session.ts` so `examine`, `compare`, `wait`, and `campaign_status` stay in the seat's
-tool schema; `harness-builder.ts` validates the fork and checks that the next move opens Builder
+standalone `session.ts` so `compare` and host-managed campaign supply stay active on the seat;
+`harness-builder.ts` validates the fork and checks that the next move opens Builder
 (`build` or `examine`) before `endCut`, refuses `--moves 0` and non-Builder cuts, refuses to retry
 unforked on crash, suppresses auto-starting a background Examiner on the forked turn, and consumes
 the fork on the first conversation only. Examiner, draft, and Builder sessions save their
@@ -104,9 +102,9 @@ later `compact_boundary`, so pre-compaction turns fork cleanly too), and resumes
 `forkSession: true`. A turn with unanswered tool calls or split mid-turn by a compaction is refused.
 The new worktree's system prompt and tools apply from turn `k + 1`, opening with `--nudge` (or
 `"Continue from where you left off."`); inspect at `$0` with `live-seat.ts prompt`. Keep `--nudge`
-out of ablations unless the nudge is the variable. `live-seat.ts forks` and `cut` report whether
-`harness/` or `examiner-home` had uncheckpointed writes since the last snapshot (`states/` or
-`examiner-homes/`).
+out of ablations unless the nudge is the variable. Note that mid-session forks start from the
+last checkpointed harness or examiner-home snapshot (`states/` or `examiner-homes/`), so changes
+to uncheckpointed home edits need a session-boundary cut.
 
 **Paired failure-turn forks and positive controls.** When an archived run stalled, looped,
 miscalibrated difficulty, or missed a defect at turn `k + 1` — and the tested change lives in the

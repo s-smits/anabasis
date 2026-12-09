@@ -17,7 +17,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { type JsonObject, asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { type JsonObject, asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
@@ -39,7 +39,7 @@ const USAGE = `usage:
   live-seat.ts compare <prefix>... [--gates N]
   live-seat.ts pairs <control>,<arm>... [--gates N]
   live-seat.ts calls [--role exam|draft|build|referee|solve|all] <log or campaign folder>...
-  live-seat.ts forks <run or log> [--role draft|exam|build|all] [--all]
+  live-seat.ts forks <run or log> [--role draft|exam|build|all]
   live-seat.ts cut --from <run or dir> --tree <worktree> --name sim-<what> --session <id> --at-turn <k> [--json]
   live-seat.ts trace (--seat <prefix> | --log <path> [--from <event>]) [--session <id>] | trace <before> <after>
   live-seat.ts prompt --tree <worktree> --name sim-<what> [--model ...] [--effort ...] -- tools/eval/examine.ts|draft.ts|tools/campaign/harness-builder.ts|session.ts <its flags>`;
@@ -59,7 +59,6 @@ const OPTIONS = {
   session: "text",
   "at-turn": "int",
   role: "text",
-  all: "flag",
   mention: "list",
   json: "flag",
   gates: "int",
@@ -107,41 +106,40 @@ export interface KeptSeat {
   readonly command: readonly string[];
 }
 
-const admissionWord = (data: JsonObject): string => (isString(data.outcome) ? data.outcome : "unknown");
-const ratio = ({ finished, started }: { readonly finished: number; readonly started: number }) =>
+const ratioText = ({ finished, started }: { readonly finished: number; readonly started: number }) =>
   `${String(finished)}/${String(started)}`;
-const shortDigest = (value: unknown) => (isString(value) ? value.slice(0, 8) : "?");
-const textOf = (value: unknown) => (isString(value) ? value : JSON.stringify(value));
+
+const shortDigest = (value: unknown) => asString(value)?.slice(0, 8) ?? "?";
+const textOf = (value: unknown) => asString(value) ?? JSON.stringify(value);
+const wordOf = (value: unknown) => asString(value) ?? "unknown";
+const texts = (rows: readonly JsonObject[], key: string) =>
+  rows.flatMap((row) => (isString(row[key]) ? [row[key]] : []));
 
 export function readingOf(events: readonly LogEvent[], from: number, mentions: readonly string[]): Reading {
   const stretch = events.slice(from);
   const of = (kind: string) => stretch.flatMap((event) => (event.kind === kind ? [event.data] : []));
   const admissions = of("task.gate");
   const traces = tracesIn(stretch);
-  const calls = [...callsOf(traces, "exam"), ...callsOf(traces, "draft"), ...callsOf(traces, "build")];
-  const [first, last] = [stretch[0]?.at, stretch.at(-1)?.at];
-  const comparisons = of("comparison.started").flatMap(({ session }) => (isString(session) ? [session] : []));
+  const calls = (["exam", "draft", "build"] as const).flatMap((seat) => callsOf(traces, seat));
+  const comparisons = texts(of("comparison.started"), "session");
   const compIds = new Set(comparisons);
-  const compSolves = new Set(
-    of("solve.started").flatMap(({ solve, comparison }) =>
-      isString(solve) && isString(comparison) && compIds.has(comparison) ? [solve] : [],
-    ),
-  );
+  const compSolves = new Set<string>();
   const practiceSolves = new Set<string>();
   let openBuilds = 0;
   for (const { kind, data } of stretch) {
     if (kind === "build.started") openBuilds += 1;
     else if (kind === "build.finished") openBuilds = Math.max(0, openBuilds - 1);
-    else if (
-      kind === "solve.started" &&
-      openBuilds > 0 &&
-      isString(data.solve) &&
-      !isString(data.comparison)
-    ) {
-      practiceSolves.add(data.solve);
+    else if (kind === "solve.started" && isString(data.solve)) {
+      if (isString(data.comparison) && compIds.has(data.comparison)) compSolves.add(data.solve);
+      else if (openBuilds > 0 && !isString(data.comparison)) practiceSolves.add(data.solve);
     }
   }
-  const finishedSolves = of("solve.finished");
+  const finished = new Set(texts(of("solve.finished"), "solve"));
+  const countDone = (started: ReadonlySet<string>) => ({
+    started: started.size,
+    finished: [...started].filter((id) => finished.has(id)).length,
+  });
+  const [first, last] = [stretch[0]?.at, stretch.at(-1)?.at];
   return {
     events: [from, events.length],
     minutes:
@@ -154,25 +152,19 @@ export function readingOf(events: readonly LogEvent[], from: number, mentions: r
       SESSION_ENDS.has(kind) && isString(data.ended) ? [data.ended] : [],
     ),
     drafted: of("exam.drafted").length,
-    audits: countBy(of("referee.draft"), ({ verdict }) => (isString(verdict) ? verdict : "unknown")),
+    audits: countBy(of("referee.draft"), ({ verdict }) => wordOf(verdict)),
     frozen: of("contract.frozen").length,
     checkpoints: of("build.checkpoint").length,
-    practice: {
-      started: practiceSolves.size,
-      finished: finishedSolves.filter(({ solve }) => isString(solve) && practiceSolves.has(solve)).length,
-    },
+    practice: countDone(practiceSolves),
     promotions: of("harness.promoted").length,
     reverts: of("harness.reverted").length,
-    campaignEnded: of("campaign.ended").flatMap(({ ending }) => (isString(ending) ? [ending] : [])),
+    campaignEnded: texts(of("campaign.ended"), "ending"),
     comparisons,
     reported: of("comparison.reported").length,
-    solves: {
-      started: compSolves.size,
-      finished: finishedSolves.filter(({ solve }) => isString(solve) && compSolves.has(solve)).length,
-    },
-    rulings: countBy(of("referee.finding"), ({ ruling }) => (isString(ruling) ? ruling : "unknown")),
+    solves: countDone(compSolves),
+    rulings: countBy(of("referee.finding"), ({ ruling }) => wordOf(ruling)),
     proposed: of("task.proposed").length,
-    gates: countBy(admissions, admissionWord),
+    gates: countBy(admissions, ({ outcome }) => wordOf(outcome)),
     held: admissions.filter(({ outcome }) => heldAtGate(outcome)).length,
     calls: countBy(calls, ({ tool }) => tool),
     mentions: Object.fromEntries(
@@ -185,64 +177,59 @@ export function readingOf(events: readonly LogEvent[], from: number, mentions: r
 }
 
 export function told(r: Reading): string[] {
-  const lines = [
+  const buildParts = [
+    `checkpoints ${String(r.checkpoints)}`,
+    `practice ${ratioText(r.practice)}`,
+    ...(r.promotions > 0 ? [`promoted ${String(r.promotions)}`] : []),
+    ...(r.reverts > 0 ? [`reverted ${String(r.reverts)}`] : []),
+  ];
+  return [
     `events ${String(r.events[0])} to ${String(r.events[1])}, ${r.minutes.toFixed(0)} min, $${r.billed.toFixed(2)} billed`,
     `sessions ${r.sessions.join(", ") || "none"}; ended ${r.ended.join(", ") || "none yet"}`,
+    ...(r.drafted > 0 || Object.keys(r.audits).length > 0 || r.frozen > 0
+      ? [`exam drafted ${String(r.drafted)}, audits ${countsLine(r.audits)}, frozen ${String(r.frozen)}`]
+      : []),
+    ...(r.checkpoints > 0 || r.practice.started > 0 || r.promotions > 0 || r.reverts > 0
+      ? [`builder ${buildParts.join(", ")}`]
+      : []),
+    ...(r.comparisons.length > 0 || r.reported > 0
+      ? [
+          `comparisons ${r.comparisons.join(", ") || "none"} (reported ${String(r.reported)}), solves ${ratioText(r.solves)}, rulings ${countsLine(r.rulings)}`,
+        ]
+      : []),
+    ...(r.proposed > 0 || Object.keys(r.gates).length > 0 || r.held > 0
+      ? [
+          `drafts proposed ${String(r.proposed)}, task admissions ${countsLine(r.gates)}; held ${String(r.held)}`,
+        ]
+      : []),
+    ...(r.campaignEnded.length > 0 ? [`campaign ended ${r.campaignEnded.join(", ")}`] : []),
+    `calls ${countsLine(r.calls)}`,
+    ...Object.entries(r.mentions).map(([text, count]) => `calls naming ${text}: ${String(count)}`),
   ];
-  if (r.drafted > 0 || Object.keys(r.audits).length > 0 || r.frozen > 0) {
-    lines.push(
-      `exam drafted ${String(r.drafted)}, audits ${countsLine(r.audits)}, frozen ${String(r.frozen)}`,
-    );
-  }
-  if (r.checkpoints > 0 || r.practice.started > 0 || r.promotions > 0 || r.reverts > 0) {
-    const parts = [
-      `checkpoints ${String(r.checkpoints)}`,
-      `practice ${ratio(r.practice)}`,
-      ...(r.promotions > 0 ? [`promoted ${String(r.promotions)}`] : []),
-      ...(r.reverts > 0 ? [`reverted ${String(r.reverts)}`] : []),
-    ];
-    lines.push(`builder ${parts.join(", ")}`);
-  }
-  if (r.comparisons.length > 0 || r.reported > 0) {
-    lines.push(
-      `comparisons ${r.comparisons.join(", ") || "none"} (reported ${String(r.reported)}), solves ${ratio(r.solves)}, rulings ${countsLine(r.rulings)}`,
-    );
-  }
-  if (r.proposed > 0 || Object.keys(r.gates).length > 0 || r.held > 0) {
-    lines.push(
-      `drafts proposed ${String(r.proposed)}, task admissions ${countsLine(r.gates)}; held ${String(r.held)}`,
-    );
-  }
-  if (r.campaignEnded.length > 0) lines.push(`campaign ended ${r.campaignEnded.join(", ")}`);
-  lines.push(`calls ${countsLine(r.calls)}`);
-  for (const [text, count] of Object.entries(r.mentions)) {
-    lines.push(`calls naming ${text}: ${String(count)}`);
-  }
-  return lines;
 }
 
-const NEWS = {
-  "task.gate": (data: JsonObject) => {
+const NEWS: Readonly<Record<string, (data: JsonObject) => string>> = {
+  "task.gate": (data) => {
     const ran = asRecord(data.reference)?.ran;
-    return `gate ${textOf(data.outcome)}, ${admissionWord(data)}${isNumber(ran) ? `, ${plural(ran, "solve")} ran` : ""}`;
+    return `gate ${textOf(data.outcome)}, ${wordOf(data.outcome)}${isNumber(ran) ? `, ${plural(ran, "solve")} ran` : ""}`;
   },
   "exam.drafted": () => "exam drafted",
-  "referee.draft": (data: JsonObject) =>
+  "referee.draft": (data) =>
     `draft audit ${textOf(data.verdict)}${isNumber(data.pass) ? ` pass ${String(data.pass)}` : ""}`,
   "referee.draft.refused": () => "draft audit refused",
   "contract.frozen": () => "contract frozen",
-  "build.checkpoint": (data: JsonObject) => `checkpoint ${shortDigest(data.harness)}`,
-  "harness.promoted": (data: JsonObject) => `promoted ${shortDigest(data.harness)}`,
-  "harness.reverted": (data: JsonObject) => `reverted to ${shortDigest(data.harness)}`,
-  "referee.finding": (data: JsonObject) => `ruling ${textOf(data.ruling)} on ${textOf(data.solve)}`,
-  "referee.refused": (data: JsonObject) => `ruling refused on ${textOf(data.solve)}`,
-  "comparison.reported": (data: JsonObject) => `${textOf(data.session)} reported ${textOf(data.reading)}`,
-  "campaign.ended": (data: JsonObject) => `campaign ended ${textOf(data.ending)}`,
-} satisfies Readonly<Record<string, (data: JsonObject) => string>>;
+  "build.checkpoint": (data) => `checkpoint ${shortDigest(data.harness)}`,
+  "harness.promoted": (data) => `promoted ${shortDigest(data.harness)}`,
+  "harness.reverted": (data) => `reverted to ${shortDigest(data.harness)}`,
+  "referee.finding": (data) => `ruling ${textOf(data.ruling)} on ${textOf(data.solve)}`,
+  "referee.refused": (data) => `ruling refused on ${textOf(data.solve)}`,
+  "comparison.reported": (data) => `${textOf(data.session)} reported ${textOf(data.reading)}`,
+  "campaign.ended": (data) => `campaign ended ${textOf(data.ending)}`,
+};
 
 export function newsOf(events: readonly LogEvent[], from: number): string[] {
   return events.slice(from).flatMap(({ kind, data }) => {
-    const format = Object.entries(NEWS).find(([key]) => key === kind)?.[1];
+    const format = Object.hasOwn(NEWS, kind) ? NEWS[kind] : undefined;
     if (format !== undefined) return [format(data)];
     return SESSION_ENDS.has(kind) ? [`${textOf(data.session)} ended ${textOf(data.ended)}`] : [];
   });
@@ -273,17 +260,17 @@ const cutOf = (log: string) => (existsSync(join(dirname(log), SEED_FILE)) ? seed
 
 function keptSeat(seat: string, die: CommandArgs["die"]): KeptSeat {
   const kept = asRecord(capturedJsonParse(readFileSync(`${seat}.json`, "utf8")));
-  const { tree, name, from, pid, wrapper, commit, command } = kept ?? {};
-  if (!isString(tree) || !isString(name) || !isNumber(from)) die(`${seat}.json is no seat start kept`);
+  const [tree, name, from] = [asString(kept?.tree), asString(kept?.name), asNumber(kept?.from)];
+  if (tree === null || name === null || from === null) die(`${seat}.json is no seat start kept`);
   return {
     tree,
     name,
     log: join(tree, CAMPAIGNS, name, LOG_FILE),
     from,
-    pid: isNumber(pid) ? pid : null,
-    wrapper: isNumber(wrapper) ? wrapper : null,
-    commit: isString(commit) ? commit : "?",
-    command: Array.isArray(command) ? command.filter(isString) : [],
+    pid: asNumber(kept?.pid),
+    wrapper: asNumber(kept?.wrapper),
+    commit: asString(kept?.commit) ?? "?",
+    command: Array.isArray(kept?.command) ? kept.command.filter(isString) : [],
   };
 }
 
@@ -300,11 +287,13 @@ function stretchOf(args: CommandArgs): { readonly log: string; readonly from: nu
   if (parsed !== null && (!Number.isInteger(parsed) || parsed < 0)) {
     args.die(`--from ${fromFlag ?? ""}: expected a non-negative integer`);
   }
-  const from =
-    parsed ??
-    cutOf(log) ??
-    args.die("--from is required with --log outside a seed: the event the seat began at");
-  return { log, from };
+  return {
+    log,
+    from:
+      parsed ??
+      cutOf(log) ??
+      args.die("--from is required with --log outside a seed: the event the seat began at"),
+  };
 }
 
 async function releaseSeed(tree: string, name: string, log: string): Promise<void> {
@@ -326,8 +315,10 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   if (command.length === 0) args.die("name the command after --");
   const closed = existsSync(`${out}.stopped`) ? readFileSync(`${out}.stopped`, "utf8") : "";
   if (closed !== "") args.die(`${out} was stopped (${closed}): its round is read; seat under another --out`);
-  const seated = resolveSeatArgs(args.value("model"), args.value("effort"), command, args.die);
-  const fullCommand = [...command, ...seated];
+  const fullCommand = [
+    ...command,
+    ...resolveSeatArgs(args.value("model"), args.value("effort"), command, args.die),
+  ];
   requireCodexReady(fullCommand, args.die);
   const log = seedLog(tree, name, args.die);
   console.log(codeLine(tree, dirname(log)));
@@ -337,10 +328,9 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
     console.log(`⚠ host 1m load ${load1.toFixed(1)} on ${String(cores)} cores: wall times may stretch`);
   }
   const from = read(log).length;
-  const env = { ...loginEnv(runtimeProcess.env, args.value("login") ?? undefined), ANA_CHECK_HOST: "here" };
   const child = capturedSpawn(["nice", "-n", "10", capturedExecPath, ...fullCommand, "--name", name], {
     cwd: tree,
-    env,
+    env: { ...loginEnv(runtimeProcess.env, args.value("login") ?? undefined), ANA_CHECK_HOST: "here" },
     detached: true,
     stdin: "ignore",
     stdout: openSync(`${out}.out`, "w"),
@@ -438,12 +428,11 @@ async function main(args: CommandArgs): Promise<number> {
   }
   if (verb === "prompt") {
     const [tree, name] = [args.required("tree"), args.required("name")];
-    const seated = resolveSeatArgs(args.value("model"), args.value("effort"), rest, args.die);
     return composePrompt({
       tree,
       name,
       log: seedLog(tree, name, args.die),
-      command: [...rest, ...seated],
+      command: [...rest, ...resolveSeatArgs(args.value("model"), args.value("effort"), rest, args.die)],
       die: args.die,
     });
   }

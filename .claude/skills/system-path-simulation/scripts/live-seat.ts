@@ -24,16 +24,16 @@ import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/proce
 import { processGroupExists } from "#src/meta/subprocess.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { seats as seatFlags } from "#tools/runs/fresh.ts";
 import { codeLine, loginEnv, release, seedCut, stopProcessTree } from "#tools/runs/manage.ts";
-import { BUILDER, CAMPAIGNS, SEED_FILE, processes } from "#tools/runs/registry.ts";
+import { CAMPAIGNS, SEED_FILE, processes } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { compareSeats, composePrompt, pairSeats } from "./seat-tools.ts";
+import { compareSeats, composePrompt, pairSeats, requireCodexReady, resolveSeatArgs } from "./seat-tools.ts";
 import { runTraceVerb } from "./trace-forks.ts";
 
 const USAGE = `usage:
   live-seat.ts start --tree <worktree> --name sim-<what> --out <prefix> --cap <dollars> --minutes <n>
-    [--login N] [--model <one>|<b>,<e>,<r>,<s>] [--effort <lmhx x4>] [--mention <text>]... -- <command> <its flags>
+    [--login N] [--model opus|sonnet|gpt|gpt-6.2-sol|<provider>/<id>|<b>,<e>,<r>,<s>]
+    [--effort low|medium|high|xhigh|<lmhx x4>] [--mention <text>]... -- <command> <its flags>
   live-seat.ts read --seat <prefix> | --log <path> --from <event> [--mention <text>]... [--json]
   live-seat.ts stop <prefix>...
   live-seat.ts compare <prefix>... [--gates N]
@@ -42,7 +42,7 @@ const USAGE = `usage:
   live-seat.ts forks <run or log> [--role draft|exam|build|all] [--all]
   live-seat.ts cut --from <run or dir> --tree <worktree> --name sim-<what> --session <id> --at-turn <k> [--json]
   live-seat.ts trace (--seat <prefix> | --log <path> [--from <event>]) [--session <id>] | trace <before> <after>
-  live-seat.ts prompt --tree <worktree> --name sim-<what> -- tools/eval/examine.ts|draft.ts|tools/campaign/harness-builder.ts|session.ts <its flags>`;
+  live-seat.ts prompt --tree <worktree> --name sim-<what> [--model ...] [--effort ...] -- tools/eval/examine.ts|draft.ts|tools/campaign/harness-builder.ts|session.ts <its flags>`;
 
 const OPTIONS = {
   tree: "abs",
@@ -316,21 +316,6 @@ async function releaseSeed(tree: string, name: string, log: string): Promise<voi
   );
 }
 
-function resolveStartSeats(args: CommandArgs, command: readonly string[]): readonly string[] {
-  const stretch = command[0]?.endsWith(BUILDER) === true;
-  if (!stretch) {
-    return (args.value("model") ?? args.value("effort")) === null
-      ? []
-      : args.die("--model and --effort seat a stretch alone: name this command's own seat flags after --");
-  }
-  if (command.some((one) => /^--(?:builder|examiner|reviewer|solver)(?:-effort)?(?:=|$)/u.test(one))) {
-    args.die("a stretch names its seats with --model and --effort alone, as runs fresh does");
-  }
-  const model =
-    args.value("model") ?? args.die("name --model: one model, or four (Builder, Examiner, Referee, solver)");
-  return seatFlags(model, args.value("effort") ?? undefined).seated;
-}
-
 async function start(args: CommandArgs, command: readonly string[]): Promise<number> {
   const [tree, name, out] = [args.required("tree"), args.required("name"), args.required("out")];
   const [cap, minutes] = [
@@ -341,7 +326,9 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   if (command.length === 0) args.die("name the command after --");
   const closed = existsSync(`${out}.stopped`) ? readFileSync(`${out}.stopped`, "utf8") : "";
   if (closed !== "") args.die(`${out} was stopped (${closed}): its round is read; seat under another --out`);
-  const seated = resolveStartSeats(args, command);
+  const seated = resolveSeatArgs(args.value("model"), args.value("effort"), command, args.die);
+  const fullCommand = [...command, ...seated];
+  requireCodexReady(fullCommand, args.die);
   const log = seedLog(tree, name, args.die);
   console.log(codeLine(tree, dirname(log)));
   const [load1 = 0] = loadavg();
@@ -351,7 +338,7 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   }
   const from = read(log).length;
   const env = { ...loginEnv(runtimeProcess.env, args.value("login") ?? undefined), ANA_CHECK_HOST: "here" };
-  const child = capturedSpawn(["nice", "-n", "10", capturedExecPath, ...command, ...seated, "--name", name], {
+  const child = capturedSpawn(["nice", "-n", "10", capturedExecPath, ...fullCommand, "--name", name], {
     cwd: tree,
     env,
     detached: true,
@@ -364,7 +351,7 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   const commit = gitText(tree, "rev-parse", "--short=9", "HEAD");
   writeFileSync(
     `${out}.json`,
-    `${capturedJsonStringify({ tree, name, commit, command, from, pid: child.pid, wrapper: runtimeProcess.pid, at: new Date().toISOString() }, null, 2)}\n`,
+    `${capturedJsonStringify({ tree, name, commit, command: fullCommand, from, pid: child.pid, wrapper: runtimeProcess.pid, at: new Date().toISOString() }, null, 2)}\n`,
   );
   console.log(`${name} at ${commit}: pid ${String(child.pid)}, from event ${String(from)}; ${out}.err`);
   const began = Date.now();
@@ -451,7 +438,14 @@ async function main(args: CommandArgs): Promise<number> {
   }
   if (verb === "prompt") {
     const [tree, name] = [args.required("tree"), args.required("name")];
-    return composePrompt({ tree, name, log: seedLog(tree, name, args.die), command: rest, die: args.die });
+    const seated = resolveSeatArgs(args.value("model"), args.value("effort"), rest, args.die);
+    return composePrompt({
+      tree,
+      name,
+      log: seedLog(tree, name, args.die),
+      command: [...rest, ...seated],
+      die: args.die,
+    });
   }
   if (verb !== "read") {
     return args.die(

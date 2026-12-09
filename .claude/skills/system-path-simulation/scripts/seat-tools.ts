@@ -1,3 +1,5 @@
+import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { CODEX } from "#src/agent/backends/models.ts";
 import type { CommandArgs } from "#skills/main/cli.ts";
 import type { building as Building, BuildRequest } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
@@ -11,6 +13,7 @@ import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
 import type {
   commandSeconds as CommandSeconds,
@@ -32,6 +35,8 @@ import type {
 } from "#tools/campaign/round.ts";
 import type { draftCommand as DraftCommand } from "#tools/eval/draft.ts";
 import type { examineCommand as ExamineCommand } from "#tools/eval/examine.ts";
+import { seats as seatFlags } from "#tools/runs/fresh.ts";
+import { seatFlagsOf } from "#tools/runs/receipt.ts";
 import { BUILDER, DRAFT, ROUND, SEED_FILE } from "#tools/runs/registry.ts";
 import type { KeptSeat, Reading, readingOf } from "./live-seat.ts";
 
@@ -44,8 +49,69 @@ const ratio = ({ finished, started }: { readonly finished: number; readonly star
   `${String(finished)}/${String(started)}`;
 
 const SESSION = "tools/campaign/session.ts";
+const CHECKPOINT = "tools/campaign/checkpoint.ts";
 const SEATED = ["--examiner", "--examiner-effort", "--reviewer", "--reviewer-effort"] as const;
+const SEAT_FLAG_RE = /^--(?:builder|examiner|reviewer|solver)(?:-effort)?(?:=|$)/u;
+const EFFORT_WORDS: Readonly<Record<string, string>> = { low: "l", medium: "m", high: "h", xhigh: "x" };
+const COMMAND_SEATS: readonly (readonly [string, readonly string[]])[] = [
+  [BUILDER, ["builder", "examiner", "reviewer", "solver"]],
+  [DRAFT, ["examiner", "reviewer"]],
+  [EXAMINE, ["examiner"]],
+  [SESSION, ["builder", "reviewer"]],
+  [CHECKPOINT, ["reviewer"]],
+];
 const THIN = 6;
+
+export function resolveSeatArgs(
+  model: string | null,
+  effort: string | null,
+  command: readonly string[],
+  die: CommandArgs["die"],
+): readonly string[] {
+  if (model === null && effort === null) return [];
+  if (model === null) return die("name --model alongside --effort (e.g. --model gpt-6.2-sol --effort high)");
+  const allowed = COMMAND_SEATS.find(([path]) => (command[0] ?? "").endsWith(path))?.[1];
+  if (allowed === undefined) {
+    return die(
+      "--model and --effort seat harness-builder.ts, draft.ts, examine.ts, session.ts, or checkpoint.ts",
+    );
+  }
+  if (command.some((one) => SEAT_FLAG_RE.test(one))) {
+    return die("do not repeat seat flags after -- when passing --model or --effort");
+  }
+  const normModel = model
+    .split(",")
+    .map((part) => (part === "gpt-6.2-sol" ? "gpt" : part))
+    .join(",");
+  const normEffort =
+    effort === null
+      ? undefined
+      : ((EFFORT_WORDS[effort] ?? (/^[lmhx]$/u.test(effort) ? effort : null))?.repeat(4) ?? effort);
+  let resolved: readonly string[];
+  try {
+    resolved = seatFlags(normModel, normEffort).seated;
+  } catch (error) {
+    return die(errorMessage(error));
+  }
+  const wanted = new Set(allowed);
+  return resolved.flatMap((part, i) =>
+    i % 2 === 0 && wanted.has(part.replace(/^--/u, "").replace(/-effort$/u, ""))
+      ? [part, resolved[i + 1] ?? ""]
+      : [],
+  );
+}
+
+export function requireCodexReady(
+  command: readonly string[],
+  die: CommandArgs["die"],
+  authStatus: () => CodexAuthState = codexAuthStatus,
+): void {
+  if (!Object.values(seatFlagsOf(command)).some((model) => model?.startsWith(`${CODEX}/`) === true)) return;
+  const status = authStatus();
+  if (status !== "ready") {
+    die(`Codex auth is ${status}: renew with \`codex exec\` before seating ${CODEX} models`);
+  }
+}
 
 const MEASURES: readonly (readonly [string, (reading: Reading) => number | null])[] = [
   ["held", ({ held }) => held],

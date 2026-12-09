@@ -13,7 +13,7 @@ any triggered Auditor or pairwise judge.
 ```sh
 bun --env-file=<env> .claude/skills/system-path-simulation/scripts/live-seat.ts start \
   --tree <worktree> --name sim-<what> --out <scratch>/arm-a --cap 6 --minutes 30 \
-  --login <N> -- tools/eval/examine.ts --session x-9 --examiner <model> ...
+  [--login <N>] --model opus|gpt-6.2-sol --effort high -- tools/eval/examine.ts --session x-9 ...
 bun .claude/skills/system-path-simulation/scripts/live-seat.ts read --seat <scratch>/arm-a
 ```
 
@@ -62,8 +62,28 @@ bun .claude/skills/system-path-simulation/scripts/live-seat.ts read --seat <scra
 
 Two arms of an ablation use two seeds cut at the identical event (`sim-<what>-before` and
 `sim-<what>-after`), either in separate worktrees differing by one commit or in one worktree
-differing by a single CLI flag. Use `--reviewer` / `--reviewer-effort` on `tools/eval/draft.ts` to
-override a seed's recorded draft reviewer explicitly.
+differing by a single CLI flag. Pass `--model` (`opus`, `sonnet`, `gpt`, `gpt-6.2-sol`,
+`<provider>/<id>`, or four comma-separated models) and `--effort` (`low`, `medium`, `high`,
+`xhigh`, or four `lmhx` letters) on `live-seat.ts start` or `prompt` to seat any of the five
+commands (`harness-builder.ts`, `draft.ts`, `examine.ts`, `session.ts`, `checkpoint.ts`)
+uniformly — or pass explicit seat flags after `--` (never both).
+
+## Codex (`gpt-6.2-sol`) seats
+
+The pi Codex backend (`openai-codex/gpt-6.2-sol`) runs through `live-seat.ts` with `--model gpt-6.2-sol`
+(or `--model gpt`, defaulting to `xxhh`, or `--effort high` for `hhhh` across all seats):
+
+- **Auth (no `--login`):** Omit `--login` (Claude-only). `live-seat.ts start` checks
+  `codexAuthStatus()` fail-closed before spawning and refuses expired/missing `~/.codex/auth.json`.
+- **Session-boundary cuts:** Codex writes no `claude-sessions/*.jsonl` transcripts and refuses
+  `--fork-from`, so seed at session boundaries (`bun run runs seed --from <run> --name sim-<what> --before d-1|x-<n>|b-<n>|g-<n>`).
+  `live-seat.ts forks <run>` falls back to listing those `log.jsonl` session boundaries with turn,
+  error, and slow-call counts.
+- **Solver matching:** Because `campaign.setting` locks the solver inside `log.jsonl`, cut Builder
+  (`practice`) and Comparison angles from a Codex `gpt-6.2-sol` source run so every seat runs on
+  Codex; `draft.ts` and `examine.ts` run all seats on `gpt-6.2-sol` on any seed cut.
+- **Pacing:** `gpt-6.2-sol` at `high` takes longer per turn than Claude `medium`; size `--minutes`
+  generously (`25–45m`) while keeping `--cap`, `--tries`, `--proposals`, or `--practice-solves` bounded.
 
 ## Mid-session forking (seed-only)
 

@@ -27,7 +27,7 @@ Keep plumbing parity compact (**1–2 `$0` angles**) and spend remaining angles 
 
 Size to blast radius: **1–2** angles for a small PR, **4–8** for a large PR/stack; **at most 2 concurrent live sims** on a quiet host, strictly bounded (`--cap`, `--minutes`, `--tries`, `--proposals`, `--moves`). Live simulations spend budget and run only on explicit operator approval naming the backend. Write proposals to `.ana/wri/sim-<date>-<topic>/predictions.md` before launch:
 1. **Behavioural hypothesis and strongest objection:** State which failure the change should escape or which judgement it should sharpen — not merely that a branch executes — alongside the backfire, regression, or null shift that would refute it.
-2. **Tight paired cuts from real traces:** Run `live-seat.ts forks <run>` to surface curated `friction`, `sink`, `pivot`, and `control` turns across `d-1`, `x-*`, and `b-1` (pre-compaction turns are unlocked via prefix truncation, and each row reports harness/home snapshot drift). Use `live-seat.ts cut --from <run> --tree <worktree> --name sim-<what> --session <id> --at-turn <k>` to cut aligned `before`/`after` seeds right after turn `k` (or `--before <session>` when the change alters earlier tool-result facts or home files; [live-seat](cases/live-seat.md#mid-session-forking-seed-only)). If code refuses a seat combination on the named backend, state that in one line and choose an angle running cleanly on it.
+2. **Tight paired cuts from real traces:** Run `live-seat.ts forks <run>` to surface curated `friction`, `sink`, `pivot`, and `control` turns across Claude `d-1`, `x-*`, and `b-1` transcripts (or `--before <session>` boundaries on Codex `gpt-6.2-sol` runs). Use `live-seat.ts cut --from <run> --tree <worktree> --name sim-<what> --session <id> --at-turn <k>` for Claude mid-session forks, or `bun run runs seed --from <run> --name sim-<what> --before <session>` for session-boundary cuts and Codex runs ([live-seat](cases/live-seat.md#codex-gpt-62-sol-seats)). Pass `--model gpt-6.2-sol --effort high` (or `opus`, `gpt`, `<provider>/<id>`) directly to `live-seat.ts start` / `prompt` for any seat command; if code refuses a seat combination on the named backend, state that in one line and choose an angle running cleanly on it.
 3. **Noise floor, reach, and bounds:** Name the overturning count beside the matching A/A or control figure, confirm seam reach (`live-seat.ts read --log <source> --from <cut>`), and state per-angle dollar/minute bounds and ETA.
 
 Once approved, probe the named login first, launch Wave 1, **inspect running seats at +3 minutes** (`live-seat.ts read` / `log.jsonl` tail; stop wedged or already-settled seats via `live-seat.ts stop`), and wait via exit/smart hook (never a polling loop).
@@ -43,13 +43,13 @@ bun .claude/skills/system-path-simulation/scripts/live-seat.ts trace <before> <a
 bun run runs rehearse --name sim-<what> [--id g-sim --new latest]       # scripted rehearsal
 ```
 
-| Agent | Seed cut | Command (`live-seat.ts start ... -- <cmd>`) | Reader |
+| Agent | Seed cut | Command (`live-seat.ts start [--model opus\|gpt-6.2-sol --effort high] ... -- <cmd>`) | Reader |
 | --- | --- | --- | --- |
-| Draft | `--before d-1` or `cut` | `tools/eval/draft.ts --session d-1 --examiner <m> [--reviewer <r>] [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `prompt` |
-| Examiner | `--before x-<n>` or `cut` | `tools/eval/examine.ts --session x-<n> --examiner <m> --examiner-effort <e> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `pairs`, `prompt` |
-| Builder (current) | `cut --session b-1` | `tools/campaign/harness-builder.ts --moves 1 [--fork-from b-1 --at-turn <k>] [--nudge <text>]` (models via `--model`) | `read`, `trace`, `compare`, `prompt` |
-| Builder (standalone) | `--before b-<n>` | `tools/campaign/session.ts --session b-<n> --builder <m> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `prompt` |
-| Comparison | `--before g-<n>` | `tools/campaign/checkpoint.ts --id g-<n> --new latest ...` | `read`, `trace`, comparison report |
+| Draft | `--before d-1` or `cut` | `tools/eval/draft.ts --session d-1 [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `prompt` |
+| Examiner | `--before x-<n>` or `cut` | `tools/eval/examine.ts --session x-<n> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `pairs`, `prompt` |
+| Builder (current) | `--before b-1` or `cut` | `tools/campaign/harness-builder.ts --moves 1 [--fork-from b-1 --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `prompt` |
+| Builder (standalone) | `--before b-<n>` | `tools/campaign/session.ts --session b-<n> [--fork-from <id> --at-turn <k>] [--nudge <text>]` | `read`, `trace`, `compare`, `prompt` |
+| Comparison | `--before g-<n>` | `tools/campaign/checkpoint.ts --id g-<n> --new latest` | `read`, `trace`, comparison report |
 
 ## Verdict and reporting
 

@@ -276,15 +276,34 @@ export function forkCatalog(
     readonly compactions: readonly number[];
     readonly preCompactionUnlockable: number;
   }[] = [];
+  const boundarySessions: {
+    readonly seat: ForkSeat;
+    readonly session: string;
+    readonly model: string;
+    readonly turns: number;
+    readonly errors: number;
+    readonly slow: number;
+  }[] = [];
   const candidates: ForkCandidate[] = [];
   for (const seat of seatFilter === "all" ? FORK_SEATS : [seatFilter]) {
     for (const event of events) {
       if (event.kind !== `${seat}.started` || !isString(event.data.session)) continue;
       const session = event.data.session;
       const root = isString(event.data.conversation) ? event.data.conversation : session;
-      const loaded = load(root);
-      if (loaded === null) continue;
       const trace = traceOf(events, seat, session);
+      const loaded = load(root);
+      if (loaded === null) {
+        boundarySessions.push({
+          seat,
+          session,
+          model: isString(event.data.model) ? event.data.model : "?",
+          turns: trace.turns.length,
+          errors: trace.calls.filter(({ isError }) => isError).length,
+          slow: trace.calls.filter(({ tool, ms }) => !WAIT_TOOLS.has(tool) && ms !== null && ms >= SLOW_MS)
+            .length,
+        });
+        continue;
+      }
       const lastCompact = loaded.parsed.compactions.at(-1) ?? 0;
       const byTurn = Map.groupBy(trace.calls, ({ turn }) => turn ?? -1);
       let [forkable, preCompact] = [0, 0];
@@ -327,7 +346,7 @@ export function forkCatalog(
       });
     }
   }
-  return { sessions, candidates };
+  return { sessions, boundarySessions, candidates };
 }
 
 function curateCandidates(candidates: readonly ForkCandidate[]): ForkCandidate[] {
@@ -364,7 +383,22 @@ function formatForkCatalog(
 ): string[] {
   const lines = [`forkable Claude sessions in ${campaign}:`];
   if (catalog.sessions.length === 0) {
-    return [...lines, "  none (no claude-sessions/*.jsonl transcripts alongside this log)"];
+    lines.push("  none (no claude-sessions/*.jsonl transcripts; non-Claude seats cut at --before <session>)");
+    if (catalog.boundarySessions.length > 0) {
+      lines.push("\nsession-boundary cuts from log.jsonl:");
+      for (const s of catalog.boundarySessions) {
+        lines.push(
+          `  ${s.seat.padEnd(5)} ${s.session.padEnd(4)} (${s.model}): ${plural(s.turns, "turn")}, ${plural(s.errors, "error")}, ${plural(s.slow, "slow call")} -> --before ${s.session}`,
+        );
+      }
+      const first = catalog.boundarySessions[0];
+      if (first !== undefined) {
+        lines.push(
+          `\nsession-boundary seed command:\n  bun run runs seed --from ${campaign} --name sim-<what> --before ${first.session}`,
+        );
+      }
+    }
+    return lines;
   }
   for (const s of catalog.sessions) {
     const compact =

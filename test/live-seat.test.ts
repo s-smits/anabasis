@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { newsOf, readingOf, told } from "#skills/system-path-simulation/scripts/live-seat.ts";
+import { requireCodexReady, resolveSeatArgs } from "#skills/system-path-simulation/scripts/seat-tools.ts";
 import {
   forkCatalog,
   formatTraceDiff,
@@ -201,12 +202,14 @@ describe("live-seat draft visibility", () => {
       tree,
       "--name",
       "sim-draft-prompt",
+      "--model",
+      "gpt-6.2-sol",
+      "--effort",
+      "high",
       "--",
       "tools/eval/draft.ts",
       "--session",
       "d-1",
-      "--examiner",
-      "claude/claude-opus-5-5",
     ]);
     expect(out).toContain("=== SYSTEM");
     expect(out).toContain('"const": "code"');
@@ -230,13 +233,110 @@ describe("live-seat draft visibility", () => {
       "--minutes",
       "1",
       "--model",
-      "claude/claude-opus-5-5",
+      "gpt-6.2-sol",
+      "--effort",
+      "high",
       "--",
       "tools/eval/draft.ts",
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
     ]);
-    expect(refused.stderr).toContain("seat a stretch alone");
+    expect(refused.stderr).toContain("do not repeat seat flags");
     expect(existsSync(`${seat}.stopped`)).toBe(false);
     expect(read(log)).toHaveLength(1);
+  });
+
+  it("maps --model gpt-6.2-sol and --effort across seat commands, guards Codex auth, and lists non-Claude boundaries", () => {
+    const die = (msg: string): never => {
+      throw new Error(msg);
+    };
+    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"], die)).toEqual([
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
+      "--examiner-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+    ]);
+    expect(resolveSeatArgs("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"], die)).toEqual([
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
+      "--examiner-effort",
+      "xhigh",
+    ]);
+    expect(
+      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"], die),
+    ).toEqual([
+      "--builder",
+      "openai-codex/gpt-6.2-sol",
+      "--builder-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+    ]);
+    expect(
+      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"], die),
+    ).toEqual(["--reviewer", "openai-codex/gpt-6.2-sol", "--reviewer-effort", "high"]);
+    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"], die)).toEqual([
+      "--builder",
+      "openai-codex/gpt-6.2-sol",
+      "--builder-effort",
+      "high",
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
+      "--examiner-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+      "--solver",
+      "openai-codex/gpt-6.2-sol",
+      "--solver-effort",
+      "high",
+    ]);
+    expect(() => resolveSeatArgs("gpt-6.2-sol", "high", ["tools/other.ts"], die)).toThrow(
+      "seat harness-builder.ts",
+    );
+    expect(() =>
+      requireCodexReady(
+        ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-sol"],
+        die,
+        () => "expired",
+      ),
+    ).toThrow("Codex auth is expired");
+    expect(() =>
+      requireCodexReady(
+        ["tools/eval/draft.ts", "--examiner", "claude/claude-opus-5-5"],
+        die,
+        () => "missing",
+      ),
+    ).not.toThrow();
+
+    const codexCamp = join(tmp, "camp-codex");
+    mkdirSync(codexCamp, { recursive: true });
+    const codexEvents: LogEvent[] = [
+      {
+        at: "2026-12-09T00:00:00Z",
+        kind: "draft.started",
+        data: { session: "d-1", model: "openai-codex/gpt-6.2-sol" },
+      },
+      { at: "2026-12-09T00:01:00Z", kind: "draft.turn", data: { session: "d-1", turn: 1 } },
+      {
+        at: "2026-12-09T00:01:30Z",
+        kind: "draft.call",
+        data: { session: "d-1", turn: 1, tool: "bash", isError: true, text: "err", ms: 40_000 },
+      },
+    ];
+    const codexCatalog = forkCatalog(codexCamp, codexEvents, "all");
+    expect(codexCatalog.sessions).toEqual([]);
+    expect(codexCatalog.boundarySessions).toEqual([
+      { seat: "draft", session: "d-1", model: "openai-codex/gpt-6.2-sol", turns: 1, errors: 1, slow: 1 },
+    ]);
   });
 
   it("discovers pre-compaction smart forks, resolves aligned cuts, and diffs paired traces", () => {

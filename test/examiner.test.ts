@@ -464,7 +464,14 @@ describe("a session that drafts an exam", () => {
 function admissionSaid(text: JsonValue | undefined): (string | number | null)[][] {
   return (isString(text) ? text : "").split("\n").flatMap((line) => {
     const said = /^(\S+): (held out|refused)(?:.*? validly in (\d+) of)?/.exec(line);
-    if (said === null) return line.endsWith("put to the gate in this session.") ? [] : [["", "", null]];
+    if (said === null) {
+      return line === "" ||
+        line.endsWith("put to the gate in this session.") ||
+        line.startsWith("Target not yet met;") ||
+        line.startsWith("Draft limit reached ")
+        ? []
+        : [["", "", null]];
+    }
     const [, id = "", outcome = "", valid] = said;
     return [[id, outcome, valid === undefined ? null : Number(valid)]];
   });
@@ -606,6 +613,15 @@ describe("a session that writes tasks", () => {
     expect(JSON.stringify(s.of(CALLED)[0])).toContain("Target met");
     expect(JSON.stringify(s.of(CALLED)[1])).toContain("Target already met");
     expect(s.of("exam.turn")).toHaveLength(2);
+
+    const partial = seat("write", [propose(2), finish]);
+    await examine({ ...partial.request, wanted: 5 });
+    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met;");
+    expect(JSON.stringify(partial.of(CALLED)[0])).not.toContain("of 5");
+
+    const capped = seat("write", [propose(2), finish]);
+    await examine({ ...capped.request, wanted: 5, limits: { ...capped.request.limits, puts: 1 } });
+    expect(JSON.stringify(capped.of(CALLED)[0])).toContain("Draft limit reached");
 
     const swap = seat("write", [
       propose(2),

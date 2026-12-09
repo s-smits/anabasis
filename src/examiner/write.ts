@@ -245,7 +245,12 @@ function proposeTool(desk: Desk): AgentTool {
         );
         if (desk.held.length > heldBefore) desk.refreshOpening();
         const said = `${lines.join("\n")}\n${used}`;
-        if (!supplied(desk)) return text(said);
+        if (!supplied(desk)) {
+          const next = spent(desk)
+            ? "Draft limit reached for this session. Call finish."
+            : "Target not yet met; keep proposing verified batches until the host reports Target met.";
+          return text(`${said}\n\n${next}`);
+        }
         desk.wrapUp = WRAP_UP_TURNS;
         return text(
           `${said}\n\nTarget met (${String(desk.held.length)} held out). Call retire_tasks to drop any remaining saturated or broken tasks, or call finish.`,

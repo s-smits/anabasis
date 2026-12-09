@@ -1,11 +1,10 @@
 import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { homedir } from "../meta/os.ts";
-import { dirname, isAbsolute, join } from "../meta/path.ts";
-import { posixContainsPath } from "../meta/path-containment.ts";
+import { dirname, isAbsolute, join, posixContainsPath } from "../meta/path.ts";
 import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { runtimeProcess, capturedExecPath } from "../meta/process.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { type OptionalEnvValues, surroundingSandbox, type WallSupport } from "./policy.ts";
 
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;

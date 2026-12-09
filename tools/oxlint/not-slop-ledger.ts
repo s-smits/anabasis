@@ -1,4 +1,4 @@
-import { boundText } from "../../src/meta/bounded-text.ts";
+import { boundText } from "../../src/meta/text.ts";
 import { sha256 } from "../../src/meta/digest.ts";
 import { compareCodeUnits } from "../../src/meta/stable-json.ts";
 import { PLUGINS } from "./plugins.ts";

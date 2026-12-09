@@ -6,7 +6,7 @@ import { answerImages, extract, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { sumSpent } from "../kernel/meter.ts";
 import type { Task } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";

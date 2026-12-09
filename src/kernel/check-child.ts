@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync, writeSync } from "../meta/filesystem.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { capturedJsonStringify, lockJsonGlobals, parseJsonAs } from "../meta/json-runtime.ts";
 import {
   asRecord,
@@ -11,8 +11,7 @@ import {
   unitScore,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { join } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { join, isSafePathSegment } from "../meta/path.ts";
 import { pooled } from "../meta/pool.ts";
 import { capturedSpawn, runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";

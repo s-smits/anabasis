@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { posixContainsPath } from "../meta/path-containment.ts";
+import { posixContainsPath } from "../meta/path.ts";
 import type { RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { ancestorDirectories, surroundingSandbox, type WallSupport } from "./policy.ts";

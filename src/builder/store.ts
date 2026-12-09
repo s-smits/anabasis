@@ -22,8 +22,7 @@ import {
   rmSync,
   symlinkSync,
 } from "../meta/filesystem.ts";
-import { containsPath } from "../meta/path-containment.ts";
-import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { containsPath, basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, plural } from "../meta/text.ts";

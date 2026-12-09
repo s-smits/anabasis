@@ -2,15 +2,13 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedSpawn, processAnswers, runtimeProcess } from "../src/meta/process.ts";
-import { join, sep } from "../src/meta/path.ts";
-import { containsPath, posixContainsPath } from "../src/meta/path-containment.ts";
+import { join, sep, containsPath, posixContainsPath } from "../src/meta/path.ts";
 import { errorCode } from "../src/meta/runtime-values.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
+import { type JsonValue, isObject } from "../src/meta/json-shape.ts";
 import { hashJsonValue, sameJsonValue, stableJson } from "../src/meta/stable-json.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
 import { hasText, textOr } from "../src/meta/text.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
-import { isObject } from "../src/meta/json-shape.ts";
 
 describe("path containment", () => {
   it("contains host paths at a separator boundary, including roots with a trailing separator", () => {

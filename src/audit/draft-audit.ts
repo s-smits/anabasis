@@ -11,11 +11,11 @@ import {
   type Verdict,
   type Verifier,
 } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { ending, text, tool } from "../tools/answer.ts";
+import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExamWall } from "../tools/command.ts";
 import {
   conclusive,
@@ -142,11 +142,7 @@ const PARAMETERS = Type.Object({
     }),
   ),
   summary: Type.String({ minLength: 1 }),
-  environment_notes: Type.Optional(
-    Type.Array(Type.String({ minLength: 1 }), {
-      description: "Optional short notes on host, sandbox, or API friction encountered.",
-    }),
-  ),
+  environment_notes: ENVIRONMENT_NOTES,
 });
 
 function ownScore(verdict: Verdict, item: string): number | undefined {
@@ -274,12 +270,7 @@ function draftReviewTool(
           reason: boundText(reason, REASON_DISPLAY_BYTES).shown,
         })),
         summary: boundText(args.summary, REASON_DISPLAY_BYTES).shown,
-        ...keyIfDefined(
-          "environmentNotes",
-          args.environment_notes !== undefined && args.environment_notes.length > 0
-            ? args.environment_notes
-            : undefined,
-        ),
+        ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),
       });
       return ending(text(`recorded ${args.verdict}`));
     },

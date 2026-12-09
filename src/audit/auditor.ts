@@ -19,11 +19,11 @@ import {
   type Verdict,
   type Verifier,
 } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
-import { resolveJsonPath } from "../meta/json-evidence.ts";
-import { isString, type JsonValue } from "../meta/json-shape.ts";
+import { boundText } from "../meta/text.ts";
+import { clockText } from "../meta/clock.ts";
+import { resolveJsonPath, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
-import { ending, text, tool } from "../tools/answer.ts";
+import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExamWall } from "../tools/command.ts";
 import {
   conclusive,
@@ -106,11 +106,7 @@ const RULING_PARAMETERS = Type.Object({
   ),
   reason: Type.String({ minLength: 1 }),
   probes: Type.Array(Type.Number(), { description: "Probe numbers supporting the ruling; [] for none." }),
-  environment_notes: Type.Optional(
-    Type.Array(Type.String({ minLength: 1 }), {
-      description: "Optional short notes on host, sandbox, or API friction encountered.",
-    }),
-  ),
+  environment_notes: ENVIRONMENT_NOTES,
 });
 
 export function loggedVerdict(events: readonly LogEvent[], solve: string, log: string): LoggedVerdict | null {
@@ -433,12 +429,7 @@ function rulingTool(given: {
             : null,
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
-        ...keyIfDefined(
-          "environmentNotes",
-          args.environment_notes !== undefined && args.environment_notes.length > 0
-            ? args.environment_notes
-            : undefined,
-        ),
+        ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),
       });
       return ending(text("Recorded."));
     },
@@ -478,10 +469,6 @@ export async function runAuditSession(given: {
     onRetry,
   } = given;
   const totals: Spent[] = [];
-  const clockText = (secs: number) => {
-    const whole = Math.max(0, Math.floor(secs));
-    return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
-  };
   for (;;) {
     const wallSeconds = reader.wallSeconds ?? defaultSeconds;
     const began = performance.now();

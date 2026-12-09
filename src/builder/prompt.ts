@@ -1,5 +1,6 @@
 import { GAP_FLOOR, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
 import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
+import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
@@ -117,14 +118,10 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
 }
 
 export function usedLine(used: Used, limits: Pick<SessionLimits, "wallSeconds" | "turns">): string {
-  const clock = (seconds: number) => {
-    const whole = Math.max(0, Math.floor(seconds));
-    return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
-  };
   const budget =
     used.dollarsLeft === undefined
-      ? `${clock(used.seconds)} of ${clock(limits.wallSeconds)} used, ${plural(used.practiceLeft, "practice solve")} left`
-      : `${clock(used.seconds)} elapsed, $${used.dollarsLeft.toFixed(2)} campaign budget left`;
+      ? `${clockText(used.seconds)} of ${clockText(limits.wallSeconds)} used, ${plural(used.practiceLeft, "practice solve")} left`
+      : `${clockText(used.seconds)} elapsed, $${used.dollarsLeft.toFixed(2)} campaign budget left`;
   return `[Session: turn ${String(used.turns + 1)} of ${String(limits.turns)}, ${budget}${used.practised === null ? ", no practice solve has run harness/" : ""}]`;
 }
 

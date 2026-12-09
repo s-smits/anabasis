@@ -4,7 +4,7 @@ import { SEATS } from "#src/campaign/opening.ts";
 import { pauseSince } from "#src/campaign/signal.ts";
 import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
+import { boundText, hasText } from "#src/meta/text.ts";
 import {
   existsSync,
   lstatSync,
@@ -21,7 +21,6 @@ import { dirname, join } from "#src/meta/path.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { hasText } from "#src/meta/text.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
 import {
   flagOf,

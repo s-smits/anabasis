@@ -1,4 +1,4 @@
-import { boundText } from "../../src/meta/bounded-text.ts";
+import { boundText } from "../../src/meta/text.ts";
 import { addedLines } from "../../src/meta/git.ts";
 import { resolve } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";

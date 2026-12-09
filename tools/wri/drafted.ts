@@ -12,9 +12,15 @@ import { callsOf } from "#src/kernel/trace.ts";
 import { openVerifier, spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { resolveJsonPath } from "#src/meta/json-evidence.ts";
+import {
+  resolveJsonPath,
+  asRecord,
+  isNumber,
+  isRecord,
+  isString,
+  type JsonValue,
+} from "#src/meta/json-shape.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";

@@ -1,4 +1,4 @@
-import { boundText } from "../../src/meta/bounded-text.ts";
+import { boundText } from "../../src/meta/text.ts";
 
 interface SecretRule {
   id: string;

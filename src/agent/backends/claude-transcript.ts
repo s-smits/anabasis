@@ -8,8 +8,7 @@ import {
 } from "../../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
 import { asRecord, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
-import { join } from "../../meta/path.ts";
-import { isSafePathSegment } from "../../meta/path-segment.ts";
+import { join, isSafePathSegment } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 
 export const CLAUDE_PROJECT_DIR = "seat";

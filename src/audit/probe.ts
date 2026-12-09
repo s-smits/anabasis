@@ -34,9 +34,8 @@ import {
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
+import { jsonPathTokens, resolveJsonPath, asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
@@ -177,9 +176,10 @@ function formatChange(path: string, value: string | null): string {
 
 function rowText(row: ProbeRow): string {
   const size = ({ lines, bytes }: TextSize) => `${plural(lines, "line")}, ${plural(bytes, "byte")}`;
+  const sized = new Set(row.texts.map(({ path }) => path));
   return [
     `probe ${String(row.id)}:`,
-    ...row.changes.map(({ path, value }) => formatChange(path, value)),
+    ...row.changes.flatMap(({ path, value }) => (sized.has(path) ? [] : [formatChange(path, value)])),
     ...row.texts.map(({ path, was, now }) =>
       was === null
         ? `  ${path} added (${size(now ?? { lines: 0, bytes: 0 })})`

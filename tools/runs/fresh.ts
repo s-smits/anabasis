@@ -2,8 +2,7 @@ import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-
 import { CODEX } from "#src/agent/backends/models.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree } from "#src/meta/git.ts";
-import { dirname, join } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { dirname, join, isSafePathSegment } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed } from "../campaign/campaign.ts";
 import {

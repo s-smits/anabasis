@@ -10,9 +10,8 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { sha256OfFile } from "../meta/digest.ts";
-import { jsonPathTokens } from "../meta/json-evidence.ts";
-import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import {
+  jsonPathTokens,
   asRecord,
   isBoolean,
   isNumber,
@@ -22,13 +21,12 @@ import {
   recordOf,
   unitScore,
 } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
+import { dirname, join, resolve, isSafePathSegment, containsPath } from "../meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
-import { containsPath } from "../meta/path-containment.ts";
 import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
 import { type SolveIsolationPolicy, solveIsolationPolicy } from "../sandbox/base.ts";

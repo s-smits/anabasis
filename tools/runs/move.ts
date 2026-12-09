@@ -14,8 +14,7 @@ import {
 import { mainTree, worktrees } from "#src/meta/git.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { dirname, join, resolve, isSafePathSegment } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { recordDegradations } from "./alerts.ts";

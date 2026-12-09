@@ -25,9 +25,7 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
-import { basename, dirname, join, resolve } from "../meta/path.ts";
-import { containsPath } from "../meta/path-containment.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { basename, dirname, join, resolve, containsPath, isSafePathSegment } from "../meta/path.ts";
 import { runtimeProcess, warn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";

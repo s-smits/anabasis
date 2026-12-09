@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "../meta/file
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { storedZip, zipTexts } from "../meta/zip.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 

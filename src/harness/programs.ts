@@ -1,7 +1,6 @@
 import { CORRECTNESS_MODEL_DIR } from "../meta/bundle-layout.ts";
 import { readdirSync, readHeadSync, realpathSync, statSync } from "../meta/filesystem.ts";
-import { containsPath } from "../meta/path-containment.ts";
-import { dirname, join, relative } from "../meta/path.ts";
+import { containsPath, dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 

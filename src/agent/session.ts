@@ -28,7 +28,7 @@ import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, seatMeter, type Spent } from "../kernel/meter.ts";
 import { type Seat as SeatKind, traceKind, whose } from "../kernel/trace.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { isString, type JsonObject } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";

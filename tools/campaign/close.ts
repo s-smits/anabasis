@@ -26,8 +26,7 @@ import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/k
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
-import { join, resolve } from "#src/meta/path.ts";
+import { containsPath, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural, tallyText } from "#src/meta/text.ts";
 import { openHarness } from "#src/harness/open.ts";

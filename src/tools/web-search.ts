@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString } from "../meta/json-shape.ts";
 import { errorMessage } from "../meta/runtime-values.ts";

@@ -1,14 +1,13 @@
 import { isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { INLINE_INPUT_BYTES, opened, seededPath, taskFiles } from "../kernel/task.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText, plural } from "../meta/text.ts";
 import { GUIDE_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
-import { plural } from "../meta/text.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
 import { INSTALLER_TOLD, type NetworkReach, reserveSeconds } from "../tools/command.ts";
 import type { HarnessDoc } from "../harness/programs.ts";

@@ -21,8 +21,7 @@ import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesyste
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
-import { join } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { join, isSafePathSegment } from "../meta/path.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";

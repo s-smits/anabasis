@@ -10,12 +10,11 @@ import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
 import { sameServedModel } from "../kernel/trace.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText, hasText, plural } from "../meta/text.ts";
 import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
-import { hasText, plural } from "../meta/text.ts";
-import { ending, text, tool } from "../tools/answer.ts";
+import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import { walledEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
 import { examinerShell, inExaminerSandbox, type Wall, type Walls } from "./shell.ts";
@@ -119,17 +118,12 @@ function finishTool(mode: Mode, said: Said, rest: Rest): AgentTool {
     description: mode.finish,
     parameters: Type.Object({
       note: Type.String({ minLength: 1 }),
-      environment_notes: Type.Optional(
-        Type.Array(Type.String({ minLength: 1 }), {
-          description: "Optional short notes on host, sandbox, or API friction encountered.",
-        }),
-      ),
+      environment_notes: ENVIRONMENT_NOTES,
     }),
     execute: async (args) => {
       said.note = boundText(args.note, 700).shown;
-      if (args.environment_notes !== undefined && args.environment_notes.length > 0) {
-        said.environmentNotes = args.environment_notes;
-      }
+      const notes = environmentNotesOf(args.environment_notes);
+      if (notes !== undefined) said.environmentNotes = notes;
       const reason = mode.supplied?.() === true ? "supplied" : "finished";
       const woken = mode.result().held.length === 0 ? null : await rest(reason);
       return woken === null ? ending(text("Finished.")) : text(woken);

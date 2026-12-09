@@ -17,12 +17,11 @@ import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { isSafePathSegment, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
-import { join } from "../meta/path.ts";
 import { foreignTreeFiles } from "../harness/place.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 

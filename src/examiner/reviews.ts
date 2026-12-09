@@ -1,9 +1,8 @@
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports } from "../kernel/reports.ts";
 import { ranUnder, solvesIn, standsOf } from "../kernel/solves.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText, plural } from "../meta/text.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
-import { plural } from "../meta/text.ts";
 
 type Source = "pair" | "finding" | "draft";
 

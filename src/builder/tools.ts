@@ -39,6 +39,7 @@ import {
 } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
+import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -46,11 +47,10 @@ import { pooled } from "../meta/pool.ts";
 import { mean } from "../meta/tally.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { plural } from "../meta/text.ts";
-import { ending as endSession, text, tool } from "../tools/answer.ts";
+import { ending as endSession, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { clockText } from "../solver/run.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
 import { type Listed, measuredClause, type ModePrompts, shellWalls } from "./prompt.ts";
@@ -771,19 +771,14 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
     description: bench.modePrompts.finish,
     parameters: Type.Object({
       note: Type.String({ minLength: 1, maxLength: 700 }),
-      environment_notes: Type.Optional(
-        Type.Array(Type.String({ minLength: 1 }), {
-          description: "Optional short notes on host, sandbox, or API friction encountered.",
-        }),
-      ),
+      environment_notes: ENVIRONMENT_NOTES,
     }),
     execute: async (args) => {
       const stands = await finishNotice(bench, unmeasured);
       if (stands !== null) throw new Error(`Not finished. ${stands}`);
       bench.note = args.note.trim();
-      if (args.environment_notes !== undefined && args.environment_notes.length > 0) {
-        bench.environmentNotes = args.environment_notes;
-      }
+      const notes = environmentNotesOf(args.environment_notes);
+      if (notes !== undefined) bench.environmentNotes = notes;
       return endSession(text("Finished."));
     },
   });

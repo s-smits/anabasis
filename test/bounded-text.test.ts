@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { boundText } from "../src/meta/bounded-text.ts";
+import { boundText } from "../src/meta/text.ts";
 
 describe("boundText", () => {
   it("returns a text within the bound trimmed and unmarked", () => {

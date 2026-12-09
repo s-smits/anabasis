@@ -16,14 +16,13 @@ import {
   DELIVERABLES,
   isReservedWorkspacePath,
 } from "../kernel/answer-files.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText, plural } from "../meta/text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { isSafePathSegment } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { canonicalJson, hashJsonValue } from "../meta/stable-json.ts";
-import { plural } from "../meta/text.ts";
 import { type AgentTool, textsOf } from "../agent/session.ts";
 
 export interface PublicResource {
@@ -50,6 +49,15 @@ const SUBMIT_PARAMETERS = Type.Object({
     }),
   ),
 });
+
+export const ENVIRONMENT_NOTES = Type.Optional(
+  Type.Array(Type.String({ minLength: 1 }), {
+    description: "Optional short notes on host, sandbox, or API friction encountered.",
+  }),
+);
+
+export const environmentNotesOf = (notes: readonly string[] | undefined): readonly string[] | undefined =>
+  notes !== undefined && notes.length > 0 ? notes : undefined;
 
 export function openDesk(): Desk {
   return { submitted: undefined, flagged: undefined };

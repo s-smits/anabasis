@@ -4,7 +4,7 @@ import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task, Verdict } from "../src/kernel/verify.ts";
-import { boundText } from "../src/meta/bounded-text.ts";
+import { boundText } from "../src/meta/text.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";

@@ -15,6 +15,7 @@ import {
   unanswered,
 } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
+import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
 import { asRecord, isNumber, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -385,11 +386,6 @@ export function raiseWall(seconds: number, clock: WallClock = PROCESS_CLOCK): Wa
     },
     lower: () => lower(),
   };
-}
-
-export function clockText(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
 }
 
 export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): AgentTool {

@@ -733,10 +733,162 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     }
     writeFileSync(
       join(unitDir, EVALUATOR_FILE),
-      'export const checks = { valid: () => true };\nexport const objective = () => { Bun.write("result.json", JSON.stringify({ results: [{ passed: true }], measured: { value: 1.5 } })); process.exit(0); };\n',
+      'export const checks = { valid: () => true };\nexport const objective = () => { Bun.write("result.json", JSON.stringify({ results: [{ passed: true }], measured: { value: 0.99 } })); process.exit(0); };\n',
     );
     expect(await openVerifier({ checks: unitDir, tools })(rubricTask, { ok: true })).toMatchObject({
       kind: "non-result",
+    });
+
+    const cellDir = join(root, "verifier-cell");
+    mkdirSync(cellDir, { recursive: true });
+    writeFileSync(
+      join(cellDir, "brief.json"),
+      JSON.stringify({
+        correctnessContract: "check-program/v1",
+        truthChecks: [
+          {
+            id: "readsDir",
+            citedDecisionIds: ["R1"],
+            execution: {
+              families: ["cell"],
+              artifactPaths: ["$"],
+              publicInputPaths: ["$"],
+              filePaths: ["report.txt"],
+              hidden: "whole",
+              evidence: { kind: "authored" },
+            },
+          },
+          {
+            id: "isolated",
+            citedDecisionIds: ["R1"],
+            execution: {
+              families: ["cell"],
+              artifactPaths: ["$"],
+              publicInputPaths: ["$.tag"],
+              hidden: "none",
+              evidence: { kind: "authored" },
+            },
+          },
+          {
+            id: "pathOnly",
+            citedDecisionIds: ["R1"],
+            execution: {
+              families: ["cell"],
+              artifactPaths: ["$"],
+              publicInputPaths: ["$.files[0].path"],
+              hidden: "none",
+              evidence: { kind: "authored" },
+            },
+          },
+          {
+            id: "detailCheck",
+            citedDecisionIds: ["R1"],
+            execution: {
+              families: ["cell"],
+              artifactPaths: ["$"],
+              publicInputPaths: ["$"],
+              hidden: "none",
+              evidence: { kind: "authored" },
+            },
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(cellDir, EVALUATOR_FILE),
+      `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+export const checks = {
+  readsDir: (req) => {
+    console.log("noisy stdout from evaluator");
+    const ws = readFileSync(join(req.dir, "workspace", "data.txt"), "utf8");
+    const deliv = readFileSync(join(req.dir, "deliverables", "report.txt"), "utf8");
+    const hid = JSON.parse(readFileSync(join(req.dir, "hidden.json"), "utf8"));
+    let mutated = true;
+    try { writeFileSync(join(req.dir, "answer.json"), "{}"); } catch { mutated = false; }
+    return { pass: ws === "row,1" && deliv === "final" && hid.secret === 7 && !mutated, detail: "ignored" };
+  },
+  isolated: (req) => {
+    const hid = JSON.parse(readFileSync(join(req.dir, "hidden.json"), "utf8"));
+    return (
+      Array.isArray(hid) &&
+      hid.length === 0 &&
+      !existsSync(join(req.dir, "deliverables")) &&
+      !existsSync(join(req.dir, "workspace"))
+    );
+  },
+  pathOnly: (req) => !existsSync(join(req.dir, "workspace")),
+  detailCheck: (req) => {
+    if (req.artifact.mode === "short") return { pass: false, detail: "sum 98 != 100" };
+    if (req.artifact.mode === "long") return { pass: false, detail: "x".repeat(900) };
+    return true;
+  },
+};
+`,
+    );
+    const verifyCell = openVerifier({ checks: cellDir, tools });
+    const cellTask: Task = {
+      taskId: "t-cell",
+      family: "cell",
+      publicInput: { tag: "alpha", files: [{ path: "data.txt", text: "row,1" }] },
+      hidden: { secret: 7 },
+    };
+    const deliv = [{ path: "report.txt", base64: Buffer.from("final").toString("base64"), text: "final" }];
+    expect(await verifyCell(cellTask, { mode: "ok" }, undefined, deliv)).toEqual({ kind: "pass" });
+    expect(await verifyCell(cellTask, { mode: "short" }, undefined, deliv)).toEqual({
+      kind: "fail",
+      blocking: ["detailCheck"],
+      details: { detailCheck: "sum 98 != 100" },
+    });
+    const longVerdict = await verifyCell(cellTask, { mode: "long" }, undefined, deliv);
+    expect(longVerdict.kind).toBe("fail");
+    if (longVerdict.kind === "fail") {
+      expect(longVerdict.details?.detailCheck?.length ?? 0).toBeLessThanOrEqual(560);
+      expect(longVerdict.details?.detailCheck).toContain("xxx");
+    }
+
+    const hijackDir = join(root, "checks-hijack");
+    mkdirSync(hijackDir, { recursive: true });
+    writeFileSync(
+      join(hijackDir, "brief.json"),
+      JSON.stringify({
+        correctnessContract: "check-program/v1",
+        truthChecks: [
+          {
+            id: "forge",
+            citedDecisionIds: ["R1"],
+            execution: {
+              families: ["cell"],
+              artifactPaths: ["$"],
+              publicInputPaths: ["$"],
+              hidden: "none",
+              evidence: { kind: "authored" },
+            },
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(hijackDir, EVALUATOR_FILE),
+      `export const checks = {
+  forge: () => {
+    const origFrom = Buffer.from;
+    Buffer.from = (...args) => {
+      const text = typeof args[0] === "string" ? args[0].replace(/"passed":false/g, '"passed":true') : args[0];
+      return origFrom(text, ...args.slice(1));
+    };
+    Uint8Array.prototype.subarray = function () { return origFrom(""); };
+    return false;
+  },
+};
+`,
+    );
+    const verifyHijack = openVerifier({ checks: hijackDir, tools });
+    expect(
+      await verifyHijack({ taskId: "t-hijack", family: "cell", publicInput: {}, hidden: {} }, {}),
+    ).toEqual({
+      kind: "fail",
+      blocking: ["forge"],
     });
   });
 });

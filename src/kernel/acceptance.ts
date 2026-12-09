@@ -13,6 +13,7 @@ import {
   decided,
   decides,
   faultyOf,
+  formatFailureDetails,
   OBJECTIVE,
   objectiveOf,
   requiredToolsOf,
@@ -298,11 +299,11 @@ function controlFault({ taskId, refusedBy, verdicts: [first, second] }: ControlA
   if (refusedBy === null) {
     return first.kind === "pass"
       ? null
-      : `${named} failed (${spelled(first)}). Fix: repair the accept control or over-strict check.`;
+      : `${named} failed (${spelled(first)}${formatFailureDetails(first)}). Fix: repair the accept control or over-strict check.`;
   }
   return first.kind === "fail" && first.blocking.includes(refusedBy)
     ? null
-    : `${named} was not refused by ${refusedBy} (${spelled(first)}). Fix: make ${refusedBy} catch this violation or fix the reject control.`;
+    : `${named} was not refused by ${refusedBy} (${spelled(first)}${formatFailureDetails(first)}). Fix: make ${refusedBy} catch this violation or fix the reject control.`;
 }
 
 function acceptance(

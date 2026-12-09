@@ -2,10 +2,12 @@ import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  writeFileSync,
 } from "../meta/filesystem.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { jsonPathTokens } from "../meta/json-evidence.ts";
@@ -17,6 +19,7 @@ import {
   isRecord,
   isString,
   type JsonValue,
+  recordOf,
   unitScore,
 } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
@@ -32,7 +35,7 @@ import { type SolveIsolationPolicy, solveIsolationPolicy } from "../sandbox/base
 import { closedHome, hostScratch, toolchainPathDirs } from "../sandbox/policy.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
 import { codeObjective, type Objective, type RubricItem, rubricFaults } from "./contract.ts";
-import type { AnswerFile } from "./answer-files.ts";
+import { type AnswerFile, fileRowBytes } from "./answer-files.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 
 interface CheckExecution {
@@ -69,6 +72,7 @@ export interface EvaluationRequest {
   artifact: JsonValue;
   hidden: JsonValue;
   files?: readonly AnswerFile[];
+  dir?: string;
 }
 
 export const CHECK_PROGRAM_CONTRACT = "check-program/v1";
@@ -101,7 +105,11 @@ export type Verdict =
       readonly objective?: number;
       readonly scores?: Readonly<Record<string, number>>;
     }
-  | { readonly kind: "fail"; readonly blocking: readonly string[] }
+  | {
+      readonly kind: "fail";
+      readonly blocking: readonly string[];
+      readonly details?: Readonly<Record<string, string>>;
+    }
   | { readonly kind: "faulty"; readonly check: string; readonly reason: string }
   | { readonly kind: "non-result"; readonly reason: string };
 
@@ -156,15 +164,7 @@ export function scoresOf(verdict: Verdict | null | undefined): Readonly<Record<s
 }
 
 export function validScores(raw: JsonValue | undefined): Readonly<Record<string, number>> | null {
-  const rec = asRecord(raw);
-  if (rec === null) return null;
-  const scores: Record<string, number> = {};
-  for (const [id, val] of Object.entries(rec)) {
-    const score = isNumber(val) ? unitScore(val) : null;
-    if (score === null) return null;
-    scores[id] = score;
-  }
-  return Object.keys(scores).length > 0 ? scores : null;
+  return recordOf(raw, (val) => (isNumber(val) ? unitScore(val) : null), true);
 }
 
 export function formatScores(
@@ -180,6 +180,14 @@ export function formatScores(
 
 export function blockingOf(verdict: Verdict | null | undefined): readonly string[] {
   return verdict?.kind === "fail" ? verdict.blocking : [];
+}
+
+export function formatFailureDetails(verdict: Verdict | null | undefined): string {
+  if (verdict?.kind !== "fail" || verdict.details === undefined) return "";
+  const lines = Object.entries(verdict.details)
+    .toSorted(([a], [b]) => compareCodeUnits(a, b))
+    .map(([id, detail]) => `${id}: ${detail}`);
+  return lines.length === 0 ? "" : ` (${lines.join("; ")})`;
 }
 
 export function faultyOf(
@@ -463,13 +471,23 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     if ("nonResult" in ran) return { kind: "non-result", reason: ran.nonResult };
     if ("held" in ran) return { kind: "faulty", check: ran.held, reason: ran.reason };
     const blocking: string[] = [];
+    const details: Record<string, string> = {};
     for (const [index, result] of ran.results.entries()) {
       const { id } = checks[index] ?? OBJECTIVE;
       const stopped = stopVerdict(id, result);
       if (stopped !== null) return stopped;
-      if ("passed" in result && !result.passed) blocking.push(id);
+      if ("passed" in result && !result.passed) {
+        blocking.push(id);
+        if (result.detail !== undefined) details[id] = result.detail;
+      }
     }
-    if (blocking.length > 0) return { kind: "fail", blocking };
+    if (blocking.length > 0) {
+      return {
+        kind: "fail",
+        blocking,
+        ...keyIfDefined("details", Object.keys(details).length > 0 ? details : undefined),
+      };
+    }
     const { measured } = ran;
     if (measured === null) return { kind: "pass" };
     return (
@@ -495,11 +513,97 @@ export async function decided(
   return verdict;
 }
 
-const inputOf = (check: BriefTruthCheck, request: EvaluationRequest): CheckInput => ({
-  checkId: check.id,
-  request: checkEvaluationRequest(check, request),
-  tools: requiredToolsOf(check.execution),
-});
+interface SharedFiles {
+  readonly workspace: ReadonlyMap<string, string>;
+  readonly deliverables: ReadonlyMap<string, string>;
+}
+
+function linkInto(source: string, target: string): void {
+  mkdirSync(dirname(target), { recursive: true });
+  try {
+    linkSync(source, target);
+  } catch {
+    copyFileSync(source, target);
+  }
+}
+
+function stageSharedFiles(evalRoot: string, request: EvaluationRequest): SharedFiles {
+  const workspace = new Map<string, string>();
+  const deliverables = new Map<string, string>();
+  const rawWorkspace = asRecord(request.publicTask.publicInput)?.files;
+  if (Array.isArray(rawWorkspace)) {
+    const wsRoot = join(evalRoot, "shared", "workspace");
+    for (const entry of rawWorkspace) {
+      const row = asRecord(entry);
+      if (row === null || !isString(row.path)) continue;
+      const bytes = fileRowBytes(row);
+      const target = resolve(wsRoot, row.path);
+      if (bytes === null || !containsPath(target, wsRoot)) continue;
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+      workspace.set(row.path, target);
+    }
+  }
+  if (request.files !== undefined && request.files.length > 0) {
+    const delivRoot = join(evalRoot, "shared", "deliverables");
+    for (const file of request.files) {
+      const target = resolve(delivRoot, file.path);
+      if (!containsPath(target, delivRoot)) continue;
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, Buffer.from(file.base64, "base64"));
+      deliverables.set(file.path, target);
+    }
+  }
+  return { workspace, deliverables };
+}
+
+function stageEvalDir(dir: string, request: EvaluationRequest, shared: SharedFiles): string {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "input.json"), `${capturedJsonStringify(request.publicTask, null, 2)}\n`);
+  writeFileSync(join(dir, "answer.json"), `${capturedJsonStringify(request.artifact ?? null, null, 2)}\n`);
+  writeFileSync(join(dir, "hidden.json"), `${capturedJsonStringify(request.hidden ?? null, null, 2)}\n`);
+  const projectedFiles = asRecord(request.publicTask.publicInput)?.files;
+  if (Array.isArray(projectedFiles) && shared.workspace.size > 0) {
+    const wsDir = join(dir, "workspace");
+    let created = false;
+    for (const entry of projectedFiles) {
+      const row = asRecord(entry);
+      if (row === null || !isString(row.path) || fileRowBytes(row) === null) continue;
+      const source = shared.workspace.get(row.path);
+      const target = resolve(wsDir, row.path);
+      if (source === undefined || !containsPath(target, wsDir)) continue;
+      if (!created) {
+        mkdirSync(wsDir, { recursive: true });
+        created = true;
+      }
+      linkInto(source, target);
+    }
+  }
+  if (request.files !== undefined && request.files.length > 0) {
+    const delivDir = join(dir, "deliverables");
+    mkdirSync(delivDir, { recursive: true });
+    for (const file of request.files) {
+      const source = shared.deliverables.get(file.path);
+      const target = resolve(delivDir, file.path);
+      if (source !== undefined && containsPath(target, delivDir)) linkInto(source, target);
+    }
+  }
+  return dir;
+}
+
+const inputOf = (
+  check: BriefTruthCheck,
+  request: EvaluationRequest,
+  dir: string,
+  shared: SharedFiles,
+): CheckInput => {
+  const projected = checkEvaluationRequest(check, request);
+  return {
+    checkId: check.id,
+    request: { ...projected, dir: stageEvalDir(dir, projected, shared) },
+    tools: requiredToolsOf(check.execution),
+  };
+};
 
 function heldCheck(runningDir: string): string | null {
   if (!existsSync(runningDir)) return null;
@@ -556,14 +660,18 @@ async function runCell(
       mkdirSync(dirname(join(copy, file)), { recursive: true });
       copyFileSync(join(wall.tree.checks, file), join(copy, file));
     }
+    const evalRoot = join(dirs.kept, "eval");
+    const shared = stageSharedFiles(evalRoot, request);
+    const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
     const input: CellInput = {
       program: join(copy, EVALUATOR_FILE),
+      sentinel,
       tools: wall.toolMap,
       toolCeilingMs: wall.checkMs,
       checkMs: wall.checkMs,
       width: CHECKS_AT_ONCE,
-      checks: checks.map((check) => inputOf(check, request)),
-      objective: objective === null ? null : inputOf(objective, request),
+      checks: checks.map((check, i) => inputOf(check, request, join(evalRoot, `c-${String(i)}`), shared)),
+      objective: objective === null ? null : inputOf(objective, request, join(evalRoot, "objective"), shared),
       ...keyIfDefined("objectiveScale", objectiveScale),
       ...keyIfDefined("rubricItems", rubricItems),
       running: runningDir,
@@ -575,7 +683,7 @@ async function runCell(
       env: policy.environment,
       detached: true,
       stdin: new TextEncoder().encode(capturedJsonStringify(input)),
-      stdout: "ignore",
+      stdout: "pipe",
       stderr: "pipe",
     });
     child = process;
@@ -594,14 +702,16 @@ async function runCell(
     }, cellMs);
     abort = () => stop("the verifier was cancelled");
     signal?.addEventListener("abort", abort, { once: true });
-    const finished = Promise.all([new Response(process.stderr).text(), process.exited]).then(
-      ([stderr, exitCode]) => ({ stderr, exitCode }),
-    );
+    const finished = Promise.all([
+      new Response(process.stdout).text(),
+      new Response(process.stderr).text(),
+      process.exited,
+    ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }));
     const outcome = await Promise.race([finished, stopped.promise]);
     if ("nonResult" in outcome || "held" in outcome) return outcome;
-    const { stderr, exitCode } = outcome;
+    const { stdout, stderr, exitCode } = outcome;
     return (
-      writtenResult(join(root, "result.json"), checks.length, objectiveScale, rubricItems) ?? {
+      readCellOutput(stdout, sentinel, checks.length, objectiveScale, rubricItems) ?? {
         nonResult: `the cell exited ${String(exitCode)} without a result: ${stderr.slice(-2000).trim()}`,
       }
     );
@@ -664,23 +774,29 @@ function readMeasured(
   return { value: value === 0 ? 0 : value };
 }
 
-function writtenResult(
-  path: string,
+function readCellOutput(
+  stdout: string,
+  sentinel: string,
   count: number,
   objectiveScale?: "unit",
   rubricItems?: readonly RubricItem[],
 ): CellResult | null {
-  if (!existsSync(path)) return null;
+  const marker = `\n${sentinel}\n`;
+  const at = stdout.lastIndexOf(marker);
+  if (at === -1) return null;
+  const line = stdout.slice(at + marker.length).split("\n", 1)[0] ?? "";
   let written: ReturnType<typeof asRecord>;
   try {
-    written = asRecord(capturedJsonParse(readFileSync(path, "utf8")));
+    written = asRecord(capturedJsonParse(line));
   } catch {
     return null;
   }
   const listed = Array.isArray(written?.results) ? written.results : [];
   const results = listed.flatMap((each): CheckResult[] => {
-    const passed = asRecord(each)?.passed;
-    const item = isBoolean(passed) ? { passed } : undecided(each);
+    const rec = asRecord(each);
+    const passed = rec?.passed;
+    const detail = isString(rec?.detail) ? rec.detail : undefined;
+    const item = isBoolean(passed) ? { passed, ...keyIfDefined("detail", detail) } : undecided(each);
     return item === null ? [] : [item];
   });
   const measured = readMeasured(written?.measured, objectiveScale, rubricItems);

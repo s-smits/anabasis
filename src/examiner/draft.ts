@@ -81,19 +81,6 @@ interface DraftingTerms {
 
 const EXAMPLES = 3;
 const EVALUATOR_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
-const OUTSIDE = [
-  [/(?<!\.)\brequire\s*\(|\bimport\s*\(/u, "an import"],
-  [
-    /(?<!\.)\b(?:Bun|process)\s*(?:\??\.|\[)|\b(?:const|let|var)\s*\{[^}]*\}\s*=\s*(?:Bun|process)\b/u,
-    "the runtime's own objects",
-  ],
-  [/(?<!\.)\bfetch\s*\(/u, "the network"],
-  [
-    /\bMath\s*\.\s*random\b|\bDate\s*\.\s*now\b|\bnew\s+Date\b(?!\s*\(\s*[^)\s.])|(?<!\bnew\s+|\.)\bDate\s*\(\s*\)|\bperformance\s*\.\s*now\b|\bcrypto\s*\.\s*(?:randomUUID|getRandomValues|randomBytes)\b/u,
-    "a random number or the clock",
-  ],
-  [/(?<!\.)\beval\s*\(|\(\s*0\s*,\s*eval\s*\)|(?<!\.)\bFunction\s*\(/u, "dynamic code evaluation"],
-] as const;
 const TEXT_FILE = Type.Object({ path: Type.String({ minLength: 1 }), text: Type.String() });
 export const TEXT_FILES = Type.Optional(
   Type.Array(
@@ -254,9 +241,9 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
-- Single offline TypeScript module with zero imports, network, clock, or randomness, exporting \`checks\` as \`{ [checkId]: (request, runtime) => boolean }\` (and \`objective\` as \`(request, runtime) => number\` for a single scalar objective, or \`scores\` as \`{ [itemId]: (request, runtime) => number }\` when \`code\` rubric items are declared).
-- Signature: \`(request, runtime)\` where \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, and \`files\` (each \`{ path, base64 }\`, with optional \`text\` for UTF-8 files and optional \`entries\` listing unpacked ZIP text members alongside \`base64\` on the same \`.xlsx\`/\`.docx\`/\`.zip\` entry — always read binary files from \`base64\`, not by treating \`entries\` as a directory).
-- Where the domain has an authoritative open-source engine, compiler, simulator, or library, install it under \`.toolchain/\` (with relocatable executable entrypoints in \`.toolchain/bin/<engine>\` locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths), declare each engine name in \`tools\`, and verify answers through \`await runtime.tools.run({ toolId, args, files, stdin })\` (where optional \`files\` is a \`{ [filename]: text }\` object, not an array) rather than hand-rolling simplified approximations. For binary deliverables (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.sqlite\`, \`.png\`), call \`python3\` (or a staged \`.toolchain/bin/\` wrapper) with installed packages (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`) rather than hand-rolling binary or ZIP parsers in TypeScript.
+- Offline Bun TypeScript module running inside the OS sandbox (no network or host paths; deterministic across repeated runs). Export \`checks\` as \`{ [checkId]: (request, runtime) => boolean | { pass: boolean, detail?: string } }\` (optional \`detail\` reaches Examiner and Auditors, never Solvers/Builder), plus \`objective\` as \`(request, runtime) => number\` for a single scalar objective or \`scores\` as \`{ [itemId]: (request, runtime) => number }\` for \`code\` rubric items.
+- \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, \`files\` (\`{ path, base64, text?, entries? }\`—read binaries from \`base64\` or disk, never treating \`entries\` as a directory), and \`dir\`: a read-only directory holding \`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present.
+- Standard Node/Bun modules (\`node:fs\`, \`node:path\`, \`Bun.spawnSync\`), host Python (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`), and relocatable \`.toolchain/bin/<engine>\` executables (locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths) run directly on \`PATH\` or via \`await runtime.tools.run({ toolId, args, files, stdin })\` for declared \`tools\`. Prefer authoritative open-source engines and Python parsers over hand-rolled approximations or binary/ZIP parsers.
 - Finish well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors instead of returning \`false\`/\`0\`. Use small float epsilon (\`1e-9\`) and verify properties rather than comparing against a single fixed reference answer.`,
     `## Examples, Controls & Acceptance
 - Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none), one accept control per example (beating naive baselines by \`>= ${FLOOR}\` when an objective exists), and at least one format-valid reject control per check.
@@ -332,87 +319,17 @@ function controlFaults(draft: Draft): string[] {
   ];
 }
 
-function stripCode(source: string, start: number, scope: "whole" | "template", parts: string[]): number {
-  let [index, braceDepth] = [start, 0];
-  const end = source.length;
-  while (index < end) {
-    const [ch, next] = [source[index] ?? "", source[index + 1]];
-    if (ch === "/" && next === "/") {
-      const eol = source.indexOf("\n", index + 2);
-      index = eol === -1 ? end : eol + 1;
-      parts.push("\n");
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      const close = source.indexOf("*/", index + 2);
-      index = close === -1 ? end : close + 2;
-      parts.push(" ");
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      index += 1;
-      while (index < end && source[index] !== ch) index += source[index] === "\\" ? 2 : 1;
-      index += 1;
-      parts.push('""');
-      continue;
-    }
-    if (ch === "`") {
-      parts.push('""');
-      index = scanTemplate(source, index + 1, parts);
-      continue;
-    }
-    if (ch === "{") braceDepth += 1;
-    else if (ch === "}") {
-      if (scope === "template" && braceDepth === 0) return index + 1;
-      braceDepth = Math.max(0, braceDepth - 1);
-    }
-    parts.push(ch);
-    index += 1;
-  }
-  return index;
-}
-
-function scanTemplate(source: string, start: number, parts: string[]): number {
-  let index = start;
-  while (index < source.length && source[index] !== "`") {
-    if (source[index] === "\\") {
-      index += 2;
-      continue;
-    }
-    if (source[index] !== "$" || source[index + 1] !== "{") {
-      index += 1;
-      continue;
-    }
-    parts.push(" ");
-    index = stripCode(source, index + 2, "template", parts);
-    parts.push(" ");
-  }
-  return index + 1;
-}
-
 function evaluatorFaults(draft: Draft): string[] {
   let scanned: ReturnType<typeof EVALUATOR_TRANSPILER.scan>;
-  let transformed: string;
   try {
     scanned = EVALUATOR_TRANSPILER.scan(draft.evaluator);
-    transformed = EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
+    EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
   } catch (error) {
     return [`the check program did not compile: ${errorMessage(error)}`];
   }
-  const parts: string[] = [];
-  stripCode(transformed, 0, "whole", parts);
-  const code = parts.join("");
-  const reached = [
-    ...(scanned.imports.length > 0 ? ["an import"] : []),
-    ...OUTSIDE.flatMap(([spelled, what]) => (spelled.test(code) ? [what] : [])),
-  ];
   const scored = codeObjective(draft.objective);
   const hasItems = scored?.items !== undefined && scored.items.length > 0;
   return [
-    ...[...new Set(reached)].map(
-      (what) =>
-        `the check program reaches for ${what}: a check computes from its request alone, so that one answer gets one verdict on every host`,
-    ),
     ...(scanned.exports.includes("checks") ? [] : ["the check program does not export `checks`"]),
     ...(scored !== undefined && !hasItems && !scanned.exports.includes("objective")
       ? ["the draft declares an objective, and the check program does not export `objective`"]
@@ -561,7 +478,7 @@ function draftedFrom(args: DraftArgs): Draft {
   };
 }
 
-const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\//u;
+const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b/u;
 
 export function draftDeliverableInfo(events: readonly LogEvent[]): {
   readonly evaluatorUsesFiles: boolean;

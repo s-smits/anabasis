@@ -61,7 +61,7 @@ studies/shared/pi-solve.ts	8
 test/acceptance.test.ts	13
 test/backends.test.ts	5
 test/builder.test.ts	39
-test/draft.test.ts	27
+test/draft.test.ts	26
 test/examiner-record.test.ts	8
 test/handover.test.ts	14
 test/meter.test.ts	17

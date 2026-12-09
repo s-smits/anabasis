@@ -9,7 +9,14 @@ import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel
 import { activePromotionAt, poolOf } from "../kernel/reports.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
-import { objectiveOf, scoresOf, type Task, type Verdict, type Verifier } from "../kernel/verify.ts";
+import {
+  formatFailureDetails,
+  objectiveOf,
+  scoresOf,
+  type Task,
+  type Verdict,
+  type Verifier,
+} from "../kernel/verify.ts";
 import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
@@ -145,7 +152,7 @@ function tried(verdict: Verdict): string {
     return "Every applicable check passed this answer.";
   }
   if (verdict.kind === "fail") {
-    return `Refused by ${verdict.blocking.join(", ") || "no check: the answer was missing"}.`;
+    return `Refused by ${verdict.blocking.join(", ") || "no check: the answer was missing"}${formatFailureDetails(verdict)}.`;
   }
   if (verdict.kind === "faulty") return `Check ${verdict.check} could not decide: ${verdict.reason}`;
   return `The checks could not run: ${verdict.reason}`;

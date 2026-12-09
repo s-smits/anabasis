@@ -18,6 +18,7 @@ import {
   checkProgramFiles,
   decides,
   faultyOf,
+  formatFailureDetails,
   formatScores,
   type Task,
   type Verdict,
@@ -163,7 +164,7 @@ function sideText(label: string, verdict: Verdict): string {
     return `  ${label}: pass${measured}`;
   }
   if (verdict.kind === "fail") {
-    return `  ${label}: fail${verdict.blocking.length === 0 ? "" : `, blocked by ${verdict.blocking.join(", ")}`}`;
+    return `  ${label}: fail${verdict.blocking.length === 0 ? "" : `, blocked by ${verdict.blocking.join(", ")}`}${formatFailureDetails(verdict)}`;
   }
   const fault = faultyOf(verdict);
   return `  ${label}: ${verdict.kind}: ${fault === null ? verdict.reason : `${fault.check} ${fault.reason}`}`;

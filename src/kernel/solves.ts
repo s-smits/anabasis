@@ -1,4 +1,12 @@
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  recordOf,
+} from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
 import { type Condition, conditionsOf, type Limits, limitsIn } from "./condition.ts";
@@ -50,7 +58,7 @@ export function solvesIn(events: readonly LogEvent[], upTo = events.length - 1):
       id: data.solve,
       started: index,
       finished: null,
-      condition: isString(data.condition) ? data.condition : "",
+      condition: asString(data.condition) ?? "",
       ending: null,
       start: data,
       end: null,
@@ -165,10 +173,11 @@ export function rulingsOf(events: readonly LogEvent[], upTo = events.length - 1)
 
 export function refereeErrorOf(events: readonly LogEvent[], solves: readonly string[]): string | null {
   const wanted = new Set(solves);
-  const error = eventsOf(events, "referee.finding").findLast(
-    ({ event: { data } }) => isString(data.solve) && wanted.has(data.solve) && isString(data.error),
-  )?.event.data.error;
-  return isString(error) ? error : null;
+  return asString(
+    eventsOf(events, "referee.finding").findLast(
+      ({ event: { data } }) => isString(data.solve) && wanted.has(data.solve) && isString(data.error),
+    )?.event.data.error,
+  );
 }
 
 export function labelsIn(
@@ -182,9 +191,7 @@ export function labelsIn(
   );
   return new Map(
     [...last.values()].flatMap((data) =>
-      Object.entries(asRecord(asRecord(data.settled)?.[field]) ?? {}).flatMap(([solve, label]) =>
-        isString(label) ? [[solve, label] as const] : [],
-      ),
+      Object.entries(recordOf(asRecord(data.settled)?.[field], asString) ?? {}),
     ),
   );
 }
@@ -209,11 +216,11 @@ export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
     if (!isString(data.solve)) continue;
     found.set(data.solve, {
       solve: data.solve,
-      task: isString(data.task) ? data.task : null,
+      task: asString(data.task),
       answer: data.answer,
       ...keyIfDefined("files", data.files === undefined ? undefined : manifestOf(data.files)),
-      kind: isString(data.kind) ? data.kind : "",
-      fault: isString(data.fault) ? data.fault : null,
+      kind: asString(data.kind) ?? "",
+      fault: asString(data.fault),
       checker: checkerVerdict(data),
     });
   }
@@ -224,12 +231,19 @@ export function checkerVerdict(data: JsonObject): Verdict | null {
   if (data.kind === "pass") {
     return {
       kind: "pass",
-      ...keyIfDefined("objective", isNumber(data.objective) ? data.objective : undefined),
+      ...keyIfDefined("objective", asNumber(data.objective) ?? undefined),
       ...keyIfDefined("scores", validScores(data.scores) ?? undefined),
     };
   }
-  if (data.kind === "fail" && Array.isArray(data.blocking) && data.blocking.length > 0) {
-    return { kind: "fail", blocking: data.blocking.filter(isString) };
+  if (data.kind === "fail") {
+    const blocking = Array.isArray(data.blocking) ? data.blocking.filter(isString) : [];
+    return blocking.length === 0
+      ? null
+      : {
+          kind: "fail",
+          blocking,
+          ...keyIfDefined("details", recordOf(data.details, asString) ?? undefined),
+        };
   }
   return data.kind === "faulty" && isString(data.check) && isString(data.reason)
     ? { kind: "faulty", check: data.check, reason: data.reason }

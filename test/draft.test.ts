@@ -149,36 +149,19 @@ const putting =
     });
 
 describe("draft shape and session gate", () => {
-  it("enforces evaluator purity, syntax, exports, safe verifier tool names, and single objective decision", () => {
+  it("enforces evaluator syntax, exports, safe verifier tool names, and allows offline Node/Bun modules", () => {
     const allowed: readonly Draft[] = [
       SOUND,
       MEASURED,
+      { ...SOUND, evaluator: `import { readFileSync } from "node:fs";\n${SOUND.evaluator}` },
       { ...SOUND, evaluator: `${SOUND.evaluator}\nconst t = new Date(0).getTime();` },
-      {
-        ...SOUND,
-        evaluator: `// import x; process.env; fetch("http://x"); Math.random()\nconst note = "import fetch( process.env Date.now()";\n${SOUND.evaluator}`,
-      },
+      { ...SOUND, evaluator: `${SOUND.evaluator}\nconst run = () => Bun.spawnSync(["python3", "-V"]);` },
       withTools(["bash", "python3"]),
       { ...MEASURED, objectiveTools: ["python3"] },
     ];
     for (const draft of allowed) expect(draftFaults(draft)).toEqual([]);
 
     const rejected: readonly [Draft, string][] = [
-      [{ ...SOUND, evaluator: `import "node:fs";\n${SOUND.evaluator}` }, "import"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst r = Math.random();` }, "random number or the clock"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst t = Date.now();` }, "random number or the clock"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst d = new Date();` }, "random number or the clock"],
-      [
-        { ...SOUND, evaluator: `${SOUND.evaluator}\nconst p = performance.now();` },
-        "random number or the clock",
-      ],
-      [
-        { ...SOUND, evaluator: `${SOUND.evaluator}\nconst id = crypto.randomUUID();` },
-        "random number or the clock",
-      ],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst x = eval("1");` }, "dynamic code evaluation"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst f = new Function("return 1");` }, "dynamic code"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst e = process["env"];` }, "runtime's own objects"],
       [{ ...SOUND, evaluator: `export const checks = { "check-product": (req) => === ;` }, "did not compile"],
       [{ ...SOUND, evaluator: `export const other = {};` }, "does not export `checks`"],
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not export `objective`"],
@@ -778,29 +761,29 @@ describe.concurrent("staging and offline reading", () => {
     expect(() => stageExam(join(root, "symlink-tree"), customDraft, badHome)).toThrow("must be a directory");
     rmSync(badHome, { recursive: true, force: true });
 
-    // Strings inside `${...}`, nested templates, division and `obj.fetch()` are no finding; template
-    // escapes, bare `Date()` and `Function()`, indirect eval, process destructuring and `import()` are.
-    for (const clean of [
-      'export const checks = { "check-product": (r) => `${r.artifact.answer || "Date.now()"}`.length > 0 };\n',
-      'export const checks = { "check-product": () => `outer ${`inner Math.random()`}`.length > 0 };\n',
-      `export const checks = { "check-product": (r) => { let x = Number(r.artifact.answer); return (x++ / 2) + (x-- / 2) + "a / b".length + "Math.random()".length > 0; } };\n`,
-      `export const checks = { "check-product": (r) => { const bag = { fetch: (v) => Boolean(v), require: (v) => Boolean(v) }; return bag.fetch(r.artifact.answer) && bag.require(r.artifact.answer); } };\n`,
-    ]) {
-      expect(draftFaults({ ...SOUND, evaluator: clean })).toEqual([]);
-    }
-    for (const bypass of [
-      'export const checks = { "check-product": () => { const s = `${`}`}`; return Math.random() > 0; } };\n',
-      'export const checks = { "check-product": (r) => `${r.artifact.answer === "}" && Math.random()}`.length > 0 };\n',
-      `export const checks = { "check-product": () => Date().length > 0 };\n`,
-      `export const checks = { "check-product": () => new Date(...[]).getTime() > 0 };\n`,
-      `export const checks = { "check-product": () => Function("return true")() };\n`,
-      `export const checks = { "check-product": () => (0, eval)("true") };\n`,
-      `export const checks = { "check-product": () => Boolean(process?.env) };\n`,
-      `export const checks = { "check-product": () => { const { env } = process; return Boolean(env); } };\n`,
-      `export const checks = { "check-product": async () => Boolean(await import("node:fs")) };\n`,
-    ]) {
-      expect(draftFaults({ ...SOUND, evaluator: bypass }).length, bypass).toBeGreaterThan(0);
-    }
+    // Drafted evaluators may import Node/Bun stdlib and read staged request.dir; failure details surface on accept faults.
+    const fsDraft: Draft = {
+      ...SOUND,
+      evaluator: `import { readFileSync } from "node:fs";
+import { join } from "node:path";
+export const checks = {
+  "check-product": (req) => {
+    const input = JSON.parse(readFileSync(join(req.dir, "input.json"), "utf8"));
+    const answer = JSON.parse(readFileSync(join(req.dir, "answer.json"), "utf8"));
+    const expected = String(input.publicInput.base * 6);
+    return answer.answer === expected ? true : { pass: false, detail: \`got \${answer.answer} != \${expected}\` };
+  },
+};
+`,
+    };
+    expect((await draftReading(join(root, "fs-ok"), fsDraft, 2)).faults).toEqual([]);
+    const badAccept: Draft = {
+      ...fsDraft,
+      accept: fsDraft.accept.map((row, idx) => (idx === 0 ? { ...row, answer: { answer: "999" } } : row)),
+    };
+    expect((await draftReading(join(root, "fs-detail"), badAccept, 2)).faults.join("\n")).toContain(
+      "got 999 != 12",
+    );
 
     // Undeclared tool invocation and missing host binary both fail cleanly.
     const undeclared = await draftReading(

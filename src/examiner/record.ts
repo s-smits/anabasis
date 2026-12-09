@@ -218,7 +218,7 @@ function formatOutcomeLine(
   report: Reported,
   named: string,
   pairs: readonly Paired[],
-): string {
+): { readonly line: string; readonly highPass: boolean } {
   const { events, reference, pool, answered, budget } = ctx;
   const side = report.data.fresh === reference ? "fresh" : "old";
   const largest =
@@ -235,14 +235,25 @@ function formatOutcomeLine(
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const objLine = objectiveSummary(pairs, side, pool.bests, answered);
   const paceLine = pacingSummary(pairs, answered, budget);
+  const refPassed = pairs.reduce((sum, pair) => sum + pair[side].filter(Boolean).length, 0);
+  const refTotal = pairs.reduce((sum, pair) => sum + pair[side].length, 0);
+  const refEvery = pairs.filter((pair) => pair[side].length > 0 && pair[side].every(Boolean)).length;
+  const validLine =
+    refTotal > 0
+      ? `Reference validity: ${String(refPassed)}/${String(refTotal)} solves valid (${String(Math.round((refPassed / refTotal) * 100))}%; ${String(refEvery)}/${String(pairs.length)} tasks passed every attempt).`
+      : null;
   const inf = asRecord(asRecord(report.data.valid)?.informative)?.[side];
   const headroomLine = isNumber(inf)
     ? `Reference headroom: ${String(inf)} of ${plural(pairs.length, "task")} left scoring headroom.`
     : null;
-  return [
+  const highPass =
+    (refTotal > 0 && refPassed / refTotal > 0.8) ||
+    (isNumber(inf) && pairs.length > 0 && inf / pairs.length <= 0.2);
+  const line = [
     `${named}, scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
     `Largest family: ${String(largest)} tasks.`,
     `Where its tasks landed: ${landed("beyond")} beyond both harnesses, decided ${decided.join(", ")}, ${landed("even")} even; ${String(aside)} excluded pending review.`,
+    ...(validLine === null ? [] : [validLine]),
     ...(headroomLine === null ? [] : [headroomLine]),
     ...(paceLine === null ? [] : [paceLine]),
     ...(objLine === null ? [] : [objLine]),
@@ -253,6 +264,7 @@ function formatOutcomeLine(
           `Reference A/A control differed on ${String(own.filter((score) => score !== 0).length)} of ${String(own.length)} tasks, its largest margin ${measured(Math.max(0, ...own.map(Math.abs)))}; ${String(scores.filter((score) => Math.abs(score) > Math.max(0, ...own.map(Math.abs))).length)} of ${String(scores.length)} comparison margins were larger.`,
         ]),
   ].join(" ");
+  return { line, highPass };
 }
 
 function referenceTracesOf(
@@ -423,23 +435,28 @@ function formatTaskEntry(ctx: RecordContext, task: Pick<Task, "taskId" | "family
   return { block, heading, line, metric };
 }
 
-function outcomeSummaryLines(ctx: RecordContext, after: number | undefined): string | null {
+function outcomeSummary(
+  ctx: RecordContext,
+  after: number | undefined,
+): { readonly stood: string | null; readonly highPass: boolean } {
   const { reports, reference, pairsOf } = ctx;
   const matching = reports.filter(({ data }) => data.old === reference || data.fresh === reference);
   const selected = after === undefined ? matching.slice(-1) : matching.filter(({ index }) => index >= after);
-  if (selected.length === 0) return null;
-  return selected
-    .map((report) =>
-      formatOutcomeLine(
-        ctx,
-        report,
-        after === undefined
-          ? `The last comparison the reference harness stood in, ${report.session}`
-          : `Comparison ${report.session}, which the reference harness stood in`,
-        pairsOf(report),
-      ),
-    )
-    .join("\n\n");
+  if (selected.length === 0) return { stood: null, highPass: false };
+  const formatted = selected.map((report) =>
+    formatOutcomeLine(
+      ctx,
+      report,
+      after === undefined
+        ? `The last comparison the reference harness stood in, ${report.session}`
+        : `Comparison ${report.session}, which the reference harness stood in`,
+      pairsOf(report),
+    ),
+  );
+  return {
+    stood: formatted.map(({ line }) => line).join("\n\n"),
+    highPass: formatted.some(({ highPass }) => highPass),
+  };
 }
 
 function comparedVersions(reports: readonly Reported[], after: number | undefined): Set<string> | null {
@@ -563,6 +580,7 @@ function collectTaskRows(
 
 export interface HistoryView {
   readonly stood: string | null;
+  readonly highPass: boolean;
   readonly reviews: string | null;
   readonly metrics: {
     readonly activeFrontier: number;
@@ -623,16 +641,28 @@ export function taskHistory(
     calibrated: calibratedTasks(events),
     budget,
   };
+  const full = after === undefined ? collectTaskRows(ctx, tasks, null) : null;
   const project = (cut?: number): HistoryView => {
-    const collected = collectTaskRows(ctx, tasks, comparedVersions(currentReports, cut));
-    const stood = outcomeSummaryLines(ctx, cut);
-    const health = cut === undefined || stood !== null ? supplyHealthLines(ctx, collected) : [];
+    const collected =
+      cut === undefined && full !== null
+        ? full
+        : collectTaskRows(ctx, tasks, comparedVersions(currentReports, cut));
+    const { stood, highPass } = outcomeSummary(ctx, cut);
+    const health = cut === undefined || stood !== null ? supplyHealthLines(ctx, full ?? collected) : [];
     const reviews =
-      [cut === undefined || stood !== null ? reviewInventoryLine(events) : null, ...health]
+      [
+        cut === undefined
+          ? reviewInventoryLine(events)
+          : stood === null
+            ? null
+            : reviewInventoryLine(events, true),
+        ...health,
+      ]
         .filter(isString)
         .join("\n") || null;
     return {
       stood,
+      highPass,
       reviews,
       metrics: {
         activeFrontier: pool.frontier.length,

@@ -213,9 +213,10 @@ const INVENTORY = [
   ["draft", "draft audit", []],
 ] as const;
 
-export function reviewInventoryLine(events: readonly LogEvent[]): string | null {
+export function reviewInventoryLine(events: readonly LogEvent[], postDraftOnly = false): string | null {
   const reviews = reviewsOf(events);
   const chunks = INVENTORY.flatMap(([source, noun, flags]) => {
+    if (postDraftOnly && source === "draft") return [];
     const mine = reviews.filter((one) => one.source === source);
     const detail = flags.flatMap(([outcome, label]) => {
       const n = mine.filter((one) => one.outcomes.includes(outcome)).length;

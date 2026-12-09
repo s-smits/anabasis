@@ -2,6 +2,7 @@
 // stood in, from its side, then every task under the reference's outcome on it, with its turns,
 // measures and checks ruled at fault, then the promotion; at a wake, only what came since.
 import { beforeAll, describe, expect, it } from "bun:test";
+import { wakeMessage } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
@@ -574,7 +575,7 @@ describe("the author's answer to a task", () => {
     // A task the reference answered in no solve has no measure of its own to set the author's beside.
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.stood).toBe(
-      "The last comparison the reference harness stood in, c-1, scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Where its tasks landed: 1 beyond both harnesses, decided 0 on validity, 1 on the code items, 0 on the judged criteria, 0 even; 0 excluded pending review. Reference valid solves used median 6.5 turns. Reference code-item mean 0.94 (mean room 0.0105263).",
+      "The last comparison the reference harness stood in, c-1, scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Where its tasks landed: 1 beyond both harnesses, decided 0 on validity, 1 on the code items, 0 on the judged criteria, 0 even; 0 excluded pending review. Reference validity: 2/4 solves valid (50%; 1/2 tasks passed every attempt). Reference valid solves used median 6.5 turns. Reference code-item mean 0.94 (mean room 0.0105263).",
     );
   });
 });
@@ -596,7 +597,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Passed every").open).toBeUndefined();
     expect(block(told, "Passed some").open).toBeDefined();
     expect(told.stood).toBe(
-      "The last comparison the reference harness stood in, c-2, scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Where its tasks landed: 0 beyond both harnesses, decided 1 on validity, 0 on the code items, 0 on the judged criteria, 1 even; 0 excluded pending review. Reference valid solves used median 7/20 turns (65% of turn budget unused).",
+      "The last comparison the reference harness stood in, c-2, scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Where its tasks landed: 0 beyond both harnesses, decided 1 on validity, 0 on the code items, 0 on the judged criteria, 1 even; 0 excluded pending review. Reference validity: 3/4 solves valid (75%; 1/2 tasks passed every attempt). Reference valid solves used median 7/20 turns (65% of turn budget unused).",
     );
   });
 
@@ -921,5 +922,47 @@ describe("a task the reference passed every attempt on", () => {
       flaggedReason: "Input CSV is missing required column",
     });
     expect(told.metrics.tasks[1]).not.toHaveProperty("flaggedReason");
+  });
+
+  it("fires the high-pass cue only above 80% validity or <=20% headroom, keeps full-pool wake health, and skips stale draft audits on wake", () => {
+    const log = logged();
+    log.add("referee.draft", { session: "d-1", pass: 1, verdict: "sound", summary: "ok", findings: [] });
+    log.hold(["old-sat", "fresh-hard"]);
+    log.add("task.feasible", {
+      version: "v-old-sat",
+      session: "x-1",
+      objective: { measure: 1, direction: "higher" },
+    });
+    log.solved("c-1", "old-sat", "h1", [1, 1], [3, 4]);
+    log.solved("c-1", "old-sat", "h2", [1, 1], [3, 4]);
+    log.reported("c-1", ["h1", "h2"], ["old-sat"], { objective: { direction: "higher", scale: "unit" } });
+    const cut = log.events.length;
+    log.add("exam.started", { session: "x-2" });
+    log.solved("c-2", "fresh-hard", "h1", [true, false], [10]);
+    log.solved("c-2", "fresh-hard", "h2", [true, true], [8, 9]);
+    log.reported("c-2", ["h1", "h2"], ["fresh-hard"]);
+    const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, cut);
+    expect(low.highPass).toBe(false);
+    expect(low.wake?.highPass).toBe(false);
+    expect(low.wake?.reviews).toContain("Saturated held tasks ready to retire (1): old-sat.");
+    expect(low.wake?.reviews).not.toContain("draft audit");
+    if (low.wake === undefined) throw new Error("expected wake view");
+    expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain("High-pass signal");
+
+    const hi = logged();
+    hi.hold(["easy-1", "easy-2"]);
+    for (const task of ["easy-1", "easy-2"]) {
+      hi.solved("c-1", task, "h1", [true, true], [3, 4]);
+      hi.solved("c-1", task, "h2", [true, true], [3, 4]);
+    }
+    hi.reported("c-1", ["h1", "h2"], ["easy-1", "easy-2"]);
+    const highView = taskHistory(hi.events, [fixture("easy-1"), fixture("easy-2")]);
+    expect(highView.highPass).toBe(true);
+    expect(highView.stood).toContain(
+      "Reference validity: 4/4 solves valid (100%; 2/2 tasks passed every attempt).",
+    );
+    expect(wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 })).toContain(
+      "High-pass signal (>80%",
+    );
   });
 });

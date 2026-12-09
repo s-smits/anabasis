@@ -6,11 +6,12 @@ import { comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
-import { activePromotionAt, poolOf } from "../kernel/reports.ts";
+import { activePromotionAt, lastReports, poolOf } from "../kernel/reports.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import {
   formatFailureDetails,
+  formatScores,
   objectiveOf,
   scoresOf,
   type Task,
@@ -252,9 +253,11 @@ function proposeTool(desk: Desk): AgentTool {
           return text(`${said}\n\n${next}`);
         }
         desk.wrapUp = WRAP_UP_TURNS;
-        return text(
-          `${said}\n\nTarget met (${String(desk.held.length)} held out). Call retire_tasks to drop any remaining saturated or broken tasks, or call finish.`,
-        );
+        const hasCompared = lastReports(read(desk.request.log, CALL_KINDS)).length > 0;
+        const done = hasCompared
+          ? "Call retire_tasks to drop any remaining saturated or broken tasks, or call finish."
+          : "Call finish.";
+        return text(`${said}\n\nTarget met (${String(desk.held.length)} held out). ${done}`);
       },
     }),
   );
@@ -402,9 +405,10 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
           recordValidAnswer(events, taskVersion(desk.request.pack(instance)), verdict, answer, files);
         }
         const { objective } = measureOf(contract, verdict);
+        const itemScores = formatScores(scoresOf(verdict) ?? {}, (id, value) => `${id}=${measured(value)}`);
         const measure =
           isRecord(objective) && isNumber(objective.measure)
-            ? ` By the objective it measures ${measured(objective.measure)}.`
+            ? ` By the objective it measures ${measured(objective.measure)}${itemScores === "" ? "" : ` (${itemScores})`}.`
             : "";
         return text(`${admission}${tried(verdict)}${measure}\nInstance reference: ${content}.`);
       },

@@ -52,7 +52,7 @@ const PAIR_SYSTEM = [
 ].join("\n");
 
 const HOLISTIC_LINE =
-  "Overall, which answer serves the person who set this task better? Weigh factual and quantitative accuracy, complete requirement coverage, sound methodology, and actionable conclusions; penalise errors, omissions, padding, and boilerplate. Choose neither unless a clear substantive difference separates them.";
+  "Overall, which answer serves the person who set this task better? Weigh factual and quantitative accuracy, complete requirement coverage, sound methodology, source traceability, directly usable deliverables, and actionable conclusions; penalise errors, omissions, padding, and boilerplate. Choose neither unless a clear substantive difference separates them.";
 
 const CHOICE = Type.Union([Type.Literal("A"), Type.Literal("B"), Type.Literal("neither")]);
 const VOTE_PARAMETERS = Type.Object({

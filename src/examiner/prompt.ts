@@ -27,18 +27,21 @@ export const FAIR =
 
 export const UNHELD = "Add no limit or requirement the field itself does not hold.";
 
+const AMBITION_CUE =
+  "High-pass signal (>80% reference validity or narrow headroom): be ready to be much more ambitious on this batch. You already have full feedback in `metrics.json` (per-task outcomes, turns, item means, saturation, `referenceTrace`), `opening.md` / the summary above (headroom, DOA, saturated/noisy lists, A/A noise), `reviews.json`, and `tasks/<id>.json`—inspect them to see why reference solves succeeded easily, retire saturated tasks via `retire_tasks`, and step up structural difficulty.";
+
 export function systemPrompt(objective?: ObjectiveRule): string {
   const floor = `${String(GAP_FLOOR * 100)}%`;
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules, answer format, and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (per-task outcomes and \`referenceTrace\`), \`tasks/<id>.json\` (existing tasks and drafts), and \`reviews.json\` (reported review observations, newest first).
+- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\` (contract, latest comparison, supply health), \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\` (existing tasks and drafts), and \`reviews.json\` (reported Auditor, draft-audit, and pairwise review observations, newest first).
 - Comparisons score arms afresh: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items, with judged criteria breaking valid code ties or standing alone in pure-prose domains). Check defects set tasks aside. Without an objective, valid answers always tie.`,
     `## Task Quality
-- Author realistic, feasible tasks across diverse families and messy multi-source workspace files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) so the host seeds them in \`./\`.
-- Exercise installed reference engines across real regimes and edge cases; verify feasibility with \`try_answer\` or exact forward construction from hidden truth. Confirm no input leaks hints or verdicts and every referenced file is consistent.
+- Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting revisions, and cross-file anomalies rather than one uniform template, stating goals without handing over recipes or textbook methods.
+- Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes; verify feasibility with \`try_answer\` or exact forward construction. Confirm no input leaks hints or verdicts and referenced files stay consistent.
 - ${UNHELD} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nInspect \`metrics.json\`, \`## Latest Comparison\`, and \`## Review Observations\` before writing. Escalate structurally whenever reference solves pass cleanly with spare turns or low headroom, and tighten deterministic bottlenecks when reference A/A noise swings. Use \`retire_tasks\` to drop broken, high-noise, or ceiling-saturated tasks and replace them with harder ones. Propose verified tasks in small batches via \`propose_tasks\` until it reports \`Target met\` (call \`finish\` earlier only if remaining turns or time would force rushed drafts).`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, check \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. Whenever the reference passes >80% of scored solves cleanly or leaves narrow headroom—even after long solves—be ready to be much more ambitious: retire broken, high-noise, or ceiling-saturated tasks via \`retire_tasks\` and raise specialist depth, coupling, confounding, or workspace friction instead of writing sibling variants at the same reach; tighten deterministic bottlenecks when reference A/A noise swings. Propose verified tasks in small batches via \`propose_tasks\` until it reports \`Target met\` (call \`finish\` earlier only if remaining turns or time would force rushed drafts).`,
   ].join("\n\n");
 }
 
@@ -92,6 +95,7 @@ export function firstMessage(
     ...(tasks.refused.length === 0
       ? []
       : [`## Refused Drafts (Not in Exam)\n${tasks.refused.map((line) => `- ${line}`).join("\n")}`]),
+    ...(tasks.highPass ? [AMBITION_CUE] : []),
     limitsLine(told, "This session has"),
   ].join("\n\n");
 }
@@ -103,6 +107,7 @@ export function wakeMessage(tasks: HistoryView, told: Told): string {
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
     ...(tasks.groups.length === 0 ? [] : [`Newly compared tasks:\n${grouped(tasks.groups)}`]),
     ...(tasks.promoted === null ? [] : [tasks.promoted]),
+    ...(tasks.highPass ? [AMBITION_CUE] : []),
     limitsLine(told, "From here the session has"),
   ].join("\n\n");
 }

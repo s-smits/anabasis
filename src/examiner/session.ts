@@ -291,7 +291,7 @@ async function examining(
         if (mode.done() === "supplied") return request.rest === undefined ? null : await rest("supplied");
         if (mode.done() !== null || turns.length - from >= current.limits.turns) return null;
         return mode.supplied?.() === true
-          ? "Target met. Call retire_tasks to drop any saturated or broken tasks, or call finish."
+          ? "Target met. Call finish (or retire_tasks if any saturated or broken tasks remain)."
           : `You have not called finish. ${mode.nudge}, or call finish.`;
       },
       onTurn: (message) => {

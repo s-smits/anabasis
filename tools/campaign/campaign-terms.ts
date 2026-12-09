@@ -320,12 +320,14 @@ export async function prepared(
   { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
   practice: number | undefined,
   heldBack?: (events: readonly LogEvent[]) => boolean,
+  picked?: readonly (readonly [string, string])[],
 ): Promise<number> {
   return (seats.prepare ?? runPrepare)({
     campaign: campaign ?? (await openCampaign(packNamed(values))),
     practice: practice ?? PRACTICE,
     level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
     heldBack,
+    picked,
   });
 }
 

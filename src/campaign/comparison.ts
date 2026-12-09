@@ -170,6 +170,12 @@ function asReported(events: readonly LogEvent[], id: string): readonly LogEvent[
   return own === -1 || own === events.length - 1 ? events : events.slice(0, own + 1);
 }
 
+export function validTotals(histogram: readonly number[]) {
+  const [tasks, valid] = histogram.reduce(([t, v], c, k) => [t + c, v + c * k], [0, 0]);
+  const total = Math.max(0, histogram.length - 1) * tasks;
+  return { none: histogram[0] ?? 0, tasks, passed: valid, total, share: total > 0 ? valid / total : null };
+}
+
 function validOf(
   pairs: readonly Paired[],
   solves: number,

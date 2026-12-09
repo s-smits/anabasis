@@ -3,7 +3,7 @@ import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
-import type { taskHistory } from "./record.ts";
+import type { HistoryView } from "./record.ts";
 
 export interface SolveBudget {
   readonly modelTurns: number | null;
@@ -49,7 +49,7 @@ export function budgetLine({ modelTurns, minutes, solves }: SolveBudget): string
 const limitsLine = (told: Told, lead: string) =>
   `${lead} ${plural(Math.round(told.wallSeconds / 60), "minute")}, ${plural(told.turns, "turn")} and ${plural(told.puts, "draft")} to put to the gate.`;
 
-const grouped = (groups: ReturnType<typeof taskHistory>["groups"]) =>
+const grouped = (groups: HistoryView["groups"]) =>
   groups
     .map(({ heading, lines }) => `${heading}:\n${lines.map((line) => `- ${line}`).join("\n")}`)
     .join("\n\n");
@@ -57,7 +57,7 @@ const grouped = (groups: ReturnType<typeof taskHistory>["groups"]) =>
 export function firstMessage(
   contract: Contract,
   checks: readonly CheckRow[],
-  tasks: ReturnType<typeof taskHistory>,
+  tasks: HistoryView,
   told: { readonly wallSeconds: number; readonly turns: number; readonly puts: number },
   campaign: { readonly brief: string | null; readonly budget: SolveBudget | null },
 ): string {
@@ -96,7 +96,7 @@ export function firstMessage(
   ].join("\n\n");
 }
 
-export function wakeMessage(tasks: ReturnType<typeof taskHistory>, told: Told): string {
+export function wakeMessage(tasks: HistoryView, told: Told): string {
   return [
     "The host asks for more tasks under the same exam.",
     tasks.stood ?? "This is a new ask. No comparison reported since the last ask.",

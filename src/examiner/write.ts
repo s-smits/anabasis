@@ -445,18 +445,18 @@ export function writing(
       );
     }
   };
-  const openedOn = (asked: Terms, events: readonly LogEvent[]) => {
+  const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
-    const history = taskHistory(events, tasks);
+    const history = taskHistory(events, tasks, undefined, wakeAfter);
     const opening = firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
     });
     syncHome(asked, events, history, opening);
-    return opening;
+    return { opening, wake: history.wake ?? history };
   };
-  let told = openedOn(request, before);
+  let told = openedOn(request, before).opening;
   const desk: Desk = {
     request,
     stop,
@@ -472,7 +472,7 @@ export function writing(
     replaced: 0,
     wrapUp: null,
     refreshOpening: () => {
-      told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS));
+      told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS)).opening;
     },
   };
   return {
@@ -516,17 +516,10 @@ export function writing(
         wrapUp: null,
       });
       const events = read(next.log, OPENING_KINDS);
-      told = openedOn(next, events);
-      return wakeOn(events, next.tasks, next.limits);
+      const since = events.findLastIndex(({ kind }) => kind === "exam.started");
+      const { opening, wake } = openedOn(next, events, since);
+      told = opening;
+      return wakeMessage(wake, next.limits);
     },
   };
-}
-
-function wakeOn(
-  events: readonly LogEvent[],
-  tasks: readonly Pick<Task, "taskId" | "family">[],
-  told: Parameters<typeof wakeMessage>[1],
-): string {
-  const since = events.findLastIndex(({ kind }) => kind === "exam.started");
-  return wakeMessage(taskHistory(events, tasks, since), told);
 }

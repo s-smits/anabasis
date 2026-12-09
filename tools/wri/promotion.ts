@@ -1,6 +1,7 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
 import { epochsOf as epochsRead, ORIGINS, type Origin, starterReads } from "#src/campaign/climb.ts";
+import { validTotals } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
@@ -136,11 +137,7 @@ export function joinedTest(reports: readonly JsonObject[]): number[] {
 }
 
 export function validOf(side: JsonValue | undefined) {
-  const cols = items(side).map(count);
-  const tasks = cols.reduce((s, v) => s + v, 0);
-  const solves = cols.length - 1;
-  const valid = cols.reduce((s, v, i) => s + v * i, 0);
-  return { none: cols[0] ?? 0, tasks, share: tasks === 0 || solves < 1 ? null : valid / (tasks * solves) };
+  return validTotals(items(side).map(count));
 }
 
 export const formatValidityRate = (value: number | null): string =>

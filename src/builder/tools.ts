@@ -73,7 +73,7 @@ export interface Bench extends Freezing {
   fatal: Error | null;
   note: string | null;
   environmentNotes?: readonly string[];
-  readonly told: Map<"broken" | "untried" | "unread", Set<string>>;
+  readonly told: Map<"broken" | "unread", Set<string>>;
 }
 
 type Unmeasured = (digest: string) => Promise<string | null>;
@@ -98,7 +98,6 @@ interface FoldedPractice {
 
 const BAND_EDGES = [GAP_FLOOR, 0.1, 0.5, 0.9] as const;
 const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
-const PRACTICE_SOLVE = "practice solve";
 const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
   solves: [],
   passed: 0,
@@ -719,7 +718,7 @@ export function traceTool(bench: Bench): AgentTool {
   });
 }
 
-function rememberTold(told: Bench["told"], key: "broken" | "untried" | "unread", value: string): boolean {
+function rememberTold(told: Bench["told"], key: "broken" | "unread", value: string): boolean {
   const seen = told.get(key) ?? new Set<string>();
   if (seen.has(value)) return false;
   seen.add(value);
@@ -727,14 +726,8 @@ function rememberTold(told: Bench["told"], key: "broken" | "untried" | "unread",
   return true;
 }
 
-const hasPractiseableTask = (bench: Pick<Bench, "tasks" | "faulty">): boolean =>
-  bench.tasks.some(({ version }) => !bench.faulty.has(version));
-
-const untriedText = (left: number, tail: string): string =>
-  `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. ${tail}`;
-
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
-  const { request, told } = bench;
+  const { told } = bench;
   const again = "or call finish again to end the session as it is";
   const now = await harnessNow(bench);
   if (!isString(now)) {
@@ -743,21 +736,9 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
     const { unpractised, practised } = bench.modePrompts.broken;
     return `${why}. Left so, ${bench.opened === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
   }
-  const events = read(request.log, CALL_KINDS);
-  const left = practiceLeft(bench, events);
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
   const unread = told.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
-  const tried =
-    bench.opened === null ||
-    now === bench.parent ||
-    now === bench.reference.harness.digest ||
-    hasPractice(bench, events, now) ||
-    (unmeasured !== undefined && unread === null);
-  const untried = !tried && left > 0 && hasPractiseableTask(bench) && rememberTold(told, "untried", now);
   if (unread !== null) rememberTold(told, "unread", unreadKey);
-  if (untried) {
-    return `${untriedText(left, `Practise it, ${again} ${bench.modePrompts.untried}.`)}${unread === null ? "" : ` ${unread}`}`;
-  }
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }
 

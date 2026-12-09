@@ -328,15 +328,15 @@ function tasks(ground: Ground): Move | null {
   if (taskSets(events).held.length + supply.released === 0) {
     return examine(ground, "tasks", "no evaluation tasks exist yet");
   }
-  if (supply.released === 0 && supply.held >= 2 && plan.practice !== null && plan.practice !== 0) {
-    const frontier = poolOf(events).frontier;
-    const allowed = Math.min(plan.practice, Math.floor(frontier.length / 2));
-    if (releaseOrder(events, frontier, allowed, "0").length > 0) {
-      return {
-        move: "prepare",
-        why: "no practice tasks have been released yet: releasing initial practice tasks",
-      };
-    }
+  if (
+    supply.released === 0 &&
+    supply.held >= 2 &&
+    practiceDue(events, plan.practice, plan.wanted.level, plan.wanted.target) !== null
+  ) {
+    return {
+      move: "prepare",
+      why: "no practice tasks have been released yet: releasing initial practice tasks",
+    };
   }
   const asked = pendingSignals(events).find(({ word }) => word === "tasks");
   if (asked !== undefined && pendingPromotion(ground) === null) {
@@ -562,12 +562,15 @@ export function practiceDue(
   practice: number | null,
   level: number,
   target?: number,
-): { readonly to: number; readonly said: string } | null {
+  seed = "0",
+): {
+  readonly to: number;
+  readonly said: string;
+  readonly picked: readonly (readonly [string, string])[];
+} | null {
   if (practice === null) return null;
   const current = epochsOf(events).at(-1);
-  if (current !== undefined && current.reference !== "starter" && current.confirmed !== true) {
-    return null;
-  }
+  if (current !== undefined && current.reference !== "starter" && current.confirmed !== true) return null;
   const sets = taskSets(events);
   const released = sets.released.length;
   const seen = new Set<unknown>();
@@ -591,11 +594,10 @@ export function practiceDue(
       (version) => heldAtSince.has(version) && !frontierAtSince.has(version),
     ).length;
   }
+  const frontier = poolOf(events).frontier;
   const reserve = target === undefined ? comparisonFloor(level) : poweredFloor(level, target);
   const allowance =
-    released === 0 && promotedAt === -1
-      ? Infinity
-      : Math.max(0, poolOf(events).frontier.length - reserve - nonFrontier);
+    released === 0 && promotedAt === -1 ? Infinity : Math.max(0, frontier.length - reserve - nonFrontier);
   const last = events.findLastIndex(
     ({ kind, data }, at) =>
       at <= since && (kind === PROMOTED || (kind === "task.state" && data.state === "released")),
@@ -609,8 +611,11 @@ export function practiceDue(
   const newTasksLimit = Math.max(0, Math.max(baseline, Math.floor(written / 2)) - count);
   const owed = Math.min(Math.max(0, practice - count), allowance, newTasksLimit);
   if (owed === 0) return null;
+  const picked = releaseOrder(events, frontier, Math.min(owed, Math.floor(frontier.length / 2)), seed);
+  if (picked.length === 0) return null;
   return {
     to: released + owed,
     said: `${String(count)} of ${plural(practice, "practice task")} released${since === -1 ? "" : " since the last comparison"}`,
+    picked,
   };
 }

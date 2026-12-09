@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import { formatComparisonHistory } from "#src/builder/past.ts";
+import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
@@ -288,16 +288,24 @@ async function releaseOnce(context: CampaignContext, cause: string, bench?: Benc
     comparisonsOf(events).some(({ reported }) => reported === null);
   if (comparing(turn.events)) return false;
   const before = taskSets(turn.events).released.length;
-  const due = practiceDue(turn.events, turn.plan.practice, turn.plan.wanted.level, turn.plan.wanted.target);
-  if (due === null) return false;
-  if ((await prepared(context, due.to, comparing)) !== 0) throw new Error("the practice release was refused");
+  const selected = practiceDue(
+    turn.events,
+    turn.plan.practice,
+    turn.plan.wanted.level,
+    turn.plan.wanted.target,
+    `${contractHash(context.campaign.contract)}:practice`,
+  );
+  if (selected === null) return false;
+  if ((await prepared(context, selected.to, comparing, selected.picked)) !== 0) {
+    throw new Error("the practice release was refused");
+  }
   if (bench !== undefined) await refreshCampaign(context, bench);
   if (taskSets(read(context.log, TRACE_KINDS)).released.length === before) return false;
   context.used += 1;
   moved(context.log, {
     move: "prepare",
     code: "practice",
-    why: `${due.said}, and ${cause}: the host releases the practice owed`,
+    why: `${selected.said}, and ${cause}: the host releases the practice owed`,
   });
   return true;
 }

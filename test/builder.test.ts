@@ -744,6 +744,7 @@ describe.concurrent("a Builder session", () => {
         ...s.request,
         campaign: (bench) => ({
           hook: () => "",
+          unmeasured: async (digest) => `Harness ${digest.slice(0, 8)} is unmeasured.`,
           tools: [
             tool({
               name: "drop_v2",
@@ -767,10 +768,10 @@ describe.concurrent("a Builder session", () => {
       s.walled,
     );
     const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
-    // Both distinct untried digests receive the notice; the third finish on the same digest ends the session.
+    // Both distinct unmeasured digests receive the notice; the third finish on the same digest ends the session.
     expect(finishes).toHaveLength(3);
-    expect(finishes[0]?.text).toContain("harness/ has changed since your last practice solve");
-    expect(finishes[1]?.text).toContain("harness/ has changed since your last practice solve");
+    expect(finishes[0]?.text).toContain("is unmeasured.");
+    expect(finishes[1]?.text).toContain("is unmeasured.");
     expect(finishes[2]?.text).toContain("Finished.");
     const traced = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_TRACE);
     expect(traced?.isError).toBe(false);
@@ -778,7 +779,7 @@ describe.concurrent("a Builder session", () => {
     expect(built.ended).toBe("finished");
   });
 
-  it("remembers every untried digest across A -> B -> A so returning to an already-warned digest does not re-warn", async () => {
+  it("remembers every unmeasured digest across A -> B -> A so returning to an already-warned digest does not re-warn", async () => {
     const s = await setup([
       call("practice", { tasks: ["t-1"] }),
       call("write", { path: "harness/agent/BUILT_AGENTS.md", content: "Digest A.\n" }),
@@ -788,11 +789,22 @@ describe.concurrent("a Builder session", () => {
       call("write", { path: "harness/agent/BUILT_AGENTS.md", content: "Digest A.\n" }),
       finish,
     ]);
-    const built = await session(s.request, s, s.walled);
+    const built = await session(
+      {
+        ...s.request,
+        campaign: () => ({
+          hook: () => "",
+          tools: [],
+          unmeasured: async (digest) => `Harness ${digest.slice(0, 8)} is unmeasured.`,
+        }),
+      },
+      s,
+      s.walled,
+    );
     const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
     expect(finishes).toHaveLength(3);
-    expect(finishes[0]?.text).toContain("harness/ has changed since your last practice solve");
-    expect(finishes[1]?.text).toContain("harness/ has changed since your last practice solve");
+    expect(finishes[0]?.text).toContain("is unmeasured.");
+    expect(finishes[1]?.text).toContain("is unmeasured.");
     expect(finishes[2]?.text).toContain("Finished.");
     expect(built.ended).toBe("finished");
   });
@@ -964,22 +976,15 @@ describe.concurrent("a Builder session", () => {
       expect(s.ran).toHaveLength(2);
       const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
       expect(finishes[0]?.text).toContain(notice);
-      const firstNotice = finishes[0]?.text;
-      expect(isString(firstNotice) && firstNotice.includes("no solve has run it as it stands")).toBe(
-        !counted,
-      );
       const continued = s.sent[6] ?? "";
-      expect(
-        continued.includes("no counted practice result as it stands") ||
-          continued.includes("no solve has run it as it stands"),
-      ).toBe(!counted);
+      expect(continued.includes("no counted practice result as it stands")).toBe(!counted);
       if (counted) expect(continued).toContain("counted practice");
       expect(finishes[1]?.isError).toBe(false);
     },
   );
 
   it("does not take a comparison snapshot as practice", async () => {
-    const s = await setup([edit, call("freeze_for_comparison", {}), finish, finish]);
+    const s = await setup([edit, call("freeze_for_comparison", {}), fauxAssistantMessage("Ready."), finish]);
     await session(s.request, s, (bench) => [
       ...s.walled(bench),
       tool({
@@ -992,9 +997,7 @@ describe.concurrent("a Builder session", () => {
         },
       }),
     ]);
-    const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
-    expect(finishes[0]?.text).toContain("no solve has run it as it stands");
-    expect(finishes[1]?.isError).toBe(false);
+    expect(s.sent.some((msg) => msg.includes("no counted practice result as it stands"))).toBe(true);
     expect(s.ran).toHaveLength(0);
   });
 
@@ -1863,7 +1866,7 @@ describe.concurrent("what crosses to the Builder", () => {
       { ...CONTRACT, objective: OBJECTIVE },
     );
     const { log } = s.request;
-    for (const version of ["h1", "h2"]) {
+    for (const version of ["h1", "h2", "h3"]) {
       const task = {
         taskId: `x-${version}`,
         family: kept.family,
@@ -1890,6 +1893,37 @@ describe.concurrent("what crosses to the Builder", () => {
       session: "x-1",
       answer: { answer: "1" },
       objective: { ...OBJECTIVE, measure: 25 },
+    });
+    append(log, "comparison.started", {
+      session: "g-0",
+      old: s.digest,
+      fresh: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      starter: s.digest,
+      setting: settingId(s.condition("h1", s.digest)),
+      tasks: kept.won === "h1" ? ["h1", "h3"] : ["h2", "h3"],
+      solves: 1,
+      level: 0.05,
+    });
+    append(log, "comparison.reported", {
+      session: "g-0",
+      old: s.digest,
+      fresh: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      reading: "no-step",
+      scored: { wins: 0, losses: 0, ties: 2, p: 1, unsolved: 0 },
+      versions: kept.won === "h1" ? ["h1", "h3"] : ["h2", "h3"],
+      aside: [],
+      setting: settingId(s.condition("h1", s.digest)),
+      solves: 1,
+    });
+    append(log, "comparison.started", {
+      session: "g-1",
+      old: s.digest,
+      fresh: FRESH,
+      starter: s.digest,
+      setting: settingId(s.condition("h1", s.digest)),
+      tasks: kept.won === "h1" ? ["h1", "h2"] : ["h2", "h1"],
+      solves: 1,
+      level: 0.05,
     });
     for (const version of ["h1", "h2"]) {
       for (const side of [s.digest, FRESH]) {
@@ -2010,6 +2044,7 @@ describe.concurrent("what crosses to the Builder", () => {
       fresh: FRESH,
       reading: "no-step",
       scored: { wins: 1, losses: 0, ties: 1, p: 0.5, unsolved: 0 },
+      valid: { old: [1, 1], fresh: [0, 2] },
       versions: kept.won === "h1" ? ["h1", "h2"] : ["h2", "h1"],
       aside: [],
       setting: settingId(s.condition("h1", s.digest)),
@@ -2069,7 +2104,7 @@ describe.concurrent("what crosses to the Builder", () => {
     expect(one).toContain("- s-1, t-1, harness");
     expect(one).toContain("result: margin of s-3");
     expect(one).toContain(
-      "1 won, 0 lost, 1 tied, which reads no step. Validity differed on 1 of the 2 tasks.",
+      "1 won, 0 lost, 1 tied, which reads no step. Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
     );
     expect(one).toContain("You have not called finish");
     expect(one).toContain("practice/t-1.json");

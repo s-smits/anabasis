@@ -235,13 +235,14 @@ async function examining(
       delete said.environmentNotes;
       clock = clocked();
       const woken = asking(next);
-      if (walls !== undefined) replaceFile(join(walls.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
       start();
       next.opened?.();
       return woken;
     };
     const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action), rest);
-    if (walls !== undefined) replaceFile(join(walls.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
+    if (walls !== undefined && mode.kind === "draft") {
+      replaceFile(join(walls.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
+    }
     start();
     request.opened?.();
     let lastCall: string | undefined;

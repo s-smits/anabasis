@@ -57,10 +57,12 @@ import {
   snapshot,
 } from "./store.ts";
 import { builderMemoryBlock, keepMemory } from "./memory.ts";
-import { formatComparisonHistory, formatPracticeFailures, formatSessionStart } from "./past.ts";
 import {
   continuation,
   firstMessage,
+  formatComparisonHistory,
+  formatPracticeFailures,
+  formatSessionStart,
   MODE_PROMPTS,
   type Solver,
   systemPrompt,

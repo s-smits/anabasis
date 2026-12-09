@@ -4,8 +4,11 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
+import { validTotals } from "../campaign/comparison.ts";
+import type { Campaign, Handover, PracticeFail } from "../campaign/summary.ts";
 import { INSTALLER_TOLD, type NetworkReach } from "../tools/command.ts";
 import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
+import type { Built } from "./session.ts";
 
 interface TaskPractice {
   readonly solves: readonly string[];
@@ -48,7 +51,6 @@ export interface ModePrompts {
   readonly frozen: string;
   readonly finish: string;
   readonly broken: { readonly unpractised: string; readonly practised: string };
-  readonly untried: string;
 }
 
 export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
@@ -61,7 +63,6 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
       unpractised: "no harness of this session is measured",
       practised: "the harness your last practice solve ran is measured in its place",
     },
-    untried: "and have it measured untried",
   },
   builder: {
     closing:
@@ -73,7 +74,6 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
       unpractised: "no harness of this session is kept",
       practised: "the harness your last practice solve ran is kept in its place",
     },
-    untried: "and leave it untried",
   },
 };
 
@@ -197,4 +197,118 @@ export function firstMessage(
     HANDOVER,
     `This session has ${plural(told.practiceSolves, "practice solve")}, ${plural(Math.round(told.wallSeconds / 60), "minute")} and ${plural(told.turns, "turn")}.`,
   ].join("\n\n");
+}
+
+const READINGS = new Map(
+  Object.entries({
+    step: "a step",
+    "no-step": "no step",
+    regressed: "no step: it lost more than it won on tasks earlier comparisons had used up",
+    narrow: "no step yet: every task it won or lost was of one kind",
+    "below-starter": "no step: it did not hold against the starting harness of the campaign",
+    "starter-unread": "a step, not yet read against the starting harness of the campaign",
+  }),
+);
+
+const ENDINGS = new Map<string, string>(
+  Object.entries({
+    finished: "ended at its finish",
+    wall: "ended at its time limit",
+    turns: "ended at its turn limit",
+    crashed: "crashed: its conversation was lost to a provider or host error",
+    killed: "was cut when the run stopped, so only its notes and the harness above remain",
+    stopped: "was stopped as the campaign's run ended",
+  } satisfies Record<Built["ended"], string>),
+);
+
+const STANDINGS = {
+  "passed-once": "open: passed once",
+  repaired: "repaired",
+  "failing-again": "failing again",
+} as const;
+
+export function formatPracticeFailures(
+  fails: readonly PracticeFail[],
+  tasks: ReadonlyMap<string, string>,
+): string[] {
+  return fails.flatMap((fail) => {
+    const task = tasks.get(fail.task);
+    if (task === undefined) return [];
+    const standing =
+      fail.standing === "open" ? "open" : `${STANDINGS[fail.standing]} under harness ${short(fail.under)}`;
+    return [
+      `- ${fail.solve}, ${task}, harness ${short(fail.harness)}: fail${fail.kind === null ? "" : ` (${fail.kind})`}; ${standing}.`,
+    ];
+  });
+}
+
+export function formatComparisonHistory(steps: readonly Handover[]): string[] {
+  return steps.flatMap((step) => {
+    const reading =
+      step.step === "comparison" && step.tally !== null ? READINGS.get(step.reading ?? "") : undefined;
+    if (step.step !== "comparison" || step.tally === null || reading === undefined) return [];
+    const { wins, losses, ties } = step.tally;
+    const tasks = plural(wins + losses + ties, "task");
+    const held =
+      step.modelTurns === null
+        ? ""
+        : `, each solve held to ${plural(step.modelTurns, "turn")} of the solver's`;
+    const valid =
+      step.valid === null ? null : { fresh: validTotals(step.valid.fresh), old: validTotals(step.valid.old) };
+    const carried =
+      step.carried === null
+        ? []
+        : (["validity", "code", "judge"] as const).flatMap((by) => {
+            const [w, l] = step.carried?.[by] ?? [0, 0];
+            return w > 0 || l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
+          });
+    const fails = Object.entries(step.candidateFails)
+      .toSorted(([a], [b]) => a.localeCompare(b))
+      .map(([kind, count]) => `${String(count)} ${kind}`);
+    return [
+      [
+        `- Harness ${short(step.fresh)} against harness ${short(step.old)}, one comparison over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied, which reads ${reading}.`,
+        step.validity !== null &&
+          `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
+        valid !== null &&
+          valid.fresh.total > 0 &&
+          valid.old.total > 0 &&
+          `Valid solves: candidate ${String(valid.fresh.passed)}/${String(valid.fresh.total)} vs reference ${String(valid.old.passed)}/${String(valid.old.total)}.`,
+        step.repeat !== null &&
+          step.repeat.tasks > 0 &&
+          step.tasks > 0 &&
+          `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
+        carried.length > 0 && `Carried by: ${carried.join(", ")}.`,
+        fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
+        step.means !== null &&
+          `Mean solve: $${step.means.fresh.billed.toFixed(2)} / ${step.means.fresh.turns.toFixed(1)} turns vs reference $${step.means.old.billed.toFixed(2)} / ${step.means.old.turns.toFixed(1)} turns.`,
+      ]
+        .filter(Boolean)
+        .join(" "),
+    ];
+  });
+}
+
+export function formatSessionStart({ steps, reference }: Campaign, digest: string, id: string): string {
+  const builders = steps.flatMap((step) => (step.step === "builder" && step.id !== id ? [step] : []));
+  const left = builders.findLast(({ harness, changed }) => changed && harness === digest);
+  const named = digest === reference ? ", now the reference harness" : "";
+  const origin =
+    left === undefined
+      ? named ||
+        ", which no Builder session of this campaign left: the Starter Built Harness unless the operator named another"
+      : `, which session ${left.id} left${named}`;
+  const last = builders.at(-1);
+  const ended = last?.ended == null ? "has no ending on record" : (ENDINGS.get(last.ended) ?? last.ended);
+  return [
+    `You start from harness ${short(digest)}${origin}.`,
+    reference !== null && reference !== digest && `The reference harness is harness ${short(reference)}.`,
+    last !== undefined && `The last Builder session, ${last.id}, ${ended}.`,
+    last !== undefined &&
+      last.unfinished !== null &&
+      last.unfinished !== digest &&
+      `Its unfinished tree is in kept/${short(last.unfinished)}/.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

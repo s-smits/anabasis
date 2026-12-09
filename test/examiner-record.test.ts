@@ -718,6 +718,8 @@ describe("a task the reference passed every attempt on", () => {
         family: "fixture",
         state: "held",
         outcome: "Not yet compared",
+        feasible: true,
+        saturated: false,
         turns: [],
         measures: [],
         bestAuthor: null,

@@ -37,8 +37,7 @@ import { degradationLines } from "#tools/runs/alerts.ts";
 import { hostOf } from "#tools/runs/manage.ts";
 import { receipts } from "#tools/runs/receipt.ts";
 import { atCommit, CLI, logEvents, readNamed } from "#tools/runs/registry.ts";
-import { callRows } from "./calls.ts";
-import { climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
+import { callRows, climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
 import { draftRows } from "./drafted.ts";
 import { indexOf } from "./folds.ts";
@@ -112,7 +111,6 @@ const EXAMINED = "exam.finished";
 const STARTED = "comparison.started";
 const BUILT = "build.finished";
 const FROZEN = "contract.frozen";
-const EVERY_CALL = { harness: null, program: null, command: null, output: null };
 
 /** `reader`, run for the pulse too once an event of `kinds` lies past what it last read. */
 const at = <Each extends Reader>(reader: Each, kinds: readonly EventKind[], gist?: RegExp): Each => ({
@@ -429,7 +427,7 @@ export const READERS: readonly Reader[] = [
   {
     name: "calls",
     answers: "per harness, side and program: calling solves, calls, errors and non-zero exits",
-    read: ({ events }) => callRows(events, EVERY_CALL),
+    read: ({ events }) => callRows(events),
   },
   at(
     {

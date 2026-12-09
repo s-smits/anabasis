@@ -45,12 +45,6 @@ interface WrittenFile {
   readonly executable: boolean;
 }
 
-export interface HarnessSize {
-  readonly guide: number;
-  readonly files: number;
-  readonly lines: number;
-}
-
 interface QuotedSpan {
   readonly path: string;
   readonly line: number;
@@ -65,8 +59,7 @@ interface TaskStrings {
 
 type MetadataMarks = ReadonlyMap<string, { readonly site: string; readonly name: string }>;
 
-export const nonblank = (body: string): number =>
-  body.split("\n").filter((line) => line.trim() !== "").length;
+const nonblank = (body: string): number => body.split("\n").filter((line) => line.trim() !== "").length;
 
 function resolved(path: string): string {
   const kept: string[] = [];
@@ -458,9 +451,7 @@ export function namedTasks(
 }
 
 const LEAK_MIN_TOKEN = 6;
-const LEAK_RARE = 2;
 const LEAK_PREFIX_CHARS = 8;
-const LEAK_WORD = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
 const LEAK_IDENTIFIER = /\d|[_.:]|^.+\p{Lu}/u;
 const LEAK_HEX = /^[0-9a-f]{8,64}$/;
 
@@ -489,7 +480,7 @@ function buildLeakIndex(
   const wantedSpans = new Set<string>();
   const unique = new Set(harnesses.flatMap(({ entries }) => entries.map(([, whole]) => whole)));
   for (const whole of unique) {
-    for (const word of whole.match(LEAK_WORD) ?? []) {
+    for (const word of whole.match(TOKEN_RE) ?? []) {
       if ((word.length >= LEAK_MIN_TOKEN && LEAK_IDENTIFIER.test(word)) || LEAK_HEX.test(word)) {
         wantedWords.add(word);
       }
@@ -523,7 +514,7 @@ function buildLeakIndex(
     if (!hasKept) continue;
     const strings = stringsIn(publicInput);
     inputs.push({ name, strings });
-    for (const word of strings.flatMap((t) => t.match(LEAK_WORD) ?? []).filter((w) => scanWords.has(w))) {
+    for (const word of strings.flatMap((t) => t.match(TOKEN_RE) ?? []).filter((w) => scanWords.has(w))) {
       publics.set(word, (publics.get(word) ?? new Set()).add(name));
     }
   }
@@ -531,7 +522,7 @@ function buildLeakIndex(
     if (
       !tokens.has(word) &&
       word.length >= LEAK_MIN_TOKEN &&
-      holders.size <= LEAK_RARE &&
+      holders.size <= RARE_TASKS &&
       LEAK_IDENTIFIER.test(word)
     ) {
       for (const task of holders) add("public", word, task);
@@ -568,7 +559,7 @@ export function scanTaskLeaks(
   const scanOne = (whole: string): Omit<TaskLeakHit, "path">[] => {
     const hits = whole.split("\n").flatMap((text, at): Omit<TaskLeakHit, "path">[] => {
       const line = at + 1;
-      const words = [...new Set(text.match(LEAK_WORD))].flatMap((word): Omit<TaskLeakHit, "path">[] => {
+      const words = [...new Set(text.match(TOKEN_RE))].flatMap((word): Omit<TaskLeakHit, "path">[] => {
         const token = index.tokens.get(word);
         const named = LEAK_HEX.test(word)
           ? (index.byPrefix.get(word.slice(0, LEAK_PREFIX_CHARS)) ?? []).filter(([v]) => v.startsWith(word))

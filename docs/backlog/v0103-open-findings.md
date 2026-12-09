@@ -198,7 +198,7 @@ spend. These are what they left.
     (plausible, `tools/runtime/landing.ts:32`), the same record row 31 names. Settled by a lock
     file naming the pid of a live unrelated process.
 41. **The investigation readers keep their own fold of a solve's side** (confirmed, low:
-    `sidesOf`, `tools/wri/calls.ts:79`, and `sideOf`, `tools/wri/rejections.ts:72`, beside
+    `sidesOf`, `cf42f9ea2:tools/wri/calls.ts:79`, and `sideOf`, `tools/wri/rejections.ts:72`, beside
     `Solve.role` in `tools/wri/folds.ts`), and the two disagree on a solve whose harness the log
     names twice. One reader through `role` would leave one answer.
 42. **Two pause commits sit in the comparison pull request**: "Refuse a pause point that joins

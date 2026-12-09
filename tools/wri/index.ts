@@ -1,10 +1,7 @@
-/**
- * One page over every whole-run investigation (`wri.ts index`): one row a folder, newest first,
- * then each campaign group's investigations in time order, so a domain's binding constraints show
- * side by side.
- */
 import { campaignName } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/print.ts";
+import { epochsOf } from "#src/campaign/climb.ts";
+import { endingOf } from "#src/kernel/reports.ts";
 import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
@@ -13,65 +10,11 @@ import { basename, join } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural, textOr } from "#src/meta/text.ts";
-import { epochsOf } from "#src/campaign/climb.ts";
-import { endingOf } from "#src/kernel/reports.ts";
 import { isCampaign, logEvents, packOf, type Run } from "../runs/registry.ts";
-import {
-  forkOf,
-  launchForks,
-  ledgerFiles,
-  carryOf,
-  normalizeOutcome,
-  OUTCOMES,
-  outcomesOf,
-  pullOf,
-  requiredIds,
-  sectionOf as linesUnder,
-  tablesOf,
-  VERDICTS,
-  WRI,
-} from "./findings.ts";
+import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
 
-type Counts = Readonly<Record<string, number>>;
-
-type Parsed = "whole" | "part" | "unread" | "absent" | "lanes";
-
-interface Lanes {
-  readonly found: number;
-  readonly none: number;
-  readonly unread: number;
-  readonly other: number;
-}
-
-interface Ledger {
-  readonly folder: string;
-  readonly words: ReadonlySet<string>;
-  readonly row: readonly string[];
-}
-
-interface Entry {
-  readonly folder: string;
-  readonly date: string | null;
-  readonly campaigns: readonly string[];
-  readonly summary: string | null;
-  readonly constraint: string | null;
-  readonly findings: Counts | null;
-  readonly vetting: Counts | null;
-  readonly lanes: Lanes | null;
-  readonly files: readonly string[];
-  readonly parsed: Parsed;
-  readonly pull: number | null;
-}
-
-interface PerRun {
-  readonly name: string;
-  readonly files: Partial<Record<(typeof PER_RUN)[number], string>>;
-  readonly conflicts: readonly string[];
-}
-
-/** Summary of one stored WRI synthesis mapped to a campaign, for cross-version backtracking. */
 export interface SynthesisRef {
   readonly folder: string;
   readonly date: string | null;
@@ -79,531 +22,272 @@ export interface SynthesisRef {
   readonly constraint: string | null;
 }
 
-interface Beyond {
-  readonly notes: string;
-  readonly runs: readonly Run[];
-  readonly now: number;
-}
-
 export const SYNTHESIS = "synthesis.md";
-/** What stands in for a synthesis in folders older than the template, best first. */
-const STAND_INS = [/^ab-synthesis\.md$/u, /^review.*\.md$/u];
-const LEDGERS: ReadonlySet<string> = new Set(["cycle.md", "predictions.md"]);
 export const VETTING = "vetting.md";
 export const REPORTS = "reports.md";
-/** The swarm manifest a verb writes into its folder for codex-gpt-swarm to launch. */
 export const LAUNCH = "launch.json";
 export const INVESTIGATION = "investigation.json";
 export const SHARED = "shared-instructions.md";
 export const OVERVIEW = "overview.md";
+
 const INDEX = "INDEX.md";
-/** The quoted sentence's length, so a constraint is named and no hidden value is carried whole. */
 const QUOTE = 300;
 const NAMES_SHOWN = 3;
-const PREDICTIONS = ["confirmed", "refuted", "not-observed", "held", "falsified", "unreached"] as const;
-const WORDS = new RegExp(`\\b(${[...VERDICTS, ...PREDICTIONS].join("|")})\\b`, "u");
-const PREDICTED = new RegExp(`\\b(${PREDICTIONS.join("|")})\\b`, "u");
-/** A ledger column resolving predictions (`verdict`, `resolution`, `outcome`, or outcome headers). */
-const RESOLVED = /^(verdict|resolution|outcome|confirmed, refuted|held, falsified)/u;
 const RECENT_DAYS = 14;
 const DATE = /(\d{4})-?(\d{2})-?(\d{2})/u;
-const PER_RUN = ["predictions", "outcomes", "still-missing"] as const;
-const PER_RUN_FILE = new RegExp(`^(?:${PER_RUN.join("|")})-(.+)\\.md$`, "u");
-const NO_FILES = "no per-run files";
-const PARSED_WORDS = {
-  whole: "read whole",
-  part: "read in part",
-  unread: "held, not read",
-  absent: "no synthesis or vetting",
-  lanes: "lanes collected, not synthesised",
-} as const satisfies Record<Parsed, string>;
+const STAND_INS = [/^synthesis\.md$/u, /^ab-synthesis\.md$/u, /^review.*\.md$/u];
+const WORDS = new RegExp(`\\b(${VERDICTS.join("|")})\\b`, "u");
 
 const textAt = (path: string): string | null => (existsSync(path) ? readFileSync(path, "utf8") : null);
+const isDir = (path: string): boolean => statSync(path).isDirectory();
+const dateOf = (name: string): string | null => {
+  const [, y, m, d] = DATE.exec(name) ?? [];
+  return y === undefined ? null : `${y}-${m ?? ""}-${d ?? ""}`;
+};
 
-function sectionOf(markdown: string, test: (heading: string) => boolean): string | null {
+function sectionMatch(markdown: string, test: (heading: string) => boolean): string | null {
   const lines = markdown.replaceAll(/<!--[\s\S]*?-->/gu, "").split("\n");
-  const from = lines.findIndex((line) => line.startsWith("## ") && test(line.slice(3)));
-  if (from === -1) return null;
+  const from = lines.findIndex((l) => l.startsWith("## ") && test(l.slice(3)));
+  if (from === -1) {
+    return null;
+  }
   const rest = lines.slice(from + 1);
-  const end = rest.findIndex((line) => line.startsWith("## "));
+  const end = rest.findIndex((l) => l.startsWith("## "));
   return (end === -1 ? rest : rest.slice(0, end)).join("\n");
 }
 
 function firstSentence(section: string): string | null {
-  const paragraph = section
+  const para = section
     .split(/\n\s*\n/u)
-    .map((each) => each.trim())
-    .find((each) => each !== "" && !/^(#|\||```|>)/u.test(each));
-  if (paragraph === undefined) return null;
-  const line = paragraph.replaceAll(/\s+/gu, " ");
-  // A sentence ends at its stop and any closing marks after it: `**Supply held.** Next` ends at `**`.
+    .map((s) => s.trim())
+    .find((s) => s !== "" && !/^(#|\||```|>)/u.test(s));
+  if (para === undefined) {
+    return null;
+  }
+  const line = para.replaceAll(/\s+/gu, " ");
   const sentence = /^.*?[.!?][*`"')\]]*(?=\s+[A-Z(`*"[]|$)/u.exec(line)?.[0] ?? line;
-  const cut = sentence.length > QUOTE ? `${sentence.slice(0, QUOTE).trimEnd()}…` : sentence;
-  return cut.replaceAll("|", String.raw`\|`);
+  return (sentence.length > QUOTE ? `${sentence.slice(0, QUOTE).trimEnd()}…` : sentence).replaceAll(
+    "|",
+    String.raw`\|`,
+  );
 }
 
 function campaignsOf(dir: string): string[] {
   const json = textAt(join(dir, INVESTIGATION));
   const read = asRecord(json === null ? null : capturedJsonParse(json));
-  const listed = [read?.logs, read?.peers].flatMap((each) => (Array.isArray(each) ? each : []));
+  const listed = [read?.logs, read?.peers].flatMap((e) => (Array.isArray(e) ? e : []));
   return [...new Set([read?.log, ...listed].filter(isString).map(campaignName))];
 }
 
-function findingsOf(synthesis: string): Counts | null {
-  const section = sectionOf(synthesis, (heading) => heading.startsWith("3.")) ?? "";
-  const table = tablesOf(section).find(({ header }) => header.includes("outcome"));
-  if (table === undefined) return null;
-  const column = table.header.indexOf("outcome");
-  return countBy(table.rows, (row) => /[a-z-]+/u.exec((row[column] ?? "").toLowerCase())?.[0] ?? "blank");
+function counted(counts: Readonly<Record<string, number>> | null): string {
+  const rows = Object.entries(counts ?? {});
+  return rows.length === 0
+    ? "none"
+    : rows
+        .toSorted(([a, x], [b, y]) => y - x || compareCodeUnits(a, b))
+        .map(([k, v]) => `${k} ${String(v)}`)
+        .join(", ");
 }
 
-function markedOf(text: string, header: RegExp, words: RegExp): string[] {
-  return tablesOf(text).flatMap(({ header: cells, rows }) => {
-    const column = cells.findIndex((cell) => header.test(cell));
-    if (column === -1) return [];
-    return rows.flatMap((row) => {
-      const match = words.exec((row[column] ?? "").toLowerCase())?.[1];
-      return match === undefined ? [] : [normalizeOutcome(match)];
-    });
-  });
-}
-
-const tallied = (words: readonly string[]): Counts | null =>
-  words.length === 0 ? null : countBy(words, (word) => word);
-
-/** The lanes `collect` listed (`reportIndex`): with findings, read with none, left unread (omitted,
- *  or not read, with no finding), and every other state, so that an unread lane does not count as
- *  one read with none. */
-function lanesOf(reports: string): Lanes | null {
-  const lines = reports.split("\n").filter((line) => line.startsWith("- lane "));
-  if (lines.length === 0) return null;
-  const count = (verdict: RegExp) => lines.filter((line) => verdict.test(line)).length;
-  const found = count(/: ok, [a-z ]+, [1-9]\d* findings?,/u);
-  const none = count(/: ok, no finding, 0 findings,/u);
-  const unread = count(/: ok, (omitted|could not read)[a-z ]*, 0 findings,/u);
-  return { found, none, unread, other: lines.length - found - none - unread };
-}
-
-function parsedOf(parts: readonly (boolean | null)[]): Parsed {
-  const held = parts.filter((part) => part !== null);
-  if (held.length === 0) return "absent";
-  const read = held.filter(Boolean).length;
-  if (read === held.length) return "whole";
-  return read === 0 ? "unread" : "part";
-}
-
-const dateOf = (name: string): string | null => {
-  const [, year, month, day] = DATE.exec(name) ?? [];
-  return year === undefined ? null : `${year}-${month ?? ""}-${day ?? ""}`;
-};
-
-const isDirectory = (path: string): boolean => statSync(path).isDirectory();
-
-/** A subfolder other than `lanes` is counted and never read, since a labels folder holds hidden values. */
-function entryOf(root: string, folder: string): Entry {
+function entryOf(root: string, folder: string) {
   const dir = join(root, folder);
-  const names = readdirSync(dir).toSorted((one, other) =>
-    compareCodeUnits(basename(other, ".md"), basename(one, ".md")),
-  );
-  const summary = [/^synthesis\.md$/u, ...STAND_INS].flatMap(
-    (test) => names.find((name) => test.test(name)) ?? [],
-  )[0];
-  const [synthesis = null, vetting = null, reports = null] = [summary, VETTING, REPORTS].map((file) =>
-    file === undefined ? null : textAt(join(dir, file)),
-  );
-  const section =
-    synthesis === null ? null : sectionOf(synthesis, (heading) => /binding constraint/iu.test(heading));
+  const names = readdirSync(dir).toSorted((a, b) => compareCodeUnits(basename(b, ".md"), basename(a, ".md")));
+  const summary = STAND_INS.flatMap((re) => names.find((n) => re.test(n)) ?? [])[0] ?? null;
+  const [synthesis, vetting, reports] = [
+    summary === null ? null : textAt(join(dir, summary)),
+    textAt(join(dir, VETTING)),
+    textAt(join(dir, REPORTS)),
+  ];
+  const binding = synthesis === null ? null : sectionMatch(synthesis, (h) => /binding constraint/iu.test(h));
   const title = summary === SYNTHESIS ? undefined : /^# (.+)$/mu.exec(synthesis ?? "")?.[1];
-  const standIn = title === undefined ? null : `title: ${firstSentence(title) ?? ""}`;
-  const constraint = section === null ? standIn : firstSentence(section);
-  const findings = synthesis === null ? null : findingsOf(synthesis);
+  const constraint =
+    binding === null
+      ? title === undefined
+        ? null
+        : `title: ${firstSentence(title) ?? ""}`
+      : firstSentence(binding);
+  const table3 =
+    synthesis === null
+      ? undefined
+      : tablesOf(sectionMatch(synthesis, (h) => h.startsWith("3.")) ?? "").find(({ header }) =>
+          header.includes("outcome"),
+        );
+  const findings =
+    table3 === undefined
+      ? null
+      : countBy(
+          table3.rows,
+          (r) => /[a-z-]+/u.exec((r[table3.header.indexOf("outcome")] ?? "").toLowerCase())?.[0] ?? "blank",
+        );
+  const vetWords =
+    vetting === null
+      ? []
+      : tablesOf(vetting).flatMap(({ header, rows }) => {
+          const col = header.findIndex((c) => /^(verdict|resolution)\b/u.test(c));
+          return col === -1 ? [] : rows.flatMap((r) => WORDS.exec((r[col] ?? "").toLowerCase())?.[1] ?? []);
+        });
+  const laneLines = (reports ?? "").split("\n").filter((l) => l.startsWith("- lane "));
   const lanesDir = join(dir, "lanes");
-  const reportFiles = existsSync(lanesDir)
-    ? readdirSync(lanesDir).filter((file) => file.endsWith("-report.md")).length
-    : 0;
-  const subfolders = names.filter((name) => name !== "lanes" && isDirectory(join(dir, name))).length;
-  const read = vetting === null ? null : tallied(markedOf(vetting, /^(verdict|resolution)\b/u, WORDS));
-  const lanes = reports === null ? null : lanesOf(reports);
-  const laneCount = lanes === null ? reportFiles : lanes.found + lanes.none + lanes.unread + lanes.other;
+  const laneCount =
+    laneLines.length > 0
+      ? laneLines.length
+      : existsSync(lanesDir)
+        ? readdirSync(lanesDir).filter((f) => f.endsWith("-report.md")).length
+        : 0;
+  const files = [
+    ...(summary === null ? [] : [basename(summary, ".md")]),
+    ...(vetting === null ? [] : ["vetting"]),
+    ...(reports === null ? [] : ["reports"]),
+    ...(laneCount === 0 ? [] : [plural(laneCount, "lane")]),
+  ];
+  const parsed =
+    synthesis === null && vetting === null
+      ? reports === null
+        ? "no synthesis or vetting"
+        : "lanes collected, not synthesised"
+      : constraint !== null && (vetting === null || vetWords.length > 0)
+        ? "read whole"
+        : "read in part";
   return {
     folder,
     date: dateOf(folder),
     campaigns: campaignsOf(dir),
-    summary: summary ?? null,
+    summary,
     constraint,
     findings,
-    vetting: read,
-    lanes,
-    files: [
-      ...(summary === undefined ? [] : [basename(summary, ".md")]),
-      ...(vetting === null ? [] : ["vetting"]),
-      ...(reports === null ? [] : ["reports"]),
-      ...(laneCount === 0 ? [] : [plural(laneCount, "lane")]),
-      ...(subfolders === 0 ? [] : [plural(subfolders, "other subfolder")]),
-    ],
-    parsed:
-      synthesis === null && vetting === null && reports !== null
-        ? "lanes"
-        : parsedOf([
-            synthesis === null ? null : constraint !== null,
-            synthesis === null ? null : findings !== null,
-            vetting === null ? null : read !== null,
-          ]),
-    pull: pullOf(textAt(join(dir, "plan.md")) ?? ""),
+    vetting: vetWords.length === 0 ? null : countBy(vetWords, (w) => w),
+    files,
+    parsed,
   };
 }
 
-function counted(counts: Counts | null, names?: readonly string[]): string {
-  const rows = Object.entries(counts ?? {}).filter(([name]) => names?.includes(name) ?? true);
-  if (rows.length === 0) return "none";
-  return rows
-    .toSorted(([one, a], [other, b]) => b - a || compareCodeUnits(one, other))
-    .map(([name, count]) => `${name} ${String(count)}`)
-    .join(", ");
-}
-
-function campaignsText(campaigns: readonly string[]): string {
-  if (campaigns.length === 0) return "none named";
-  const groups = Object.groupBy(campaigns, packOf);
-  return Object.entries(groups)
-    .map(([group, names = []]) => {
-      const shown = names.slice(0, NAMES_SHOWN).map((name) => `\`${name}\``);
-      const more = names.length > NAMES_SHOWN ? ` +${String(names.length - NAMES_SHOWN)}` : "";
-      return `${group}: ${shown.join(", ")}${more}`;
-    })
-    .join("; ");
-}
-
-function constraintText({ constraint, summary }: Entry): string {
-  if (constraint !== null) return constraint;
-  return summary === null ? "no synthesis" : "no binding constraint section";
-}
-
-function rowOf(entry: Entry): string[] {
-  const vetted =
-    entry.vetting === null
-      ? "none"
-      : `${counted(entry.vetting, VERDICTS)}; predictions ${counted(entry.vetting, PREDICTIONS)}`;
-  return [
-    entry.date ?? "undated",
-    `\`${entry.folder}\``,
-    campaignsText(entry.campaigns),
-    constraintText(entry),
-    counted(entry.findings),
-    vetted,
-    `${textOr(entry.files.join(", "), "notes only")}; ${PARSED_WORDS[entry.parsed]}`,
-  ];
-}
-
-function groupsText(entries: readonly Entry[]): string {
-  const byGroup = new Map<string, Entry[]>();
-  for (const entry of entries.toReversed()) {
-    for (const group of new Set(entry.campaigns.map(packOf))) {
-      byGroup.set(group, [...(byGroup.get(group) ?? []), entry]);
-    }
-  }
-  return [...byGroup.entries()]
-    .toSorted(([one], [other]) => compareCodeUnits(one, other))
-    .map(([group, held]) => {
-      const lines = held.map((entry) => {
-        const { lanes } = entry;
-        const unread = (lanes?.unread ?? 0) > 0 ? `, ${String(lanes?.unread)} unread` : "";
-        const other = (lanes?.other ?? 0) > 0 ? `, ${String(lanes?.other)} missing or invalid` : "";
-        const read =
-          lanes === null
-            ? "no lane index"
-            : `lanes: ${String(lanes.found)} with findings, ${String(lanes.none)} with none${unread}${other}`;
-        return `- ${entry.date ?? "undated"} \`${entry.folder}\`: ${constraintText(entry)} (${read})`;
-      });
-      return `### ${group} (${plural(held.length, "investigation")})\n\n${lines.join("\n")}`;
-    })
-    .join("\n\n");
-}
-
-function ledgersIn(dir: string, where: string): Ledger[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir).flatMap((folder) => {
-    const path = join(dir, folder);
-    const files = isDirectory(path)
-      ? readdirSync(path)
-          .filter((name) => LEDGERS.has(name.toLowerCase()))
-          .toSorted(compareCodeUnits)
-      : [];
-    if (files.length === 0) return [];
-    const texts = files.map((file) => readFileSync(join(path, file), "utf8"));
-    const marks = texts.flatMap((text) => markedOf(text, RESOLVED, PREDICTED));
-    return [
-      {
-        folder,
-        // A name may hold a dot (`DeepSeek-V4.1`); a sentence's stop after one is no part of it.
-        words: new Set(
-          texts.flatMap((text) => text.split(/[^\w.-]+/u).map((word) => word.replace(/\.+$/u, ""))),
-        ),
-        row: [dateOf(folder) ?? "undated", `\`${folder}\``, where, files.join(", "), counted(tallied(marks))],
-      },
-    ];
-  });
-}
-
-function folderList(folders: readonly string[]): string {
-  const shown = folders.slice(0, NAMES_SHOWN).map((folder) => `\`${folder}\``);
-  const more = folders.length > NAMES_SHOWN ? [`+${String(folders.length - NAMES_SHOWN)}`] : [];
-  return textOr([...shown, ...more].join(", "), "none");
-}
-
-function movedRows(
-  runs: readonly Run[],
-  entries: readonly Entry[],
-  ledgers: readonly Ledger[],
-  now: number,
-): string[][] {
-  const since = now - RECENT_DAYS * DAY_MS;
-  const rows = runs.flatMap((run) => {
-    const moved = statSync(run.path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-    if (!isCampaign(run) || run.seed === true || moved < since) return [];
-    const where =
-      run.archived === undefined ? `worktree \`${basename(run.tree)}\`` : `archive, ${run.archived}`;
-    const head = [`\`${run.name}\``, where];
-    const tail = [
-      folderList(entries.filter(({ campaigns }) => campaigns.includes(run.name)).map(({ folder }) => folder)),
-      folderList(ledgers.filter(({ words }) => words.has(run.name)).map(({ folder }) => folder)),
-    ];
-    let events;
-    try {
-      events = logEvents(run.path);
-    } catch {
-      return [["unreadable", ...head, "unreadable log", "unknown", ...tail]];
-    }
-    const last = events.at(-1);
-    if (last === undefined || Date.parse(last.at) < since) return [];
-    const epochs = epochsOf(events);
-    const promoted = epochs.filter(({ promoted: harness }) => harness !== null).length;
-    const confirmed = epochs.filter(({ confirmed: read }) => read === true).length;
-    const ending = endingOf(events) ?? "no ending";
-    return [
-      [last.at.slice(0, 10), ...head, ending, `${String(promoted)}, ${String(confirmed)} confirmed`, ...tail],
-    ];
-  });
-  return rows.toSorted(
-    ([one = "", a = ""], [other = "", b = ""]) => compareCodeUnits(other, one) || compareCodeUnits(a, b),
-  );
-}
-
-function perRunOf(root: string, dirs: readonly string[], run: string): PerRun {
-  const files: PerRun["files"] = {};
-  const conflicts: string[] = [];
-  for (const kind of PER_RUN) {
-    const file = `${kind}-${run}.md`;
-    const held = [...new Set(dirs.flatMap((dir) => ledgerFiles(root, dir, file)))];
-    if (held.length > 1) conflicts.push(`${file} in ${String(held.length)} folders`);
-    else if (held[0] !== undefined) files[kind] = readFileSync(held[0], "utf8");
-  }
-  return { name: run, files, conflicts };
-}
-
-function opposedOf(text: string): number | null {
-  const lines = linesUnder(text, "Intentionally opposed")?.filter((line) => /^\S/u.test(line));
-  if (lines === undefined) return null;
-  const items = lines.filter((line) => /^(?:[-*]|\d+\.)\s/u.test(line));
-  return items.length > 0
-    ? items.length
-    : lines.filter((line) => line.trim().toLowerCase() !== "none").length;
-}
-
-function carriedOf(fork: PerRun, parents: readonly (PerRun & { readonly plan: string })[]): string {
-  if (parents.every(({ files }) => files.predictions === undefined)) return "parents: no per-run files";
-  const { owed, missing } = carryOf(
-    fork.files.predictions ?? "",
-    parents.map(({ name, files, plan }) => ({
-      name,
-      predictions: files.predictions ?? "",
-      outcomes: files.outcomes ?? "",
-      plan,
-    })),
-  );
-  if (linesUnder(fork.files.predictions ?? "", "Carried") === null) {
-    return `no Carried section, ${plural(owed.length, "owed item")}`;
-  }
-  const named = `${String(owed.length - missing.length)} of ${String(owed.length)} carried`;
-  return missing.length === 0 ? named : `${named}, missing ${missing.join(", ")}`;
-}
-
-function pullRows(root: string, entries: readonly Entry[], known: readonly string[]): string[][] {
-  const pulls = [
-    ...new Set([
-      ...entries.flatMap(({ pull }) => pull ?? []),
-      ...known.flatMap((name) => forkOf(name) ?? []),
-    ]),
-  ];
-  return pulls
-    .toSorted((one, other) => other - one)
-    .map((pull) => {
-      const planned = entries.filter((entry) => entry.pull === pull);
-      const dirs = [root, ...planned.map(({ folder }) => join(root, folder))];
-      const parents = planned.flatMap(({ folder, campaigns }) => {
-        const plan = textAt(join(root, folder, "plan.md")) ?? "";
-        return campaigns.map((run) => ({ ...perRunOf(root, [root, join(root, folder)], run), plan }));
-      });
-      // A fork at a child of the pull request is named by its iteration's `launch` deviation
-      // (`madeBy`).
-      const deviated = planned.flatMap(({ folder }) =>
-        launchForks(textAt(join(root, folder, "deviations.md")) ?? ""),
-      );
-      const forks = [...new Set([...known.filter((name) => forkOf(name) === pull), ...deviated])]
-        .toSorted(compareCodeUnits)
-        .map((name) => perRunOf(root, dirs, name));
-      const held = forks.filter(({ files, conflicts }) => Object.keys(files).length + conflicts.length > 0);
-      const forkCell = forks.map(({ name, files, conflicts }) => {
-        const note = Object.keys(files).length + conflicts.length === 0 ? ` (${NO_FILES})` : "";
-        return `\`${name}\`${note}${conflicts.map((each) => ` (${each})`).join("")}`;
-      });
-      const head = [
-        `#${String(pull)}`,
-        folderList(planned.map(({ folder }) => folder)),
-        textOr(forkCell.join(", "), "none"),
-      ];
-      if (held.length === 0) return [...head, NO_FILES, NO_FILES, NO_FILES, NO_FILES];
-      const outcomes = held.flatMap(({ files }) => [...outcomesOf(files.outcomes ?? "").values()]);
-      // What a fork leaves out on purpose is the plan's of the iteration that read it; a
-      // `still-missing-<run>.md` in an older folder holds it instead.
-      const opposed = held.map(({ name, files }) => {
-        const plan = entries
-          .filter(({ campaigns }) => campaigns.includes(name))
-          .map(({ folder }) => textAt(join(root, folder, "plan.md")) ?? "")
-          .find((text) => linesUnder(text, "Intentionally opposed") !== null);
-        const text = files["still-missing"] ?? plan;
-        return text === undefined ? null : opposedOf(text);
-      });
-      const unwritten = opposed.filter((count) => count === null).length;
-      return [
-        ...head,
-        OUTCOMES.map((word) => `${word} ${String(outcomes.filter((each) => each === word).length)}`).join(
-          ", ",
-        ),
-        textOr(
-          held
-            .flatMap(({ name, files: { predictions = "", outcomes: resolved = "" } }) => {
-              const outcome = outcomesOf(resolved);
-              return requiredIds(predictions)
-                .filter((id) => !outcome.has(id))
-                .map((id) => `${name}:${id}`);
-            })
-            .join(", "),
-          "none",
-        ),
-        `${String(opposed.reduce<number>((sum, count) => sum + (count ?? 0), 0))}${unwritten > 0 ? `; ${String(unwritten)} without the section` : ""}`,
-        held.map((fork) => `${fork.name}: ${carriedOf(fork, parents)}`).join("; "),
-      ];
-    });
-}
-
-/** Maps each campaign name to its newest stored synthesis under `root` (folder, file, and
- *  one-line binding constraint), reusing `entryOf` without duplicating markdown scans. */
 export function synthesesByCampaign(root: string): Map<string, SynthesisRef> {
   const found = new Map<string, SynthesisRef>();
-  if (!existsSync(root)) return found;
-  const folders = readdirSync(root)
-    .filter((name) => !name.startsWith(".") && isDirectory(join(root, name)))
-    .toSorted((one, other) => compareCodeUnits(other, one));
-  for (const folder of folders) {
-    const entry = entryOf(root, folder);
-    if (entry.summary === null) continue;
-    for (const campaign of entry.campaigns) {
-      if (!found.has(campaign)) {
-        found.set(campaign, {
-          folder: entry.folder,
-          date: entry.date,
-          summary: entry.summary,
-          constraint: entry.constraint,
-        });
+  if (!existsSync(root)) {
+    return found;
+  }
+  for (const folder of readdirSync(root)
+    .filter((n) => !n.startsWith(".") && isDir(join(root, n)))
+    .toSorted((a, b) => compareCodeUnits(b, a))) {
+    const e = entryOf(root, folder);
+    if (e.summary === null) {
+      continue;
+    }
+    for (const c of e.campaigns) {
+      if (!found.has(c)) {
+        found.set(c, { folder: e.folder, date: e.date, summary: e.summary, constraint: e.constraint });
       }
     }
   }
   return found;
 }
 
-export function investigationIndex(root: string, { notes, runs, now }: Beyond) {
-  const names = readdirSync(root).filter((name) => name !== INDEX);
-  const folders = names.filter((name) => isDirectory(join(root, name)));
-  const loose = names.filter((name) => !folders.includes(name));
+export function investigationIndex(
+  root: string,
+  { runs, now }: { readonly runs: readonly Run[]; readonly now: number },
+) {
+  const folders = readdirSync(root).filter((n) => n !== INDEX && isDir(join(root, n)));
   const entries = folders
-    .map((folder) => entryOf(root, folder))
-    .toSorted(
-      (one, other) =>
-        compareCodeUnits(other.date ?? "", one.date ?? "") || compareCodeUnits(other.folder, one.folder),
-    );
-  const parsed = countBy(entries, ({ parsed: each }) => PARSED_WORDS[each]);
-  const ledgers = [...ledgersIn(root, "`.ana/wri`"), ...ledgersIn(notes, "`notes`")].toSorted(
-    ({ row: [one = ""] }, { row: [other = ""] }) => compareCodeUnits(other, one),
-  );
-  const moved = movedRows(runs, entries, ledgers, now);
-  const known = [
-    ...runs.filter(isCampaign).map(({ name }) => name),
-    ...entries.flatMap(({ campaigns }) => campaigns),
-    ...readdirSync(root)
-      .filter((entry) => /-cycle-/u.test(entry) && isDirectory(join(root, entry)))
-      .flatMap((entry) =>
-        readdirSync(join(root, entry)).flatMap((file) => PER_RUN_FILE.exec(file)?.[1] ?? []),
-      ),
-  ];
-  const pulls = pullRows(root, entries, known);
+    .map((f) => entryOf(root, f))
+    .toSorted((a, b) => compareCodeUnits(b.date ?? "", a.date ?? "") || compareCodeUnits(b.folder, a.folder));
+  const parsed = countBy(entries, ({ parsed: p }) => p);
+  const formatCampaigns = (campaigns: readonly string[]) =>
+    campaigns.length === 0
+      ? "none named"
+      : Object.entries(Object.groupBy(campaigns, packOf))
+          .map(
+            ([g, ns = []]) =>
+              `${g}: ${ns
+                .slice(0, NAMES_SHOWN)
+                .map((n) => `\`${n}\``)
+                .join(", ")}${ns.length > NAMES_SHOWN ? ` +${String(ns.length - NAMES_SHOWN)}` : ""}`,
+          )
+          .join("; ");
+  const constraintOf = (e: ReturnType<typeof entryOf>) =>
+    e.constraint ?? (e.summary === null ? "no synthesis" : "no binding constraint section");
+  const byGroup = new Map<string, ReturnType<typeof entryOf>[]>();
+  for (const e of entries.toReversed()) {
+    for (const g of new Set(e.campaigns.map(packOf))) {
+      byGroup.set(g, [...(byGroup.get(g) ?? []), e]);
+    }
+  }
+  const since = now - RECENT_DAYS * DAY_MS;
+  const moved = runs
+    .flatMap((run) => {
+      if (
+        !isCampaign(run) ||
+        run.seed === true ||
+        (statSync(run.path, { throwIfNoEntry: false })?.mtimeMs ?? 0) < since
+      ) {
+        return [];
+      }
+      const where =
+        run.archived === undefined ? `worktree \`${basename(run.tree)}\`` : `archive, ${run.archived}`;
+      const invs = entries
+        .filter(({ campaigns }) => campaigns.includes(run.name))
+        .map(({ folder }) => `\`${folder}\``);
+      try {
+        const events = logEvents(run.path);
+        const last = events.at(-1);
+        if (last === undefined || Date.parse(last.at) < since) {
+          return [];
+        }
+        const epochs = epochsOf(events);
+        return [
+          [
+            last.at.slice(0, 10),
+            `\`${run.name}\``,
+            where,
+            endingOf(events) ?? "no ending",
+            `${String(epochs.filter((e) => e.promoted !== null).length)}, ${String(epochs.filter((e) => e.confirmed === true).length)} confirmed`,
+            textOr(invs.slice(0, NAMES_SHOWN).join(", "), "none"),
+          ],
+        ];
+      } catch {
+        return [
+          [
+            "unreadable",
+            `\`${run.name}\``,
+            where,
+            "unreadable log",
+            "unknown",
+            textOr(invs.slice(0, NAMES_SHOWN).join(", "), "none"),
+          ],
+        ];
+      }
+    })
+    .toSorted(([a = "", x = ""], [b = "", y = ""]) => compareCodeUnits(b, a) || compareCodeUnits(x, y));
   const text = [
     "# Whole-run investigations",
     "",
-    `Written by \`bun tools/wri/wri.ts index\` over \`${root}\`, whole each time: never edit it. It quotes each synthesis's binding constraint and so holds hidden values: keep it under \`.ana/\`, out of prompts and pull requests.`,
-    "",
-    `${plural(entries.length, "folder")}: ${counted(parsed)}.${loose.length > 0 ? ` Files at the root: ${loose.map((name) => `\`${name}\``).join(", ")}.` : ""}`,
+    `${plural(entries.length, "folder")}: ${counted(parsed)}.`,
     "",
     printed(
       ["date", "folder", "campaigns", "binding constraint", "findings by outcome", "vetting", "files"],
-      entries.map(rowOf),
+      entries.map((e) => [
+        e.date ?? "undated",
+        `\`${e.folder}\``,
+        formatCampaigns(e.campaigns),
+        constraintOf(e),
+        counted(e.findings),
+        counted(e.vetting),
+        `${textOr(e.files.join(", "), "notes only")}; ${e.parsed}`,
+      ]),
     ),
     "",
     "## By campaign group",
     "",
-    groupsText(entries),
-    "",
-    "## Cycles and ledgers",
-    "",
-    `${plural(ledgers.length, "folder")} under \`${root}\` and \`${notes}\` hold a cycle file or a prediction ledger. Predictions are counted from any table column headed verdict, resolution, outcome, or "confirmed, refuted, or not-observed" (including legacy "held, falsified, or unreached").`,
-    "",
-    printed(
-      ["date", "folder", "where", "files", "predictions"],
-      ledgers.map(({ row }) => row),
-    ),
+    ...[...byGroup.entries()]
+      .toSorted(([a], [b]) => compareCodeUnits(a, b))
+      .map(
+        ([g, list]) =>
+          `### ${g} (${plural(list.length, "investigation")})\n\n${list.map((e) => `- ${e.date ?? "undated"} \`${e.folder}\`: ${constraintOf(e)}`).join("\n")}`,
+      ),
     "",
     `## Runs of the last ${String(RECENT_DAYS)} days`,
     "",
-    `${plural(moved.length, "campaign")} took an event in the ${String(RECENT_DAYS)} days to ${new Date(now).toISOString().slice(0, 10)}. Read from this machine's worktrees and its archive alone, with no network: a peer's campaign shows as far as the last gather copied it. Seeds are left out. Promotions and their confirmations come from \`epochsOf\`; a ledger is listed where its files name the campaign whole.`,
-    "",
-    printed(["last event", "campaign", "where", "ending", "promotions", "investigations", "ledgers"], moved),
-    "",
-    "## Pull requests and their forks",
-    "",
-    `${plural(pulls.length, "pull request")} named by an investigation's \`plan.md\` (\`Pull request: #N\`) or by a fork's name (\`forkedPR<N>\`). Each fork's \`predictions-<run>.md\`, \`outcomes-<run>.md\` and \`still-missing-<run>.md\` are read from the cycle folders and the investigation that names the pull request; a fork from before them reads "${NO_FILES}". Carried compares a fork's \`## Carried\` with the ids its parent investigation's runs did not hold, as \`<run>:<id>\`.`,
-    "",
-    printed(
-      [
-        "pull request",
-        "investigations",
-        "forks",
-        "outcomes",
-        "unresolved predictions",
-        "intentionally opposed",
-        "carried",
-      ],
-      pulls,
-    ),
+    printed(["last event", "campaign", "where", "ending", "promotions", "investigations"], moved),
     "",
   ].join("\n");
-  return {
-    text,
-    parsed,
-    rows: {
-      investigations: entries.length,
-      ledgers: ledgers.length,
-      runs: moved.length,
-      pulls: pulls.length,
-    },
-  };
+  return { text, parsed, rows: { investigations: entries.length, runs: moved.length } };
 }

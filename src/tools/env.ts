@@ -159,7 +159,11 @@ function startFileWorker(wall: CommandSandbox, onExit?: () => void): LiveWorker 
   const { dirs } = wall;
   for (const dir of [dirs.home, dirs.temp, dirs.kept, dirs.host]) mkdirSync(dir, { recursive: true });
   const script = stageWorkerDir(wall);
-  const policy = commandIsolationPolicy(wall.base, { ...dirs, toolTree: wall.toolTree });
+  const basePolicy = commandIsolationPolicy(wall.base, { ...dirs, toolTree: wall.toolTree });
+  const policy = {
+    ...basePolicy,
+    environment: { ...basePolicy.environment, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+  };
   const argv = isolatedArgv(policy, join(dirs.host, "env-file.sb"), [
     capturedExecPath,
     "--no-env-file",
@@ -167,7 +171,7 @@ function startFileWorker(wall: CommandSandbox, onExit?: () => void): LiveWorker 
   ]);
   const proc = capturedSpawn(argv, {
     cwd: dirs.home,
-    env: { ...policy.environment, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+    env: policy.environment,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "ignore",

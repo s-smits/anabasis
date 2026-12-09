@@ -1,4 +1,4 @@
-import { EXAMPLE } from "../../src/harness/starter.ts";
+import { EXAMPLE } from "../../src/harness/open.ts";
 
 const CHECKER = "check-rota";
 

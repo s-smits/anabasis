@@ -6,7 +6,7 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { decodeOutput, runCaptured, runSync } from "#src/meta/subprocess.ts";
 import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS, toolchainBins } from "#src/sandbox/policy.ts";
 import { RUNNER_SOURCE } from "../runtime/router/install.ts";
-import { scanText } from "../secrets/rules.ts";
+import { scanText } from "../secrets/scan.ts";
 import { type Host, hostsOf, isLocalOnly, ownName, quoted, shellOn } from "./host-config.ts";
 import { type Env, liveEverywhere } from "./logins.ts";
 import { type HostPython, PYTHON_PROBE, pythonIn } from "./receipt.ts";

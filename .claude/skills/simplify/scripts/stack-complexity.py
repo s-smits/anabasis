@@ -23,7 +23,7 @@ PROMPT_FILES = (
     "src/builder/past.ts", "src/builder/session.ts", "src/examiner/prompt.ts",
     "src/examiner/draft.ts", "src/examiner/session.ts", "src/examiner/write.ts",
     "src/examiner/shell.ts", "src/examiner/record.ts", "src/solver/prompt.ts",
-    "src/harness/starter.ts", "src/tools/coding.ts", "src/tools/answer.ts",
+    "src/harness/open.ts", "src/tools/coding.ts", "src/tools/answer.ts",
     "src/solver/run.ts", "src/audit/auditor.ts", "src/audit/draft-audit.ts",
     "src/audit/probe.ts", "tools/campaign/campaign-actions.ts", "tools/campaign/campaign-terms.ts",
 )

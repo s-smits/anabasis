@@ -35,7 +35,7 @@ bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log|dir|name> -
 
 - `seat-view.ts`: lists changed files imported by each seat's owners, shortest import chain, and exact wall-test commands.
 - `harness-versions.ts`: inventories saved digests under `states/`, provenance, structure, comparisons, and parent-child diffs ([references/harness-audit.md](references/harness-audit.md)).
-- **Other diagnostics (covered by existing owners or ad-hoc ideas when needed):** inspect live seat openings via `live-seat.ts prompt`; inspect Examiner yield, family spread, and draft gates via `bun run wri reader aim` / `tasks` / `drafted`; for occasional blind reach-scale audits, grade public inputs blind on `GRADES` (`src/examiner/difficulty.ts`) and cross-check against `solvesIn` pass rates and median turns.
+- **Other diagnostics (covered by existing owners or ad-hoc ideas when needed):** inspect live seat openings via `live-seat.ts prompt`; inspect Examiner yield, family spread, and draft gates via `bun run wri reader aim` / `tasks` / `drafted`; for occasional blind reach-scale audits, grade public inputs blind on `GRADES` (`src/examiner/prompt.ts`) and cross-check against `solvesIn` pass rates and median turns.
 
 ## Related skills
 

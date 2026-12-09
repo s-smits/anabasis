@@ -25,8 +25,8 @@ import {
   OVERLAP_LIMIT,
   refuseTerms,
   scoredSet,
+  settleReading,
 } from "../src/campaign/round.ts";
-import { settleReading } from "../src/campaign/settle.ts";
 import {
   type BuildRequest,
   type Built,

@@ -1,5 +1,5 @@
 import { withReplacedField } from "#src/audit/probe.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { openingOf } from "#src/campaign/state.ts";
 import { type Draft, draftFaults, draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";

@@ -1,4 +1,4 @@
-import { openingOf } from "#src/campaign/opening.ts";
+import { openingOf } from "#src/campaign/state.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
 import {
   isAuthoredInstrument,

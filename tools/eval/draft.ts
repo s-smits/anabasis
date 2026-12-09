@@ -9,7 +9,7 @@ import {
   replayDraftProbes,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { openingOf, type Seat } from "#src/campaign/opening.ts";
+import { openingOf, type Seat } from "#src/campaign/state.ts";
 import { DEFECTS_AFTER_STANDING, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { type Examined, examine, type Session } from "#src/examiner/session.ts";

@@ -11,9 +11,8 @@ import { basename, dirname, join, relative } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { formatKeys, PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness, writeStarter } from "#src/harness/open.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
-import { writeBare, writeStarter } from "#src/harness/starter.ts";
 import { toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { resolveCheckpoint, PROMOTED } from "#tools/campaign/campaign.ts";
@@ -62,7 +61,7 @@ export function sourceNamed(from: string, harness: string | undefined): "base" |
 
 export async function placeHarness(dir: string, source: "base" | "starter" | Source): Promise<Origin> {
   if (source === "base" || source === "starter") {
-    if (source === "base") writeBare(dir);
+    if (source === "base") writeStarter(dir);
     else writeStarter(dir);
     return { campaign: null, ending: null, confirmed: null };
   }

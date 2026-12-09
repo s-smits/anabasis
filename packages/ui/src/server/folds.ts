@@ -6,7 +6,7 @@
 import { epochsOf } from "../../../../src/campaign/climb.ts";
 import { toLabel } from "../../../../src/campaign/comparison.ts";
 import { campaignOf, type Handover } from "../../../../src/campaign/summary.ts";
-import { openingOf } from "../../../../src/campaign/opening.ts";
+import { openingOf } from "../../../../src/campaign/state.ts";
 import { conditionsOf } from "../../../../src/kernel/condition.ts";
 import { proposalsOf } from "../../../../src/kernel/history.ts";
 import type { LogEvent } from "../../../../src/kernel/log.ts";

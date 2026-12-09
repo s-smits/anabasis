@@ -1,7 +1,7 @@
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { openingOf } from "#src/campaign/state.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
 import { LOG_FILE, read as readLog, truncatePartial } from "#src/kernel/log.ts";
 import { cloneFile, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
@@ -14,7 +14,7 @@ import { pooled } from "#src/meta/pool.ts";
 import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
-import { scanText } from "../secrets/rules.ts";
+import { scanText } from "../secrets/scan.ts";
 import {
   benchesOf,
   CARRIED,

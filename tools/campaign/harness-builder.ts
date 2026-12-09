@@ -1,8 +1,7 @@
 import { backends } from "#src/agent/backends/models.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
-import { sessionEnded } from "#src/campaign/state.ts";
+import { sessionEnded, type Opening, openingOf, SEATS } from "#src/campaign/state.ts";
 import { type ScheduledAction, decidedLine } from "#src/campaign/move.ts";
-import { type Opening, openingOf, SEATS } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
 import { draftOf } from "#src/examiner/draft.ts";

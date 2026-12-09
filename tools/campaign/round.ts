@@ -2,7 +2,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
 import { predicted, type Report } from "#src/campaign/comparison.ts";
-import type { Seat } from "#src/campaign/opening.ts";
+import type { Seat } from "#src/campaign/state.ts";
 import {
   type CheckpointRequest,
   checkpoint,

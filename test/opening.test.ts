@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { openingOf, planOf } from "../src/campaign/opening.ts";
+import { openingOf, planOf } from "../src/campaign/state.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 

@@ -23,8 +23,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow } from "./backends/claude.ts";
-import { retryPolicy } from "./backends/models.ts";
-import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
+import { retryPolicy, compactionPolicy, compactionTrace } from "./backends/models.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, seatMeter, type Spent } from "../kernel/meter.ts";
 import { type Seat as SeatKind, traceKind, whose } from "../kernel/trace.ts";

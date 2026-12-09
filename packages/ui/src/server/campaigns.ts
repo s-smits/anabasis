@@ -1,8 +1,7 @@
-import { type ScheduledAction, decidedLine } from "../../../../src/campaign/move.ts";
+import { type ScheduledAction, decidedLine, namesOf } from "../../../../src/campaign/move.ts";
 import { openSteps } from "../../../../src/campaign/summary.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
-import { namesOf } from "../../../../src/campaign/names.ts";
-import { budgetLeft } from "../../../../src/campaign/opening.ts";
+import { budgetLeft } from "../../../../src/campaign/state.ts";
 import { isSignificant } from "../../../../src/kernel/compare.ts";
 import { endedOf, patienceOf } from "../../../../src/kernel/reports.ts";
 import { billedAll, billedParts } from "../../../../src/kernel/meter.ts";

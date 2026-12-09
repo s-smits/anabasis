@@ -12,7 +12,7 @@ import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, relative } from "../meta/path.ts";
 import { hasWholeToken } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { portableGuide } from "./starter.ts";
+import { portableGuide } from "./open.ts";
 
 const INSTALLED = /(^|\/)(site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(\/|$)/;
 const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/;

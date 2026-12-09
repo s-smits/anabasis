@@ -17,8 +17,7 @@ import { CODING_TOOLS, codingTools, selectedCodingTools } from "../src/tools/cod
 import { type CommandSandbox, makeSeatDirs, solveDirs } from "../src/tools/command.ts";
 import { walledEnv } from "../src/tools/env.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
-import { openHarness } from "../src/harness/open.ts";
-import { EXAMPLE, HARNESS_ACCOUNT, portableGuide, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { openHarness, EXAMPLE, HARNESS_ACCOUNT, portableGuide, writeStarter } from "../src/harness/open.ts";
 import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
@@ -64,7 +63,7 @@ describe("the Starter and its worked harness", () => {
     expect(starter.guide).toBeNull();
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
     const bare = join(dir, "bare");
-    writeBare(bare);
+    writeStarter(bare);
     expect((await openHarness(bare)).digest).toBe(starter.digest);
     expect(existsSync(join(dir, "agent", "tools.ts"))).toBe(false);
     expect(existsSync(join(dir, "agent", "tools-spec.json"))).toBe(false);

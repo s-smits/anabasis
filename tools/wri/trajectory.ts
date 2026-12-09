@@ -1,5 +1,5 @@
 import { epochsOf } from "#src/campaign/climb.ts";
-import { DIGEST } from "#src/campaign/names.ts";
+import { DIGEST } from "#src/campaign/move.ts";
 import { ownFiles } from "#src/harness/files.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { practiceRan } from "#src/kernel/solves.ts";

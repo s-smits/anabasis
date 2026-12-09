@@ -33,8 +33,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { stripHostOnly } from "../src/harness/files.ts";
-import { openHarness, treeContent } from "../src/harness/open.ts";
-import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { openHarness, treeContent, EXAMPLE, writeStarter } from "../src/harness/open.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
 import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
@@ -652,7 +651,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "# Operating Guide\n\nRead public/task.json first.\n",
     );
     const bareTree = join(root, "pi-bare-tree");
-    writeBare(join(bareTree, "harness"));
+    writeStarter(join(bareTree, "harness"));
     const prevWrap = runtimeProcess.env.ANA_SOLVER_WRAP;
     runtimeProcess.env.ANA_SOLVER_WRAP = "/usr/bin/env";
     try {

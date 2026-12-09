@@ -145,7 +145,7 @@ one reading. They are listed by how much of jobstat's ceiling each can explain.
    operator's (`AGENTS.md`, section 3).
 7. **The ladder's worked examples come from other fields** (plausible). The reach scale shows where
    a solver with a shell fails in truss, firmware and buffer terms; whether a jobstat Examiner reads
-   them as reachable is unmeasured. Owner: `src/examiner/difficulty.ts`, the examiner-complexity skill.
+   them as reachable is unmeasured. Owner: `src/examiner/prompt.ts`, the examiner-complexity skill.
 
 ## Intended changes
 
@@ -407,7 +407,7 @@ In order: each rests on the one before, except item 7, which comes before item 3
     - `submit` (`src/tools/answer.ts`) says giving malformed "ends the task with no answer read";
       append "It counts as a solve with no valid answer." (`src/kernel/solves.ts` counts a flag as
       the flagging side's fail);
-    - `HARNESS.md` (`src/harness/starter.ts`) and `src/solver/prompt.ts` promise "the size of the
+    - `HARNESS.md` (`src/harness/open.ts`) and `src/solver/prompt.ts` promise "the size of the
       volume", which `environment()` never states; delete the phrase from both;
     - `HARNESS.md` says a harness tool's text is "at most 64 KB"; `tool()` shows about 49 KB and
       writes the rest to a file (`capped`, `src/tools/answer.ts`); say so;

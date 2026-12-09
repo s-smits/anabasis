@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import type { Seat } from "#src/campaign/opening.ts";
+import type { Seat } from "#src/campaign/state.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { read } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";

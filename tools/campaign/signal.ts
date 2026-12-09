@@ -1,4 +1,4 @@
-import { openingOf } from "#src/campaign/opening.ts";
+import { openingOf } from "#src/campaign/state.ts";
 import { ANSWERED, type Answered } from "#src/campaign/signal.ts";
 import { append, read } from "#src/kernel/log.ts";
 import { existsSync } from "#src/meta/filesystem.ts";

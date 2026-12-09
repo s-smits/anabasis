@@ -2,7 +2,94 @@ import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts
 import { hostTool } from "../../src/meta/host-tool.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
-import { type SecretHit, WAIVER, scanText } from "./rules.ts";
+import { boundText } from "../../src/meta/text.ts";
+
+interface SecretRule {
+  id: string;
+  what: string;
+  pattern: RegExp;
+  valueGroup?: number;
+}
+
+const RULES: readonly SecretRule[] = [
+  {
+    id: "url-credentials",
+    what: "credentials embedded in a URL",
+    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@"']+:([^/\s@"']{4,})@/gi,
+    valueGroup: 1,
+  },
+  {
+    id: "json-web-token",
+    what: "a JSON Web Token",
+    pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  },
+  {
+    id: "provider-key",
+    what: "a provider API key or access token",
+    pattern: /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|glpat|xox[baprs]|shpat|dop_v1)[-_][A-Za-z0-9_-]{12,}/g,
+  },
+  {
+    id: "aws-access-key-id",
+    what: "an AWS access key id",
+    pattern: /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/g,
+  },
+  {
+    id: "google-api-key",
+    what: "a Google API key",
+    pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g,
+  },
+  {
+    id: "private-key-block",
+    what: "a private key block",
+    pattern: /-----BEGIN (?:RSA |DSA |EC |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
+  },
+  {
+    id: "secret-assignment",
+    what: "a credential-named field assigned a literal",
+    pattern:
+      /["'`]?\b([A-Za-z0-9_-]*(?:api[_-]?key|apikey|secret|token|passwd|password|credential|private[_-]?key)[A-Za-z0-9_-]*)["'`]?\s*[:=]\s*["'`]([^"'`\n]{8,})["'`]/gi,
+    valueGroup: 2,
+  },
+];
+
+const PLACEHOLDER =
+  /fake|dummy|example|sample|placeholder|redacted|scrubbed|changeme|change-me|secret|password|passwd|hunter2|deadbeef|foo|bar|baz|todo|xxx|1234|test|\bnone\b|\bnull\b|\byour\b|your[-_]|\.\.\.|\$\{|\{\{|<[A-Za-z]/i;
+const REPEATED = /(.)\1{5,}/;
+const WAIVER = "secret-scan-allow";
+
+interface SecretHit {
+  path: string;
+  line: number;
+  rule: string;
+  what: string;
+  masked: string;
+}
+
+function isWordy(value: string): boolean {
+  if (!/^[A-Za-z][A-Za-z_\-. ]*$/.test(value)) return false;
+  if (value !== value.toLowerCase() && value !== value.toUpperCase()) return false;
+  return value.length < 16 || /[-_. ]/.test(value);
+}
+
+function scanLine(path: string, line: number, text: string): SecretHit[] {
+  if (text.includes(WAIVER)) return [];
+  const hits: SecretHit[] = [];
+  for (const rule of RULES) {
+    for (const match of text.matchAll(rule.pattern)) {
+      const value = match[rule.valueGroup ?? 0] ?? "";
+      if (PLACEHOLDER.test(value) || REPEATED.test(value) || isWordy(value)) continue;
+      const redacted = value ? text.split(value).join(`[redacted ${value.length} chars]`) : text;
+      hits.push({ path, line, rule: rule.id, what: rule.what, masked: boundText(redacted, 200).shown });
+    }
+  }
+  return hits;
+}
+
+export function scanText(path: string, text: string): SecretHit[] {
+  return text
+    .split("\n")
+    .flatMap((line, index) => scanLine(path, index + 1, line.length > 4000 ? line.slice(0, 4000) : line));
+}
 
 const ENV_FILE = /(^|\/)\.env(\.|$)/;
 const ENV_TEMPLATE = /(^|\/)\.env\.([\w-]+\.)?(example|sample|template|dist)$/;

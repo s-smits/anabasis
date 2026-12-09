@@ -51,7 +51,7 @@ import { ending as endSession, ENVIRONMENT_NOTES, environmentNotesOf, text, tool
 import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { budgetLeft } from "../campaign/opening.ts";
+import { budgetLeft } from "../campaign/state.ts";
 import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
 import { type Listed, measuredClause, type ModePrompts, shellWalls } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";

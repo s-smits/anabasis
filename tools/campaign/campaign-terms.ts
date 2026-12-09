@@ -11,11 +11,14 @@ import {
   SEATS,
   type Seat,
   TERMS,
-} from "#src/campaign/opening.ts";
+  comparisonsOf,
+  crashedRun,
+  cutShort,
+  type Plan,
+} from "#src/campaign/state.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, cutShort, type Plan } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";

@@ -1,8 +1,7 @@
 import type { AgentTool } from "../agent/session.ts";
 import { Type } from "typebox";
 import { fixedIn } from "../campaign/comparison.ts";
-import { openingOf } from "../campaign/opening.ts";
-import { comparisonsOf } from "../campaign/state.ts";
+import { openingOf, comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";

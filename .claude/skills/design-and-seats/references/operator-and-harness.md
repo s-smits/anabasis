@@ -13,7 +13,7 @@ decisions for that campaign so it can run to a typed ending: freezing a fault-fr
 judged rubric items when a first-party reviewer is configured (`accept.ts --admit-judge`), and
 promoting the harness selected by the promotion rule. These grants are
 owned by `make` in `tools/campaign/harness-builder.ts`, `openTerms` in `tools/campaign/campaign-terms.ts`, and
-`planOf` in `src/campaign/opening.ts`. Passing `--hitl` revokes these grants until `--no-hitl` is
+`planOf` in `src/campaign/state.ts`. Passing `--hitl` revokes these grants until `--no-hitl` is
 passed. Any other fault, as well as continuing past the stop rule, requires explicit operator
 approval on each occasion (`--despite`, `--past-stop`).
 
@@ -26,7 +26,7 @@ open (`openHarness`). The harness digest excludes `__pycache__` and compiled byt
 (`src/meta/bundle-layout.ts`); any other modification produces a distinct harness identity, so
 solves recorded under a previous digest do not carry over. Three solver tiers exist: `bareSolver` is the raw `pi-durable` agent with its four coding tools and
 no operating guide or programs (the target external benchmark baseline); `baseStarter` (Starter,
-`src/harness/starter.ts`) adds the minimal revisable `BUILT_AGENTS.md` template (and, paired with
+`src/harness/open.ts`) adds the minimal revisable `BUILT_AGENTS.md` template (and, paired with
 Builder-only `HARNESS.md`, forms the Starter Pack). Internally, campaigns compare against both and
 every promoted `builtSolver` iteration must at least beat `baseStarter`; externally, transfer is
 measured against `bareSolver`.

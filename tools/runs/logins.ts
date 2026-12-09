@@ -1,5 +1,5 @@
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { openingOf } from "#src/campaign/state.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";

@@ -14,7 +14,7 @@ Expands `AGENTS.md` §6 (commands, opening, budget, endings, operator words). Te
 | 7 | `tools/campaign/close.ts --to <dir>` | None; exports handover under `data/harnesses/` or outside repo |
 | all | `tools/campaign/harness-builder.ts --budget <usd>` | `campaign.opened`, `campaign.move`, `build.checkpoint`, `campaign.ended` |
 
-Harness letters (`A` = starter; `namesOf`, `src/campaign/names.ts`) are display labels; digests are authoritative.
+Harness letters (`A` = starter; `namesOf`, `src/campaign/move.ts`) are display labels; digests are authoritative.
 
 ## Campaign command (`harness-builder.ts`)
 

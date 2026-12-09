@@ -2,7 +2,7 @@ Expands `AGENTS.md` §6 (recorded terms, practice release, refusals, defaults). 
 
 ## Recorded conditions
 
-- **Opening (`campaign.opened`)**: stores project (`--project`, dashboard-only, or derived via `projectOf`), total budget, reserve, `--patience`, seat models, `--hitl` (`attended`), domain prompt, solver, and latest move terms (`TERMS` in `src/campaign/opening.ts`: `level`, `minutes`, `turns`, `practice`, `promotions`). Subsequent calls inherit unless overridden; once a comparison starts, `--level` locks (rule 4); once an exam drafts, `--prompt` locks.
+- **Opening (`campaign.opened`)**: stores project (`--project`, dashboard-only, or derived via `projectOf`), total budget, reserve, `--patience`, seat models, `--hitl` (`attended`), domain prompt, solver, and latest move terms (`TERMS` in `src/campaign/state.ts`: `level`, `minutes`, `turns`, `practice`, `promotions`). Subsequent calls inherit unless overridden; once a comparison starts, `--level` locks (rule 4); once an exam drafts, `--prompt` locks.
 - **Setting (`campaign.setting`, `tools/campaign/campaign.ts`)**: locks experimental conditions once (`startSetting`, `settingOf`) for solver model/effort/window/limits (`--solver`, `--solver-effort`, `--solver-window`, `--solve-minutes`, `--solve-model-turns`), `--target` and `--solves`. Conflicting flags are refused. Legacy logs bind to their last test-side solves (`firstRecord`, `campaignFor`). Default `--solver-window` is 300k tokens (`SETTING_OPTIONS`), refusing 200k-context models.
 
 ## Practice release

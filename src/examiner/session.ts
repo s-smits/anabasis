@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
 import { COMPACTED_OPENING_CUE, endingWith } from "../builder/tools.ts";
 import { replaceFile } from "../meta/filesystem.ts";
-import { budgetLeft } from "../campaign/opening.ts";
+import { budgetLeft } from "../campaign/state.ts";
 import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";

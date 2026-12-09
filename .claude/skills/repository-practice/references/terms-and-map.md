@@ -15,7 +15,7 @@ Expands `AGENTS.md` §14 (held-out task, practice task, valid answer, reference 
 | Deadline / Patience | Wall-clock timeout (`wallSeconds`) / improvement (`stopRule`) & supply (`roomless`) patience |
 | Hand label | Human label: rejection (`earned` solver-fail / `check-defect` / `unclear`) or pass (`sound`/`wrong`/`unclear`) |
 | Built Harness / Checkpoint | Builder-edited directory (`harness/`); frozen snapshot in `src/builder/store.ts` logged as `build.checkpoint` (`resolveCheckpoint`) |
-| System | Three solver tiers (§3): `bareSolver` (raw `pi-durable` + coding tools, no guide/programs; external benchmark baseline), `baseStarter` (Starter, `src/harness/starter.ts`: + minimal `BUILT_AGENTS.md` template; + Builder-only `HARNESS.md` = Starter Pack), and `builtSolver` (Builder-evolved harness; internal promotions compare against both and must at least beat `baseStarter`) |
+| System | Three solver tiers (§3): `bareSolver` (raw `pi-durable` + coding tools, no guide/programs; external benchmark baseline), `baseStarter` (Starter, `src/harness/open.ts`: + minimal `BUILT_AGENTS.md` template; + Builder-only `HARNESS.md` = Starter Pack), and `builtSolver` (Builder-evolved harness; internal promotions compare against both and must at least beat `baseStarter`) |
 | Comparison / Significant (`step`) | Paired held-out evaluation (standalone = no Builder session) / score vector clearing one-sided sign-flip test (`isSignificant`) |
 | Setting / Condition / Trace | Fixed run parameters (§6) / content-addressed full solve parameters (§5) / logged agent turns & calls |
 

@@ -28,15 +28,13 @@ import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, plural } from "../meta/text.ts";
 import { toolTreeEnv } from "../sandbox/isolation.ts";
 import { formatKeys, readHarnessFiles } from "../harness/files.ts";
-import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
+import { type Harness, openHarness, pathsUnder, treeStamp, writeStarter } from "../harness/open.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { installedDocs, installedPrograms } from "../harness/programs.ts";
-import { writeStarter } from "../harness/starter.ts";
 import { text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
-import { short } from "../campaign/move.ts";
-import { namesOf } from "../campaign/names.ts";
+import { short, namesOf } from "../campaign/move.ts";
 
 export interface HarnessSnapshot {
   readonly dir: string;

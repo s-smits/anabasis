@@ -1,8 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "../src/meta/filesystem.ts";
 import { drafting } from "../src/examiner/draft.ts";
-import { FIELDS, GRADES, DIFFICULTY_SCALE, REACH } from "../src/examiner/difficulty.ts";
-import { systemPrompt } from "../src/examiner/prompt.ts";
+import { FIELDS, GRADES, DIFFICULTY_SCALE, REACH, systemPrompt } from "../src/examiner/prompt.ts";
 import { GAP_FLOOR } from "../src/kernel/compare.ts";
 
 const DRAFTING = drafting(

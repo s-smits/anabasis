@@ -73,7 +73,7 @@ Close gaming structurally in code and OS walls, never with bans or regex nannies
 - **Verifier** (`src/kernel/verify.ts`, `check-child.ts`): runs offline Bun TS checks and `[0, 1]` code items inside the OS sandbox against hard-linked read-only `request.dir`, `.toolchain/` on `PATH` (or `runtime.tools.run`), and a per-cell stdout sentinel emitted via pre-import-captured primitives; optional `{ pass, detail }` failure notes surface solely to Auditors and Examiner `try_answer`.
 - **Auditor** (`src/audit/auditor.ts`, `judge.ts`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with cached baseline probes and wall-clock pacing, and runs swapped `referee.pair` on judged rubrics (exam side only).
 
-A content-addressed **harness** (`.toolchain/`, optional `BUILT_AGENTS.md` and `tools-spec.json`) has two physical states: **`baseStarter`** === **`bareSolver`** (`starter.ts`: `pi-durable` + 4 coding tools, no guide/programs; + `HARNESS.md` = **Starter Pack**) and **`builtSolver`** (promotions beat `baseStarter`).
+A content-addressed **harness** (`.toolchain/`, optional `BUILT_AGENTS.md` and `tools-spec.json`) has two physical states: **`baseStarter`** === **`bareSolver`** (`open.ts`: `pi-durable` + 4 coding tools, no guide/programs; + `HARNESS.md` = **Starter Pack**) and **`builtSolver`** (promotions beat `baseStarter`).
 
 ### What waits for the operator
 
@@ -183,7 +183,7 @@ Plain English: state principles, current behaviour and rationale, not chronologi
 src/meta runtime owners  src/kernel log, conditions, verifier, comparison, reports
 src/sandbox OS sandbox  src/agent agent session runtime  src/tools shared tools
 src/harness Built Harness  src/solver one solve  src/builder, examiner, audit
-src/campaign round, admission, scheduler, state, summary, opening, signal
+src/campaign round, admission, scheduler, state, summary, signal
 tools/campaign commands  tools/runs run registry  tools/wri run investigation
 tools/runtime lint, test, gate, land, moments  packages/ui read-only log page  vendor copied
 .claude/skills procedures & scripts  .claude/skills/main shared script library

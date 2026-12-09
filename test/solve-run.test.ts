@@ -39,7 +39,7 @@ import {
   type WallClock,
 } from "../src/solver/run.ts";
 import { text as toolText, tool as seatTool } from "../src/tools/answer.ts";
-import { writeStarter } from "../src/harness/starter.ts";
+import { writeStarter } from "../src/harness/open.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 
 const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;

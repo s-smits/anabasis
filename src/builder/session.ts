@@ -38,14 +38,13 @@ import {
 } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { walledEnv } from "../tools/env.ts";
-import { openHarness } from "../harness/open.ts";
+import { openHarness, HARNESS_ACCOUNT } from "../harness/open.ts";
 import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
-import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { type SolveRequest, solve } from "../solver/run.ts";
 import { type AgentRun, type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
-import { budgetLeft, openingOf } from "../campaign/opening.ts";
+import { budgetLeft, openingOf } from "../campaign/state.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
   copyHarness,

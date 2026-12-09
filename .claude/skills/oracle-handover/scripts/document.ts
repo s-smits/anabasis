@@ -10,7 +10,7 @@ import { publishedAt } from "#tools/runs/registry.ts";
 import { envRunsFile, hostsOf, ownName } from "#tools/runs/host-config.ts";
 import { ghOrThrow } from "#tools/runtime/pulls.ts";
 import { AGENTS_MD } from "#tools/loc/source-policy.ts";
-import { scanText } from "#tools/secrets/rules.ts";
+import { scanText } from "#tools/secrets/scan.ts";
 import { REPORTS } from "#tools/wri/index.ts";
 import { FINDINGS_HEAD } from "#tools/wri/investigation.ts";
 import { rowsOf } from "#tools/wri/findings.ts";

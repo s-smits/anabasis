@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { openHarness } from "../src/harness/open.ts";
-import { writeBare } from "../src/harness/starter.ts";
+import { openHarness, writeStarter } from "../src/harness/open.ts";
 import { callPrograms } from "../src/kernel/call-programs.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -165,7 +164,7 @@ afterAll(() => {
 describe("bareSolver (--arm pi:base) harness placement", () => {
   it("writes a guide-free, toolchain-free bareSolver harness that opens cleanly", async () => {
     const dir = tempDir("bare-harness-");
-    writeBare(dir);
+    writeStarter(dir);
     const opened = await openHarness(dir);
     expect(opened.guide).toBeNull();
     expect(opened.toolTree).toBeNull();

@@ -15,6 +15,18 @@ import {
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import {
+  CompactionTask,
+  type CommitPublication,
+  type CompactionPolicy,
+  type ConversationRetryPolicy,
+  hook,
+  type TaskId,
+  UsageDoc,
+  type UsageState,
+} from "@earendil-works/pi-durable";
+import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
@@ -26,10 +38,9 @@ import {
   claudeProvider,
   resetOf,
   servedByClaude,
+  SWEEP_COMPACT_WINDOW,
 } from "./claude.ts";
 import { codexCredential, hasCodexAuth } from "./codex-auth.ts";
-import { durableCompactionMode } from "./compaction.ts";
-import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";
 
 export const CODEX = "openai-codex";
 const LOCAL = "local";
@@ -272,6 +283,68 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
     ...router,
     getModels: () => router.getModels().map(cap),
     getAllModels: () => (router.getAllModels?.() ?? router.getModels()).map(cap),
+  };
+}
+
+export function compactionPolicy(model: Pick<Model<Api>, "provider" | "contextWindow">): CompactionPolicy {
+  return {
+    enabled: !servedByClaude(model.provider),
+    reserveTokens: 16_384 + Math.max(0, model.contextWindow - SWEEP_COMPACT_WINDOW),
+    keepRecentTokens: 20_000,
+    backgroundTokens: 0,
+  };
+}
+
+function durableCompactionMode(model: Pick<Model<Api>, "provider" | "contextWindow">): string {
+  const policy = compactionPolicy(model);
+  return `durable window=${String(Math.min(model.contextWindow, SWEEP_COMPACT_WINDOW))} reserve=16384 keep=${String(policy.keepRecentTokens)} summaryReserve=${String(policy.reserveTokens)} background=off`;
+}
+
+export function compactionTrace(
+  record: (event: {
+    readonly tokensBefore: number;
+    readonly seconds: number;
+    readonly spent: Ledger;
+    readonly error: string | null;
+  }) => void,
+) {
+  let totals: Ledger = {};
+  const active = new Map<TaskId, { at: number; tokens: number; from: Ledger }>();
+  return {
+    hook: hook(CompactionTask, {
+      beforeCompact: (event, api) => {
+        active.set(api.taskId, {
+          at: performance.now(),
+          tokens: estimateContextTokens(event.messages).tokens,
+          from: totals,
+        });
+      },
+    }),
+    committed: ({ changes }: CommitPublication) => {
+      for (const change of changes) {
+        if (
+          change.type === "document" &&
+          change.kind === "change" &&
+          change.record.kind === UsageDoc.definition.kind
+        ) {
+          // SAFETY: `change.value` is a revision of `pi-durable`'s internal `UsageDoc` rather than model output.
+          totals = durableSpend(change.value as UsageState).ledger;
+        }
+      }
+      const task = changes.find(
+        (change) => change.type === "task" && change.value.kind === CompactionTask.definition.name,
+      );
+      const pending = task?.type === "task" ? active.get(task.value.id) : undefined;
+      if (task?.type !== "task" || task.value.state.status !== "terminal" || pending === undefined) return;
+      active.delete(task.value.id);
+      const { outcome } = task.value.state;
+      record({
+        tokensBefore: pending.tokens,
+        seconds: (performance.now() - pending.at) / 1000,
+        spent: minus(totals, pending.from),
+        error: outcome.status === "completed" ? null : (outcome.error?.message ?? outcome.status),
+      });
+    },
   };
 }
 

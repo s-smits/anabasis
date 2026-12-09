@@ -14,12 +14,11 @@ import { type Asked, judgePair } from "#src/audit/judge.ts";
 import { type Practised, practised } from "#src/builder/session.ts";
 import { writeProgramsControl } from "#src/builder/store.ts";
 import { STARTED } from "#src/campaign/comparison.ts";
-import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { type Opening, openingOf } from "#src/campaign/opening.ts";
+import { DIGEST, namesOf } from "#src/campaign/move.ts";
+import { type Opening, openingOf } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { openHarness, treeContent } from "#src/harness/open.ts";
-import { writeStarter } from "#src/harness/starter.ts";
+import { openHarness, treeContent, writeStarter } from "#src/harness/open.ts";
 import { departure } from "#src/kernel/acceptance.ts";
 import {
   type Condition,

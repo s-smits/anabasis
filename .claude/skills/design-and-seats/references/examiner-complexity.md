@@ -4,13 +4,13 @@ A paired comparison has power only on tasks the reference harness solves inconsi
 
 ## 1. Diagnose where solvers stop
 
-Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/scripts/reading.ts --zone <run>` to inspect task validity room, median turns, and saturation per session. When an occasional deeper blind grading or acceptance-answer sweep is needed, grade tasks blind on `GRADES` (`src/examiner/difficulty.ts`, seeing only public input and rules) or inspect `checker.read` findings directly in `log.jsonl` (if a probe is answered away in most runs, narrow or delete it in `src/kernel/acceptance.ts`, never by lowering the bar for one run).
+Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/scripts/reading.ts --zone <run>` to inspect task validity room, median turns, and saturation per session. When an occasional deeper blind grading or acceptance-answer sweep is needed, grade tasks blind on `GRADES` (`src/examiner/prompt.ts`, seeing only public input and rules) or inspect `checker.read` findings directly in `log.jsonl` (if a probe is answered away in most runs, narrow or delete it in `src/kernel/acceptance.ts`, never by lowering the bar for one run).
 
 ## 2. Edit owners & blind-grade worked examples
 
 | Responsibility | Owner |
 | --- | --- |
-| Reach scale, worked examples, three difficulty mechanisms | `src/examiner/difficulty.ts` (`GRADES`, `FIELDS`, `SOLVER`; `DIFFICULTY_SCALE`, `REACH`) |
+| Reach scale, worked examples, three difficulty mechanisms | `src/examiner/prompt.ts` (`GRADES`, `FIELDS`, `SOLVER`; `DIFFICULTY_SCALE`, `REACH`) |
 | Exam difficulty bounds & rule framing | `src/examiner/draft.ts` |
 | Writing tasks above reference grade | `src/examiner/prompt.ts` ("How hard") |
 

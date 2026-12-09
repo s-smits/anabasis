@@ -1,5 +1,5 @@
 import { passesIn, reported, swapped, toLabel, UNSETTLED } from "#src/campaign/comparison.ts";
-import { settleReading } from "#src/campaign/settle.ts";
+import { settleReading } from "#src/campaign/round.ts";
 import { draw } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";

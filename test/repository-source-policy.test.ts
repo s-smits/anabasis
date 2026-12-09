@@ -11,8 +11,8 @@ import {
   NEW_FILE_CEILING,
   NEW_FUNCTION_CEILING,
   sourceTextFindings,
+  scanTokens,
 } from "../tools/loc/source-policy.ts";
-import { scanTokens } from "../tools/loc/token-facts.ts";
 
 const checks = (text: string): string[] =>
   sourceTextFindings("src/example.ts", text).map((finding) => finding.check);

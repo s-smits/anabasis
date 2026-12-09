@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { scanText } from "../tools/secrets/rules.ts";
-import { refusedPath } from "../tools/secrets/scan.ts";
+import { scanText, refusedPath } from "../tools/secrets/scan.ts";
 
 const join = (...parts: string[]): string => parts.join("");
 const b64url = (value: string): string =>

@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { SEATS } from "#src/campaign/opening.ts";
+import { SEATS } from "#src/campaign/state.ts";
 import { pauseSince } from "#src/campaign/signal.ts";
 import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";

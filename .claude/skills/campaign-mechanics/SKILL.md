@@ -1,6 +1,6 @@
 ---
 name: campaign-mechanics
-description: "Edit or inspect `tools/campaign/`, `src/campaign/opening.ts`, `src/kernel/{log,condition,task}.ts`, practice release, admissions, and campaign endings (`ending`, `conditions`, `bills`)."
+description: "Edit or inspect `tools/campaign/`, `src/campaign/state.ts`, `src/kernel/{log,condition,task}.ts`, practice release, admissions, and campaign endings (`ending`, `conditions`, `bills`)."
 ---
 
 # Campaign mechanics

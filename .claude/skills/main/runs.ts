@@ -1,7 +1,6 @@
 import { backends } from "#src/agent/backends/models.ts";
 import { epochsOf, ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
-import { comparisonsOf } from "#src/campaign/state.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { comparisonsOf, openingOf } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";

@@ -178,7 +178,7 @@ State outcomes over an input space, not examples (`HABITS.md` §12.12). Prefer:
 
 Pin each §6 default once. Avoid wording/per-reader examples, lint fixtures (`rule-examples`), click-flows (view-model tables + smokes), module mocks, sleeps and test-only exports; assert via live entry points. Delete/replace tests only against owner mutants (`commit-r` step 8); close survivors by deleting/simplifying code first. Check full exit codes (unmasked by pipes); isolated passes are leads, missing-userns wall failures are real.
 
-**Readers/helpers** (search by behaviour, delete dead guards/timers; one-way, `direction.ts`, call folds):
+**Readers/helpers** (search by behaviour, delete dead guards/timers; one-way via `source-policy.ts`, call folds):
 - **Production** (`src/`, `vendor/`, `packages/`, `tools/` not `wri/`): battle-tested primitives, campaigns, `bun run`, jobs, UI—graduate when needed
 - **Helpers**: single-run → `tools/wri/` · ≥2 skills / cross-run → `.claude/skills/main/` (no skill/wri imports) · 1 skill → `scripts/`
 

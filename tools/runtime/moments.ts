@@ -1,13 +1,9 @@
-/**
- * Supplies area-specific guidance before a coding tool call, once per area per session.
- */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "../../src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../src/meta/json-runtime.ts";
 import { isRecord, isString } from "../../src/meta/json-shape.ts";
 import { tmpdir } from "../../src/meta/os.ts";
 import { join } from "../../src/meta/path.ts";
 
-/** One repository area: matchers, core invariants, primary skill, and related skills by trigger. */
 interface Route {
   readonly id: string;
   readonly command?: RegExp;
@@ -21,11 +17,6 @@ export interface ToolInput {
   readonly command?: string | readonly string[];
   readonly file_path?: string;
   readonly notebook_path?: string;
-}
-
-interface Call {
-  readonly command: string;
-  readonly paths: readonly string[];
 }
 
 const ROUTES: readonly Route[] = [
@@ -92,14 +83,14 @@ const ROUTES: readonly Route[] = [
   {
     id: "seats",
     path: /(^|\/)src\/(builder|examiner|solver|audit|harness)\/|(^|\/)tools\/campaign\/(campaign-actions|campaign-status|campaign-terms|harness-builder)\.ts$/u,
-    said: "Seat wall (rule 3; AGENTS.md §2–3): perturbing hidden values, checks or held-out winners must leave Builder and solver messages byte-identical (`test/builder.test.ts`, `test/builder-led.test.ts`). Verify with `bun .claude/skills/design-and-seats/scripts/seat-view.ts` (`builder-view.ts <name>` inspects Builder openings). Give models facts, not directives.",
+    said: "Seat wall (rule 3; AGENTS.md §2–3): perturbing hidden values, checks or held-out winners must leave Builder and solver messages byte-identical (`test/builder.test.ts`, `test/builder-led.test.ts`). Verify with `bun .claude/skills/design-and-seats/scripts/seat-view.ts` (`live-seat.ts prompt` inspects seat openings). Give models facts, not directives.",
     skill: "design-and-seats",
     also: [["path rehearsal", "system-path-simulation"]],
   },
   {
     id: "measurement",
     path: /(^|\/)src\/kernel\/(compare|reports|size|solve)\.ts$|(^|\/)src\/campaign\/(comparison|round|scheduler|admission|climb|state)\.ts$/u,
-    said: "Evaluation (AGENTS.md §7; rules 1, 4, 5, 12): pre-register terms, solve both arms afresh, keep one owner per decision. Verify reader changes with `bun run runs replay` and replay decision-rule changes over `data/runs/` before editing (`size.ts`, `reading.ts`, `draw.ts`, `starter-reads.ts`).",
+    said: "Evaluation (AGENTS.md §7; rules 1, 4, 5, 12): pre-register terms, solve both arms afresh, keep one owner per decision. Verify reader changes with `bun run runs replay` and replay decision-rule changes over `data/runs/` before editing (`size.ts`, `reading.ts`, `starter-reads.ts`).",
     skill: "comparison-reading",
     also: [
       ["archive decision or scoring replay", "promotion-tuner"],
@@ -109,7 +100,7 @@ const ROUTES: readonly Route[] = [
   {
     id: "campaign",
     path: /(^|\/)src\/campaign\/|(^|\/)tools\/(campaign|eval)\//u,
-    said: "Campaign control (AGENTS.md §6): endings, admissions, settings and practice release. Rehearse changed round or campaign paths with `bun run runs rehearse` (`ending.ts <name>` shows endings and stop state).",
+    said: "Campaign control (AGENTS.md §6): endings, admissions, settings and practice release. Rehearse changed round or campaign paths with `bun run runs rehearse` (`runs view <name>` shows endings and stop state).",
     skill: "campaign-mechanics",
     also: [
       ["model-free rehearsal", "system-path-simulation"],
@@ -126,7 +117,7 @@ const ROUTES: readonly Route[] = [
   {
     id: "log",
     path: /(^|\/)src\/kernel\/(log|task|condition|trace)\.ts$/u,
-    said: "Campaign log (AGENTS.md §5): one store, one reader per fact, preserve historical `EVENT_KINDS` (`conditions.ts <name>` lists solve settings).",
+    said: "Campaign log (AGENTS.md §5): one store, one reader per fact, preserve historical `EVENT_KINDS` (`runs view <name>` and `runs source <name>` show solve settings).",
     skill: "campaign-mechanics",
   },
   {
@@ -145,7 +136,7 @@ const ROUTES: readonly Route[] = [
   {
     id: "code",
     path: /(^|\/)(src|tools|test|packages)\/.*\.tsx?$/u,
-    said: "Code (AGENTS.md §12): read `tools/oxlint/HABITS.md`; keep strict lint, `bun run simplify -- --gate` and `tools/loc/source-policy.ts` at zero. Import `node:` only through `src/meta`, never import helpers from production (`direction.ts`), and test observable behaviour.",
+    said: "Code (AGENTS.md §12): read `tools/oxlint/HABITS.md`; keep strict lint, `bun run simplify -- --gate` and `tools/loc/source-policy.ts` at zero. Import `node:` only through `src/meta`, never import helpers from production (`source-policy.ts`), and test observable behaviour.",
     skill: "repository-practice",
     also: [
       ["cleanup & complexity deltas", "simplify"],
@@ -155,7 +146,6 @@ const ROUTES: readonly Route[] = [
   },
   {
     id: "untouched",
-    // An investigation's and a cycle's folders under `.ana/wri/` are their sessions' to write.
     path: /(^|\/)(\.ana\/(?!wri\/)|data\/runs\/|vendor\/|node_modules\/|\.accounts\/)/u,
     said: "Protected files (AGENTS.md §11, rule 2): never edit campaign records under `.ana/`, `data/runs/`, packs, check programs, kept harnesses, credentials or dependencies (`vendor/` changes only via documented upstream provenance).",
     skill: null,
@@ -169,7 +159,7 @@ const ROUTES: readonly Route[] = [
   {
     id: "checks",
     path: /(^|\/)(\.github\/|\.githooks\/)/u,
-    said: "Checks & CI (AGENTS.md §11): GitHub Actions runs only `ci.yml` (dispatched by `land --merge`). Keep other checks local and count Actions runs with `bun .claude/skills/repository-practice/scripts/actions.ts`.",
+    said: "Checks & CI (AGENTS.md §11): GitHub Actions runs only `ci.yml` (dispatched by `land --merge`). Keep other checks local and inspect Actions runs via `gh run list`.",
     skill: "repository-practice",
   },
   {
@@ -180,10 +170,9 @@ const ROUTES: readonly Route[] = [
   },
 ];
 
-/** File headers inside a Codex patch (`*** Add|Update|Delete File: <path>`). */
 const PATCHED = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gmu;
 
-function callOf(input: unknown): Call {
+function callOf(input: unknown): { command: string; paths: readonly string[] } {
   if (!isRecord(input)) return { command: "", paths: [] };
   const { command, file_path: file, notebook_path: notebook } = input;
   const shell = isString(command)
@@ -197,7 +186,6 @@ function callOf(input: unknown): Call {
   return { command: shell, paths: [file, notebook, ...patched].filter(isString) };
 }
 
-/** The routes `input` enters that `seen` lacks, in table order. */
 export function momentsOf(input: unknown, seen: ReadonlySet<string>): Route[] {
   const { command, paths } = callOf(input);
   return ROUTES.filter(
@@ -210,7 +198,6 @@ export function momentsOf(input: unknown, seen: ReadonlySet<string>): Route[] {
 function main(text: string): string {
   const hook = capturedJsonParse(text);
   if (!isRecord(hook)) return "";
-  // Unsafe session ids create no state, so guidance repeats.
   const session = hook.session_id;
   const file =
     isString(session) && /^[\w-]{1,128}$/u.test(session) ? join(tmpdir(), "ana-moments", session) : null;

@@ -1,4 +1,3 @@
-/** Campaign log discovery across the archive and worktrees for skill scripts. */
 import type { LogEvent } from "#src/kernel/log.ts";
 import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "#src/meta/filesystem.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
@@ -26,11 +25,9 @@ export async function namedLogs(names: readonly string[]): Promise<Found[]> {
   );
 }
 
-/** Tail byte window read for a log's last event timestamp without reading the whole file. */
 const [TAIL, NEWLINE] = [65_536, 0x0a];
 const LEFT_OUT = ["sim-", "rh-", "test-"] as const;
 
-/** Grows the window when the final event exceeds `TAIL`; `""` if empty. */
 export function lastAt(path: string): string {
   const fd = openSync(path, "r");
   try {
@@ -56,7 +53,6 @@ export function lastAt(path: string): string {
   }
 }
 
-/** Keeps the largest file per campaign name and excludes unnamed seeds and `LEFT_OUT` prefixes. */
 function everyLog(
   home: string,
   names: readonly string[],
@@ -80,7 +76,6 @@ function everyLog(
     .toSorted((a, b) => (a.name < b.name ? -1 : 1));
 }
 
-/** Filtered by explicit `names` when given, else by `lastAt >= since`. */
 export async function campaignLogs(
   home: string | null,
   names: readonly string[],
@@ -102,7 +97,6 @@ export async function campaignLogs(
   );
 }
 
-/** A scripted rehearsal is one with a `faux/` seat or solver model. */
 export function rehearsed(events: readonly LogEvent[]): boolean {
   const models = events.flatMap(({ kind, data }) => {
     if (kind === "campaign.setting") return [asRecord(data.solver)?.model];

@@ -1,11 +1,11 @@
 ---
 name: simplify
-description: "Run `/simplify` before committing: `H1`–`H11` cuts, adjacent-file folds, `not-slop.tsv`, complexity measurement (`measure.py`, `git complexity`), and comment ratchet (`ratchet.ts`)."
+description: "Run `/simplify` before committing: `H1`–`H11` cuts, adjacent-file folds, `not-slop.tsv`, complexity measurement (`git complexity`), and comment ratchet (`ratchet.ts`)."
 ---
 
 # Simplify, complexity & comments
 
-Repository `/simplify` workflow, complexity instrumentation (`measure.py`, `scope.sh`, `stack-complexity.py` / `git complexity`), and `ana/no-comments` audit (`ratchet.ts`; see [references/complexity-and-comments.md](references/complexity-and-comments.md)). Work inline without touching another session's PR; fix uncovered correctness bugs under task authority and report them separately.
+Repository `/simplify` workflow, complexity instrumentation (`stack-complexity.py` / `git complexity`), and `ana/no-comments` audit (`ratchet.ts`; see [references/complexity-and-comments.md](references/complexity-and-comments.md)). Work inline without touching another session's PR; fix uncovered correctness bugs under task authority and report them separately.
 
 ## 1. Route the invocation (and escalate early to `commit-r`)
 
@@ -16,7 +16,7 @@ Scope defaults to named arguments (code, worktree, PR, commit, range, paths) or 
 | `"remove X"` / `"sloppy, find another way"` | Cut the entire strand (step 5); never return a smaller X or wrapper |
 | `"too sloppy"` / `"rewrite from scratch"` / `"overkill"` | Escalate directly to [commit-r](../commit-r/SKILL.md) (no separate `/simplify` pass after squash) |
 | `"why do we even need X?"` / `"one layer higher"` | Name the owning abstraction first; revert leaf patches and fix the single shared layer |
-| `"is it simple enough?"` / `"git complexity"` | Measure with `measure.py` / `stack-complexity.py` and give a read-only verdict first |
+| `"is it simple enough?"` / `"git complexity"` | Measure with `stack-complexity.py --per-file` and give a read-only verdict first |
 | `"consolidate files"` / `"merge adjacent modules"` | Run step 3's adjacent-file fold check (`H8`); escalate cross-compartment rewrites to `commit-r` |
 | Comment cleanup / `ana/no-comments` ratchet | Audit categories & tighten `tools/oxlint/comment-ratchet.tsv` via `ratchet.ts` ([complexity-and-comments.md](references/complexity-and-comments.md)) |
 | Bare `/simplify` on own diff or PR | Read the diff as if a colleague wrote it; apply steps 2–6 |
@@ -30,10 +30,10 @@ Scope defaults to named arguments (code, worktree, PR, commit, range, paths) or 
 bun run lint -- --strict
 bun run simplify -- --gate
 bun tools/loc/source-policy.ts
-python3 .claude/skills/simplify/scripts/measure.py --base <ref> [-C <worktree>]
+python3 .claude/skills/simplify/scripts/stack-complexity.py --per-file <base> HEAD
 ```
 
-For a PR number or commit range, capture via `.claude/skills/simplify/scripts/scope.sh <target> -o <diff>` and pass `--diff <diff>` to `measure.py`. For whole-stack 17-metric comparisons, run `git complexity origin/main HEAD` (`stack-complexity.py`). Prune stale ledger rows (`bun run not-slop -- prune`) and challenge every existing `not-slop.tsv` answer touching your area.
+For whole-stack 17-metric comparisons, run `git complexity origin/main HEAD` (`stack-complexity.py --per-file`). Prune stale ledger rows (`bun run not-slop -- prune`) and challenge every existing `not-slop.tsv` answer touching your area.
 
 ## 3. Concept map, altitude & structural shapes (`H1`–`H11`)
 
@@ -78,7 +78,7 @@ Remove or update every field, guard, caller, test, `not-slop.tsv`, `comment-ratc
 
 ## 6. Verify & report
 
-Re-run `measure.py --base <ref>`, `git complexity <base> HEAD`, `bun run runs replay` (on log changes), owning tests, `bun run commit:check`, and `bun run gate`. Lead your report with one sentence on what got simpler + commit SHA, then grouped cuts (`removed` | `folded` | `kept: <sentence>` | `open`), before/after metrics, ledger audit, and any pattern recurring at `>= 3` sites for the lint census.
+Re-run `git complexity <base> HEAD --per-file`, `bun run runs replay` (on log changes), owning tests, `bun run commit:check`, and `bun run gate`. Lead your report with one sentence on what got simpler + commit SHA, then grouped cuts (`removed` | `folded` | `kept: <sentence>` | `open`), before/after metrics, ledger audit, and any pattern recurring at `>= 3` sites for the lint census.
 
 ## Related skills
 

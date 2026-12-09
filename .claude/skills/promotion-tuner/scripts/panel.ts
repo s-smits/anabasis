@@ -1,20 +1,211 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
-import { isSignificant, upperBound, wholePoints } from "#src/kernel/compare.ts";
-import { isFunction, isString } from "#src/meta/json-shape.ts";
-import { resolve } from "#src/meta/path.ts";
+import {
+  GAP_FLOOR,
+  gainOver,
+  isSignificant,
+  type JudgeWeights,
+  type ObjectiveRule,
+  type Paired,
+  pointsOf,
+  signFlipP,
+  UNMEASURED,
+  upperBound,
+  wholePoints,
+  wilcoxonP,
+} from "#src/kernel/compare.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import type { Reported } from "#src/kernel/reports.ts";
+import { gitText } from "#src/meta/git.ts";
+import { asRecord, isFunction, isNumber, isString } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
-import { knobbed, knobsOf, type Mechanism, ratioOf, type Resource, STANDARD, TODAY } from "./mechanisms.ts";
-import { type Comparison, once, paired, recordOf, swapped, type Task, timeOf } from "./record.ts";
-import { loadTree, type Tree } from "./tree.ts";
+import { type Comparison, once, paired, recordOf, type Solve, swapped, type Task, timeOf } from "./record.ts";
+
+export const MEASURES = ["validity", "objective", "bill"] as const;
+export type Measure = (typeof MEASURES)[number];
+export type Points = Readonly<Record<Measure, number>>;
+
+interface Sides {
+  readonly old: string;
+  readonly fresh: string;
+  readonly setting: string;
+  readonly comparison: string;
+  readonly halves: "mirrored";
+  readonly objective?: ObjectiveRule | undefined;
+  readonly judge?: JudgeWeights | undefined;
+}
+
+export interface Tree {
+  readonly path: string;
+  readonly commit: string;
+  readonly weights: Points;
+  read: (path: string) => LogEvent[];
+  lastReports: (events: readonly LogEvent[]) => Reported[];
+  pairsReported: (events: readonly LogEvent[], report: Reported) => Paired[];
+  pairsOf: (
+    events: readonly LogEvent[],
+    versions: readonly string[],
+    sides: Sides,
+    solves: number,
+  ) => Paired[];
+  points: (pair: Paired) => Points;
+  wilcoxonP: (differences: readonly number[]) => number;
+  isSignificant: (
+    differences: readonly number[],
+    unbilled: readonly number[] | null,
+    level: number,
+  ) => boolean;
+  billedBetween: (events: readonly LogEvent[], from: number, to: number) => number;
+}
+
+export async function loadTree(path: string): Promise<Tree> {
+  // SAFETY: the tree under replay is a worktree of this repository; checks below verify every export.
+  const kernel = async <M>(file: string): Promise<M> =>
+    (await import(join(path, "src", "kernel", file))) as M;
+  const [log, reports, compare, meter, trace] = await Promise.all([
+    kernel<typeof import("#src/kernel/log.ts")>("log.ts"),
+    kernel<typeof import("#src/kernel/reports.ts")>("reports.ts"),
+    kernel<typeof import("#src/kernel/compare.ts")>("compare.ts"),
+    kernel<object>("meter.ts"),
+    kernel<object>("trace.ts"),
+  ]);
+  const billing: unknown =
+    Reflect.get(meter, "billedBetween") ??
+    Reflect.get(trace, "billedBetween") ??
+    Reflect.get(reports, "billedBetween");
+  if (!isFunction(billing)) throw new Error(`${path} has no billedBetween in its meter, trace or reports`);
+  if (!isFunction(compare.pointsOf)) {
+    throw new Error(`${path} scores no weighted measures (pointsOf): a tree from before 21 October`);
+  }
+  const rawWeights = asRecord(Reflect.get(compare, "WEIGHTS"));
+  const num = (key: string, fallback: number) => (isNumber(rawWeights?.[key]) ? rawWeights[key] : fallback);
+  const stepOf: unknown = Reflect.get(compare, "stepOf");
+  const significant: unknown = Reflect.get(compare, "isSignificant") ?? Reflect.get(compare, "readsStep");
+  if (!isFunction(stepOf) && !isFunction(significant)) {
+    throw new Error(`${path} exports neither stepOf, isSignificant, nor readsStep in src/kernel/compare.ts`);
+  }
+  const changed = gitText(path, "status", "--porcelain", "--", "src") !== "";
+  return {
+    path,
+    commit: `${gitText(path, "rev-parse", "--short", "HEAD")}${changed ? " with uncommitted changes under src" : ""}`,
+    weights: { bill: num("bill", 0), validity: num("validity", 1), objective: num("objective", 1) },
+    read: (file) => (log.CALL_KINDS === undefined ? log.read(file) : log.read(file, log.CALL_KINDS)),
+    lastReports: (events) => reports.lastReports(events),
+    pairsReported: (events, report) => reports.pairsReported(events, report),
+    pairsOf: (events, versions, sides, solves) => compare.pairsOf(events, versions, sides, solves).pairs,
+    points: (pair) => ({ bill: 0, ...compare.pointsOf(pair) }),
+    wilcoxonP: (differences) => compare.wilcoxonP(differences),
+    isSignificant: (differences, unbilled, level) => {
+      if (!isFunction(stepOf)) {
+        return (
+          isFunction(significant) && Reflect.apply(significant, undefined, [differences, level]) === true
+        );
+      }
+      try {
+        const frontier = unbilled === null ? { differences } : { differences, unbilled };
+        return Reflect.apply(stepOf, undefined, [{ frontier, retained: UNMEASURED }, level]) === "step";
+      } catch {
+        return false;
+      }
+    },
+    billedBetween: (events, from, to) => Number(Reflect.apply(billing, undefined, [events, from, to])),
+  };
+}
 
 export const FROM = "v0.8.0";
 const HOUR = 3600;
+const POINTS = 1000;
+const NEAR = 1e-9;
 
-interface Read {
-  readonly scores: readonly number[];
-  readonly up: boolean;
-  readonly down: boolean;
+export interface Mechanism {
+  readonly name: string;
+  score: (task: Task) => number;
+  test?: (scores: readonly number[], level: number, tasks: readonly Task[]) => boolean;
+  guard?: (tasks: readonly Task[]) => boolean;
 }
+
+const RESOURCES = {
+  bill: ({ billed }: Solve) => billed,
+  turns: ({ turns }: Solve) => turns,
+  seconds: ({ seconds }: Solve) => seconds,
+} as const;
+export type Resource = keyof typeof RESOURCES;
+
+const CHOICES = {
+  gain: ["share", "sign", "log"],
+  when: ["always", "tied", "no-objective"],
+  side: ["both", "cheaper", "dearer"],
+  lead: ["any", "answers"],
+  test: ["flip", "sign", "rank"],
+  retained: ["in", "out"],
+  unit: ["task", "family", "first", "cap2", "cap3"],
+} as const;
+type Choice = keyof typeof CHOICES;
+const NUMBERS = ["validity", "objective", "bill", "turns", "seconds", "room", "floor", "untied"] as const;
+const OPTIONAL = ["level", "mostBill", "mostTurns", "mostSeconds"] as const;
+type Knobs = Readonly<
+  Record<(typeof NUMBERS)[number], number> &
+    Record<(typeof OPTIONAL)[number], number | null> & { [Key in Choice]: (typeof CHOICES)[Key][number] }
+>;
+
+export const TODAY: Knobs = {
+  validity: 1,
+  objective: 1,
+  bill: 0,
+  turns: 0,
+  seconds: 0,
+  room: GAP_FLOOR,
+  floor: 1.25,
+  untied: 0,
+  level: null,
+  mostBill: null,
+  mostTurns: null,
+  mostSeconds: null,
+  gain: "share",
+  when: "always",
+  side: "both",
+  lead: "any",
+  test: "rank",
+  retained: "in",
+  unit: "task",
+};
+
+export const STANDARD = [
+  "bill=0.1",
+  "bill=0.05",
+  "bill=0.01",
+  "bill=0.05,when=tied",
+  "bill=0.05,when=no-objective",
+  "bill=0.1,lead=answers",
+  "bill=0.1,side=cheaper,lead=answers",
+  "bill=0.1,side=dearer",
+  "bill=0.1,floor=1.5,lead=answers",
+  "seconds=0.05",
+  "seconds=0.05,when=tied",
+  "seconds=0.05,when=no-objective",
+  "mostBill=1.1",
+  "mostBill=1.25",
+  "mostBill=1.5",
+  "mostBill=2",
+  "mostSeconds=1.25",
+  "mostSeconds=1.5",
+  "mostSeconds=2",
+  "mostSeconds=4",
+  "mostTurns=1.25",
+  "room=0",
+  "room=0.05",
+  "validity=0.45,objective=0.45",
+  "test=sign",
+  "test=flip",
+  "level=0.01",
+  "untied=8",
+  "retained=out",
+  "unit=family",
+  "unit=first",
+  "unit=cap2",
+  "unit=cap3",
+] as const;
 
 interface Panel {
   readonly name: string;
@@ -31,10 +222,138 @@ interface Panel {
   readonly untied: number | null;
 }
 
-export const won = (differences: readonly number[]) => differences.filter((one) => one > 0).length;
-export const lost = (differences: readonly number[]) => differences.filter((one) => one < 0).length;
-export const formatTally = (differences: readonly number[]) =>
-  `${String(won(differences))}-${String(lost(differences))}-${String(differences.length - won(differences) - lost(differences))}`;
+export const won = (diffs: readonly number[]) => diffs.filter((d) => d > 0).length;
+export const lost = (diffs: readonly number[]) => diffs.filter((d) => d < 0).length;
+export const formatTally = (diffs: readonly number[]) =>
+  `${String(won(diffs))}-${String(lost(diffs))}-${String(diffs.length - won(diffs) - lost(diffs))}`;
+
+function objectiveGain(knobs: Knobs, task: Task, one: number | null, other: number | null): number {
+  if (task.direction === null) return 0;
+  const gain = gainOver({ direction: task.direction, ...keyIfDefined("scale", task.scale) }, one, other);
+  if (Math.abs(gain) < knobs.room) return 0;
+  if (knobs.gain === "sign") return Math.sign(gain);
+  if (knobs.gain === "log") {
+    return Math.sign(gain) * Math.min(1, -Math.log2(Math.max(1 - Math.abs(gain), NEAR)));
+  }
+  return gain;
+}
+
+function resourceGain(knobs: Knobs, fresh: number | null, old: number | null): number {
+  if (fresh === null || old === null || fresh <= 0 || old <= 0) return 0;
+  const ratio = Math.log2(old / fresh);
+  if (Math.abs(ratio) < Math.log2(knobs.floor) - NEAR) return 0;
+  if ((knobs.side === "cheaper" && ratio < 0) || (knobs.side === "dearer" && ratio > 0)) return 0;
+  return Math.max(-1, Math.min(1, ratio));
+}
+
+function partsOf(task: Task, knobs: Knobs) {
+  const sums = { objective: 0, bill: 0, turns: 0, seconds: 0 };
+  for (const fresh of task.fresh) {
+    for (const old of task.old) {
+      if (!fresh.valid || !old.valid) continue;
+      sums.objective += objectiveGain(knobs, task, fresh.measure, old.measure);
+      for (const [name, pick] of Object.entries(RESOURCES)) {
+        // SAFETY: the keys of `RESOURCES` are `Resource`, and `sums` holds each.
+        sums[name as Resource] += resourceGain(knobs, pick(fresh), pick(old));
+      }
+    }
+  }
+  const each = POINTS / Math.max(1, task.fresh.length * task.old.length);
+  const { validity, objective } = pointsOf(paired(task));
+  const curved = task.judged === undefined && (knobs.room !== GAP_FLOOR || knobs.gain !== "share");
+  return {
+    answers:
+      validity * knobs.validity +
+      (curved ? sums.objective * knobs.objective * each : objective * knobs.objective),
+    resources: (sums.bill * knobs.bill + sums.turns * knobs.turns + sums.seconds * knobs.seconds) * each,
+  };
+}
+
+function scoreOf(task: Task, knobs: Knobs): number {
+  if (task.retained && knobs.retained === "out") return 0;
+  const { answers, resources } = partsOf(task, knobs);
+  const counts =
+    knobs.when === "always" ||
+    (knobs.when === "tied" && wholePoints(answers) === 0) ||
+    (knobs.when === "no-objective" && task.direction === null);
+  return wholePoints(answers + (counts ? resources : 0));
+}
+
+export function ratioOf(tasks: readonly Task[], resource: Resource): number | null {
+  const pick = RESOURCES[resource];
+  const usable = tasks.filter(({ old, fresh }) =>
+    [...old, ...fresh].every((s) => s.valid && pick(s) !== null),
+  );
+  const sum = (solves: readonly Solve[]) => solves.reduce((all, s) => all + (pick(s) ?? 0), 0);
+  const [fresh, old] = [
+    usable.reduce((all, t) => all + sum(t.fresh), 0),
+    usable.reduce((all, t) => all + sum(t.old), 0),
+  ];
+  return fresh > 0 && old > 0 ? fresh / old : null;
+}
+
+function unitsOf(scores: readonly number[], tasks: readonly Task[], unit: Knobs["unit"]): number[] {
+  if (unit === "task") return [...scores];
+  const kin = Map.groupBy(scores, (_, at) => tasks[at]?.family ?? `task ${String(at)}`);
+  if (unit === "cap2" || unit === "cap3") {
+    return [...kin.values()].flatMap((each) => each.slice(0, unit === "cap2" ? 2 : 3));
+  }
+  return [...kin.values()].map((each) =>
+    unit === "first" ? (each[0] ?? 0) : wholePoints(each.reduce((all, o) => all + o, 0) / each.length),
+  );
+}
+
+export function knobbed(knobs: Knobs, name: string): Mechanism {
+  const pOf = (scores: readonly number[]) =>
+    knobs.test === "sign"
+      ? wilcoxonP(scores.map(Math.sign))
+      : knobs.test === "flip"
+        ? signFlipP(scores)
+        : wilcoxonP(scores);
+  const ceilings = [
+    ["bill", knobs.mostBill],
+    ["turns", knobs.mostTurns],
+    ["seconds", knobs.mostSeconds],
+  ] as const;
+  return {
+    name,
+    score: (task) => scoreOf(task, knobs),
+    test: (scores, level, tasks) => {
+      const units = unitsOf(scores, tasks, knobs.unit);
+      const lead =
+        knobs.lead === "any" ||
+        tasks.reduce((all, t) => all + Math.sign(wholePoints(partsOf(t, knobs).answers)), 0) > 0;
+      return (
+        units.filter((o) => o !== 0).length >= knobs.untied && pOf(units) <= (knobs.level ?? level) && lead
+      );
+    },
+    guard: (tasks) =>
+      ceilings.every(([resource, most]) => most === null || (ratioOf(tasks, resource) ?? 0) <= most),
+  };
+}
+
+export function knobsOf(spec: string, die: (why: string) => never): Knobs {
+  const entries = spec.split(",").map((part): [string, string | number] => {
+    const [key = "", value = ""] = part.split("=");
+    if (key in CHOICES) {
+      // SAFETY: `key in CHOICES` holds here.
+      const allowed: readonly string[] = CHOICES[key as Choice];
+      if (allowed.includes(value)) return [key, value];
+      return die(`${key} takes ${allowed.join(", ")}; got ${value}`);
+    }
+    const known: readonly string[] = [...NUMBERS, ...OPTIONAL];
+    if (!known.includes(key)) {
+      return die(`no knob ${key}: the knobs are ${[...known, ...Object.keys(CHOICES)].join(", ")}`);
+    }
+    const number = Number(value);
+    if (value === "" || !Number.isFinite(number) || number < 0) {
+      return die(`${key} takes a number from 0 up; got ${value}`);
+    }
+    return [key, number];
+  });
+  // SAFETY: each entry's key and value were checked above against `CHOICES`, `NUMBERS`, and `OPTIONAL`.
+  return { ...TODAY, ...(Object.fromEntries(entries) as Partial<Knobs>) };
+}
 
 export function treeMechanism(tree: Tree, name: string): Mechanism {
   const answers = (task: Task) => {
@@ -51,14 +370,14 @@ export function treeMechanism(tree: Tree, name: string): Mechanism {
   };
 }
 
-function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number): Read {
+function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number) {
   const test = mechanism.test ?? isSignificant;
   const scores = tasks.map(mechanism.score);
   return {
     scores,
     up: test(scores, level, tasks),
     down: test(
-      scores.map((one) => -one),
+      scores.map((o) => -o),
       level,
       tasks.map(swapped),
     ),
@@ -72,27 +391,21 @@ const stepsUnder = (mechanism: Mechanism, candidates: readonly Comparison[]) =>
     ),
   );
 
-function samples(tasks: readonly Task[]): [Task[], Task[]] | null {
-  if (tasks.length === 0 || tasks.some(({ old, fresh }) => old.length < 2 || fresh.length < 2)) return null;
-  const at = (index: number) =>
-    tasks.map(
-      (task): Task => ({
-        ...task,
-        old: task.old.slice(index, index + 1),
-        fresh: task.fresh.slice(index, index + 1),
-      }),
-    );
-  return [at(0), at(1)];
-}
-
 function repeatOf(mechanism: Mechanism, candidates: readonly Comparison[]) {
   let [signed, same] = [0, 0];
   for (const { tasks } of candidates) {
-    const both = samples(tasks);
-    if (both === null) continue;
-    const [one, other] = both;
-    for (const [at, task] of one.entries()) {
-      const [first, second] = [mechanism.score(task), mechanism.score(other[at] ?? task)];
+    if (tasks.length === 0 || tasks.some(({ old, fresh }) => old.length < 2 || fresh.length < 2)) continue;
+    const at = (index: number) =>
+      tasks.map(
+        (task): Task => ({
+          ...task,
+          old: task.old.slice(index, index + 1),
+          fresh: task.fresh.slice(index, index + 1),
+        }),
+      );
+    const [one, other] = [at(0), at(1)];
+    for (const [i, task] of one.entries()) {
+      const [first, second] = [mechanism.score(task), mechanism.score(other[i] ?? task)];
       if (first === 0 || second === 0) continue;
       signed += 1;
       same += Math.sign(first) === Math.sign(second) ? 1 : 0;
@@ -101,50 +414,12 @@ function repeatOf(mechanism: Mechanism, candidates: readonly Comparison[]) {
   return { signed, same };
 }
 
-function movedOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Comparison[]) {
-  const moved = { tasks: 0, lossToWin: 0, winToLoss: 0, tieToWin: 0, tieToLoss: 0 };
-  for (const task of comparisons.flatMap(({ tasks }) => tasks)) {
-    const [was, now] = [base.score(task), mechanism.score(task)];
-    moved.tasks += was === now ? 0 : 1;
-    moved.lossToWin += was < 0 && now > 0 ? 1 : 0;
-    moved.winToLoss += was > 0 && now < 0 ? 1 : 0;
-    moved.tieToWin += was === 0 && now > 0 ? 1 : 0;
-    moved.tieToLoss += was === 0 && now < 0 ? 1 : 0;
-  }
-  return moved;
-}
-
-function classesOf(added: readonly Comparison[], base: Mechanism) {
-  const classes = { ahead: 0, level: 0, zero: 0, behind: 0 };
-  for (const { tasks } of added) {
-    const scores = tasks.map(base.score);
-    const [ahead, behind] = [won(scores), lost(scores)];
-    if (ahead === 0 && behind === 0) classes.zero += 1;
-    else if (behind > ahead) classes.behind += 1;
-    else if (behind === ahead) classes.level += 1;
-    else classes.ahead += 1;
-  }
-  return classes;
-}
-
-function laterOf(added: readonly Comparison[]) {
-  const later = { same: 0, other: 0, none: 0, unread: 0 };
-  for (const { fresh, after } of added) {
-    if (after.promoted.includes(fresh)) later.same += 1;
-    else if (after.promoted.length > 0) later.other += 1;
-    else if (after.readings > 0) later.none += 1;
-    else later.unread += 1;
-  }
-  return later;
-}
-
 function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Comparison[]): Panel {
   const candidates = comparisons.filter(({ kind }) => kind === "candidate");
   const starters = comparisons.filter(({ kind }) => kind === "starter");
   const controls = comparisons.filter(({ aa }) => aa.length > 0);
-  const steps = stepsUnder(mechanism, candidates);
-  const baseSteps = stepsUnder(base, candidates);
-  const added = candidates.filter((one) => steps.has(one) && !baseSteps.has(one));
+  const [steps, baseSteps] = [stepsUnder(mechanism, candidates), stepsUnder(base, candidates)];
+  const added = candidates.filter((o) => steps.has(o) && !baseSteps.has(o));
   const reads = controls.map(({ aa, level }) => ({ read: readOf(mechanism, aa, level), aa, level }));
   const powered = ({ read, aa, level }: (typeof reads)[number]) =>
     (mechanism.test ?? isSignificant)(
@@ -154,12 +429,35 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
     );
   const ratio = (resource: Resource) =>
     median([...steps].flatMap(({ tasks }) => ratioOf(tasks, resource) ?? [])) ?? null;
+  const moved = { tasks: 0, lossToWin: 0, winToLoss: 0, tieToWin: 0, tieToLoss: 0 };
+  for (const task of comparisons.flatMap(({ tasks }) => tasks)) {
+    const [was, now] = [base.score(task), mechanism.score(task)];
+    moved.tasks += was === now ? 0 : 1;
+    moved.lossToWin += was < 0 && now > 0 ? 1 : 0;
+    moved.winToLoss += was > 0 && now < 0 ? 1 : 0;
+    moved.tieToWin += was === 0 && now > 0 ? 1 : 0;
+    moved.tieToLoss += was === 0 && now < 0 ? 1 : 0;
+  }
+  const classes = { ahead: 0, level: 0, zero: 0, behind: 0 };
+  const later = { same: 0, other: 0, none: 0, unread: 0 };
+  for (const { tasks, fresh, after } of added) {
+    const scores = tasks.map(base.score);
+    const [ahead, behind] = [won(scores), lost(scores)];
+    if (ahead === 0 && behind === 0) classes.zero += 1;
+    else if (behind > ahead) classes.behind += 1;
+    else if (behind === ahead) classes.level += 1;
+    else classes.ahead += 1;
+    if (after.promoted.includes(fresh)) later.same += 1;
+    else if (after.promoted.length > 0) later.other += 1;
+    else if (after.readings > 0) later.none += 1;
+    else later.unread += 1;
+  }
   return {
     name: mechanism.name,
     steps,
     added,
-    dropped: candidates.filter((one) => baseSteps.has(one) && !steps.has(one)),
-    classes: classesOf(added, base),
+    dropped: candidates.filter((o) => baseSteps.has(o) && !steps.has(o)),
+    classes,
     starter: {
       of: starters.length,
       reads: starters.filter(({ tasks, level }) => readOf(mechanism, tasks, level).down).length,
@@ -167,20 +465,18 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
     aa: {
       of: controls.length,
       powered: reads.filter(powered).length,
-      steps: reads.filter((one) => one.read.up && powered(one)).length,
+      steps: reads.filter((o) => o.read.up && powered(o)).length,
     },
-    moved: movedOf(mechanism, base, comparisons),
+    moved,
     repeat: repeatOf(mechanism, candidates),
-    later: laterOf(added),
+    later,
     ratios: { bill: ratio("bill"), turns: ratio("turns"), seconds: ratio("seconds") },
-    untied: median(
-      [...steps].map(({ tasks }) => tasks.map(mechanism.score).filter((one) => one !== 0).length),
-    ),
+    untied: median([...steps].map(({ tasks }) => tasks.map(mechanism.score).filter((o) => o !== 0).length)),
   };
 }
 
 const pad = (text: string, width: number) => text.padStart(width);
-const two = (value: number | null) => (value === null ? "-" : value.toFixed(2));
+const two = (v: number | null) => (v === null ? "-" : v.toFixed(2));
 const share = (some: number, of: number) => (of === 0 ? "-" : (some / of).toFixed(2));
 
 function panelLines(panels: readonly Panel[], comparisons: readonly Comparison[]): string[] {
@@ -191,15 +487,13 @@ function panelLines(panels: readonly Panel[], comparisons: readonly Comparison[]
   const hours = solves.reduce((all, { seconds }) => all + (seconds ?? 0), 0) / HOUR;
   const width = Math.max(10, ...panels.map(({ name }) => name.length));
   const candidates = comparisons.filter(({ kind }) => kind === "candidate").length;
-  const header = `${"mechanism".padEnd(width)} steps   +   - | ahead lvl 0-0 bhd | starter  A/A (powered) | repeat | bill turns  secs | $/step h/step untied`;
   return [
     `steps of ${String(candidates)} candidate comparisons; + and - against the first row; A/A is one-sided false steps of powered A/As (of all), with the 95% exact bound; bill, turns and secs are the new side over the reference in the comparisons it steps on`,
-    header,
-    ...panels.map((one) => {
-      const { steps, added, dropped, classes, starter, aa, repeat, ratios, untied } = one;
+    `${"mechanism".padEnd(width)} steps   +   - | ahead lvl 0-0 bhd | starter  A/A (powered) | repeat | bill turns  secs | $/step h/step untied`,
+    ...panels.map(({ name, steps, added, dropped, classes, starter, aa, repeat, ratios, untied }) => {
       const per = (total: number) => (steps.size === 0 ? "-" : (total / steps.size).toFixed(1));
       return [
-        `${one.name.padEnd(width)} ${pad(String(steps.size), 5)} ${pad(`+${String(added.length)}`, 3)} ${pad(`-${String(dropped.length)}`, 3)}`,
+        `${name.padEnd(width)} ${pad(String(steps.size), 5)} ${pad(`+${String(added.length)}`, 3)} ${pad(`-${String(dropped.length)}`, 3)}`,
         `${pad(String(classes.ahead), 5)} ${pad(String(classes.level), 3)} ${pad(String(classes.zero), 3)} ${pad(String(classes.behind), 3)}`,
         `${pad(`${String(starter.reads)}/${String(starter.of)}`, 7)} ${pad(`${String(aa.steps)}/${String(aa.powered)}`, 5)} ${pad(`(${String(aa.of)})`, 5)} ${pad(`${(100 * upperBound(aa.steps, aa.powered)).toFixed(1)}%`, 6)}`,
         pad(share(repeat.same, repeat.signed), 6),
@@ -214,52 +508,46 @@ function detailLines(panels: readonly Panel[], comparisons: readonly Comparison[
   const candidates = comparisons.filter(({ kind }) => kind === "candidate");
   const packs = [...new Set(candidates.map(({ pack }) => pack))].toSorted();
   const width = Math.max(10, ...panels.map(({ name }) => name.length));
-  const of = (pack: string) => candidates.filter((one) => one.pack === pack).length;
   const settled = candidates.filter(({ confirmed }) => confirmed !== null);
   const held = (some: readonly Comparison[]) =>
     `${String(some.filter(({ confirmed }) => confirmed === true).length)}/${String(some.length)}`;
-  const groups = ["all", ...packs.filter((pack) => settled.some((one) => one.pack === pack))];
-  const lines = [
+  const groups = ["all", ...packs.filter((p) => settled.some((o) => o.pack === p))];
+  return [
     "",
-    `steps by pack, of ${packs.map((pack) => `${pack} ${String(of(pack))}`).join(", ")}`,
-    `${"mechanism".padEnd(width)} ${packs.map((pack) => pad(pack, Math.max(pack.length, 3))).join(" ")}`,
-    ...panels.map(({ name, steps }) => {
-      const cells = packs.map((pack) =>
-        pad(String([...steps].filter((one) => one.pack === pack).length), Math.max(pack.length, 3)),
-      );
-      return `${name.padEnd(width)} ${cells.join(" ")}`;
-    }),
+    `steps by pack, of ${packs.map((p) => `${p} ${String(candidates.filter((o) => o.pack === p).length)}`).join(", ")}`,
+    `${"mechanism".padEnd(width)} ${packs.map((p) => pad(p, Math.max(p.length, 3))).join(" ")}`,
+    ...panels.map(
+      ({ name, steps }) =>
+        `${name.padEnd(width)} ${packs.map((p) => pad(String([...steps].filter((o) => o.pack === p).length), Math.max(p.length, 3))).join(" ")}`,
+    ),
     "",
     "promotions on record with a starter read, confirmed/of: those the row steps on, then those it does not",
-    `${"mechanism".padEnd(width)} ${groups.map((group) => pad(group, Math.max(group.length, 11))).join(" ")}`,
-    ...panels.map(({ name, steps }) => {
-      const cells = groups.map((group) => {
-        const some = settled.filter((one) => group === "all" || one.pack === group);
-        const kept = some.filter((one) => steps.has(one));
-        return pad(
-          `${held(kept)} ${held(some.filter((one) => !kept.includes(one)))}`,
-          Math.max(group.length, 11),
-        );
-      });
-      return `${name.padEnd(width)} ${cells.join(" ")}`;
-    }),
+    `${"mechanism".padEnd(width)} ${groups.map((g) => pad(g, Math.max(g.length, 11))).join(" ")}`,
+    ...panels.map(
+      ({ name, steps }) =>
+        `${name.padEnd(width)} ${groups
+          .map((g) => {
+            const some = settled.filter((o) => g === "all" || o.pack === g);
+            const kept = some.filter((o) => steps.has(o));
+            return pad(
+              `${held(kept)} ${held(some.filter((o) => !kept.includes(o)))}`,
+              Math.max(g.length, 11),
+            );
+          })
+          .join(" ")}`,
+    ),
     "",
     "tasks moved against the first row; what became of each added step (the harness promoted later, another, none though read again, nothing read after)",
     `${"mechanism".padEnd(width)}  moved  L>W  W>L  T>W  T>L | same other none unread | added shared with the row above`,
-  ];
-  for (const [at, panel] of panels.entries()) {
-    const { moved, later, added } = panel;
-    const above = panels[at - 1]?.added ?? [];
-    const shared = added.filter((one) => above.includes(one)).length;
-    lines.push(
-      [
-        `${panel.name.padEnd(width)} ${pad(String(moved.tasks), 6)} ${pad(String(moved.lossToWin), 4)} ${pad(String(moved.winToLoss), 4)} ${pad(String(moved.tieToWin), 4)} ${pad(String(moved.tieToLoss), 4)}`,
+    ...panels.map(({ name, moved, later, added }, at) => {
+      const above = panels[at - 1]?.added ?? [];
+      return [
+        `${name.padEnd(width)} ${pad(String(moved.tasks), 6)} ${pad(String(moved.lossToWin), 4)} ${pad(String(moved.winToLoss), 4)} ${pad(String(moved.tieToWin), 4)} ${pad(String(moved.tieToLoss), 4)}`,
         `${pad(String(later.same), 4)} ${pad(String(later.other), 5)} ${pad(String(later.none), 4)} ${pad(String(later.unread), 6)}`,
-        `${String(shared)} of ${String(added.length)} (above ${String(above.length)})`,
-      ].join(" | "),
-    );
-  }
-  return lines;
+        `${String(added.filter((o) => above.includes(o)).length)} of ${String(added.length)} (above ${String(above.length)})`,
+      ].join(" | ");
+    }),
+  ];
 }
 
 function splitLines(
@@ -269,56 +557,29 @@ function splitLines(
   label: string,
 ) {
   const candidates = comparisons.filter(({ kind }) => kind === "candidate");
-  const sides = [
+  const [before, since] = [
     candidates.filter(({ opened }) => opened < time),
     candidates.filter(({ opened }) => opened >= time),
   ];
-  const shared = [...new Set(candidates.map(({ pack }) => pack))].filter((pack) =>
-    sides.every((side) => side.some((one) => one.pack === pack)),
+  const shared = [...new Set(candidates.map(({ pack }) => pack))].filter(
+    (p) => before.some((o) => o.pack === p) && since.some((o) => o.pack === p),
   );
   const pooled = candidates.filter(({ pack }) => shared.includes(pack));
-  const rate = (steps: ReadonlySet<Comparison>, side: readonly Comparison[]) => {
-    const rows = shared.map((pack) => {
-      const mine = side.filter((one) => one.pack === pack);
-      const weight = pooled.filter((one) => one.pack === pack).length / Math.max(1, pooled.length);
-      return (mine.filter((one) => steps.has(one)).length / Math.max(1, mine.length)) * weight;
-    });
-    return rows.reduce((all, one) => all + one, 0);
-  };
-  const [before = [], since = []] = sides;
+  const rate = (steps: ReadonlySet<Comparison>, side: readonly Comparison[]) =>
+    shared.reduce((all, p) => {
+      const mine = side.filter((o) => o.pack === p);
+      const weight = pooled.filter((o) => o.pack === p).length / Math.max(1, pooled.length);
+      return all + (mine.filter((o) => steps.has(o)).length / Math.max(1, mine.length)) * weight;
+    }, 0);
+  const raw = (steps: ReadonlySet<Comparison>, side: readonly Comparison[]) =>
+    share(side.filter((o) => steps.has(o)).length, side.length);
   return [
     "",
     `step rate before and from ${label} (${String(before.length)}, ${String(since.length)}), raw, then at the pooled mix of ${shared.join(", ")}`,
-    ...panels.map(({ name, steps }) => {
-      const raw = (side: readonly Comparison[]) =>
-        share(side.filter((one) => steps.has(one)).length, side.length);
-      return `  ${name}: ${raw(before)} ${raw(since)}; ${rate(steps, before).toFixed(2)} ${rate(steps, since).toFixed(2)}`;
-    }),
-  ];
-}
-
-function namedLines(panels: readonly Panel[], mechanisms: readonly Mechanism[], base: Mechanism): string[] {
-  return panels.flatMap((panel, at) => {
-    const mechanism = mechanisms[at] ?? base;
-    const row = (sign: string, { campaign, session, tasks, after }: Comparison) =>
-      `  ${sign} ${campaign} ${session}: ${formatTally(tasks.map(base.score))} by the tree, ${formatTally(tasks.map(mechanism.score))} here; later promotions ${String(after.promoted.length)}, later readings ${String(after.readings)}`;
-    const rows = [...panel.added.map((one) => row("+", one)), ...panel.dropped.map((one) => row("-", one))];
-    return rows.length === 0 ? [] : ["", panel.name, ...rows];
-  });
-}
-
-function reconcileLines(base: Mechanism, comparisons: readonly Comparison[], tree: Tree): string[] {
-  const knobs = knobbed(TODAY, "knobs");
-  const tasks = comparisons.flatMap(({ tasks: scored, aa }) => [...scored, ...aa]);
-  const differ = tasks.filter((task) => knobs.score(task) !== base.score(task)).length;
-  const otherwise = comparisons.filter(({ kind, tasks: scored, level, reading }) => {
-    if (kind !== "candidate") return false;
-    return readOf(base, scored, level).up !== (reading === "step");
-  }).length;
-  return [
-    `tree ${tree.path} at ${tree.commit}`,
-    `knobs at today's values against the tree's score: ${String(tasks.length)} tasks, ${String(differ)} differ${differ === 0 ? "" : ": rows of knobs are not read from the tree's rule"}`,
-    `candidates the tree reads otherwise than their report did, under the rule of their own day: ${String(otherwise)}`,
+    ...panels.map(
+      ({ name, steps }) =>
+        `  ${name}: ${raw(steps, before)} ${raw(steps, since)}; ${rate(steps, before).toFixed(2)} ${rate(steps, since).toFixed(2)}`,
+    ),
   ];
 }
 
@@ -359,17 +620,35 @@ export async function panelMain(args: CommandArgs, tree: Tree, base: Mechanism):
     base,
     ...(asked.length > 0 ? asked : STANDARD.map((spec) => knobbed(knobsOf(spec, die), spec))),
   ];
-  const panels = mechanisms.map((mechanism) => panelOf(mechanism, base, comparisons));
+  const panels = mechanisms.map((m) => panelOf(m, base, comparisons));
+  const knobs = knobbed(TODAY, "knobs");
+  const allTasks = comparisons.flatMap(({ tasks, aa }) => [...tasks, ...aa]);
+  const differ = allTasks.filter((t) => knobs.score(t) !== base.score(t)).length;
+  const otherwise = comparisons.filter(
+    ({ kind, tasks, level, reading }) =>
+      kind === "candidate" && readOf(base, tasks, level).up !== (reading === "step"),
+  ).length;
   const split = args.value("split");
+  const named = args.flag("named")
+    ? panels.flatMap((panel, at) => {
+        const m = mechanisms[at] ?? base;
+        const row = (sign: string, { campaign, session, tasks, after }: Comparison) =>
+          `  ${sign} ${campaign} ${session}: ${formatTally(tasks.map(base.score))} by the tree, ${formatTally(tasks.map(m.score))} here; later promotions ${String(after.promoted.length)}, later readings ${String(after.readings)}`;
+        const rows = [...panel.added.map((o) => row("+", o)), ...panel.dropped.map((o) => row("-", o))];
+        return rows.length === 0 ? [] : ["", panel.name, ...rows];
+      })
+    : [];
   console.log(
     [
-      ...reconcileLines(base, comparisons, tree),
+      `tree ${tree.path} at ${tree.commit}`,
+      `knobs at today's values against the tree's score: ${String(allTasks.length)} tasks, ${String(differ)} differ${differ === 0 ? "" : ": rows of knobs are not read from the tree's rule"}`,
+      `candidates the tree reads otherwise than their report did, under the rule of their own day: ${String(otherwise)}`,
       `comparisons ${String(comparisons.length)} (${String(read.length - comparisons.length)} fork copies dropped), campaigns not read ${String(unread.length)}${unread.length === 0 ? "" : `: ${unread.join("; ")}`}`,
       "",
       ...panelLines(panels, comparisons),
       ...detailLines(panels, comparisons),
       ...(split === null ? [] : splitLines(panels, comparisons, timeOf(split), split)),
-      ...(args.flag("named") ? namedLines(panels, mechanisms, base) : []),
+      ...named,
     ].join("\n"),
   );
   return 0;

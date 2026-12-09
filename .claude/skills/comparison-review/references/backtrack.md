@@ -27,7 +27,7 @@ Trace backwards (deliverable → trace → solver prompt/tools → export → Bu
 
 ## Recurrence & 8-question gate
 
-A fresh blinded session counts each shape across archived campaigns/domains/harnesses (`runs replay`, `table.ts`, `harness-versions.ts`, `grades.ts`, `runs source --has`; multiple runs on one pack = 1 context). Advance only if all 8 pass:
+A fresh blinded session counts each shape across archived campaigns/domains/harnesses (`runs replay`, `table.ts`, `harness-versions.ts`, `reading.ts --zone`, `runs source --has`; multiple runs on one pack = 1 context). Advance only if all 8 pass:
 1. Stated without referencing the comparison?
 2. **Mirror test**: still proposed if the outcome flipped?
 3. Recurs across ≥2 independent contexts (exempt for clear implementation defects)?

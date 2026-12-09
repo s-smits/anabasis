@@ -1,12 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Packages all open pull requests for external review: `open-pulls.ts <folder> [--diffs] [--max-mb
- * 20]`. Writes `<folder>/pulls/`: a `README.md` indexing each chain bottom-first (`chains`), and
- * per pull request a `.md` summary (`pullTold`) and a `.diff` against the preceding head, so the
- * diffs in order rebuild the stack top against trunk. Unless `--diffs` is passed, `code/<top>/`
- * also snapshots the changed files, their direct imports and nearby tests (`importsOf`,
- * `testsNear`, `tools/runtime/gate.ts`) at each chain's top commit.
- */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import {
@@ -14,34 +6,71 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitOutput, gitText, repoRoot } from "#src/meta/git.ts";
-import { basename, extname, join, resolve } from "#src/meta/path.ts";
+import { basename, dirname, extname, join, relative, resolve } from "#src/meta/path.ts";
+import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
 import { onCheckout } from "#tools/runtime/landing.ts";
 import { DOCUMENTATION, importsOf, lines, short, testsNear, uiTestsNear } from "#tools/runtime/gate.ts";
 import { beneath, chains, openPulls, type Pull, ranksOf } from "#tools/runtime/pulls.ts";
 import { scanText } from "#tools/secrets/rules.ts";
-import { madeLine, maxBytesOf, zipped } from "./bundle.ts";
 import { pullTold, tokensOf, webOf } from "./document.ts";
 import { fenced } from "./grab-traces.ts";
 
 interface Told {
   readonly web: string;
   readonly at: string;
-  /** Pull request `number` in words, its title on the first line (`pullTold`). */
   readonly told: (number: string) => string;
   readonly code: boolean;
 }
 
+const MB = 1024 * 1024;
 const nameOf = (pull: Pull): string => `${String(pull.number)}-${basename(pull.headRefName)}`;
 const hash = (pull: Pull): string => `#${String(pull.number)}`;
 
-/** The files of `sha`'s tree among `changed`, the files one of those imports and the test files
- *  near them (the gate's set, which leaves the documentation out), with a sentence on how many of
- *  each it holds. */
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    const stat = lstatSync(path);
+    return stat.isDirectory() ? filesUnder(path) : stat.isFile() ? [path] : [];
+  });
+}
+
+function zipped(dir: string, maxBytes: number) {
+  const files = filesUnder(dir);
+  const hits = files
+    .filter((file) => !file.endsWith(".zip"))
+    .flatMap((file) => scanText(relative(dir, file), readFileSync(file, "utf8")));
+  if (hits.length > 0) {
+    const shown = hits.map((hit) => `  ${hit.path}:${String(hit.line)} ${hit.what}`);
+    throw new CommandFailure(`a credential-shaped line, so nothing was zipped:\n${shown.join("\n")}`);
+  }
+  const out = `${dir}.zip`;
+  rmSync(out, { force: true });
+  runTextSyncOrThrow(["zip", "-qr", "-X", out, basename(dir)], { cwd: dirname(dir) });
+  runTextSyncOrThrow(["unzip", "-tq", out]);
+  const bytes = lstatSync(out).size;
+  if (bytes > maxBytes) {
+    rmSync(out);
+    throw new CommandFailure(
+      `${out} would be ${(bytes / MB).toFixed(1)} MB, over its ${(maxBytes / MB).toFixed(0)}: zip fewer runs or a lighter level`,
+    );
+  }
+  return { out, bytes, files: files.length };
+}
+
+export function bundle(dir: string, maxBytes: number) {
+  if (!existsSync(join(dir, "REVIEW.md"))) {
+    throw new CommandFailure(`${dir} holds no REVIEW.md: the task document goes at the root`);
+  }
+  return zipped(dir, maxBytes);
+}
+
 function codeBeside(
   repo: string,
   [into, held]: readonly [string, string],
@@ -49,7 +78,6 @@ function codeBeside(
   { changed, code }: { readonly changed: ReadonlySet<string>; readonly code: ReadonlySet<string> },
 ): { said: string; written: string[] } {
   return onCheckout(repo, sha, (tree) => {
-    // A changed path that is gone at this head, or is a link or a submodule there, has no text to hold.
     const there = [...changed].filter(
       (file) => existsSync(join(tree, file)) && lstatSync(join(tree, file)).isFile(),
     );
@@ -68,13 +96,10 @@ function codeBeside(
   });
 }
 
-/** Writes each of the chain's pull requests' `.md` and `.diff`, and the code beside them where
- *  `how.code` asks. */
 function chainTold(repo: string, into: string, open: readonly Pull[], line: readonly Pull[], how: Told) {
   const [bottom, top] = [line[0], line.at(-1)];
   if (bottom === undefined || top === undefined) return { told: [], written: [] };
-  const changed = new Set<string>();
-  const code = new Set<string>();
+  const [changed, code] = [new Set<string>(), new Set<string>()];
   const rows = line.map((pull) => {
     const text = how.told(String(pull.number));
     const range = `${beneath(open, pull).at(-1)?.headRefOid ?? `origin/${pull.baseRefName}`}...${pull.headRefOid}`;
@@ -88,10 +113,9 @@ function chainTold(repo: string, into: string, open: readonly Pull[], line: read
       ...ranksOf(pull).map((rank) => rank.slice("importance:".length)),
       ...(pull.isDraft ? ["draft"] : []),
     ];
-    const title = (text.split("\n")[0] ?? "").replaceAll("|", String.raw`\|`);
     return [
       `[${hash(pull)}](${how.web}/pull/${String(pull.number)})`,
-      title,
+      (text.split("\n")[0] ?? "").replaceAll("|", String.raw`\|`),
       `\`${short(pull.headRefOid)}\``,
       label.join(", "),
       `\`${nameOf(pull)}.md\`, \`.diff\``,
@@ -99,17 +123,21 @@ function chainTold(repo: string, into: string, open: readonly Pull[], line: read
   });
   const held = `code/${String(top.number)}`;
   const beside = how.code ? codeBeside(repo, [into, held], top.headRefOid, { changed, code }) : null;
-  const told = [
-    `## On \`${bottom.baseRefName}\`: ${line.length === 1 ? hash(top) : `${hash(bottom)} to ${hash(top)}`}`,
-    printed(["pull request", "title", "head", "labels", "files"], rows),
-    ...(beside === null
-      ? []
-      : [
-          `\`${held}/\` holds the code beside these diffs as it stands at ${hash(top)}'s head, each file under its own path: ${beside.said}. A test is near by the gate's rule: one import from a changed file beyond the documentation, three for a UI test, or its text names such a file that no test imports. A file that imports a changed one and is no test is not held.`,
-        ]),
-  ];
-  const own = line.flatMap((pull) => [`${nameOf(pull)}.md`, `${nameOf(pull)}.diff`]);
-  return { told, written: [...own, ...(beside?.written ?? [])] };
+  return {
+    told: [
+      `## On \`${bottom.baseRefName}\`: ${line.length === 1 ? hash(top) : `${hash(bottom)} to ${hash(top)}`}`,
+      printed(["pull request", "title", "head", "labels", "files"], rows),
+      ...(beside === null
+        ? []
+        : [
+            `\`${held}/\` holds the code beside these diffs as it stands at ${hash(top)}'s head, each file under its own path: ${beside.said}. A test is near by the gate's rule: one import from a changed file beyond the documentation, three for a UI test, or its text names such a file that no test imports. A file that imports a changed one and is no test is not held.`,
+          ]),
+    ],
+    written: [
+      ...line.flatMap((pull) => [`${nameOf(pull)}.md`, `${nameOf(pull)}.diff`]),
+      ...(beside?.written ?? []),
+    ],
+  };
 }
 
 const lowered = (text: string): string => {
@@ -123,25 +151,20 @@ const lowered = (text: string): string => {
     .join("\n");
 };
 
-/** The folder `into` as one markdown text to paste, each file of `written` under a heading of its
- *  own and each pull request's headings one level lower. */
 export function pasted(into: string, written: readonly string[]): string {
   const parts = written.map((file, index) => {
     const text = readFileSync(join(into, file), "utf8").trim();
     const name = file.replace(/\.(?:md|diff)$/u, "");
     const [, held = "", path = ""] = /^(code\/\d+)\/(.*)$/u.exec(file) ?? [];
     if (held !== "") {
-      const first = !(written[index - 1] ?? "").startsWith(`${held}/`);
-      const opening = first
-        ? `# The code at #${held.slice("code/".length)}'s head\n\nEach file as it stands there, under its path in the repository.\n\n`
-        : "";
+      const opening = (written[index - 1] ?? "").startsWith(`${held}/`)
+        ? ""
+        : `# The code at #${held.slice("code/".length)}'s head\n\nEach file as it stands there, under its path in the repository.\n\n`;
       const lang = extname(path) === ".md" ? "markdown" : extname(path).slice(1);
       return `${opening}## \`${path}\`\n\n${fenced(text, lang)}`;
     }
     if (file === "README.md") return text;
     if (file.endsWith(".md")) return lowered(text);
-    // One heading a changed file, named by its path after the change, before that file's part of the
-    // diff.
     const files = text.split(/^(?=diff --git )/mu).map((part) => {
       const after = /^diff --git a\/.* b\/(.*)$/mu.exec(part)?.[1] ?? "";
       return `#### \`${after}\`\n\n${fenced(part, "diff")}`;
@@ -151,8 +174,6 @@ export function pasted(into: string, written: readonly string[]): string {
   return `${parts.join("\n\n")}\n`;
 }
 
-/** Writes the open pull requests under the new folder `into` and returns each file's path in the
- *  order it is read, `README.md` first. Refuses where none is open. */
 export function pullsInto(repo: string, into: string, open: readonly Pull[], how: Told): string[] {
   if (open.length === 0) throw new CommandFailure("no pull request is open");
   mkdirSync(into, { recursive: true });
@@ -173,17 +194,22 @@ if (import.meta.main) {
   await runCommand(
     {
       name: "open-pulls",
-      usage: "open-pulls.ts <folder> [--diffs] [--max-mb 20]",
-      options: { diffs: "flag", "max-mb": "int" },
+      usage: "open-pulls.ts <folder> [--diffs] [--bundle] [--max-mb 20]",
+      options: { diffs: "flag", bundle: "flag", "max-mb": "int" },
       positionals: 1,
     },
     (args: CommandArgs) => {
-      const repo = repoRoot();
+      const maxBytes = (args.int("max-mb") ?? 20) * MB;
       const dir = resolve(args.positionals[0] ?? "");
+      if (args.flag("bundle")) {
+        const made = bundle(dir, maxBytes);
+        console.log(`${made.out}  ${(made.bytes / MB).toFixed(1)} MB  ${String(made.files)} files`);
+        return;
+      }
+      const repo = repoRoot();
       const into = join(dir, "pulls");
       if (existsSync(into)) throw new CommandFailure(`${into} is there already: name another folder`);
       const open = openPulls(repo);
-      // After the listing, so that every head it names is here to be read.
       gitText(repo, "fetch", "-q", "origin");
       const written = pullsInto(repo, into, open, {
         web: webOf(repo),
@@ -192,8 +218,8 @@ if (import.meta.main) {
         code: !args.flag("diffs"),
       });
       console.log(`${into}: ${plural(open.length, "open pull request")}`);
-      console.log(madeLine(zipped(dir, maxBytesOf(args))));
-      // Beside the zip, not in it, so the zip does not hold everything twice; scanned as the zip was.
+      const made = zipped(dir, maxBytes);
+      console.log(`${made.out}  ${(made.bytes / MB).toFixed(1)} MB  ${String(made.files)} files`);
       const text = pasted(into, written);
       const hits = scanText(`${dir}.md`, text).map((hit) => `  line ${String(hit.line)}: ${hit.what}`);
       if (hits.length > 0) {

@@ -1,12 +1,8 @@
-// The scripts the operator's skills share: the stack as its edges, the move to its top and the
-// republishing of a consolidated stack, the source a campaign's launches ran, the closing of an Oracle
-// bundle and its folder of open pull requests, and the reading of a live seat.
 import { afterAll, describe, expect, it } from "bun:test";
 import { gitText } from "#src/meta/git.ts";
 import { analyzeStack, formatAnalysis, parseNumstat } from "#skills/consolidate-stack/scripts/analyze.ts";
-import { bundle } from "#skills/oracle-handover/scripts/bundle.ts";
+import { bundle, pasted, pullsInto } from "#skills/oracle-handover/scripts/open-pulls.ts";
 import { sanitised, seenParts, untested } from "#skills/oracle-handover/scripts/document.ts";
-import { pasted, pullsInto } from "#skills/oracle-handover/scripts/open-pulls.ts";
 import {
   keptRepublish,
   pairs,
@@ -158,8 +154,6 @@ describe("the hourly follow's reasons not to move", () => {
   });
 
   it("does not count the follow that asks as work running in the checkout", () => {
-    // The verb runs from tools/runtime/, a path the hazards read as work, with the checkout as its
-    // working folder; a probe of the same shape stands in for it.
     const clean = join(root, "safe-own");
     git(root, "clone", "-q", up, clean);
     const probe = join(root, "tools", "runtime", "probe.ts");
@@ -341,7 +335,6 @@ describe("republishing a consolidated stack", () => {
     );
     expect(() => pairs("head", ["1=x", "1=y"])).toThrow("names #1 twice");
 
-    // main is rewritten on the remote: the same tree under a new commit.
     git(co, "switch", "-q", "--detach", "origin/main");
     git(co, "commit", "-q", "--amend", "--allow-empty", "--author", "u <u@u.dev>", "-C", "HEAD");
     git(co, "push", "-q", "--force", "origin", "HEAD:refs/heads/main");
@@ -366,7 +359,6 @@ describe("replaying a stack onto main once what it stood on landed", () => {
   git(co, "config", "user.email", "t@t.dev");
   step("base.txt", "base\n");
   git(co, "push", "-q", "origin", "HEAD:refs/heads/main");
-  // #1 stands on `lower`, which then merges into main, and #2 stands on #1.
   git(co, "switch", "-q", "-c", "lower");
   const lower = step("lower.txt", "lower\n");
   const a = step("a.txt", "a\n");
@@ -507,8 +499,6 @@ describe("an Oracle folder of the open pull requests", () => {
   };
   git(root, "init", "-q", "--bare", "-b", "main", up);
   git(root, "clone", "-q", up, co);
-  // main: a.ts imports b.ts, a test imports a.ts, another names only the fixture, one only the README
-  // (read as documentation), and one is far.
   write("README.md", "# r\n");
   write("test/doc.test.ts", 'export const t = "README.md";\n');
   write("src/a.ts", 'import { b } from "./b.ts";\nexport const a = b;\n');
@@ -521,7 +511,6 @@ describe("an Oracle folder of the open pull requests", () => {
   write("test/far.test.ts", 'import { far } from "../src/far.ts";\nexport const t = far;\n');
   commit("base");
   git(co, "push", "-q", "origin", "HEAD:refs/heads/main");
-  // #1 changes a.ts, the fixture and the README; #2 on it removes gone.ts.
   write("README.md", "# r, read\n");
   write("src/a.ts", 'import { b } from "./b.ts";\nexport const a = b + 1;\n');
   write("fixtures/data.json", '{"x":1}\n');
@@ -567,7 +556,6 @@ describe("an Oracle folder of the open pull requests", () => {
       "# The code at #2's head",
     ]);
     expect(headings).toContain("## `src/a.ts`");
-    // A markdown file in the code is fenced whole, so its own heading stays inside the fence.
     expect(text).toContain("## `README.md`\n\n```markdown\n# r, read\n```");
     expect(text).toContain("+export const a = b + 1;");
     const diff = (name: string) => readFileSync(join(into, name), "utf8");

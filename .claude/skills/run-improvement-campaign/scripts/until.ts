@@ -1,10 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Background log waiter: `until.ts <log | folder | name> [--at <kind>[:<count>|:next]] [--hours
- * <n>] [--say <text>]` polls a campaign log until it hits `--at`, `--hours`, or `campaign.ended`,
- * then prints one status line to wake the calling session. `--say` appends a note without
- * conferring operator authority.
- */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { isAblationPaused } from "#src/campaign/signal.ts";
@@ -30,7 +24,6 @@ const MAX_READ_FAILS = 10;
 const USAGE =
   "usage: until.ts <log | folder | name> [--at <kind>[:<count>|next]] [--hours <n>] [--say <text>]";
 
-/** A kind no log holds is refused, since a mistyped one would wait for good. */
 function boundOf(text: string): BoundSpec {
   const [kind = "", count = "1"] = text.split(":");
   if (!isKind(kind)) throw new Error(`--at ${text}: ${kind} is no event kind`);
@@ -70,7 +63,6 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
   return `UNTIL (automated, not operator input) at ${at}: ${name} reached ${why}${counted}${summary}; ${raw}.${decision}${say === null ? "" : ` ${say}`}`;
 }
 
-/** Reads `log` when its file signature moved, or null on transient swap or partial-line errors. */
 function pollLog(
   log: string,
   prev: { readonly sig: string; readonly events: LogEvent[] },

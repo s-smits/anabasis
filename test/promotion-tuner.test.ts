@@ -1,9 +1,7 @@
 import { expect, it } from "bun:test";
-import { treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
+import { loadTree, type Tree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, selfTerms, type Task } from "#skills/promotion-tuner/scripts/record.ts";
-import { campaignLines, emptyTotals } from "#skills/promotion-tuner/scripts/replay.ts";
-import { epochLines } from "#skills/promotion-tuner/scripts/time.ts";
-import { loadTree, type Tree } from "#skills/promotion-tuner/scripts/tree.ts";
+import { campaignLines, emptyTotals, epochLines } from "#skills/promotion-tuner/scripts/replay.ts";
 import { type Paired, scored } from "../src/kernel/compare.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -115,14 +113,11 @@ it("reads a starter read's step as no promotion, though the new side won every t
 
 it("credits a won task to the measure that carried it, the bill where a tree before 2 November scored one", async () => {
   const own = await loadTree(ROOT);
-  // An older tree also scored the bill: half the bill gave its whole 100 points.
   const tree: Tree = {
     ...own,
     weights: { ...own.weights, bill: 0.1 },
     points: (pair) => ({ ...own.points(pair), bill: pair.task === "rescued" ? 350 : 0 }),
   };
-  // Valid in four solves of four against three, four times the reference's measure on a lower-is-better
-  // objective, and billed half.
   const rescued: Paired = {
     task: "rescued",
     old: [false, true, true, true],

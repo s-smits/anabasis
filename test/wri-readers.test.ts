@@ -1,7 +1,3 @@
-// What the investigation reads from a log and from a lane's report, each as one table over the
-// synthetic campaign: the overview's rows agree with the production folds that own each count, each
-// trigger fires on its lane with its count, the catalogue names every trigger the reader can fire,
-// and a report is collected as a finding, no finding or could not read only when its fields are even.
 import { loadRuns } from "#skills/main/runs.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
@@ -407,7 +403,7 @@ describe("a lane's report, as the synthesis collects it", () => {
       resolved: { p1: "confirmed" },
     });
     const owed5 = owedBy.get(lane(5)) ?? [];
-    const written5 = `# Lane 5: harness\nVerdict: no finding.\n## Questions\n${owed5.map((id) => `Question ${id}: no, 0 of 12 valid room, \`ambition.txt\``).join("\n")}\n`;
+    const written5 = `# Lane 5: harness\nVerdict: no finding.\n## Questions\n${owed5.map((id) => `Question ${id}: no, 0 of 12 valid room, \`aim.txt\``).join("\n")}\n`;
     const answered5 = reportOf(lane(5), written5, owners, one, text);
     expect(answered5.state).toBe("ok");
     const invalid6 = reportOf(
@@ -461,13 +457,11 @@ describe("current-system WRI triggers and blind packet rendering", () => {
   it("fires pass-label, deliverable, practice, examiner, continuity, control, solver and billing triggers", () => {
     const base = wriCampaign((tag) => `secret ${tag}`);
     const extra = [
-      // Pass labels (lane 1)
       {
         at: AT,
         kind: "comparison.reported",
         data: { session: "g-p", settled: { passes: { s1: "sound", s2: "wrong" } } },
       },
-      // Deliverable capture (lane 3)
       {
         at: AT,
         kind: "verdict",
@@ -478,16 +472,13 @@ describe("current-system WRI triggers and blind packet rendering", () => {
           files: [{ path: "report.md", bytes: 512, sha256: "a".repeat(64) }],
         },
       },
-      // Pre-promotion task released after promotion (lane 7)
       { at: AT, kind: "task.state", data: { version: "v2", state: "released" } },
-      // Examiner zero-yield session (lane 7)
       {
         at: AT,
         kind: "exam.call",
         data: { session: "x-2", turn: 1, tool: "try_answer", args: {}, text: "", isError: false, ms: 1 },
       },
       { at: AT, kind: "exam.finished", data: { session: "x-2", ended: "finished", held: [] } },
-      // Examiner & solver compaction (lane 6) + unpriced compaction (lane 14)
       {
         at: AT,
         kind: "exam.compacted",
@@ -554,7 +545,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         kind: "solve.compacted",
         data: { solve: "s1", tokensBefore: 80_000, seconds: 4, usages: [] },
       },
-      // Interrupted Builder handover (lane 6)
       { at: AT, kind: "build.started", data: { session: "b-3", parent: "hd" } },
       {
         at: AT,
@@ -562,7 +552,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         data: { session: "b-3", ended: "killed", billed: 1, reportedCost: 2 },
       },
       { at: AT, kind: "build.started", data: { session: "b-4", parent: "hd" } },
-      // Underpowered no-steps (lane 5)
       {
         at: AT,
         kind: "comparison.started",
@@ -1090,7 +1079,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
           scored: { wins: 1, losses: 1, ties: 0 },
         },
       },
-      // An overshoot comparison started after the pause point (`--after reported`, base 0) was reached.
       {
         at: AT,
         kind: "comparison.started",
@@ -1514,7 +1502,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
       { at: STAMP, kind: "task.proposed", data: { version: "v-held", taskId: "x-1-001", session: "x-1" } },
       { at: STAMP, kind: "task.proposed", data: { version: "v-prac", taskId: "x-1-002", session: "x-1" } },
-      // The Builder names x-1-002 before its release, which must flag a time-indexed held-task leak.
       {
         at: STAMP,
         kind: "build.call",
@@ -1530,7 +1517,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: STAMP, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
       { at: STAMP, kind: "task.state", data: { version: "v-prac", state: "released" } },
       { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: candDigest } },
-      // An Examiner wake naming an 8-character short digest must flag an exam harness-digest leak.
       {
         at: STAMP,
         kind: "exam.started",
@@ -1558,7 +1544,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         kind: CONDITION_RECORDED,
         data: { id: pracCondId, condition: requireJsonValue(pracCond) },
       },
-      // A practice solve runs dead-cli, which must not mask dead-cli from comparison solves.
       { at: STAMP, kind: "solve.started", data: { solve: "sp-1", condition: pracCondId, side: "practice" } },
       {
         at: STAMP,
@@ -1577,7 +1562,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         kind: "solve.finished",
         data: { solve: "sp-1", ending: { outcome: "pass" }, seconds: 20, turns: 7 },
       },
-      // Four comparison solves run write-package, all seven turns under 90 s: no PASSES AT A SMALL WALL SHARE.
       ...Array.from({ length: 4 }, (_, nth): LogEvent[] => [
         {
           at: STAMP,

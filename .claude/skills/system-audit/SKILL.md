@@ -1,6 +1,6 @@
 ---
 name: system-audit
-description: "Audit Anabasis subsystems read-only against the v1.0 pillars (`flaws`, `rethink`, `delete`, `factors`, `fault-tolerance`) with an independent challenge pass and `recent.ts`."
+description: "Audit Anabasis subsystems read-only against the v1.0 pillars (`flaws`, `rethink`, `delete`, `factors`, `fault-tolerance`) with an independent challenge pass."
 ---
 
 # System audit
@@ -14,14 +14,14 @@ Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales in `doc
 | Pillar | v1.0 bar | Authoritative reader |
 | --- | --- | --- |
 | `wall` | All wall tests pass on macOS & Linux at top; `0` `sandbox-crash` in measured runs | `bun run gate` (both OSes); `close.ts` |
-| `supply` | Post-setup comps score `>= 6` untied tasks (`0.02`); `>= 1` validity-won step; stronger bare solver beats weaker beyond A/A spread | `reading.ts --zone`; `table.ts --rows runs`; `comparison-review/scripts/systems.ts` |
+| `supply` | Post-setup comps score `>= 6` untied tasks (`0.02`); `>= 1` validity-won step; stronger bare solver beats weaker beyond A/A spread | `reading.ts --zone`; `table.ts --rows runs`; `runs bench` |
 | `climb` | `6` confirmed promotions (`climb.ts`) in 1 fresh `jobstat` run + replicated in a cold 2nd domain (`buffer` control), with more `after` slices stepping for ref than starter | `barLines`; `starter-reads.ts`; `table.ts --rows cost` |
 | `outside` | Native-`pi` confirmed `jobstat` refs beat `bareSolver` blind beyond Starter spread, non-decreasing along promotions | `runs bench --store`; `score.ts`; `trend.ts --bench` |
 | `false-positives` | 95% exact bound on powered A/A false steps `<= 2x` level pooled across release (split validity vs objective-only) | `trend.ts` / `table.ts --rows runs`; `barLines` |
 | `audit` | Pooled blind labels: `>= 30` rejections (`>= 8` defects), `>= 3/4` caught, `<= 1/10` `solver-fail` voided; `>= 20` sampled passes, `<= 1/10` wrong | `tools/campaign/settle.ts` (`clears`, `agreement.ts`) |
 | `grounding` | One domain invoking pinned reference engine with `0` authored checks (`--admit-authored` unused, rule 10) | `close.ts` (`unadmitted`); `tools/eval/accept.ts` |
 | `economy` | Single-meter USD & active hours/promotion; reference solve cost `<=` Starter within spread | `close.ts`; `table.ts --rows cost`; `score.ts table` |
-| `systems` | Cheaper `builtSolver` matches/beats dearer `bareSolver` on held-out tasks + ablation vs `programs-of:<digest>` | `comparison-review/scripts/systems.ts`; `checkpoint.ts` |
+| `systems` | Cheaper `builtSolver` matches/beats dearer `bareSolver` on held-out tasks + ablation vs `programs-of:<digest>` | `runs bench`; `checkpoint.ts` |
 
 ## Lenses & procedure (`.ana/wri/<date>-<subject>-audit-<round>/`)
 
@@ -35,7 +35,7 @@ Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales in `doc
 
 Every lens also emits uncapped **Does not make sense** items (`path:line`, anomaly, one verifiable sentence). Subsystems: `measurement`, `learning_loop`, `runtime_recovery`, `accumulated_capability`, `evaluation_grounding`, `factors`, `operator_surface`, `whole`.
 
-1. **Pin:** `git worktree add --detach ../anabasis-audit-<round> <commit>` and snapshot runs via `bun .claude/skills/system-audit/scripts/recent.ts --limit 16 --json > <dir>/recent-logs.json`.
+1. **Pin:** `git worktree add --detach ../anabasis-audit-<round> <commit>` and snapshot recent runs via `bun run runs summary` or `bun .claude/skills/promotion-tuner/scripts/table.ts --rows runs`.
 2. **Brief & run:** copy [references/brief.md](references/brief.md) to `<dir>/shared-instructions.md` (listing prior confirmed findings under **Assumed repaired**); run 3–6 read-only sessions (including `rethink`) on the operator's named backend ([codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) only when Codex is named). Give source and logs, never your hypothesis.
 3. **Challenge & vet:** hand raw claims (reasoning stripped) to an independent read-only challenger; triage by first blocked v1.0 row; recount in `<dir>/vetting.md` (`confirmed` | `plausible` | `refuted`); report ranked findings, complexity deltas, and v1.0 status.
 

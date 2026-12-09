@@ -1,11 +1,3 @@
-/**
- * Per-campaign summary fold shared across archive readers (`table.ts`, `trend.ts`, `outside.ts`,
- * `tools/campaign/close.ts`, `tools/wri/backtrack.ts`): the release before the first launch; elapsed,
- * active (less recorded waits) and unloaded hours (less estimated overload, `overloadOf`); a cut at
- * `until` or `age` so snapshots and equal-age cohorts compare on identical terms; room on validity,
- * steps won by validity (`validityOf`) and confirmed promotions; and dollars as billed at the run's
- * commit beside every turn repriced through today's `seatMeter`.
- */
 import { backends } from "#src/agent/backends/models.ts";
 import { epochsOf, ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
@@ -35,11 +27,8 @@ import { MISSING } from "./print.ts";
 import { summed } from "./stats.ts";
 import { overloadOf } from "./time.ts";
 
-/** `draft.call` is kept for what a drafting session cut short had metered (`unfinished`,
- *  `src/kernel/trace.ts`). */
 const CALLS: ReadonlySet<EventKind> = new Set([...CALL_KINDS].filter((kind) => kind !== "draft.call"));
 const TURN_KINDS: readonly EventKind[] = [...TRACE_KINDS].filter((kind) => !CALL_KINDS.has(kind));
-/** A run sitting out a provider's reset longer than this reads as finished with no ending. */
 const LIVE_MS = 2 * HOUR_MS;
 const OPENED = {
   build: "builder",
@@ -54,17 +43,13 @@ type Meter = ReturnType<typeof seatMeter>;
 export interface Promotion {
   readonly nth: number;
   readonly harness: string;
-  /** Whether the starter comparison owed after it confirmed it; null until one tallies a task. */
   readonly confirmed: boolean | null;
   readonly elapsed: number;
   readonly active: number;
-  /** The epoch's own hours and dollars, from the opening or the promotion before to this one. */
   readonly epochElapsed: number;
   readonly epochActive: number;
   readonly epochUnloaded: number;
   readonly dollars: number;
-  /** A Builder's sessions are left out: a conversation that leads its campaign spans epochs and
-   *  ends in the last. */
   readonly comparisons: number;
   readonly tally: string;
 }
@@ -78,8 +63,6 @@ export interface Run {
   readonly cores: number | null;
   readonly load: number | null;
   readonly solveSeconds: number | null;
-  /** The time of its first launch, else its first event, and of its log's last event, or of the cut
-   *  where the log goes on past it. */
   readonly launched: number;
   readonly last: number;
   readonly elapsed: number;
@@ -88,30 +71,19 @@ export interface Run {
   readonly live: boolean;
   readonly firstCompared: number | null;
   readonly firstReported: number | null;
-  /** Hours until comparison admission first opened (`firstComparisonDelay`), or null if it never
-   *  did; isolates task-supply time from Builder delay. */
   readonly firstAdmissible: number | null;
-  /** Neither the starter's side of a starter comparison nor a harness against itself. */
   readonly compared: number;
   readonly promotions: readonly Promotion[];
   readonly dollars: number;
-  /** Every recorded turn at today's list prices through today's seat meter, the one measure every
-   *  run shares, or null with what stopped a turn being priced (`unpriced`). It leaves out a
-   *  backend's excess over its turns (compactions, retries), which `dollars` holds in newer logs. */
   readonly repriced: number | null;
   readonly unpriced: string | null;
-  /** The room a harness can win on validity alone: scored tasks the reference did not answer
-   *  validly in every solve. */
   readonly scored: number;
   readonly room: number;
   readonly stepped: number;
   readonly onValidity: number;
-  /** The reference's tally is on the tasks written after its promotion (`starterReads`). */
   readonly reads: number;
   readonly confirmed: number;
   readonly after: Tally;
-  /** The A/A comparisons able to read a step, and those that read one one-sided as a promotion
-   *  would (`falsePromotion`), pooled and split by whether the reference's own validity flipped or only the objective varied. */
   readonly controls: number;
   readonly aaSteps: number;
   readonly aaValidityControls: number;
@@ -123,15 +95,12 @@ export interface Run {
 }
 
 export interface Asked {
-  /** An archive, one host's folder of it or a folder of worktrees, or null for every campaign the
-   *  registry reaches across the hosts. */
   readonly home: string | null;
   readonly since: string;
   readonly names?: readonly string[];
   readonly has?: readonly string[];
   readonly holds?: readonly string[];
   readonly repo: string;
-  /** Where every log is read to, so that a reading repeats; now by default. */
   readonly until?: number;
 }
 
@@ -167,7 +136,6 @@ function judgedLabel(events: readonly LogEvent[], opening: ReturnType<typeof ope
   return reviewer === null ? " judged" : ` judged(${reviewer.model.replace(/^claude\//u, "")})`;
 }
 
-/** Runs are read together only under one such line (`AGENTS.md`, section 9). */
 function settingOf(events: readonly LogEvent[]): string {
   const judged = judgedLabel(events, openingOf(events));
   const kept = recordedSetting(events);
@@ -192,8 +160,6 @@ function machineOf(events: readonly LogEvent[]) {
   return { solveSeconds: median(seconds), load: median(loads) };
 }
 
-/** The last reading of the promoted harness against the reference it replaced that read `step`,
- *  else its last reading of any kind. */
 function tallyOf(
   events: readonly LogEvent[],
   comparisons: ReturnType<typeof comparisonsOf>,
@@ -216,8 +182,6 @@ function tallyOf(
   return `${numeral(scored.wins)}-${numeral(scored.losses)}-${numeral(scored.ties)}${p}`;
 }
 
-/** The starter reads of a campaign, and the comparisons a promotion could come from, which leave
- *  out those whose new side is the starter, read or not. */
 function heldOf(events: readonly LogEvent[], comparisons: ReturnType<typeof comparisonsOf>) {
   const reads = starterReads(events);
   const starter = starterIn(events);
@@ -258,8 +222,6 @@ function meters(): (name: string) => Meter {
   };
 }
 
-/** Every recorded turn of a log at today's prices, each at the model its start asked for (else its
- *  seat's at the opening) and served at the one that answered, or what stopped one being priced. */
 function repricedOf(events: readonly LogEvent[], meterOf: (name: string) => Meter) {
   const asked = askedOf(events);
   const opening = openingOf(events);
@@ -286,8 +248,6 @@ function repricedOf(events: readonly LogEvent[], meterOf: (name: string) => Mete
   return { repriced: total, unpriced: null };
 }
 
-/** The events of a log read to `until` and to `age` hours after its first, the moment they are read
- *  at, and the run's last moment. */
 function cutOf(logged: readonly LogEvent[], { until, age = Infinity }: Cut) {
   const now = until ?? Date.now();
   const seen = until === undefined ? logged : logged.filter(({ at }) => Date.parse(at) <= until);
@@ -298,7 +258,6 @@ function cutOf(logged: readonly LogEvent[], { until, age = Infinity }: Cut) {
   return { events, last, moment: Math.min(now, aged) };
 }
 
-/** One campaign as a row, or null for a rehearsal. */
 function runOf(
   found: Found,
   logged: readonly LogEvent[],
@@ -318,7 +277,6 @@ function runOf(
   const tag = tags.findLast(({ at }) => at <= launched);
   const clock = activeClockOf(events);
   const overload = overloadOf(events);
-  // Hours between two moments less the waits and >=30m silences inside them, and less host overload.
   const activeAt = (to: number, from = first) =>
     Math.max(0, clock(new Date(to).toISOString()) - clock(new Date(from).toISOString()));
   const unloadedAt = (to: number, from = first) =>
@@ -352,7 +310,6 @@ function runOf(
   };
   const admissible = stamp(firstComparisonDelay(events)?.index ?? -1);
   const ended = endingOf(events);
-  // `falsePromotion` reads the A/A comparisons of the whole campaign on every epoch.
   const noise = epochs[0]?.falsePromotion;
   return {
     name: found.name,
@@ -413,8 +370,6 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
   };
   const match = names.length > 0 ? (name: string) => names.some((part) => name.includes(part)) : null;
   for (const each of await campaignLogs(home, names, asked.since, match)) {
-    // Under an explicit home, a campaign's host is its folder (`data/runs/<host>/<name>/log.jsonl`),
-    // and this machine otherwise.
     const parts = home === null ? [] : relative(home, each.path).split(sep);
     const found = parts.length === 3 ? { ...each, archived: parts[0] ?? "here" } : each;
     if (has.length + holds.length > 0 && !ranWith(found.path, repo, { has, holds })) continue;

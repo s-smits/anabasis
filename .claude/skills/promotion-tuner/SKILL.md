@@ -7,7 +7,7 @@ description: "Replay archived comparisons off-policy before changing scoring/adm
 
 Evaluates scoring and promotion rules off-policy against archived solves (`AGENTS.md` §7; [comparison-reading](../comparison-reading/SKILL.md)): zero model calls, zero log writes. Promotion parameters are operator-controlled experimental conditions; **off-policy replay never establishes live improvement**.
 
-## Tunable knobs (`scripts/mechanisms.ts`)
+## Tunable knobs (`scripts/panel.ts`)
 
 | Parameter | Production owner | `--try` knob |
 | --- | --- | --- |

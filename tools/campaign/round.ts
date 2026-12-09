@@ -55,7 +55,7 @@ import {
 } from "./campaign.ts";
 
 export type Campaign = Awaited<ReturnType<typeof openCampaign>>;
-export type Reviewers = ReturnType<Campaign["reviewers"]>;
+type Reviewers = ReturnType<Campaign["reviewers"]>;
 
 export interface Seats {
   readonly solve: (
@@ -115,10 +115,10 @@ const trimmed = (flag: string | undefined): string | undefined => {
   return said === "" ? undefined : said;
 };
 
-export const objectiveNamed = (campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined =>
+const objectiveNamed = (campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined =>
   objectiveRuleOf(readBrief(campaign.checks).objective);
 
-export function reviewersNamed(
+function reviewersNamed(
   campaign: Campaign,
   given: Seat | null | { readonly reviewer?: string | undefined; readonly "reviewer-effort": string },
 ): Reviewers | null {

@@ -1,6 +1,6 @@
 ---
 name: repository-practice
-description: "Check repo rules (`AGENTS.md` §9–14), evidence rungs, protected paths, local/fleet check routing, GitHub Actions budget (`actions.ts`), `preflight.ts`, and `direction.ts`."
+description: "Check repo rules (`AGENTS.md` §9–14), evidence rungs, protected paths, local/fleet check routing, GitHub Actions budget, and `preflight.ts`."
 ---
 
 # Repository practice & check placement
@@ -22,13 +22,12 @@ Read `tools/oxlint/HABITS.md` in full before writing code.
 
 ```sh
 bun .claude/skills/repository-practice/scripts/preflight.ts [--base <rev> | --commit <rev>] [--stack]
-bun .claude/skills/repository-practice/scripts/direction.ts [--file <path>]...
-bun .claude/skills/repository-practice/scripts/actions.ts [--hours 720]
+bun tools/loc/source-policy.ts
 ```
 
 - **`preflight.ts`** (`test/repository-practice-script.test.ts`): inspects working tree, `--base`, or `--commit` and reports doc-only status (`DOCUMENTATION`), one-hop `nearbyTests`, `ui:gate` need, touched `moments.ts` obligations (Rule 3 wall, historical replay, rehearsal, cross-OS check), `source-policy.ts` length limits (`800` lines/file, `115` lines/fn), §13 prose findings, hook/worktree readiness (`treeFault`), `--stack` position, and suggested `importance:` + category labels. Read-only; `bun run commit:check` and `bun run gate` perform actual validation.
-- **`direction.ts`**: wraps `tools/loc/source-policy.ts` one-way import enforcement for targeted `--file` checks — flags production (`src/`, `vendor/`, `packages/`, `tools/` outside `tools/wri/`) importing `.claude/`, `tools/wri/`, `studies/`, or `test/`, and `.claude/skills/main/` importing individual skills, `tools/wri/`, `studies/`, or `test/`.
-- **`actions.ts`**: counts GitHub Actions workflow runs and runner-minutes before and after any check-relocation change (budget: 1 `ci.yml` run per stack landing, under \$100/month; see [references/local-checks.md](references/local-checks.md)).
+- **`tools/loc/source-policy.ts`** owns one-way import direction enforcement across production (`src/`, `vendor/`, `packages/`, `tools/` outside `tools/wri/`) and `.claude/skills/main/`.
+- **Actions budget**: inspect with `gh run list --limit 40` before and after any check-relocation change (budget: 1 `ci.yml` run per stack landing, under \$100/month; see [references/local-checks.md](references/local-checks.md)).
 
 ## Related skills
 

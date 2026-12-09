@@ -1,7 +1,3 @@
-// Enforces the push-gating source policies: file- and function-size ceilings, banned literals and calls
-// that would reintroduce retired systems, dependency and security layer boundaries, and retirement of
-// stale copied-file ceiling exemptions.
-
 import { existsSync, readFileSync, readdirSync, statSync } from "../../src/meta/filesystem.ts";
 import { join } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
@@ -11,22 +7,20 @@ import { scanTokens } from "./token-facts.ts";
 
 export function countNonBlank(text: string): number {
   let n = 0;
-  for (const line of text.split("\n")) if (line.trim() !== "") n += 1;
+  for (const line of text.split("\n")) {
+    if (line.trim() !== "") n += 1;
+  }
   return n;
 }
 
-// Ceilings scaled for `biome format` at `lineWidth: 110`: wrapping expands deeply indented functions
-// disproportionately (90th-percentile multipliers of 1.330 per file and 1.425 per function), which
-// takes the 600-line file and 80-line function ceilings to 800 and 115.
 export const NEW_FILE_CEILING = 800;
 export const NEW_FUNCTION_CEILING = 115;
 export const AGENTS_MD_BYTE_CEILING = 24_000;
 export const AGENTS_MD = "AGENTS.md";
 
 const SOURCE_ROOTS = ["src", "tools", "vendor", ".claude/skills"] as const;
-/** Production roots whose source files must not import helper or test trees (`AGENTS.md` §12). */
-export const PRODUCTION_ROOTS = ["src", "vendor", "packages", "tools"] as const;
-export const SKILL_MAIN_ROOT = ".claude/skills/main";
+const PRODUCTION_ROOTS = ["src", "vendor", "packages", "tools"] as const;
+const SKILL_MAIN_ROOT = ".claude/skills/main";
 const SKILL_MAIN = `${SKILL_MAIN_ROOT}/`;
 const HELPER_ROOTS = [".claude/", "tools/wri/", "studies/", "test/"] as const;
 const CHECK_CHILD = "src/kernel/check-child.ts";
@@ -41,9 +35,6 @@ const FORBIDDEN_FROM_ISOLATED = [
 ] as const;
 const SOURCE_EXT = /\.[cm]?[jt]sx?$/u;
 const PACKAGE_TEST = /^packages\/[^/]+\/test\//u;
-
-/** Authored roots owned by this repository; `vendor` is pinned verbatim. The simplification census
- *  scans these roots plus `.claude`. */
 export const AUTHORED_ROOTS = ["src", "tools", "packages/ui/src"] as const;
 
 const copiedFileLimits: Readonly<Record<string, number>> = sourcePolicy.copiedFileLimits;
@@ -103,19 +94,14 @@ function walkFiles(root: string): string[] {
   }
   const files: string[] = [];
   for (const name of entries.toSorted()) {
-    // Nested dot-directories include `.git` and test scratch directories, which would distort counts
-    // and race with test cleanup; top-level roots such as `.claude/skills` are passed directly.
     if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
     const path = join(root, name);
-    // Nested Git checkouts (agent worktrees under `.claude/worktrees/`) would scan the repository
-    // twice.
     if (!statSync(path).isDirectory()) files.push(path);
     else if (!existsSync(join(path, ".git"))) files.push(...walkFiles(path));
   }
   return files;
 }
 
-/** Shared with `tools/oxlint/tree-findings.ts` so both scans inspect the same file corpus. */
 export function corpus(roots: readonly string[], suffixes: readonly string[]): Map<string, string> {
   const files = new Map<string, string>();
   for (const root of roots) {
@@ -140,14 +126,8 @@ function sizeFindings(path: string, text: string, copiedLimit?: number): SourceP
   }
   const fileLimit = copiedLimit ?? NEW_FILE_CEILING;
   const lines = countNonBlank(text);
-  // Markdown documentation under source roots (such as oxlint decision ledgers) is exempt from the
-  // default code-file ceiling unless explicitly listed in `copiedFileLimits`.
   if (lines > fileLimit && !(copiedLimit === undefined && path.endsWith(".md"))) {
-    findings.push({
-      check: "file-size",
-      path,
-      detail: `${lines} nonblank lines exceeds ${fileLimit}`,
-    });
+    findings.push({ check: "file-size", path, detail: `${lines} nonblank lines exceeds ${fileLimit}` });
   }
   if (copiedLimit === undefined && /\.tsx?$/.test(path)) {
     const worst = scanTokens(text).worstFunction;
@@ -164,62 +144,57 @@ function sizeFindings(path: string, text: string, copiedLimit?: number): SourceP
 
 function cutFindings(path: string, text: string): SourcePolicyFinding[] {
   if (!/\.tsx?$/.test(path)) return [];
-  const findings: SourcePolicyFinding[] = [];
   const facts = scanTokens(text);
-  for (const literal of refusedLiterals) {
-    if (facts.literals.has(literal)) {
-      findings.push({ check: "literal-cut", path, detail: `reintroduces ${JSON.stringify(literal)}` });
-    }
-  }
-  for (const call of refusedCalls) {
-    if (facts.calls.has(call)) {
-      findings.push({ check: "call-cut", path, detail: `reintroduces ${call}()` });
-    }
-  }
-  return findings;
+  return [
+    ...[...refusedLiterals].flatMap((literal) =>
+      facts.literals.has(literal)
+        ? [{ check: "literal-cut" as const, path, detail: `reintroduces ${JSON.stringify(literal)}` }]
+        : [],
+    ),
+    ...[...refusedCalls].flatMap((call) =>
+      facts.calls.has(call) ? [{ check: "call-cut" as const, path, detail: `reintroduces ${call}()` }] : [],
+    ),
+  ];
 }
 
 export function sourceTextFindings(path: string, text: string): SourcePolicyFinding[] {
   return [...sizeFindings(path, text, copiedFileLimits[path]), ...cutFindings(path, text)];
 }
 
-/**
- * Entries in `copiedFileLimits` that no longer have any effect: the file was deleted or now meets
- * both standard ceilings. A copied ceiling also disables the function-size check, so a stale one is
- * refused.
- */
 function staleCopyLimits(read: (path: string) => string | null): SourcePolicyFinding[] {
-  const findings: SourcePolicyFinding[] = [];
-  for (const path of Object.keys(copiedFileLimits)) {
+  return Object.keys(copiedFileLimits).flatMap((path): SourcePolicyFinding[] => {
     const text = read(path);
     if (text === null) {
-      findings.push({
-        check: "stale-copy-limit",
-        path,
-        detail: "copied-file ceiling names a file that no longer exists",
-      });
-    } else if (sizeFindings(path, text).length === 0) {
-      findings.push({
-        check: "stale-copy-limit",
-        path,
-        detail: `${countNonBlank(text)} nonblank lines and no function over ${NEW_FUNCTION_CEILING}: the ceiling exempts nothing`,
-      });
+      return [
+        {
+          check: "stale-copy-limit",
+          path,
+          detail: "copied-file ceiling names a file that no longer exists",
+        },
+      ];
     }
-  }
-  return findings;
+    return sizeFindings(path, text).length === 0
+      ? [
+          {
+            check: "stale-copy-limit",
+            path,
+            detail: `${countNonBlank(text)} nonblank lines and no function over ${NEW_FUNCTION_CEILING}: the ceiling exempts nothing`,
+          },
+        ]
+      : [];
+  });
 }
 
 function sourcePolicyFindings(): SourcePolicyFinding[] {
   const cwd = runtimeProcess.cwd();
-  const paths = SOURCE_ROOTS.flatMap((root) => walkFiles(root));
+  const paths = SOURCE_ROOTS.flatMap(walkFiles);
   const onDisk = new Set(paths);
   return [
     ...paths.flatMap((path) => sourceTextFindings(path, readFileSync(path, "utf8"))),
     ...(existsSync(AGENTS_MD) ? sourceTextFindings(AGENTS_MD, readFileSync(AGENTS_MD, "utf8")) : []),
     ...staleCopyLimits((path) => (onDisk.has(path) ? readFileSync(path, "utf8") : null)),
-    ...breaches(
-      [...PRODUCTION_ROOTS, SKILL_MAIN_ROOT].flatMap((root) => walkFiles(root)),
-      (file) => importsOf(cwd, file),
+    ...breaches([...PRODUCTION_ROOTS, SKILL_MAIN_ROOT].flatMap(walkFiles), (file) =>
+      importsOf(cwd, file),
     ).map(({ file, imported, root }) => ({
       check: "dependency-direction" as const,
       path: file,

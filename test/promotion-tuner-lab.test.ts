@@ -1,13 +1,5 @@
-// A mechanism tried on the record reads as production does at today's values, and each form of a
-// resource does what its reading claims, on the cases that would make the claim false.
 import { describe, expect, it } from "bun:test";
-import {
-  knobbed,
-  knobsOf,
-  type Mechanism,
-  STANDARD,
-  TODAY,
-} from "#skills/promotion-tuner/scripts/mechanisms.ts";
+import { knobbed, knobsOf, type Mechanism, STANDARD, TODAY } from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, type Solve, type Task } from "#skills/promotion-tuner/scripts/record.ts";
 import { differenceOf, wilcoxonP } from "../src/kernel/compare.ts";
 
@@ -65,7 +57,6 @@ describe("knobs at today's values", () => {
   });
 
   it("round a half point as production does", () => {
-    // Validity tied (one valid each) and a 1% gain in that one of four pairings: 2.5 points -> 3.
     const half = task(
       [solve(1, 99), solve(1, null, false)],
       [solve(1, 100), solve(1, null, false)],

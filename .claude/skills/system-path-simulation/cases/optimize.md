@@ -6,11 +6,11 @@ Editable surfaces: Examiner prompt (`src/examiner/prompt.ts`), tool-result facts
 
 ## 1. Fix primary count, graded loss & guards
 
-Freeze one primary count, direction, threshold, denser **graded loss**, and non-regression **guards** before round 1 (changing primary count starts a new series). Size arms so outcomes separate by ≥2 events. Under v0.14 `TASK_ADMISSION` (`src/examiner/write.ts`), `pairs` counts package-valid `held` drafts while pre-v0.14 reference-probe columns (`room on validity`, `gap >= 1%`, `median turns`) read 0/none on current logs; actual difficulty headroom appears once comparisons run (`design-and-seats`'s `ambition.ts`).
+Freeze one primary count, direction, threshold, denser **graded loss**, and non-regression **guards** before round 1 (changing primary count starts a new series). Size arms so outcomes separate by ≥2 events. Under v0.14 `TASK_ADMISSION` (`src/examiner/write.ts`), `pairs` counts package-valid `held` drafts while pre-v0.14 reference-probe columns (`room on validity`, `gap >= 1%`, `median turns`) read 0/none on current logs; actual difficulty headroom appears once comparisons run (`wri.ts reader aim` / `reading.ts --zone`).
 
 | Seat | Primary count | Graded loss | Guards |
 | --- | --- | --- | --- |
-| Examiner post-promotion | drafts held | drafts refused; comparison-time headroom (`ambition.ts`) | USD / admission |
+| Examiner post-promotion | drafts held | drafts refused; comparison-time headroom (`reader aim`) | USD / admission |
 | Examiner at opening | drafts held before comparison 1 | drafts refused | USD / admission |
 
 ## 2. Select open positions & measure noise floor

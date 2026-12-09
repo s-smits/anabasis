@@ -7,7 +7,7 @@ GitHub Actions runs `ci.yml` exclusively (dispatched by `bun run land -- <top> -
 | `git diff --check`, secrets | pre-push hook | none |
 | Static checks & nearby tests | pre-push (`ANA_PUSH_VERIFY=1`) | none |
 | Reset pushed head & child PRs | pre-push (`mark`) | `mergeable` pending |
-| Doubled-commit detection | `stack.ts`, refused by `land` (`doubled.ts`) | none |
+| Doubled-commit detection | `stack.ts`, refused by `land` (`pulls.ts`) | none |
 | Per-commit proof & top gate | `bun run land -- <top> --sanitize` | `ana/commit`, `mergeable` |
 | Clean-machine suite (+ `ci-fixes` on test failure) | `ci.yml` via `land --merge` | `ci.yml` |
 | Final stack gate | `land --merge` | `ana/stack-gate` (required on `main`) |
@@ -17,7 +17,7 @@ GitHub Actions runs `ci.yml` exclusively (dispatched by `bun run land -- <top> -
 **Actions budget: one `ci.yml` run per stack landing, under \$100/month.** `land --merge` reuses a run already on the top's head and reruns only untaken jobs. Run `bun run gate` at the top first, inspect flaky failures before re-dispatching, and never restack a proved top between `ci.yml` and `--merge`. A manual `gh workflow run ci.yml` is only for a Linux-only surface or on operator request. Measure before and after any check-relocation PR:
 
 ```sh
-bun .claude/skills/repository-practice/scripts/actions.ts [--hours 720]
+gh run list --limit 40
 ```
 
 ## Fleet check routing (`tools/runtime/router/`, installed via `router/install.ts`)

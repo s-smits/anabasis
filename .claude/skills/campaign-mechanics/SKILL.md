@@ -14,19 +14,12 @@ Expands `AGENTS.md` §4–6: Builder-led loop, append-only log, experimental con
 | 6. Campaign commands | [references/campaign-command.md](references/campaign-command.md) | Manual commands, opening from a prompt, endings (`idleOf`, `crashedRun`), operator signals |
 | 6. Terms & refusals | [references/terms-and-refusals.md](references/terms-and-refusals.md) | Opening terms and settings, practice release, admission refusals, code defaults |
 
-## Scripts
+## Diagnostics & ideas
 
-Each script resolves a campaign name via `logAcross` (local, archive, or remote hosts) or accepts a campaign dir/log path (`--host <name>` runs remotely). Output remains exam-side data and stays out of tracked files.
-
-```sh
-bun .claude/skills/campaign-mechanics/scripts/ending.ts <name | /abs/path/to/log.jsonl>
-bun .claude/skills/campaign-mechanics/scripts/conditions.ts <name | /abs/path/to/log.jsonl>
-bun .claude/skills/campaign-mechanics/scripts/bills.ts <name | /abs/path/to/log.jsonl>... | --runs <dir>
-```
-
-- `ending.ts`: lists every `campaign.ended` event, current counts against stopping thresholds (budget, `stopRule`, `supplyRun`, `crashedRun`, `idleOf`), admission refusals, pending signals, and `decide` (`planOn`).
-- `conditions.ts`: lists distinct settings in order of use (`conditionsOf`) and reports whether each comparison differs solely in harness, tool tree, and task (`comparable`).
-- `bills.ts`: prints seat bills, dollars/turn, turn-bill rank correlation, `10x` outlier turns, and solves exceeding campaign reserve.
+Use existing production readers rather than duplicate dump scripts (output stays exam-side and untracked):
+- **Endings & stop counters:** `bun run runs view <name>` and `bun run wri read --log <name>` report recorded `campaign.ended` events, budget, patience, supply run, crashes, idle count, refusals, signals, and `nextAction`.
+- **Solve settings & parity:** `bun run runs source <name>` and `bun run wri reader wall-audit --log <name>` report commits, host/verifier digests, and network parity.
+- **Cost & reserve outliers:** `table.ts --rows cost` and `bun run wri reader epoch-spend --log <name>` break down spend by role and epoch; when debugging turn-vs-bill spikes, check per-seat `billed/turns`, `10x`-median outlier turns, and solves exceeding `--reserve`.
 
 ## Related skills
 

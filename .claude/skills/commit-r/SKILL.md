@@ -5,11 +5,11 @@ description: "Mandatory 9-step rewrite protocol before overhauling, rebuilding, 
 
 # Commit R
 
-Isolates one compartment, retains existing code and real inputs as a behavioural oracle, and replaces it with the minimal owner satisfying the required outcomes ([simplify](../simplify/SKILL.md) routes structural rewrites here and owns `measure.py --base <ref>`). Whole-stack overhauls belong to [stack-pr](../stack-pr/SKILL.md) and [consolidate-stack](../consolidate-stack/SKILL.md).
+Isolates one compartment, retains existing code and real inputs as a behavioural oracle, and replaces it with the minimal owner satisfying the required outcomes ([simplify](../simplify/SKILL.md) routes structural rewrites here and owns `stack-complexity.py` / `git complexity`). Whole-stack overhauls belong to [stack-pr](../stack-pr/SKILL.md) and [consolidate-stack](../consolidate-stack/SKILL.md).
 
 ## Three kinds of pass
 
-Declare pass type, compartment importance, and complexity budget (`python3 .claude/skills/simplify/scripts/measure.py <files...>`) in the commit body of the first `R:` commit (the **frame**: compartment, importance tier, rule-13 concept map, hypothesis & falsifier, prod + test line/branch/export budget, and boundaries):
+Declare pass type, compartment importance, and complexity budget (`git complexity --per-file`) in the commit body of the first `R:` commit (the **frame**: compartment, importance tier, rule-13 concept map, hypothesis & falsifier, prod + test line/branch/export budget, and boundaries):
 
 - **Rewrite** (changes observable outcome or interface): remove replaced tests (`R: <test paths>`); for **high-importance** owners commit concise property/boundary checks before deleting production code (classifying failures against old code), or for **low-importance** surfaces rely on the real-input oracle; remove old production files (`R: <production paths>`), implement the minimal owner, and verify against the oracle (step 8).
 - **Refold** (preserves every observable output): keep boundary/property checks untouched (pruning only wording pins blocking the refold), and prove byte-identical output against the oracle on real inputs.
@@ -27,7 +27,7 @@ Declare pass type, compartment importance, and complexity budget (`python3 .clau
 8. **Verify against the oracle:**
    - Diff outputs on step 2's real inputs (empty diff for refolds; only intended diffs for rewrites) and close all open triage findings.
    - When deleting/replacing high-importance suites, run [mutation-testing](../mutation-testing/SKILL.md) (`mutate.ts`: `list` → `run --stop-at-kill --timeout 120` → `report [--old old] --survivors`): delete or narrow unused production branches first, close genuine invariant gaps with cluster-killing checks, prove kills via `--only <ids>`, and record retired wording survivors (`> 15%` unexplained halts the pass). Skip `mutate.ts` on pure low-importance amputations.
-9. **Measure and squash:** run `python3 .claude/skills/simplify/scripts/measure.py --base <base>` and `git complexity <base> HEAD`, audit the full `git diff <base>` fresh, save `git branch commit-r/<compartment> HEAD`, `git reset --soft <base>`, run `bun run commit:check`, and commit one squashed commit recording frame, before/after metrics, oracle results, and mutation counts. No separate `/simplify` pass is needed after Commit R.
+9. **Measure and squash:** run `git complexity <base> HEAD` (`--per-file` when inspecting file budgets), audit the full `git diff <base>` fresh, save `git branch commit-r/<compartment> HEAD`, `git reset --soft <base>`, run `bun run commit:check`, and commit one squashed commit recording frame, before/after metrics, oracle results, and mutation counts. No separate `/simplify` pass is needed after Commit R.
 
 ## Empirical prior triage
 

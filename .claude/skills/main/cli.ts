@@ -1,7 +1,3 @@
-/**
- * Shared command-line front end for skill scripts: strict option parsing via production's
- * `parseArgs` (`src/meta/process.ts`) and uniform one-line diagnostic exits.
- */
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
@@ -11,19 +7,10 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 
 export const SKILL_REPO = resolve(import.meta.dir, "..", "..", "..");
 
-/**
- * Prints the script name and one-line diagnostic to stderr, then exits with `code`.
- */
 type ExitWith = (message: string, code?: number) => never;
 
-/**
- * `abs` requires an absolute path, `int` an integer, `number` a finite decimal number, `time` an
- * ISO-8601 date or timestamp (`YYYY-MM-DD...`, parsed with `Date.parse`), `list` collects repeated
- * occurrences, `text` takes one string, and `flag` is a boolean switch.
- */
 type OptionKind = "text" | "abs" | "int" | "number" | "time" | "flag" | "list";
 
-/** An explicit exit code, or nothing for 0. */
 type CommandResult = number | undefined | void;
 
 interface CommandSpec {
@@ -36,9 +23,7 @@ interface CommandSpec {
 export interface CommandArgs {
   readonly die: ExitWith;
   readonly positionals: readonly string[];
-  /** Resolved when `abs`; `null` if omitted. */
   value: (name: string) => string | null;
-  /** Exits via `die` when missing or empty. */
   required: (name: string) => string;
   int: (name: string) => number | null;
   number: (name: string) => number | null;
@@ -51,8 +36,6 @@ interface Parsed {
   readonly positionals: readonly string[];
 }
 
-/** Rejects unknown options, missing values, duplicate non-list options and out-of-range positional
- *  counts; `-h`/`--help` bypasses the positional count. */
 export function parseCliArgs(
   argv: readonly string[],
   spec: Pick<CommandSpec, "options" | "positionals">,
@@ -86,10 +69,6 @@ export function parseCliArgs(
   return { values, positionals };
 }
 
-/**
- * A command exit with its own code and one-line message, such as a negative validation verdict;
- * other uncaught errors exit 1.
- */
 export class CommandFailure extends Error {
   readonly code: number;
 
@@ -169,8 +148,6 @@ function commandArgs(spec: CommandSpec, parsed: Parsed, die: ExitWith): CommandA
   };
 }
 
-/** Rewrites leading `from/` prefixes (at the start, after `--option=`, or after commas) to `to/`,
- *  so home-relative paths translate across hosts. */
 function rehome(arg: string, from: string, to: string): string {
   return arg
     .split(",")
@@ -183,8 +160,6 @@ function rehome(arg: string, from: string, to: string): string {
     .join(",");
 }
 
-/** Extracts `--host` before any `--` and rewrites local home paths to `~/`, or returns `null` when
- *  `--host` is absent. */
 export function hostRoute(argv: readonly string[], home: string): { host: string; args: string[] } | null {
   const end = argv.includes("--") ? argv.indexOf("--") : argv.length;
   const at = argv.slice(0, end).findIndex((token) => token === "--host" || token.startsWith("--host="));
@@ -199,10 +174,6 @@ export function hostRoute(argv: readonly string[], home: string): { host: string
   };
 }
 
-/**
- * Parses arguments against `spec`, prints usage on `--help`, exits 2 on invalid arguments and 1 (or
- * `CommandFailure.code`) on runtime failures, and forwards to `scriptOn` when `--host` is given.
- */
 export async function runCommand(
   spec: CommandSpec,
   run: (args: CommandArgs) => CommandResult | Promise<CommandResult>,

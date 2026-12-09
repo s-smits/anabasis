@@ -1,6 +1,6 @@
 ---
 name: oracle-handover
-description: "Package runs, traces, open PRs, or second-opinion briefs for external readers: `runs zip`, `grab-traces.ts`, `document.ts`, `bundle.ts`, and `open-pulls.ts --diffs`."
+description: "Package runs, traces, open PRs, or second-opinion briefs for external readers: `runs zip`, `grab-traces.ts`, `document.ts`, and `open-pulls.ts` (`--diffs`, `--bundle`)."
 ---
 
 # Handovers: runs, traces & Oracle briefs
@@ -12,7 +12,7 @@ Packages anything leaving a campaign for an outside reader. **Strict one-way bou
 | Zip a run / log / checker / prompts | `bun run runs zip` |
 | Grab seat turns or event slices | `grab-traces.ts` |
 | Build pasteable Oracle brief (`REVIEW.md`, `<= 100k` tokens) | `document.ts` (with `run-summary` parts) |
-| Bundle `REVIEW.md` + zips + WRI + patches | `bundle.ts` |
+| Bundle `REVIEW.md` + zips + WRI + patches | `open-pulls.ts --bundle <dir>` |
 | "Open PRs in md format" | `open-pulls.ts <dir> --diffs` |
 
 ## 1. Zipping runs (`bun run runs zip`)
@@ -38,13 +38,13 @@ bun --env-file=.env.runs .claude/skills/oracle-handover/scripts/grab-traces.ts <
 
 Selectors: `<Seat>` (`Builder`, `Examiner`, `Drafter`, `Referee`, `Solver`, `Repair`), `<Seat>{4-7|4,7|10-|~3}`, `<Seat>:<session>[tool,...]`, `<event.kind>{1,~1}`. `--minimal` keeps words, 1-line call summaries (200 chars), and 1,000 chars of host-tool results (~30–170 kB/seat on a 6h run). Always pass through `document.ts` for redaction before leaving the machine.
 
-In `document.ts`, a `run-summary <run>` part pairs primary log data beside any narrative `file` part: `ending`, `readings`, `scores`, `starter-reads`, `climb`, `pairs`, `semantics`, every `comparison.reported`, full `--minimal` Builder/Examiner traces, and 4 Solver traces per comparison.
+In `document.ts`, a `run-summary <run>` part pairs primary log data beside any narrative `file` part: `rows`, `readings`, `scores`, `starter-reads`, `climb`, `pairs`, `semantics`, every `comparison.reported`, full `--minimal` Builder/Examiner traces, and 4 Solver traces per comparison.
 
-## 3. Pasteable brief (`document.ts`), bundles (`bundle.ts`) & open PRs (`open-pulls.ts`)
+## 3. Pasteable brief (`document.ts`), bundles & open PRs (`open-pulls.ts`)
 
 ```sh
 bun --env-file=.env.runs .claude/skills/oracle-handover/scripts/document.ts <dir>/parts.txt --commit <published sha> --out <dir>/REVIEW.md
-bun .claude/skills/oracle-handover/scripts/bundle.ts <dir> [--max-mb 20]
+bun .claude/skills/oracle-handover/scripts/open-pulls.ts --bundle <dir> [--max-mb 20]
 bun .claude/skills/oracle-handover/scripts/open-pulls.ts <scratch>/oracle-<yyyymmdd>-<topic> [--diffs] [--max-mb 20]
 ```
 

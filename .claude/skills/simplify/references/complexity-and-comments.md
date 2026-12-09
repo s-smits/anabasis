@@ -20,15 +20,9 @@ Measures 17 metrics across `src`, `tools`, `packages`, `.claude/skills` (excludi
 
 Always fetch first and compare against `origin/main` (merge-base default; `--literal-base` for exact tips).
 
-## 2. Single-diff budgets & per-function branches (`measure.py`, `scope.sh`)
+## 2. Single-diff budgets & ceilings
 
-```sh
-python3 .claude/skills/simplify/scripts/measure.py --base <pre-change ref> [-C <worktree>]
-.claude/skills/simplify/scripts/scope.sh [<PR#>|<commit>|<a..b>|<paths>] -C <worktree> -o <scope.diff>
-python3 .claude/skills/simplify/scripts/measure.py --diff <scope.diff> --base <pre-change ref> -C <worktree>
-```
-
-Reports ranked per-function cyclomatic complexity (via `oxlint`; advisory `--complexity 21`, ceilings 115 lines/fn and 800/file), export caller counts (`UNUSED`/`one-caller`), **budget** (net prod/test lines, added/deleted files, net functions, new imports), and added 3-line duplicates (`repeats`). Evaluate prompt/doc changes as delivered to the consuming seat (`AGENTS.md` §2, §13); never trade an `AGENTS.md` §8 rule for lower metrics.
+Use `git complexity <base> HEAD --per-file` and `bun tools/loc/source-policy.ts` to verify single-diff budgets (net prod/test lines, added/deleted files, export deltas, ceilings 115 lines/fn and 800/file, zero unused/test-only exports via `bun run simplify -- --gate`). Evaluate prompt/doc changes as delivered to the consuming seat (`AGENTS.md` §2, §13); never trade an `AGENTS.md` §8 rule for lower metrics.
 
 ## 3. Comment audit & ratchet (`ana/no-comments`, `ratchet.ts`)
 

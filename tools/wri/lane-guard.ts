@@ -1,10 +1,3 @@
-/**
- * Pre-tool hook for the `wri-lane` agent (`.claude/agents/wri-lane.md`). No command may run inside
- * a campaign directory, no interpreter may take a campaign path, Python must run with bytecode
- * disabled (`-B` or `PYTHONDONTWRITEBYTECODE=1`) so no `__pycache__` lands under `states/`, shell
- * writes under `.ana/wri/` reach only the `Write` tool's targets, and every `.env*` file but a
- * committed `*.example` is blocked.
- */
 import { realpathSync } from "../../src/meta/filesystem.ts";
 import { capturedJsonParse } from "../../src/meta/json-runtime.ts";
 import { isRecord, isString } from "../../src/meta/json-shape.ts";
@@ -19,22 +12,15 @@ interface Input {
   readonly glob?: unknown;
   readonly command?: unknown;
 }
-
 interface Scope {
   readonly cwd: string;
   readonly known: ReadonlyMap<string, string>;
 }
 
 const WRITABLE = /\/\.ana\/wri\/[^/]+\/(?:lanes\/\d{2}[a-z]?-report\.md|synthesis\.md|cross-domain\.md)$/u;
-
-/** Investigation and cycle folders, whose other files belong to the primary session or gates. */
 const INVESTIGATIONS = /\/\.ana\/wri(?:\/|$)/u;
-
 const SCRATCH = [tmpdir(), realpathSync(tmpdir()), "/tmp", "/private/tmp"];
-
 const JOB_SCRATCH = /\/\.claude[^/]*\/jobs\/[^/]+\/tmp\//u;
-
-/** Entry points that spend, launch a seat or solve, or append to a campaign log. */
 const CAMPAIGN = new Set([
   "harness-builder.ts",
   "live-seat.ts",
@@ -54,8 +40,6 @@ const CAMPAIGN = new Set([
   "local.ts",
   "score.ts",
 ]);
-
-/** Run verbs that change a run's lifecycle, and investigation steps the primary session owns. */
 const LIFE = new Set([
   "launch",
   "fresh",
@@ -74,18 +58,13 @@ const LIFE = new Set([
   "local",
 ]);
 const PRIMARY = new Set(["start", "lanes", "collect", "record", "synthesis", "derive", "index"]);
-
 const GIT =
   /^(?:commit|push|pull|checkout|switch|reset|rebase|merge|cherry-pick|revert|am|apply|add|rm|mv|restore|clean|stash|worktree)$/u;
-
 const CAMPAIGN_PATH =
   /(?:^|\/)(?:\.ana\/d2|data\/runs)(?:\/|$)|\/states\/|\/exams\/|\/\.ana\/wri\/[^/]+\/snapshot\//u;
-
 const NAMES_CAMPAIGN =
   /(?:^|[\s"'=(/])(?:\.ana\/d2|data\/runs)(?:[/\s"')]|$)|\/states\/|\/exams\/|\/\.ana\/wri\/[^/]+\/snapshot\//u;
-
 const ENV_FILE = /(?:^|[/=<])\.env(?![^/]*\.example$)[^/]*$/u;
-
 const WRAPPERS = new Set([
   "nohup",
   "time",
@@ -98,7 +77,6 @@ const WRAPPERS = new Set([
   "xargs",
   "sudo",
 ]);
-
 const READS = new Set([
   "ls",
   "cat",
@@ -114,7 +92,6 @@ const READS = new Set([
   "du",
   "find",
 ]);
-
 const FIND_ACTS = new Set([
   "-delete",
   "-exec",
@@ -126,24 +103,14 @@ const FIND_ACTS = new Set([
   "-fprintf",
   "-fls",
 ]);
-
 const INTERPRETER =
   /^(?:python[\d.]*|pypy[\d.]*|pytest|perl[\d.]*|ruby|node|deno|php|Rscript|julia|lua|osascript)$/u;
-
-/** Python writes `__pycache__` beside imported modules unless `-B` is set. */
 const PYTHON = /^(?:python[\d.]*|pypy[\d.]*|pytest)$/u;
-
 const SCRIPT = /\.(?:[cm]?[jt]sx?|py|pl|rb|sh|bash|zsh|php|lua|r)$/iu;
-
 const DIR_FLAGS = new Set(["-C", "--cwd", "--directory", "--chdir", "--work-tree", "--git-dir"]);
-
 const CODE_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-E"]);
-
 const ESCAPED = new Set(['"', "\\", "$", "`", "\n"]);
-
 const SED_ACTS = /(?:^|[^A-Za-z0-9])[gpiIMm0-9]*[wWe](?:\s+|$)([^;\n}]*)/gu;
-
-/** Read-only alternatives named when a call is blocked, so the session does not retry the same call. */
 const INSTEAD = new Map([
   [
     "a command run inside a campaign",
@@ -166,44 +133,79 @@ const INSTEAD = new Map([
   ["a write outside the lane's report", "write scratch under a temporary directory of the lane's own"],
 ]);
 
-/**
- * Splits a shell line into simple commands, stripping heredoc bodies so report prose and `grep`
- * arguments are not matched.
- */
+const pathOf = (word: string, cwd: string) =>
+  resolve(cwd, word.startsWith("~") ? `${homedir()}${word.slice(1)}` : word);
+const writeRefusal = (path: string) =>
+  CAMPAIGN_PATH.test(path)
+    ? "a write under a campaign"
+    : INVESTIGATIONS.test(path) && !WRITABLE.test(path)
+      ? "a write to the primary's files"
+      : null;
+const inPlaceFiles = (rest: readonly string[], flags: readonly string[]) => {
+  const files = rest.filter(
+    (w, i) => w !== "" && w !== "inplace" && !w.startsWith("-") && !flags.includes(rest[i - 1] ?? ""),
+  );
+  return rest.some((w) => flags.includes(w)) ? files : files.slice(1);
+};
+
+function quoteEnd(text: string, from: number): number {
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (ch === "\\") {
+      i += 1;
+    } else if (ch === '"') {
+      return i;
+    } else if (ch === "$" && text.charAt(i + 1) === "(") {
+      i = closing(text, i + 2);
+    }
+  }
+  return text.length;
+}
+
+function closing(text: string, from: number): number {
+  let depth = 1;
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (ch === "\\") {
+      i += 1;
+    } else if (ch === "'") {
+      const c = text.indexOf("'", i + 1);
+      i = c === -1 ? text.length : c;
+    } else if (ch === '"') {
+      i = quoteEnd(text, i + 1);
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return text.length;
+}
+
 function commandsOf(line: string): string[][] {
   const kept: string[] = [];
   let body: string | null = null;
   for (const row of line.split("\n")) {
     if (body !== null) {
-      if (row.trim() === body) body = null;
+      if (row.trim() === body) {
+        body = null;
+      }
       continue;
     }
     kept.push(row);
-    // `<<<` is a single-line here-string rather than a multi-line heredoc.
     body = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/u.exec(row)?.[2] ?? null;
   }
   const text = kept.join("\n");
-  const commands: string[][] = [[]];
-  // Extract command substitutions as separate simple commands and replace them inline with `$()`
-  // so trailing tokens after `)` remain part of the enclosing argument.
-  const inner: string[][] = [];
+  const [commands, inner]: [string[][], string[][]] = [[[]], []];
   let word: string | null = null;
   const flush = () => {
-    if (word !== null) commands.at(-1)?.push(word);
-    word = null;
-  };
-  const quoted = (from: number) => {
-    let at = from;
-    word ??= "";
-    for (; at < text.length && text.charAt(at) !== '"'; at += 1) {
-      const inside = text.charAt(at);
-      if (inside === "$" && text.charAt(at + 1) === "(") at = substitute(at + 2);
-      else if (inside === "\\" && ESCAPED.has(text.charAt(at + 1))) {
-        word += text.charAt(at + 1);
-        at += 1;
-      } else word += inside;
+    if (word !== null) {
+      commands.at(-1)?.push(word);
     }
-    return at;
+    word = null;
   };
   const substitute = (from: number) => {
     const close = closing(text, from);
@@ -211,96 +213,103 @@ function commandsOf(line: string): string[][] {
     word = `${word ?? ""}$()`;
     return close;
   };
-  for (let at = 0; at < text.length; at += 1) {
-    const char = text.charAt(at);
-    const next = text.charAt(at + 1);
-    if (char === "'") {
-      const close = text.indexOf(char, at + 1);
-      word = (word ?? "") + text.slice(at + 1, close === -1 ? undefined : close);
-      at = close === -1 ? text.length : close;
-    } else if (char === '"') {
-      // Keep escaped quotes inside the current token so `\"` in a `jq` filter does not split the line.
-      at = quoted(at + 1);
-    } else if (char === "\\") {
+  for (let i = 0; i < text.length; i += 1) {
+    const [ch, next] = [text.charAt(i), text.charAt(i + 1)];
+    if (ch === "'") {
+      const c = text.indexOf("'", i + 1);
+      word = (word ?? "") + text.slice(i + 1, c === -1 ? undefined : c);
+      i = c === -1 ? text.length : c;
+    } else if (ch === '"') {
+      word ??= "";
+      for (i += 1; i < text.length && text.charAt(i) !== '"'; i += 1) {
+        const inside = text.charAt(i);
+        if (inside === "$" && text.charAt(i + 1) === "(") {
+          i = substitute(i + 2);
+        } else if (inside === "\\" && ESCAPED.has(text.charAt(i + 1))) {
+          word += text.charAt(i + 1);
+          i += 1;
+        } else {
+          word += inside;
+        }
+      }
+    } else if (ch === "\\") {
       word = (word ?? "") + next;
-      at += 1;
-    } else if ((char === "$" || char === "<" || char === ">") && next === "(") {
-      at = substitute(at + 2);
-    } else if (char === ">") {
+      i += 1;
+    } else if ((ch === "$" || ch === "<" || ch === ">") && next === "(") {
+      i = substitute(i + 2);
+    } else if (ch === ">") {
       flush();
-      // Descriptor duplications (`>&2`, `2>&1`) redirect streams without opening a file path.
-      if (text.charAt(at + 1) === ">") at += 1;
-      if (text.charAt(at + 1) === "&") at += 2;
-      else commands.at(-1)?.push(">");
-    } else if (/[\s;&|()`]/u.test(char)) {
+      if (text.charAt(i + 1) === ">") {
+        i += 1;
+      }
+      if (text.charAt(i + 1) === "&") {
+        i += 2;
+      } else {
+        commands.at(-1)?.push(">");
+      }
+    } else if (/[\s;&|()`]/u.test(ch)) {
       flush();
-      if (char !== " " && char !== "\t") commands.push([]);
+      if (ch !== " " && ch !== "\t") {
+        commands.push([]);
+      }
     } else {
-      word = (word ?? "") + char;
+      word = (word ?? "") + ch;
     }
   }
   flush();
-  return [...commands, ...inner].filter((words) => words.length > 0);
+  return [...commands, ...inner].filter((ws) => ws.length > 0);
 }
 
-function closing(text: string, from: number): number {
-  let depth = 1;
-  for (let at = from; at < text.length; at += 1) {
-    const char = text.charAt(at);
-    if (char === "\\") at += 1;
-    else if (char === "'") {
-      const close = text.indexOf("'", at + 1);
-      at = close === -1 ? text.length : close;
-    } else if (char === '"') at = quoteEnd(text, at + 1);
-    else if (char === "(") depth += 1;
-    else if (char === ")") {
-      depth -= 1;
-      if (depth === 0) return at;
+function writesRefusal(
+  words: readonly string[],
+  tool: string,
+  rest: readonly string[],
+  cwd: string,
+): string | null {
+  const writes = words.flatMap((w, i) => (words[i - 1] === ">" ? [w] : []));
+  const plain = rest.filter((w) => !w.startsWith("-"));
+  if (tool === "tee" || tool === "sponge" || (tool === "find" && rest.includes("-delete"))) {
+    writes.push(...plain);
+  }
+  writes.push(...words.flatMap((w) => (w.startsWith("of=") ? [w.slice(3)] : [])));
+  if (["cp", "mv", "ln", "rsync", "install"].includes(tool)) {
+    writes.push(...plain.slice(-1));
+  }
+  if (["rm", "trash", "rmdir", "touch", "mkdir", "truncate"].includes(tool)) {
+    writes.push(...plain);
+  }
+  if (tool === "sed" && rest.some((w) => w.startsWith("-i"))) {
+    writes.push(...inPlaceFiles(rest, ["-e", "-f"]));
+  }
+  if (/^(?:perl[\d.]*|ruby)$/u.test(tool) && rest.some((w) => /^-(?![MmIx])\w*i/u.test(w))) {
+    writes.push(...inPlaceFiles(rest, ["-e", "-E"]));
+  }
+  if (
+    (tool === "awk" || tool === "gawk") &&
+    rest.some((w, i) => w === "-iinplace" || (w === "inplace" && rest[i - 1] === "-i"))
+  ) {
+    writes.push(...inPlaceFiles(rest, ["-f"]));
+  }
+  if (tool === "tar") {
+    const letters = rest
+      .filter((w, i) => /^-[A-Za-z]+$/u.test(w) || (i === 0 && /^[A-Za-z]+$/u.test(w)))
+      .join("");
+    const long = rest.filter((w) => w.startsWith("--"));
+    if (letters.includes("x") || long.some((w) => /^--(?:extract|get)$/u.test(w))) {
+      writes.push(`${pathOf(rest.includes("-C") ? (rest[rest.indexOf("-C") + 1] ?? cwd) : cwd, cwd)}/*`);
+    } else if (/[cru]/u.test(letters) || long.some((w) => /^--(?:create|append|update)$/u.test(w))) {
+      writes.push(
+        ...rest.flatMap((w, i) =>
+          w.startsWith("--file=")
+            ? [w.slice(7)]
+            : /^-?[A-Za-z]*f$/u.test(w) && (i === 0 || w.startsWith("-"))
+              ? [rest[i + 1] ?? ""]
+              : [],
+        ),
+      );
     }
   }
-  return text.length;
-}
-
-function quoteEnd(text: string, from: number): number {
-  for (let at = from; at < text.length; at += 1) {
-    const char = text.charAt(at);
-    if (char === "\\") at += 1;
-    else if (char === '"') return at;
-    else if (char === "$" && text.charAt(at + 1) === "(") at = closing(text, at + 2);
-  }
-  return text.length;
-}
-
-function pathOf(word: string, cwd: string): string {
-  return resolve(cwd, word.startsWith("~") ? `${homedir()}${word.slice(1)}` : word);
-}
-
-function writeRefusal(path: string): string | null {
-  if (CAMPAIGN_PATH.test(path)) return "a write under a campaign";
-  return INVESTIGATIONS.test(path) && !WRITABLE.test(path) ? "a write to the primary's files" : null;
-}
-
-function inPlaceFiles(rest: readonly string[], programFlags: readonly string[]): string[] {
-  const named = rest.some((word) => programFlags.includes(word));
-  const files = rest.filter(
-    (word, index) =>
-      word !== "" &&
-      word !== "inplace" &&
-      !word.startsWith("-") &&
-      !programFlags.includes(rest[index - 1] ?? ""),
-  );
-  return named ? files : files.slice(1);
-}
-
-function dirsOf(tool: string, words: readonly string[], plain: readonly string[]): string[] {
-  const dirs = words.flatMap((word, index) => {
-    if (DIR_FLAGS.has(words[index - 1] ?? "")) return [word];
-    const long = /^--(?:cwd|directory|chdir|work-tree|git-dir)=(.*)$/u.exec(word)?.[1];
-    if (long !== undefined) return [long];
-    return word.startsWith("-C/") ? [word.slice(2)] : [];
-  });
-  if (tool === "find" && words.includes("-execdir")) dirs.push(...plain);
-  return dirs;
+  return writes.map((w) => writeRefusal(pathOf(w, cwd))).find((why) => why !== null) ?? null;
 }
 
 function runRefusal(
@@ -310,154 +319,125 @@ function runRefusal(
   rest: readonly string[],
   scope: Scope,
 ): string | null {
-  const kept = (word: string) => CAMPAIGN_PATH.test(pathOf(word, scope.cwd));
-  if (name.includes("/") && kept(name)) return "a program kept in a campaign";
-  const interpreter = INTERPRETER.test(tool);
-  const plain = rest.filter((word) => !word.startsWith("-"));
-  const sources = tool === "source" || tool === ".";
-  const runsFiles = interpreter || sources || ["bun", "bash", "sh", "zsh"].includes(tool);
-  if (runsFiles && plain.some((word) => (sources || SCRIPT.test(word)) && kept(word))) {
+  const kept = (w: string) => CAMPAIGN_PATH.test(pathOf(w, scope.cwd));
+  if (name.includes("/") && kept(name)) {
     return "a program kept in a campaign";
   }
-  // Every non-stdin argument of an interpreter is inspected, but `bun`, `sed` and `awk` read campaign
-  // files safely as data, so only their inline program text is.
-  const named = interpreter
-    ? rest.filter((word, index) => !word.startsWith("<") && rest[index - 1] !== "<")
-    : rest.filter(
-        (word, index) =>
-          CODE_FLAGS.has(rest[index - 1] ?? "") ||
-          word.startsWith("--eval=") ||
-          (tool !== "bun" && /[\s{}()"';]/u.test(word)),
-      );
-  const reads = interpreter || ["bun", "sed", "awk", "gawk"].includes(tool);
-  const acts = (word: string) => interpreter || tool === "bun" || actsOn(tool, word);
+  const interpreter = INTERPRETER.test(tool);
+  const plain = rest.filter((w) => !w.startsWith("-"));
+  const sources = tool === "source" || tool === ".";
   if (
-    reads &&
-    named.some((word) => (NAMES_CAMPAIGN.test(word) && acts(word)) || (interpreter && kept(word)))
+    (interpreter || sources || ["bun", "bash", "sh", "zsh"].includes(tool)) &&
+    plain.some((w) => (sources || SCRIPT.test(w)) && kept(w))
+  ) {
+    return "a program kept in a campaign";
+  }
+  const named = interpreter
+    ? rest.filter((w, i) => !w.startsWith("<") && rest[i - 1] !== "<")
+    : rest.filter(
+        (w, i) =>
+          CODE_FLAGS.has(rest[i - 1] ?? "") ||
+          w.startsWith("--eval=") ||
+          (tool !== "bun" && /[\s{}()"';]/u.test(w)),
+      );
+  const acts = (w: string) =>
+    interpreter ||
+    tool === "bun" ||
+    (tool === "sed"
+      ? [...w.matchAll(SED_ACTS)].some(([, t = ""]) => NAMES_CAMPAIGN.test(` ${t}`))
+      : /[>|]|system\s*\(/u.test(w));
+  if (
+    (interpreter || ["bun", "sed", "awk", "gawk"].includes(tool)) &&
+    named.some((w) => (NAMES_CAMPAIGN.test(w) && acts(w)) || (interpreter && kept(w)))
   ) {
     return "an interpreter naming a campaign";
   }
-  if (!PYTHON.test(tool)) return null;
-  const first = rest.findIndex((word) => !word.startsWith("-"));
+  if (!PYTHON.test(tool)) {
+    return null;
+  }
+  const first = rest.findIndex((w) => !w.startsWith("-"));
   const flags = first === -1 ? rest : rest.slice(0, first);
   const off =
-    prefix.some((word) => /^PYTHONDONTWRITEBYTECODE=./u.test(word)) ||
+    prefix.some((w) => /^PYTHONDONTWRITEBYTECODE=./u.test(w)) ||
     (scope.known.get("PYTHONDONTWRITEBYTECODE") ?? "") !== "" ||
-    flags.some((word) => /^-[A-Za-z]*B/u.test(word));
+    flags.some((w) => /^-[A-Za-z]*B/u.test(w));
   return off ? null : "Python with its bytecode on (pass -B or set PYTHONDONTWRITEBYTECODE=1 on the line)";
 }
 
-/** A `sed` or `awk` program that writes or executes a campaign path; a read-only match passes. */
-function actsOn(tool: string, program: string): boolean {
-  if (tool !== "sed") return /[>|]|system\s*\(/u.test(program);
-  return [...program.matchAll(SED_ACTS)].some(([, target = ""]) => NAMES_CAMPAIGN.test(` ${target}`));
-}
-
-function writesRefusal(
-  words: readonly string[],
-  tool: string,
-  rest: readonly string[],
-  cwd: string,
-): string | null {
-  const writes = words.flatMap((word, index) => (words[index - 1] === ">" ? [word] : []));
-  const plain = rest.filter((word) => !word.startsWith("-"));
-  if (tool === "tee" || tool === "sponge") writes.push(...plain);
-  if (tool === "find" && rest.includes("-delete")) writes.push(...plain);
-  writes.push(...words.flatMap((word) => (word.startsWith("of=") ? [word.slice(3)] : [])));
-  if (["cp", "mv", "ln", "rsync", "install"].includes(tool)) writes.push(...plain.slice(-1));
-  if (["rm", "trash", "rmdir", "touch", "mkdir", "truncate"].includes(tool)) writes.push(...plain);
-  // `sed -i ''` leaves an empty script word, which `inPlaceFiles` drops.
-  if (tool === "sed" && rest.some((word) => word.startsWith("-i"))) {
-    writes.push(...inPlaceFiles(rest, ["-e", "-f"]));
-  }
-  if (/^(?:perl[\d.]*|ruby)$/u.test(tool) && rest.some((word) => /^-(?![MmIx])\w*i/u.test(word))) {
-    writes.push(...inPlaceFiles(rest, ["-e", "-E"]));
-  }
-  const inplace = rest.some(
-    (word, index) => word === "-iinplace" || (word === "inplace" && rest[index - 1] === "-i"),
-  );
-  if ((tool === "awk" || tool === "gawk") && inplace) writes.push(...inPlaceFiles(rest, ["-f"]));
-  if (tool === "tar") writes.push(...tarWrites(rest, cwd));
-  return writes.map((word) => writeRefusal(pathOf(word, cwd))).find((why) => why !== null) ?? null;
-}
-
-function tarWrites(rest: readonly string[], cwd: string): string[] {
-  const letters = rest
-    .filter((word, index) => /^-[A-Za-z]+$/u.test(word) || (index === 0 && /^[A-Za-z]+$/u.test(word)))
-    .join("");
-  const long = rest.filter((word) => word.startsWith("--"));
-  if (letters.includes("x") || long.some((word) => /^--(?:extract|get)$/u.test(word))) {
-    const into = rest.includes("-C") ? (rest[rest.indexOf("-C") + 1] ?? cwd) : cwd;
-    return [`${pathOf(into, cwd)}/*`];
-  }
-  if (!/[cru]/u.test(letters) && !long.some((word) => /^--(?:create|append|update)$/u.test(word))) return [];
-  return rest.flatMap((word, index) => {
-    if (word.startsWith("--file=")) return [word.slice(7)];
-    const cluster = /^-?[A-Za-z]*f$/u.test(word) && (index === 0 || word.startsWith("-"));
-    return cluster ? [rest[index + 1] ?? ""] : [];
-  });
-}
-
 function commandRefusal(words: readonly string[], scope: Scope): string | null {
-  const args = words.filter((word, index) => word !== ">" && words[index - 1] !== ">");
+  const args = words.filter((w, i) => w !== ">" && words[i - 1] !== ">");
   const head = args.findIndex(
-    (word) => !/^\w+=/u.test(word) && !WRAPPERS.has(basename(word)) && !/^-|^\d+[smhd]?$/u.test(word),
+    (w) => !/^\w+=/u.test(w) && !WRAPPERS.has(basename(w)) && !/^-|^\d+[smhd]?$/u.test(w),
   );
-  // Variable assignments and `command -v`/`-V` lookups execute no target binary, though redirects still write.
-  const names = args
-    .slice(0, head)
-    .some((word, at) => word === "command" && /^-[vV]$/u.test(args[at + 1] ?? ""));
-  if (head === -1 || names) return writesRefusal(words, "", [], scope.cwd);
+  if (
+    head === -1 ||
+    args.slice(0, head).some((w, i) => w === "command" && /^-[vV]$/u.test(args[i + 1] ?? ""))
+  ) {
+    return writesRefusal(words, "", [], scope.cwd);
+  }
   const [name = "", ...rest] = args.slice(head);
-  const plain = rest.filter((word) => !word.startsWith("-"));
-  const tool = basename(name);
-  const inside = (dir: string) => CAMPAIGN_PATH.test(`${pathOf(dir, scope.cwd)}/`);
-  const moves = tool === "cd" || tool === "pushd";
-  const reads = READS.has(tool) && !rest.some((word) => FIND_ACTS.has(word));
-  if (!moves && !reads && (inside(scope.cwd) || dirsOf(tool, words, plain).some(inside))) {
+  const [plain, tool] = [rest.filter((w) => !w.startsWith("-")), basename(name)];
+  const inside = (d: string) => CAMPAIGN_PATH.test(`${pathOf(d, scope.cwd)}/`);
+  const dirs = [
+    ...words.flatMap((w, i) =>
+      DIR_FLAGS.has(words[i - 1] ?? "")
+        ? [w]
+        : /^--(?:cwd|directory|chdir|work-tree|git-dir)=(.*)$/u.exec(w)?.[1] === undefined
+          ? w.startsWith("-C/")
+            ? [w.slice(2)]
+            : []
+          : [w.slice(w.indexOf("=") + 1)],
+    ),
+    ...(tool === "find" && words.includes("-execdir") ? plain : []),
+  ];
+  if (
+    tool !== "cd" &&
+    tool !== "pushd" &&
+    !(READS.has(tool) && !rest.some((w) => FIND_ACTS.has(w))) &&
+    (inside(scope.cwd) || dirs.some(inside))
+  ) {
     return "a command run inside a campaign";
   }
   if (["bash", "sh", "zsh"].includes(tool) && rest.includes("-c")) {
     return refusalOfLine(rest.at(rest.indexOf("-c") + 1) ?? "", scope.cwd);
   }
-  if (tool === "claude" || tool === "codex") return "a paid session";
-  const act = tool === "find" ? rest.findIndex((word) => /^-(?:exec|ok)(?:dir)?$/u.test(word)) : -1;
+  if (tool === "claude" || tool === "codex") {
+    return "a paid session";
+  }
+  const act = tool === "find" ? rest.findIndex((w) => /^-(?:exec|ok)(?:dir)?$/u.test(w)) : -1;
   if (act !== -1) {
-    const end = rest.findIndex((word) => /^[-(!]/u.test(word));
+    const end = rest.findIndex((w) => /^[-(!]/u.test(w));
     const roots = end === 0 ? ["."] : rest.slice(0, end === -1 ? rest.length : end);
-    const run = rest
-      .slice(act + 1)
-      .flatMap((word) => (word.includes("{}") ? roots.map((root) => word.replaceAll("{}", root)) : [word]));
-    const why = commandRefusal(run, scope);
-    if (why !== null) return why;
+    const why = commandRefusal(
+      rest.slice(act + 1).flatMap((w) => (w.includes("{}") ? roots.map((r) => w.replaceAll("{}", r)) : [w])),
+      scope,
+    );
+    if (why !== null) {
+      return why;
+    }
   }
   if (tool === "bun") {
-    // Flag values such as `--cwd <dir>` may precede the script name, so every positional is checked.
-    if (plain.some((word) => CAMPAIGN.has(basename(word)))) return "a campaign command";
-    if (
-      plain.some((word) => {
-        const base = basename(word).replace(/\.ts$/u, "");
-        return (
-          word.includes("compare-systems") ||
-          word.includes("comparison-review/scripts/systems") ||
-          base === "systems" ||
-          base === "gpt-sessions"
-        );
-      })
-    ) {
+    if (plain.some((w) => CAMPAIGN.has(basename(w)))) {
+      return "a campaign command";
+    }
+    if (plain.some((w) => basename(w).replace(/\.ts$/u, "") === "gpt-sessions")) {
       return "a paid session";
     }
-    const runs = plain.findIndex((word) => word === "runs" || word.endsWith("runs/cli.ts"));
-    if (runs !== -1 && plain.slice(runs + 1).some((word) => LIFE.has(word))) return "a run's life";
-    const wri = plain.findIndex((word) => word === "wri" || basename(word) === "wri.ts");
-    if (wri !== -1 && plain.slice(wri + 1).some((word) => PRIMARY.has(word))) return "the primary's step";
-    const loop = plain.findIndex((word) => basename(word) === "wri2p2.ts");
-    if (loop !== -1 && plain.slice(loop + 1).includes("open")) return "the primary's step";
+    const runs = plain.findIndex((w) => w === "runs" || w.endsWith("runs/cli.ts"));
+    if (runs !== -1 && plain.slice(runs + 1).some((w) => LIFE.has(w))) {
+      return "a run's life";
+    }
+    const wri = plain.findIndex((w) => w === "wri" || basename(w) === "wri.ts");
+    if (wri !== -1 && plain.slice(wri + 1).some((w) => PRIMARY.has(w))) {
+      return "the primary's step";
+    }
+    const loop = plain.findIndex((w) => basename(w) === "wri2p2.ts");
+    if (loop !== -1 && plain.slice(loop + 1).includes("open")) {
+      return "the primary's step";
+    }
   }
   if (tool === "git") {
-    const verb = rest.find(
-      (word, index) => !word.startsWith("-") && !["-C", "-c"].includes(rest[index - 1] ?? ""),
-    );
+    const verb = rest.find((w, i) => !w.startsWith("-") && !["-C", "-c"].includes(rest[i - 1] ?? ""));
     if (
       verb !== undefined &&
       GIT.test(verb) &&
@@ -466,9 +446,9 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
       return "a change to the tree";
     }
   }
-  const ran = runRefusal(tool, name, args.slice(0, head), rest, scope);
-  if (ran !== null) return ran;
-  return writesRefusal(words, tool, rest, scope.cwd);
+  return (
+    runRefusal(tool, name, args.slice(0, head), rest, scope) ?? writesRefusal(words, tool, rest, scope.cwd)
+  );
 }
 
 function refusalOfLine(line: string, start: string): string | null {
@@ -476,25 +456,32 @@ function refusalOfLine(line: string, start: string): string | null {
   const named: string[] = [];
   let cwd = start;
   for (const raw of commandsOf(line)) {
-    const words = raw.map((word) =>
-      word.replaceAll(
-        /\$\{?(\w+)\}?/gu,
-        (whole, key: string) => known.get(key) ?? runtimeProcess.env[key] ?? whole,
-      ),
+    const words = raw.map((w) =>
+      w.replaceAll(/\$\{?(\w+)\}?/gu, (whole, k: string) => known.get(k) ?? runtimeProcess.env[k] ?? whole),
     );
-    if (words.some((word) => ENV_FILE.test(word))) return "an env file";
-    for (const word of words) {
-      const [, key, value] = /^(\w+)=(.*)$/u.exec(word) ?? [];
-      const assigns = words.length === 1 || (words.length === 2 && words[0] === "export");
-      if (key !== undefined && value !== undefined && assigns) known.set(key, value);
+    if (words.some((w) => ENV_FILE.test(w))) {
+      return "an env file";
     }
-    const fedByPipe = words.some((word) => basename(word) === "xargs")
-      ? [...words.filter((_, at) => !["-I", "-J"].includes(words[at - 1] ?? "")), ...named]
+    const assigns = words.length === 1 || (words.length === 2 && words[0] === "export");
+    if (assigns) {
+      for (const w of words) {
+        const [, k, v] = /^(\w+)=(.*)$/u.exec(w) ?? [];
+        if (k !== undefined && v !== undefined) {
+          known.set(k, v);
+        }
+      }
+    }
+    const fed = words.some((w) => basename(w) === "xargs")
+      ? [...words.filter((_, i) => !["-I", "-J"].includes(words[i - 1] ?? "")), ...named]
       : words;
-    const why = commandRefusal(fedByPipe, { cwd, known });
-    if (why !== null) return why;
-    named.push(...words.filter((word) => CAMPAIGN_PATH.test(`${pathOf(word, cwd)}/`)));
-    if (words[0] === "cd" || words[0] === "pushd") cwd = pathOf(words[1] ?? "~", cwd);
+    const why = commandRefusal(fed, { cwd, known });
+    if (why !== null) {
+      return why;
+    }
+    named.push(...words.filter((w) => CAMPAIGN_PATH.test(`${pathOf(w, cwd)}/`)));
+    if (words[0] === "cd" || words[0] === "pushd") {
+      cwd = pathOf(words[1] ?? "~", cwd);
+    }
   }
   return null;
 }
@@ -502,8 +489,9 @@ function refusalOfLine(line: string, start: string): string | null {
 export function refusalOf(tool: string, input: Input, cwd = runtimeProcess.cwd()): string | null {
   const path = [input.file_path, input.notebook_path].find(isString);
   if (tool === "Read" || tool === "Grep" || tool === "Glob") {
-    const named = [path, input.path, input.glob].filter(isString);
-    return named.some((each) => ENV_FILE.test(basename(each))) ? "an env file" : null;
+    return [path, input.path, input.glob].filter(isString).some((e) => ENV_FILE.test(basename(e)))
+      ? "an env file"
+      : null;
   }
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
     const at = path === undefined ? "" : resolve(cwd, path);
@@ -514,7 +502,6 @@ export function refusalOf(tool: string, input: Input, cwd = runtimeProcess.cwd()
   return tool === "Bash" && isString(input.command) ? refusalOfLine(input.command, cwd) : null;
 }
 
-// Exit 2 with the reason on stderr is the refusal a subagent's own hook is documented to give.
 if (import.meta.main) {
   const call: unknown = capturedJsonParse(await Bun.stdin.text());
   const input = isRecord(call) && isRecord(call.tool_input) ? call.tool_input : {};

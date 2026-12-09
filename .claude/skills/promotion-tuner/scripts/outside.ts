@@ -1,9 +1,3 @@
-/**
- * The outside scores on record set beside the promotions they belong to, so a climb read on a
- * campaign's own held-out tasks is checked against a grader the campaign never saw: promotions that
- * come faster while their harnesses score no higher outside than the Starter are fitted to the
- * campaign's comparisons.
- */
 import { MISSING, printed } from "#skills/main/print.ts";
 import type { Promotion, Run } from "#skills/main/runs.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
@@ -28,7 +22,6 @@ export interface Score {
   readonly criteriaTotal: number | null;
   readonly solveUsd: number;
   readonly delivered: boolean;
-  /** The campaign the arm's harness was built by, or null for baselines and external arms. */
   readonly of: string | null;
   readonly cut: boolean;
 }
@@ -54,10 +47,6 @@ const HEAD = [
 const VERDICTS = ["above", "inside", "below"] as const;
 type Verdict = (typeof VERDICTS)[number];
 
-/** Every judged rollout of a store, or those on the tasks named, since the parts of a read are never
- *  summed. A record without points (a failed judgement) is none, and
- *  a named task no record is on is refused, so a mistyped name cannot place the arm on a smaller
- *  part. */
 export function scoresOf(store: string, only: readonly string[] | null = null): Score[] {
   const root = join(store, "judged");
   if (!existsSync(root)) throw new Error(`${root} is not there: --bench takes a score store`);
@@ -88,7 +77,6 @@ export const campaignsOf = (scores: readonly Score[]): string[] => [
 
 const summed = (scores: readonly Score[]) => scores.reduce((sum, { points }) => sum + points, 0);
 
-/** Against same-runtime delivered baseline rollouts of one solver tier on the same tasks. */
 function againstBaseline(arm: string, own: readonly Score[], baselines: readonly Score[]) {
   const runtime = uniformRuntime(own);
   const tasks = new Set(own.map(({ task }) => task));
@@ -141,7 +129,6 @@ export function outsideLines(scores: readonly Score[], runs: readonly Run[], for
   const joined: { confirmed: boolean | null; verdict: Verdict }[] = [];
   const rows = [...arms].map(([arm, own]) => {
     const [first] = own;
-    // The digest is the harness's identity, so it finds the promotion where a record names no campaign.
     const promotes = ({ harness }: Promotion) => harness === first?.harness;
     const run =
       runs.find(({ promotions }) => promotions.some(promotes)) ?? runs.find(({ name }) => name === first?.of);

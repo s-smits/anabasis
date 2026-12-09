@@ -1,19 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Builds an Oracle task as one markdown file, for a reader that takes no zip or reads one badly:
- * `bun --env-file=.env.runs document.ts <parts> --commit <sha> --out <md>` (`--aliases` prints the
- * host aliases alone). `<parts>` holds one part a line, `#` a comment, and ` :: <why>` after a part
- * prints under it: `head <md>`, `src <path>[:A-B | #name | #1,2]`, `diff <from>..<to> [paths]`, `pr
- * <N>` (its summary and its diff outside `test/`), `log <run> <selector>... [--whole] [--minimal]`
- * (`grab-traces.ts`), `run-summary <run>` (`SUMMARY_READERS`, every report, the Builder, Examiner
- * and four Solver traces a comparison under `--minimal`), `file <local path>` and `findings <WRI folder> [id...]` (its `reports.md` findings
- * table, and the log parts each `Seen in:` selector names). Source comes from a published commit (`publishedAt`), never the working tree, so the Oracle does not report
- * contradictions the stack's top has resolved. Home folders become `~/` and each machine
- * `ANA_HOSTS` names an alias (`host-a`, ...); a credential refuses it, and so does a `.env.runs`
- * naming hosts this command did not load. Its size is printed, never capped, in o200k tokens at
- * 3.17 bytes each. The repository's `AGENTS.md` is always the first appendix, whole, so the Oracle
- * reads the invariants and terms before any part.
- */
 import * as ts from "typescript5";
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
@@ -59,8 +44,6 @@ const PR_TEMPLATE = [
 ].join("\n");
 export const tokensOf = (text: string): number => Math.round(new TextEncoder().encode(text).length / 3.17);
 
-/** The 1-based lines of top-level declaration `name`, from the head comment of its first statement
- *  to the end of its last, so that overloads and merged interfaces come whole. */
 function declarationLines(text: string, name: string): [number, number] {
   const file = ts.createSourceFile("part.ts", text, ts.ScriptTarget.ESNext, true);
   const named = (node: ts.Statement) =>
@@ -81,7 +64,6 @@ function declarationLines(text: string, name: string): [number, number] {
   if (first === undefined || last === undefined) {
     throw new CommandFailure(`no top-level declaration named ${name}`);
   }
-  // The comments just above the statement are its own; a file's head comment sits above a blank line.
   let from = first.getStart(file);
   for (const comment of (ts.getLeadingCommentRanges(text, first.getFullStart()) ?? []).toReversed()) {
     if (/\n\s*\n/u.test(text.slice(comment.end, from))) break;
@@ -92,7 +74,6 @@ function declarationLines(text: string, name: string): [number, number] {
 }
 
 function sectionLines(lines: readonly string[], keys: readonly string[]): [number, number][] {
-  // A `#` line inside a fenced block is code, not a heading.
   let fence = false;
   const headings = lines.map((line) => {
     if (/^\s*(?:```|~~~)/u.test(line)) fence = !fence;
@@ -115,8 +96,6 @@ function sectionLines(lines: readonly string[], keys: readonly string[]): [numbe
 export const webOf = (repo: string): string =>
   `https://github.com/${gitText(repo, "remote", "get-url", "origin").replaceAll(/^.*github\.com[:/]|\.git$/gu, "")}`;
 
-/** Pull request `number` as GitHub shows it now: its title on the first line, then its head, base
- *  and state, its body and its files. */
 export const pullTold = (repo: string, number: string): string =>
   ghOrThrow(repo, [
     "pr",
@@ -197,7 +176,7 @@ async function findingsPart(at: At, [folder = "", ...ids]: string[]): Promise<Pa
 }
 
 const SUMMARY_READERS = new Set([
-  "ending",
+  "rows",
   "readings",
   "scores",
   "starter-reads",
@@ -306,9 +285,6 @@ const PARTS = {
 } as const satisfies Record<string, (at: At, words: string[]) => Part | Promise<Part>>;
 const isVerb = (verb: string): verb is keyof typeof PARTS => Object.hasOwn(PARTS, verb);
 
-/** Home folders become `~`, also where a path is written with dashes (a session's folder); login
- *  numbers are dropped; each machine's names, in any case, become one alias. A tree and a session's
- *  scratchpad go whole. */
 export function sanitised(text: string, machines: readonly (readonly string[])[]) {
   const aliases = new Map(
     machines.flatMap((names, index) =>
@@ -347,7 +323,6 @@ async function documentOf(partsFile: string, repo: string, commit: string) {
     if (line === "" || line.startsWith("#")) continue;
     const cut = line.indexOf(" :: ");
     const [spec, why] = cut === -1 ? [line, undefined] : [line.slice(0, cut), line.slice(cut + 4)];
-    // A parts line is not shell: a quoted word loses its quotes and nothing more.
     const [verb = "", ...words] = spec.split(/\s+/u).map((word) => word.replace(/^(['"])(.*)\1$/u, "$2"));
     if (verb === "src" && words[0]?.startsWith(AGENTS_MD) === true) {
       throw new CommandFailure(`${spec}: ${AGENTS_MD} is always the first part, whole`);

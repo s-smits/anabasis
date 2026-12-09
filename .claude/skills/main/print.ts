@@ -1,9 +1,7 @@
-/** Shared table and cell formatting for skill scripts (`--format md` or `--format tsv`). */
 import type { Tally } from "#src/kernel/compare.ts";
 import { printed as markdownTable } from "#src/meta/text.ts";
 import type { CommandArgs } from "./cli.ts";
 
-/** Placeholder for inapplicable counts or rates with a zero denominator. */
 export const MISSING = "-";
 
 export const money = (value: number | null): string => (value === null ? MISSING : value.toFixed(0));

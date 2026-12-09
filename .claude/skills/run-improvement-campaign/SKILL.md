@@ -50,7 +50,7 @@ bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts ledger <dir>
 
 ## 4. Fearless Keep-or-Revert protocol (run BEFORE planning new work)
 
-Lock a **Baseline** in `plan.md` (commit SHA, `measure.py` prod/test nonblank lines, matched-domain reference counts). Before writing new code, test each overhaul PR against precondition-free revert bars (unmet precondition = **FAIL / REVERT**):
+Lock a **Baseline** in `plan.md` (commit SHA, `git complexity` prod/test nonblank lines, matched-domain reference counts). Before writing new code, test each overhaul PR against precondition-free revert bars (unmet precondition = **FAIL / REVERT**):
 
 | Axis | Hard **REVERT** trigger on the tested PR |
 | --- | --- |

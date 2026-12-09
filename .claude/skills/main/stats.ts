@@ -1,23 +1,16 @@
-/** Two-sample permutation test over campaign-level units, tally sums, and the honesty bar's exact bound. */
 import { type Tally, upperBound } from "#src/kernel/compare.ts";
 
-/** Maximum combinations for exact enumeration before falling back to deterministic shuffles. */
 const DRAWS = 4000;
-/** Park-Miller Lehmer PRNG modulus, multiplier and fixed seed. */
 const MODULUS = 2_147_483_647;
 const MULTIPLIER = 48_271;
 const SEED = 20_261_111;
-/** Floating-point tolerance when comparing permutation differences against the observed one. */
 const SLACK = 1e-12;
 
 export interface Shift {
-  /** Two-sided permutation p-value, or null if either group's statistic is undefined. */
   readonly p: number | null;
-  /** Smallest achievable p across all valid partitions of the pooled units. */
   readonly least: number | null;
 }
 
-/** `Infinity` when it exceeds `DRAWS`. */
 function dealsOf(pool: number, size: number): number {
   let ways = 1;
   for (let picked = 1; picked <= Math.min(size, pool - size); picked += 1) {
@@ -39,7 +32,6 @@ function* choicesOf(pool: number, size: number): Generator<number[]> {
   }
 }
 
-/** The same on every call. */
 function* shufflesOf(pool: number, size: number): Generator<number[]> {
   let state = SEED;
   for (let draw = 0; draw < DRAWS; draw += 1) {
@@ -53,8 +45,6 @@ function* shufflesOf(pool: number, size: number): Generator<number[]> {
   }
 }
 
-/** How often dealing the units out again moves `statistic` at least as far apart as it stands. A
- *  deal that leaves a group without a value is counted on neither side. */
 export function shiftOf<Unit>(
   then: readonly Unit[],
   now: readonly Unit[],
@@ -81,7 +71,6 @@ export function shiftOf<Unit>(
     const [one, other] = [statistic(left), statistic(right)];
     if (one !== null && other !== null) read.push(Math.abs(one - other));
   }
-  // A sampled p counts the record itself among the deals, so it is never zero.
   const share = (apart: number) => {
     const far = read.filter((one) => one >= apart - SLACK).length;
     return exact ? far / read.length : (far + 1) / (read.length + 1);

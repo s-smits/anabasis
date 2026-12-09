@@ -20,18 +20,17 @@ Expands `AGENTS.md` §7–9: how solves become a comparison reading, what move f
 
 ```sh
 bun .claude/skills/comparison-reading/scripts/size.ts [--level <n>] [--untied <n>] [--scores <s,...> [--unbilled <s,...>]]
+bun .claude/skills/comparison-reading/scripts/size.ts --draw <log|name> [--target <n>] [--level <n>]
 bun .claude/skills/comparison-reading/scripts/reading.ts <log|dir|name> [--comparison <id>] [--level <n>]
 bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log|name>...
-bun .claude/skills/comparison-reading/scripts/draw.ts <log|name> [--target <n>] [--level <n>]
 bun .claude/skills/comparison-reading/scripts/starter-reads.ts <log|dir|name>... | --log <log>... | --all [--since <date>] [--name <part>] [--tasks]
 ```
 
-- `size.ts`: power analysis — min scored set, admission floor, clearing tallies (`6-0`, `8-1`, `10-2` at level `0.02`), MDE, nominal false-positive rate.
+- `size.ts`: power analysis — min scored set, admission floor, clearing tallies (`6-0`, `8-1`, `10-2` at level `0.02`), MDE, nominal false-positive rate; `--draw` predicts the next draw's partitions, overlap, epoch frontier breakdown, and admission refusals (`held-short`).
 - `reading.ts`: prints every comparison's reading, tally, scored sets, both A/A directions, headroom, exclusions, disagreement with current `isSignificant`, and `--zone` TSV (for per-task family shares run `bun run wri reader pairs --log <name>`).
-- `draw.ts`: predicts the next draw's partitions, overlap, epoch frontier breakdown, admission floor/refusals (`held-short`), and power lines.
 - `starter-reads.ts` (`starterReads`, `src/campaign/climb.ts`): splits starter confirmations into selection (`chosen`) vs unseen post-promotion (`after`) tasks (`--tasks` lists per-task rows). Always quote the unseen post-promotion split first.
 
-`size`, `reading`, and `draw` never print task identities, answers, objective values, or check code.
+`size` and `reading` never print task identities, answers, objective values, or check code.
 
 ## Transfer-first claim bar (before claiming any gain or fix)
 

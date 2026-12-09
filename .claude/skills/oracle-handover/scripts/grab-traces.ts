@@ -1,10 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Prints a seat's traces or other parts of one campaign's log as markdown, chosen by where they stand in
- * the run: `grab-traces.ts <run | log | folder> <selector>... [--whole] [--minimal] [--max-chars 6000]
- * [--count <phrase>]`. `--minimal` keeps each turn's words, one line a call (its tool and the start of its arguments), and
- * the start of each host tool's result.
- */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
@@ -96,7 +90,6 @@ export function parseSelector(text: string): Selector {
   };
 }
 
-/** A range past the end is cut at the end: a reader guesses wide, and what is not there is no fault. */
 export function pick(items: string, count: number): number[] {
   const out = new Set<number>();
   for (const raw of items.split(",")) {
@@ -119,8 +112,6 @@ export function pick(items: string, count: number): number[] {
   return [...out];
 }
 
-/** An older log writes a turn's calls before the turn, numbered one lower: a session whose first
- *  trace is a call holds its calls for the turn that follows them. */
 export function groupsOf(events: readonly LogEvent[], seat: Seat, id: string | null): Group[] {
   const own = tracesIn(events).filter(
     (each): each is Turn | Call =>
@@ -152,7 +143,6 @@ export function groupsOf(events: readonly LogEvent[], seat: Seat, id: string | n
     groups.push(group);
     open.set(each.id, group);
   }
-  // Calls of an old-order session that no turn followed: the session ended inside them.
   for (const [session, calls] of held) {
     const first = calls[0];
     if (first !== undefined) {
@@ -215,7 +205,6 @@ function groupMarkdown(group: Group, label: string, shown: Shown): string {
   const cost = billed === null || billed === undefined ? "" : `, $${billed.toFixed(3)}`;
   const head = `#### ${SEAT_TITLES[group.seat]} ${group.id}${turn} (${label}, ${group.at}${cost})`;
   const words = group.said?.text.trim() ?? "";
-  // Fenced, so that a cut inside the model's own code block or heading cannot run into the page.
   const said = words === "" ? "_No words in this turn._" : fenced(clip(words, shown), "markdown");
   const stop =
     group.said?.error === null || group.said?.error === undefined ? [] : [`Error: ${group.said.error}`];
@@ -305,8 +294,6 @@ function countRows(groups: readonly Group[], phrase: string): string {
   return [head, ...rows].join("\n");
 }
 
-/** The groups whose calls include one to `tools`, each keeping those calls alone; a tool none of
- *  `groups` called is refused with the tools they did call. */
 function withTools(groups: readonly Group[], tools: readonly string[] | undefined): Group[] {
   if (tools === undefined) return [...groups];
   const used = new Set(groups.flatMap(({ calls }) => calls.map(({ tool }) => tool)));

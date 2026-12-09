@@ -18,16 +18,15 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `keep <name> [--logins <list>] [--wait-hours 0.25] [--yes]` | Rotate logins across provider waits and restart after crashes | `keep.ts` |
 | `copy <name> --to <worktree> [--yes]` | Move stopped local run to another worktree (source → `.ana/moved/`) | `move.ts` |
 | `move <name> --to <h> [--from <h>] [--login N] [--after <ev>] [--hold] [--yes] [-- <flags>]` | Pause, rsync, and resume on another host at same commit | `move.ts` |
-| `stop <name>... [--yes]` | Kill campaign process group + keeper and release scratch roots | `stop.ts` |
-| `status [--all]`, `hosts [--all] [--health]`, `on <host> <verb...>` | Fleet summary, host health/load, and remote verb execution | `pulse.ts`, `hosts.ts` |
+| `stop <name>... [--yes]` | Kill campaign process group + keeper and release scratch roots | `manage.ts` |
+| `status [--all]`, `hosts [--all] [--health]`, `on <host> <verb...>` | Fleet summary, host health/load, and remote verb execution | `pulse.ts`, `snapshots.ts` |
 | `usage [N...] [--json]`, `active` | 5h/weekly utilisation and active runs per login | `logins.ts` |
-| `loadwatch [<sec>] [--once \| -s [-w 1m\|5m\|15m]]` | Host CPU load (`--once` sorts least loaded first) | `loadwatch.ts` |
+| `loadwatch [<sec>] [--once \| -s [-w 1m\|5m\|15m] \| --json]` | Host CPU/GPU load (`--once` sorts least loaded first; `--json` streams JSONL) | `load.ts`, `loadstream.ts` |
 | `pulse [<part>...] [--every 290] [--state <f>] [--no-readers]`, `alerts [--state <f>]` | Incremental event/reader deltas; one-line cron alerts | `pulse.ts`, `alerts.ts` |
 | `view <name>`, `source <name> [--holds <c>]...` | State + `decide` recommendation; launch commits & ancestry | `view.ts`, `receipt.ts` |
 | `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
 | `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
-| `search <pat> [--regex] [--ignore-case] [--here] [--in logs\|notes\|all] [--max <n>]` | Search runs, notes, and docs across hosts | `search.ts` |
-| `zip`, `replay`, `seed`, `rehearse` | Bundle ([oracle-handover](../oracle-handover/SKILL.md)), replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `zip.ts`, `replay.ts`, `seed.ts` |
+| `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
 
 ## Start (`fresh` & `launch`)
 

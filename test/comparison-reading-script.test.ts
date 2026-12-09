@@ -1,9 +1,5 @@
-/**
- * Sample-size figures against production readers, synthetic reports re-read under the current
- * rules, and the next comparison's draw. These tests read no campaign logs.
- */
 import { describe, expect, it } from "bun:test";
-import { drawLines } from "#skills/comparison-reading/scripts/draw.ts";
+import { drawLines } from "#skills/comparison-reading/scripts/size.ts";
 import { wilcoxonP } from "../src/kernel/compare.ts";
 import { LOG_FILE, type LogEvent } from "../src/kernel/log.ts";
 import { mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -88,8 +84,6 @@ describe("a promotion's starter read, split by what its tasks had been through",
     { at: AT, kind: "harness.promoted", data: { harness: NEW, from: STARTER, rests: [] } },
     ...gate("lost", "x-1"),
     ...gate("tied", "x-2"),
-    // The starter, on the new side, loses those seven again and the task never drawn, and the reference
-    // loses one written since: 8 to 1 clears the level, 1 to 1 does not.
     ...comparison(
       "g-2",
       [NEW, STARTER],
@@ -125,11 +119,8 @@ describe("a promotion's starter read, split by what its tasks had been through",
 });
 
 describe("what the next comparison would score", () => {
-  /** A task's hidden value, which no line of the draw may carry. */
   const HIDDEN = "hidden-canary-5e4";
 
-  /** A log over a read checker whose Examiner held `held` drafts and released `released`, each task
-   *  of the family `familyOf` names for its place, or of none. */
   function exam(held: number, released: number, familyOf?: (at: number) => string | undefined): LogEvent[] {
     const events: LogEvent[] = [];
     const add = (kind: LogEvent["kind"], data: JsonObject) =>

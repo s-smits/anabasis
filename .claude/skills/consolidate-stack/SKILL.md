@@ -13,7 +13,7 @@ Inspect bottom-to-top without hitting GitHub's 500k GraphQL node limit (`gh pr l
 - Run `bun .claude/skills/consolidate-stack/scripts/analyze.ts` for chain topology, side/loose PRs, per-PR spans, file-overlap matrix, gross/net churn ratios, and cache/ordering warnings (include or explicitly exclude every off-chain PR).
 - **Read every PR body (`gh pr view <n> --json body`):** record per PR: **Problem** (1 sentence; `"none stated"` is a finding), **Evidence** (rule 13), **Owner & tier** (`I0`/`I1` bottom, `I2` middle, `I3` top), **Session boundary**, **`ana/commit` status**, and **`"Not done"`**. Report `N of N bodies read`.
 - **Check prior consolidation:** `git log --oneline origin/main -- <hot files>` and `git blame` show surfaces already shrunk or deliberately kept.
-- Measure complexity via `python3 .claude/skills/simplify/scripts/measure.py --base <group-base>` or `stack-complexity.py --per-file`, recording net prod lines vs `origin/main`.
+- Measure complexity via `stack-complexity.py --per-file` (`git complexity`), recording net prod lines vs `origin/main`.
 - **Check launch hooks** before rewriting so no detached waiter launches a run against a moving stack top.
 
 ## 2. Route Mode A (Adjacent Fold) vs Mode B (Deep Simplification)
@@ -31,7 +31,7 @@ Treat each Mode B group as one surface via [simplify](../simplify/SKILL.md) (`H1
 3. **Collapse add-retune-revert sequences (`H2`, `H4`)** and replace custom glue with native/upstream primitives and single folds (`H3`, `H6`).
 4. **Preserve load-bearing invariants:** wall byte-identity (`seat-view.ts`), historical `EVENT_KINDS`, and behavioural tests (`I0`/`I1` via [commit-r](../commit-r/SKILL.md) + `mutate.ts`).
 
-Mark each PR `keep` | `simplify` | `merge` | `rewrite` | `drop`; report before/after `measure.py` and `git complexity` (`"regroup only"` if flat).
+Mark each PR `keep` | `simplify` | `merge` | `rewrite` | `drop`; report before/after `git complexity` (`"regroup only"` if flat).
 
 ## 4. Order dependencies & trial on a detached worktree
 

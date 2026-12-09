@@ -1,13 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Reports the checks and guidance a change owes: `preflight.ts [--base <rev> | --commit <rev>]
- * [--stack]`. It reads the working tree, untracked files included, against HEAD or `--base`;
- * `--commit` reads a commit against its first parent with today's test graph, so suggested tests
- * for old commits approximate the original static pass. It asks existing owners for the
- * documentation set, nearby tests, UI setup, hooks, source size, worktree eligibility and stack
- * position, scans Markdown for a few writing patterns, and suggests importance and category labels,
- * which the operator and `AGENTS.md` section 11 decide.
- */
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { countsLine } from "#skills/main/print.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -30,8 +21,6 @@ import { CATEGORIES } from "#tools/runtime/land.ts";
 import { formatStackSummary, openPulls } from "#tools/runtime/pulls.ts";
 import { momentsOf } from "#tools/runtime/moments.ts";
 
-/** The diff a preflight reads: every changed path, those beyond the documentation set, and the
- *  revision whose files are read (null for the working tree). */
 export interface Change {
   readonly all: readonly string[];
   readonly code: readonly string[];
@@ -68,12 +57,8 @@ const PROSE: readonly (readonly [string, RegExp])[] = [
   ["banned word", /\b(?:robust|bulletproof|10x)\b/iu],
   ["relative date", /\b(?:yesterday|tomorrow|tonight|last (?:week|month|night)|next (?:week|month))\b/iu],
 ];
-/** What a prose scan leaves out of a line: inline code, a quotation (a banned word cited as
- *  banned), a Markdown link and a bare path. */
 const QUOTED = /`[^`]*`|"[^"]*"|\[[^\]]*\]\([^)]*\)|\S*\/\S*/gu;
 const SHOWN = 5;
-/** Paths to the category whose description names them, first match wins (`gh label list`). A test
- *  file is left out of the vote: it takes the subject of what it tests. */
 const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
   [/^tools\/wri\/|^\.claude\/skills\/whole-run-investigation\//u, "investigation"],
   [/^(?:AGENTS\.md|README\.md|docs\/)|\.md$/u, "docs"],
@@ -95,25 +80,15 @@ const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
     /^src\/examiner\/draft\.ts$|^src\/kernel\/(?:verify|acceptance|contract|check-child)\.ts$|^tools\/eval\/accept\.ts$/u,
     "exam",
   ],
-  [
-    /^src\/examiner\/|^tools\/eval\/|^tools\/campaign\/(?:prepare|exam)\.ts$|^\.claude\/skills\/design-and-seats\/scripts\/(?:ambition|answers|exams|grades)\.ts$/u,
-    "supply",
-  ],
+  [/^src\/examiner\/|^tools\/eval\/|^tools\/campaign\/(?:prepare|exam)\.ts$/u, "supply"],
   [/^src\/audit\/|^tools\/campaign\/settle\.ts$/u, "verdicts"],
   [/^src\/(?:solver|agent|sandbox|tools)\/|^src\/kernel\/solve\.ts$|^vendor\//u, "solve"],
   [/^src\/campaign\/|^tools\/campaign\//u, "climb"],
   [/^tools\/runs\/|^\.claude\/skills\/(?:run-management|system-path-simulation)\//u, "runs"],
-  [
-    /^tools\/runtime\/|^\.githooks\/|^\.github\/|^\.claude\/skills\/stack-pr\/|^\.claude\/skills\/repository-practice\/scripts\/actions\.ts$/u,
-    "landing",
-  ],
+  [/^tools\/runtime\/|^\.githooks\/|^\.github\/|^\.claude\/skills\/stack-pr\//u, "landing"],
   [/^tools\/(?:oxlint|loc)\/|^biome\.json$|^\.oxlintrc\.json$/u, "quality"],
 ];
-/** The category that names a subject only where no other does: prose beside code is the code's, and
- *  a file no rule holds is counted with it. */
 const FALLBACK = new Set(["docs"]);
-/** What a campaign decides, measures or shows a seat, where a change is I1 unless it fixes no
- *  defect (`AGENTS.md` section 11). */
 const ENGINE = new Set(["comparison", "exam", "verdicts", "climb", "supply", "harness", "solve"]);
 
 export function changeOf(
@@ -253,9 +228,6 @@ export function told(owed: Owed): string[] {
   ];
 }
 
-/** Whether the hooks are on (`core.hooksPath`, set by `bun run hooks:install`), whether a run may
- *  start here (`treeFault`), and with `stack` where the branch sits on the open stack
- *  (`formatStackSummary`). */
 export function treeLines(root: string, stack: "stack" | "no-stack"): string[] {
   const hooks = gitMaybe(root, "config", "core.hooksPath");
   const fault = treeFault(root);

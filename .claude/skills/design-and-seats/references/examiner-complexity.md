@@ -4,17 +4,7 @@ A paired comparison has power only on tasks the reference harness solves inconsi
 
 ## 1. Diagnose where solvers stop
 
-A blind grader seeing only public input and rules writes `task<TAB>grade` on `GRADES` (`src/examiner/difficulty.ts`):
-
-```sh
-bun .claude/skills/design-and-seats/scripts/grades.ts <grades.tsv> <campaign folder>...
-bun .claude/skills/design-and-seats/scripts/exams.ts [--every] <campaign folder>... > exams.csv
-bun .claude/skills/design-and-seats/scripts/answers.ts [--why] <campaign folder>...
-```
-
-- `grades.ts`: per-grade valid solves, universally valid tasks, and median turns (locates the ceiling grade new tasks must clear).
-- `exams.ts`: one row per task family and session (`--every` per draft: held, refused, `noroom`, unanswered, proved, input length, title) separating structural difficulty movement from verbosity or supply starvation.
-- `answers.ts`: tallies `checker.read` acceptance findings by key (`unbound`, `hidden`, `files`, `contents`, `fields`, `plateau`, `rewarded`, `collapsed`, `widened`, `flat`, `binary`; `unkeyed` for older runs) and Examiner answers in `answers.tsv` (`--why`). Each run starts with no answers, and the reading logs the final draft only (findings mended on refused drafts do not appear). A probe answered in most runs is misreading sound exams: narrow or delete it in `src/kernel/acceptance.ts`, never by lowering the bar for one run.
+Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/scripts/reading.ts --zone <run>` to inspect task validity room, median turns, and saturation per session. When an occasional deeper blind grading or acceptance-answer sweep is needed, grade tasks blind on `GRADES` (`src/examiner/difficulty.ts`, seeing only public input and rules) or inspect `checker.read` findings directly in `log.jsonl` (if a probe is answered away in most runs, narrow or delete it in `src/kernel/acceptance.ts`, never by lowering the bar for one run).
 
 ## 2. Edit owners & blind-grade worked examples
 
@@ -24,14 +14,7 @@ bun .claude/skills/design-and-seats/scripts/answers.ts [--why] <campaign folder>
 | Exam difficulty bounds & rule framing | `src/examiner/draft.ts` |
 | Writing tasks above reference grade | `src/examiner/prompt.ts` ("How hard") |
 
-`test/examiner-ladder.test.ts` enforces alignment with `lanes.md`, excludes examined campaign domains from worked examples, and verifies both drafting and writing prompts carry the scale. Revise worked examples only via blind re-ratings by `>= 2` independent graders (`id<TAB>grade<TAB>place`):
-
-```sh
-bun .claude/skills/design-and-seats/scripts/grades.ts rungs packet > <packet.md>
-bun .claude/skills/design-and-seats/scripts/grades.ts rungs compare <rungs.tsv>...
-```
-
-Rewrite rungs flagged `below`, `flat`, or undecidable by the stated engine alone, then re-grade fresh.
+`test/examiner-ladder.test.ts` enforces alignment with `lanes.md`, excludes examined campaign domains from worked examples, and verifies both drafting and writing prompts carry the scale. Revise worked examples only via blind re-ratings by `>= 2` independent graders (`id<TAB>grade<TAB>place`), rewriting rungs rated below target, flat, or undecidable by the stated engine alone before re-grading fresh.
 
 ## 3. Validate via prompt diff, paired seats & fresh campaigns
 
@@ -39,7 +22,7 @@ Inspect exact prompt diffs via `live-seat.ts prompt` before any operator-approve
 
 ```sh
 bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log or campaign name>...
-bun .claude/skills/design-and-seats/scripts/ambition.ts <control folder> <arm folder>
+bun run wri reader aim <campaign folder>
 ```
 
-Claim "the exam is harder" only when blind `grades.ts` distributions exceed control; claim "supply rose" only when held-task share rises and time to first comparison falls across fresh campaigns replicated in a second domain.
+Claim "the exam is harder" only when blind difficulty distributions or fresh comparison headroom exceed control; claim "supply rose" only when held-task share rises and time to first comparison falls across fresh campaigns replicated in a second domain.

@@ -545,7 +545,7 @@ export function writing(
   };
 }
 
-export function wakeOn(
+function wakeOn(
   events: readonly LogEvent[],
   tasks: readonly Pick<Task, "taskId" | "family">[],
   told: Parameters<typeof wakeMessage>[1],

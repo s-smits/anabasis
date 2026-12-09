@@ -36,7 +36,7 @@ export const FIELDS: readonly { readonly field: string; readonly rungs: readonly
   },
 ];
 
-export const SOLVER =
+const SOLVER =
   "Grades calibrate against this campaign's solver with a shell and domain libraries. It scripts routine work quickly, so clean inputs, stated formulas, step-by-step procedures, or small enumerations sit at grade 2 or below. Be ambitious from the start: push near the frontier of feasibility so tasks are nearly unpassable for a first-pass script—requiring deep specialist methods, coupled interacting constraints near theoretical bounds, conflicting files, undocumented unit or schema shifts, or assumption violations that break default pipelines—while still proving every task genuinely solvable via exact forward construction or a verified solution. Target reproducible structural difficulty where a stronger harness beats a first-pass script consistently, rather than open-ended ambiguity or high-variance noise where repeated runs of the same solver swing against each other.";
 
 const SCALE = `Reach is how hard a task is for a strong current model working in the field:\n${GRADES.map((grade) => `- ${grade}`).join("\n")}`;

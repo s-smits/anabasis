@@ -283,7 +283,7 @@ function priorCheckDefects(
       counts.set(check, (counts.get(check) ?? 0) + 1);
     }
   }
-  return [...counts].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return [...counts].toSorted(([a], [b]) => a.localeCompare(b));
 }
 
 function packet(given: {

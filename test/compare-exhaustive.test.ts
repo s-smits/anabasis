@@ -763,7 +763,14 @@ describe("the protocol's measured constants", () => {
       fresh: [true],
       objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.7] },
     };
-    expect(codeRoomFor(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.4 });
+    expect(codeRoomFor(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.1 });
+    expect(
+      codeRoomFor(
+        { ...unitPair, objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.6] } },
+        "old",
+        undefined,
+      ),
+    ).toEqual({ mean: 0.6, room: 0 });
     expect(
       codeRoomFor(
         { ...unitPair, objective: { direction: "higher", old: [6], fresh: [8] } },

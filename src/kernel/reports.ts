@@ -186,8 +186,7 @@ export function codeRoomFor(
   if (obj === undefined || avg === null) return null;
   const observed = [...obj.old, ...obj.fresh].filter(isNumber);
   const bestOf = obj.direction === "lower" ? Math.min : Math.max;
-  const known =
-    best === undefined ? (obj.scale === "unit" ? undefined : bestOf(...observed)) : bestOf(best, ...observed);
+  const known = best === undefined ? bestOf(...observed) : bestOf(best, ...observed);
   const ceiling = objectiveCeiling(obj, known);
   return { mean: avg, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, avg)) };
 }
@@ -439,13 +438,22 @@ export function releaseOrder(
   } else {
     let failedReleased = failedAlreadyReleased;
     const seenFamilies = new Set<string>();
-    for (const version of [...releasedFirst, ...draw(rest, rest.length, seed)]) {
+    const candidates = [
+      ...failed.filter((version) => poolSet.has(version)),
+      ...draw(rest, rest.length, seed),
+    ];
+    for (const version of candidates) {
       const family = familyOf(version);
       if (seenFamilies.has(family)) continue;
       seenFamilies.add(family);
       const members = membersByFamily.get(family) ?? [];
       const famFailed = members.filter((member) => failedSet.has(member)).length;
-      if (chosen.length + members.length > count || failedReleased + famFailed > failedLimit) continue;
+      if (
+        chosen.length + members.length > count ||
+        (famFailed > 0 && failedReleased + famFailed > failedLimit)
+      ) {
+        continue;
+      }
       chosen.push(...members);
       failedReleased += famFailed;
     }
@@ -473,7 +481,10 @@ export function isSaturatedOnReference(
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
   const other = mean(rule[side === "old" ? "fresh" : "old"].filter(isNumber));
-  const ceiling = objectiveCeiling(rule, best ?? undefined);
+  const observed = [...rule.old, ...rule.fresh].filter(isNumber);
+  const bestOf = rule.direction === "lower" ? Math.min : Math.max;
+  const known = best === null ? null : observed.length === 0 ? best : bestOf(best, ...observed);
+  const ceiling = objectiveCeiling(rule, known ?? undefined);
   return ceiling !== null && !gapAgainst(pair, side, [other, ceiling]);
 }
 

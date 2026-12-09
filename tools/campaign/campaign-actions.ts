@@ -123,7 +123,12 @@ function halted(context: CampaignContext, bench: Bench) {
   const reading = actionTurn(context);
   const { decided } = reading;
   const waits = decided.move === "promote" && context.opening.attended;
-  if (context.used >= context.maxMoves || decided.move === "end" || decided.code === "bound" || waits) {
+  if (
+    (context.used >= context.maxMoves && context.examining == null) ||
+    decided.move === "end" ||
+    decided.code === "bound" ||
+    waits
+  ) {
     bench.halt.abort();
   }
   return reading;
@@ -356,25 +361,37 @@ async function topUpForCompare(
     checked = await probe();
     if (checked === null) return;
   }
-  if (
-    !hasExaminerSeat(context) ||
-    context.examining != null ||
-    context.used + 1 >= context.maxMoves ||
-    boundedPause(checked.turn.events, context.began)
-  ) {
-    return;
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (
+      !hasExaminerSeat(context) ||
+      context.examining != null ||
+      context.used + 1 >= context.maxMoves ||
+      boundedPause(checked.turn.events, context.began)
+    ) {
+      return;
+    }
+    const { turn, named } = checked;
+    const floor = poweredFloor(turn.plan.wanted.level, turn.plan.wanted.target);
+    const beforeFrontier = new Set(poolOf(turn.events).frontier);
+    const wantsMore =
+      "needsTasks" in named ||
+      pendingSignals(turn.events).some(({ word }) => word === "tasks") ||
+      (!("refused" in named) &&
+        supplyRun(turn.events, turn.plan) < turn.plan.patience &&
+        beforeFrontier.size < floor);
+    if (!wantsMore) return;
+    await startBackgroundExaminer(context, bench, signal);
+    const started = context.examining;
+    if (started != null) await awaitExam(context, bench, started);
+    if (stopped()) return;
+    checked = await probe();
+    if (checked === null) return;
+    const afterFrontier = poolOf(checked.turn.events).frontier;
+    const added = afterFrontier.some((version) => !beforeFrontier.has(version));
+    if (!added || (afterFrontier.length >= floor && !("needsTasks" in checked.named))) {
+      return;
+    }
   }
-  const { turn, named } = checked;
-  const wantsMore =
-    "needsTasks" in named ||
-    pendingSignals(turn.events).some(({ word }) => word === "tasks") ||
-    (!("refused" in named) &&
-      supplyRun(turn.events, turn.plan) < turn.plan.patience &&
-      poolOf(turn.events).frontier.length < poweredFloor(turn.plan.wanted.level, turn.plan.wanted.target));
-  if (!wantsMore) return;
-  await startBackgroundExaminer(context, bench, signal);
-  const started = context.examining;
-  if (started != null) await awaitExam(context, bench, started);
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {

@@ -71,6 +71,8 @@ interface Mode {
   readonly nudge: string;
   readonly finish: string;
   readonly done: () => "stands" | "supplied" | null;
+  readonly supplied?: () => boolean;
+  readonly onTurn?: () => void;
   readonly counted: () => JsonObject;
   readonly result: () => Omit<Examined, "ended">;
   readonly ask?: (next: Ask) => string;
@@ -89,12 +91,24 @@ function withinBudget(log: string, spent: AbortController): boolean {
   return false;
 }
 
-function guardAsk(each: AgentTool, stopped: () => string | null): AgentTool {
+function guardAsk(
+  each: AgentTool,
+  stopped: () => string | null,
+  autoRest?: () => Promise<string | null> | undefined,
+): AgentTool {
   return {
     ...each,
     execute: async (args, api, context) => {
       const reason = stopped();
-      return reason === null ? await each.execute(args, api, context) : text(reason);
+      if (reason !== null) return text(reason);
+      const out = await each.execute(args, api, context);
+      const resting = autoRest?.();
+      if (resting === undefined) return out;
+      const woken = await resting;
+      const body = (out.output ?? []).map((part) => (part.type === "text" ? part.text : "")).join("\n");
+      return woken === null
+        ? ending(text(`${body}\n\nTarget met. The session ends here.`))
+        : text(`${body}\n\n${woken}`);
     },
   };
 }
@@ -116,7 +130,8 @@ function finishTool(mode: Mode, said: Said, rest: Rest): AgentTool {
       if (args.environment_notes !== undefined && args.environment_notes.length > 0) {
         said.environmentNotes = args.environment_notes;
       }
-      const woken = mode.result().held.length === 0 ? null : await rest("finished");
+      const reason = mode.supplied?.() === true ? "supplied" : "finished";
+      const woken = mode.result().held.length === 0 ? null : await rest(reason);
       return woken === null ? ending(text("Finished.")) : text(woken);
     },
   });
@@ -241,18 +256,18 @@ async function examining(
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
     const shell = await examinerShell(walls?.shell, mode.enters);
+    const stopReason = () => {
+      if (rested !== null) return "The previous ask ended and the session is closing.";
+      if (turnEpoch !== askEpoch) {
+        return "The previous ask ended and the host moved to a new ask; act on the wake message above.";
+      }
+      return null;
+    };
+    const autoRest = () => (mode.done() === "supplied" ? rest("supplied") : undefined);
     const tools = [
-      ...[...mode.tools, ...shell].map((each) => endingWith(each, used)),
-      finishTool(mode, said, rest),
-    ].map((each) =>
-      guardAsk(each, () => {
-        if (rested !== null) return "The previous ask ended and the session is closing.";
-        if (turnEpoch !== askEpoch) {
-          return "The previous ask ended and the host moved to a new ask; act on the wake message above.";
-        }
-        return null;
-      }),
-    );
+      ...[...mode.tools, ...shell].map((each) => guardAsk(endingWith(each, used), stopReason, autoRest)),
+      guardAsk(finishTool(mode, said, rest), stopReason),
+    ];
     let running = 0;
     const sat = await runAgent({
       models: request.models,
@@ -270,13 +285,22 @@ async function examining(
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
       },
       turns,
-      over: () => said.note !== null || mode.done() !== null || turns.length - from >= current.limits.turns,
-      next: async () =>
-        said.note !== null || mode.done() !== null
-          ? null
-          : `You have not called finish. ${mode.nudge}, or call finish.`,
+      over: () => {
+        if (rested !== null || said.note !== null) return true;
+        if (mode.done() === "supplied" && request.rest !== undefined) return false;
+        return mode.done() !== null || turns.length - from >= current.limits.turns;
+      },
+      next: async () => {
+        if (rested !== null || said.note !== null) return null;
+        if (mode.done() === "supplied") return request.rest === undefined ? null : await rest("supplied");
+        if (mode.done() !== null || turns.length - from >= current.limits.turns) return null;
+        return mode.supplied?.() === true
+          ? "Target met. Call retire_tasks to drop any saturated or broken tasks, or call finish."
+          : `You have not called finish. ${mode.nudge}, or call finish.`;
+      },
       onTurn: (message) => {
         turnEpoch = askEpoch;
+        mode.onTurn?.();
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id)) {
           drifted = true;
         }
@@ -299,8 +323,8 @@ async function examining(
     });
     if (rested !== null) return rested;
     const by = {
-      [mode.done() ?? "none"]: true,
-      finished: said.note !== null,
+      [mode.done() ?? (said.note !== null && mode.supplied?.() === true ? "supplied" : "none")]: true,
+      finished: said.note !== null && mode.supplied?.() !== true,
       killed: caller.signal.aborted,
       wall: clock.signal.aborted,
       crashed: sat.crash !== null,
@@ -330,10 +354,10 @@ export async function examine(request: ExamRequest, wall?: Wall): Promise<Examin
   const seated = async (walls?: Walls) =>
     examining(
       request,
-      (stop, within, resting) =>
+      (stop, within) =>
         request.mode === "draft"
           ? drafting(request, within, walls?.shell.dirs.home)
-          : writing(request, walls, { stop, within, rest: resting, home: walls?.shell.dirs.home }),
+          : writing(request, walls, { stop, within, home: walls?.shell.dirs.home }),
       walls,
     );
   if (wall === undefined) return await seated();

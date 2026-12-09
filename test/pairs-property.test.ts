@@ -556,11 +556,42 @@ describe("report folds over ladder reports, checkpoints, references and release 
     expect(isSaturatedOnReference(unitPair("higher", [1]), 1.2)).toBe(true);
     expect(informative(unitPair("higher", [1]), "old", new Set(), new Map([["u", 1.2]]))).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [0.5, 0.5]), null)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [0.5, 0.5], [0.65, 0.65]), null)).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.79)).toBe(true);
     expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.85)).toBe(false);
+    expect(isSaturatedOnReference(unitPair("higher", [0, 1], [0, 1]), 0.5)).toBe(false);
     expect(isSaturatedOnReference(unitPair("higher", [0.7841, 0.7821], [0.7937, 0.7939]), 0.7776)).toBe(
       false,
     );
+    expect(
+      informative(
+        {
+          task: "outlier-win",
+          old: [true, true, true, true],
+          fresh: [true, true, true, true],
+          objective: {
+            direction: "lower",
+            old: [0.43, 0.373, 0.393, 0.811],
+            fresh: [0.37, 0.37, 0.37, 0.37],
+          },
+        },
+        "old",
+        new Set(),
+        new Map([["outlier-win", 0.3697]]),
+      ),
+    ).toBe(true);
+    expect(
+      informative(
+        {
+          task: "consistent",
+          old: [true, true],
+          fresh: [true, true],
+          objective: { direction: "lower", old: [1.097, 1.267], fresh: [1.097, 1.097] },
+        },
+        "old",
+        new Set(),
+      ),
+    ).toBe(true);
     expect(isSaturatedOnReference(unitPair("lower", [0.005]), null)).toBe(true);
     expect(isSaturatedOnReference(unitPair("lower", [0.01]), null)).toBe(false);
     expect(isSaturatedOnReference(unitPair("lower", [0.5]), 0.5)).toBe(true);

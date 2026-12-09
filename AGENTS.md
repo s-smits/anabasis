@@ -11,19 +11,19 @@ Repository invariants and map; read the owning skill before editing or answering
 
 Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`; model families: `docs/model-families.md`; v1: `docs/v1.md`, `docs/transfer.md`, `studies/`; nudges: `tools/runtime/moments.ts`.
 
-**Approach.** Carry work through WRI, fixes, checks, review and draft PR within existing authority:
-1. **Commit to a hypothesis and falsifier first.** Reason from primary sources (`.ana/wri/` + folds, §9) before summaries or reviewers; name the overturning count, brief reviews unanchored, and drop priors the archive refutes.
-2. **Fix owners structurally upstream.** Refactor the owning boundary with fail-closed contracts and proven upstream primitives (`pi`)—not shims, mode switches or regex heuristics; weigh rebase cost, patching locally only when structural work awaits §3.
-3. **Subtract, reuse and check the whole.** Add no new seat or agentic component; exhaust existing owners (rule 12) before adding tools, flags or guards. Prefer ~80% of the gain at a third of the code; keep stack prod lines net-zero or falling (`git complexity`), judging edits by transfer over proxies.
-4. **Sweep archives, simulate and predict before spending.** Replay rule edits over `data/runs/` (`promotion-tuner`) proving real triggers (not `0/N`) and near-zero false positives; prove slices model-free (`system-path-simulation`) against the strongest objection with a test or mutant; pre-register count predictions before solve 1 and backtrack honestly.
-5. **Finish active work, then close the loop.** Checkpoint before switching; new requests queue unless told to drop. When a campaign pauses or ends (not scrubbed), immediately run WRI (`wri2p2.ts`), vet findings, implement proved non-§3 repairs, gate, review and open a stacked draft PR (`land --sanitize`)—stopping only at §3 with a recommendation. Resolve routine forks yourself (strongest option + falsifier) and open a draft PR per proved fix; zero-change searches ship evidence at the owner and next lead. Read-only audits stay read-only. Report evidence rung (§9) and open items. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
+**Approach.** Carry authorised work through WRI, structural repairs, checks, unanchored review and draft PR:
+1. **Commit to a hypothesis and falsifier first.** Reason from primary sources (`.ana/wri/`, raw logs, folds, §9) before summaries; name the overturning count, brief reviews unanchored, verify findings at source, and drop refuted priors.
+2. **Fix owners structurally from shared primitives.** Rewrite brittle owners upstream using proven upstream/OS primitives (`pi`, Bun, Seatbelt/Bubblewrap) and centralized `src/meta` primitives (`recordOf`, `asString`, `replaceFile`)—never shims, leaf glue, or regex cages; weigh rebase cost before touching low-stack files.
+3. **Subtract, reuse and check the whole.** Add no new seat or narrow read tool; exhaust existing owners (rule 12) and plain home files first. Take ~80–90% of the gain at ~20–30% of the code, hold stack prod lines net-zero or falling (`git complexity`), and judge edits by unseen transfer over proxies.
+4. **Sweep archives, simulate and predict before spending.** Replay rule edits over `data/runs/` (`promotion-tuner`) proving real triggers (never `0/N`) and near-zero false positives; prove slices model-free (`system-path-simulation`) against the strongest objection; pre-register count predictions before solve 1 and backtrack honestly.
+5. **Finish active work, then close the loop.** Checkpoint before switching; new requests queue unless dropped. When a campaign pauses or ends (not scrubbed), run WRI (`wri2p2.ts`), vet findings, fix proved non-§3 defects, gate, review and open a stacked draft PR (`land --sanitize`), escalating only §3 decisions with a recommendation. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
 
 ## 1. What Anabasis does
 
 From a domain prompt alone—no external benchmark tasks or grades—Anabasis builds a **Built Harness** (`.toolchain/` engines/tools + lean `BUILT_AGENTS.md`) for a fixed **solver**, aiming to match task-adapted systems like Harness² on unseen real tasks:
 
-1. **Self-constructed grounded exams:** Examiner finds/installs real OSS domain engines (compilers, simulators, solvers, libraries) into `.toolchain/` where one exists, and authors realistic multi-file datasets, checks and rubrics verified through them.
-2. **Engine-backed harnesses:** Builder finds, installs and wraps real OSS engines and reusable tools in `harness/.toolchain/` beside a concise portable guide, so the Solver solves tasks *through* those engines rather than ad-hoc scripts.
+1. **Grounded exams:** Examiner stages real OSS domain engines (compilers, simulators, solvers, libraries) into `.toolchain/` where one exists, and authors realistic multi-file datasets, checks and rubrics verified through them.
+2. **Engine-backed harnesses:** Builder installs and wraps real OSS engines and reusable tools in `harness/.toolchain/` beside a concise portable guide, so the Solver solves tasks *through* those engines rather than ad-hoc scripts.
 3. **Held-out causal isolation:** Paired comparisons (§7) solve unseen held-out tasks afresh on both arms, verify validity, adjudicate rejections, score the rubric and test for a **step**:
 
 > Is the candidate harness better than the reference harness, for this solver, on held-out tasks that neither was built on?
@@ -39,41 +39,41 @@ Name target factor and empirical count (`docs/plan.md`):
 
 ### Trade-offs to keep in view
 
-- **Grounding & generality**: ground exams and harnesses in real OSS engines (`.toolchain/` frozen by Examiner, wrapped by Builder) and realistic multi-file datasets over toy checks. One Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains (`$0` offline checks; Examiner picks `code`, `judge` or mixed when judging is admitted).
-- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with domain `judge` focus (§2.3). Near-100% pass with lagging transfer flags weak grounding (`GAP_FLOOR` trades noise vs supply).
-- **Confirmation & blind transfer**: promotions must beat predecessor and `baseStarter` on unseen `written-after` tasks (not only `chosen` ones) and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) toward Harness² without seeing benchmark tasks or grades; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`starterOwed`; `decide-explore.test.ts`). Keep queries natural and verify cross-OS portability.
+- **Grounding & generality**: ground exams and harnesses in real OSS engines and multi-file datasets over toy checks. One Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains (`$0` offline checks; Examiner picks `code`, `judge` or mixed when judging is admitted).
+- **Validity, empirical headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with domain `judge` focus (§2.3). Keep display headroom (`codeRoomFor`) empirical (no phantom `1.0` default) without injecting heuristic noise-floor damping into `informative` or saturation decision gates.
+- **Confirmation & blind transfer**: promotions must beat predecessor and `baseStarter` on unseen `written-after` tasks and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) without seeing benchmark tasks or grades; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`starterOwed`). Keep queries natural and verify cross-OS portability.
 
 ### Two sides and the isolation boundary
 
-Examiner sees reference outcomes and winning harnesses; five items cross to build: (1) public rules, scope, conventions, answer format, objective (quantity, direction, item IDs/weights—never `judge` criteria); (2) practice specs; (3) practice outcome, kind, trajectory, paged extracts (`read_trace`), band vs author and paired sign vs reference (no raw values); (4) aggregate tally/result (no task names); (5) host limits, budget, task counts. Nothing else crosses: no held-out text/trajectory, check source, `judge` criteria, hidden values, refusing checks, Auditor rationale or advice (rule 3).
+Examiner sees reference outcomes and winning harnesses; five items cross to build: (1) public rules, scope, conventions, answer format, objective (quantity, direction, item IDs/weights—never `judge` criteria); (2) practice specs; (3) practice outcome, kind, trajectory, paged extracts (`read_trace`), band vs author and paired sign vs reference (no raw values); (4) aggregate tally/result (no task names); (5) host limits, budget, task counts. Nothing else crosses: no held-out text/trajectory, check source, `judge` criteria, hidden values, refusing checks, check failure `details`, Auditor rationale or advice (rule 3).
 
 ## 2. The stance: code owns the conditions, models own the content
 
-Code owns protocol, walls, limits, verification, pairing, swaps, weights, statistics, cap and log; models own content and judgement (harness, solutions, tasks, lane when judged, rulings, diagnosis, hypothesis).
+Code and OS kernels own protocol, walls, limits, verification, pairing, swaps, weights, statistics, cap and log; models own content and judgement (harness, solutions, tasks, lane when judged, rulings, diagnosis, hypothesis).
 
-1. **Supply facts, frame positively, omit numeric targets.** Describe good work, not bans or targets (Examiner never sees targets/pass rates); treat each prompt edit as an experiment naming its target failure and revert read; prune inert lines.
-2. **Design for frontier models; trust judgement inside clean walls.** Grant freedom by default: refuse only measurement-breaking or wasted-compute actions, keep structural notes advisory, and tighten only when logs show gaming. Give seats clean primitives in their homes (`bash`/`jq`, choosing lanes, retiring easy tasks), not count floors, heuristics or wrapper tools; host snapshots/probes on finish or comparison. Forbid only naming a task, copying its text or embedding its answer.
+1. **Supply facts, frame positively, omit numeric targets.** Describe good work, not bans or targets (Examiner never sees targets/pass rates); generalise across model families (`docs/model-families.md`) via effort rather than rituals; treat prompt edits as experiments with revert reads; prune inert lines.
+2. **Rigid wall, unhobbled workspace.** Grant freedom inside OS-enforced walls: fix interface friction structurally instead of adding caveats, refuse only measurement-breaking or wasted-compute actions, keep notes advisory, and tighten only on logged gaming. Give seats plain atomic home files (`opening.md`, `metrics.json`, `reviews.json`, `tasks/<id>.json`) and clean primitives (`bash`/`jq`, lanes, `retire_tasks`, optional `environment_notes` on close), not count floors, heuristics, or wrapper tools. Forbid only naming a task, copying its text or embedding its answer.
 3. **Code validates schemas**, enforces `FIRST_PARTY_VENDORS` and owns limits/identity. Draft audits reuse a seat and block on probes. Any first-party reviewer casts two swapped AB/BA calls (`referee.pair`, `judgePair`: single `holistic` vote with any `judge` criterion as `Domain focus`) on blinded valid pairs via `$0` extracts (`compare.ts`).
 4. **Permit full workspace when in doubt** (hiding only hidden values, credentials and other seats' files: `SolveDirs`, `command.ts`).
 5. **Keep designs as simple as honesty allows**; every extra line carries cost.
 
 ### Reward hacking vs overfitting
 
-Close gaming structurally in code, never with bans:
-- **Practice memorisation** (task IDs, rare codes, verbatim prompts): blocked by held-out comparisons; `check_harness` (`files.ts`) and WRI `names.ts` flag leaks.
+Close gaming structurally in code and OS walls, never with bans or regex nannies:
+- **Practice memorisation & wall integrity**: blocked by held-out comparisons and whole-family practice separation (never tear a multi-task family across practice and held-out); `check_harness` (`store.ts`, `files.ts`) flags literal task IDs, coupled campaign files, broken symlinks and foreign OS binaries; WRI `names.ts` audits leaks.
 - **Oracle / hidden-value inversion**: closed by coarse bands (`bandOf`, `GAP_FLOOR`), keeping raw digits in logs.
-- **Measurement softening & fishing** (dropped checks, `vacuous-pass`, hedgable metrics, noisy re-compares): prevented by mechanical probes (`referee.draft`, `doNothing`, hidden-swap), host-gated comparisons (`decide`, `written-after`) and WRI `gaming.ts`.
-- **Rubric & judge gaming** (bloat, fluff, checklist farming): reduced by blinding (shared solver) and unanimous swapped AB/BA `holistic` votes; length is prompted and capped (`fairCap`), unmeasured.
+- **Measurement softening, forgery & fishing**: prevented by OS-sandboxed verification with read-only `request.dir` and pre-import-captured stdout sentinel transport (`check-child.ts`), mechanical probes (`referee.draft`, `doNothing`, hidden-swap), host-gated comparisons (`decide`, `written-after`) and WRI `gaming.ts`.
+- **Rubric & judge gaming**: reduced by blinding (shared solver) and unanimous swapped AB/BA `holistic` votes; length is prompted and capped (`fairCap`), unmeasured.
 
 ## 3. The agents
 
-- **Examiner** (`src/examiner/`): edits its home freely, finds/installs OSS reference engines into `.toolchain/` (frozen beside `draft_exam`), drafts contracts/checks/rubrics, authors grounded multi-file tasks (`propose_tasks`) and retires easy ones (`retire_tasks`); reads `taskHistory`, `metrics.json` (`referenceTrace`) and `read_reviews` without targets or Builder info.
-- **Builder** (`src/builder/`): edits `harness/` freely, finds/installs/wraps real OSS engines and reusable tools in `harness/.toolchain/` + lean `BUILT_AGENTS.md`, reads practice traces (`read_trace`), chooses actions and snapshots candidates (`store.ts`), seeing only §1's five items, `MEMORY.md` and saved checkpoints.
-- **Solver** (`src/solver/`): solves tasks through installed `.toolchain/` engines/programs plus `read`, `bash`, `edit`, `write` and `submit`.
-- **Verifier** (`src/kernel/verify.ts`): runs offline checks, `[0, 1]` code items and frozen `.toolchain/` reference engines (`runtime.tools.run`) offline.
-- **Auditor** (`src/audit/auditor.ts`, `judge.ts`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) and, on judged rubrics, runs first-party two-call `referee.pair` (exam side only).
+- **Examiner** (`src/examiner/`): edits its home freely, stages OSS engines into `.toolchain/` (frozen beside `draft_exam`), drafts contracts/checks/rubrics, writes tasks (`propose_tasks`) and retires easy ones (`retire_tasks`); reads `opening.md`, `metrics.json` (`referenceTrace`), `tasks/<id>.json` and `reviews.json` without targets or Builder info.
+- **Builder** (`src/builder/`): edits `harness/` freely (OSS engines/tools in `.toolchain/` + lean `BUILT_AGENTS.md`), reads `opening.md` and `read_trace`, snapshots candidates (`store.ts`), seeing only §1's five items, `MEMORY.md` and `kept/`.
+- **Solver** (`src/solver/`): solves via `.toolchain/` programs plus `read`, `bash`, `edit`, `write` and `submit`, with `$ANA_SOLVE_CPUS` concurrency bounds.
+- **Verifier** (`src/kernel/verify.ts`, `check-child.ts`): runs offline Bun TS checks and `[0, 1]` code items inside the OS sandbox against hard-linked read-only `request.dir`, `.toolchain/` on `PATH` (or `runtime.tools.run`), and a per-cell stdout sentinel emitted via pre-import-captured primitives; optional `{ pass, detail }` failure notes surface solely to Auditors and Examiner `try_answer`.
+- **Auditor** (`src/audit/auditor.ts`, `judge.ts`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with cached baseline probes and wall-clock pacing, and runs swapped `referee.pair` on judged rubrics (exam side only).
 
-A content-addressed **harness** (`agent/tools-spec.json`, `.toolchain/`, `agent/BUILT_AGENTS.md`) has three tiers: **`bareSolver`** (`pi-durable` + 4 tools, no guide/programs; external baseline), **`baseStarter`** (`starter.ts`: + minimal `BUILT_AGENTS.md`; + Builder-only `HARNESS.md` = **Starter Pack**), **`builtSolver`** (Builder harness; promotions beat `baseStarter`).
+A content-addressed **harness** (`.toolchain/`, optional `BUILT_AGENTS.md` and `tools-spec.json`) has two physical states: **`baseStarter`** === **`bareSolver`** (`starter.ts`: `pi-durable` + 4 coding tools, no guide/programs; + `HARNESS.md` = **Starter Pack**) and **`builtSolver`** (promotions beat `baseStarter`).
 
 ### What waits for the operator
 
@@ -83,7 +83,7 @@ Recommend with evidence while continuing other work. Approval covers only what i
 
 ## 4. The Harness Builder
 
-One Builder (`harness-builder.ts`) drives the campaign (`examine`, `compare`, `campaign_status`, `wait`); one Examiner sleeps between `examine` calls (`campaign-actions.ts`). Host owns stops, practice release and promotions; Builder never sees `nextAction` (`scheduler.ts`). Comparisons test frozen digests (`isSignificant` promotes that digest); unchanged harnesses re-compare only when `scheduler.ts` asks; refused actions are not moves; embed standing facts in tool results.
+One Builder (`harness-builder.ts`) drives comparisons via `compare`; the host auto-runs and tops up one persistent Examiner on opening, thin pools and post-comparison wakes (`campaign-actions.ts`), pausing Builder's wall clock inside `bench.within` around host-managed waits. Host owns stops, practice release and promotions; Builder never sees `nextAction` (`scheduler.ts`). Comparisons test frozen digests (`isSignificant` promotes); unchanged harnesses re-compare only when `scheduler.ts` asks; refused actions are not moves; embed standing facts in tool results and atomic `opening.md`.
 
 ## 5. The log
 
@@ -96,7 +96,7 @@ Logs hold hidden exam values—keep out of prompts, PRs and transcripts; copied 
 
 ## 6. A campaign's commands
 
-`bun tools/campaign/harness-builder.ts` runs unattended until `budget`, `stop`, `exam`, `no-room`, `environment`, `operator` or `finished` (3 no-move sessions); operators steer via `tools/campaign/signal.ts` (hidden from seats). Config locks solver, limits, `--target`, `--solves`. Practice releases from reference solves only (≤ half held-out pool, keeping `comparisonFloor` via `practiceDue`). Moves pass `admission.ts`, session admission and stop rule (`--past-stop "<why>"` overrides); nothing appends before refusal except `build.checkpoint` frozen by `compare`. Defaults live in code: `SIZE` (`size.ts`), `PATIENCE` (`reports.ts`), `GAP_FLOOR`/`JUDGE_STEP` (`compare.ts`), `LIMITS` (`campaign.ts`), flags (`campaign-terms.ts`).
+`bun tools/campaign/harness-builder.ts` runs unattended until `budget`, `stop`, `exam`, `no-room`, `environment`, `operator` or `finished` (3 no-move sessions); operators steer via `tools/campaign/signal.ts` (hidden from seats). Config locks solver, limits, `--target`, `--solves`. Practice releases whole families from reference solves only (≤ half held-out pool, keeping `comparisonFloor` via `practiceDue`). Moves pass `admission.ts`, session admission and stop rule (`--past-stop "<why>"` overrides); nothing appends before refusal except `build.checkpoint` frozen by `compare`. Defaults live in code: `SIZE` (`size.ts`), `PATIENCE` (`reports.ts`), `GAP_FLOOR`/`JUDGE_STEP` (`compare.ts`), `LIMITS` (`campaign.ts`), flags (`campaign-terms.ts`).
 
 ## 7. How a comparison is read
 
@@ -140,7 +140,7 @@ Give every rate its denominator and binomial interval (0/n: ≤3/n), count looks
 
 ## 10. Runs with a real model
 
-Live runs spend budget and need approval per named run; seats run in Seatbelt/Bubblewrap (unavailable wall = typed non-result):
+Live runs spend budget and need approval per named run naming the backend; seats run in Seatbelt/Bubblewrap (unavailable wall = typed non-result):
 1. **Worktree is the condition**: clean worktree at a published commit (`runs fresh`), `src/` untouched; paid seats refuse main checkout or `ana-followed` (`treeFault`).
 2. **Simulate & predict before spending** (Approach 4, `--dry-run`); backtrack at promotions, resolve before forking.
 3. **1–2 concurrent rounds/host** (`leastOccupied`); verify reviewer auth on target host for judged runs; **never open, print or copy `--env-file`**.
@@ -158,28 +158,18 @@ Use pinned Bun (`package.json`), keep hooks on, run `bun run test -- <paths>` wh
 
 Releases land a full stack: **small** (`0.x.y+1`) after automated proof; **big** (`0.x+1.0`) when exercised live at head and a factor shifts past inter-run spread. Compare by commit (`runs source`), not version. Consolidate deeply before release (`consolidate-stack`): compartment rewrites at top over adjacent folds.
 
-Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR or stack a draft (`bun run land -- <top> --sanitize`, `--from` needs approval); one worktree/PR, no `git stash`, every commit passes checks; never edit another session's PR/worktree/run (replaying unchanged on restack is fine); push only your branch (`--force-with-lease`), verify remote, leave merging to operator. Label PRs by category (`CATEGORIES`, `land.ts`) and importance (`I0` invalid/unsafe, `I1` decision/measurement/wall/crash/stall/waste, `I2` other prod/prompt/tooling, `I3` docs/prose/tests); no title prefixes.
+Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR or stack a draft (`bun run land -- <top> --sanitize`, `--from` needs approval); one worktree/PR, no `git stash`, every commit passes checks; never edit another session's PR/worktree/run (replaying unchanged on restack is fine); push only your branch (`--force-with-lease`), verify remote, leave merging to operator. Label PRs by category (`CATEGORIES`, `land.ts`) and importance (`I0`–`I3`); no title prefixes.
 
 **Dependency upgrades** (`pi-*`, Bun, `oxlint`, `vendor/`): read changelog/exports to delete superseded code; migrate renames in the same PR and list adopted/declined candidates.
+
 ## 12. Code that passes the first time
 
 Zero strict-lint findings, never disable rules (`bun run not-slop` for single-site false positives; fix systematic ones in rule source), import `node:` only via `src/meta`, files ≤800 nonblank lines, functions ≤115 lines, export only imported symbols.
 
-**Comments** (`ana/no-comments`, `simplify`): delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, encode constraints as types/checks/tests/lint, keep only provable `SAFETY:` or external invariants.
-
-### Tests
-
-State outcomes over an input space, not examples (`HABITS.md` §12.12). Prefer:
-1. **Bounded exhaustive checks** against an independent rule (`compare-exhaustive`), ≤~10s via symmetry/canonical state before shrinking bounds.
-2. **State-space search** over reachable logs (`decide-explore`) or **seeded LCG generators** counting branches (`pairs-property`).
-3. **Shared perturbation walls** (`wri-walls`, `wall-practice`) and **pure invariant/view-model tables** (`runs-invariants`, `view-model`).
-4. **Named examples only** at process/file/provider boundaries, refusals/locks (nearest hostile case) or regressions.
-
-Pin each §6 default once. Avoid wording/per-reader examples, lint fixtures (`rule-examples`), click-flows (view-model tables + smokes), module mocks, sleeps and test-only exports; assert via live entry points. Delete/replace tests only against owner mutants (`commit-r` step 8); close survivors by deleting/simplifying code first. Check full exit codes (unmasked by pipes); isolated passes are leads, missing-userns wall failures are real.
-
-**Readers/helpers** (search by behaviour, delete dead guards/timers; one-way via `source-policy.ts`, call folds):
-- **Production** (`src/`, `vendor/`, `packages/`, `tools/` not `wri/`): primitives, campaigns, `bun run`, jobs, UI—graduate when needed
-- **Helpers**: single-run → `tools/wri/` · ≥2 skills / cross-run → `.claude/skills/main/` (no skill/wri imports) · 1 skill → `scripts/`
+- **Shared primitives over leaf glue:** Centralize recurring JSON data-block decoding (`recordOf`, `asString`, `asNumber` in `src/meta/json-shape.ts`) and atomic file replacement (`replaceFile` in `src/meta/filesystem.ts`) instead of hand-rolling `asRecord`/`Object.entries`/`rmSync+writeFileSync` loops across leaf callers; rewrite brittle constrained owners from scratch.
+- **Comments** (`ana/no-comments`, `simplify`): delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, keep only provable `SAFETY:` or external invariants.
+- **Tests** (`HABITS.md` §12.12): state outcomes over an input space—prefer bounded exhaustive checks (`compare-exhaustive`), reachable-log / seeded-LCG generators (`decide-explore`, `pairs-property`), shared perturbation walls (`wri-walls`, `wall-practice`) and view-model tables; use named examples only at process/OS/provider boundaries, refusals or regressions. Pin each §6 default once; avoid mocks, sleeps and test-only exports; kill mutant survivors by deleting/simplifying code first (`commit-r`). Check full unmasked exit codes.
+- **Readers/helpers** (one-way via `source-policy.ts`, call folds): production (`src/`, `vendor/`, `packages/`, `tools/` not `wri/`) · single-run (`tools/wri/`) · ≥2 skills (`.claude/skills/main/`) · 1 skill (`scripts/`).
 
 ## 13. Writing
 

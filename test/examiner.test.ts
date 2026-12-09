@@ -396,6 +396,27 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     );
     expect(atRest).toEqual([["first.txt", "metrics.json", "opening.md", "reviews.json", "tasks"]]);
     expect(existsSync(join(dirname(s.log), EXAMINER_HOMES, `${s.request.id}.json`))).toBe(true);
+
+    const wrap = seat("write", [
+      propose(2),
+      fauxAssistantMessage("taking notes"),
+      fauxAssistantMessage("still wrapping up"),
+      propose(3),
+      finish,
+    ]);
+    let wakes = 0;
+    await examine({
+      ...wrap.request,
+      wanted: 1,
+      limits: { ...wrap.request.limits, turns: 3 },
+      rest: async () => {
+        wakes += 1;
+        return wakes === 1 ? { ...wrap.request, id: "x-2", wanted: 1 } : null;
+      },
+    });
+    expect(wakes).toBe(2);
+    expect(wrap.of("exam.started").map(({ session }) => session)).toEqual(["x-1", "x-2"]);
+    expect(wrap.of("exam.finished").map(({ ended }) => ended)).toEqual(["supplied", "supplied"]);
   });
 });
 
@@ -569,7 +590,7 @@ describe("a session that writes tasks", () => {
     }
   });
 
-  it("ends when the host has its tasks or when finish is called", async () => {
+  it("allows soft wrap-up after hitting target so Examiner can retire tasks or finish cleanly", async () => {
     const both = fauxAssistantMessage(
       [
         fauxToolCall(PROPOSE, { tasks: [instance(2), instance(3)] }),
@@ -577,12 +598,36 @@ describe("a session that writes tasks", () => {
       ],
       TOOL_USE,
     );
-    const s = seat("write", [both, propose(13), finish]);
+    const s = seat("write", [both, finish]);
     const examined = await examine({ ...s.request, wanted: 2 });
     expect(examined).toMatchObject({ ended: "supplied", puts: 2 });
     expect(examined.held).toHaveLength(2);
-    expect(JSON.stringify(s.of(CALLED).at(-1))).toContain("The host has the tasks it needs");
-    expect(s.of("exam.turn")).toHaveLength(1);
+    expect(JSON.stringify(s.of(CALLED)[0])).toContain("Target met");
+    expect(JSON.stringify(s.of(CALLED)[1])).toContain("Target already met");
+    expect(s.of("exam.turn")).toHaveLength(2);
+
+    const swap = seat("write", [
+      propose(2),
+      call("retire_tasks", { tasks: ["t-sat"], reason: "saturated" }),
+      propose(3),
+      finish,
+    ]);
+    append(swap.log, "task.proposed", {
+      version: "v-sat",
+      taskId: "t-sat",
+      task: { taskId: "t-sat", family: "fixture", publicInput: {} },
+    });
+    append(swap.log, TASK_ADMISSION, { version: "v-sat", gate: 1, outcome: "passed" });
+    append(swap.log, "task.state", { version: "v-sat", state: "held" });
+    const swapped = await examine({ ...swap.request, wanted: 1 });
+    expect(swapped.ended).toBe("supplied");
+    expect(swapped.held).toHaveLength(2);
+
+    const linger = seat("write", [propose(2), propose(3), propose(4), finish]);
+    const autoClosed = await examine({ ...linger.request, wanted: 1 });
+    expect(autoClosed.ended).toBe("supplied");
+    expect(autoClosed.held).toHaveLength(1);
+    expect(linger.of("exam.turn")).toHaveLength(3);
 
     const short = seat("write", [propose(1), finish]);
     expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 1 });
@@ -945,7 +990,7 @@ describe("a session that writes tasks", () => {
 
 describe("one Examiner conversation across the host's asks", () => {
   it("wakes the same conversation at the next ask, told only the readings since, and ends at the host's close", async () => {
-    const s = seat("write", [propose(2), propose(3), finish]);
+    const s = seat("write", [propose(2), finish, propose(3), finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 17 }];
     const rested: string[] = [];
     const examined = await examine({
@@ -965,16 +1010,16 @@ describe("one Examiner conversation across the host's asks", () => {
     ]);
     expect(s.of("exam.started")[1]).toMatchObject({ limits: { tasks: 17 } });
     expect(s.of("exam.finished").map(({ session, ended, turns }) => [session, ended, turns])).toEqual([
-      ["x-1", "supplied", 1],
+      ["x-1", "supplied", 2],
       ["x-2", "finished", 2],
     ]);
     expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
-    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([true, false, false]);
+    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([false, true, false, false]);
     expect(s.of("task.proposed").map(({ taskId }) => taskId)).toEqual(["x-1-001", "x-2-001"]);
-    const [opening = "", woken = ""] = s.sent;
-    const called = s.of(CALLED)[0]?.text;
+    const [opening = "", , woken = ""] = s.sent;
+    const called = s.of(CALLED)[1]?.text;
     const told = isString(called) ? called : "";
     expect(told).toContain("The host asks for more tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
@@ -1002,7 +1047,7 @@ describe("one Examiner conversation across the host's asks", () => {
   });
 
   it("writes opening.md with the current ask's record and limits, updating across wakes", async () => {
-    const s = seat("write", [bash("cat opening.md"), propose(2), bash("cat opening.md"), finish, finish]);
+    const s = seat("write", [bash("cat opening.md"), propose(2), finish, bash("cat opening.md"), finish]);
     const keep = join(dirname(s.log), "opening-home");
     mkdirSync(keep);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1, limits: { ...s.request.limits, turns: 7 } }];
@@ -1050,7 +1095,7 @@ describe("one Examiner conversation across the host's asks", () => {
   });
 
   it("ends where it crashed, and the next session opens afresh from the log", async () => {
-    const s = seat("write", [propose(2), failed("You've hit your session limit")]);
+    const s = seat("write", [propose(2), finish, failed("You've hit your session limit")]);
     const examined = await examine({
       ...s.request,
       wanted: 1,
@@ -1070,7 +1115,7 @@ describe("one Examiner conversation across the host's asks", () => {
   it("honours a later ask's own kill signal when waking a resting conversation", async () => {
     const firstKill = new AbortController();
     const secondKill = new AbortController();
-    const s = seat("write", [propose(2), propose(3), finish]);
+    const s = seat("write", [propose(2), finish, propose(3), finish]);
     const examined = await examine({
       ...s.request,
       kill: firstKill.signal,
@@ -1088,11 +1133,11 @@ describe("one Examiner conversation across the host's asks", () => {
   });
 
   it("delivers the ask opening record once on the first post-compaction turn and skips trailing calls on a new ask", async () => {
-    const multiSupplyThenTrailing = fauxAssistantMessage(
-      [fauxToolCall(PROPOSE, { tasks: [instance(3)] }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
+    const multiFinishThenTrailing = fauxAssistantMessage(
+      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
       { stopReason: "toolUse" },
     );
-    const s = seat("write", [propose(2), propose(5), multiSupplyThenTrailing, finish, finish]);
+    const s = seat("write", [propose(2), propose(5), propose(3), multiFinishThenTrailing, finish]);
     const baseModels = s.request.models();
     // SAFETY: the inherited instance supplies every method; streamSimple alone attaches compaction diagnostics on turn 1.
     const compactedModels = Object.create(baseModels) as typeof baseModels;
@@ -1137,15 +1182,15 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(texts[0]).toContain("- x-1-001 (fixture)");
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
-    expect(texts[3]).toContain("The previous ask ended and the host moved to a new ask");
+    expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");
   });
 
   it("skips trailing calls in a multi-tool turn when rest closes the conversation", async () => {
-    const multiSupplyThenTrailing = fauxAssistantMessage(
-      [fauxToolCall(PROPOSE, { tasks: [instance(2)] }), fauxToolCall(PROPOSE, { tasks: [instance(3)] })],
+    const multiFinishThenTrailing = fauxAssistantMessage(
+      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { tasks: [instance(3)] })],
       { stopReason: "toolUse" },
     );
-    const s = seat("write", [multiSupplyThenTrailing]);
+    const s = seat("write", [propose(2), multiFinishThenTrailing]);
     const examined = await examine({
       ...s.request,
       wanted: 1,
@@ -1154,7 +1199,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(examined.ended).toBe("supplied");
     expect(examined.held).toHaveLength(1);
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
-    expect(texts[1]).toContain("The previous ask ended and the session is closing.");
+    expect(texts[2]).toContain("The previous ask ended and the session is closing.");
   });
 
   it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {
@@ -1181,9 +1226,10 @@ describe("one Examiner conversation across the host's asks", () => {
       return wrapped;
     };
 
-    const ask2Drifted = seat("write", [propose(2), propose(3), finish]);
+    const ask2Drifted = seat("write", [propose(2), finish, propose(3), finish]);
     const driftRested: string[] = [];
     const ask2Models = withServed(ask2Drifted.request.models(), [
+      `${ask2Drifted.request.model.id}-2026-04-01`,
       `${ask2Drifted.request.model.id}-2026-04-01`,
       "claude-opus-4-8",
     ]);
@@ -1201,7 +1247,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(driftRested).toEqual(["supplied"]);
     expect(ask2Drifted.of("exam.started").map(({ session }) => session)).toEqual(["x-1", "x-2"]);
 
-    const aliased = seat("write", [propose(2), propose(3), finish]);
+    const aliased = seat("write", [propose(2), finish, propose(3), finish]);
     const aliasRested: string[] = [];
     const aliasModels = withServed(aliased.request.models(), ["", `${aliased.request.model.id}-20260401`]);
     const aliasAsks: Ask[] = [{ ...aliased.request, id: "x-2", wanted: 1, models: () => aliasModels }];

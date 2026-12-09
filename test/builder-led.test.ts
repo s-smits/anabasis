@@ -194,7 +194,7 @@ const proposing = (count: number, from = 0): readonly [string, JsonObject] => [
 ];
 
 const writer: NonNullable<Seats["examine"]> = (request) =>
-  examine({ ...request, ...scripted([proposing(6)]) });
+  examine({ ...request, ...scripted([proposing(6), FINISH_IDLE]) });
 
 const unwritten: NonNullable<Seats["examine"]> = (request) =>
   examine({ ...request, ...scripted([FINISH_IDLE, FINISH_IDLE]) });
@@ -358,7 +358,10 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           tasks: request.tasks.map(({ taskId }) => taskId),
           minutes: request.budget?.minutes,
         });
-        const calls = sessions.length === 1 ? [proposing(20), proposing(20, 20)] : [proposing(20, 40)];
+        const calls =
+          sessions.length === 1
+            ? [proposing(20), FINISH_IDLE, proposing(20, 20), FINISH_IDLE]
+            : [proposing(20, 40), FINISH_IDLE];
         return examine({ ...request, ...scripted(calls), rest: request.rest }, wall);
       },
       host,
@@ -768,6 +771,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
                   return proposing(20, 20);
                 },
               },
+              FINISH_IDLE,
               {
                 wait: async () => {
                   await postStarterExam.promise;
@@ -890,7 +894,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
       examine: (request) => {
         const from = revertBatch;
         revertBatch += 6;
-        return examine({ ...request, ...scripted([proposing(6, from)]) });
+        return examine({ ...request, ...scripted([proposing(6, from), FINISH_IDLE]) });
       },
     });
     const [first, starterComparison, second] = of(revertName, REPORTED);

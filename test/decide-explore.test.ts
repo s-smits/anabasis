@@ -1001,7 +1001,13 @@ describe("the decision table, searched", () => {
         ]),
       );
       const several = new Set(familyOf.values()).size > 1;
+      const byFamily = Map.groupBy(pool, (version) => familyOf.get(version) ?? version);
+      const failedLimit = Math.floor(failed.length / 2);
       for (let room = 1; room <= pool.length; room += 1) {
+        const wholeFits = [...byFamily.values()].some(
+          (group) =>
+            group.length <= room && group.filter((version) => failed.includes(version)).length <= failedLimit,
+        );
         for (const seed of ["seed", "other"]) {
           const order = releaseOrder(events, pool, room, seed).map(([version]) => version);
           const label = `${name}, ${String(room)}, ${seed}`;
@@ -1015,14 +1021,44 @@ describe("the decision table, searched", () => {
             fits: order.length <= room,
             pooled: order.every((version) => pool.includes(version)),
             torn: several ? torn : [],
-            holdsHalf: failedTaken <= Math.floor(failed.length / 2),
-          }).toEqual({ label, distinct: true, fits: true, pooled: true, torn: [], holdsHalf: true });
-          seen.whole += several && order.length > 1 ? 1 : 0;
+            holdsHalf: failedTaken <= failedLimit,
+          }).toEqual({
+            label,
+            distinct: true,
+            fits: true,
+            pooled: true,
+            torn: [],
+            holdsHalf: true,
+          });
+          seen.whole += several && wholeFits && order.length > 1 ? 1 : 0;
           seen.held += failed.length > 0 && failedTaken < failed.length ? 1 : 0;
         }
       }
     }
     expect(seen.whole > 0 && seen.held > 0).toBe(true);
+    const failedFix = fixtures[1];
+    if (failedFix !== undefined) {
+      const evs = [
+        ...failedFix[1].flatMap(([version, family]) => proposed(version, family)),
+        ...failing(failedFix[2]),
+      ];
+      expect(
+        releaseOrder(
+          evs,
+          failedFix[1].map(([version]) => version),
+          1,
+          "seed",
+        ).map(([version]) => version),
+      ).toEqual(["f-3"]);
+      const retiredOverCap = [
+        ...evs,
+        ...proposed("c-1", "fam-clean"),
+        { at: "t", kind: "task.state" as const, data: { version: "f-1", state: "released" } },
+        { at: "t", kind: "task.state" as const, data: { version: "f-2", state: "refused" } },
+        { at: "t", kind: "task.state" as const, data: { version: "f-3", state: "refused" } },
+      ];
+      expect(releaseOrder(retiredOverCap, ["c-1"], 1, "seed").map(([version]) => version)).toEqual(["c-1"]);
+    }
     const unnamed = fixtures[2]?.[1] ?? [];
     const lone = unnamed.flatMap(([version, family]) => proposed(version, family));
     expect(

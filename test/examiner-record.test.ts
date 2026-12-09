@@ -418,7 +418,7 @@ describe("a draft a pre-v0.14 session tried on the reference", () => {
 
 describe("a wake", () => {
   it("tells a comparison and a promotion that reported while the ask before it wrote, and tells them once", async () => {
-    const s = seat("write", [propose(2), propose(3), propose(4)]);
+    const s = seat("write", [propose(2), finish, propose(3), finish, propose(4), finish]);
     const log = logged();
     const onRecord = () => {
       for (const { kind, data } of log.events.splice(0)) append(s.log, kind, data);

@@ -27,7 +27,7 @@ import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
-import { ending, text, tool } from "../tools/answer.ts";
+import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { taskHistory, measured } from "./record.ts";
@@ -63,15 +63,14 @@ interface Desk {
   held: string[];
   refused: string[];
   replaced: number;
+  wrapUp: number | null;
   readonly refreshOpening: () => void;
-  readonly rest: (ended: "supplied") => Promise<string | null>;
   readonly home: string | undefined;
 }
 
 interface Lent {
   readonly stop?: AbortSignal;
   readonly within?: Desk["within"];
-  readonly rest?: Desk["rest"];
   readonly home?: string | undefined;
 }
 
@@ -87,7 +86,8 @@ const GIVEN = Type.Union([Type.Object(SPELLED), Type.Object({ reference: NAMED }
 });
 const PLANTED =
   "it carries, whole, an answer that passed try_answer in this session: a planted answer is for try_answer alone, and no task holds one, in its public input or its hidden values";
-const SUPPLIED = "The host has the tasks it needs. The session ends here.";
+const WRAP_UP_TURNS = 2;
+const SUPPLIED = "Target already met; call retire_tasks to drop saturated tasks, or call finish.";
 
 function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   if (planted.has(hashJsonValue(value))) return true;
@@ -243,11 +243,13 @@ function proposeTool(desk: Desk): AgentTool {
             isString(instance) ? instance : admitDraft(desk, instance, verifySignal),
           ),
         );
-        if (desk.held.length > heldBefore && !supplied(desk)) desk.refreshOpening();
+        if (desk.held.length > heldBefore) desk.refreshOpening();
         const said = `${lines.join("\n")}\n${used}`;
         if (!supplied(desk)) return text(said);
-        const woken = await desk.rest("supplied");
-        return woken === null ? ending(text(`${said}\n\n${SUPPLIED}`)) : text(`${said}\n\n${woken}`);
+        desk.wrapUp = WRAP_UP_TURNS;
+        return text(
+          `${said}\n\nTarget met (${String(desk.held.length)} held out). Call retire_tasks to drop any remaining saturated or broken tasks, or call finish.`,
+        );
       },
     }),
   );
@@ -310,7 +312,10 @@ function retireTool(desk: Desk): AgentTool {
           skipped.push(`${taskId}: not an active held-out task`);
         }
       }
-      if (retired.length > 0) desk.refreshOpening();
+      if (retired.length > 0) {
+        if (!supplied(desk)) desk.wrapUp = null;
+        desk.refreshOpening();
+      }
       const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
       return text(
         [
@@ -412,12 +417,7 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
 export function writing(
   request: Terms,
   walls: Pick<Walls, "pinned"> | undefined,
-  {
-    stop = new AbortController().signal,
-    within = (work) => work(),
-    rest = async () => null,
-    home,
-  }: Lent = {},
+  { stop = new AbortController().signal, within = (work) => work(), home }: Lent = {},
 ) {
   const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
@@ -461,7 +461,6 @@ export function writing(
     request,
     stop,
     within,
-    rest,
     home,
     proposed: 0,
     seen: new Map(admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const)),
@@ -471,6 +470,7 @@ export function writing(
     held: [],
     refused: [],
     replaced: 0,
+    wrapUp: null,
     refreshOpening: () => {
       told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS));
     },
@@ -499,11 +499,22 @@ export function writing(
     enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
     nudge: "Propose further tasks",
     finish: "End the session, with a sentence or two for the log on what you wrote.",
-    done: (): "supplied" | null => (supplied(desk) ? "supplied" : null),
+    done: (): "supplied" | null => (supplied(desk) && desk.wrapUp === 0 ? "supplied" : null),
+    supplied: (): boolean => supplied(desk),
+    onTurn: (): void => {
+      if (desk.wrapUp !== null && supplied(desk)) desk.wrapUp = Math.max(0, desk.wrapUp - 1);
+    },
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
-      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [], replaced: 0 });
+      Object.assign(desk, {
+        request: next,
+        proposed: 0,
+        held: [],
+        refused: [],
+        replaced: 0,
+        wrapUp: null,
+      });
       const events = read(next.log, OPENING_KINDS);
       told = openedOn(next, events);
       return wakeOn(events, next.tasks, next.limits);

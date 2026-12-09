@@ -1,4 +1,5 @@
 import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
+import { boundText } from "../meta/bounded-text.ts";
 import {
   copyFileSync,
   existsSync,
@@ -153,6 +154,7 @@ const CHECK_CHILD = join(import.meta.dir, "check-child.ts");
 const CHECK_CHILD_SOURCES = [import.meta.dir, resolve(import.meta.dir, "..", "meta")];
 const REPO = resolve(import.meta.dir, "..", "..");
 const CHECKS_AT_ONCE = 4;
+const DETAIL_MAX_BYTES = 500;
 export const PER_CHECK_MS = 120_000;
 
 export function objectiveOf(verdict: Verdict | null | undefined): number | null {
@@ -795,7 +797,8 @@ function readCellOutput(
   const results = listed.flatMap((each): CheckResult[] => {
     const rec = asRecord(each);
     const passed = rec?.passed;
-    const detail = isString(rec?.detail) ? rec.detail : undefined;
+    const rawDetail = isString(rec?.detail) ? rec.detail.trim() : "";
+    const detail = rawDetail === "" ? undefined : boundText(rawDetail, DETAIL_MAX_BYTES).shown;
     const item = isBoolean(passed) ? { passed, ...keyIfDefined("detail", detail) } : undecided(each);
     return item === null ? [] : [item];
   });

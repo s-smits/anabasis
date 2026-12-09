@@ -1,4 +1,5 @@
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -9,7 +10,7 @@ import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/m
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 
-export const REPORTED = "comparison.reported";
+export { REPORTED };
 export const PROMOTED = "harness.promoted";
 export const ENDED = "campaign.ended";
 const DIGEST_CHARS = 8;

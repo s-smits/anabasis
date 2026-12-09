@@ -1,5 +1,4 @@
 import { mkdtempSync, rmSync, writeFileSync, writeSync } from "../meta/filesystem.ts";
-import { boundText } from "../meta/bounded-text.ts";
 import { capturedJsonStringify, lockJsonGlobals, parseJsonAs } from "../meta/json-runtime.ts";
 import {
   asRecord,
@@ -87,7 +86,7 @@ const SHELL_COULD_NOT_RUN = new Set<number>([126, 127]);
 const SHELL_LAUNCH_FAILURE =
   /^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)/;
 const PYTHON_START_FAILURE = /^Fatal Python error: init/m;
-const DETAIL_MAX_BYTES = 500;
+const DETAIL_WIRE_MAX_CHARS = 2000;
 const emitStdout = writeSync;
 const exitProcess = runtimeProcess.exit.bind(runtimeProcess);
 const utf8Encoder = new TextEncoder();
@@ -123,7 +122,7 @@ function parseCheckOutcome(returned: unknown): CheckResult {
   const rec = asRecord(returned);
   if (rec !== null && isBoolean(rec.pass)) {
     const rawDetail = isString(rec.detail) ? rec.detail.trim() : "";
-    const detail = rawDetail === "" ? undefined : boundText(rawDetail, DETAIL_MAX_BYTES).shown;
+    const detail = rawDetail === "" ? undefined : rawDetail.slice(0, DETAIL_WIRE_MAX_CHARS);
     return { passed: rec.pass, ...keyIfDefined("detail", detail) };
   }
   return { faulty: `the check returned ${typeName(returned)}` };

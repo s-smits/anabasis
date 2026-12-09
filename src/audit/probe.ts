@@ -177,9 +177,12 @@ function formatChange(path: string, value: string | null): string {
 
 function rowText(row: ProbeRow): string {
   const size = ({ lines, bytes }: TextSize) => `${plural(lines, "line")}, ${plural(bytes, "byte")}`;
+  const withText = new Set(row.texts.map(({ path }) => path));
   return [
     `probe ${String(row.id)}:`,
-    ...row.changes.map(({ path, value }) => formatChange(path, value)),
+    ...row.changes
+      .filter(({ path }) => !withText.has(path))
+      .map(({ path, value }) => formatChange(path, value)),
     ...row.texts.map(({ path, was, now }) =>
       was === null
         ? `  ${path} added (${size(now ?? { lines: 0, bytes: 0 })})`

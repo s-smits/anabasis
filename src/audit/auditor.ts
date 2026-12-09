@@ -170,7 +170,7 @@ function reusedRuling(
   blocking: readonly string[],
 ): { readonly finding: AuditFinding; readonly from: string } | null {
   const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  const scoped = since === -1 ? events : events.slice(since + 1);
+  const scoped = events.slice(since + 1);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
@@ -255,7 +255,7 @@ function priorCheckDefects(
   currentSolve: string,
 ): readonly (readonly [string, number])[] {
   const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  const scoped = since === -1 ? events : events.slice(since + 1);
+  const scoped = events.slice(since + 1);
   const rulings = rulingsOf(scoped);
   const stands = standsOf(scoped);
   const bySolve = new Map<string, string>();

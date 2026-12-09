@@ -97,10 +97,7 @@ function boundPublicInput(publicInput: JsonValue): {
     return { preview: { rest, bytes: Buffer.byteLength(row.text), content: row.text, whole: entry } };
   });
   const previews = rows.flatMap((item) => (item.preview === undefined ? [] : [item.preview.content]));
-  const cap =
-    previews.length === 0
-      ? TASK_FILES_PREVIEW_BUDGET_BYTES
-      : fairCap(previews, TASK_FILES_PREVIEW_BUDGET_BYTES);
+  const cap = fairCap(previews, TASK_FILES_PREVIEW_BUDGET_BYTES);
   const files: JsonValue[] = rows.map(({ value, preview }): JsonValue => {
     if (preview === undefined) return value;
     const { shown, truncated } = boundText(preview.content, cap);
@@ -323,8 +320,8 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
     readers: jobs.map(({ voteId }) => voteId),
     ...spendOf(passes.map(({ meter }) => meter)),
   };
-  const complete = passes.filter((pass) => pass.sign !== null);
-  if (complete.length < settled.length) {
+  const signs = passes.flatMap((pass) => (pass.sign === null ? [] : [pass.sign]));
+  if (signs.length < settled.length) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
     const failed =
       settled.flatMap((one) => (one.status === "rejected" ? [errorMessage(one.reason)] : []))[0] ??
@@ -332,13 +329,12 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
       `a session cast no vote within ${String(TURNS)} turns and ${String(reader.wallSeconds ?? SECONDS)} s`;
     throw new Error(`the judge recorded no vote on ${given.first} against ${given.second} (${failed})`);
   }
-  const [ab = 0, ba = 0] = complete.map((pass) => pass.sign ?? 0);
-  const score = (ab + ba) / complete.length;
+  const score = signs.reduce((sum, sign) => sum + sign, 0) / signs.length;
   append(given.log, PAIRED, {
     ...record,
     judge: score,
     holistic: score,
     criteria: { [HOLISTIC]: score },
-    disagreed: ab === ba ? [] : [HOLISTIC],
+    disagreed: signs[0] === signs[1] ? [] : [HOLISTIC],
   });
 }

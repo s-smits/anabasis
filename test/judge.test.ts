@@ -217,12 +217,32 @@ describe("the pairwise judge", () => {
     expect(sent).toHaveLength(2);
     expect(sent.filter((shown) => shown.includes(CANARY))).toHaveLength(2);
     expect(sent.filter((shown) => shown.includes("Overall, which answer"))).toHaveLength(2);
+    expect(sent.filter((shown) => shown.includes("Domain focus:"))).toHaveLength(2);
     expect(new Set(sent.flatMap((shown) => shown.match(/=== [0-9a-f-]{36} ===/gu) ?? []))).toHaveLength(1);
     for (const shown of sent) {
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
     }
     expect(pair?.billed).toBeGreaterThan(0);
     expect(unfinished(read(log))).toEqual([]);
+
+    const codeOnly = seated(onSubstance);
+    const codeOnlyContract: Contract = {
+      ...CONTRACT,
+      objective: {
+        quantity: "score",
+        direction: "higher",
+        items: [{ id: "acc", weight: 1 }],
+      },
+    };
+    await judgePair(codeOnly.reader, {
+      log: codeOnly.log,
+      comparison: "g-code",
+      task: TASK,
+      contract: codeOnlyContract,
+      first: "s-strong",
+      second: "s-weak",
+    });
+    expect(codeOnly.sent.some((shown) => shown.includes("Domain focus:"))).toBe(false);
   });
 
   it("uses distinct session ids per vote, anchors to operator prompt/rules, and preserves middle deliverable files", async () => {

@@ -36,6 +36,7 @@ import {
   inAuditWorkspace,
   type ProbeRow,
   reaches,
+  replayProbeRow,
   verifyDirTool,
 } from "../src/audit/probe.ts";
 import { type Reader, auditRejection } from "../src/audit/auditor.ts";
@@ -1169,6 +1170,105 @@ describe("adversarial draft audit", () => {
       expect(noopDelete.verifiedFixed).toEqual([]);
       expect(noopDelete.unverified).toHaveLength(1);
       expect(noopDelete.unverified[0]).toContain("unchanged");
+
+      let seenAnswer: unknown;
+      let seenFiles: readonly string[] = [];
+      const addedFile = keepAnswerFiles(log, textFiles([{ path: "extra.csv", text: "x\n1\n" }]));
+      await replayProbeRow({
+        row: {
+          ...probeOne,
+          changes: [
+            { path: "$.members[0].area", value: "7" },
+            { path: "$.drop", value: "null" },
+            { path: "file:extra.csv", value: "<file>" },
+          ],
+          snapshot: {
+            answer: { span: 12, members: [{ area: 7 }] },
+            files: addedFile,
+          },
+        },
+        verify: async (_task, answer, _signal, files) => {
+          seenAnswer = answer;
+          seenFiles = (files ?? []).map(({ path }) => path);
+          return { kind: "pass", objective: 10 };
+        },
+        task: TASK,
+        answer: { span: 12, drop: 1, members: [{ area: 2 }] },
+        files: freshReport,
+        original: async () => ({ kind: "pass", objective: 10 }),
+        log,
+      });
+      expect(seenAnswer).toEqual({ span: 12, members: [{ area: 7 }] });
+      expect(seenFiles).toEqual(["report.md", "extra.csv"]);
+
+      const baseRow: DraftProbeRow = {
+        ...probeOne,
+        snapshot: { answer: { span: 12, members: [{ area: 7 }] }, files: addedFile },
+      };
+      const { snapshot: _omitted, ...legacyRow } = baseRow;
+      for (const [row, currentAnswer, useLog, want] of [
+        [{ ...baseRow, changes: [] }, { span: 12 }, true, /no recorded changes/u],
+        [
+          { ...legacyRow, changes: [{ path: "file:a.csv", value: "<file>" }] },
+          { span: 12 },
+          true,
+          /legacy file probe/u,
+        ],
+        [
+          { ...legacyRow, changes: [{ path: "$.span", value: null }] },
+          { span: 12 },
+          true,
+          /legacy text-edit probe/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "not-a-path", value: "1" }] },
+          { span: 12 },
+          true,
+          /not a valid JSON path/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.members[5].area", value: "7" }] },
+          { span: 12, members: [{ area: 2 }] },
+          true,
+          /array slot missing/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.members[0].area", value: "7" }] },
+          { span: 12, members: "not-array" },
+          true,
+          /array slot missing/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.span.nested", value: "7" }] },
+          { span: 12 },
+          true,
+          /parent is not an object/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "file:extra.csv", value: "<file>" }] },
+          { span: 12 },
+          false,
+          /requires log path/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "file:missing.csv", value: "<file>" }] },
+          { span: 12 },
+          true,
+          /missing in probe snapshot/u,
+        ],
+      ] as const) {
+        await expect(
+          replayProbeRow({
+            row,
+            verify: async () => ({ kind: "pass", objective: 10 }),
+            task: TASK,
+            answer: currentAnswer,
+            files: freshReport,
+            original: async () => ({ kind: "pass", objective: 10 }),
+            ...(useLog ? { log } : {}),
+          }),
+        ).rejects.toThrow(want);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

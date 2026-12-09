@@ -234,7 +234,7 @@ export function unaudited(events: readonly LogEvent[]): string | null {
   const lastIdx = events.findLastIndex(
     ({ kind, data }) => kind === "referee.draft" && data.session === session,
   );
-  const last = lastIdx === -1 ? undefined : events[lastIdx]?.data;
+  const last = events[lastIdx]?.data;
   if (isString(last?.error)) return last.error;
   if (lastIdx > draftedAt && last?.verdict === "skipped") {
     return isString(last.summary) ? last.summary : "draft audit skipped";
@@ -245,7 +245,6 @@ export function unaudited(events: readonly LogEvent[]): string | null {
 
 function recoveryAttempts(events: readonly LogEvent[]): number {
   const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
-  if (draftedAt === -1) return 0;
   const session = events[draftedAt]?.data.session;
   return events
     .slice(draftedAt + 1)
@@ -332,7 +331,7 @@ function tasks(ground: Ground): Move | null {
   if (supply.released === 0 && supply.held >= 2 && plan.practice !== null && plan.practice !== 0) {
     const frontier = poolOf(events).frontier;
     const allowed = Math.min(plan.practice, Math.floor(frontier.length / 2));
-    if (allowed > 0 && releaseOrder(events, frontier, allowed, "0").length > 0) {
+    if (releaseOrder(events, frontier, allowed, "0").length > 0) {
       return {
         move: "prepare",
         why: "no practice tasks have been released yet: releasing initial practice tasks",

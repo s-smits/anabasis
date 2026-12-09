@@ -80,28 +80,23 @@ export function persistedDraftDefects(
   let [auditedChecks, auditedItems] = [new Set<string>(), new Set<string>()];
   const stringsOf = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter(isString) : []);
   for (const event of events) {
-    if (event.kind === "exam.drafted") {
+    if (event.kind === "exam.drafted" || (event.kind === "referee.draft" && event.data.verdict === "sound")) {
       [audits, sessionAudits, prior] = [0, 0, []];
       [auditedChecks, auditedItems] = [new Set(), new Set()];
       continue;
     }
-    if (event.kind !== "referee.draft") continue;
+    if (event.kind !== "referee.draft" || event.data.verdict !== "defects") continue;
     const { data } = event;
-    if (data.verdict === "sound") {
-      [audits, sessionAudits, prior] = [0, 0, []];
-      [auditedChecks, auditedItems] = [new Set(), new Set()];
-    } else if (data.verdict === "defects") {
-      audits += 1;
-      if (session === undefined || data.session === session) sessionAudits += 1;
-      for (const id of stringsOf(data.auditedChecks)) auditedChecks.add(id);
-      for (const id of stringsOf(data.auditedItems)) auditedItems.add(id);
-      prior.push({
-        // SAFETY: `reviewDraft` below writes every `referee.draft` with its findings and probeRows.
-        findings: data.findings as PriorAudit["findings"],
-        // SAFETY: as above.
-        probes: data.probeRows as PriorAudit["probes"],
-      });
-    }
+    audits += 1;
+    if (session === undefined || data.session === session) sessionAudits += 1;
+    for (const id of stringsOf(data.auditedChecks)) auditedChecks.add(id);
+    for (const id of stringsOf(data.auditedItems)) auditedItems.add(id);
+    prior.push({
+      // SAFETY: `reviewDraft` below writes every `referee.draft` with its findings and probeRows.
+      findings: data.findings as PriorAudit["findings"],
+      // SAFETY: as above.
+      probes: data.probeRows as PriorAudit["probes"],
+    });
   }
   return { audits, sessionAudits, prior, auditedChecks, auditedItems };
 }

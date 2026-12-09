@@ -61,7 +61,7 @@ Lock a **Baseline** in `plan.md` (commit SHA, `git complexity` prod/test nonblan
 | **Economy** | `$/comp` or active `h/comp` rising `> 1.5x` baseline |
 | **External signal (no auto-revert)** | JobBench dropping `> 15` pts below baseline triggers a repeat rollout, `comparison-review`, or operator decision — never auto-revert on one 8-task pair (rule 6) |
 
-**Revert vs patch-forward:** neutral or worse -> **REVERT CLEANLY** (unpinned top: `git rebase --onto <baseline>` + close PR; pinned top with `run/<sha>` tag: leave immutable, close as `reverted-by-ablation`, fork fresh from `<baseline>`; pinned mid-stack: atomic top-level `git revert --no-commit` PR). Patch forward only on a verified win with an isolated `< 30`-line edge bug inside one compartment. Keep open stacks `<= 12` PRs ([consolidate-stack](../consolidate-stack/SKILL.md)).
+**Revert vs patch-forward:** neutral or worse -> **REVERT CLEANLY** (unpinned top: `git rebase --onto <baseline>` + close PR; pinned top with `run/<sha>` tag: leave immutable, close as `reverted-by-ablation`, fork fresh from `<baseline>`; pinned mid-stack: atomic top-level `git revert --no-commit` PR). Patch forward only on a verified win with an isolated `< 30`-line edge bug inside one compartment. When evaluating across Claude and Codex (simultaneously when both have quota, or via propagation when one is capped), apply the dual-family triage and Keep-or-Revert parity rules in [docs/model-families.md](../../../docs/model-families.md). Keep open stacks `<= 12` PRs ([consolidate-stack](../consolidate-stack/SKILL.md)).
 
 ## 5. Urgency triage: 1 to 2 compartment overhauls per ablation
 

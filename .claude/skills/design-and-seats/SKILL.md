@@ -22,6 +22,7 @@ Expands `AGENTS.md` §1–3 and owns all seat surfaces (`src/{builder,examiner,s
 - **Wall check:** any edit to Builder- or solver-visible files must depend on zero hidden state — run `seat-view.ts` and every wall test it names.
 - **Freedom first:** prefer files edited in a seat's home (`bash`/`python`/`jq`) over wrapper tools or new seats; verify any new limit, refusal, or tool against `references/stance.md`.
 - **Examiner calibration:** never hand-edit tasks/checks (rule 2) or expose numeric targets; calibrate via `difficulty.ts`, `draft.ts`, and `prompt.ts` and validate with `live-seat.ts prompt` and paired controls ([references/examiner-complexity.md](references/examiner-complexity.md)).
+- **Cross-family Pareto check:** keep seat prompts single-voice and model-neutral (zero provider-branched prompts); before shipping a prompt or seat-contract edit, check [docs/model-families.md](../../../docs/model-families.md) for Opus vs GPT asymmetries and state any Family-B backfire watch.
 
 ## Scripts
 

@@ -9,7 +9,7 @@ Repository invariants and map; read the owning skill before editing or answering
 | Comparisons, scoring, sampling, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner`, `comparison-review` | `promotion-tuner` replay |
 | Commits, PRs, checks, claims, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `commit-r`, `mutation-testing`, `codex-gpt-swarm` | `bun run gate`, `preflight.ts` |
 
-Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`; v1: `docs/v1.md`, `docs/transfer.md`, `studies/`; nudges: `tools/runtime/moments.ts`.
+Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`; model families: `docs/model-families.md`; v1: `docs/v1.md`, `docs/transfer.md`, `studies/`; nudges: `tools/runtime/moments.ts`.
 
 **Approach.** Carry work through WRI, fixes, checks, review and draft PR within existing authority:
 1. **Commit to a hypothesis and falsifier first.** Reason from primary sources (`.ana/wri/` + folds, §9) before summaries or reviewers; name the overturning count, brief reviews unanchored, and drop priors the archive refutes.

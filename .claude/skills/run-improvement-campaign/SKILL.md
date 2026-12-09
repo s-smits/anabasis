@@ -71,7 +71,7 @@ Rank confirmed non-§3 findings from `vetting.md` by owning compartment and tier
 | --- | --- | --- | --- |
 | **U0 — Measurement / Wall** | Rule 3 leak, practised scoring, verifier/judge corruption, packaging overflow, billing error `> 2%` | Any `I0` finding or reading flip | Fix immediately (`commit-r`) |
 | **U1 — Blocking Slop & Deadlocks** | Loops, deadlocks, split/zero-yield wakes, `> 2` draft audits, compare bounces, sticky model drift | `>= 15%` wasted wall/spend or abort | Strip slop / rewrite owner (`commit-r`) |
-| **U2 — Climb / Supply / Transfer** | Post-promo DOA `> 30%`, saturated redraws `> 10%`, validity saturation `> 95%`, `written-after` collapse, `runs bench` drag | Highest `$/promo` or untied loss | Overhaul binding compartment (`commit-r`) |
+| **U2 — Climb / Supply / Transfer** | Ungrounded synthetic exam (`0` OSS engine when one exists), post-promo DOA `> 30%`, saturated redraws `> 10%`, validity saturation `> 95%`, `written-after` collapse, non-transferring exam-coupled tools or `runs bench` drag | Highest `$/promo` or untied/transfer loss | Overhaul binding compartment (`commit-r`) |
 | **U3 — Hygiene / Readers** | Non-blocking CLI or WRI reader bugs | `I2`/`I3` non-blocking | Separate small PR; never bundle in `U0`–`U2` |
 
 **Recurrence escalation:** `>= 2` consecutive fresh runs failing the same finding/prediction forbids another local prompt tweak; run a full `commit-r` rewrite, revert, or escalate a §3 bound.

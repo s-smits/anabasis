@@ -38,10 +38,7 @@ additional commentary are omitted.
   solver or answer-finding agent would instead bias evaluation towards whatever the author's solver
   produced, as occurred in v1.
 
-- **10. No agent writes an instrument.** An instrument (an analysis engine, compiler, or simulator)
-  must be installed externally and pinned by digest. The checker validation reading classifies each
-  check by its underlying tools or as `author`; an `author` check requires explicit `--admit` by
-  name or `--admit-authored`, which a non-`--hitl` launch provides.
+- **10. No unadmitted agent-authored measurement instrument.** Examiner has drafting-time network access to find and install real OSS domain engines (compilers, simulators, solvers, libraries) into `.toolchain/`, which `stageTools` (`tools/campaign/exam.ts`) freezes beside the exam and `pinnedEngines` (`src/kernel/verify.ts`) hashes into `verifierTools`. Because drafted checks and Examiner-staged `.toolchain/` binaries originate from an agent draft (`origin: "draft"`), `acceptance.ts` classifies them as `author` until explicitly admitted (`--admit` or `--admit-authored`, which unattended launches provide); `judge` items likewise require `--admit-judge`. Stored packs whose checks run pre-installed pack binaries read as that instrument directly.
 
 - **13. Machinery on evidence.** Every admission guard must justify its existence by changing
   decisions accurately, so removing or widening an existing guard is preferred to adding a new one.

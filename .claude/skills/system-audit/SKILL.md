@@ -19,7 +19,7 @@ Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales in `doc
 | `outside` | Native-`pi` confirmed `jobstat` refs beat `bareSolver` blind beyond Starter spread, non-decreasing along promotions | `runs bench --store`; `score.ts`; `trend.ts --bench` |
 | `false-positives` | 95% exact bound on powered A/A false steps `<= 2x` level pooled across release (split validity vs objective-only) | `trend.ts` / `table.ts --rows runs`; `barLines` |
 | `audit` | Pooled blind labels: `>= 30` rejections (`>= 8` defects), `>= 3/4` caught, `<= 1/10` `solver-fail` voided; `>= 20` sampled passes, `<= 1/10` wrong | `tools/campaign/settle.ts` (`clears`, `agreement.ts`) |
-| `grounding` | One domain invoking pinned reference engine with `0` authored checks (`--admit-authored` unused, rule 10) | `close.ts` (`unadmitted`); `tools/eval/accept.ts` |
+| `grounding` | One domain where Examiner discovers/installs and runs a pinned OSS reference engine (`.toolchain/` via `stageTools`) with `0` hand-rolled author-only checks (`--admit-authored` unused on stored pack, or real engine-backed checks verified in `VERIFIER TOOL PROVENANCE`, rule 10) | `close.ts` (`unadmitted`); `tools/eval/accept.ts`; `wri.ts reader grounding` |
 | `economy` | Single-meter USD & active hours/promotion; reference solve cost `<=` Starter within spread | `close.ts`; `table.ts --rows cost`; `score.ts table` |
 | `systems` | Cheaper `builtSolver` matches/beats dearer `bareSolver` on held-out tasks + ablation vs `programs-of:<digest>` | `runs bench`; `checkpoint.ts` |
 

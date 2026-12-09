@@ -1,6 +1,3 @@
-/**
- * Event formatting and checkpoint triggers for `runs status`, `runs pulse`, and `runs alerts`.
- */
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
@@ -48,15 +45,28 @@ const sized = (value: unknown) => (Array.isArray(value) ? value.length : 0);
 const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
 
-function factorsOf(data: JsonObject): { text: string; flag: boolean } {
-  const informative = asRecord(asRecord(data.valid)?.informative)?.old;
+function reportLine(data: JsonObject): string {
+  const settled = asRecord(data.settled);
+  const aside = sized(data.aside);
   const level = isNumber(data.level) ? data.level : 0.02;
+  let head: string;
+  if (settled !== null) {
+    head = `◆ manually adjudicated as ${word(data.reading)}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
+  } else if (data.capped === true) {
+    head = `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
+  } else if (aside > 0) {
+    const counted = asRecord(data.counted);
+    const flips = data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level);
+    head = `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
+  } else {
+    head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
+  }
+  const informative = asRecord(asRecord(data.valid)?.informative)?.old;
   const floor = comparisonFloor(level);
   const noise = asRecord(data.noise);
   const scores = Array.isArray(noise?.differences) ? scoresIn(noise) : undefined;
   const aa = scores === undefined ? null : testOf(scores);
   const clears = scores !== undefined && isSignificant(scores, level);
-  const lowSupply = isNumber(informative) && informative < floor;
   const parts = [
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
@@ -65,31 +75,8 @@ function factorsOf(data: JsonObject): { text: string; flag: boolean } {
       ? ""
       : `A/A ${String(aa.wins)}-${String(aa.losses)}-${String(aa.ties)}${clears ? " false positive" : ""}`,
   ].filter(Boolean);
-  return { text: parts.map((p) => ` · ${p}`).join(""), flag: clears || lowSupply };
-}
-
-function reportHead(data: JsonObject): string {
-  const settled = asRecord(data.settled);
-  if (settled !== null) {
-    return `◆ manually adjudicated as ${word(data.reading)}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
-  }
-  if (data.capped === true) {
-    return `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
-  }
-  const aside = sized(data.aside);
-  if (aside > 0) {
-    const counted = asRecord(data.counted);
-    const level = isNumber(data.level) ? data.level : 0.02;
-    const flips = data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level);
-    return `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
-  }
-  return `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
-}
-
-function reportLine(data: JsonObject): string {
-  const head = reportHead(data);
-  const { text, flag } = factorsOf(data);
-  return `${flag ? head.replace(/^◆/, "⚠") : head}${text}`;
+  const flag = clears || (isNumber(informative) && informative < floor);
+  return `${flag ? head.replace(/^◆/, "⚠") : head}${parts.map((p) => ` · ${p}`).join("")}`;
 }
 
 function startLine(data: JsonObject): string {
@@ -102,8 +89,7 @@ function startLine(data: JsonObject): string {
     `${plural(data.solves, "rollout")} per arm`,
     ...(retained > 0 ? [`${plural(retained, "task")} retained`] : []),
   ];
-  const mark = smallestSteps(tasks, data.level).length === 0 ? "⚠" : "·";
-  return `${mark} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
+  return `${smallestSteps(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
 }
 
 export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => string | null>> = {
@@ -115,8 +101,7 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   "checker.read": (d) => {
     const faults = sized(d.faults);
     const nothing = asRecord(d.doNothing);
-    const head = faults > 0 ? `⚠ checker audit found ${plural(faults, "fault")}` : "◆ checker audited";
-    return `${head}: ${plural(sized(d.rows), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls, do-nothing rejected on ${word(nothing?.rejected)}/${word(nothing?.tasks)} tasks`;
+    return `${faults > 0 ? `⚠ checker audit found ${plural(faults, "fault")}` : "◆ checker audited"}: ${plural(sized(d.rows), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls, do-nothing rejected on ${word(nothing?.rejected)}/${word(nothing?.tasks)} tasks`;
   },
   "contract.frozen": (d) =>
     `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,

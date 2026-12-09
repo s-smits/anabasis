@@ -1,23 +1,7 @@
-/**
- * `bun run runs loadwatch --json [<seconds>] [--once]`: each machine's CPU and GPU in detail as one
- * JSON line every `<seconds>` (1 by default), for a program that keeps its own history: the busy
- * share split into user, system and idle, the busy share of every core, the load averages, the cores
- * and their kind, the busiest processes, and the GPU's utilisation. `--once` prints one line once
- * every machine has answered. Its reader lives outside this repository: a menu-bar monitor (a fork
- * of Stats) runs it for its per-machine CPU and GPU pages, so no caller here shows it is used.
- *
- * Each machine runs one Python loop (`DETAIL`) over its kernel's counters: `/proc` and `/sys/class/drm`
- * on Linux; the Mach per-processor ticks, `ps` and the IORegistry on macOS. The placement path keeps
- * `load.ts`'s shell loop, which needs no Python. Each block reads `cores`, `model`, `clusters <efficiency>
- * <performance>` (macOS with both kinds), `load`, `cpu <user> <system> <idle>` and `core <busy>…` in
- * percent, `gpu <device> <renderer> <tiler> <memory bytes> <cores> <model>` (`-` where unknown) where
- * a GPU reports, and on every fifth second or so `proc <pid> <cpu> <name>` lines, ended by `---`.
- */
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup } from "#src/meta/subprocess.ts";
 import { hostsOf } from "./host-config.ts";
-import { firstReadings, keepFollowing, type State, type Watched, watchersOf } from "./load.ts";
-import { secondsOf } from "./watch.ts";
+import { firstReadings, keepFollowing, secondsOf, type State, type Watched, watchersOf } from "./load.ts";
 
 export interface Detail {
   readonly cores: number;
@@ -96,7 +80,6 @@ if linux:
         seen, seen_at = now, at
         return sorted(rows, reverse=True)[:8]
 
-    # The first card's busy share: AMD reports it; Intel's i915 reports the time spent idle (rc6).
     gpu_card, gpu_kind, gpu_name = None, None, ""
     for card in sorted(glob.glob("/sys/class/drm/card[0-9]*")):
         if "-" in os.path.basename(card):
@@ -133,13 +116,7 @@ else:
     import ctypes
     lib = ctypes.CDLL("/usr/lib/libSystem.dylib")
     lib.mach_host_self.restype = ctypes.c_uint
-    lib.host_processor_info.argtypes = [
-        ctypes.c_uint,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_uint),
-        ctypes.POINTER(ctypes.POINTER(ctypes.c_int)),
-        ctypes.POINTER(ctypes.c_uint),
-    ]
+    lib.host_processor_info.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.POINTER(ctypes.c_int)), ctypes.POINTER(ctypes.c_uint)]
     lib.host_processor_info.restype = ctypes.c_int
     lib.vm_deallocate.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_size_t]
     lib.vm_deallocate.restype = ctypes.c_int
@@ -174,8 +151,6 @@ else:
             rows.append((pct_cpu, int(pid), name.replace("\n", " ").replace("\r", " ")))
         return rows
 
-    # Each accelerator's PerformanceStatistics, as ioreg shows them, read in place: ioreg itself
-    # costs some 25 ms of CPU a call.
     io = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
     cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
     V, U = ctypes.c_void_p, ctypes.c_uint
@@ -265,8 +240,13 @@ const isReading = (state: State<Detail>): state is Detail =>
 
 function threeOf(text = ""): [number, number, number] | null {
   const [a, b, c, ...rest] = text.trim().split(/\s+/u).map(Number);
-  if (a === undefined || b === undefined || c === undefined || rest.length > 0) return null;
-  return Number.isFinite(a + b + c) ? [a, b, c] : null;
+  return a !== undefined &&
+    b !== undefined &&
+    c !== undefined &&
+    rest.length === 0 &&
+    Number.isFinite(a + b + c)
+    ? [a, b, c]
+    : null;
 }
 
 const knownOf = (text: string): number | null => (/^\d+(?:\.\d+)?$/u.test(text) ? Number(text) : null);
@@ -275,15 +255,16 @@ function gpuOf(text = ""): Detail["gpu"] {
   const [, device = "", renderer = "", tiler = "", memory = "", cores = "", model = ""] =
     /^(\S+) (\S+) (\S+) (\S+) (\S+) (.+)$/u.exec(text) ?? [];
   const busy = knownOf(device);
-  if (busy === null) return null;
-  return {
-    model,
-    cores: knownOf(cores),
-    device: busy,
-    renderer: knownOf(renderer),
-    tiler: knownOf(tiler),
-    memory: knownOf(memory),
-  };
+  return busy === null
+    ? null
+    : {
+        model,
+        cores: knownOf(cores),
+        device: busy,
+        renderer: knownOf(renderer),
+        tiler: knownOf(tiler),
+        memory: knownOf(memory),
+      };
 }
 
 export function detailOf(block: string, before: State<Detail>, at = Date.now()): Detail | null {
@@ -294,24 +275,21 @@ export function detailOf(block: string, before: State<Detail>, at = Date.now()):
     if (proc === null) {
       const space = line.indexOf(" ");
       fields.set(space === -1 ? line : line.slice(0, space), space === -1 ? "" : line.slice(space + 1));
-      continue;
+    } else if (Number.isFinite(Number(proc[2]))) {
+      top.push({ pid: Number(proc[1]), cpu: Number(proc[2]), name: proc[3] ?? "" });
     }
-    const [, pid = "", cpu = "", name = ""] = proc;
-    if (Number.isFinite(Number(cpu))) top.push({ pid: Number(pid), cpu: Number(cpu), name });
   }
   const cores = Number(fields.get("cores"));
   const loads = threeOf(fields.get("load"));
   const cpu = threeOf(fields.get("cpu"));
   if (!(cores > 0) || loads === null || cpu === null) return null;
-  const [, efficiency, performance] = /^(\d+) (\d+)$/u.exec(fields.get("clusters") ?? "") ?? [];
+  const [, eff, perf] = /^(\d+) (\d+)$/u.exec(fields.get("clusters") ?? "") ?? [];
   const coreText = (fields.get("core") ?? "").trim();
   return {
     cores,
     model: fields.get("model") ?? "",
     clusters:
-      efficiency === undefined || performance === undefined
-        ? null
-        : { efficiency: Number(efficiency), performance: Number(performance) },
+      eff === undefined || perf === undefined ? null : { efficiency: Number(eff), performance: Number(perf) },
     loads,
     cpu: { user: cpu[0], system: cpu[1], idle: cpu[2] },
     perCore: coreText === "" ? [] : coreText.split(/\s+/u).map(Number).filter(Number.isFinite),
@@ -321,8 +299,8 @@ export function detailOf(block: string, before: State<Detail>, at = Date.now()):
   };
 }
 
-export function lineOf(watched: readonly Watched<Detail>[], at = Date.now()): string {
-  return JSON.stringify({
+export const lineOf = (watched: readonly Watched<Detail>[], at = Date.now()): string =>
+  JSON.stringify({
     at,
     hosts: watched.map(({ label, host, state }) => ({
       label,
@@ -330,7 +308,6 @@ export function lineOf(watched: readonly Watched<Detail>[], at = Date.now()): st
       ...(isReading(state) ? { state: "read", ...state } : { state }),
     })),
   });
-}
 
 export async function stream(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({

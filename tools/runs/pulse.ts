@@ -1,15 +1,8 @@
-/**
- * Campaign status and incremental event pulse (`bun run runs pulse` and `bun run runs status`):
- *
- *   bun run runs pulse [<part of a name> ...] [--every 290] [--state .ana/runs-pulse.json]
- *     [--here] [--ack <token>]
- *   bun run runs status [--all]
- */
 import { type EventKind, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
-import { endingOf } from "#src/kernel/reports.ts";
-import { degradations, traceKind } from "#src/kernel/trace.ts";
 import { billedAll } from "#src/kernel/meter.ts";
+import { endingOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
+import { degradations, traceKind } from "#src/kernel/trace.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync, rmSync, statfsSync } from "#src/meta/filesystem.ts";
@@ -111,8 +104,12 @@ function standing(run: Run, log: readonly LogEvent[]) {
     0,
     log.findLastIndex(({ kind }) => STARTS.has(kind)),
   );
-  const solved = log.findLastIndex(({ kind }) => kind === "solve.started");
-  const work = log.slice(Math.max(start, solved));
+  const work = log.slice(
+    Math.max(
+      start,
+      log.findLastIndex(({ kind }) => kind === "solve.started"),
+    ),
+  );
   const led = log.some(({ kind }) => kind === "campaign.opened");
   const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
   const running = solves.filter(({ finished, started }) => finished === null && started >= begun).length;
@@ -180,8 +177,9 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
   const others = degradations(log, from);
   if (others.length > 0) {
     const served = others.reduce((s, r) => s + r.turns, 0);
-    const which = [...new Set(others.map((r) => `${r.served} for ${r.asked}`))];
-    lines.push(`⚠ ${plural(served, "turn")} served by another model: ${which.join("; ")}`);
+    lines.push(
+      `⚠ ${plural(served, "turn")} served by another model: ${[...new Set(others.map((r) => `${r.served} for ${r.asked}`))].join("; ")}`,
+    );
   }
   return lines;
 }
@@ -205,28 +203,6 @@ function folded(
   );
 }
 
-function formatStateChanges(
-  before: Seen | undefined,
-  state: RunState,
-  stand: Standing,
-  open: boolean,
-  now: number,
-): string[] {
-  const lines: string[] = [];
-  if (state.kind === "quiet" && before?.quiet !== true) {
-    lines.push(`⚠ quiet for ${minutes(now - state.since)}`);
-  }
-  if (state.kind !== "quiet" && before?.quiet === true) lines.push("· not quiet any more");
-  if (before?.open === true && !open && !stand.ended) {
-    lines.push(
-      state.kind === "stopped" && state.pause !== undefined
-        ? `· stopped by a pause left at ${state.pause.at} (${state.pause.why}) before ${stand.end}`
-        : `⚠ the process is gone before ${stand.end}`,
-    );
-  }
-  return lines;
-}
-
 function dueNotice(
   name: string,
   live: boolean,
@@ -245,12 +221,14 @@ function dueNotice(
   ) {
     return { dueKey, line: null };
   }
-  const step = live ? `bun ${DRIVER} due` : openingCommand({ name, live });
   const label =
     live && progress.promotions > 0 && progress.promotions < TRIGGER_AT.ceilingPromotions
       ? "decision point"
       : "investigation due";
-  return { dueKey, line: `⚠ ${label}, ${due}: ${step}` };
+  return {
+    dueKey,
+    line: `⚠ ${label}, ${due}: ${live ? `bun ${DRIVER} due` : openingCommand({ name, live })}`,
+  };
 }
 
 export function pulse(
@@ -272,7 +250,20 @@ export function pulse(
       below: kind === PROMOTED ? climbed.slice(1) : climbed,
     };
   });
-  const lines = [...troubles(log, from), ...formatStateChanges(before, state, stand, open, now)];
+  const lines = [
+    ...troubles(log, from),
+    ...(state.kind === "quiet" && before?.quiet !== true
+      ? [`⚠ quiet for ${minutes(now - state.since)}`]
+      : []),
+    ...(state.kind !== "quiet" && before?.quiet === true ? ["· not quiet any more"] : []),
+    ...(before?.open === true && !open && !stand.ended
+      ? [
+          state.kind === "stopped" && state.pause !== undefined
+            ? `· stopped by a pause left at ${state.pause.at} (${state.pause.why}) before ${stand.end}`
+            : `⚠ the process is gone before ${stand.end}`,
+        ]
+      : []),
+  ];
   const read = isCampaign(run) && run.seed !== true;
   const due = read ? dueNotice(run.name, open || life.kept, log, before, now) : null;
   if (due?.line !== null && due?.line !== undefined) lines.push(due.line);
@@ -336,7 +327,8 @@ function settle(state: string, ack: string): void {
     const { token, memory } = parseJsonAs<{ token: string; memory: Memory }>(readFileSync(pending, "utf8"));
     if (token === ack) remember(state, capturedJsonStringify(memory));
   } catch {
-    // Cut pending write is ignored.
+    rmSync(pending, { force: true });
+    return;
   }
   rmSync(pending, { force: true });
 }

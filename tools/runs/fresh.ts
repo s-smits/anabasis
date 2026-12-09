@@ -1,9 +1,3 @@
-/**
- * Measured fresh campaign launcher and automatic fleet host/login placement.
- *
- *   bun run runs fresh <pack> [<pack> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800]
- *     [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--ablation] [--yes] [-- <more of the campaign command's flags>]
- */
 import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { CODEX } from "#src/agent/backends/models.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
@@ -12,7 +6,6 @@ import { dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed } from "../campaign/campaign.ts";
-import { preparedHost, publishedAt, everyRun, harnessesOf, HERE, Misused, ownArgs } from "./registry.ts";
 import {
   type Host,
   hostNamed,
@@ -22,7 +15,6 @@ import {
   rawLocalForRoot,
   RUN_CAP,
 } from "./host-config.ts";
-import { asked, verbOn, localCatalogue, remoteRuns } from "./snapshots.ts";
 import { minuteLoads } from "./load.ts";
 import {
   allowedLogins,
@@ -39,6 +31,8 @@ import {
 } from "./logins.ts";
 import { launch } from "./manage.ts";
 import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
+import { everyRun, harnessesOf, HERE, Misused, ownArgs, preparedHost, publishedAt } from "./registry.ts";
+import { asked, localCatalogue, remoteRuns, verbOn } from "./snapshots.ts";
 
 interface Occupancy {
   readonly host: Host | undefined;
@@ -48,28 +42,23 @@ interface Occupancy {
   readonly sameLogin?: number;
   readonly load?: number | undefined;
 }
-
 interface FreshHost {
   readonly host: Host | undefined;
   readonly capacity: number;
   readonly projects: readonly (string | null)[];
   readonly load?: number | undefined;
 }
-
 type Values = ReturnType<typeof parsed>["values"];
-
 interface Planning extends Pick<Values, "login" | "logins"> {
   readonly named: string | undefined;
   readonly flags: readonly string[];
   readonly read: typeof readLogins;
 }
-
 interface Planned {
   readonly pack: string;
   readonly host: Host | undefined;
   readonly login: string | undefined;
 }
-
 interface Start extends Values {
   readonly label: string;
   readonly seated: readonly string[];
@@ -122,9 +111,8 @@ export function leastOccupied(rows: readonly Occupancy[]): Host | undefined {
   return chosen.host;
 }
 
-export function takes(host: Host | undefined, pack: string): boolean {
-  return host?.packs?.includes(pack) ?? !hostsOf().some((one) => one.packs?.includes(pack) === true);
-}
+export const takes = (host: Host | undefined, pack: string): boolean =>
+  host?.packs?.includes(pack) ?? !hostsOf().some((one) => one.packs?.includes(pack) === true);
 
 async function freshHosts(): Promise<FreshHost[]> {
   const known = hostsOf();
@@ -203,7 +191,7 @@ export async function freshLogin(
   read: typeof readLogins = readNotClosed,
   allowed = allowedLogins(runtimeProcess.env),
 ): Promise<string | undefined> {
-  const env = runtimeProcess.env;
+  const { env } = runtimeProcess;
   if (requested === undefined && allowed.length === 0 && plainOnly(env)) return undefined;
   const full = atCap(env, allowed, live);
   if (requested !== undefined) {
@@ -216,8 +204,14 @@ export async function freshLogin(
     }
     return requested;
   }
-  const candidates = allowed.filter((login) => !full.has(login));
-  const chosen = room(await read(candidates, env), allowed, full)[0];
+  const chosen = room(
+    await read(
+      allowed.filter((l) => !full.has(l)),
+      env,
+    ),
+    allowed,
+    full,
+  )[0];
   if (chosen === undefined) {
     throw new Error(noLogin(env, allowed) ?? "no allowed login has room for a fresh campaign");
   }
@@ -275,30 +269,27 @@ function parsed(own: readonly string[]) {
   });
 }
 
+function loadLocalEnv(): void {
+  const raw = rawLocalForRoot(runtimeProcess.cwd());
+  if (raw !== undefined && (runtimeProcess.env.ANA_LOCAL ?? "").trim() === "") {
+    runtimeProcess.env.ANA_LOCAL = raw;
+  }
+}
+
 function modelOf(model: string): { id: string; effort: string; label: string } {
   const named = Object.entries(NAMED).find(([one]) => one === model);
   if (named !== undefined) {
-    if (named[0] === "local") {
-      const raw = rawLocalForRoot(runtimeProcess.cwd());
-      if (raw !== undefined && (runtimeProcess.env.ANA_LOCAL ?? "").trim() === "") {
-        runtimeProcess.env.ANA_LOCAL = raw;
-      }
-      const cluster = localClusterForRoot(runtimeProcess.cwd());
-      const id = cluster?.model === undefined ? named[1].id : `local/${cluster.model}`;
-      modelNamed(id);
-      return { id, effort: named[1].effort, label: named[0] };
-    }
-    return { ...named[1], label: named[0] };
+    if (named[0] !== "local") return { ...named[1], label: named[0] };
+    loadLocalEnv();
+    const cluster = localClusterForRoot(runtimeProcess.cwd());
+    const id = cluster?.model === undefined ? named[1].id : `local/${cluster.model}`;
+    modelNamed(id);
+    return { id, effort: named[1].effort, label: named[0] };
   }
   if (!model.includes("/")) {
     throw new Error(`--model takes ${Object.keys(NAMED).join("|")} or a served model's <provider>/<id>`);
   }
-  if (model.startsWith("local/")) {
-    const raw = rawLocalForRoot(runtimeProcess.cwd());
-    if (raw !== undefined && (runtimeProcess.env.ANA_LOCAL ?? "").trim() === "") {
-      runtimeProcess.env.ANA_LOCAL = raw;
-    }
-  }
+  if (model.startsWith("local/")) loadLocalEnv();
   modelNamed(model);
   return { id: model, effort: "hhhh", label: model.split("/").at(-1) ?? model };
 }
@@ -310,8 +301,7 @@ export function seats(model: string, effort: string | undefined): { label: strin
   }
   const models = SEATS.map((_, seat) => modelOf(names[names.length === 1 ? 0 : seat] ?? ""));
   const letters = effort ?? models.map((one, seat) => one.effort[seat]).join("");
-  const level = (letter: string) => Object.entries(LEVELS).find(([one]) => one === letter)?.[1];
-  const levels = letters.split("").map(level);
+  const levels = letters.split("").map((l) => Object.entries(LEVELS).find(([one]) => one === l)?.[1]);
   if (levels.length !== SEATS.length || levels.includes(undefined)) {
     throw new Error("--effort takes four of lmhx, for the Builder, the Examiner, the Referee and the solver");
   }
@@ -332,8 +322,7 @@ function preflightSeats(seated: readonly string[], more: readonly string[]): boo
       "--admit-judge was removed: the Examiner chooses dynamically during d-1, and unattended openings with a first-party reviewer auto-admit judged items",
     );
   }
-  const bySeat = seatFlagsOf([...seated, ...more]);
-  return Object.values(bySeat).some((model) => model?.startsWith(`${CODEX}/`) === true);
+  return Object.values(seatFlagsOf([...seated, ...more])).some((m) => m?.startsWith(`${CODEX}/`) === true);
 }
 
 export async function fresh(args: readonly string[], read: typeof readLogins = readLogins): Promise<void> {
@@ -427,8 +416,9 @@ async function codexCarried(host: Host | undefined): Promise<boolean> {
 async function announced(planned: readonly Planned[], yes: boolean): Promise<boolean> {
   console.log("fresh batch plan");
   for (const [index, { pack, host, login }] of planned.entries()) {
-    const paid = login === undefined ? "" : `; login ${login}`;
-    console.log(`${String(index + 1)}. ${pack} -> ${host?.name ?? HERE}${paid}`);
+    console.log(
+      `${String(index + 1)}. ${pack} -> ${host?.name ?? HERE}${login === undefined ? "" : `; login ${login}`}`,
+    );
   }
   const pairs = new Map(
     planned.flatMap(({ host, login }) =>
@@ -449,7 +439,7 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
   );
   if (!start.yes) return console.log("nothing is launched without --yes");
   if (login !== undefined && !(await carried(host, login))) return;
-  const forwarded = [
+  runtimeProcess.exitCode = await verbOn(await preparedHost(host, start.commit), [
     "fresh",
     pack,
     "--at",
@@ -467,8 +457,7 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
     "--yes",
     "--",
     ...start.more,
-  ];
-  runtimeProcess.exitCode = await verbOn(await preparedHost(host, start.commit), forwarded);
+  ]);
 }
 
 async function startFresh(pack: string, login: string | undefined, start: Start): Promise<void> {
@@ -485,9 +474,9 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
     : [start.as, ownName()].filter((part) => part !== undefined).join("-");
   const base = [pack, "fresh", start.label, ...(suffix === undefined ? [] : [suffix])].join("-");
   const nameOf = (n: number): string => (n === 1 ? base : `${base}-r${String(n)}`);
-  const taken = (one: string): boolean => held.has(one) || existsSync(join(beside, `anabasis-${one}`));
-  const free = (n: number): string => (taken(nameOf(n)) ? free(n + 1) : nameOf(n));
-  const name = free(1);
+  let n = 1;
+  while (held.has(nameOf(n)) || existsSync(join(beside, `anabasis-${nameOf(n)}`))) n += 1;
+  const name = nameOf(n);
   if (!isSafePathSegment(name)) throw new Error("the campaign name exceeds the path-segment limit");
   const tree = join(beside, `anabasis-${name}`);
   const flags = [

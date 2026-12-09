@@ -1,11 +1,3 @@
-/**
- * How much of each login's five-hour and weekly window is used, and each login's live runs.
- * Usage comes from GET /api/oauth/usage, or from the `anthropic-ratelimit-unified-*` headers
- * of a one-token Haiku call. `active` asks no provider.
- *
- *   bun --env-file=<file> run runs usage [N ...] [--json] [--open] [--closed]
- *   bun run runs active [--here [--login N]]
- */
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -196,10 +188,9 @@ function oauthNotes(body: JsonObject): string[] {
   }
   const extra = asRecord(body.extra_usage);
   if (extra?.is_enabled === true) {
-    const currency = isString(extra.currency) ? extra.currency : "";
-    const used = isNumber(extra.used_credits) ? extra.used_credits : 0;
-    const limit = isNumber(extra.monthly_limit) ? String(extra.monthly_limit) : "?";
-    notes.push(`extra usage ${String(used)}/${limit} ${currency}`.trim());
+    notes.push(
+      `extra usage ${String(isNumber(extra.used_credits) ? extra.used_credits : 0)}/${isNumber(extra.monthly_limit) ? String(extra.monthly_limit) : "?"} ${isString(extra.currency) ? extra.currency : ""}`.trim(),
+    );
   }
   return notes;
 }
@@ -285,8 +276,12 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
 
 function planned(reading: Reading, env: Env): Reading {
   const five = "error" in reading ? null : reading.fiveHour;
-  const silent = five?.pct === null && five.resetsAt === null && five.status === undefined;
-  return silent && subOf(env, reading.login)?.sub === "ultra" ? { ...reading, fiveHour: null } : reading;
+  return five?.pct === null &&
+    five.resetsAt === null &&
+    five.status === undefined &&
+    subOf(env, reading.login)?.sub === "ultra"
+    ? { ...reading, fiveHour: null }
+    : reading;
 }
 
 export async function readLogins(wanted: readonly string[], env: Env): Promise<Reading[]> {
@@ -459,9 +454,11 @@ function formatReading(
   on: number,
   now: number,
 ): string {
-  const sub = subOf(env, reading.login);
-  const cap = capOf(env, reading.login);
-  const account = valueOf(env.ANA_LOGIN_ACCOUNTS, reading.login);
+  const [sub, cap, account] = [
+    subOf(env, reading.login),
+    capOf(env, reading.login),
+    valueOf(env.ANA_LOGIN_ACCOUNTS, reading.login),
+  ];
   const own = `${reading.login === PLAIN ? `plain ${TOKEN}` : `login ${reading.login}`}${account === undefined ? "" : ` (${account})`}`;
   const head = `${own}${sub === null ? "" : ` · ${sub.sub}`}${stateWords(reading, allowed, clock)} · ${String(on)}${cap === null ? "" : `/${cap}`} active${reading.plain && reading.login !== PLAIN ? `  (= plain ${TOKEN})` : ""}`;
   if ("error" in reading) return `${head}\n  ${reading.error}`;

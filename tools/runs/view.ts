@@ -1,11 +1,4 @@
-/**
- * Campaign inspection and reader replay across logs:
- *
- *   bun run runs view <name> [--level N] [--target N] [--practice N] [--past-stop "<why>"]
- *   bun run runs replay [<name> ...] [--holds <commit>]... [--has <text>]...
- */
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
-import { comparisonFloor } from "#src/kernel/size.ts";
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
@@ -24,8 +17,9 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
+import { comparisonFloor } from "#src/kernel/size.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { type Call, traced } from "#src/kernel/trace.ts";
+import { traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { gitText } from "#src/meta/git.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -33,9 +27,9 @@ import { resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
+import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
 import { isCampaign, Misused, processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";
-import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
 import { dollars } from "./summary.ts";
 
 const DEFAULT_LEVEL = "0.02";
@@ -75,20 +69,18 @@ function stepLine(step: Handover, now: number, called: Called): string {
   if (step.step === "builder") {
     const result =
       step.changed && step.harness !== null ? `produced ${called(step.harness)}` : "harness unchanged";
-    const lineage = `from ${called(step.parent ?? "")}${step.ended === null ? "" : `, ${result}`}`;
     return row(
       step.id,
-      `Builder session (${stateOf(step, now)}): ${lineage}, ${plural(step.practiceSolves, "practice solve")} · ${dollars(step.billed)}`,
+      `Builder session (${stateOf(step, now)}): from ${called(step.parent ?? "")}${step.ended === null ? "" : `, ${result}`}, ${plural(step.practiceSolves, "practice solve")} · ${dollars(step.billed)}`,
     );
   }
   const { tally, valid, rulings, grain, repeat } = step;
-  const inFlight = `${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`;
   const outcome =
     step.reading === null
-      ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${inFlight}`
+      ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`
       : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading})`;
-  const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((ruling) =>
-    rulings[ruling] > 0 ? [`${plural(rulings[ruling], "rejection")} ruled ${ruling}`] : [],
+  const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((r) =>
+    rulings[r] > 0 ? [`${plural(rulings[r], "rejection")} ruled ${r}`] : [],
   );
   return row(
     step.id,
@@ -165,8 +157,9 @@ export async function view(args: readonly string[]): Promise<void> {
   if (name === undefined) throw new Misused();
   const run = await readAcross(name);
   const reader = gitText(resolve(import.meta.dir, "../.."), "rev-parse", "--short=9", "HEAD");
-  const launched = lastLaunch(run.path)?.commit.slice(0, 9) ?? "no receipt";
-  console.log(`reader ${reader}; last launch ${launched}; decision table uses this checkout`);
+  console.log(
+    `reader ${reader}; last launch ${lastLaunch(run.path)?.commit.slice(0, 9) ?? "no receipt"}; decision table uses this checkout`,
+  );
   const running = processes();
   const events = readEvents(run.path, lifeOf(run, running).writing ? undefined : SKIP_CLOSED);
   for (const line of await runReason(run, runState(run, events, running))) console.log(line);
@@ -188,22 +181,6 @@ export async function view(args: readonly string[]): Promise<void> {
       open.length === 0 ? "Next step" : `Next step (with ${open.join(", ")} still open)`,
       `  ${decidedLine(decidedOn(events, values))}`,
     ].join("\n"),
-  );
-}
-
-function waitedIn(events: readonly LogEvent[], from: string, to: string): number {
-  const [start, end] = [Date.parse(from), Date.parse(to)];
-  const waits: Call[] = eventsOf(events, "build.call").flatMap(({ index, event }) => {
-    if (event.data.tool !== "wait") return [];
-    const call = traced(event, index);
-    return call?.part === "call" ? [call] : [];
-  });
-  return (
-    waits.reduce(
-      (sum, { at, ms }) =>
-        sum + Math.max(0, Math.min(end, Date.parse(at)) - Math.max(start, Date.parse(at) - (ms ?? 0))),
-      0,
-    ) / HOUR_MS
   );
 }
 
@@ -233,8 +210,22 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
   if (index === -1) return null;
   const from = events[index]?.at ?? "";
   const to = events[first === -1 ? events.length - 1 : first]?.at ?? from;
-  const hours = (Date.parse(to) - Date.parse(from)) / HOUR_MS;
-  const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waitedIn(events, from, to).toFixed(2)} h inside Builder waits`;
+  const [start, end] = [Date.parse(from), Date.parse(to)];
+  const waited =
+    eventsOf(events, "build.call").reduce((sum, { index: at, event }) => {
+      if (event.data.tool !== "wait") return sum;
+      const call = traced(event, at);
+      if (call?.part !== "call") return sum;
+      return (
+        sum +
+        Math.max(
+          0,
+          Math.min(end, Date.parse(call.at)) - Math.max(start, Date.parse(call.at) - (call.ms ?? 0)),
+        )
+      );
+    }, 0) / HOUR_MS;
+  const hours = (end - start) / HOUR_MS;
+  const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waited.toFixed(2)} h inside Builder waits`;
   return { index, summary, hours, long: hours * HOUR_MS >= DELAY_FLAG_MS };
 }
 

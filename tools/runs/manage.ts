@@ -1,14 +1,3 @@
-/**
- * Start, continue, pause, stop, and seed campaigns and release sandboxes.
- *
- *   bun --env-file=<file> run runs launch <name> [--login N] [--yes]
- *     -- <the campaign command's flags but --name>
- *   bun --env-file=<file> run runs continue <name> [--at <commit>] [--login N] [--budget N]
- *     [--after <word>[|<word>...]] [--yes] [-- <flags>]
- *   bun run runs pause <name> [--after <word>[|<word>...]] [--eval] [--yes]
- *   bun run runs stop <name> ... [--yes]
- *   bun run runs seed --from <campaign folder> (--points | --name <name> [--before <session> | --events <n>] [--as-ran])
- */
 import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf, revertOwed, starterOwed } from "#src/campaign/climb.ts";
@@ -54,10 +43,10 @@ import {
   runTextSyncOrThrow,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
-import { rawLocalForRoot } from "./host-config.ts";
 import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
 import { type SolveDirs, solveDirs } from "#src/tools/command.ts";
 import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
+import { rawLocalForRoot } from "./host-config.ts";
 import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import { GOES_ON, lastLaunch, launchedIn, launchRun, payerOf, receipts, runState } from "./receipt.ts";
 import {
@@ -70,22 +59,22 @@ import {
   installAt,
   isCampaign,
   keeperLogPath,
-  publishedAt,
-  SEED_FILE,
-  treeAt,
-  wholeLines,
   keepers,
   KEEPING,
   logEvents,
   Misused,
   openComparisons,
   processes,
+  publishedAt,
   type Run,
   runNamed,
   type Running,
   runsAs,
+  SEED_FILE,
   standing,
+  treeAt,
   waiters,
+  wholeLines,
   writers,
 } from "./registry.ts";
 import { logAcross } from "./snapshots.ts";
@@ -96,6 +85,14 @@ export type Started = "writing" | "running" | "gone";
 const DROPPED = ["--name", "--budget"];
 const LOOK_MS = 5000;
 const STEP_MS = 1000;
+const SEED_SESSION_STARTS = new Set<unknown>(["build.started", "exam.started", "draft.started"]);
+const SEED_CUT_BEFORE = new Set<unknown>([...SEED_SESSION_STARTS, "comparison.started"]);
+const SEED_HOME_ENDS = new Set<unknown>(["exam.finished", "draft.finished"]);
+
+interface SeedCut {
+  readonly before?: string | undefined;
+  readonly events?: string | undefined;
+}
 
 export function family(table: string, pid: number): number[] {
   const started = new Map<number, number[]>();
@@ -112,8 +109,11 @@ export function unreleasedSandboxes(run: Pick<Run, "path" | "seed">): (SolveDirs
   const events = logEvents(run.path).slice(run.seed === true ? seedCut(dirname(run.path)) : 0);
   const seats = unfinished(events).flatMap(({ of, id }) => {
     if (!isString(id)) return [];
-    if (of === "solve") return [solveDirs(id)];
-    return of === "build" ? [{ ...sessionDirs(run.path, id), build: id }] : [];
+    return of === "solve"
+      ? [solveDirs(id)]
+      : of === "build"
+        ? [{ ...sessionDirs(run.path, id), build: id }]
+        : [];
   });
   return [
     ...seats,
@@ -151,9 +151,8 @@ async function endWriters(
   const found = writers(run, running);
   let controller = false;
   for (const { pid, args } of found) {
-    const pids = family(table, pid);
     console.log(
-      `${run.name} in ${run.tree}: pid ${String(pid)} and the ${String(pids.length - 1)} it started`,
+      `${run.name} in ${run.tree}: pid ${String(pid)} and the ${String(family(table, pid).length - 1)} it started`,
     );
     if (!yes) continue;
     const left = await stopProcessTree(pid, table);
@@ -272,15 +271,15 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
     `one more ${kinds.join(" or ")}, past ${String(base)}`,
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
-  const pendingStep = after === "reported" && unpromotedStep(events);
-  const unread = after === "reported" && starterOwed(events);
-  const pendingRevert = after === "reported" && revertOwed(events);
   const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
   return [
     ...more,
-    ...held(pendingStep, "the promotion of a reported step"),
-    ...held(unread, "a starter comparison that tallies a task under the newest promotion"),
-    ...held(pendingRevert, "the revert of an unconfirmed promotion"),
+    ...held(after === "reported" && unpromotedStep(events), "the promotion of a reported step"),
+    ...held(
+      after === "reported" && starterOwed(events),
+      "a starter comparison that tallies a task under the newest promotion",
+    ),
+    ...held(after === "reported" && revertOwed(events), "the revert of an unconfirmed promotion"),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),
@@ -326,9 +325,8 @@ async function pauseAt(run: Run, after: string, by: string, ready?: () => Promis
   while (waits()) {
     if (preArm) armLive();
     const grown = statSync(run.path).size;
-    const late = after === "next" && Date.now() > patience;
     const rests = () => heldBy(logEvents(run.path), after, base).length === 0;
-    if (late || (grown !== size && rests())) {
+    if ((after === "next" && Date.now() > patience) || (grown !== size && rests())) {
       if (after === "next") return stop([run.name, "--yes"]);
       if (ready !== undefined && !(await ready())) return;
       const stillRests = rests();
@@ -383,8 +381,7 @@ export async function start(
 ): Promise<Started> {
   const env = runEnv(login);
   if (writers(run, processes()).length > 0) return "writing";
-  const kept = keepers(run.name).length > 0 ? "and its keeper goes on" : "and has no keeper";
-  const stands = `${run.name} is not running ${kept}; nothing was started`;
+  const stands = `${run.name} is not running ${keepers(run.name).length > 0 ? "and its keeper goes on" : "and has no keeper"}; nothing was started`;
   const { commit, target } = await startable(run, flags, { login, at, stands });
   const open = target === commit ? [] : openComparisons(logEvents(run.path));
   if (open.length > 0) {
@@ -449,9 +446,8 @@ export function leaveKeeper(run: Run, logins: readonly string[] | undefined, wai
   console.log(`${run.name}: kept by pid ${String(child.pid)}; ${out}`);
 }
 
-export function keepsItself(env: Env, login: string | undefined): boolean {
-  return env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
-}
+export const keepsItself = (env: Env, login: string | undefined): boolean =>
+  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
 
 async function launchRunKeeper(
   run: Run,
@@ -535,8 +531,8 @@ export async function continueRun(args: readonly string[]): Promise<void> {
       const state = runState(run, events, running);
       const ending = state.kind === "ended" ? state.ending : GOES_ON;
       if (ending !== GOES_ON && events.length > armed) return `ended on ${ending} during the wait`;
-      const asked = kept?.commit === (target ?? commit) && kept.login === login;
-      return asked &&
+      return kept?.commit === (target ?? commit) &&
+        kept.login === login &&
         rerun(kept.flags, undefined).join(" ") === flags.join(" ") &&
         writers(run, running).length > 0
         ? `already runs on ${payer} at ${kept.commit.slice(0, 9)}`
@@ -575,15 +571,6 @@ export async function pause(args: readonly string[]): Promise<void> {
   await pauseAt(run, after, "runs pause");
 }
 
-const SEED_SESSION_STARTS = new Set<unknown>(["build.started", "exam.started", "draft.started"]);
-const SEED_CUT_BEFORE = new Set<unknown>([...SEED_SESSION_STARTS, "comparison.started"]);
-const SEED_HOME_ENDS = new Set<unknown>(["exam.finished", "draft.finished"]);
-
-interface SeedCut {
-  readonly before?: string | undefined;
-  readonly events?: string | undefined;
-}
-
 function prefixLineCount(lines: readonly string[], cut: SeedCut): number {
   if (cut.before !== undefined && cut.events !== undefined) {
     throw new Error("name --before or --events, not both");
@@ -619,28 +606,27 @@ export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
   const host = lastHost(events);
   const at = events.at(-1)?.at ?? "";
   const launches = receipts(join(from, LOG_FILE));
-  const matchedLaunch = launches.findLast((each) => compareCodeUnits(each.at, at) <= 0) ?? launches[0];
+  const matched = launches.findLast((each) => compareCodeUnits(each.at, at) <= 0) ?? launches[0];
   const fits = (tree: string) =>
     host === undefined
-      ? matchedLaunch?.dirty === false && gitMaybe(tree, "rev-parse", "HEAD") === matchedLaunch.commit
+      ? matched?.dirty === false && gitMaybe(tree, "rev-parse", "HEAD") === matched.commit
       : hostOf(tree) === host;
   const own = resolve(from, "..", "..", "..");
   const trees = new Set([
     ...(resolve(from, "..") === join(own, CAMPAIGNS) && own !== mainTree(repo) ? [own] : []),
     join(dirname(mainTree(repo)), `anabasis-${basename(from)}`),
   ]);
-  const found = [...trees].find((tree) => fits(tree));
-  if (found !== undefined) return found;
-  const made = matchedLaunch === undefined ? null : treeAt(repo, matchedLaunch.commit);
-  if (made !== null && fits(made)) return made;
-  const ran = host?.slice(0, 8) ?? "before any condition";
-  throw new Error(`no tree holds the code ${basename(from)} ran by event ${String(events.length)}, ${ran}`);
+  const found = [...trees].find(fits) ?? (matched === undefined ? null : treeAt(repo, matched.commit));
+  if (found !== null && fits(found)) return found;
+  throw new Error(
+    `no tree holds the code ${basename(from)} ran by event ${String(events.length)}, ${host?.slice(0, 8) ?? "before any condition"}`,
+  );
 }
 
-export function hostOf(tree: string): string | undefined {
-  const parts = ["src", "vendor", "package.json"].map((part) => join(tree, part));
-  return parts.every((part) => existsSync(part)) ? codeOf(tree).host : undefined;
-}
+export const hostOf = (tree: string): string | undefined =>
+  ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
+    ? codeOf(tree).host
+    : undefined;
 
 function seedPointsOf(events: readonly LogEvent[]): string[] {
   const starterReads = new Set<unknown>(epochsOf(events).flatMap(({ starter_read }) => starter_read ?? []));

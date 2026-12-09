@@ -1,7 +1,3 @@
-/**
- * `bun run runs bench <run> [--bench <name>] [--as <label>] [--harness <kept>] [--baseline base|starter] [--judge-effort <level>] [--login N] [--wait] [--yes]`
- * `bun run runs bench [--bench <name>] [--store <dir>] [--host <name>]`
- */
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { UNAME_PLACES } from "#src/harness/place.ts";
 import { promoted } from "#src/kernel/reports.ts";
@@ -50,14 +46,62 @@ export interface Plan {
   readonly judged: string;
 }
 
-interface HeldAsOptions {
-  readonly as?: string | undefined;
-  readonly modes?: ReadonlyMap<string, "claude" | "pi"> | undefined;
-  readonly programsOf?: ReadonlyMap<string, string> | undefined;
+export type SolverTier = "bareSolver" | "baseStarter" | "builtSolver";
+
+export interface BenchRecord {
+  readonly arm: string;
+  readonly task: string;
+  readonly label: string;
+  readonly harness: string;
+  readonly runtime: string;
+  readonly tier: SolverTier;
+  readonly points: number;
+  readonly total: number;
+  readonly criteriaPassed: number | null;
+  readonly criteriaTotal: number | null;
+  readonly rubricsPassed: number | null;
+  readonly rubricsTotal: number | null;
+  readonly solveUsd: number;
+  readonly judgeUsd: number;
+  readonly seconds: number;
+  readonly cutCount: number;
+  readonly cutUnknown: boolean;
+  readonly peekedCount: number;
+  readonly delivered: boolean;
+  readonly campaign: string | null;
+  readonly buildOf: string | null;
+}
+
+export interface PairedBenchArm {
+  readonly arm: string;
+  readonly baselineArm: string;
+  readonly builtTier: SolverTier;
+  readonly baselineTier: SolverTier;
+  readonly harness: string;
+  readonly runtime: string;
+  readonly baselineRuntime: string;
+  readonly sharedTasks: readonly string[];
+  readonly droppedBaselineTasks: readonly string[];
+  readonly built: readonly BenchRecord[];
+  readonly baseline: readonly BenchRecord[];
 }
 
 const SUMS = "$(command -v sha256sum || echo shasum -a 256)";
 const SCORE = join(import.meta.dir, "..", "..", "studies", "harness2", "score.ts");
+const BASELINE_PREFIXES = ["base-", "starter-"] as const;
+export const JUDGE_DETAILS_FILE = "claude-opus-5-5_judge.json";
+
+const isBaselineArmName = (arm: string): boolean => BASELINE_PREFIXES.some((p) => arm.startsWith(p));
+const baselineCandidates = (byArm: ReadonlyMap<string, readonly unknown[]>, label: string): string[] =>
+  BASELINE_PREFIXES.map((p) => `${p}${label}`).filter((c) => byArm.has(c));
+
+function readJsonRecord(file: string): JsonObject | null {
+  try {
+    return asRecord(capturedJsonParse(readFileSync(file, "utf8")));
+  } catch {
+    return null;
+  }
+}
 
 function scoredCovers(file: string, tasks: number): boolean {
   if (!existsSync(file)) return false;
@@ -65,9 +109,11 @@ function scoredCovers(file: string, tasks: number): boolean {
   return head === null || Number(head[1]) >= tasks;
 }
 
-function sameRuntime(root: string, arm: string, files: readonly string[], expected: string): boolean {
-  return files.every((file) => runtimeOfFile(join(root, arm, file)) === expected);
-}
+const sameRuntime = (root: string, arm: string, files: readonly string[], expected: string): boolean =>
+  files.every((file) => {
+    const raw = readJsonRecord(join(root, arm, file));
+    return raw !== null && conditionOf(raw) === expected;
+  });
 
 export function completedBenchPairs(store: string): { readonly label: string; readonly baseline: string }[] {
   const byArm = judgedFilesByArm(store);
@@ -80,9 +126,10 @@ export function completedBenchPairs(store: string): { readonly label: string; re
       if (first === undefined || scoredCovers(join(store, "scored", `${label}.txt`), ownFiles.length)) {
         return [];
       }
-      const own = new Set(ownFiles);
-      const runtime = runtimeOfFile(join(root, label, first));
+      const firstRaw = readJsonRecord(join(root, label, first));
+      const runtime = firstRaw === null ? null : conditionOf(firstRaw);
       if (runtime === null || !sameRuntime(root, label, ownFiles, runtime)) return [];
+      const own = new Set(ownFiles);
       const baseline = baselineCandidates(byArm, label).find((candidate) => {
         const baseFiles = byArm.get(candidate) ?? [];
         const base = new Set(baseFiles);
@@ -94,7 +141,7 @@ export function completedBenchPairs(store: string): { readonly label: string; re
       });
       return baseline === undefined ? [] : [{ label, baseline }];
     })
-    .toSorted((one, other) => one.label.localeCompare(other.label));
+    .toSorted((a, b) => a.label.localeCompare(b.label));
 }
 
 async function scoreDone(values: {
@@ -103,8 +150,7 @@ async function scoreDone(values: {
 }): Promise<void> {
   const named = benchesOf().filter((each) => values.bench === undefined || each.name === values.bench);
   if (values.bench !== undefined && named.length === 0) throw new Misused(`no benchmark ${values.bench}`);
-  const stores = values.store === undefined ? named.map(recordsHere) : [values.store];
-  for (const store of stores) {
+  for (const store of values.store === undefined ? named.map(recordsHere) : [values.store]) {
     for (const { label, baseline } of completedBenchPairs(store)) {
       const table = await runTextOrThrow([
         capturedExecPath,
@@ -129,9 +175,9 @@ async function scoreDone(values: {
 
 function benchesFor(run: string, env: Env, named?: string): Bench[] {
   const pack = packOf(run);
-  const reads = ({ name, packs }: Bench) =>
-    named === undefined ? packs.some((one) => pack === one || pack.startsWith(`${one}-`)) : name === named;
-  return benchesOf(env).filter(reads);
+  return benchesOf(env).filter(({ name, packs }) =>
+    named === undefined ? packs.some((one) => pack === one || pack.startsWith(`${one}-`)) : name === named,
+  );
 }
 
 export function settingsOf(
@@ -160,15 +206,8 @@ const sealed = (from: string, label: string) =>
   `cd ${from} && find ${quoted(label)} ${quoted(`${label}.build.json`)} -type f ! -name .DS_Store -exec ${SUMS} {} + > ${quoted(`${label}.sha256`)} && COPYFILE_DISABLE=1 tar -czf - --no-xattrs --exclude .DS_Store ${quoted(label)} ${quoted(`${label}.build.json`)} ${quoted(`${label}.sha256`)}`;
 
 function opened(trees: string, label: string): string {
-  const tree = `${trees}/${quoted(label)}`;
-  const part = `${trees}/${quoted(`.part-${label}`)}`;
+  const [tree, part] = [`${trees}/${quoted(label)}`, `${trees}/${quoted(`.part-${label}`)}`];
   return `test ! -e ${tree} && mkdir -p ${trees} && rm -rf ${part} && mkdir ${part} && tar -xzf - -C ${part} && (cd ${part} && ${SUMS} -c --quiet ${quoted(`${label}.sha256`)}) && links=$(find ${part} -type l -lname '/*') && { test -z "$links" || { echo "links to absolute paths: $links" >&2; false; }; } && rm ${part}/${quoted(`${label}.sha256`)} && mv ${part}/${quoted(label)} ${tree} && mv ${part}/${quoted(`${label}.build.json`)} ${trees}/ && rmdir ${part}`;
-}
-
-function baselineAsked(asked: string | undefined): "base" | "starter" {
-  if (asked === undefined) return "base";
-  if (asked !== "base" && asked !== "starter") throw new Misused("--baseline takes base or starter");
-  return asked;
 }
 
 export function stepsOf(plan: Plan): Step[] {
@@ -246,7 +285,15 @@ export function heldAs(
   store: ReadonlyMap<string, string>,
   harness: string,
   label: string,
-  { as, modes, programsOf }: HeldAsOptions = {},
+  {
+    as,
+    modes,
+    programsOf,
+  }: {
+    readonly as?: string | undefined;
+    readonly modes?: ReadonlyMap<string, "claude" | "pi"> | undefined;
+    readonly programsOf?: ReadonlyMap<string, string> | undefined;
+  } = {},
 ): { again: string[]; held: string | null; legacy: string[] } {
   const held = store.get(label) ?? null;
   const identity = (one: string, digest: string): string => {
@@ -270,13 +317,13 @@ export function heldAs(
       );
     }
   }
-  const sameHarness =
-    as === undefined
-      ? [...store].filter(([one, digest]) => one !== label && identity(one, digest) === harness)
-      : [];
-  const again = sameHarness.filter(([one]) => isPi(one)).map(([one]) => one);
-  const legacy = sameHarness.filter(([one]) => !isPi(one)).map(([one]) => one);
-  return { again, held, legacy };
+  const same =
+    as === undefined ? [...store].filter(([one, d]) => one !== label && identity(one, d) === harness) : [];
+  return {
+    again: same.filter(([one]) => isPi(one)).map(([one]) => one),
+    held,
+    legacy: same.filter(([one]) => !isPi(one)).map(([one]) => one),
+  };
 }
 
 export function evalOf(
@@ -301,8 +348,7 @@ export async function readEach(reads: readonly (readonly string[])[]): Promise<v
       await bench(words);
       continue;
     }
-    const command = [capturedExecPath, join(import.meta.dir, "cli.ts"), "bench", ...words];
-    const child = capturedSpawn(command, {
+    const child = capturedSpawn([capturedExecPath, join(import.meta.dir, "cli.ts"), "bench", ...words], {
       detached: true,
       stdin: "ignore",
       stdout: "inherit",
@@ -327,9 +373,8 @@ async function exporterOf(run: string): Promise<Pick<Plan, "holder" | "tree" | "
   return { holder, tree: controller.tree, bun: treeBun(controller.bun) };
 }
 
-export function defaultBenchLabel(harness: string): string {
-  return isFullHarness(harness) ? `pi-${shortOf(harness).replace(PROGRAMS_OF, "programs-")}` : "";
-}
+export const defaultBenchLabel = (harness: string): string =>
+  isFullHarness(harness) ? `pi-${shortOf(harness).replace(PROGRAMS_OF, "programs-")}` : "";
 
 async function planOf(
   run: string,
@@ -343,14 +388,14 @@ async function planOf(
     wait: boolean;
   },
 ): Promise<Plan | null> {
-  const baseline = baselineAsked(values.baseline);
-  const env = runtimeProcess.env;
+  const baseline = values.baseline ?? "base";
+  if (baseline !== "base" && baseline !== "starter") throw new Misused("--baseline takes base or starter");
+  const { env } = runtimeProcess;
   const settings = settingsOf(run, env, values.bench);
   const harness =
     values.harness ??
     promoted(logEvents((await (await import("./snapshots.ts")).readAcross(run, "record")).path));
   if (harness === null) throw new Error(`${run} has promoted no harness: there is nothing to read outside`);
-  // A single-letter harness means something only beside `view`, so it needs an explicit `--as` label.
   const label = values.as ?? defaultBenchLabel(harness);
   if (!isSafePathSegment(label)) throw new Misused();
   const said = await runTextOrThrow(shellOn(settings.runner, probed(settings)));
@@ -383,15 +428,16 @@ async function planOf(
       `${run}: ${shortHarness} was read before under legacy claude as ${legacy.join(", ")}; reading natively on pi-durable`,
     );
   }
-  let logins: readonly string[];
-  let why: string;
-  if (values.login === undefined) {
-    const { roomFor } = await import("./keep.ts");
-    const { allowedLogins, asGathered, liveEverywhere } = await import("./logins.ts");
-    ({ logins, why } = await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere())));
-  } else {
-    ({ logins, why } = { logins: [values.login], why: "" });
-  }
+  const { logins, why } =
+    values.login === undefined
+      ? await (async () => {
+          const [{ roomFor }, { allowedLogins, asGathered, liveEverywhere }] = await Promise.all([
+            import("./keep.ts"),
+            import("./logins.ts"),
+          ]);
+          return await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()));
+        })()
+      : { logins: [values.login], why: "" };
   const [login] = logins;
   if (login === undefined) {
     throw new Error(`no login has room${why === "" ? "" : ` (${why})`}; the read stays owed`);
@@ -445,63 +491,16 @@ export async function bench(args: readonly string[]): Promise<void> {
   }
   const plan = await planOf(run, values);
   if (plan === null) return;
-  const { label, held, baseline } = plan;
   console.log(
-    `${run} read outside on ${plan.bench} as ${label} and ${baseline}-${label}, on login ${plan.login}, for ${plan.place} (python3 ${plan.python})${held === null ? "" : `; the store holds ${label} already, rolled as it stands`}`,
+    `${run} read outside on ${plan.bench} as ${plan.label} and ${plan.baseline}-${plan.label}, on login ${plan.login}, for ${plan.place} (python3 ${plan.python})${plan.held === null ? "" : `; the store holds ${plan.label} already, rolled as it stands`}`,
   );
   const steps = stepsOf(plan);
   if (!values.yes) {
     for (const { says } of steps) console.log(`  ${says}`);
-    console.log("nothing started: write the prediction file from this plan, then pass --yes");
-    return;
+    return console.log("nothing started: write the prediction file from this plan, then pass --yes");
   }
   const io = { stdin: "ignore", stdout: "inherit", stderr: "inherit" } as const;
   await walk(steps, async (command) => await capturedSpawn([...command], io).exited);
-}
-
-const BASE_PREFIX = "base-";
-const STARTER_PREFIX = "starter-";
-const BASELINE_PREFIXES = [BASE_PREFIX, STARTER_PREFIX] as const;
-export const JUDGE_DETAILS_FILE = "claude-opus-5-5_judge.json";
-
-export type SolverTier = "bareSolver" | "baseStarter" | "builtSolver";
-
-export interface BenchRecord {
-  readonly arm: string;
-  readonly task: string;
-  readonly label: string;
-  readonly harness: string;
-  readonly runtime: string;
-  readonly tier: SolverTier;
-  readonly points: number;
-  readonly total: number;
-  readonly criteriaPassed: number | null;
-  readonly criteriaTotal: number | null;
-  readonly rubricsPassed: number | null;
-  readonly rubricsTotal: number | null;
-  readonly solveUsd: number;
-  readonly judgeUsd: number;
-  readonly seconds: number;
-  readonly cutCount: number;
-  readonly cutUnknown: boolean;
-  readonly peekedCount: number;
-  readonly delivered: boolean;
-  readonly campaign: string | null;
-  readonly buildOf: string | null;
-}
-
-export interface PairedBenchArm {
-  readonly arm: string;
-  readonly baselineArm: string;
-  readonly builtTier: SolverTier;
-  readonly baselineTier: SolverTier;
-  readonly harness: string;
-  readonly runtime: string;
-  readonly baselineRuntime: string;
-  readonly sharedTasks: readonly string[];
-  readonly droppedBaselineTasks: readonly string[];
-  readonly built: readonly BenchRecord[];
-  readonly baseline: readonly BenchRecord[];
 }
 
 export function solverTierOf(record: Pick<BenchRecord, "arm" | "buildOf">): SolverTier {
@@ -509,28 +508,35 @@ export function solverTierOf(record: Pick<BenchRecord, "arm" | "buildOf">): Solv
   if (
     origin === "base" ||
     record.arm === "base" ||
-    record.arm.startsWith(BASE_PREFIX) ||
+    record.arm.startsWith("base-") ||
     record.arm.startsWith("bare-")
   ) {
     return "bareSolver";
   }
-  if (origin === "starter" || record.arm.startsWith(STARTER_PREFIX)) return "baseStarter";
-  return "builtSolver";
+  return origin === "starter" || record.arm.startsWith("starter-") ? "baseStarter" : "builtSolver";
+}
+
+function sumPairs(
+  pairs: readonly (readonly [number | null, number | null])[],
+): readonly [number | null, number | null] {
+  let [passed, total] = [0, 0];
+  for (const [p, t] of pairs) {
+    if (p === null || t === null) return [null, null];
+    [passed, total] = [passed + p, total + t];
+  }
+  return [passed, total];
 }
 
 export function criteriaFromRubrics(rubrics: unknown): readonly [number | null, number | null] {
   if (!Array.isArray(rubrics)) return [null, null];
-  let passed = 0;
-  let total = 0;
-  for (const entry of rubrics) {
-    const result = asRecord(asRecord(entry)?.result);
-    if (result === null || !isNumber(result.criteria_passed) || !isNumber(result.criteria_count)) {
-      return [null, null];
-    }
-    passed += result.criteria_passed;
-    total += result.criteria_count;
-  }
-  return [passed, total];
+  return sumPairs(
+    rubrics.map((entry) => {
+      const r = asRecord(asRecord(entry)?.result);
+      return r !== null && isNumber(r.criteria_passed) && isNumber(r.criteria_count)
+        ? ([r.criteria_passed, r.criteria_count] as const)
+        : ([null, null] as const);
+    }),
+  );
 }
 
 export function criteriaOfDetails(
@@ -540,43 +546,14 @@ export function criteriaOfDetails(
 ): readonly [number | null, number | null] {
   if (label === "") return [null, null];
   const file = join(datasetDir, task, "eval_result", `eval_${label}`, JUDGE_DETAILS_FILE);
-  if (!existsSync(file)) return [null, null];
-  try {
-    const content = readFileSync(file, "utf8");
-    if (content.trim() === "") return [null, null];
-    const raw = asRecord(capturedJsonParse(content));
-    return criteriaFromRubrics(raw?.rubrics);
-  } catch {
-    return [null, null];
-  }
-}
-
-function sumCriteria(
-  records: readonly Pick<BenchRecord, "criteriaPassed" | "criteriaTotal">[],
-): readonly [number | null, number | null] {
-  let passed = 0;
-  let total = 0;
-  for (const rec of records) {
-    if (rec.criteriaPassed === null || rec.criteriaTotal === null) return [null, null];
-    passed += rec.criteriaPassed;
-    total += rec.criteriaTotal;
-  }
-  return [passed, total];
+  return existsSync(file) ? criteriaFromRubrics(readJsonRecord(file)?.rubrics) : [null, null];
 }
 
 export function formatCriteria(
   records: readonly Pick<BenchRecord, "criteriaPassed" | "criteriaTotal">[],
 ): string {
-  const [passed, total] = sumCriteria(records);
+  const [passed, total] = sumPairs(records.map((r) => [r.criteriaPassed, r.criteriaTotal] as const));
   return passed === null || total === null ? "?/?" : `${String(passed)}/${String(total)}`;
-}
-
-function isBaselineArmName(arm: string): boolean {
-  return BASELINE_PREFIXES.some((prefix) => arm.startsWith(prefix));
-}
-
-function baselineCandidates(byArm: ReadonlyMap<string, readonly unknown[]>, label: string): string[] {
-  return BASELINE_PREFIXES.map((prefix) => `${prefix}${label}`).filter((candidate) => byArm.has(candidate));
 }
 
 export function conditionOf(raw: JsonObject): string {
@@ -584,25 +561,13 @@ export function conditionOf(raw: JsonObject): string {
   return isString(raw.judgeEffort) ? `${runtime}, judged at ${raw.judgeEffort}` : runtime;
 }
 
-function runtimeOfFile(file: string): string | null {
-  try {
-    const raw = asRecord(capturedJsonParse(readFileSync(file, "utf8")));
-    if (raw === null) return null;
-    return conditionOf(raw);
-  } catch {
-    return null;
-  }
-}
-
 export function uniformRuntime(records: readonly Pick<BenchRecord, "runtime">[]): string | null {
-  if (records.length === 0) return null;
   const runtimes = new Set(records.map(({ runtime }) => runtime));
   return runtimes.size === 1 ? (records[0]?.runtime ?? null) : null;
 }
 
 function campaignNameOf(rawOf: string | null): string | null {
-  if (rawOf === null) return null;
-  const trimmed = rawOf.trim().replace(/\/+$/u, "");
+  const trimmed = rawOf?.trim().replace(/\/+$/u, "") ?? "";
   if (trimmed === "" || trimmed === "starter" || trimmed === "base" || trimmed.startsWith("sweep ")) {
     return null;
   }
@@ -615,12 +580,7 @@ export const isCut = (record: Pick<BenchRecord, "cutCount" | "cutUnknown">): boo
   record.cutUnknown || record.cutCount > 0;
 
 function parseBenchRecord(store: string, armDir: string, file: string): BenchRecord | null {
-  let raw: JsonObject | null;
-  try {
-    raw = asRecord(capturedJsonParse(readFileSync(file, "utf8")));
-  } catch {
-    return null;
-  }
+  const raw = readJsonRecord(file);
   if (raw === null || !isString(raw.task) || !isNumber(raw.points) || !isNumber(raw.total)) return null;
   const arm = isString(raw.arm) ? raw.arm : armDir;
   const label = isString(raw.label) ? raw.label : "";
@@ -658,34 +618,31 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
 function judgedFilesByArm(store: string): Map<string, readonly string[]> {
   const root = join(store, "judged");
   if (!existsSync(root)) return new Map();
-  const arms = readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .toSorted();
   return new Map(
-    arms.map((arm) => [
-      arm,
-      readdirSync(join(root, arm))
-        .filter((file) => file.endsWith(".json"))
-        .toSorted(),
-    ]),
+    readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .toSorted()
+      .map((arm) => [
+        arm,
+        readdirSync(join(root, arm))
+          .filter((file) => file.endsWith(".json"))
+          .toSorted(),
+      ]),
   );
 }
 
 export function readJudgedStore(store: string): BenchRecord[] {
   const root = join(store, "judged");
   return [...judgedFilesByArm(store)].flatMap(([arm, files]) =>
-    files.flatMap((file) => {
-      const record = parseBenchRecord(store, arm, join(root, arm, file));
-      return record === null ? [] : [record];
-    }),
+    files.flatMap((file) => parseBenchRecord(store, arm, join(root, arm, file)) ?? []),
   );
 }
 
 export function pairedArmsOf(records: readonly BenchRecord[]): PairedBenchArm[] {
   const byArm = Map.groupBy(records, ({ arm }) => arm);
   const pairs: PairedBenchArm[] = [];
-  for (const [arm, own] of [...byArm.entries()].toSorted(([one], [other]) => one.localeCompare(other))) {
+  for (const [arm, own] of [...byArm.entries()].toSorted(([a], [b]) => a.localeCompare(b))) {
     if (isBaselineArmName(arm) || own.some((rec) => rec.tier !== "builtSolver")) continue;
     const ownRuntime = uniformRuntime(own);
     if (ownRuntime === null) continue;
@@ -693,15 +650,11 @@ export function pairedArmsOf(records: readonly BenchRecord[]): PairedBenchArm[] 
     const candidates: PairedBenchArm[] = [];
     for (const baselineArm of baselineCandidates(byArm, arm)) {
       const baselineAll = byArm.get(baselineArm);
-      if (baselineAll === undefined) continue;
-      const baseRuntime = uniformRuntime(baselineAll);
-      if (baseRuntime === null) continue;
+      const baseRuntime = baselineAll === undefined ? null : uniformRuntime(baselineAll);
+      if (baselineAll === undefined || baseRuntime === null) continue;
       const baselineByTask = new Map(baselineAll.map((rec) => [rec.task, rec]));
       const droppedBaselineTasks = own
-        .filter((rec) => {
-          const base = baselineByTask.get(rec.task);
-          return base !== undefined && !base.delivered;
-        })
+        .filter((rec) => baselineByTask.get(rec.task)?.delivered === false)
         .map((rec) => rec.task)
         .toSorted();
       const sharedTasks = own
@@ -709,16 +662,9 @@ export function pairedArmsOf(records: readonly BenchRecord[]): PairedBenchArm[] 
         .map((rec) => rec.task)
         .toSorted();
       if (sharedTasks.length === 0) continue;
-      const built = sharedTasks.flatMap((task) => {
-        const rec = ownByTask.get(task);
-        return rec === undefined ? [] : [rec];
-      });
-      const baseline = sharedTasks.flatMap((task) => {
-        const rec = baselineByTask.get(task);
-        return rec === undefined ? [] : [rec];
-      });
-      const [lead] = built;
-      const [baselineLead] = baseline;
+      const built = sharedTasks.flatMap((t) => ownByTask.get(t) ?? []);
+      const baseline = sharedTasks.flatMap((t) => baselineByTask.get(t) ?? []);
+      const [lead, baselineLead] = [built[0], baseline[0]];
       if (lead === undefined || baselineLead === undefined) continue;
       candidates.push({
         arm,
@@ -734,17 +680,13 @@ export function pairedArmsOf(records: readonly BenchRecord[]): PairedBenchArm[] 
         baseline,
       });
     }
-    candidates.sort((one, other) => {
-      const oneMatch = one.runtime === one.baselineRuntime ? 1 : 0;
-      const otherMatch = other.runtime === other.baselineRuntime ? 1 : 0;
-      if (otherMatch !== oneMatch) return otherMatch - oneMatch;
-      if (other.sharedTasks.length !== one.sharedTasks.length) {
-        return other.sharedTasks.length - one.sharedTasks.length;
-      }
-      return (other.baselineTier === "bareSolver" ? 1 : 0) - (one.baselineTier === "bareSolver" ? 1 : 0);
-    });
-    const [best] = candidates;
-    if (best !== undefined) pairs.push(best);
+    candidates.sort(
+      (a, b) =>
+        Number(b.runtime === b.baselineRuntime) - Number(a.runtime === a.baselineRuntime) ||
+        b.sharedTasks.length - a.sharedTasks.length ||
+        Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver"),
+    );
+    if (candidates[0] !== undefined) pairs.push(candidates[0]);
   }
   return pairs;
 }

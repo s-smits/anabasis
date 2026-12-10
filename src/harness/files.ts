@@ -56,7 +56,8 @@ interface TaskStrings {
 
 type MetadataMarks = ReadonlyMap<string, { readonly site: string; readonly name: string }>;
 
-const nonblank = (body: string): number => body.split("\n").filter((line) => line.trim() !== "").length;
+export const nonblankLines = (body: string): number =>
+  body.split("\n").filter((line) => line.trim() !== "").length;
 
 function resolved(path: string): string {
   const kept: string[] = [];
@@ -186,8 +187,8 @@ function writtenFiles(state: string) {
     const stat = lstatSync(file);
     if (stat.isSymbolicLink()) continue;
     const text = readFileSync(file, "utf8");
-    if (path === "guide") guide = nonblank(text);
-    else lines += nonblank(text);
+    if (path === "guide") guide = nonblankLines(text);
+    else lines += nonblankLines(text);
     written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
   }
   const size = existsSync(state) ? { guide, files: paths.length, lines } : null;
@@ -248,7 +249,7 @@ export function readHarnessFiles(
     treeFiles,
     size,
     hasSplit: guideEntry !== undefined && kept.length < guideEntry.text.length,
-    keptLines: nonblank(kept),
+    keptLines: nonblankLines(kept),
     keptHostRefs: keptHostRefMatches.length,
     keptHostRefNames,
     keptFormatKeys: keptFormatKeyNames.length,

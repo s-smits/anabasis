@@ -39,6 +39,12 @@ Never claim a harness, model, or patch improved on an in-loop `step` alone. Repo
 2. **External transfer vs `bareSolver`:** native `pi` benchmark (`bun run runs bench --store <dir>` at `$0`; rolling a new read requires approval).
 3. **Deciding factor & worst case:** `decidedBy` (validity vs code objective vs `JUDGE_STEP`), embedded A/A control (`noise`), worst-case tally counting quarantined/unruled tasks against the candidate, and `bun run runs source <name> --holds <fix>` confirming the mechanism ran live.
 
-## Related skills
+## When to combine or hand off
 
-- [promotion-tuner](../promotion-tuner/SKILL.md) · [comparison-review](../comparison-review/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [campaign-mechanics](../campaign-mechanics/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Quick mid-run check of live climb, harness size, and unseen `after` split | [campaign-checkup](../campaign-checkup/SKILL.md) (`table.ts --rows recent,harnesses`, `starter-reads.ts`) |
+| Testing any scoring, draw, or A/A threshold edit off-policy first | [promotion-tuner](../promotion-tuner/SKILL.md) (`replay.ts`, `simulate-scoring.ts`) |
+| Explaining *why* one arm beat another (especially on external `runs bench`) | [comparison-review](../comparison-review/SKILL.md) (sealed split + blind reading) |
+| Auditing an ended/paused run's full causal chain across 6 lanes | [whole-run-investigation](../whole-run-investigation/SKILL.md) → [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
+| Checking admission refusals, log events, or stop counters behind a reading | [campaign-mechanics](../campaign-mechanics/SKILL.md) (`runs view`, `admission.ts`) |

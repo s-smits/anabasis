@@ -9,11 +9,20 @@ import {
   windowsOf,
 } from "#skills/promotion-tuner/scripts/trend.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfNotNull } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
+import { capturedExecPath } from "../src/meta/process.ts";
+import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -75,6 +84,11 @@ function run(over: Partial<Run> & { readonly promoted?: number }): Run {
     aaObjectiveSteps: 0,
     aaLevels: [0.02],
     ending: "budget",
+    logPath: join(home, "run", "log.jsonl"),
+    starterHarness: null,
+    checkpoints: 0,
+    latestHarness: null,
+    promotedHarness: null,
     ...rest,
   };
 }
@@ -369,4 +383,71 @@ it("matches reverted epochs accurately and separates judged runs in setting comp
       { ...second, runs: judgedB === undefined ? [] : [judgedB] },
     ]).left,
   ).toBe(1);
+});
+
+it("tabulates kept harness inventories and log-only check_harness fallbacks via table.ts --rows harnesses", () => {
+  const runsDir = join(home, "harness-table");
+  const digest = "a".repeat(64);
+  const keptDir = join(runsDir, "kept-run", "states", digest);
+  mkdirSync(join(keptDir, "agent"), { recursive: true });
+  mkdirSync(join(keptDir, ".toolchain", "bin"), { recursive: true });
+  mkdirSync(join(keptDir, ".toolchain", "lib"), { recursive: true });
+  mkdirSync(join(keptDir, ".toolchain", "docs"), { recursive: true });
+  writeFileSync(join(keptDir, "agent", "BUILT_AGENTS.md"), "# Guide\nUse stat-scan.\n");
+  const binPath = join(keptDir, ".toolchain", "bin", "stat-scan");
+  writeFileSync(binPath, "#!/bin/sh\necho ok\n");
+  chmodSync(binPath, 0o755);
+  writeFileSync(join(keptDir, ".toolchain", "lib", "core.py"), "def run():\n    return 1\n");
+  writeFileSync(join(keptDir, ".toolchain", "docs", "methods.md"), "# Methods\n");
+  writeLog(runsDir, "kept-run", [
+    { at: "2026-11-26T00:00:00.000Z", kind: "campaign.opened", data: { mode: "fresh" } },
+    { at: "2026-11-26T00:05:00.000Z", kind: "build.checkpoint", data: { session: "b-1", harness: digest } },
+    {
+      at: "2026-11-26T00:08:00.000Z",
+      kind: "comparison.started",
+      data: { session: "g-1", old: "0".repeat(64), fresh: digest, starter: "0".repeat(64) },
+    },
+    {
+      at: "2026-11-26T00:10:00.000Z",
+      kind: "harness.promoted",
+      data: { harness: digest, from: "0".repeat(64) },
+    },
+    {
+      at: "2026-11-26T00:12:00.000Z",
+      kind: "comparison.started",
+      data: { session: "g-2", old: digest, fresh: "0".repeat(64), starter: "0".repeat(64) },
+    },
+  ]);
+  writeLog(runsDir, "remote-log-only", [
+    { at: "2026-11-26T00:00:00.000Z", kind: "campaign.opened", data: { mode: "fresh" } },
+    {
+      at: "2026-11-26T00:06:00.000Z",
+      kind: "build.call",
+      data: {
+        session: "b-1",
+        turn: 5,
+        tool: "check_harness",
+        text: "The harness opens.\nPrograms: aq-check, aq-solve.\nDocs: notes.md.\nGuide: 4 lines.",
+      },
+    },
+  ]);
+  const script = join(REPO, ".claude/skills/promotion-tuner/scripts/table.ts");
+  const out = runSync([
+    capturedExecPath,
+    script,
+    "--rows",
+    "harnesses",
+    "--runs",
+    runsDir,
+    "--since",
+    "2026-11-01",
+    "--format",
+    "tsv",
+  ]);
+  expect(out.exitCode).toBe(0);
+  const text = decodeOutput(out.stdout);
+  expect(text).toContain("kept-run\t");
+  expect(text).toContain("1 (2L)\t1f / 2L\t1 (10 B)\t2L (23 B)\tstat-scan");
+  expect(text).toContain("remote-log-only\t");
+  expect(text).toContain("2 (log)\tlog-only\t1 (log)\t4L\taq-check, aq-solve");
 });

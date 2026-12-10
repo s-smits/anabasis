@@ -34,7 +34,7 @@ export interface SolvePromptContext {
   readonly resources: number;
   readonly files: number;
   readonly programs: readonly string[];
-  readonly docs?: readonly HarnessDoc[] | undefined;
+  readonly docs?: readonly Pick<HarnessDoc, "name" | "path">[] | undefined;
   readonly docsDir?: string | undefined;
   readonly network: NetworkReach;
 }
@@ -81,7 +81,10 @@ export function listedPrograms(programs: readonly string[]): string {
   return listedNames(programs, " on PATH");
 }
 
-export function docsEnvironmentLine(docs: readonly HarnessDoc[], docsDir: string | undefined): string | null {
+export function docsEnvironmentLine(
+  docs: readonly Pick<HarnessDoc, "name" | "path">[],
+  docsDir: string | undefined,
+): string | null {
   if (docs.length === 0 || docsDir === undefined) return null;
   return `Reference docs this harness installed under $ANA_HARNESS_DOCS (${docsDir}; open on demand with read or bash): ${listedNames(docs.map(({ name }) => name))}.`;
 }

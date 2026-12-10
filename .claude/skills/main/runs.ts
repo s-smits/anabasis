@@ -92,6 +92,11 @@ export interface Run {
   readonly aaObjectiveSteps: number;
   readonly aaLevels: readonly number[];
   readonly ending: string;
+  readonly logPath: string;
+  readonly starterHarness: string | null;
+  readonly checkpoints: number;
+  readonly latestHarness: string | null;
+  readonly promotedHarness: string | null;
 }
 
 export interface Asked {
@@ -258,6 +263,29 @@ function cutOf(logged: readonly LogEvent[], { until, age = Infinity }: Cut) {
   return { events, last, moment: Math.min(now, aged) };
 }
 
+function harnessesOf(events: readonly LogEvent[]) {
+  const starter = starterIn(events);
+  const seen = new Set<string>();
+  let latest: string | null = null;
+  for (const { kind, data } of events) {
+    const raw =
+      kind === "build.checkpoint" || kind === "build.finished" || kind === "harness.promoted"
+        ? [data.harness]
+        : kind === "harness.version"
+          ? [data.version]
+          : kind === "comparison.started"
+            ? [data.fresh, data.old]
+            : [];
+    for (const digest of raw) {
+      if (isString(digest) && digest !== "" && digest !== starter) {
+        seen.add(digest);
+        latest = digest;
+      }
+    }
+  }
+  return { starterHarness: starter, checkpoints: seen.size, latestHarness: latest };
+}
+
 function runOf(
   found: Found,
   logged: readonly LogEvent[],
@@ -311,6 +339,7 @@ function runOf(
   const admissible = stamp(firstComparisonDelay(events)?.index ?? -1);
   const ended = endingOf(events);
   const noise = epochs[0]?.falsePromotion;
+  const { starterHarness, checkpoints, latestHarness } = harnessesOf(events);
   return {
     name: found.name,
     host: found.archived ?? "here",
@@ -347,6 +376,11 @@ function runOf(
     aaObjectiveSteps: noise?.byMeasure.objective.errors ?? 0,
     aaLevels: noise?.levels ?? [],
     ending: ended ?? "no ending",
+    logPath: found.path,
+    starterHarness,
+    checkpoints,
+    latestHarness,
+    promotedHarness: promotions.at(-1)?.harness ?? null,
   };
 }
 

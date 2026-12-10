@@ -66,6 +66,12 @@ Before `--merge --tag vX.Y.Z`: (1) `land.ts` mechanically enforces fresh dual-fa
 
 Release notes (`gh release edit vX.Y.Z --notes-file <file>`): 550–800 words — opening sentences (what changed, small vs big release, proof run), `Includes **N PRs from #a to #b**, merged at \`<sha>\`.`, 3–4 subject groups with counts/PRs, and **Validation and limits** (zero host/login/account names). Open every stack status report with PR number/base/head, bodies read (`n of N`), proof status, ETA, armed hooks, and net prod lines for consolidations.
 
-## Related skills
+## When to combine or hand off
 
-- [consolidate-stack](../consolidate-stack/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [repository-practice](../repository-practice/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Folding or shrinking a multi-PR open stack before release | [consolidate-stack](../consolidate-stack/SKILL.md) (`analyze.ts`, `republish.ts`) |
+| Cleaning your working diff (`H1`–`H11`) or rewriting a compartment before push | [simplify](../simplify/SKILL.md) or [commit-r](../commit-r/SKILL.md) |
+| Checking preflight obligations, CI budget, and check placement | [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`, `local-checks.md`) |
+| Verifying dual-family `--proof` runs, unseen `after` reads, and A/A bar before `--merge --tag` | [campaign-checkup](../campaign-checkup/SKILL.md) + [comparison-reading](../comparison-reading/SKILL.md) + [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
+| Exporting "open PRs in md format" for an external review | [oracle-handover](../oracle-handover/SKILL.md) (`open-pulls.ts --diffs`) |

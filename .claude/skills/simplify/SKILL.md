@@ -80,6 +80,12 @@ Remove or update every field, guard, caller, test, `not-slop.tsv`, `comment-ratc
 
 Re-run `git complexity <base> HEAD --per-file`, `bun run runs replay` (on log changes), owning tests, `bun run commit:check`, and `bun run gate`. Lead your report with one sentence on what got simpler + commit SHA, then grouped cuts (`removed` | `folded` | `kept: <sentence>` | `open`), before/after metrics, ledger audit, and any pattern recurring at `>= 3` sites for the lint census.
 
-## Related skills
+## When to combine or hand off
 
-- [commit-r](../commit-r/SKILL.md) · [test-code-alignment](../test-code-alignment/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [repository-practice](../repository-practice/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Escalating `>= 3` interacting patches, implicit state machines, or wrong boundaries | [commit-r](../commit-r/SKILL.md) (full compartment rewrite; skip `/simplify` after squash) |
+| Closing surviving mutants structurally (`H1`/`H3`/`H6`/`H7`) before adding tests | [test-code-alignment](../test-code-alignment/SKILL.md) |
+| Consolidating or shrinking an entire multi-PR open stack | [consolidate-stack](../consolidate-stack/SKILL.md) + [stack-pr](../stack-pr/SKILL.md) |
+| Checking Rule 3 wall parity when simplifying seat or harness files | [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts`) |
+| Checking source policy, doc limits, and preflight before committing | [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`) |

@@ -43,6 +43,11 @@ nohup bun .claude/skills/codex-gpt-swarm/scripts/gpt-sessions.ts \
 
 Drain incrementally with `--drain` (`reports.md` persists if launcher exits); after `gpt_sessions.completed`, inspect `summary.json` (`failureKind`: `spawn` | `rate-limit` | `null`; `--retries` default `1`, max `5`). If every session fails immediately with `rate-limit` and `$0` spend, stop scheduling Codex, state that in one line, and wait for the operator to name the backend instead of switching yourself. For sporadic limits, retry incomplete rows via `--retry <output dir> --max-active 4 --start-interval-ms 5000`.
 
-## Related skills
+## When to combine or hand off
 
-- [whole-run-investigation](../whole-run-investigation/SKILL.md) · [system-audit](../system-audit/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [comparison-review](../comparison-review/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Running Codex WRI lanes or blind diagnosis batches | [whole-run-investigation](../whole-run-investigation/SKILL.md) or [comparison-review](../comparison-review/SKILL.md) |
+| Running multi-lens read-only system audits on Codex | [system-audit](../system-audit/SKILL.md) (`rethink`, `flaws`, `delete`, `fault-tolerance`) |
+| Reviewing consolidated PR groups on Codex before republishing | [consolidate-stack](../consolidate-stack/SKILL.md) + [stack-pr](../stack-pr/SKILL.md) |
+| Checking seat/wall invariants after Codex-reviewed edits | [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts`) |

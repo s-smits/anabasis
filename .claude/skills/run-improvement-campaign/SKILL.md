@@ -84,6 +84,13 @@ Prove every behavioural change via [system-path-simulation](../system-path-simul
 
 After passing simulation: run `bun run land -- <top> --sanitize`, dry-run `runs fresh <pack> --ablation --as forkedPR<top>`, write `.ana/wri/predictions/<run>.md`, launch with `--ablation --yes` under operator authority, and arm an event-driven wake (`until.ts` + smart hook). Report Supply plus the four factors (`AGENTS.md` §1) at pass open and close.
 
-## Related skills
+## When to combine or hand off
 
-- [whole-run-investigation](../whole-run-investigation/SKILL.md) · [run-management](../run-management/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [promotion-tuner](../promotion-tuner/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Fast mid-run health, harness-footprint, or stage-transition check before pausing | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `runs view`) |
+| Executing the 6-lane audit + `vetting.md` once an ablation pauses or ends | [whole-run-investigation](../whole-run-investigation/SKILL.md) (`wri2p2.ts open`) |
+| Operating fleet launches, pauses, login rotations, or `runs bench` | [run-management](../run-management/SKILL.md) (`bun run runs fresh --ablation`) |
+| Auditing unseen `after` starter reads and off-policy archive replays before Keep-or-Revert | [comparison-reading](../comparison-reading/SKILL.md) + [promotion-tuner](../promotion-tuner/SKILL.md) |
+| Implementing the 1–2 urgent compartment overhauls cleanly | [commit-r](../commit-r/SKILL.md) → [system-path-simulation](../system-path-simulation/SKILL.md) (pre-ablation proof) |
+| Publishing stacked overhaul PRs or keeping open stacks `<= 12` PRs | [stack-pr](../stack-pr/SKILL.md) + [consolidate-stack](../consolidate-stack/SKILL.md) |

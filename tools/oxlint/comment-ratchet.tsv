@@ -36,7 +36,6 @@ packages/ui/src/views/controls.tsx	1
 packages/ui/src/views/drill.tsx	11
 packages/ui/src/views/file-inspector.tsx	4
 packages/ui/src/views/format.ts	5
-packages/ui/src/views/harness-parts.tsx	2
 packages/ui/src/views/held.ts	3
 packages/ui/src/views/inspector.tsx	11
 packages/ui/src/views/late.ts	2

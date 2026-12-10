@@ -55,6 +55,12 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
    List `--head` bottom-to-top through the highest moved PR, rebase mid-stack side PRs separately (`stackHolding` walks one chain), resume interrupted runs via `.git/ana-republish.json` (`--resume`), and verify `gh api repos/{owner}/{repo}/stacks` shows one clean native stack (`gh stack link <bottom> ... <top>` if needed). Fold fixes into an earlier PR only when no live run is pinned to its head.
 5. Re-prove with `bun run land -- <top> --sanitize` (dispatch `ci.yml` `linux` job if `src/sandbox/linux-bwrap.ts` changed) and report PR reduction, net prod lines vs `origin/main` and pre-consolidation top, per-group complexity, bodies read, invalidated passes, and open operator decisions.
 
-## Related skills
+## When to combine or hand off
 
-- [stack-pr](../stack-pr/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [test-code-alignment](../test-code-alignment/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Branching, pushing, restacking, or landing the consolidated stack | [stack-pr](../stack-pr/SKILL.md) (`republish.ts`, `land --sanitize`, release notes) |
+| Applying `H1`–`H11` cuts and complexity measurements inside Mode B groups | [simplify](../simplify/SKILL.md) (`stack-complexity.py`, `not-slop`, `ratchet.ts`) |
+| Rewriting a high-churn or multi-patch compartment cleanly from scratch | [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) (step 8) |
+| Keeping open stacks `<= 12` PRs with `1–2` disjoint overhauls per ablation | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
+| Running parallel Codex per-group reviews when operator names Codex | [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) |

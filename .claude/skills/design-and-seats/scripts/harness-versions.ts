@@ -3,7 +3,9 @@ import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { short } from "#src/campaign/move.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
+import { nonblankLines } from "#src/harness/files.ts";
 import { openHarness, pathsUnder, treeContent } from "#src/harness/open.ts";
+import { formatHarnessInventory, type HarnessInventory, harnessInventory } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { type LogEvent, read } from "#src/kernel/log.ts";
 import {
@@ -61,6 +63,7 @@ interface Parts {
   readonly tools: readonly string[];
   readonly module: number;
   readonly toolTree: { readonly files: number; readonly bytes: number; readonly linked: boolean } | null;
+  readonly inventory: HarnessInventory | null;
   readonly other: readonly string[];
 }
 export interface Version {
@@ -105,30 +108,21 @@ async function starterDigest(): Promise<string> {
 
 async function partsOf(dir: string): Promise<Parts> {
   const spec = asRecord(capturedJsonParse((await own(dir, TOOLS_SPEC_FILE)) ?? "null"));
-  const tree = join(dir, TOOL_TREE);
-  const real = existsSync(tree) ? realpathSync(tree) : null;
-  const files =
-    real === null
-      ? []
-      : pathsUnder(real).filter((p) => !BYTECODE.test(p) && lstatSync(join(real, p)).isFile());
-  const guide = await own(dir, GUIDE);
+  const inv = harnessInventory(dir);
   const rows = Array.isArray(spec?.tools) ? spec.tools : [];
   return {
-    guide: guide === null ? null : lines(guide).length,
+    guide: inv?.guideLines ?? null,
     presets: Array.isArray(spec?.presets) ? spec.presets.filter(isString) : [],
     tools: rows.flatMap((row) => {
       const name = asRecord(row)?.name;
       return isString(name) ? [name] : [];
     }),
-    module: lines(await own(dir, GENERATED_TOOLS_FILE)).length,
+    module: nonblankLines((await own(dir, GENERATED_TOOLS_FILE)) ?? ""),
     toolTree:
-      real === null
+      inv === null || (inv.treeFiles === 0 && !inv.linked && !existsSync(join(dir, TOOL_TREE)))
         ? null
-        : {
-            files: files.length,
-            bytes: files.reduce((s, p) => s + lstatSync(join(real, p)).size, 0),
-            linked: lstatSync(tree).isSymbolicLink(),
-          },
+        : { files: inv.treeFiles, bytes: inv.treeBytes, linked: inv.linked },
+    inventory: inv,
     other: pathsUnder(dir).filter(
       (p) =>
         !PARTS.has(p) &&
@@ -322,7 +316,7 @@ const printed = (v: Version): string[] => {
     ...(parts === null
       ? []
       : [
-          `  parts: guide ${parts.guide === null ? "none" : `${parts.guide} lines`}; presets ${parts.presets.join(", ") || "none"}; ${parts.tools.length} tools of its own; tools.ts ${parts.module} lines; ${TOOL_TREE} ${tree ? `${tree.files} files, ${Math.round(tree.bytes / 1024)} KiB${tree.linked ? ", a link" : ""}` : "none"}${parts.other.length === 0 ? "" : `; other ${parts.other.join(", ")}`}`,
+          `  parts: ${parts.inventory === null ? `guide ${parts.guide === null ? "none" : `${parts.guide} lines`}` : formatHarnessInventory(parts.inventory)}; presets ${parts.presets.join(", ") || "none"}${parts.tools.length === 0 ? "" : `; ${parts.tools.length} tools of its own`}${parts.module === 0 ? "" : `; tools.ts ${parts.module} lines`}; ${TOOL_TREE} ${tree ? `${tree.files} files, ${Math.round(tree.bytes / 1024)} KiB${tree.linked ? ", a link" : ""}` : "none"}${parts.other.length === 0 ? "" : `; other ${parts.other.join(", ")}`}`,
         ]),
     ...v.sessions.map((l) => `  session ${l}`),
     ...v.compared.map((l) => `  comparison ${l}`),

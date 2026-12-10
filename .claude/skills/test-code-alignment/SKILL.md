@@ -87,6 +87,12 @@ For whole-tree cross-OS sweeps, collect `--save-lcov` on macOS and Linux and pas
 - **Placement:** `spread` fans mutants across `checkPlaces` / `fleetPlaces` + `--local N`; each place runs unmutated baseline first (`null` on failing baseline, short-circuiting immediately on `"elsewhere"` / `NO_VERDICT`). Verify slots loaded within the first minutes (`stderr` shows skipped places). `nightly.ts` advances `done.json` only at zero `unread`; exit `3` signals open survivors/untested diffs.
 - **Processes & copies:** each mutant runs in its own reaped process group (give test children `stdio: "ignore"` and stop them inside the test, since `--bail` skips `afterAll`; never kill by pattern). Initialise `<copy>` as git repo for git/`treeFault` tests, lower multi-minute timeouts on `<copy>`, and use `cp -cRp` clones for filesystem-mutating code.
 
-## Related skills
+## When to combine or hand off
 
-- [commit-r](../commit-r/SKILL.md) · [simplify](../simplify/SKILL.md) · [promotion-tuner](../promotion-tuner/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [repository-practice](../repository-practice/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Dense survivor cluster (`>= 5` in one fn / `>= 10` in one file) or repeated shapes | [commit-r](../commit-r/SKILL.md) (rewrite owner before adding tests) |
+| Closing single survivors or 0-hit dead branches structurally (`H1`/`H3`/`H6`/`H7`) | [simplify](../simplify/SKILL.md) |
+| Checking reachability or precedence of decision-table `swap rows` survivors | [promotion-tuner](../promotion-tuner/SKILL.md) |
+| Proving a behavioural change alongside mutation checks before live spend | [system-path-simulation](../system-path-simulation/SKILL.md) |
+| Running full preflight, policy, and gate verification after closing survivors | [repository-practice](../repository-practice/SKILL.md) |

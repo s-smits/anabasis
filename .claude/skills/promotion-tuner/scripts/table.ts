@@ -2,6 +2,10 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { formatOf, MISSING, money, printed } from "#skills/main/print.ts";
 import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
+import { formatBytes, latestHarnessInventory } from "#src/harness/programs.ts";
+import { eachEvent } from "#src/kernel/log.ts";
+import { isString } from "#src/meta/json-shape.ts";
+import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { mean } from "#src/meta/tally.ts";
 import { MEASURES, valued } from "./trend.ts";
@@ -10,7 +14,7 @@ const SINCE = "2026-10-01";
 const LAST = 20;
 const USAGE = `usage:
   bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/table.ts
-    [--since <date>] [--name <part of a campaign>]... [--rows recent|runs|promotions|cost|releases]
+    [--since <date>] [--name <part of a campaign>]... [--rows recent|runs|promotions|cost|releases|harnesses]
     [--last <n>]
     [--has <text>]... [--holds <commit>]... [--format md|tsv] [--runs <dir>]
 
@@ -18,7 +22,8 @@ const USAGE = `usage:
 --name    these campaigns only, matched by part of the name (repeatable)
 --rows    recent (default): live runs and the latest finished runs that promoted; runs: one row a
           run; promotions: one row a promotion; cost: one row a run, its dollars repriced on one meter;
-          releases: one row a release the runs launched after, its A/As pooled against the honesty bar
+          releases: one row a release the runs launched after, its A/As pooled against the honesty bar;
+          harnesses: one row a run, its latest kept harness's programs, lib lines, docs and guide size
 --last    how many finished runs recent lists, ${String(LAST)} by default
 --has     only runs whose every launch ran with code that holds this text (repeatable)
 --holds   only runs whose every launch holds this commit (repeatable)
@@ -37,7 +42,7 @@ const OPTIONS = {
 const ACTIVE = "active h";
 const UNLOADED = "unloaded h";
 const FIRST_PROMOTION = "1st promotion h";
-const ROW_MODES = ["recent", "runs", "promotions", "cost", "releases"] as const;
+const ROW_MODES = ["recent", "runs", "promotions", "cost", "releases", "harnesses"] as const;
 const HONESTY = [MEASURES.aa, MEASURES.aaValidity, MEASURES.aaObjective];
 const COUNTED = [
   MEASURES.perComparison,
@@ -108,6 +113,21 @@ const PROMOTION_HEAD = [
   "comparisons",
   "won-lost-tied",
 ];
+const HARNESS_HEAD = [
+  "run",
+  "setting",
+  "state",
+  "ckpts",
+  "promos",
+  "bin",
+  "lib (f/L)",
+  "docs",
+  "guide",
+  "programs",
+];
+const HARNESS_PROGRAMS_RE = /^Programs:\s*(.+)\.$/mu;
+const HARNESS_DOCS_RE = /^Docs:\s*(.+)\.$/mu;
+const HARNESS_GUIDE_RE = /^Guide:\s*(\d+)\s+lines?\b/mu;
 const CAVEAT = [
   "A rung is a promotion after set-up (the first promotion), which takes longer and is read apart; a live run is listed whatever it has promoted.",
   "Hours are on the log's own clock; active hours subtract every recorded wait (provider, network, load).",
@@ -116,6 +136,8 @@ const CAVEAT = [
 ];
 const REPRICED =
   "Repriced: every recorded turn at today's list prices through today's seat meter, the one measure every run shares; it leaves out a backend's excess over its turns (compactions, retries), which only runs from #563 on record, so repriced/recorded just under 1 on a newer run is that excess.";
+const HARNESS_NOTE =
+  "Harnesses: bin and lib count authored nonblank lines only (excluding installed packages, bytecode and binaries); (log) means states/ was not fetched locally and counts came from the latest check_harness call.";
 
 const tenths = (value: number | null | undefined): string =>
   value === null || value === undefined ? MISSING : value.toFixed(1);
@@ -212,6 +234,80 @@ const costRows = (runs: readonly Run[]) =>
     per(run.repriced, run.confirmed),
   ]);
 
+function logCheckHarness(logPath: string) {
+  let latest: string | null = null;
+  eachEvent(logPath, ({ kind, data }) => {
+    if (kind === "build.call" && data.tool === "check_harness" && isString(data.text)) {
+      latest = data.text;
+    }
+  });
+  if (latest === null) return null;
+  const splitList = (raw: string | undefined): string[] =>
+    raw === undefined || raw.trim() === "none"
+      ? []
+      : raw
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+  const programs = splitList(HARNESS_PROGRAMS_RE.exec(latest)?.[1]);
+  const docs = splitList(HARNESS_DOCS_RE.exec(latest)?.[1]);
+  const guideMatch = HARNESS_GUIDE_RE.exec(latest)?.[1];
+  return { programs, docs, guideLines: guideMatch === undefined ? null : Number(guideMatch) };
+}
+
+function harnessRows(runs: readonly Run[]): string[][] {
+  return runs.map((run) => {
+    const state = run.live ? "live" : run.ending;
+    const found = latestHarnessInventory(
+      join(dirname(run.logPath), "states"),
+      [run.latestHarness, run.promotedHarness],
+      run.starterHarness,
+    );
+    if (found !== null) {
+      const { inventory: inv } = found;
+      return [
+        run.name,
+        run.setting,
+        state,
+        String(run.checkpoints),
+        String(run.promotions.length),
+        inv.programs.length === 0 ? "0" : `${String(inv.programs.length)} (${String(inv.binLines)}L)`,
+        inv.libFiles === 0 ? MISSING : `${String(inv.libFiles)}f / ${String(inv.libLines)}L`,
+        inv.docs.length === 0 ? "0" : `${String(inv.docs.length)} (${formatBytes(inv.docBytes)})`,
+        inv.guideLines === null ? "none" : `${String(inv.guideLines)}L (${formatBytes(inv.guideBytes)})`,
+        inv.programs.join(", ") || MISSING,
+      ];
+    }
+    const logged = logCheckHarness(run.logPath);
+    if (logged !== null) {
+      return [
+        run.name,
+        run.setting,
+        state,
+        String(run.checkpoints),
+        String(run.promotions.length),
+        `${String(logged.programs.length)} (log)`,
+        "log-only",
+        logged.docs.length === 0 ? "0" : `${String(logged.docs.length)} (log)`,
+        logged.guideLines === null ? "none" : `${String(logged.guideLines)}L`,
+        logged.programs.join(", ") || MISSING,
+      ];
+    }
+    return [
+      run.name,
+      run.setting,
+      state,
+      String(run.checkpoints),
+      String(run.promotions.length),
+      MISSING,
+      MISSING,
+      MISSING,
+      MISSING,
+      MISSING,
+    ];
+  });
+}
+
 async function main(args: CommandArgs): Promise<number> {
   const format = formatOf(args);
   const rows = args.value("rows") ?? "recent";
@@ -244,6 +340,7 @@ async function main(args: CommandArgs): Promise<number> {
     promotions: () => printed(PROMOTION_HEAD, promotionRows(runs), format),
     cost: () => printed(COST_HEAD, costRows(runs), format),
     releases: () => printed(RELEASE_HEAD, releaseRows(runs), format),
+    harnesses: () => printed(HARNESS_HEAD, harnessRows(newest(runs)), format),
   } satisfies Record<(typeof ROW_MODES)[number], () => string>;
   console.log(tables[rowMode]());
   if (format === "tsv") return 0;
@@ -251,7 +348,11 @@ async function main(args: CommandArgs): Promise<number> {
   const only = has.length + holds.length > 0 ? `, only runs with ${[...has, ...holds].join(", ")}` : "";
   const promotions = runs.reduce((sum, run) => sum + run.promotions.length, 0);
   console.log(`\n${String(runs.length)} campaigns, ${String(promotions)} promotions, since ${since}${only}.`);
-  console.log([...CAVEAT, ...(rowMode === "cost" ? [REPRICED] : [])].join("\n"));
+  console.log(
+    (rowMode === "harnesses" ? [HARNESS_NOTE] : [...CAVEAT, ...(rowMode === "cost" ? [REPRICED] : [])]).join(
+      "\n",
+    ),
+  );
   if (skipped.length > 0) console.log(`not read (${String(skipped.length)}): ${skipped.join("; ")}`);
   return 0;
 }

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { antigravityAuthStatus, antigravityVendor } from "../src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
 import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
 import {
@@ -52,6 +53,32 @@ describe("the three backends", () => {
     expect(key).toMatchObject({ provider: "claude-api", api: "claude-agent-sdk", cost: login_?.cost });
     if (login_ === undefined || key === undefined) throw new Error("the catalog has no claude-sonnet-5-5");
     expect(compactionMode(key, options)).toBe(compactionMode(login_, options));
+    const geminiApi = catalog.getModel("google", "gemini-4-neon");
+    expect(geminiApi).toMatchObject({ provider: "google", cost: { input: 3, output: 15 } });
+    const agyGemini = catalog.getModel("antigravity", "gemini-4-neon");
+    const agyClaude = catalog.getModel("antigravity", "claude-opus-5-5");
+    expect(agyGemini).toMatchObject({
+      provider: "antigravity",
+      api: "antigravity-cli",
+      cost: geminiApi?.cost,
+    });
+    expect(agyClaude).toMatchObject({
+      provider: "antigravity",
+      api: "antigravity-cli",
+      cost: catalog.getModel("claude", "claude-opus-5-5")?.cost,
+    });
+    if (agyGemini === undefined || agyClaude === undefined) throw new Error("antigravity models missing");
+    expect(compactionMode(agyGemini, options)).toBe("antigravity");
+    expect(antigravityVendor(agyGemini.id)).toBe("google");
+    expect(antigravityVendor(agyClaude.id)).toBe("anthropic");
+    expect(antigravityVendor("other-model")).toBeNull();
+    expect(antigravityAuthStatus("/nonexistent/agy-binary")).toBe("missing");
+    expect(
+      resetOf(
+        "Quota limit reached, resets at 2026-12-17T15:04:53Z",
+        new Date("2026-12-17T10:00:00Z"),
+      )?.toISOString(),
+    ).toBe("2026-12-17T15:04:53.000Z");
   });
 
   it("route a model pinned to one OpenRouter endpoint there alone, at that endpoint's price", () => {
@@ -352,11 +379,13 @@ describe("the three backends", () => {
   });
 });
 
-it("lets durable retry Codex, OpenRouter and the endpoints at the previous attempts and backoff, and leaves Claude alone", () => {
-  for (const provider of ["openai-codex", "openrouter", "deepinfra"]) {
+it("lets durable retry Codex, Google, OpenRouter and the endpoints at the previous attempts and backoff, and leaves Claude and Antigravity alone", () => {
+  for (const provider of ["openai-codex", "google", "openrouter", "deepinfra"]) {
     expect(retryPolicy(provider)).toEqual({ enabled: true, maxRetries: 3, baseDelayMs: 2000 });
   }
-  for (const provider of ["claude", "claude-api", "faux"]) expect(retryPolicy(provider).enabled).toBe(false);
+  for (const provider of ["claude", "claude-api", "antigravity", "faux"]) {
+    expect(retryPolicy(provider).enabled).toBe(false);
+  }
 });
 
 it("classifies Codex auth state without exposing tokens", () => {

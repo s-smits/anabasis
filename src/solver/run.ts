@@ -301,6 +301,7 @@ async function play(
       opening: firstTurn(request.task),
       tools,
       env,
+      toolTree: harness.toolTree,
       trace: { log: request.log, of: "solve" },
       turns,
       most: limits.modelTurns,

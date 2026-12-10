@@ -22,6 +22,8 @@ import {
   type UsageState,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { servedByAntigravity } from "./backends/antigravity-auth.ts";
+import { antigravityOptionsOf, runAntigravitySeat } from "./backends/antigravity.ts";
 import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow } from "./backends/claude.ts";
 import { retryPolicy } from "./backends/models.ts";
 import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
@@ -51,6 +53,7 @@ export interface AgentSpec {
   readonly opening: string;
   readonly tools: readonly AgentTool[];
   readonly env?: ExecutionEnv;
+  readonly toolTree?: string | null | undefined;
   readonly trace?: { readonly log: string; readonly of: SeatKind; readonly as?: () => string };
   readonly before?: () => void | Promise<void>;
   readonly turns: AssistantMessage[];
@@ -158,6 +161,7 @@ function steerSender(
 }
 
 export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
+  if (servedByAntigravity(seat.model.provider)) return runAntigravity(seat);
   const home = seat.home ?? hostScratch("claude-cli-seat-");
   const meter = seatMeter(seat.model);
   const stops = seat.stops.filter((stop) => stop !== undefined);
@@ -269,6 +273,34 @@ export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
         (last?.stopReason === "error" ? (last.errorMessage ?? "the provider failed the turn") : null)),
     spent: meter.spent(seat.turns, ledger ?? (usage === null ? null : durableSpend(usage))),
   };
+}
+
+async function runAntigravity(seat: AgentSpec): Promise<AgentRun> {
+  const home = seat.home ?? hostScratch("claude-cli-seat-");
+  const meter = seatMeter(seat.model);
+  const stops = seat.stops.filter((stop) => stop !== undefined);
+  const done = new AbortController();
+  const shutdown = AbortSignal.any([...stops, done.signal]);
+  const models = seat.models(home, shutdown, seat.cwd, seat.id);
+  meter.catalogue(models);
+  const sink =
+    seat.trace === undefined
+      ? undefined
+      : traceSink(seat.trace.log, seat.trace.of, seat.trace.as ?? seat.id, () => seat.turns.length);
+  try {
+    return await runAntigravitySeat({
+      seat,
+      workDir: seat.cwd ?? home,
+      shutdown,
+      stops,
+      meter,
+      sink,
+      options: antigravityOptionsOf(models),
+    });
+  } finally {
+    done.abort();
+    if (seat.home === undefined) await releaseRoot(home);
+  }
 }
 
 function sessionHooks(

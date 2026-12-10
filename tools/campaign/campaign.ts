@@ -6,6 +6,7 @@ import {
   type ThinkingLevel,
 } from "@earendil-works/pi-ai";
 import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
+import { antigravityExecutable } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
@@ -122,6 +123,10 @@ export function sweepOptions(
       ...keyIfDefined("cwd", cwd),
       cacheTtl: "5m",
       shutdown,
+    },
+    antigravity: {
+      executable: antigravityExecutable(),
+      webSearch: false,
     },
   };
 }
@@ -504,6 +509,10 @@ export function hostSession(seat: {
           seat.persistDir === undefined || id === undefined ? undefined : { dir: seat.persistDir, seat: id },
         ),
         ...keyIfDefined("fork", seat.fork),
+      },
+      antigravity: {
+        executable: antigravityExecutable(),
+        webSearch: seat.webSearch,
       },
     });
 }

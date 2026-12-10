@@ -1,3 +1,7 @@
+import {
+  type AntigravityAuthState,
+  antigravityAuthStatus,
+} from "../../src/agent/backends/antigravity-auth.ts";
 import { type CodexAuthState, codexAuthStatus } from "../../src/agent/backends/codex-auth.ts";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "../../src/meta/filesystem.ts";
 import { gitMaybe } from "../../src/meta/git.ts";
@@ -27,7 +31,9 @@ export interface SetupProbe {
   readonly envFile: BinaryStatus;
   readonly claudeOAuth: readonly string[];
   readonly codexAuth: CodexAuthState;
+  readonly antigravityAuth: AntigravityAuthState;
   readonly anthropicApiKey: BinaryStatus;
+  readonly geminiApiKey: BinaryStatus;
   readonly openrouterApiKey: BinaryStatus;
   readonly rg: BinaryStatus;
   readonly python3: BinaryStatus;
@@ -73,6 +79,12 @@ const CODEX_DETAIL = {
   missing: "absent (optional unless using openai-codex/<model>)",
   invalid: "unreadable (run `codex login` if using openai-codex/<model>)",
 } satisfies Record<CodexAuthState, string>;
+const ANTIGRAVITY_DETAIL = {
+  ready: "ready (`agy` signed in)",
+  unauthenticated: "present but not signed in (run `agy` interactively if using antigravity/<model>)",
+  missing: "absent (optional unless using antigravity/<model>)",
+  invalid: "unreadable (verify `agy usage --json` if using antigravity/<model>)",
+} satisfies Record<AntigravityAuthState, string>;
 const USAGE_TEXT = [
   "usage: bun run setup [--apply | --token]",
   "  (default)  check local prerequisites and configured seat credentials without spending",
@@ -147,10 +159,17 @@ export function assessSetup(probe: SetupProbe): SetupReport {
   const depsOk = probe.deps === "ok";
   const hasClaude = probe.claudeOAuth.length > 0;
   const hasCodex = probe.codexAuth === "ready" || probe.codexAuth === "expired";
+  const hasAntigravity = probe.antigravityAuth === "ready";
   const hasAnyCredential =
-    hasClaude || hasCodex || probe.anthropicApiKey === "ok" || probe.openrouterApiKey === "ok";
+    hasClaude ||
+    hasCodex ||
+    hasAntigravity ||
+    probe.anthropicApiKey === "ok" ||
+    probe.geminiApiKey === "ok" ||
+    probe.openrouterApiKey === "ok";
   const apiKeys = [
     ...(probe.anthropicApiKey === "ok" ? ["ANTHROPIC_API_KEY"] : []),
+    ...(probe.geminiApiKey === "ok" ? ["GEMINI_API_KEY"] : []),
     ...(probe.openrouterApiKey === "ok" ? ["OPENROUTER_API_KEY"] : []),
   ];
   const rows: SetupRow[] = [
@@ -189,10 +208,17 @@ export function assessSetup(probe: SetupProbe): SetupReport {
     },
     { component: "Codex login", state: hasCodex ? "ok" : "optional", detail: CODEX_DETAIL[probe.codexAuth] },
     {
+      component: "Antigravity CLI",
+      state: hasAntigravity ? "ok" : "optional",
+      detail: ANTIGRAVITY_DETAIL[probe.antigravityAuth],
+    },
+    {
       component: "API keys",
       state: apiKeys.length > 0 ? "ok" : "optional",
       detail:
-        apiKeys.length > 0 ? `set (${apiKeys.join(", ")})` : "unset (ANTHROPIC_API_KEY, OPENROUTER_API_KEY)",
+        apiKeys.length > 0
+          ? `set (${apiKeys.join(", ")})`
+          : "unset (ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY)",
     },
     {
       component: "Tools",
@@ -288,7 +314,9 @@ async function probeLocal(root: string, wallCheck: "untested" | "passed"): Promi
     envFile: existsSync(join(root, ".env")) ? "ok" : "missing",
     claudeOAuth: hasText(env[CLAUDE_TOKEN]) ? [CLAUDE_TOKEN, ...numbered] : numbered,
     codexAuth: codexAuthStatus(),
+    antigravityAuth: antigravityAuthStatus(),
     anthropicApiKey: hasText(env.ANTHROPIC_API_KEY) ? "ok" : "missing",
+    geminiApiKey: hasText(env.GEMINI_API_KEY) ? "ok" : "missing",
     openrouterApiKey: hasText(env.OPENROUTER_API_KEY) ? "ok" : "missing",
     rg: Bun.which("rg") === null ? "missing" : "ok",
     python3: Bun.which("python3") === null ? "missing" : "ok",

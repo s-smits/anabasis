@@ -13,12 +13,15 @@ import {
   type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { hasText } from "../../meta/text.ts";
+import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
+import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
   CLAUDE_API_PROVIDER,
   type ClaudeOptions,
@@ -32,6 +35,8 @@ import { durableCompactionMode } from "./compaction.ts";
 import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";
 
 export const CODEX = "openai-codex";
+const GOOGLE = "google";
+export const ANTIGRAVITY = ANTIGRAVITY_PROVIDER;
 const LOCAL = "local";
 const DEFAULT_LOCAL_MODEL = "inkling-2-mini";
 const LOCAL_CONTEXT_WINDOW = 131_072;
@@ -62,6 +67,7 @@ const ENDPOINTS: readonly {
 
 export interface BackendOptions {
   readonly claude: ClaudeOptions;
+  readonly antigravity?: AntigravityOptions | undefined;
 }
 
 const codexLogin: CredentialStore = {
@@ -105,12 +111,14 @@ export function backends(options: BackendOptions): MutableModels {
         request,
       ),
   });
+  models.setProvider(googleProvider());
   models.setProvider(openrouter());
   for (const each of ENDPOINTS) models.setProvider(endpoint(each));
   const local = localProvider();
   if (local !== undefined) models.setProvider(local);
   models.setProvider(claudeProvider(options.claude));
   models.setProvider(claudeProvider(options.claude, CLAUDE_API_PROVIDER));
+  models.setProvider(antigravityProvider(options.antigravity));
   return models;
 }
 
@@ -198,6 +206,7 @@ function codexStream(
 export function retryPolicy(provider: string): ConversationRetryPolicy {
   const enabled =
     provider === CODEX ||
+    provider === GOOGLE ||
     provider === "openrouter" ||
     provider === LOCAL ||
     ENDPOINTS.some(({ id }) => id === provider);
@@ -293,7 +302,7 @@ export function compactionMode(
   model: Pick<Model<Api>, "provider" | "id" | "contextWindow">,
   options: BackendOptions,
 ): string {
-  return servedByClaude(model.provider)
-    ? claudeCompactionMode(options.claude.compaction, model.id)
-    : durableCompactionMode(model);
+  if (servedByClaude(model.provider)) return claudeCompactionMode(options.claude.compaction, model.id);
+  if (servedByAntigravity(model.provider)) return "antigravity";
+  return durableCompactionMode(model);
 }

@@ -26,6 +26,7 @@ import { basename, dirname, join } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hasText } from "../meta/text.ts";
+import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "../agent/backends/claude.ts";
 import { webSearchTool } from "../tools/web-search.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
@@ -363,7 +364,9 @@ function builderTools(
   const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
   return [
     ...baseTools,
-    ...(!servedByClaude(bench.request.model.provider) && hasText(tavilyKey)
+    ...(!servedByClaude(bench.request.model.provider) &&
+    !servedByAntigravity(bench.request.model.provider) &&
+    hasText(tavilyKey)
       ? [webSearchTool(tavilyKey)]
       : []),
     practiceTool(bench),

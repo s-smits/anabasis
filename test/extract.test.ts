@@ -167,8 +167,14 @@ describe("the offline file extractor", () => {
       "trailer << /Root 1 0 R >>",
       "%%EOF",
     ].join("\n");
-    const okPdf = extract({ path: "ok.pdf", base64: Buffer.from(validPdf).toString("base64") });
-    expect([okPdf.kind, okPdf.fault, okPdf.text.trim()]).toEqual(["pdf", null, "Hello PDF"]);
+    const okFile: AnswerFile = { path: "ok.pdf", base64: Buffer.from(validPdf).toString("base64") };
+    const okPdf = extract(okFile);
+    if (okPdf.hostFault === undefined) {
+      expect([okPdf.kind, okPdf.fault, okPdf.text.trim()]).toEqual(["pdf", null, "Hello PDF"]);
+    } else {
+      expect([okPdf.kind, okPdf.text, okPdf.fault]).toEqual(["pdf", "", okPdf.hostFault]);
+    }
+    expect(deliverableAnomalies(okFile)).toEqual([]);
   });
 
   it("heads a reading with its size, words and prose-to-numeric ratio, its formulas and any fault", () => {

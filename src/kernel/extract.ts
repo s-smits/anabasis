@@ -60,13 +60,13 @@ const isSqlite = (bytes: Buffer): boolean =>
 
 const lastLine = (text: string): string => text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
 
-function throwHostExit(
+function hostExitFault(
   tool: string,
   ran: { readonly exitCode: number | null; readonly signal: string | null },
-): void {
-  if (ran.exitCode !== null) return;
+): string | null {
+  if (ran.exitCode !== null) return null;
   const why = ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`;
-  throw new HostExtractorError(`${tool} ${why}`);
+  return `${tool} ${why}`;
 }
 
 function pyExtract(
@@ -89,7 +89,8 @@ function pyExtract(
     throw new HostExtractorError(`python3 extractor exceeded ${String(ran.cappedAt)} bytes of output`);
   }
   if (ran.exitCode !== 0) {
-    throwHostExit("python3", ran);
+    const host = hostExitFault("python3", ran);
+    if (host !== null) throw new HostExtractorError(host);
     throw new Error(lastLine(decodeOutput(ran.stderr)) || `python3 extractor exited ${String(ran.exitCode)}`);
   }
   return parseJsonAs<Pick<Extracted, "text" | "formulas">>(decodeOutput(ran.stdout));
@@ -114,13 +115,14 @@ function notebookOf(text: string): string {
     .join("\n\n");
 }
 
-function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault"> {
+function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault" | "hostFault"> {
   const ran = runSync([toolBin("pdftotext"), "-q", "-layout", "fd://0", "-"], {
     input: bytes,
     timeout: EXTRACT.pdfMs,
   });
   if (ran.exitCode === 0) return { text: decodeOutput(ran.stdout), fault: null };
-  throwHostExit("pdftotext", ran);
+  const host = hostExitFault("pdftotext", ran);
+  if (host !== null) return { text: "", fault: host, hostFault: host };
   return { text: "", fault: `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}` };
 }
 

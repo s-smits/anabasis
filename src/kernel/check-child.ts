@@ -1,6 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import { mkdtempSync, rmSync, writeFileSync, writeSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, lockJsonGlobals, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isBoolean, isFunction, isNumber, typeName, unitScore } from "../meta/json-shape.ts";
+import {
+  asRecord,
+  isBoolean,
+  isFunction,
+  isNumber,
+  isString,
+  typeName,
+  unitScore,
+} from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
@@ -18,6 +27,7 @@ export interface CheckInput {
 
 export interface CellInput {
   readonly program: string;
+  readonly sentinel: string;
   readonly tools: Readonly<Record<string, string>>;
   readonly toolCeilingMs: number;
   readonly checkMs: number;
@@ -31,7 +41,7 @@ export interface CellInput {
 
 type Undecided = { readonly nonResult: string } | { readonly faulty: string };
 type RunKind = "check" | "objective" | "score";
-export type CheckResult = { readonly passed: boolean } | Undecided;
+export type CheckResult = { readonly passed: boolean; readonly detail?: string } | Undecided;
 type Measure = { readonly value: number; readonly scores?: Readonly<Record<string, number>> } | Undecided;
 
 export interface CellResult {
@@ -58,10 +68,11 @@ interface CheckRuntime {
   readonly tools: { run: (call: ToolCall) => Promise<ToolRun> };
 }
 
+type CheckReturn = boolean | { readonly pass: boolean; readonly detail?: string } | number;
 type CheckFn = (
   request: EvaluationRequest & { runtime?: CheckRuntime },
   runtime?: CheckRuntime,
-) => boolean | number | Promise<boolean | number>;
+) => CheckReturn | Promise<CheckReturn>;
 
 interface Port {
   readonly check: CheckInput;
@@ -75,6 +86,11 @@ const SHELL_COULD_NOT_RUN = new Set<number>([126, 127]);
 const SHELL_LAUNCH_FAILURE =
   /^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)/;
 const PYTHON_START_FAILURE = /^Fatal Python error: init/m;
+const DETAIL_WIRE_MAX_CHARS = 2000;
+const emitStdout = writeSync;
+const exitProcess = runtimeProcess.exit.bind(runtimeProcess);
+const utf8Encoder = new TextEncoder();
+const encodeUtf8 = utf8Encoder.encode.bind(utf8Encoder);
 
 let seq = 0;
 let slots = 0;
@@ -101,6 +117,17 @@ function programNeverRan(exitCode: number, stdout: string, stderr: string): bool
   return SHELL_COULD_NOT_RUN.has(exitCode) && SHELL_LAUNCH_FAILURE.test(tail.split("\n").at(-1) ?? "");
 }
 
+function parseCheckOutcome(returned: unknown): CheckResult {
+  if (isBoolean(returned)) return { passed: returned };
+  const rec = asRecord(returned);
+  if (rec !== null && isBoolean(rec.pass)) {
+    const rawDetail = isString(rec.detail) ? rec.detail.trim() : "";
+    const detail = rawDetail === "" ? undefined : rawDetail.slice(0, DETAIL_WIRE_MAX_CHARS);
+    return { passed: rec.pass, ...keyIfDefined("detail", detail) };
+  }
+  return { faulty: `the check returned ${typeName(returned)}` };
+}
+
 async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<ToolRun> {
   const lapse = (kind: string, message: string): ToolRun => {
     port.lapses.push(message);
@@ -119,9 +146,19 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
   if (call.timeoutMs !== undefined && !Number.isFinite(call.timeoutMs)) {
     throw new Error(`check ${port.check.checkId} passed a non-finite tool timeoutMs`);
   }
+  const emptyArray = Array.isArray(call.files) && call.files.length === 0;
+  const files = call.files === undefined || emptyArray ? {} : asRecord(call.files);
+  if (files === null) {
+    throw new Error(
+      `check ${port.check.checkId} passed tool files as ${typeName(call.files)}; pass an object { [filename]: text }`,
+    );
+  }
   const folder = mkdtempSync(join(runtimeProcess.cwd(), "tool-"));
-  for (const [name, text] of Object.entries(call.files ?? {})) {
+  for (const [name, text] of Object.entries(files)) {
     if (!isSafePathSegment(name)) throw new Error(`check ${port.check.checkId} names a tool file ${name}`);
+    if (!isString(text)) {
+      throw new Error(`check ${port.check.checkId} passed non-string content for tool file ${name}`);
+    }
     writeFileSync(join(folder, name), text);
   }
   const child = capturedSpawn({
@@ -205,11 +242,7 @@ async function runTarget(
     }
     if (port.lapses.length > 0) return { nonResult: port.lapses.join("; ") };
     if (threw !== null) return { faulty: `${named} threw: ${threw}` };
-    if (kind === "check") {
-      return isBoolean(returned)
-        ? { passed: returned }
-        : { faulty: `the check returned ${typeName(returned)}` };
-    }
+    if (kind === "check") return parseCheckOutcome(returned);
     const unit = kind === "score" || cell.objectiveScale === "unit";
     if (isNumber(returned) && Number.isFinite(returned)) {
       const value = unit ? unitScore(returned) : returned === 0 ? 0 : returned;
@@ -272,5 +305,8 @@ if (valid && cell.objective !== null) {
 }
 
 const written: CellResult = { results, measured };
-writeFileSync("result.json", capturedJsonStringify(written));
-runtimeProcess.exit(0);
+const payload = encodeUtf8(`\n${cell.sentinel}\n${capturedJsonStringify(written)}\n`);
+for (let offset = 0; offset < payload.length; ) {
+  offset += emitStdout(1, payload, offset, payload.length - offset);
+}
+exitProcess(0);

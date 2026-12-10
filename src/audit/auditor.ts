@@ -8,7 +8,7 @@ import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer
 import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
-import { priceKey, type Spent } from "../kernel/meter.ts";
+import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
 import { labelsIn, ranUnder, rulingsOf, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
 import {
   applicableTruthChecks,
@@ -20,10 +20,11 @@ import {
   type Verifier,
 } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
+import { clockText } from "../meta/clock.ts";
 import { resolveJsonPath } from "../meta/json-evidence.ts";
 import { isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
-import { ending, text, tool } from "../tools/answer.ts";
+import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExamWall } from "../tools/command.ts";
 import {
   conclusive,
@@ -64,6 +65,7 @@ export interface AuditFinding {
   readonly field: string | null;
   readonly reason: string;
   readonly probes: readonly number[];
+  readonly environmentNotes?: readonly string[];
 }
 
 interface Refusing {
@@ -105,6 +107,7 @@ const RULING_PARAMETERS = Type.Object({
   ),
   reason: Type.String({ minLength: 1 }),
   probes: Type.Array(Type.Number(), { description: "Probe numbers supporting the ruling; [] for none." }),
+  environment_notes: ENVIRONMENT_NOTES,
 });
 
 export function loggedVerdict(events: readonly LogEvent[], solve: string, log: string): LoggedVerdict | null {
@@ -142,6 +145,14 @@ function hostRuling(verdict: LoggedVerdict, replay: Verdict | null): AuditFindin
       );
 }
 
+const isDirectFinding = (data: LogEvent["data"]): boolean =>
+  !isString(data.reusedFrom) && data.walled !== true && !isString(data.error);
+
+function afterCheckerRead(events: readonly LogEvent[]) {
+  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
+  return { since, scoped: events.slice(since + 1) };
+}
+
 function priorReuseMatch(
   data: LogEvent["data"],
   ruled: string | null | undefined,
@@ -149,7 +160,7 @@ function priorReuseMatch(
   blocking: readonly string[],
   blockingKey: string,
 ): { readonly ruling: "check-defect" | "unclear"; readonly check: string | null } | null {
-  if (isString(data.reusedFrom) || data.walled === true || isString(data.error)) return null;
+  if (!isDirectFinding(data)) return null;
   if (ruled === "check-defect" && isString(data.check) && blocking.includes(data.check)) {
     return { ruling: "check-defect", check: data.check };
   }
@@ -169,8 +180,7 @@ function reusedRuling(
   taskId: string,
   blocking: readonly string[],
 ): { readonly finding: AuditFinding; readonly from: string } | null {
-  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  const scoped = since === -1 ? events : events.slice(since + 1);
+  const { since, scoped } = afterCheckerRead(events);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
@@ -223,12 +233,7 @@ function reusedRuling(
     const priorComp = match?.start.comparison;
     if (match === null || !isString(priorComp)) continue;
     const ruled = stands.get(prior);
-    if (
-      ruled === "solver-fail" &&
-      !isString(data.reusedFrom) &&
-      data.walled !== true &&
-      !isString(data.error)
-    ) {
+    if (ruled === "solver-fail" && isDirectFinding(data)) {
       clearVerdict(prior);
       continue;
     }
@@ -254,25 +259,18 @@ function priorCheckDefects(
   refusing: ReadonlyMap<string, Refusing>,
   currentSolve: string,
 ): readonly (readonly [string, number])[] {
-  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  const scoped = since === -1 ? events : events.slice(since + 1);
+  const { scoped } = afterCheckerRead(events);
   const rulings = rulingsOf(scoped);
   const stands = standsOf(scoped);
   const bySolve = new Map<string, string>();
-  for (const { event } of eventsOf(scoped, "referee.finding")) {
-    const { solve, check, reusedFrom, walled, error } = event.data;
-    if (
-      !isString(solve) ||
-      solve === currentSolve ||
-      !isString(check) ||
-      isString(reusedFrom) ||
-      walled === true ||
-      isString(error)
-    ) {
-      continue;
+  for (const {
+    event: { data },
+  } of eventsOf(scoped, "referee.finding")) {
+    if (isString(data.solve) && isString(data.check) && isDirectFinding(data)) {
+      bySolve.set(data.solve, data.check);
     }
-    bySolve.set(solve, check);
   }
+  bySolve.delete(currentSolve);
   const counts = new Map<string, number>();
   for (const [solve, check] of bySolve) {
     if (
@@ -283,7 +281,7 @@ function priorCheckDefects(
       counts.set(check, (counts.get(check) ?? 0) + 1);
     }
   }
-  return [...counts].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return [...counts].toSorted(([a], [b]) => a.localeCompare(b));
 }
 
 function packet(given: {
@@ -432,29 +430,11 @@ function rulingTool(given: {
             : null,
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
+        ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),
       });
       return ending(text("Recorded."));
     },
   });
-}
-
-function addSpent(total: Spent | null, next: Spent): Spent {
-  if (total === null) return next;
-  return {
-    turns: total.turns + next.turns,
-    billed: total.billed + next.billed,
-    reportedCost:
-      total.reportedCost !== null && next.reportedCost !== null
-        ? total.reportedCost + next.reportedCost
-        : null,
-    tokens: {
-      input: total.tokens.input + next.tokens.input,
-      output: total.tokens.output + next.tokens.output,
-      cacheRead: total.tokens.cacheRead + next.tokens.cacheRead,
-      cacheWrite: total.tokens.cacheWrite + next.tokens.cacheWrite,
-      cacheWrite1h: total.tokens.cacheWrite1h + next.tokens.cacheWrite1h,
-    },
-  };
 }
 
 export async function runAuditSession(given: {
@@ -489,9 +469,11 @@ export async function runAuditSession(given: {
     env,
     onRetry,
   } = given;
-  let total: Spent | null = null;
+  const totals: Spent[] = [];
   for (;;) {
-    const deadline = AbortSignal.timeout((reader.wallSeconds ?? defaultSeconds) * 1000);
+    const wallSeconds = reader.wallSeconds ?? defaultSeconds;
+    const began = performance.now();
+    const deadline = AbortSignal.timeout(wallSeconds * 1000);
     const turns: AssistantMessage[] = [];
     let told = false;
     const { spent, crash } = await runAgent({
@@ -508,7 +490,10 @@ export async function runAuditSession(given: {
         endingWith(each, () => {
           if (told) return "";
           told = true;
-          return `[Turn ${String(turns.length)} of ${String(most)}${most - turns.length <= 2 ? "; wrap up and record your verdict now" : ""}]`;
+          const elapsed = (performance.now() - began) / 1000;
+          const lowTime = wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
+          const wrap = most - turns.length <= 2 || lowTime;
+          return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
         }),
       ),
       trace: { log, of: "referee" },
@@ -521,7 +506,7 @@ export async function runAuditSession(given: {
       },
       stops: [deadline, reader.kill],
     });
-    total = addSpent(total, spent);
+    totals.push(spent);
     const error = deadline.aborted ? null : (crash ?? turns.at(-1)?.errorMessage ?? null);
     if (
       error === null ||
@@ -530,7 +515,13 @@ export async function runAuditSession(given: {
       !(await waitOut(log, error, undefined, new Date(), reader.kill)) ||
       reader.kill?.aborted === true
     ) {
-      return { reader: id, model: priceKey(reader.model), walled: deadline.aborted, error, ...total };
+      return {
+        reader: id,
+        model: priceKey(reader.model),
+        walled: deadline.aborted,
+        error,
+        ...sumSpent(totals),
+      };
     }
     onRetry?.();
   }

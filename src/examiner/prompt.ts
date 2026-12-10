@@ -3,7 +3,7 @@ import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
-import type { taskHistory } from "./record.ts";
+import type { HistoryView } from "./record.ts";
 
 export interface SolveBudget {
   readonly modelTurns: number | null;
@@ -27,20 +27,21 @@ export const FAIR =
 
 export const UNHELD = "Add no limit or requirement the field itself does not hold.";
 
+const AMBITION_CUE =
+  "High-pass signal (>80% reference validity or narrow headroom): be ready to raise structural difficulty decisively on this batch—not a parameter tweak. You already have full feedback in `metrics.json` (per-task outcomes, turns, item means, saturation, `referenceTrace`), `opening.md` / the summary above (headroom, DOA, saturated/noisy lists, A/A noise), `reviews.json`, and `tasks/<id>.json`—inspect them to pinpoint which default shortcut let reference solves coast, retire the ceiling-saturated cluster via `retire_tasks`, and author deeper structural families that remain exact-forward solvable.";
+
 export function systemPrompt(objective?: ObjectiveRule): string {
   const floor = `${String(GAP_FLOOR * 100)}%`;
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules, answer format, and checks. ${TASK}`,
-    `## Solver & Scoring
-- Solvers work in a shell with the harness guide, harness programs, and their own code within the solve budget. You never see Builder harnesses or command text; \`metrics.json\` in your home shows per-task outcomes plus one \`referenceTrace\` (turns and tool counts from the current reference harness, plus starter bash commands before promotion) so you can spot shortcuts or leaked cues, and \`read_reviews\` shows reported review observations.
-- Comparisons solve tasks afresh on both arms: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items or judged prose). Check defects set a task aside. A task leaves verifiable headroom via partial validity, an author-proven answer the reference fails, or a deterministic objective gap \`>= ${floor}\`. Judged criteria carry headroom alone in pure-prose domains or break valid code ties in mixed domains. Without an objective, valid answers always tie.`,
+    `## Home & Scoring
+- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\` (contract, latest comparison, supply health), \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\` (existing tasks and drafts), and \`reviews.json\` (reported Auditor, draft-audit, and pairwise review observations, newest first).
+- Comparisons score arms afresh: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items, with judged criteria breaking valid code ties or standing alone in pure-prose domains). Check defects set tasks aside. Without an objective, valid answers always tie.`,
     `## Task Quality
-- Author demanding, fair, feasible tasks across diverse families and workspace formats; put workspace files and datasets in \`public_input.files\` as \`[{ path, text | base64 | entries }]\` (using \`from_file\` for generated or binary files) so the host seeds them in \`./\`.
-- Prove feasibility with \`try_answer\` or forward construction from exact hidden ground truth.
-- Before proposing, confirm no input file leaks hints or verdicts, no task reduces to a textbook gimmick, and every referenced file/table is present and consistent.
+- Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
+- Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes; confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
 - ${UNHELD} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore drafting new tasks, inspect \`metrics.json\` (\`itemMeans\`, \`turns\`, \`referenceTrace\`) and any headroom, DOA, saturation, high reference A/A noise, or family-concentration lines in \`## Latest Comparison\` and \`## Review Observations\` to calibrate to the current reference harness. Aim ambitiously at every stage—from the opening batch onward—for feasible, author-verified tasks that push the current reference to its failure edge on validity and code items (or on judged criteria where an exam has no code items), leaving wide headroom for a stronger harness. After a promotion, or whenever reference solves pass cleanly with most of the turn budget unused or little scoring headroom, escalate aggressively into harder regimes and deeper structural coupling rather than varying surface parameters. When \`Reference A/A control\` swings across many tasks while the reference still passes validly, tighten structural constraints and deterministic bottlenecks rather than adding ambiguous modeling freedom or sampling variance so systematic work reproducibly beats ad-hoc passes. Use \`retire_tasks\` to remove broken, high-noise, or ceiling-saturated tasks and replace them with structurally harder tasks.`,
-    "## Session Flow\nPropose tasks in small verified rounds via `propose_tasks`, read gate feedback, and call `finish` when done. Use your session turns to build rich, realistic multi-file inputs and verify each task with `try_answer`; prioritise structural depth and verification over volume, and call `finish` cleanly once remaining turns would force rushed, templated, or unverified drafts.",
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, check \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. Whenever the reference passes >80% of scored solves cleanly or leaves narrow headroom—even after long solves—be ready to be much more ambitious: retire broken, high-noise, or ceiling-saturated tasks via \`retire_tasks\` and introduce deeper specialist regimes, coupled constraints, latent confounding, or conflicting-source friction instead of rescaling constants at the same reach; tighten deterministic bottlenecks when reference A/A noise swings. Propose verified tasks in small batches via \`propose_tasks\` until it reports \`Target met\` (call \`finish\` earlier only if remaining turns or time would force rushed drafts).`,
   ].join("\n\n");
 }
 
@@ -51,7 +52,7 @@ export function budgetLine({ modelTurns, minutes, solves }: SolveBudget): string
 const limitsLine = (told: Told, lead: string) =>
   `${lead} ${plural(Math.round(told.wallSeconds / 60), "minute")}, ${plural(told.turns, "turn")} and ${plural(told.puts, "draft")} to put to the gate.`;
 
-const grouped = (groups: ReturnType<typeof taskHistory>["groups"]) =>
+const grouped = (groups: HistoryView["groups"]) =>
   groups
     .map(({ heading, lines }) => `${heading}:\n${lines.map((line) => `- ${line}`).join("\n")}`)
     .join("\n\n");
@@ -59,7 +60,7 @@ const grouped = (groups: ReturnType<typeof taskHistory>["groups"]) =>
 export function firstMessage(
   contract: Contract,
   checks: readonly CheckRow[],
-  tasks: ReturnType<typeof taskHistory>,
+  tasks: HistoryView,
   told: { readonly wallSeconds: number; readonly turns: number; readonly puts: number },
   campaign: { readonly brief: string | null; readonly budget: SolveBudget | null },
 ): string {
@@ -94,17 +95,19 @@ export function firstMessage(
     ...(tasks.refused.length === 0
       ? []
       : [`## Refused Drafts (Not in Exam)\n${tasks.refused.map((line) => `- ${line}`).join("\n")}`]),
+    ...(tasks.highPass ? [AMBITION_CUE] : []),
     limitsLine(told, "This session has"),
   ].join("\n\n");
 }
 
-export function wakeMessage(tasks: ReturnType<typeof taskHistory>, told: Told): string {
+export function wakeMessage(tasks: HistoryView, told: Told): string {
   return [
     "The host asks for more tasks under the same exam.",
     tasks.stood ?? "This is a new ask. No comparison reported since the last ask.",
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
     ...(tasks.groups.length === 0 ? [] : [`Newly compared tasks:\n${grouped(tasks.groups)}`]),
     ...(tasks.promoted === null ? [] : [tasks.promoted]),
+    ...(tasks.highPass ? [AMBITION_CUE] : []),
     limitsLine(told, "From here the session has"),
   ].join("\n\n");
 }

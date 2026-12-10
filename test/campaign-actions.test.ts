@@ -189,10 +189,10 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const atExactLimit = [...base, ...held("n-0")];
     const refusedIdle = refusedOf(pick(atExactLimit, { working: H2 }));
     expect(refusedIdle).toContain("4 of 5 frontier tasks (80%) already scored in comparison g-1");
-    expect(refusedIdle).toContain("Call examine");
+    expect(refusedIdle).toContain("Fresh tasks are needed before comparing another candidate.");
     const refusedWriting = refusedOf(pick(atExactLimit, { working: H2, examiningSession: "x-4" }));
     expect(refusedWriting).toContain("4 of 5 frontier tasks (80%) already scored in comparison g-1");
-    expect(refusedWriting).toContain("Examiner session x-4 is already writing tasks");
+    expect(refusedWriting).toContain("Examiner session x-4 is still writing tasks.");
 
     const belowLimit = [...base, ...manyHeld("n", 2)];
     expect(pick(belowLimit, { working: H2 })).toMatchObject({
@@ -462,18 +462,18 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       undefined,
       AT,
     );
-    expect(starterShort).toContain("owes a starter comparison and still needs more post-promotion tasks");
+    expect(starterShort).toContain("Promoted reference awaits its starter comparison");
     expect(starterShort).not.toContain("Scorable frontier pool is thin");
     expect(
       formatCampaignStatus({ events: [...promotedBase, ...manyHeld("p", 3)], plan: target20 }, "x-4", AT),
-    ).not.toContain("owes a starter comparison");
+    ).not.toContain("starter comparison");
     const starterReady = formatCampaignStatus(
       { events: [...promotedBase, ...manyHeld("p", 15)], plan: target20 },
       undefined,
       AT,
     );
     expect(starterReady).toContain(
-      "Promoted reference owes its starter comparison on the new tasks; call compare to run it before building further.",
+      "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare).",
     );
     expect(starterReady).not.toContain("Scorable frontier pool is thin");
 
@@ -505,7 +505,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(lowRefusal).toMatchObject({ needsTasks: true });
     expect(refusedOf(lowRefusal)).toContain("left too little scoring headroom for the reference harness");
     expect(formatCampaignStatus({ events: lowHeadroomEvents, plan: noRoomPlan }, undefined, AT)).toContain(
-      "Last comparison left too little scoring headroom for the reference; examine writes fresh tasks in parallel before comparing.",
+      "Last comparison left too little scoring headroom for the reference; Examiner writes fresh tasks automatically.",
     );
     expect(formatCampaignStatus({ events: lowHeadroomEvents, plan: noRoomPlan }, "x-2", AT)).not.toContain(
       "too little scoring headroom",
@@ -520,7 +520,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(tooHardRefusal).toMatchObject({ needsTasks: true });
     expect(refusedOf(tooHardRefusal)).toContain("produced no valid answer on either harness");
     expect(formatCampaignStatus({ events: tooHardEvents, plan: noRoomPlan }, undefined, AT)).toContain(
-      "Last comparison produced no valid answer on either harness; examine writes replacement tasks in parallel before comparing.",
+      "Last comparison produced no valid answer on either harness; Examiner writes replacement tasks automatically.",
     );
 
     const ampleRoomEvents = lowRoomReport({

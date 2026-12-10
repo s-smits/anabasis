@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { formatComparisonHistory, formatPracticeFailures, formatSessionStart } from "../src/builder/past.ts";
+import {
+  formatComparisonHistory,
+  formatPracticeFailures,
+  formatSessionStart,
+} from "../src/builder/prompt.ts";
 import { spent } from "../src/builder/session.ts";
 import { recordsOf } from "../src/builder/tools.ts";
 import { practiceDue } from "../src/campaign/scheduler.ts";

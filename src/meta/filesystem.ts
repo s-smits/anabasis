@@ -1,8 +1,28 @@
 import { dlopen, FFIType } from "bun:ffi";
-import { closeSync, constants, copyFileSync, openSync, readSync, renameSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { runtimeProcess } from "./process.ts";
 
-export { closeSync, constants, copyFileSync, openSync, readSync, renameSync, rmSync };
+export {
+  closeSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+};
 export {
   accessSync,
   appendFileSync,
@@ -13,7 +33,6 @@ export {
   fsyncSync,
   ftruncateSync,
   linkSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   opendirSync,
@@ -27,7 +46,6 @@ export {
   symlinkSync,
   unlinkSync,
   utimesSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
 // oxlint-disable-next-line import/no-default-export -- `node:fs`'s default export, re-exported so a default import has its one route through src/meta (`ana/require-meta-runtime-import`)
@@ -67,6 +85,33 @@ export function detachHardlink(path: string): void {
     renameSync(temp, path);
   } catch (error) {
     rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+export function replaceFile(path: string, content: string): void {
+  const temp = `${path}.tmp-${crypto.randomUUID()}`;
+  let created = false;
+  let backup: string | null = null;
+  try {
+    writeFileSync(temp, content, { flag: "wx" });
+    created = true;
+    if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true) {
+      backup = `${path}.old-${crypto.randomUUID()}`;
+      renameSync(path, backup);
+    }
+    renameSync(temp, path);
+    created = false;
+    if (backup !== null) rmSync(backup, { recursive: true, force: true });
+  } catch (error) {
+    if (backup !== null && lstatSync(path, { throwIfNoEntry: false }) === undefined) {
+      try {
+        renameSync(backup, path);
+      } catch {
+        // SAFETY: best-effort restore of displaced directory when rename fails.
+      }
+    }
+    if (created) rmSync(temp, { force: true });
     throw error;
   }
 }

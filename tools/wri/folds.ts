@@ -15,6 +15,7 @@ import {
 } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
+import { DEFECT, REPORTED, STARTED as COMPARISON_STARTED } from "#src/campaign/comparison.ts";
 import type { Handover } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
@@ -25,13 +26,11 @@ import { callPrograms } from "#src/kernel/call-programs.ts";
 export const FILE_WRITERS: ReadonlySet<string> = new Set(["write", "edit", "write_file"]);
 export const SMALL_DEADLINE_SHARE = 0.05;
 const SMALL_DEADLINE_TURNS = 3;
-const DEFECT = "check-defect";
 export const TEST = "test";
 export const BUILD_END = "build.finished";
 export const EXAM_START = "exam.started";
 export const EXAM_END = "exam.finished";
-export const REPORTED = "comparison.reported";
-const COMPARISON_STARTED = "comparison.started";
+export { REPORTED };
 const INDEX_CACHE = new WeakMap<readonly LogEvent[], Index>();
 
 const LANE_TRIGGERS = [
@@ -169,6 +168,7 @@ const LANE_TRIGGERS = [
       "SESSION ENDED",
       "INTERRUPTED HANDOVER",
       "SEAT BOUNDARY ANOMALY",
+      "ENVIRONMENT NOTES",
     ],
   ],
 ] as const;

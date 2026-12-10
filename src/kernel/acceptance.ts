@@ -3,6 +3,7 @@ import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
+import { deliverableAnomalies } from "./extract.ts";
 import { gainOver, GAP_FLOOR, objectiveRuleOf } from "./compare.ts";
 import { answerFormatFault, codeObjective, type Contract, hasJudge } from "./contract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
@@ -12,6 +13,7 @@ import {
   decided,
   decides,
   faultyOf,
+  formatFailureDetails,
   OBJECTIVE,
   objectiveOf,
   requiredToolsOf,
@@ -25,7 +27,10 @@ import {
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
 export const AUTHOR = "author";
+export const DRAFT_TOOL = "draft:";
 export const JUDGE = "judge";
+export const isAuthoredInstrument = (instrument: string): boolean =>
+  instrument === AUTHOR || instrument.startsWith(DRAFT_TOOL);
 
 export interface Control {
   readonly taskId: string;
@@ -44,7 +49,7 @@ interface Idle {
   readonly verdict: Verdict;
 }
 
-export type ToolAvailability = boolean | "pack" | "host";
+export type ToolAvailability = boolean | "pack" | "draft" | "host";
 
 interface CheckReading {
   readonly id: string;
@@ -294,11 +299,11 @@ function controlFault({ taskId, refusedBy, verdicts: [first, second] }: ControlA
   if (refusedBy === null) {
     return first.kind === "pass"
       ? null
-      : `${named} failed (${spelled(first)}). Fix: repair the accept control or over-strict check.`;
+      : `${named} failed (${spelled(first)}${formatFailureDetails(first)}). Fix: repair the accept control or over-strict check.`;
   }
   return first.kind === "fail" && first.blocking.includes(refusedBy)
     ? null
-    : `${named} was not refused by ${refusedBy} (${spelled(first)}). Fix: make ${refusedBy} catch this violation or fix the reject control.`;
+    : `${named} was not refused by ${refusedBy} (${spelled(first)}${formatFailureDetails(first)}). Fix: make ${refusedBy} catch this violation or fix the reject control.`;
 }
 
 function acceptance(
@@ -308,10 +313,14 @@ function acceptance(
   found: (toolId: string) => ToolAvailability,
 ): { readonly checks: readonly CheckReading[]; readonly faults: readonly string[] } {
   const graded = runs.map(({ task, verdicts: [verdict] }) => ({ task, verdict }));
-  const toolInfo = (tools: readonly string[]) => ({
-    instrument: tools.filter((tool) => found(tool) === true || found(tool) === "pack").join(", ") || AUTHOR,
-    missing: tools.filter((tool) => found(tool) === false),
-  });
+  const toolInfo = (tools: readonly string[]) => {
+    const pack = tools.filter((tool) => found(tool) === true || found(tool) === "pack");
+    const staged = tools.filter((tool) => found(tool) === "draft");
+    return {
+      instrument: pack.join(", ") || staged.map((tool) => `${DRAFT_TOOL}${tool}`).join(", ") || AUTHOR,
+      missing: tools.filter((tool) => found(tool) === false),
+    };
+  };
   const applicable = new Map(
     [...byId.values()].map((task) => [
       task.taskId,
@@ -387,6 +396,23 @@ function acceptance(
   return { checks: [...checks, ...judged], faults };
 }
 
+function deliverableControlNotes(runs: readonly ControlAnswerRun[]): Finding[] {
+  return runs.flatMap(({ taskId, refusedBy, files = [] }) => {
+    if (refusedBy !== null) return [];
+    return files.flatMap((file) => {
+      const issues = deliverableAnomalies(file);
+      return issues.length === 0
+        ? []
+        : [
+            {
+              key: `deliverable:${taskId}:${file.path}`,
+              text: `Accept control deliverable ${file.path} for ${taskId} has ${issues.join(", ")}. Verify deliverable integrity and checks before freezing.`,
+            },
+          ];
+    });
+  });
+}
+
 export async function readChecker(given: Read) {
   const { verify, brief, tasks, width } = given;
   const byId = new Map(tasks.map((task) => [task.taskId, task]));
@@ -428,6 +454,7 @@ export async function readChecker(given: Read) {
         `the do-nothing answer ${capturedJsonStringify(idle)} does not follow the answer format (${String(unformed)}), so the format refuses it before any check reads it: the host builds it from the schema's types, required properties, minimums, least lengths and counts, first enumerated or constant values, first choices and local references, and reads no other keyword`,
       ),
       ...probed.notes.map(tagged),
+      ...deliverableControlNotes(runs).map(tagged),
     ],
     idle,
     unformed,
@@ -438,8 +465,10 @@ export async function readChecker(given: Read) {
 export function authoredFaults(checks: readonly CheckReading[], admitted: ReadonlySet<string>): string[] {
   return checks.flatMap(({ id, instrument }) => [
     ...when(
-      instrument === AUTHOR && !admitted.has(id),
-      `${id} is decided by its author's own computation and no installed instrument: it stands on the operator's word alone (--admit ${id})`,
+      isAuthoredInstrument(instrument) && !admitted.has(id),
+      instrument === AUTHOR
+        ? `${id} is decided by its author's own computation and no installed instrument: it stands on the operator's word alone (--admit ${id})`
+        : `${id} runs Examiner-staged ${instrument.slice(DRAFT_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`,
     ),
     ...when(
       instrument === JUDGE && !admitted.has(id),
@@ -455,10 +484,10 @@ export function unadmitted(
 ): string[] {
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
   const kept = new Set(admitted ?? (Array.isArray(reading?.admitted) ? reading.admitted : []));
-  const want = scope === "judge" ? JUDGE : AUTHOR;
+  const matches = scope === "judge" ? (value: string) => value === JUDGE : isAuthoredInstrument;
   return (Array.isArray(reading?.rows) ? reading.rows : []).flatMap((row) => {
     const { id, instrument } = asRecord(row) ?? {};
-    return isString(id) && instrument === want && !kept.has(id) ? [id] : [];
+    return isString(id) && isString(instrument) && matches(instrument) && !kept.has(id) ? [id] : [];
   });
 }
 

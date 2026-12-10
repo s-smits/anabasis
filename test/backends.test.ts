@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
-import { codexAuthStatus } from "../src/agent/backends/codex-auth.ts";
+import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
 import { type BackendOptions, backends, compactionMode, retryPolicy } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
@@ -323,7 +323,20 @@ it("classifies Codex auth state without exposing tokens", () => {
     }
     writeFileSync(join(home, "auth.json"), "{not-json");
     expect(codexAuthStatus(100_000)).toBe("invalid");
+    Bun.env.CODEX_HOME = fresh;
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000), refresh_token: secret } });
+    expect(codexAuthStatus(100_000)).toBe("ready");
+    expect(codexCredential().refresh).toBe(secret);
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000) } });
+    expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV} holds no ChatGPT login`);
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
+      tokens: { access_token: "h.e30.s", refresh_token: secret },
+    });
+    expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV}: the access token carries no expiry`);
+    Bun.env[CODEX_AUTH_ENV] = "{bad";
+    expect(codexAuthStatus(100_000)).toBe("invalid");
   } finally {
+    delete Bun.env[CODEX_AUTH_ENV];
     if (prev === undefined) delete Bun.env.CODEX_HOME;
     else Bun.env.CODEX_HOME = prev;
   }

@@ -21,6 +21,9 @@ import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
+import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
+import { join } from "../meta/path.ts";
+import { foreignTreeFiles } from "../harness/place.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 
 interface DraftedRule {
@@ -78,19 +81,6 @@ interface DraftingTerms {
 
 const EXAMPLES = 3;
 const EVALUATOR_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
-const OUTSIDE = [
-  [/(?<!\.)\brequire\s*\(|\bimport\s*\(/u, "an import"],
-  [
-    /(?<!\.)\b(?:Bun|process)\s*(?:\??\.|\[)|\b(?:const|let|var)\s*\{[^}]*\}\s*=\s*(?:Bun|process)\b/u,
-    "the runtime's own objects",
-  ],
-  [/(?<!\.)\bfetch\s*\(/u, "the network"],
-  [
-    /\bMath\s*\.\s*random\b|\bDate\s*\.\s*now\b|\bnew\s+Date\b(?!\s*\(\s*[^)\s.])|(?<!\bnew\s+|\.)\bDate\s*\(\s*\)|\bperformance\s*\.\s*now\b|\bcrypto\s*\.\s*(?:randomUUID|getRandomValues|randomBytes)\b/u,
-    "a random number or the clock",
-  ],
-  [/(?<!\.)\beval\s*\(|\(\s*0\s*,\s*eval\s*\)|(?<!\.)\bFunction\s*\(/u, "dynamic code evaluation"],
-] as const;
 const TEXT_FILE = Type.Object({ path: Type.String({ minLength: 1 }), text: Type.String() });
 export const TEXT_FILES = Type.Optional(
   Type.Array(
@@ -229,7 +219,7 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
 const LANE_CHOICE =
-  'Scoring lane: follow any objective the operator\'s prompt specifies; otherwise express multi-dimensional measurable quality as bounded, smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), reserving a single scalar `objective` for domains with one natural measure. Add at most one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`) either alone for purely qualitative domains, or alongside `code` items in mixed domains where valid code-tied answers still differ in analytical depth: code decides on gaps `>= 1%`, and the judge breaks valid code ties.';
+  'Scoring lane: follow any objective the operator\'s prompt specifies; otherwise express multi-dimensional measurable quality as bounded, smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), reserving a single scalar `objective` for domains with one natural measure. Add at most one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`) either alone for purely qualitative domains, or alongside `code` items in mixed domains where valid code-tied answers still differ in analytical rigor, source traceability, or usable deliverable quality: code decides on gaps `>= 1%`, and the judge breaks valid code ties.';
 const LANE_CODE =
   'Scoring lane: this campaign has no judging reviewer—follow any objective the operator\'s prompt specifies; otherwise express multi-dimensional measurable quality as bounded, smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), reserving a single scalar `objective` for domains with one natural measure.';
 
@@ -240,23 +230,23 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${TASK}
 - Solvers read task inputs in \`./\` (plus \`public/task.json\`, \`public/resources/\`), write deliverables in \`./\` or \`${DELIVERABLES.folder}/\` plus \`answer.json\` matching \`answer_format\`, and pass validity when every check returns \`true\`.
 - Put workspace files and datasets under \`public_input.files\` as an array of \`{ path, text | base64 | entries }\` (using \`{"from_file": "<relative path>"}\` to load files from your home) so the host seeds them in \`./\` and strips their bodies from Turn 1.
-- For real work products (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.ipynb\`, \`.sqlite\`, \`.png\`), keep \`answer.json\` a compact manifest/summary and put full products as workspace files.
-- The host enforces \`answer_format\` JSON Schema before checks run. Make \`checks\` enforce real domain invariants—conservation or physical laws, raw-input cross-file agreement, and executable integrity—rather than mere file existence, while keeping surface formatting lenient. Any numeric/size bound in \`answer_format\` is a public rule and belongs in \`scope\`.
-- Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults). Honour every computable requirement in the operator's prompt at full strength. ${UNHELD} ${FAIR}`,
+- For real work products (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.ipynb\`, \`.sqlite\`, \`.png\`), keep \`answer.json\` strictly minimal (just delivered file paths or a few primary keys—no SHA-256 digests, nested source registries, or campaign-only metadata that external workspaces never ask for) and grade the actual delivered workspace files; vary deliverable formats and messy multi-source inputs across tasks rather than locking every task to one uniform CSV shell.
+- The host enforces \`answer_format\` JSON Schema before checks run. Reserve \`rules\` and binary \`checks\` strictly for machine-verifiable real domain invariants—required files opening cleanly with real parsers, schemas, conservation or physical laws, denominators, and cross-artifact numeric agreement within display-rounding tolerance. Put narrative clarity, source-register phrasing, recommendation traceability, and qualitative judgement in \`conventions\` and a \`judge\` criterion rather than prose, citation, cell-tag, Markdown/DOCX/HTML styling, formula-spelling, or path-prefix regex checks. Never execute arbitrary solver-authored scripts or notebooks inside \`checks\` unless the operator prompt explicitly defines a software-execution domain whose deliverable is runnable code tested against hidden test cases: checks run alongside \`hidden.json\`, so running untrusted solver code risks leaking hidden truth and causes brittle runtime failures; verify analytical work by independently recomputing domain invariants and numeric cross-artifact agreement from raw inputs and reopened delivered files. Any numeric/size bound in \`answer_format\` is a public rule and belongs in \`scope\`.
+- Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults, cleaning recipes, or solution methods). Honour every computable requirement in the operator's prompt at full strength. ${UNHELD} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for natural scalar objectives). Ties leave the test.
 - Keep binary validity \`checks\` focused on structural, domain-invariant, and cross-file correctness (avoiding tight point-estimate cutoffs that saturate smooth accuracy items at \`1.0\`). Put graded accuracy, method fidelity, and diagnostic completeness in smooth \`[0, 1]\` \`code\` rubric items—never 0/1 cliffs in \`scores\`.
-- Design bounded \`[0, 1]\` \`code\` items around distinct, non-saturating quality dimensions (e.g. primary accuracy, calibration or stability, structural completeness, diagnostic coverage) rather than sub-tolerance rounding of an exact float. Honour any objective formula stated in the operator's prompt; when the prompt leaves the objective open, prefer bounded \`[0, 1]\` items over unbounded composite penalty multipliers that amplify single-draw noise. Penalise degenerate or hedged claims without taxonomy-label F1, saturating presence checks, or vacuous \`1.0\` on empty hidden lists.
-- Generate \`publicInput\` forward from exact \`hidden\` ground truth or mechanical invariants; never solve a task with a stronger model.
+- Design bounded \`[0, 1]\` \`code\` items around distinct, non-saturating quality dimensions (e.g. parameter or outcome recovery, proper interval calibration, cross-file consistency, diagnostic coverage): use steep monotone transforms (such as \`1 / (1 + err / scale)\` or \`exp(-err / scale)\`) calibrated to the task's natural scale for deterministic point errors so a competent default pipeline lands well below ceiling, and use strictly proper, linearly bounded scores (\`clamp(1 - mean_loss / scale, 0, 1)\`) for interval or distributional calibration so nonlinear convex transforms never reward under-covering intervals, trivially wide intervals drop sharply (never compressing wide intervals into \`0.99+\` via tiny width weights), and joint or derived uncertainty properly penalises ignored covariance. Honour any objective formula stated in the operator's prompt; when the prompt leaves the objective open, prefer bounded \`[0, 1]\` items over unbounded composite penalty multipliers that amplify single-draw noise. Penalise degenerate or hedged claims without taxonomy-label F1, saturating presence checks, or vacuous \`1.0\` on empty hidden lists.
+- Generate \`publicInput\` forward from exact \`hidden\` ground truth (underlying generating parameters, held-out outcomes, or mechanical invariants)—never from your own sample estimate on the generated data—and never solve a task with a stronger model.
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
-- Single offline TypeScript module exporting \`checks\` (and \`objective\` or \`scores\` when declared) with zero imports, network, clock, or randomness.
-- Signature: \`(request, runtime)\` where \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, and \`files\` (\`{ path, base64, text, entries }\`).
-- Declare needed host or \`.toolchain/\` binaries (e.g. \`python3\`) in \`tools\` and invoke \`await runtime.tools.run({ toolId, args, files, stdin })\`. For binary deliverables (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.sqlite\`, \`.png\`), call \`python3\` with installed packages (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`) rather than hand-rolling binary or ZIP parsers in TypeScript.
+- Offline Bun TypeScript module running inside the OS sandbox (no network or host paths; deterministic across repeated runs). Export \`checks\` as \`{ [checkId]: (request, runtime) => boolean | { pass: boolean, detail?: string } }\` (optional \`detail\` reaches Examiner and Auditors, never Solvers/Builder), plus \`objective\` as \`(request, runtime) => number\` for a single scalar objective or \`scores\` as \`{ [itemId]: (request, runtime) => number }\` for \`code\` rubric items.
+- \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, \`files\` (\`{ path, base64, text?, entries? }\`—read binaries from \`base64\` or disk, never treating \`entries\` as a directory), and \`dir\`: a read-only directory holding \`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present.
+- Standard Node/Bun modules (\`node:fs\`, \`node:path\`, \`Bun.spawnSync\`), host Python (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`), and relocatable \`.toolchain/bin/<engine>\` executables (locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths) run directly on \`PATH\` or via \`await runtime.tools.run({ toolId, args, files, stdin })\` for declared \`tools\`. Prefer authoritative open-source engines and Python parsers over hand-rolled approximations or binary/ZIP parsers.
 - Finish well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors instead of returning \`false\`/\`0\`. Use small float epsilon (\`1e-9\`) and verify properties rather than comparing against a single fixed reference answer.`,
     `## Examples, Controls & Acceptance
-- Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none), one accept control per example (beating naive baselines by \`>= ${FLOOR}\` when an objective exists), and at least one format-valid reject control per check.
+- Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none) demonstrating specialist-grade multi-source complexity, one accept control per example (proving specialist resolution that decisively beats naive default baselines by \`>= ${FLOOR}\` when an objective exists), and at least one format-valid reject control per check catching subtle domain-method flaws, not only gross schema errors.
 - Acceptance invariants verified by \`draft_exam\`: controls are deterministic; every check both passes and refuses controls; empty/minimal format-valid answers fail every task; and checks bind to the task, hidden ground truth, and deliverable files.
 - \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the independent Draft Auditor). Fix real flaws and resubmit until fault-free.`,
   ].join("\n\n");
@@ -329,87 +319,17 @@ function controlFaults(draft: Draft): string[] {
   ];
 }
 
-function stripCode(source: string, start: number, scope: "whole" | "template", parts: string[]): number {
-  let [index, braceDepth] = [start, 0];
-  const end = source.length;
-  while (index < end) {
-    const [ch, next] = [source[index] ?? "", source[index + 1]];
-    if (ch === "/" && next === "/") {
-      const eol = source.indexOf("\n", index + 2);
-      index = eol === -1 ? end : eol + 1;
-      parts.push("\n");
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      const close = source.indexOf("*/", index + 2);
-      index = close === -1 ? end : close + 2;
-      parts.push(" ");
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      index += 1;
-      while (index < end && source[index] !== ch) index += source[index] === "\\" ? 2 : 1;
-      index += 1;
-      parts.push('""');
-      continue;
-    }
-    if (ch === "`") {
-      parts.push('""');
-      index = scanTemplate(source, index + 1, parts);
-      continue;
-    }
-    if (ch === "{") braceDepth += 1;
-    else if (ch === "}") {
-      if (scope === "template" && braceDepth === 0) return index + 1;
-      braceDepth = Math.max(0, braceDepth - 1);
-    }
-    parts.push(ch);
-    index += 1;
-  }
-  return index;
-}
-
-function scanTemplate(source: string, start: number, parts: string[]): number {
-  let index = start;
-  while (index < source.length && source[index] !== "`") {
-    if (source[index] === "\\") {
-      index += 2;
-      continue;
-    }
-    if (source[index] !== "$" || source[index + 1] !== "{") {
-      index += 1;
-      continue;
-    }
-    parts.push(" ");
-    index = stripCode(source, index + 2, "template", parts);
-    parts.push(" ");
-  }
-  return index + 1;
-}
-
 function evaluatorFaults(draft: Draft): string[] {
   let scanned: ReturnType<typeof EVALUATOR_TRANSPILER.scan>;
-  let transformed: string;
   try {
     scanned = EVALUATOR_TRANSPILER.scan(draft.evaluator);
-    transformed = EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
+    EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
   } catch (error) {
     return [`the check program did not compile: ${errorMessage(error)}`];
   }
-  const parts: string[] = [];
-  stripCode(transformed, 0, "whole", parts);
-  const code = parts.join("");
-  const reached = [
-    ...(scanned.imports.length > 0 ? ["an import"] : []),
-    ...OUTSIDE.flatMap(([spelled, what]) => (spelled.test(code) ? [what] : [])),
-  ];
   const scored = codeObjective(draft.objective);
   const hasItems = scored?.items !== undefined && scored.items.length > 0;
   return [
-    ...[...new Set(reached)].map(
-      (what) =>
-        `the check program reaches for ${what}: a check computes from its request alone, so that one answer gets one verdict on every host`,
-    ),
     ...(scanned.exports.includes("checks") ? [] : ["the check program does not export `checks`"]),
     ...(scored !== undefined && !hasItems && !scanned.exports.includes("objective")
       ? ["the draft declares an objective, and the check program does not export `objective`"]
@@ -558,7 +478,7 @@ function draftedFrom(args: DraftArgs): Draft {
   };
 }
 
-const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\//u;
+const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b/u;
 
 export function draftDeliverableInfo(events: readonly LogEvent[]): {
   readonly evaluatorUsesFiles: boolean;
@@ -615,10 +535,22 @@ export function drafting(
           ...draftFaults(draft, lane),
         ];
         if (unformed.length === 0) desk.tries += 1;
-        const { faults, notes } =
+        const { faults, notes: readNotes } =
           unformed.length > 0
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
+        const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
+        const notes = [
+          ...readNotes,
+          ...(foreign.length === 0
+            ? []
+            : [
+                `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${foreign
+                  .slice(0, 4)
+                  .map(({ path, why }) => `${path}: ${why}`)
+                  .join(", ")}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`,
+              ]),
+        ];
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", {
             session: terms.id,

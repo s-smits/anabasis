@@ -18,6 +18,7 @@ import {
   checkProgramFiles,
   decides,
   faultyOf,
+  formatFailureDetails,
   formatScores,
   type Task,
   type Verdict,
@@ -35,7 +36,7 @@ import {
 } from "../meta/filesystem.ts";
 import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
@@ -132,19 +133,11 @@ export function reaches(path: string, declared: readonly string[]): boolean {
 }
 
 export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
-  const keys = jsonPathTokens(path)?.map((token) =>
-    token.startsWith("[") ? token.slice(1, -1) : token.slice(1),
-  );
-  if (keys === undefined || !resolveJsonPath(answer, path).found) {
+  const tokens = jsonPathTokens(path);
+  if (tokens === null || !resolveJsonPath(answer, path).found) {
     throw new Error(`${path} is not an existing field of the answer`);
   }
-  const leaf = keys.pop();
-  if (leaf === undefined) return structuredClone(value);
-  const copy: JsonValue = structuredClone(answer);
-  // SAFETY: `resolveJsonPath` confirmed every intermediate container along `keys` exists in `answer`.
-  const parent = keys.reduce((at, key) => at[key] as JsonObject, copy as JsonObject);
-  parent[leaf] = value;
-  return copy;
+  return patchJsonPath(answer, tokens, value, path);
 }
 
 export function formedOnly(contract: Contract, verify: Verifier): Verifier {
@@ -171,7 +164,7 @@ function sideText(label: string, verdict: Verdict): string {
     return `  ${label}: pass${measured}`;
   }
   if (verdict.kind === "fail") {
-    return `  ${label}: fail${verdict.blocking.length === 0 ? "" : `, blocked by ${verdict.blocking.join(", ")}`}`;
+    return `  ${label}: fail${verdict.blocking.length === 0 ? "" : `, blocked by ${verdict.blocking.join(", ")}`}${formatFailureDetails(verdict)}`;
   }
   const fault = faultyOf(verdict);
   return `  ${label}: ${verdict.kind}: ${fault === null ? verdict.reason : `${fault.check} ${fault.reason}`}`;
@@ -184,9 +177,12 @@ function formatChange(path: string, value: string | null): string {
 
 function rowText(row: ProbeRow): string {
   const size = ({ lines, bytes }: TextSize) => `${plural(lines, "line")}, ${plural(bytes, "byte")}`;
+  const withText = new Set(row.texts.map(({ path }) => path));
   return [
     `probe ${String(row.id)}:`,
-    ...row.changes.map(({ path, value }) => formatChange(path, value)),
+    ...row.changes
+      .filter(({ path }) => !withText.has(path))
+      .map(({ path, value }) => formatChange(path, value)),
     ...row.texts.map(({ path, was, now }) =>
       was === null
         ? `  ${path} added (${size(now ?? { lines: 0, bytes: 0 })})`
@@ -234,8 +230,9 @@ function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue 
   mkdirSync(inputDir, { recursive: true });
   const listed = record.files.map((entry) => {
     const row = asRecord(entry);
-    const bytes = row === null ? null : fileRowBytes(row);
-    if (row === null || !isString(row.path) || bytes === null) return entry;
+    if (row === null || !isString(row.path)) return entry;
+    const bytes = fileRowBytes(row);
+    if (bytes === null) return entry;
     const dest = join(inputDir, row.path);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, bytes);
@@ -412,19 +409,27 @@ export function verifyDirTool(given: {
       const answerChanges = diffJson(target.answer, mutatedAnswer);
       const fileDiff = diffFiles(target.files, mutatedFiles);
       const changes = [...answerChanges, ...fileDiff.changes];
-      if (changes.length === 0) throw new Error("work/ matches the original answer and deliverables");
       let before: Verdict;
       try {
-        before = await (originals.get(slot) ??
-          (() => {
-            const pending = verify(target.task, target.answer, context.abortSignal, target.files);
-            originals.set(slot, pending);
-            return pending;
-          })());
+        const pending =
+          originals.get(slot) ?? verify(target.task, target.answer, context.abortSignal, target.files);
+        originals.set(slot, pending);
+        before = await pending;
         if (!decides(before)) originals.delete(slot);
       } catch (error) {
         originals.delete(slot);
         throw error;
+      }
+      if (changes.length === 0) {
+        const left = budget - used();
+        return text(
+          [
+            ...(singleSlot ? [] : [`task ${slot}`]),
+            "baseline (work/ unchanged, 0 probes used):",
+            sideText("original", before),
+            `  probe ${String(used())} of ${String(budget)}: ${left === 0 ? "none left" : `${plural(left, "probe")} left`}`,
+          ].join("\n"),
+        );
       }
       const after = await verify(target.task, mutatedAnswer, context.abortSignal, mutatedFiles);
       const row: ProbeRow = {
@@ -455,33 +460,33 @@ export function verifyDirTool(given: {
 function patchJsonPath(
   current: JsonValue,
   tokens: readonly string[],
-  target: { readonly found: boolean; readonly value: JsonValue | undefined },
+  value: JsonValue | undefined,
   path: string,
 ): JsonValue {
   const [head, ...rest] = tokens;
   if (head === undefined) {
-    if (!target.found || target.value === undefined) throw new Error(`${path} missing in snapshot`);
-    return structuredClone(target.value);
+    if (value === undefined) throw new Error(`${path} missing in snapshot`);
+    return structuredClone(value);
   }
   if (head.startsWith("[")) {
     const index = Number(head.slice(1, -1));
-    if (!Array.isArray(current) || !Number.isInteger(index) || index < 0 || index >= current.length) {
+    if (!Array.isArray(current) || index >= current.length) {
       throw new Error(`${path} array slot missing in current answer`);
     }
-    return current.with(index, patchJsonPath(current[index] ?? null, rest, target, path));
+    return current.with(index, patchJsonPath(current[index] ?? null, rest, value, path));
   }
   const key = head.slice(1);
   const record = asRecord(current);
   if (record === null) throw new Error(`${path} parent is not an object in current answer`);
   if (rest.length === 0) {
-    if (!target.found || target.value === undefined) {
+    if (value === undefined) {
       const { [key]: _removed, ...kept } = record;
       return kept;
     }
-    return { ...record, [key]: structuredClone(target.value) };
+    return { ...record, [key]: structuredClone(value) };
   }
   if (!Object.hasOwn(record, key)) throw new Error(`${path} parent missing in current answer`);
-  return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, target, path) };
+  return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, value, path) };
 }
 
 function filesEqual(left: readonly AnswerFile[], right: readonly AnswerFile[]): boolean {
@@ -514,40 +519,36 @@ export async function replayProbeRow(given: {
       mutatedAnswer = withReplacedField(mutatedAnswer, change.path, capturedJsonParse(change.value));
     }
   } else {
-    const jsonChanges = row.changes.filter(({ path }) => !path.startsWith(FILE));
     const fileChanges = row.changes.filter(({ path }) => path.startsWith(FILE));
-    for (const { path } of jsonChanges) {
+    for (const { path } of row.changes) {
+      if (path.startsWith(FILE)) continue;
       const tokens = jsonPathTokens(path);
       if (tokens === null) throw new Error(`${path} is not a valid JSON path`);
-      mutatedAnswer = patchJsonPath(mutatedAnswer, tokens, resolveJsonPath(row.snapshot.answer, path), path);
+      const resolved = resolveJsonPath(row.snapshot.answer, path);
+      mutatedAnswer = patchJsonPath(mutatedAnswer, tokens, resolved.found ? resolved.value : undefined, path);
     }
     if (fileChanges.length > 0) {
-      const needed = new Set<string>();
-      const touched = new Set<string>();
-      for (const change of fileChanges) {
-        const rel = change.path.slice(FILE.length);
-        touched.add(rel);
-        if (change.value?.trim() !== "null") needed.add(rel);
+      const needed = new Set(
+        fileChanges.flatMap(({ path, value }) => (value?.trim() === "null" ? [] : [path.slice(FILE.length)])),
+      );
+      const snapByPath = new Map<string, AnswerFile>();
+      if (needed.size > 0) {
+        if (log === undefined) throw new Error("snapshot file replay requires log path");
+        const manifests = row.snapshot.files.filter(({ path }) => needed.has(path));
+        for (const file of readAnswerFiles(log, manifests)) snapByPath.set(file.path, file);
       }
-      const neededManifests = row.snapshot.files.filter(({ path }) => needed.has(path));
-      if (needed.size > 0 && log === undefined) {
-        throw new Error("snapshot file replay requires log path");
+      const byPath = new Map(files.map((file) => [file.path, file]));
+      for (const { path, value } of fileChanges) {
+        const rel = path.slice(FILE.length);
+        if (value?.trim() === "null") {
+          byPath.delete(rel);
+          continue;
+        }
+        const replacement = snapByPath.get(rel);
+        if (replacement === undefined) throw new Error(`${path} missing in probe snapshot`);
+        byPath.set(rel, replacement);
       }
-      const snapFiles =
-        neededManifests.length === 0 || log === undefined ? [] : readAnswerFiles(log, neededManifests);
-      const snapByPath = new Map(snapFiles.map((file) => [file.path, file]));
-      for (const rel of needed) {
-        if (!snapByPath.has(rel)) throw new Error(`${FILE}${rel} missing in probe snapshot`);
-      }
-      const existing = new Set(files.map(({ path }) => path));
-      mutatedFiles = [
-        ...files.flatMap((file) => {
-          if (!touched.has(file.path)) return [file];
-          const replacement = snapByPath.get(file.path);
-          return replacement === undefined ? [] : [replacement];
-        }),
-        ...snapFiles.filter(({ path }) => !existing.has(path)),
-      ];
+      mutatedFiles = [...byPath.values()];
     }
     if (hashJsonValue(mutatedAnswer) === hashJsonValue(answer) && filesEqual(files, mutatedFiles)) {
       throw new Error("rebased probe leaves the current control unchanged");
@@ -594,7 +595,7 @@ export async function inAuditWorkspace<T>(
         stageTargets(dirs.home, checks, contract, targets, singleSlot);
         const network = await networkReach(shell);
         const engines = installedPrograms(shell.toolTree);
-        const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` The exam's declared engines are installed and run by name: ${engines.join(", ")}.`} Use bash freely to inspect, transform, or edit files under work/ (and install packages into your workspace if needed); verify_dir runs the host's immutable checker.`;
+        const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` The exam's declared engines are installed and run by name: ${engines.join(", ")}.`} Write scratch files under your working directory or $TMPDIR (never /tmp — writes under /tmp are denied). Use bash freely to inspect, transform, or edit files under work/ (and install packages into your workspace if needed); verify_dir runs the host's immutable checker.`;
         const env = walledEnv(shell);
         try {
           return await run({

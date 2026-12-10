@@ -1,6 +1,6 @@
 # Examiner difficulty calibration (`src/examiner/{difficulty,draft,prompt}.ts`)
 
-A paired comparison has power only on tasks the reference harness solves inconsistently. While Examiner authors every task (`AGENTS.md` §2), these scripts calibrate its reach scale, worked examples from non-campaign fields, and factual performance observations without hand-editing tasks or checks (rule 2) or exposing numeric targets. Paired live-seat rounds follow [system-path-simulation](../../system-path-simulation/cases/optimize.md); the reach scale aligns with [whole-run-investigation/references/lanes.md](../../whole-run-investigation/references/lanes.md) (lane 5).
+A paired comparison has power only on tasks the reference harness solves inconsistently. While Examiner authors every task (`AGENTS.md` §2), durable headroom rests on realistic multi-file datasets and real domain OSS engines installed into drafting `.toolchain/` (`src/examiner/draft.ts`, `tools/campaign/exam.ts:stageTools`) rather than simplified synthetic formulas. These scripts calibrate Examiner's reach scale, worked examples from non-campaign fields, and factual performance observations without hand-editing tasks or checks (rule 2) or exposing numeric targets. Paired live-seat rounds follow [system-path-simulation](../../system-path-simulation/cases/optimize.md); the reach scale aligns with [whole-run-investigation/references/lanes.md](../../whole-run-investigation/references/lanes.md) (lane 5).
 
 ## 1. Diagnose where solvers stop
 

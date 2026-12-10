@@ -58,7 +58,7 @@ interface TaskRecord {
   bestScores: Readonly<Record<string, number>> | null;
   readonly tallied: TaskReading[];
   excludedAt: number;
-  awaitingReviewAt: number;
+  awaitingReviewAt: number | null;
 }
 
 export interface Cap {
@@ -167,7 +167,7 @@ export function evalHeadroom(
 ): "none" | "too-hard" | "room" {
   const valid = asRecord(report.valid);
   const informativeCount = asRecord(valid?.informative)?.[side];
-  const floor = isNumber(report.level) && report.level > 0 && report.level < 1 ? minSweep(report.level) : 1;
+  const floor = isNumber(report.level) && report.level > 0 ? minSweep(report.level) : 1;
   if (!isNumber(informativeCount) || informativeCount >= floor) return "room";
   const anyValid = (counts: unknown) =>
     Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
@@ -186,12 +186,7 @@ export function codeRoomFor(
   if (obj === undefined || avg === null) return null;
   const observed = [...obj.old, ...obj.fresh].filter(isNumber);
   const bestOf = obj.direction === "lower" ? Math.min : Math.max;
-  const known =
-    best === undefined
-      ? obj.scale === "unit" || observed.length === 0
-        ? undefined
-        : bestOf(...observed)
-      : bestOf(best, ...observed);
+  const known = best === undefined ? bestOf(...observed) : bestOf(best, ...observed);
   const ceiling = objectiveCeiling(obj, known);
   return { mean: avg, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, avg)) };
 }
@@ -277,7 +272,7 @@ function taskRecords(events: readonly LogEvent[]) {
       bestScores: null,
       tallied: [],
       excludedAt: -1,
-      awaitingReviewAt: -1,
+      awaitingReviewAt: null,
     };
     records.set(version, made);
     return made;
@@ -346,11 +341,14 @@ function addReportReadings(
 export function poolOf(events: readonly LogEvent[]) {
   const { records, held } = taskRecords(events);
   const heldRecords = records.filter((record) => record.held);
-  const awaitingReview = orderedBy(heldRecords, ({ awaitingReviewAt, heldAt, tallied }) =>
-    awaitingReviewAt > heldAt && awaitingReviewAt > (tallied.at(-1)?.index ?? -1)
+  const awaitingReview = orderedBy(heldRecords, ({ awaitingReviewAt, heldAt, tallied }) => {
+    const lastTallied = tallied.at(-1)?.index;
+    return awaitingReviewAt !== null &&
+      awaitingReviewAt > heldAt &&
+      (lastTallied === undefined || awaitingReviewAt > lastTallied)
       ? awaitingReviewAt
-      : undefined,
-  );
+      : undefined;
+  });
   const prior = new Set(beforePromotion(events).held);
   const awaitingReviewSet = new Set(awaitingReview);
   return {
@@ -430,11 +428,7 @@ export function releaseOrder(
   const rest = pool.filter((version) => !takenSet.has(version) && !failedSet.has(version));
   const familyByVersion = new Map(proposalsOf(events).map(({ version, family }) => [version, family]));
   const familyOf = (version: string) => familyByVersion.get(version) ?? version;
-  const membersByFamily = new Map<string, string[]>();
-  for (const version of pool) {
-    const family = familyOf(version);
-    membersByFamily.set(family, [...(membersByFamily.get(family) ?? []), version]);
-  }
+  const membersByFamily = Map.groupBy(pool, familyOf);
   const chosen: string[] = [];
   if (membersByFamily.size <= 1) {
     chosen.push(
@@ -444,13 +438,22 @@ export function releaseOrder(
   } else {
     let failedReleased = failedAlreadyReleased;
     const seenFamilies = new Set<string>();
-    for (const version of [...releasedFirst, ...draw(rest, rest.length, seed)]) {
+    const candidates = [
+      ...failed.filter((version) => poolSet.has(version)),
+      ...draw(rest, rest.length, seed),
+    ];
+    for (const version of candidates) {
       const family = familyOf(version);
       if (seenFamilies.has(family)) continue;
       seenFamilies.add(family);
       const members = membersByFamily.get(family) ?? [];
       const famFailed = members.filter((member) => failedSet.has(member)).length;
-      if (chosen.length + members.length > count || failedReleased + famFailed > failedLimit) continue;
+      if (
+        chosen.length + members.length > count ||
+        (famFailed > 0 && failedReleased + famFailed > failedLimit)
+      ) {
+        continue;
+      }
       chosen.push(...members);
       failedReleased += famFailed;
     }
@@ -478,7 +481,10 @@ export function isSaturatedOnReference(
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
   const other = mean(rule[side === "old" ? "fresh" : "old"].filter(isNumber));
-  const ceiling = objectiveCeiling(rule, best ?? undefined);
+  const observed = [...rule.old, ...rule.fresh].filter(isNumber);
+  const bestOf = rule.direction === "lower" ? Math.min : Math.max;
+  const known = best === null ? null : observed.length === 0 ? best : bestOf(best, ...observed);
+  const ceiling = objectiveCeiling(rule, known ?? undefined);
   return ceiling !== null && !gapAgainst(pair, side, [other, ceiling]);
 }
 

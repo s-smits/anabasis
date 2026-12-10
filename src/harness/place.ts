@@ -53,8 +53,8 @@ export async function foreignPrograms(tree: string, place: Place = CONTAINER): P
   }
 }
 
-export function foreignFiles(tree: string, place: Place): Promise<{ path: string; why: string }[]> {
-  if (!existsSync(tree)) return Promise.resolve([]);
+export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path: string; why: string }[] {
+  if (!existsSync(tree)) return [];
   const foreign: { path: string; why: string }[] = [];
   for (const path of pathsUnder(tree)) {
     const full = join(tree, path);
@@ -73,7 +73,11 @@ export function foreignFiles(tree: string, place: Place): Promise<{ path: string
       if (why !== null) foreign.push({ path, why });
     }
   }
-  return Promise.resolve(foreign);
+  return foreign;
+}
+
+export function foreignFiles(tree: string, place: Place): Promise<{ path: string; why: string }[]> {
+  return Promise.resolve(foreignTreeFiles(tree, place));
 }
 
 function stripShellComment(line: string): string {

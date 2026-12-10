@@ -596,6 +596,7 @@ describe("a round", () => {
         counted: null,
         objective: null,
         points: { validity: 4000, objective: 0 },
+        carried: { validity: [4, 0], code: [0, 0], judge: [0, 0] },
         turns: Object.fromEntries(HELD.map((task) => [task, { old: null, fresh: 10 }])),
         versions: HELD,
         disputed: [],
@@ -768,7 +769,17 @@ describe("a round", () => {
           return side === "fresh" ? PASS : LATE;
         };
       const { report: lost } = await compared(against(LATE));
-      expect(lost).toMatchObject({ scored: { wins: 3, losses: 1 }, short: [], flagged: [] });
+      expect(lost).toMatchObject({
+        scored: { wins: 3, losses: 1 },
+        carried: { validity: [3, 1], code: [0, 0], judge: [0, 0] },
+        short: [],
+        flagged: [],
+      });
+      expect((await compared(against(LATE), { tasks: ["s1"] })).report.carried).toEqual({
+        validity: [0, 1],
+        code: [0, 0],
+        judge: [0, 0],
+      });
       expect((await compared(against(FLAG))).report).toMatchObject({
         scored: lost.scored,
         versions: lost.versions,
@@ -780,6 +791,7 @@ describe("a round", () => {
       );
       expect(both.report).toMatchObject({
         scored: { wins: 3, losses: 0, ties: 1 },
+        carried: { validity: [3, 0], code: [0, 0], judge: [0, 0] },
         flagged: ["s1"],
       });
     }
@@ -1892,5 +1904,22 @@ describe("a judged comparison", () => {
       k.paired("g-kill", { judge: judging(k.log, k.paired("g-kill").fresh.digest) }),
     );
     expect(resumed.reading).toBe("step");
+  });
+
+  it("skips judge pairs on tieBreak comparisons when code scores already separate the arms", async () => {
+    const s = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] ? (side === "old" ? 0.2 : 0.8) : 0.5,
+    }));
+    const req = s.paired("g-tiebreak");
+    const fresh = req.fresh.digest;
+    const judge = judging(s.log, fresh);
+    const report = await checkpoint({
+      ...req,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judge, weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(report.reading).toBe("step");
+    expect(pairs(s.log)).toBe((HELD.length - 1) * 3 + 1);
   });
 });

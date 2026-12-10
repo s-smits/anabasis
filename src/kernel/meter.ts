@@ -3,7 +3,7 @@ import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-work
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
-import { median } from "../meta/tally.ts";
+import { mean, median } from "../meta/tally.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
 import { ownersOf, unfinished } from "./trace.ts";
@@ -51,6 +51,29 @@ interface PartsCache {
 const PARTS_CACHE = new WeakMap<readonly LogEvent[], PartsCache>();
 
 export const NOTHING_SPENT: Spent = { turns: 0, tokens: NO_TOKENS, billed: 0, reportedCost: null };
+
+export function sumSpent(items: readonly Spent[]): Spent {
+  const [first, ...rest] = items;
+  if (first === undefined) return NOTHING_SPENT;
+  return rest.reduce(
+    (total, next) => ({
+      turns: total.turns + next.turns,
+      billed: total.billed + next.billed,
+      reportedCost:
+        total.reportedCost !== null && next.reportedCost !== null
+          ? total.reportedCost + next.reportedCost
+          : null,
+      tokens: {
+        input: total.tokens.input + next.tokens.input,
+        output: total.tokens.output + next.tokens.output,
+        cacheRead: total.tokens.cacheRead + next.tokens.cacheRead,
+        cacheWrite: total.tokens.cacheWrite + next.tokens.cacheWrite,
+        cacheWrite1h: total.tokens.cacheWrite1h + next.tokens.cacheWrite1h,
+      },
+    }),
+    first,
+  );
+}
 
 const BILLED_KINDS: readonly EventKind[] = [
   "solve.finished",
@@ -406,11 +429,9 @@ export function unionMs(windows: readonly { readonly from: number; readonly unti
 export function waitsOf(events: readonly LogEvent[]): { from: number; until: number; kind: string }[] {
   const waits: { from: number; until: number; kind: string }[] = [];
   let boundary = Date.parse(events.at(-1)?.at ?? "");
-  const hits = eventsOf(events, WAIT_SCAN_KINDS);
-  for (let i = hits.length - 1; i >= 0; i -= 1) {
-    const hit = hits[i];
-    if (hit === undefined) continue;
-    const { at, kind, data } = hit.event;
+  for (const {
+    event: { at, kind, data },
+  } of eventsOf(events, WAIT_SCAN_KINDS).toReversed()) {
     const from = Date.parse(at);
     if (ONWARD.has(kind)) {
       boundary = from;
@@ -426,13 +447,7 @@ export function waitsOf(events: readonly LogEvent[]): { from: number; until: num
 }
 
 export const waitedMs = (waits: readonly { from: number; until: number }[], from: number, to: number) =>
-  unionMs(
-    waits.flatMap((wait) =>
-      wait.until > from && wait.from < to
-        ? [{ from: Math.max(wait.from, from), until: Math.min(wait.until, to) }]
-        : [],
-    ),
-  );
+  unionMs(waits.map((wait) => ({ from: Math.max(wait.from, from), until: Math.min(wait.until, to) })));
 
 export function overloadOf(events: readonly LogEvent[]): (from: number, to: number) => number {
   const waits = waitsOf(events);
@@ -449,14 +464,11 @@ export function overloadOf(events: readonly LogEvent[]): (from: number, to: numb
       ? [{ at, until: Math.min(at + SAMPLE_MS, samples[index + 1]?.at ?? Infinity), unserved }]
       : [],
   );
-  return (from, to) => {
-    let lost = 0;
-    for (const { at, until, unserved } of overloaded) {
+  return (from, to) =>
+    overloaded.reduce((lost, { at, until, unserved }) => {
       const [start, end] = [Math.max(at, from), Math.min(until, to)];
-      if (end > start) lost += (end - start - waitedMs(waits, start, end)) * unserved;
-    }
-    return lost;
-  };
+      return lost + Math.max(0, end - start - waitedMs(waits, start, end)) * unserved;
+    }, 0);
 }
 
 export function activeClockOf(events: readonly LogEvent[]): (at: string) => number {
@@ -471,9 +483,7 @@ export function activeClockOf(events: readonly LogEvent[]): (at: string) => numb
   const idle = [...waits, ...silences];
   return (at) => {
     const ms = Date.parse(at);
-    return Number.isNaN(ms) || ms <= first
-      ? 0
-      : Math.max(0, ms - first - waitedMs(idle, first, ms)) / HOUR_MS;
+    return ms > first ? (ms - first - waitedMs(idle, first, ms)) / HOUR_MS : 0;
   };
 }
 
@@ -499,7 +509,7 @@ export function solveEconomyOf(
     ...new Set(solves.flatMap((solve) => (solve.modelTurns === null ? [] : [solve.modelTurns]))),
   ].toSorted((a, b) => a - b);
   return {
-    meanBill: bills.length === 0 ? null : bills.reduce((acc, bill) => acc + bill, 0) / bills.length,
+    meanBill: mean(bills),
     validTurnsMedian: median(validTurns),
     turnCaps,
   };

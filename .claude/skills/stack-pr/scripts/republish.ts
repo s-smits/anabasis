@@ -6,7 +6,7 @@ import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { join } from "#src/meta/path.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { short } from "#tools/runtime/gate.ts";
-import { formerHeadOnGitHub, leasedPush, restacked, Unreplayable } from "#tools/runtime/landing.ts";
+import { formerHeadOnGitHub, leasedPush, restacked, Unreplayable } from "#tools/runtime/restack.ts";
 import {
   ghOrThrow,
   type NativeStack,

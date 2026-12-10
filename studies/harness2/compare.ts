@@ -526,13 +526,14 @@ export function agreeLines(
 export function deriveTree(from: string, guide: string, into: string): void {
   if (existsSync(into)) throw new Error(`${into} is there already; a derived tree is made once`);
   const piGuide = join(HARNESS_DIR, AGENT_DIR, GUIDE_FILE);
-  const targetGuide = existsSync(join(from, piGuide))
+  const piAgent = join(HARNESS_DIR, AGENT_DIR);
+  const targetGuide = existsSync(join(from, piAgent))
     ? piGuide
     : existsSync(join(from, "CLAUDE.md"))
       ? "CLAUDE.md"
       : null;
   if (targetGuide === null) {
-    throw new Error(`${from} holds no ${piGuide} or CLAUDE.md, so it is no tree`);
+    throw new Error(`${from} holds no ${piAgent} or CLAUDE.md, so it is no tree`);
   }
   const text = readFileSync(guide);
   cpSync(from, into, { recursive: true });

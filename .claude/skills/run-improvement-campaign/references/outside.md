@@ -1,6 +1,6 @@
 # The outside aim: Harness² on JobBench
 
-External-transfer row of the v1.0 bar (`docs/plan.md`): tests whether a `jobstat` harness built blind to JobBench competes with `bareSolver` and Harness²'s `heldout` arm under JobBench's native judge (`studies/harness2/README.md`). Nothing from JobBench ever enters any seat, prompt, check, or query (`AGENTS.md` §1; rules 2, 3, 9), and external scores never gate promotions.
+External-transfer row of the v1.0 bar (`docs/plan.md`): tests Anabasis's core proposition—whether a `jobstat` harness built from a domain prompt alone, on self-constructed grounded tasks and OSS tooling, approaches Harness²'s `heldout` arm and beats `bareSolver` under JobBench's native judge (`studies/harness2/README.md`). Nothing from JobBench ever enters any seat, prompt, check, or query (`AGENTS.md` §1; rules 2, 3, 9), and external scores never gate promotions.
 
 For OS-port, runtime-parity, and workspace-coupling diagnosis, see [eval-regressions.md](../../whole-run-investigation/references/eval-regressions.md) and [stack-contracts.md](stack-contracts.md) Stage 8.
 

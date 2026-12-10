@@ -3,9 +3,10 @@ import { capturedJsonParse, parseJsonAs } from "../meta/json-runtime.ts";
 import { keysIf } from "../meta/optional-key.ts";
 import { delimiter } from "../meta/path.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
+import { plural } from "../meta/text.ts";
 import { zipMembers } from "../meta/zip.ts";
 import { toolchainPathDirs } from "../sandbox/policy.ts";
-import { type AnswerFile, DELIVERABLES } from "./answer-files.ts";
+import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
 interface Formulas {
@@ -30,7 +31,7 @@ export interface Extracted {
   readonly text: string;
   readonly formulas: Formulas | null;
   readonly fault: string | null;
-  readonly hostFault?: boolean;
+  readonly hostFault?: string;
 }
 
 class HostExtractorError extends Error {}
@@ -59,6 +60,15 @@ const isSqlite = (bytes: Buffer): boolean =>
 
 const lastLine = (text: string): string => text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
 
+function hostExitFault(
+  tool: string,
+  ran: { readonly exitCode: number | null; readonly signal: string | null },
+): string | null {
+  if (ran.exitCode !== null) return null;
+  const why = ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`;
+  return `${tool} ${why}`;
+}
+
 function pyExtract(
   mode: "xlsx" | "docx" | "pptx" | "sqlite",
   bytes: Buffer,
@@ -79,10 +89,8 @@ function pyExtract(
     throw new HostExtractorError(`python3 extractor exceeded ${String(ran.cappedAt)} bytes of output`);
   }
   if (ran.exitCode !== 0) {
-    if (ran.exitCode === null && ran.signal === null) {
-      throw new HostExtractorError("python3 is not installed on this host");
-    }
-    if (ran.signal !== null) throw new HostExtractorError(`python3 extractor timed out (${ran.signal})`);
+    const host = hostExitFault("python3", ran);
+    if (host !== null) throw new HostExtractorError(host);
     throw new Error(lastLine(decodeOutput(ran.stderr)) || `python3 extractor exited ${String(ran.exitCode)}`);
   }
   return parseJsonAs<Pick<Extracted, "text" | "formulas">>(decodeOutput(ran.stdout));
@@ -113,10 +121,8 @@ function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault" | "hostFault"> {
     timeout: EXTRACT.pdfMs,
   });
   if (ran.exitCode === 0) return { text: decodeOutput(ran.stdout), fault: null };
-  if (ran.exitCode === null && ran.signal === null) {
-    return { text: "", fault: "pdftotext is not installed on this host", hostFault: true };
-  }
-  if (ran.signal !== null) return { text: "", fault: `pdftotext timed out (${ran.signal})`, hostFault: true };
+  const host = hostExitFault("pdftotext", ran);
+  if (host !== null) return { text: "", fault: host, hostFault: host };
   return { text: "", fault: `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}` };
 }
 
@@ -158,12 +164,13 @@ export function extract(file: AnswerFile): Extracted {
       text: notebook ? notebookOf(file.text) : file.text,
     };
   } catch (error) {
+    const fault = `could not read ${path}: ${String(error)}`;
     return {
       ...base,
       kind: "binary",
       text: file.text ?? "",
-      fault: `could not read ${path}: ${String(error)}`,
-      ...keysIf(error instanceof HostExtractorError, () => ({ hostFault: true })),
+      fault,
+      ...keysIf(error instanceof HostExtractorError, () => ({ hostFault: fault })),
     };
   }
 }
@@ -216,6 +223,37 @@ export function answerImages(file: AnswerFile): { readonly path: string; readonl
     return file.path.toLowerCase().endsWith(".ipynb") ? notebookImages(file.path, file.text) : [];
   }
   return file.base64 === "" ? [] : [{ path: file.path, bytes }];
+}
+
+const FORMULA_ANOMALIES = [
+  ["formulaError", "formula error"],
+  ["uncachedFormula", "uncached formula"],
+  ["zeroRefFormulaCount", "zero-ref formula"],
+] as const;
+
+export function deliverableAnomalies(file: AnswerFile): string[] {
+  const extracted = extract(file);
+  if (extracted.hostFault !== undefined) return [];
+  if (extracted.fault !== null) return ["extract fault"];
+  const { formulas } = extracted;
+  return [
+    ...(formulas === null
+      ? []
+      : FORMULA_ANOMALIES.flatMap(([key, label]) =>
+          formulas[key] > 0 ? [plural(formulas[key], label)] : [],
+        )),
+    ...(extracted.kind !== "binary" && extracted.text.trim() === "" ? ["empty extract"] : []),
+  ];
+}
+
+export function formatDeliveredFiles(log: string, files: readonly FileManifest[]): string {
+  return readAnswerFiles(log, files)
+    .map((raw) => {
+      const issues = deliverableAnomalies(raw);
+      const bytes = Buffer.from(raw.base64, "base64").length;
+      return `${raw.path} (${String(bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
+    })
+    .join(", ");
 }
 
 export function headOf(extracted: Extracted): string[] {

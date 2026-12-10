@@ -32,7 +32,7 @@ const OWNERS = new Map<string, readonly string[]>([
   ["src/campaign/scheduler.ts", []],
   ["src/campaign/admission.ts", []],
   ["src/campaign/climb.ts", []],
-  ["src/builder/past.ts", []],
+  ["src/builder/prompt.ts", []],
   ["src/audit/agreement.ts", []],
   ["tools/campaign/campaign-actions.ts", CAMPAIGN_SUITES],
   ["tools/campaign/campaign-terms.ts", CAMPAIGN_SUITES],

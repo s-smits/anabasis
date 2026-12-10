@@ -1,6 +1,15 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { newsOf, readingOf, told } from "#skills/system-path-simulation/scripts/live-seat.ts";
+import { requireCodexReady, resolveSeatArgs } from "#skills/system-path-simulation/scripts/seat-tools.ts";
+import {
+  forkCatalog,
+  formatTraceDiff,
+  resolveCutEvent,
+  traceReadingOf,
+} from "#skills/system-path-simulation/scripts/trace-forks.ts";
+import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { append, read, type LogEvent } from "../src/kernel/log.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import {
   cpSync,
   existsSync,
@@ -193,12 +202,14 @@ describe("live-seat draft visibility", () => {
       tree,
       "--name",
       "sim-draft-prompt",
+      "--model",
+      "gpt-6.2-sol",
+      "--effort",
+      "high",
       "--",
       "tools/eval/draft.ts",
       "--session",
       "d-1",
-      "--examiner",
-      "claude/claude-opus-5-5",
     ]);
     expect(out).toContain("=== SYSTEM");
     expect(out).toContain('"const": "code"');
@@ -222,12 +233,227 @@ describe("live-seat draft visibility", () => {
       "--minutes",
       "1",
       "--model",
-      "claude/claude-opus-5-5",
+      "gpt-6.2-sol",
+      "--effort",
+      "high",
       "--",
       "tools/eval/draft.ts",
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
     ]);
-    expect(refused.stderr).toContain("seat a stretch alone");
+    expect(refused.stderr).toContain("do not repeat seat flags");
     expect(existsSync(`${seat}.stopped`)).toBe(false);
     expect(read(log)).toHaveLength(1);
+  });
+
+  it("maps --model gpt-6.2-sol and --effort across seat commands, guards Codex auth, and lists non-Claude boundaries", () => {
+    const die = (msg: string): never => {
+      throw new Error(msg);
+    };
+    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"], die)).toEqual([
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
+      "--examiner-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+    ]);
+    expect(resolveSeatArgs("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"], die)).toEqual([
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
+      "--examiner-effort",
+      "xhigh",
+    ]);
+    expect(
+      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"], die),
+    ).toEqual([
+      "--builder",
+      "openai-codex/gpt-6.2-sol",
+      "--builder-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+    ]);
+    expect(
+      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"], die),
+    ).toEqual(["--reviewer", "openai-codex/gpt-6.2-sol", "--reviewer-effort", "high"]);
+    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"], die)).toEqual([
+      "--builder",
+      "openai-codex/gpt-6.2-sol",
+      "--builder-effort",
+      "high",
+      "--examiner",
+      "openai-codex/gpt-6.2-sol",
+      "--examiner-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+      "--solver",
+      "openai-codex/gpt-6.2-sol",
+      "--solver-effort",
+      "high",
+    ]);
+    expect(() => resolveSeatArgs("gpt-6.2-sol", "high", ["tools/other.ts"], die)).toThrow(
+      "seat harness-builder.ts",
+    );
+    expect(() =>
+      requireCodexReady(
+        ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-sol"],
+        die,
+        () => "expired",
+      ),
+    ).toThrow("Codex auth is expired");
+    expect(() =>
+      requireCodexReady(
+        ["tools/eval/draft.ts", "--examiner", "claude/claude-opus-5-5"],
+        die,
+        () => "missing",
+      ),
+    ).not.toThrow();
+
+    const codexCamp = join(tmp, "camp-codex");
+    mkdirSync(codexCamp, { recursive: true });
+    const codexEvents: LogEvent[] = [
+      {
+        at: "2026-12-09T00:00:00Z",
+        kind: "draft.started",
+        data: { session: "d-1", model: "openai-codex/gpt-6.2-sol" },
+      },
+      { at: "2026-12-09T00:01:00Z", kind: "draft.turn", data: { session: "d-1", turn: 1 } },
+      {
+        at: "2026-12-09T00:01:30Z",
+        kind: "draft.call",
+        data: { session: "d-1", turn: 1, tool: "bash", isError: true, text: "err", ms: 40_000 },
+      },
+    ];
+    const codexCatalog = forkCatalog(codexCamp, codexEvents, "all");
+    expect(codexCatalog.sessions).toEqual([]);
+    expect(codexCatalog.boundarySessions).toEqual([
+      { seat: "draft", session: "d-1", model: "openai-codex/gpt-6.2-sol", turns: 1, errors: 1, slow: 1 },
+    ]);
+  });
+
+  it("discovers pre-compaction smart forks, resolves aligned cuts, and diffs paired traces", () => {
+    const camp = join(tmp, "camp-fork");
+    mkdirSync(join(camp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    const sid = "11111111-2222-3333-4444-555555555555";
+    const row = (type: string, uuid: string, extra: JsonObject = {}) =>
+      JSON.stringify({ type, uuid, sessionId: sid, ...extra });
+    const turn = (n: number, thought: string, tool: string) => [
+      row("assistant", `a${String(n)}`, {
+        message: {
+          id: `m_${String(n)}`,
+          model: "claude-opus-5-5",
+          content: [
+            { type: "thinking", thinking: thought },
+            { type: "tool_use", id: `tu_${String(n)}`, name: `mcp__custom-tools__${tool}` },
+          ],
+        },
+      }),
+      row("user", `u${String(n)}`, {
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: `tu_${String(n)}`, content: "ok" }],
+        },
+      }),
+    ];
+    writeFileSync(
+      join(camp, CLAUDE_SESSIONS_DIR, "b-1.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...turn(1, "Checking harness before practice", "check_harness"),
+        ...turn(2, "Running shell check", "bash"),
+        row("system", "cb-1", { subtype: "compact_boundary" }),
+        ...turn(3, "Ready to compare now", "compare"),
+      ].join("\n")}\n`,
+    );
+    const events: LogEvent[] = [
+      { at: "2026-12-08T00:00:00Z", kind: "build.started", data: { session: "b-1", parent: "aaaa11112222" } },
+      {
+        at: "2026-12-08T00:01:00Z",
+        kind: "build.turn",
+        data: { session: "b-1", turn: 1, usage: { cost: { total: 0.1 } } },
+      },
+      {
+        at: "2026-12-08T00:01:05Z",
+        kind: "build.call",
+        data: { session: "b-1", turn: 1, tool: "check_harness", isError: false, text: "ok", ms: 200 },
+      },
+      {
+        at: "2026-12-08T00:02:00Z",
+        kind: "build.turn",
+        data: { session: "b-1", turn: 2, usage: { cost: { total: 0.2 } } },
+      },
+      {
+        at: "2026-12-08T00:02:45Z",
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 2,
+          tool: "bash",
+          isError: true,
+          text: "FileNotFoundError: x",
+          ms: 45_000,
+        },
+      },
+      {
+        at: "2026-12-08T00:03:00Z",
+        kind: "build.checkpoint",
+        data: { session: "b-1", harness: "bbbb33334444" },
+      },
+      {
+        at: "2026-12-08T00:04:00Z",
+        kind: "build.turn",
+        data: { session: "b-1", turn: 3, usage: { cost: { total: 0.15 } } },
+      },
+      {
+        at: "2026-12-08T00:05:00Z",
+        kind: "build.call",
+        data: { session: "b-1", turn: 3, tool: "compare", isError: false, text: "no-step", ms: 600_000 },
+      },
+      { at: "2026-12-08T00:06:00Z", kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+    ];
+    const catalog = forkCatalog(camp, events, "build");
+    expect(catalog.sessions).toEqual([
+      {
+        seat: "build",
+        session: "b-1",
+        root: "b-1",
+        turns: 3,
+        forkable: 3,
+        errors: 1,
+        slow: 1,
+        compactions: [2],
+        preCompactionUnlockable: 2,
+      },
+    ]);
+    const cut = resolveCutEvent(camp, events, "b-1", 2);
+    expect(cut).toMatchObject({
+      seat: "build",
+      cutEvents: 6,
+      preCompaction: true,
+    });
+    expect(resolveCutEvent(camp, events, "b-1", 3).cutEvents).toBe(8);
+
+    const beforeTrace = traceReadingOf(camp, events, 0, "b-1");
+    expect(beforeTrace.totalErrors).toBe(1);
+    expect(beforeTrace.slowCalls).toHaveLength(1);
+    expect(beforeTrace.slowCalls[0]?.tool).toBe("bash");
+    expect(beforeTrace.billed).toBeCloseTo(0.45, 6);
+    expect(beforeTrace.rows[0]?.thinking).toContain("Checking harness");
+    const midSession = traceReadingOf(camp, events, 3, "b-1");
+    expect(midSession.rows[0]?.thinking).toContain("Running shell check");
+    expect(midSession.rows[1]?.thinking).toContain("Ready to compare now");
+    const afterEvents: LogEvent[] = events.map((e, i) =>
+      i === 4 ? { ...e, data: { ...e.data, tool: "read_trace", isError: false, ms: 120 } } : e,
+    );
+    const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "b-1"));
+    expect(diff.join("\n")).toContain("first divergence: post-cut turn +2");
   });
 });

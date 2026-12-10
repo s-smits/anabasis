@@ -4,11 +4,12 @@ import type { Contract } from "../kernel/contract.ts";
 import { DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
 import { answerImages, extract, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { sumSpent } from "../kernel/meter.ts";
 import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, text, tool } from "../tools/answer.ts";
@@ -51,7 +52,7 @@ const PAIR_SYSTEM = [
 ].join("\n");
 
 const HOLISTIC_LINE =
-  "Overall, which answer serves the person who set this task better? Weigh factual and quantitative accuracy, complete requirement coverage, sound methodology, and actionable conclusions; penalise errors, omissions, padding, and boilerplate. Choose neither unless a clear substantive difference separates them.";
+  "Overall, which answer serves the person who set this task better? Weigh factual and quantitative accuracy, complete requirement coverage, sound methodology, source traceability, directly usable deliverables, and actionable conclusions; penalise errors, omissions, padding, and boilerplate. Choose neither unless a clear substantive difference separates them.";
 
 const CHOICE = Type.Union([Type.Literal("A"), Type.Literal("B"), Type.Literal("neither")]);
 const VOTE_PARAMETERS = Type.Object({
@@ -81,8 +82,8 @@ function boundPublicInput(publicInput: JsonValue): {
       const { base64: _omitted, ...rest } = row;
       if (bytes === null) return { value: { ...rest, omittedBytes: row.base64.length, invalidBase64: true } };
       const extracted = extract({ path: row.path, base64: row.base64 });
-      if (extracted.hostFault === true && extracted.fault !== null) {
-        hostFaults.push(`${row.path}: ${extracted.fault}`);
+      if (extracted.hostFault !== undefined) {
+        hostFaults.push(`${row.path}: ${extracted.hostFault}`);
       }
       return extracted.fault === null && extracted.text.trim() !== ""
         ? { preview: { rest, bytes: bytes.length, content: extracted.text } }
@@ -97,10 +98,7 @@ function boundPublicInput(publicInput: JsonValue): {
     return { preview: { rest, bytes: Buffer.byteLength(row.text), content: row.text, whole: entry } };
   });
   const previews = rows.flatMap((item) => (item.preview === undefined ? [] : [item.preview.content]));
-  const cap =
-    previews.length === 0
-      ? TASK_FILES_PREVIEW_BUDGET_BYTES
-      : fairCap(previews, TASK_FILES_PREVIEW_BUDGET_BYTES);
+  const cap = fairCap(previews, TASK_FILES_PREVIEW_BUDGET_BYTES);
   const files: JsonValue[] = rows.map(({ value, preview }): JsonValue => {
     if (preview === undefined) return value;
     const { shown, truncated } = boundText(preview.content, cap);
@@ -138,20 +136,6 @@ function taskLines({ task, contract, prompt }: JudgeCase): {
     hostFaults,
   };
 }
-
-interface Spend {
-  readonly billed: number;
-  readonly turns: number;
-  readonly reportedCost: number | null;
-}
-
-const spendOf = (meters: readonly Spend[]): Spend => ({
-  billed: meters.reduce((sum, { billed }) => sum + billed, 0),
-  turns: meters.reduce((sum, { turns }) => sum + turns, 0),
-  reportedCost: meters.every(({ reportedCost }) => isNumber(reportedCost))
-    ? meters.reduce((sum, { reportedCost }) => sum + (reportedCost ?? 0), 0)
-    : null,
-});
 
 function fairCap(parts: readonly string[], budget: number): number {
   let left = Math.max(0, budget - 2 * Math.max(0, parts.length - 1));
@@ -200,7 +184,7 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
       truncated: bounded.slice(1).filter(({ truncated }) => truncated).length,
     },
     hostFaults: extracted.flatMap((file) =>
-      file.hostFault === true && file.fault !== null ? [`${file.path}: ${file.fault}`] : [],
+      file.hostFault === undefined ? [] : [`${file.path}: ${file.hostFault}`],
     ),
   };
 }
@@ -318,13 +302,16 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
     }
   });
   const passes = settled.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []));
+  const { billed, turns, reportedCost } = sumSpent(passes.map(({ meter }) => meter));
   const record = {
     ...baseRecord,
     readers: jobs.map(({ voteId }) => voteId),
-    ...spendOf(passes.map(({ meter }) => meter)),
+    billed,
+    turns,
+    reportedCost,
   };
-  const complete = passes.filter((pass) => pass.sign !== null);
-  if (complete.length < settled.length) {
+  const signs = passes.flatMap((pass) => (pass.sign === null ? [] : [pass.sign]));
+  if (signs.length < settled.length) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
     const failed =
       settled.flatMap((one) => (one.status === "rejected" ? [errorMessage(one.reason)] : []))[0] ??
@@ -332,13 +319,12 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
       `a session cast no vote within ${String(TURNS)} turns and ${String(reader.wallSeconds ?? SECONDS)} s`;
     throw new Error(`the judge recorded no vote on ${given.first} against ${given.second} (${failed})`);
   }
-  const [ab = 0, ba = 0] = complete.map((pass) => pass.sign ?? 0);
-  const score = (ab + ba) / complete.length;
+  const score = signs.reduce((sum, sign) => sum + sign, 0) / signs.length;
   append(given.log, PAIRED, {
     ...record,
     judge: score,
     holistic: score,
     criteria: { [HOLISTIC]: score },
-    disagreed: ab === ba ? [] : [HOLISTIC],
+    disagreed: signs[0] === signs[1] ? [] : [HOLISTIC],
   });
 }

@@ -34,11 +34,18 @@ import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { LIMITS } from "#tools/campaign/campaign.ts";
+import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import { criteriaFromRubrics, JUDGE_DETAILS_FILE } from "#tools/runs/bench.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
-import { HARNESS_DIR, HERE, ownPython, placeHarness, sourceNamed } from "../shared/bundle.ts";
+import {
+  answerKeysOfSource,
+  HARNESS_DIR,
+  HERE,
+  ownPython,
+  placeHarness,
+  sourceNamed,
+} from "../shared/bundle.ts";
 import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import { inGroup, REFUSED, type Agent, type Claude } from "./h2/claude.ts";
@@ -124,6 +131,8 @@ export interface Values {
   readonly "api-base"?: string;
   readonly "judge-log"?: string;
   readonly "judge-effort"?: string;
+  readonly solver?: string;
+  readonly effort?: string;
   readonly rubrics?: string;
   readonly "solve-only"?: boolean;
   readonly cap?: string;
@@ -141,12 +150,19 @@ interface Judging {
   readonly cap: number | undefined;
 }
 
+interface PiSolve {
+  readonly solver: string;
+  readonly effort: string;
+  readonly custom: boolean;
+}
+
 interface ScoreContext {
   readonly jb: string;
   readonly store: string;
   readonly judged: string;
   readonly arm: Arm;
   readonly pi: boolean;
+  readonly solve: PiSolve | undefined;
   readonly how: Judging;
   readonly needles: readonly string[];
   readonly solveOnly: boolean;
@@ -162,6 +178,8 @@ const OPTIONS = {
   "api-base": { type: "string" },
   "judge-log": { type: "string" },
   "judge-effort": { type: "string" },
+  solver: { type: "string" },
+  effort: { type: "string" },
   rubrics: { type: "string" },
   "solve-only": { type: "boolean" },
   cap: { type: "string" },
@@ -234,7 +252,7 @@ const piLogs = (traj: string): string => join(tmpdir(), `pi-solve-logs-${basenam
 
 /** `pi-solve.ts` inside the placed harness on the pilot's model, effort and dollars, its wall two
  *  minutes inside the hold; its trace is copied, as the store is another mount. */
-export function piAgent(claude: Claude): Agent {
+export function piAgent(claude: Claude, solve?: Pick<PiSolve, "solver" | "effort">): Agent {
   return {
     argv: ({ prompt, treeDir, traj }) => {
       const logs = piLogs(traj);
@@ -251,8 +269,8 @@ export function piAgent(claude: Claude): Agent {
       const flags = {
         harness,
         instruction: join(logs, "instruction.md"),
-        solver: `claude/${claude.model}`,
-        effort: claude.effort,
+        solver: solve?.solver ?? `claude/${claude.model}`,
+        effort: solve?.effort ?? claude.effort,
         "wall-minutes": String(Math.floor(claude.timeoutS / 60) - 2),
         "budget-usd": claude.budgetUsd,
         prompts: String(LIMITS.turns),
@@ -285,11 +303,16 @@ export function piAgent(claude: Claude): Agent {
   };
 }
 
-function piDry(claude: Claude, tree: string): string {
+function piDry(claude: Claude, tree: string, solve?: Pick<PiSolve, "solver" | "effort">): string {
   const scratch = mkdtempSync(join(tmpdir(), "pi-dry-"));
   const traj = join(scratch, `${basename(scratch)}.jsonl`);
   try {
-    const argv = piAgent(claude).argv({ prompt: "A dry run.", treeDir: tree, workspace: tmpdir(), traj });
+    const argv = piAgent(claude, solve).argv({
+      prompt: "A dry run.",
+      treeDir: tree,
+      workspace: tmpdir(),
+      traj,
+    });
     const ran = runSync([...argv, "--dry-run"], { cwd: tmpdir(), env: claude.env });
     const result = readJson(join(piLogs(traj), RESULT_FILE));
     if (field(result, "ending") !== "dry-run") {
@@ -342,7 +365,7 @@ async function exportPiTree(
   const origin = await placeHarness(join(part, HARNESS_DIR), source);
   // Hash the kept harness before export stripping or cross-platform Python rebuilds mutate it.
   const harnessDigest = (await openHarness(join(part, HARNESS_DIR))).digest;
-  const { removed } = stripHostOnly(join(part, HARNESS_DIR));
+  const { removed } = stripHostOnly(join(part, HARNESS_DIR), await answerKeysOfSource(source));
   const toolTree = join(part, HARNESS_DIR, TOOL_TREE_DIR);
   const hasTools = existsSync(toolTree);
   const rebuilt = hasTools ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;
@@ -662,7 +685,10 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     peeked: needles.filter((needle) => traces.some((trace) => trace.includes(needle.toLowerCase()))),
     cut: cutOf(jb, output, how.cap),
     ...keyIfDefined("cap", how.cap),
-    ...keysIf(pi, () => ({ runtime: "pi-durable" })),
+    ...keysIf(pi, () => ({
+      runtime: "pi-durable",
+      ...(ctx.solve?.custom === true ? { solver: ctx.solve.solver, effort: ctx.solve.effort } : {}),
+    })),
     ...keysIf(how.effort !== JUDGE.effort, () => ({ judgeEffort: how.effort })),
   };
   mkdirSync(judged, { recursive: true });
@@ -709,22 +735,51 @@ function validatedScoreFlags(values: Values) {
   if (!JUDGE_EFFORTS.has(effort)) {
     throw new Error(`--judge-effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
   }
-  return { jb: resolve(values.jb), out: resolve(values.out), apiBase: values["api-base"], cap, effort };
+  const pi = (values.arm ?? "").startsWith(PI);
+  if ((values.solver !== undefined || values.effort !== undefined) && !pi) {
+    throw new Error("--solver and --effort apply only to native pi: arms");
+  }
+  if (values.solver !== undefined) modelNamed(values.solver);
+  if (values.effort !== undefined && !JUDGE_EFFORTS.has(values.effort)) {
+    throw new Error(`--effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
+  }
+  return {
+    jb: resolve(values.jb),
+    out: resolve(values.out),
+    apiBase: values["api-base"],
+    cap,
+    effort,
+    pi,
+  };
 }
 
 export async function score(values: Values): Promise<void> {
-  const { jb, out, apiBase, cap, effort } = validatedScoreFlags(values);
-  const [store, claude, pi] = [join(out, "dataset"), pilotClaude(jb), (values.arm ?? "").startsWith(PI)];
-  const bench = jobBench(jb, store, claude, pi ? piAgent(claude) : undefined);
+  const { jb, out, apiBase, cap, effort, pi } = validatedScoreFlags(values);
+  const [store, claude] = [join(out, "dataset"), pilotClaude(jb)];
+  const defaultSolver = `claude/${claude.model}`;
+  const solve: PiSolve | undefined = pi
+    ? {
+        solver: values.solver ?? defaultSolver,
+        effort: values.effort ?? claude.effort,
+        custom:
+          (values.solver ?? defaultSolver) !== defaultSolver ||
+          (values.effort ?? claude.effort) !== claude.effort,
+      }
+    : undefined;
+  const bench = jobBench(jb, store, claude, solve === undefined ? undefined : piAgent(claude, solve));
   const arm = await armOf(values, out, bench.baseHarness);
   const tasks = tasksOf(values.tasks, values.arm === "heldout" ? fair(PILOT_TASKS) : PILOT_TASKS);
   const python = await checkScoreInputs(jb, store, { arm, tasks, pi, claude });
   const judged = join(out, "judged", arm.name);
   console.log(`arm ${arm.name}: ${arm.harness}, ${tasks.length} tasks into ${judged}`);
+  const solvedBy =
+    solve === undefined
+      ? `${claude.model} at ${claude.effort}`
+      : `${solve.solver} at ${solve.effort} on pi-durable, inside the harness itself`;
   console.log(
-    `  solve: ${claude.model} at ${claude.effort}${pi ? " on pi-durable, inside the harness itself" : ""}, $${claude.budgetUsd} and ${claude.timeoutS} s an attempt, 2 attempts, one rollout at a time`,
+    `  solve: ${solvedBy}, $${claude.budgetUsd} and ${claude.timeoutS} s an attempt, 2 attempts, one rollout at a time`,
   );
-  if (pi) console.log(piDry(claude, arm.tree(tasks[0] ?? "") ?? ""));
+  if (solve !== undefined) console.log(piDry(claude, arm.tree(tasks[0] ?? "") ?? "", solve));
   console.log(
     `  judge: ${JUDGE.model} at ${effort} through ${apiBase}, one at a time, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters`,
   );
@@ -755,7 +810,7 @@ export async function score(values: Values): Promise<void> {
   ];
   const how: Judging = { apiBase, effort, shimLog: values["judge-log"], rubrics: values.rubrics, cap };
   const solveOnly = values["solve-only"] === true;
-  await runScoreLoop(tasks, bench, { jb, store, judged, arm, pi, how, needles, solveOnly });
+  await runScoreLoop(tasks, bench, { jb, store, judged, arm, pi, solve, how, needles, solveOnly });
 }
 
 async function main(args: readonly string[]): Promise<void> {

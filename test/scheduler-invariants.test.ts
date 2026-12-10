@@ -241,6 +241,44 @@ describe("scheduler decision boundaries", () => {
       ev("draft.finished", { session: `d-${String(i)}`, ended: "finished", tries: 0 }),
     );
     expect(nextAction(finishedZero, draftPlan)).toMatchObject({ move: "end", ending: "exam" });
+
+    const stood = ev("exam.drafted", { session: "d-1" });
+    expect(
+      nextAction([stood, ev("referee.draft", { session: "d-1", verdict: "defects" })], {
+        ...PLAN,
+        left: { dollars: 0, reserve: 1 },
+      }),
+    ).toMatchObject({ move: "end", ending: "budget" });
+    expect(
+      nextAction(
+        [
+          ev("draft.finished", { session: "d-0", ended: "finished", tries: 1 }),
+          ev("draft.finished", { session: "d-1", ended: "finished", tries: 1 }),
+          ev("draft.finished", { session: "d-2", ended: "finished", tries: 1 }),
+          stood,
+          ev("referee.draft", { session: "d-1", verdict: "defects" }),
+        ],
+        PLAN,
+      ),
+    ).toMatchObject({ move: "end", ending: "exam" });
+    const twoRetries = [
+      stood,
+      ev("referee.draft", { session: "d-1", error: "transient" }),
+      ev("referee.draft", { session: "d-other", error: "transient" }),
+      ev("referee.draft", { session: "d-1", verdict: "skipped" }),
+    ];
+    expect(nextAction(twoRetries, PLAN)).toMatchObject({ move: "draft" });
+    expect(
+      nextAction([...twoRetries, ev("draft.finished", { session: "d-2", ended: "killed", tries: 0 })], PLAN),
+    ).toMatchObject({ move: "end", ending: "exam" });
+    const tooWideFamilies = [
+      CHECKED,
+      ...["a1", "a2", "b1", "b2"].flatMap((version) => [
+        ev("task.proposed", { version, family: version[0] ?? "f" }),
+        ev("task.gate", { version, gate: 1, outcome: "passed" }),
+      ]),
+    ];
+    expect(nextAction(tooWideFamilies, { ...PLAN, practice: 1 }).move).not.toBe("prepare");
   });
 
   it("tracks stalledRounds across reference switches, pre-comparison gates, order, and wantsTasks patience", () => {

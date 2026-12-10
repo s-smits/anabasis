@@ -1,5 +1,4 @@
 import { type AssistantMessage, isContextOverflow } from "@earendil-works/pi-ai";
-import { isString, type JsonValue } from "../meta/json-shape.ts";
 
 type CancellationOrigin = "session-wall" | "campaign-budget" | "caller" | "invocation" | "admission";
 
@@ -24,8 +23,8 @@ export type Ending =
     };
 
 interface LastTurn {
-  readonly stopReason?: JsonValue | undefined;
-  readonly errorMessage?: JsonValue | undefined;
+  readonly stopReason?: string | undefined;
+  readonly errorMessage?: string | undefined;
 }
 
 export const SILENT_SECONDS = 10 * 60;
@@ -46,7 +45,6 @@ export function checkCouldNotRun(ending: Ending): boolean {
 function windowEnded(last: LastTurn): boolean {
   const { stopReason, errorMessage } = last;
   if (stopReason === "length") return true;
-  if (!isString(errorMessage)) return false;
   // SAFETY: without a context window `isContextOverflow` reads only `stopReason`, `errorMessage`, and `provider`.
   return isContextOverflow({ stopReason, errorMessage } as AssistantMessage);
 }
@@ -78,7 +76,7 @@ export function unanswered(stopped: {
   }
   if (stopped.wallEnded) return { outcome: "fail", kind: "wall-ended" };
   if (last !== undefined && providerFailed(last)) {
-    const reason = isString(last.errorMessage) ? last.errorMessage : "the provider failed the turn";
+    const reason = last.errorMessage ?? "the provider failed the turn";
     return { outcome: "non-result", kind: "provider", reason };
   }
   if (last !== undefined && windowEnded(last)) return { outcome: "fail", kind: "context-ended" };

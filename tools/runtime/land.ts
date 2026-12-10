@@ -1,8 +1,9 @@
 import { repoRoot } from "../../src/meta/git.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
-import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
-import { plural, textOr } from "../../src/meta/text.ts";
+import { runSync } from "../../src/meta/subprocess.ts";
+import { plural } from "../../src/meta/text.ts";
 import type { Place } from "../runs/host-config.ts";
+import { awaitCi, startCi } from "./ci.ts";
 import {
   addedLine,
   argsOr,
@@ -15,20 +16,13 @@ import {
   short,
 } from "./gate.ts";
 import {
-  CI_WORKFLOW,
-  ciRun,
   claimOf,
-  failedFiles,
-  FIXES,
-  fixesFor,
   follow,
   holdAlone,
-  movedFrom,
-  movesOf,
+  Moved,
   placesOf,
-  pushMoves,
+  Refusal,
   sayingPulls,
-  Unreplayable,
   watching,
   whereToProve,
 } from "./landing.ts";
@@ -41,7 +35,6 @@ import {
   firstStack,
   form,
   gh,
-  ghOrThrow,
   latestTop,
   MERGEABLE_CONTEXT,
   openPulls,
@@ -54,6 +47,8 @@ import {
   type StatusState,
   trunkOf,
 } from "./pulls.ts";
+import { checkReleaseProofs } from "./release-proof.ts";
+import { movedFrom, movesOf, pushMoves, Unreplayable } from "./restack.ts";
 
 interface Landing {
   readonly trunk: string;
@@ -68,20 +63,15 @@ interface Mode {
   readonly kind: "proving" | "sanitizing" | "merging";
   readonly auto: boolean;
   readonly alone: boolean;
-  readonly topPass: "whole" | "static";
   readonly places: readonly Place[];
   readonly tag: string | null;
+  readonly proofs: readonly string[];
+  readonly waiveProof: string | null;
   readonly from: number | null;
 }
 
 const COMMIT_CONTEXT = "ana/commit";
 const STACK_CONTEXT = "ana/stack-gate";
-const CI_CONTEXT = "ci.yml";
-const CI_POLL_MS = Number(runtimeProcess.env.ANA_CI_POLL_MS) || 20_000;
-const CI_WAIT_MS = 75 * 60_000;
-const CI_FAILED = String.raw`.jobs[] | select(.conclusion == "failure") | "\(.name): \([.steps[] | select(.conclusion == "failure") | .name] | join(", "))"`;
-const CI_UNTAKEN = String.raw`[.jobs[] | select(.conclusion != "success")] | select(length > 0 and all(.steps | length == 0)) | "no runner took " + (map(.name) | join(", "))`;
-const CI_TAIL = 40;
 const MOVES = 3;
 const STACK_POLL_MS = Number(runtimeProcess.env.ANA_CI_POLL_MS) || 2000;
 const STACK_WAIT_MS = 10 * 60_000;
@@ -102,11 +92,8 @@ export const CATEGORIES = new Set([
   "docs",
 ]);
 const USAGE =
-  "usage: bun run land -- [<pull request> | latest] [--auto] [--watch] [--whole] [--sanitize [--from <pull request>] | --merge [--alone] [--tag vX.Y.Z]] [--jobs N]";
+  'usage: bun run land -- [<pull request> | latest] [--auto] [--watch] [--sanitize [--from <pull request>] | --merge [--alone] [--tag vX.Y.Z [--proof <run-or-log>]... [--waive-proof "<why>"]]] [--jobs N]';
 const TAG = /^v\d+\.\d+\.\d+$/u;
-
-class Refusal extends Error {}
-class Moved extends Refusal {}
 
 const say = (line: string): void => console.log(`land: ${line}`);
 const numbers = (pulls: readonly Pull[]): string => pulls.map((pull) => `#${String(pull.number)}`).join(", ");
@@ -175,88 +162,6 @@ function checkChain(root: string, landing: Landing): void {
   }
   const repeating = doubledLines(root, landing.open, (pull) => landing.pulls.includes(pull));
   if (repeating.length > 0) throw new Refusal(`${repeating.join(" ")} Land again.`);
-}
-
-function startCi(root: string, top: Pull): void {
-  const head = `#${String(top.number)}'s head ${short(top.headRefOid)}`;
-  const ci = ciRun(root, top.headRefOid);
-  if (ci === undefined) {
-    throw new Refusal(`GitHub did not list ${CI_WORKFLOW}'s runs on ${head}. Land again.`);
-  }
-  if (ci !== null) {
-    const [status = "", conclusion, id = "", url, at] = ci;
-    const untaken =
-      conclusion === "failure" ? gh(root, ["run", "view", id, "--json", "jobs", "--jq", CI_UNTAKEN]).out : "";
-    if (untaken !== "") {
-      ghOrThrow(root, ["run", "rerun", id, "--failed"]);
-      say(
-        `${CI_WORKFLOW} run ${id} failed on ${head} where ${untaken}; its failed jobs run again: ${url ?? ""}`,
-      );
-      return;
-    }
-    say(
-      `${CI_WORKFLOW} run ${id} of ${at ?? "an earlier landing"} is already on ${head}, ${textOr(conclusion, status)}; its verdict stands: ${url ?? ""}`,
-    );
-    return;
-  }
-  const workflow = decodeOutput(
-    runSync(["git", "show", `${top.headRefOid}:.github/workflows/${CI_WORKFLOW}`], { cwd: root }).stdout,
-  );
-  if (!/^[^#\n]*\bworkflow_dispatch\b/mu.test(workflow)) {
-    throw new Refusal(
-      `no ${CI_WORKFLOW} run exists on ${head}, and ${CI_WORKFLOW} there takes no workflow_dispatch to start one. Land again once a run exists.`,
-    );
-  }
-  const fixes = /^\s+ui_tests:/mu.test(workflow) ? fixesFor(root, top, say) : null;
-  const inputs = fixes === null ? [] : ["-f", `tests=${fixes.tests}`, "-f", `ui_tests=${fixes.uiTests}`];
-  ghOrThrow(root, ["workflow", "run", CI_WORKFLOW, "--ref", top.headRefName, ...inputs]);
-  const what =
-    fixes === null ? CI_WORKFLOW : `${FIXES}, ${plural(fixes.count, "test file")} since ${fixes.since},`;
-  say(`dispatched ${what} on ${head}; it runs while the commits are gated here.`);
-}
-
-async function awaitCi(root: string, top: Pull): Promise<void> {
-  const deadline = Date.now() + CI_WAIT_MS;
-  let ci = ciRun(root, top.headRefOid);
-  const show = (state: StatusState, description: string): void => {
-    postStatus(root, top.headRefOid, { context: CI_CONTEXT, state, description, link: ci?.[3] });
-  };
-  if (ci?.[0] !== "completed") show("pending", "waiting for the ci.yml run that bun run land started");
-  while (ci?.[0] !== "completed" && Date.now() < deadline) {
-    await Bun.sleep(CI_POLL_MS);
-    ci = ciRun(root, top.headRefOid) ?? ci;
-  }
-  const [status, conclusion, id = "", url, , title = "ci"] = ci ?? [];
-  const head = `#${String(top.number)}'s head ${short(top.headRefOid)}`;
-  const name = title === FIXES ? `${CI_WORKFLOW}'s ${FIXES}` : CI_WORKFLOW;
-  if (conclusion === "success") {
-    show("success", `${name} run ${id} passed on this head`);
-    say(`${name} passed on ${head}: ${url ?? ""}`);
-    return;
-  }
-  show(
-    status === "completed" ? "failure" : "pending",
-    `${name} run ${id} ${textOr(conclusion, "has not finished")}`,
-  );
-  if (status !== "completed") {
-    throw new Refusal(
-      `${CI_WORKFLOW} on ${head} has not finished: ${url ?? "no run has started"}. Land again once it has.`,
-    );
-  }
-  const steps = gh(root, ["run", "view", id, "--json", "jobs", "--jq", CI_FAILED]).out;
-  const fetched = gh(root, ["run", "view", id, "--log-failed"]);
-  const failed = fetched.ok ? fetched.out : `gh could not fetch the failed jobs' log: ${fetched.err}`;
-  const logs = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "ana-gate"]);
-  const log = `${logs}/land-ci-${short(top.headRefOid)}.log`;
-  await Bun.write(log, `${failed}\n`);
-  if (steps !== "") console.error(steps);
-  console.error(failed.split("\n").slice(-CI_TAIL).join("\n"));
-  const files = failedFiles(failed);
-  if (files.length > 0) console.error(`land: failed test files: ${files.join(" ")}`);
-  throw new Refusal(
-    `${CI_WORKFLOW} ended ${conclusion ?? ""} on ${head}: ${url ?? ""}. Its failed jobs' log: ${log}. Fix the ` +
-      `commit it names, or run gh run rerun ${id} if the runner was at fault, and land again.`,
-  );
 }
 
 function stackOf(root: string, pulls: readonly Pull[], unlinked: "link" | "say"): number | null {
@@ -471,27 +376,30 @@ function recipe(root: string, landing: Landing, commit: string): void {
   console.error(`land: the commits below ${at} keep their ids and their passes. Land again.`);
 }
 
-async function landTo(root: string, target: number, mode: Mode, board: Board): Promise<number | "moved"> {
-  const read = readLanding(root, target, openPulls(root));
-  checkLabels(read);
-  const drafts = read.pulls.filter((pull) => pull.isDraft);
-  if (mode.kind === "merging" && drafts.length > 0) {
-    throw new Refusal(`${numbers(drafts)}: no merge takes a draft (gh pr ready, or a ready top).`);
-  }
-  const [chain] = read.beside;
-  if (mode.kind === "merging" && !mode.alone && chain !== undefined) {
+function enforceReleaseProofs(mode: Mode, headSha: string): void {
+  if (mode.kind !== "merging" || mode.tag === null) return;
+  const checked = checkReleaseProofs({
+    tag: mode.tag,
+    headSha,
+    proofs: mode.proofs,
+    waive: mode.waiveProof,
+  });
+  if (!checked.ok) {
     throw new Refusal(
-      `#${String(chain.number)} (${chain.headRefName}) starts another chain on ${read.trunk}, which this merge ` +
-        `would leave short of ${read.trunk}'s new head, so that every pull request on it has to be replayed. ` +
-        `Put ${numbers(read.pulls)} on that chain's top, land that chain first, or name --alone to merge it anyway.`,
+      `release proof gate for ${mode.tag} failed: ${checked.reasons.join("; ")}. Pass --proof <run-dir> for both Claude and Codex fresh runs at ${short(headSha)}, or explicit operator --waive-proof "<why>".`,
     );
   }
-  const landing = restack(root, target, read, mode);
-  checkChain(root, landing);
+  for (const line of checked.lines) say(line);
+}
+
+async function proveLanding(
+  root: string,
+  target: number,
+  landing: Landing,
+  mode: Mode,
+  board: Board,
+): Promise<boolean> {
   const { top } = landing;
-  linkStacks(root, landing, mode);
-  if (mode.kind === "merging") startCi(root, top);
-  const whole = mode.topPass === "whole" ? top.headRefOid : null;
   const lowest = mode.from === null ? 0 : landing.pulls.findIndex(({ number }) => number === mode.from);
   if (lowest < 0) throw new Refusal(`#${String(mode.from)} is not in ${numbers(landing.pulls)}.`);
   const proofs = addedLine(
@@ -502,7 +410,7 @@ async function landTo(root: string, target: number, mode: Mode, board: Board): P
   ).map(
     (commit): Proof => ({
       commit,
-      pass: commit === whole ? "whole" : changesSource(root, commit) ? "static" : null,
+      pass: commit === top.headRefOid ? "whole" : changesSource(root, commit) ? "static" : null,
     }),
   );
   say(
@@ -513,11 +421,8 @@ async function landTo(root: string, target: number, mode: Mode, board: Board): P
   const mergeable = (pull: Pull, state: StatusState, description: string): void =>
     board.post(pull.headRefOid, { context: MERGEABLE_CONTEXT, state, description });
   const at = new Map(proofs.map((proof, index) => [proof.commit, index]));
-  const passed = new Set<string>();
-  const proving = new Set<string>();
-  let settled = true;
-  let green = lowest === 0 ? 0 : landing.pulls.length;
-  let pending = landing.pulls.length;
+  const [passed, proving] = [new Set<string>(), new Set<string>()];
+  let [settled, green, pending] = [true, lowest === 0 ? 0 : landing.pulls.length, landing.pulls.length];
   const greenUpTo = (): void => {
     const unproved = proofs.findIndex((proof) => !passed.has(proof.commit));
     const upTo = unproved === -1 ? proofs.length : unproved;
@@ -529,7 +434,7 @@ async function landTo(root: string, target: number, mode: Mode, board: Board): P
       green += 1;
     }
   };
-  const watch = watching(Refusal, () => {
+  const watch = watching(() => {
     const from = movedFrom(openPulls(root), landing.pulls);
     const pull = landing.pulls[from];
     const active = [...proving].filter((commit) => !passed.has(commit));
@@ -560,27 +465,52 @@ async function landTo(root: string, target: number, mode: Mode, board: Board): P
     },
   }).finally(watch.end);
   if (watch.signal.aborted) throw watch.signal.reason;
-  if (failed !== null) {
-    const said = failed.verdict
-      ? `fails ${failed.step} on its own`
-      : `got no verdict on ${failed.step}: land again`;
-    for (const pull of reach ? landing.pulls.slice(holding(root, landing, failed.commit)) : []) {
-      mergeable(pull, failed.verdict ? "failure" : "error", `${short(failed.commit)} ${said}`);
-    }
-    if (failed.verdict) recipe(root, landing, failed.commit);
-    console.error(
-      `land: ${failedLine(failed)}. Nothing was merged.${failed.verdict ? "" : " Land again."} Log: ${failed.log}`,
-    );
-    return 1;
+  if (failed === null) return true;
+  const said = failed.verdict
+    ? `fails ${failed.step} on its own`
+    : `got no verdict on ${failed.step}: land again`;
+  for (const pull of reach ? landing.pulls.slice(holding(root, landing, failed.commit)) : []) {
+    mergeable(pull, failed.verdict ? "failure" : "error", `${short(failed.commit)} ${said}`);
   }
+  if (failed.verdict) recipe(root, landing, failed.commit);
+  console.error(
+    `land: ${failedLine(failed)}. Nothing was merged.${failed.verdict ? "" : " Land again."} Log: ${failed.log}`,
+  );
+  return false;
+}
+
+async function landTo(root: string, target: number, mode: Mode, board: Board): Promise<number | "moved"> {
+  const read = readLanding(root, target, openPulls(root));
+  checkLabels(read);
+  const drafts = read.pulls.filter((pull) => pull.isDraft);
+  if (mode.kind === "merging" && drafts.length > 0) {
+    throw new Refusal(`${numbers(drafts)}: no merge takes a draft (gh pr ready, or a ready top).`);
+  }
+  const [chain] = read.beside;
+  if (mode.kind === "merging" && !mode.alone && chain !== undefined) {
+    throw new Refusal(
+      `#${String(chain.number)} (${chain.headRefName}) starts another chain on ${read.trunk}, which this merge ` +
+        `would leave short of ${read.trunk}'s new head, so that every pull request on it has to be replayed. ` +
+        `Put ${numbers(read.pulls)} on that chain's top, land that chain first, or name --alone to merge it anyway.`,
+    );
+  }
+  enforceReleaseProofs(mode, read.top.headRefOid);
+  const landing = restack(root, target, read, mode);
+  checkChain(root, landing);
+  const { top } = landing;
+  if (top.headRefOid !== read.top.headRefOid) enforceReleaseProofs(mode, top.headRefOid);
+  linkStacks(root, landing, mode);
+  if (mode.kind === "merging") startCi(root, top, say);
+  if (!(await proveLanding(root, target, landing, mode, board))) return 1;
   const moved = (): boolean => topAbove(openPulls(root), top).number !== top.number;
   if (mode.auto && moved()) return "moved";
   if (mode.kind !== "merging") {
-    const shown = reach ? `each shows ${COMMIT_CONTEXT} on GitHub` : "--sanitize shows it on GitHub";
+    const shown =
+      mode.kind === "sanitizing" ? `each shows ${COMMIT_CONTEXT} on GitHub` : "--sanitize shows it on GitHub";
     say(`every commit passed; ${shown}. bun run land -- ${String(target)} --merge also merges.`);
     return 0;
   }
-  await awaitCi(root, top);
+  await awaitCi(root, top, say);
   if (mode.auto && moved()) return "moved";
   const sha = await merge(root, target, landing);
   return sha === null ? 1 : release(root, mode, sha);
@@ -632,10 +562,11 @@ async function main(argv: readonly string[]): Promise<number> {
     sanitize: { type: "boolean", default: false },
     auto: { type: "boolean", default: false },
     watch: { type: "boolean", default: false },
-    whole: { type: "boolean", default: false },
     alone: { type: "boolean", default: false },
     jobs: { type: "string" },
     tag: { type: "string" },
+    proof: { type: "string", multiple: true },
+    "waive-proof": { type: "string" },
     from: { type: "string" },
   });
   if (parsed === null) return 2;
@@ -644,11 +575,14 @@ async function main(argv: readonly string[]): Promise<number> {
   const named = positionals[0] === undefined || latest ? null : Number(positionals[0]);
   const jobs = values.jobs === undefined ? undefined : Number(values.jobs);
   const from = values.from === undefined ? null : Number(values.from);
+  const proofs = values.proof ?? [];
+  const waiveProof = values["waive-proof"] ?? null;
   if (
     (named !== null && (!Number.isInteger(named) || named <= 0)) ||
     positionals.length > 1 ||
     (jobs !== undefined && (!Number.isInteger(jobs) || jobs <= 0)) ||
     (values.tag !== undefined && (!values.merge || !TAG.test(values.tag))) ||
+    ((proofs.length > 0 || waiveProof !== null) && values.tag === undefined) ||
     (from !== null && (values.merge || !values.sanitize || !Number.isInteger(from) || from <= 0))
   ) {
     console.error(USAGE);
@@ -661,9 +595,10 @@ async function main(argv: readonly string[]): Promise<number> {
     kind: values.merge ? "merging" : values.sanitize ? "sanitizing" : "proving",
     auto: values.auto || named === null,
     alone: values.alone,
-    topPass: values.whole || values.merge ? "whole" : "static",
     places,
     tag: values.tag ?? null,
+    proofs,
+    waiveProof,
     from,
   };
   const top = latest ? latestTop(openPulls(root)) : named;

@@ -217,12 +217,27 @@ describe("the pairwise judge", () => {
     expect(sent).toHaveLength(2);
     expect(sent.filter((shown) => shown.includes(CANARY))).toHaveLength(2);
     expect(sent.filter((shown) => shown.includes("Overall, which answer"))).toHaveLength(2);
+    expect(sent.filter((shown) => shown.includes("Domain focus:"))).toHaveLength(2);
     expect(new Set(sent.flatMap((shown) => shown.match(/=== [0-9a-f-]{36} ===/gu) ?? []))).toHaveLength(1);
     for (const shown of sent) {
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
     }
     expect(pair?.billed).toBeGreaterThan(0);
     expect(unfinished(read(log))).toEqual([]);
+
+    const codeOnly = seated(onSubstance);
+    await judgePair(codeOnly.reader, {
+      log: codeOnly.log,
+      comparison: "g-code",
+      task: TASK,
+      contract: {
+        ...CONTRACT,
+        objective: { quantity: "score", direction: "higher", items: [{ id: "acc", weight: 1 }] },
+      },
+      first: "s-strong",
+      second: "s-weak",
+    });
+    expect(codeOnly.sent.some((shown) => shown.includes("Domain focus:"))).toBe(false);
   });
 
   it("uses distinct session ids per vote, anchors to operator prompt/rules, and preserves middle deliverable files", async () => {
@@ -500,5 +515,21 @@ describe("the pairwise judge", () => {
     const opening = at.sent[0] ?? "";
     expect(opening).toContain("Primary endpoint is 90-day mortality.");
     expect(opening).toContain("END_MARKER");
+    const bigDocx = storedZip([
+      {
+        path: "word/document.xml",
+        text: `<w:document><w:p><w:r><w:t>${"é".repeat(3_000_000)}</w:t></w:r></w:p></w:document>`,
+      },
+    ]).toString("base64");
+    await expect(
+      judgePair(at.reader, {
+        log: at.log,
+        comparison: "g-host-fault",
+        task: { ...TASK, publicInput: { files: [{ path: "big.docx", base64: bigDocx }] } },
+        contract: CONTRACT,
+        first: "s-strong",
+        second: "s-weak",
+      }),
+    ).rejects.toThrow(/host extractor fault/u);
   });
 });

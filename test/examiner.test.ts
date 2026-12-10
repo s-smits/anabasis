@@ -171,7 +171,8 @@ describe("a session of any mode", () => {
 
       const slow: FauxResponseStep = () =>
         new Promise((resolve) => {
-          setTimeout(() => resolve(finish), 600);
+          const timer = setTimeout(() => resolve(finish), 5000);
+          timer.unref();
         });
       const walled = seat(mode, [slow, finish]);
       expect(await examine({ ...walled.request, limits: { ...limits, wallSeconds: 0.2 } })).toMatchObject({
@@ -300,13 +301,28 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     writeFileSync(join(keep, "kept.txt"), "kept\n");
     await examine(s.request, { ...WALL, keep });
     await examine({ ...s.request, id: "x-2" }, { ...WALL, keep });
-    expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe("half.txt\nmetrics.json");
-    expect(readdirSync(keep).toSorted()).toEqual(["half.txt", "metrics.json"]);
+    expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe(
+      "half.txt\nmetrics.json\nopening.md\nreviews.json\ntasks",
+    );
+    expect(readdirSync(keep).toSorted()).toEqual([
+      "half.txt",
+      "metrics.json",
+      "opening.md",
+      "reviews.json",
+      "tasks",
+    ]);
 
     const drafted = seat("draft", [bash("ls; echo gen > generate.py"), PUT.draft, finish]);
     await examine(drafted.request, { ...WALL, keep });
-    expect(drafted.of("draft.call")[0]?.text).toBe("half.txt\nmetrics.json");
-    expect(readdirSync(keep).toSorted()).toEqual(["generate.py", "half.txt", "metrics.json"]);
+    expect(drafted.of("draft.call")[0]?.text).toBe("half.txt\nmetrics.json\nopening.md\nreviews.json\ntasks");
+    expect(readdirSync(keep).toSorted()).toEqual([
+      "generate.py",
+      "half.txt",
+      "metrics.json",
+      "opening.md",
+      "reviews.json",
+      "tasks",
+    ]);
   });
 
   it("replaces a metrics.json link in the home with its own file, holding the starter's tool calls, and leaves the link's target as it was", async () => {
@@ -316,6 +332,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     mkdirSync(keep);
     writeFileSync(outside, "host\n");
     symlinkSync(outside, join(keep, "metrics.json"));
+    mkdirSync(join(keep, "opening.md"));
     const ran = condition("v-e", "h1");
     append(s.log, "task.proposed", {
       version: "v-e",
@@ -352,7 +369,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
       "host\n",
       true,
     ]);
-    expect(readdirSync(keep)).toEqual(["metrics.json"]);
+    expect(readdirSync(keep).toSorted()).toEqual(["metrics.json", "opening.md", "reviews.json", "tasks"]);
     const metrics = parseJsonAs<{ tasks: JsonObject[] }>(readFileSync(join(keep, "metrics.json"), "utf8"));
     expect(metrics.tasks[0]?.referenceTrace).toEqual({
       valid: false,
@@ -378,8 +395,29 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
       },
       { ...WALL, keep },
     );
-    expect(atRest).toEqual([["first.txt", "metrics.json"]]);
+    expect(atRest).toEqual([["first.txt", "metrics.json", "opening.md", "reviews.json", "tasks"]]);
     expect(existsSync(join(dirname(s.log), EXAMINER_HOMES, `${s.request.id}.json`))).toBe(true);
+
+    const wrap = seat("write", [
+      propose(2),
+      fauxAssistantMessage("taking notes"),
+      fauxAssistantMessage("still wrapping up"),
+      propose(3),
+      finish,
+    ]);
+    let wakes = 0;
+    await examine({
+      ...wrap.request,
+      wanted: 1,
+      limits: { ...wrap.request.limits, turns: 3 },
+      rest: async () => {
+        wakes += 1;
+        return wakes === 1 ? { ...wrap.request, id: "x-2", wanted: 1 } : null;
+      },
+    });
+    expect(wakes).toBe(2);
+    expect(wrap.of("exam.started").map(({ session }) => session)).toEqual(["x-1", "x-2"]);
+    expect(wrap.of("exam.finished").map(({ ended }) => ended)).toEqual(["supplied", "supplied"]);
   });
 });
 
@@ -413,11 +451,11 @@ describe("a session that drafts an exam", () => {
   it("keeps its turns after a reading that outlasts its wall, since the host's reading is not its time", async () => {
     const s = seat("draft", [PUT.draft, finish]);
     const reading = async () => {
-      await Bun.sleep(400);
+      await Bun.sleep(500);
       return { faults: ["a fault"], notes: [] };
     };
     const { limits } = s.request;
-    const examined = await examine({ ...s.request, reading, limits: { ...limits, wallSeconds: 0.3 } });
+    const examined = await examine({ ...s.request, reading, limits: { ...limits, wallSeconds: 0.4 } });
     expect(examined).toMatchObject({ ended: "finished", puts: 1 });
     expect(s.of("draft.finished")).toMatchObject([{ ended: "finished", stands: false, tries: 1 }]);
   });
@@ -426,7 +464,14 @@ describe("a session that drafts an exam", () => {
 function admissionSaid(text: JsonValue | undefined): (string | number | null)[][] {
   return (isString(text) ? text : "").split("\n").flatMap((line) => {
     const said = /^(\S+): (held out|refused)(?:.*? validly in (\d+) of)?/.exec(line);
-    if (said === null) return line.endsWith("put to the gate in this session.") ? [] : [["", "", null]];
+    if (said === null) {
+      return line === "" ||
+        line.endsWith("put to the gate in this session.") ||
+        line.startsWith("Target not yet met;") ||
+        line.startsWith("Draft limit reached ")
+        ? []
+        : [["", "", null]];
+    }
     const [, id = "", outcome = "", valid] = said;
     return [[id, outcome, valid === undefined ? null : Number(valid)]];
   });
@@ -488,15 +533,40 @@ describe("a session that writes tasks", () => {
     await invoke(toolOf(mode, PROPOSE), "propose", { tasks: [instance(7)] });
     expect(mode.result().held).toHaveLength(1);
     expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
+
+    for (const [direction, best, worse] of [
+      ["higher", 0.9, 0.3],
+      ["lower", 0.2, 0.8],
+    ] as const) {
+      const scoredSeat = seat("write", []);
+      const scoredMode = writing(
+        {
+          ...scoredSeat.request,
+          contract: { ...scoredSeat.request.contract, objective: { quantity: "score", direction } },
+          verify: async (_task, answer) => ({
+            kind: "pass",
+            objective: asRecord(answer)?.answer === "best" ? best : worse,
+          }),
+        },
+        undefined,
+      );
+      const tryFn = toolOf(scoredMode, "try_answer");
+      await invoke(tryFn, "specialist", { ...instance(7), answer: { answer: "best", unit: "N" } });
+      await invoke(tryFn, "naive", { ...instance(7), answer: { answer: "worse", unit: "N" } });
+      await invoke(toolOf(scoredMode, PROPOSE), "propose", { tasks: [instance(7)] });
+      expect(scoredSeat.of("task.feasible")).toMatchObject([
+        { answer: { answer: "best", unit: "N" }, objective: { measure: best } },
+      ]);
+    }
   });
 
   it("is given the contract, the checks and the campaign's tasks, and nothing of a solver", async () => {
-    const s = seat("write", [
-      call("read_example", { task: "e-1" }),
-      fauxAssistantMessage("Hm."),
-      finish,
-      finish,
-    ]);
+    const s = seat("write", [fauxAssistantMessage("Hm."), finish, finish]);
+    const home = join(dirname(s.log), "write-home");
+    mkdirSync(home);
+    const mode = writing(s.request, undefined, { home });
+    expect(readFileSync(join(home, "tasks", "e-1.json"), "utf8")).toContain('"seed": 5');
+    expect(mode.opening).toContain("- e-1 (fixture); no valid answer on record");
     await examine(s.request);
     const opening = s.sent[0] ?? "";
     for (const said of [
@@ -520,8 +590,7 @@ describe("a session that writes tasks", () => {
       expect(opening).not.toContain(unsaid);
     }
     expect(opening.replaceAll(/"timestamp":\d+/g, "")).not.toContain("24");
-    expect(s.sent[1]).toContain(String.raw`\"seed\":5`);
-    expect(s.sent[2]).toContain("You have not called finish. Propose further tasks, or call finish.");
+    expect(s.sent[1]).toContain("You have not called finish. Propose further tasks, or call finish.");
     expect(s.of("exam.started")).toMatchObject([
       {
         session: "x-1",
@@ -554,7 +623,7 @@ describe("a session that writes tasks", () => {
     }
   });
 
-  it("ends when the host has its tasks or when finish is called", async () => {
+  it("allows soft wrap-up after hitting target so Examiner can retire tasks or finish cleanly", async () => {
     const both = fauxAssistantMessage(
       [
         fauxToolCall(PROPOSE, { tasks: [instance(2), instance(3)] }),
@@ -562,16 +631,69 @@ describe("a session that writes tasks", () => {
       ],
       TOOL_USE,
     );
-    const s = seat("write", [both, propose(13), finish]);
+    const s = seat("write", [both, finish]);
     const examined = await examine({ ...s.request, wanted: 2 });
     expect(examined).toMatchObject({ ended: "supplied", puts: 2 });
     expect(examined.held).toHaveLength(2);
-    expect(JSON.stringify(s.of(CALLED).at(-1))).toContain("The host has the tasks it needs");
-    expect(s.of("exam.turn")).toHaveLength(1);
+    expect(JSON.stringify(s.of(CALLED)[0])).toContain("Target met");
+    expect(JSON.stringify(s.of(CALLED)[1])).toContain("Target already met");
+    expect(s.of("exam.turn")).toHaveLength(2);
+
+    const partial = seat("write", [propose(2), finish]);
+    await examine({ ...partial.request, wanted: 5 });
+    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met;");
+    expect(JSON.stringify(partial.of(CALLED)[0])).not.toContain("of 5");
+
+    const capped = seat("write", [propose(2), finish]);
+    await examine({ ...capped.request, wanted: 5, limits: { ...capped.request.limits, puts: 1 } });
+    expect(JSON.stringify(capped.of(CALLED)[0])).toContain("Draft limit reached");
+
+    const swap = seat("write", [
+      propose(2),
+      call("retire_tasks", { tasks: ["t-sat"], reason: "saturated" }),
+      propose(3),
+      finish,
+    ]);
+    append(swap.log, "task.proposed", {
+      version: "v-sat",
+      taskId: "t-sat",
+      task: { taskId: "t-sat", family: "fixture", publicInput: {} },
+    });
+    append(swap.log, TASK_ADMISSION, { version: "v-sat", gate: 1, outcome: "passed" });
+    append(swap.log, "task.state", { version: "v-sat", state: "held" });
+    const swapped = await examine({ ...swap.request, wanted: 1 });
+    expect(swapped.ended).toBe("supplied");
+    expect(swapped.held).toHaveLength(2);
+
+    const linger = seat("write", [propose(2), propose(3), propose(4), finish]);
+    const autoClosed = await examine({ ...linger.request, wanted: 1 });
+    expect(autoClosed.ended).toBe("supplied");
+    expect(autoClosed.held).toHaveLength(1);
+    expect(linger.of("exam.turn")).toHaveLength(3);
 
     const short = seat("write", [propose(1), finish]);
     expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 1 });
     expect(short.of("exam.turn")).toHaveLength(2);
+
+    const fullBatch = seat("write", [
+      call("retire_tasks", { tasks: ["t-old"], reason: "saturated" }),
+      call(PROPOSE, { tasks: Array.from({ length: 20 }, (_, i) => instance(i + 20)) }),
+      finish,
+    ]);
+    append(fullBatch.log, "task.proposed", {
+      version: "v-old",
+      taskId: "t-old",
+      task: { taskId: "t-old", family: "fixture", publicInput: {} },
+    });
+    append(fullBatch.log, TASK_ADMISSION, { version: "v-old", gate: 1, outcome: "passed" });
+    append(fullBatch.log, "task.state", { version: "v-old", state: "held" });
+    const batchExam = await examine({
+      ...fullBatch.request,
+      wanted: 20,
+      limits: { ...fullBatch.request.limits, puts: 36 },
+    });
+    expect(batchExam.ended).toBe("supplied");
+    expect(batchExam.held).toHaveLength(20);
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
@@ -679,18 +801,19 @@ describe("a session that writes tasks", () => {
     expect(examined.held).toEqual([s.versionOf("x-1-003", 2)]);
   });
 
-  it("serves a draft of this session by its id once the gate has read it", async () => {
+  it("writes a draft of this session into tasks/ once the gate has read it", async () => {
     const s = seat("write", []);
     append(s.log, "exam.started", { session: s.request.id });
-    const mode = writing(s.request, undefined);
+    const home = join(dirname(s.log), "draft-home");
+    mkdirSync(home);
+    const mode = writing(s.request, undefined, { home });
     await invoke(toolOf(mode), "put", { tasks: [instance(2)] });
     const [draft] = writtenTasks(read(s.log));
     if (draft === undefined) throw new Error("the draft was not written");
     expect(mode.result().held).toEqual([s.versionOf(draft.taskId, 2)]);
-    const example = await invoke(toolOf(mode, "read_example"), "own", {
-      task: draft.taskId,
-    });
-    expect(example.output).toEqual([{ type: "text", text: JSON.stringify(draft) }]);
+    expect(
+      parseJsonAs<typeof draft>(readFileSync(join(home, "tasks", `${draft.taskId}.json`), "utf8")),
+    ).toEqual(draft);
   });
 
   it("holds a task out on its package's shape alone, starts no solve of it, and is told of no room solve", async () => {
@@ -706,13 +829,7 @@ describe("a session that writes tasks", () => {
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
-    expect(mode.tools.map(({ name }) => name)).toEqual([
-      PROPOSE,
-      "retire_tasks",
-      "read_example",
-      "read_reviews",
-      "try_answer",
-    ]);
+    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "retire_tasks", "try_answer"]);
     expect(mode.tools[0]?.description).toContain("No solver is put to it there.");
     for (const unsaid of [
       "try_task",
@@ -935,7 +1052,7 @@ describe("a session that writes tasks", () => {
 
 describe("one Examiner conversation across the host's asks", () => {
   it("wakes the same conversation at the next ask, told only the readings since, and ends at the host's close", async () => {
-    const s = seat("write", [propose(2), propose(3), finish]);
+    const s = seat("write", [propose(2), finish, propose(3), finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 17 }];
     const rested: string[] = [];
     const examined = await examine({
@@ -955,16 +1072,16 @@ describe("one Examiner conversation across the host's asks", () => {
     ]);
     expect(s.of("exam.started")[1]).toMatchObject({ limits: { tasks: 17 } });
     expect(s.of("exam.finished").map(({ session, ended, turns }) => [session, ended, turns])).toEqual([
-      ["x-1", "supplied", 1],
+      ["x-1", "supplied", 2],
       ["x-2", "finished", 2],
     ]);
     expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
-    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([true, false, false]);
+    expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
+    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([false, true, false, false]);
     expect(s.of("task.proposed").map(({ taskId }) => taskId)).toEqual(["x-1-001", "x-2-001"]);
-    const [opening = "", woken = ""] = s.sent;
-    const called = s.of(CALLED)[0]?.text;
+    const [opening = "", , woken = ""] = s.sent;
+    const called = s.of(CALLED)[1]?.text;
     const told = isString(called) ? called : "";
     expect(told).toContain("The host asks for more tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
@@ -991,19 +1108,23 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(s.of("exam.started").map(({ session }) => session)).toEqual(["x-1"]);
   });
 
-  it("serves at `read_opening` what the current ask was told: its record and its limits, whose wake a compaction would drop", async () => {
-    const reread = call("read_opening", {});
-    const s = seat("write", [reread, propose(2), reread, finish, finish]);
+  it("writes opening.md with the current ask's record and limits, updating across wakes", async () => {
+    const s = seat("write", [bash("cat opening.md"), propose(2), finish, bash("cat opening.md"), finish]);
+    const keep = join(dirname(s.log), "opening-home");
+    mkdirSync(keep);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1, limits: { ...s.request.limits, turns: 7 } }];
-    await examine({
-      ...s.request,
-      wanted: 1,
-      rest: async () => {
-        append(s.log, "harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
-        return asks.shift() ?? null;
+    await examine(
+      {
+        ...s.request,
+        wanted: 1,
+        rest: async () => {
+          append(s.log, "harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
+          return asks.shift() ?? null;
+        },
       },
-    });
-    const served = s.of(CALLED).flatMap(({ tool, text }) => (tool === "read_opening" ? [text] : []));
+      { ...WALL, keep },
+    );
+    const served = s.of(CALLED).flatMap(({ tool, text }) => (tool === "bash" ? [text] : []));
     expect(served).toHaveLength(2);
     const [first, second] = served.map((text) => (isString(text) ? text : ""));
     const promotion = "The reference harness was promoted on the step of comparison c-1";
@@ -1036,7 +1157,7 @@ describe("one Examiner conversation across the host's asks", () => {
   });
 
   it("ends where it crashed, and the next session opens afresh from the log", async () => {
-    const s = seat("write", [propose(2), failed("You've hit your session limit")]);
+    const s = seat("write", [propose(2), finish, failed("You've hit your session limit")]);
     const examined = await examine({
       ...s.request,
       wanted: 1,
@@ -1056,7 +1177,7 @@ describe("one Examiner conversation across the host's asks", () => {
   it("honours a later ask's own kill signal when waking a resting conversation", async () => {
     const firstKill = new AbortController();
     const secondKill = new AbortController();
-    const s = seat("write", [propose(2), propose(3), finish]);
+    const s = seat("write", [propose(2), finish, propose(3), finish]);
     const examined = await examine({
       ...s.request,
       kill: firstKill.signal,
@@ -1074,12 +1195,11 @@ describe("one Examiner conversation across the host's asks", () => {
   });
 
   it("delivers the ask opening record once on the first post-compaction turn and skips trailing calls on a new ask", async () => {
-    const multiSupplyThenTrailing = fauxAssistantMessage(
-      [fauxToolCall(PROPOSE, { tasks: [instance(3)] }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
+    const multiFinishThenTrailing = fauxAssistantMessage(
+      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
       { stopReason: "toolUse" },
     );
-    const reread = call("read_opening", {});
-    const s = seat("write", [propose(2), propose(5), reread, multiSupplyThenTrailing, finish, finish]);
+    const s = seat("write", [propose(2), propose(5), propose(3), multiFinishThenTrailing, finish]);
     const baseModels = s.request.models();
     // SAFETY: the inherited instance supplies every method; streamSimple alone attaches compaction diagnostics on turn 1.
     const compactedModels = Object.create(baseModels) as typeof baseModels;
@@ -1119,25 +1239,20 @@ describe("one Examiner conversation across the host's asks", () => {
     });
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     const cue = "Context compacted. Opening record and limits for this ask:";
-    const opening = texts[2]?.split("\nTurn ")[0] ?? "";
-    expect(opening.length).toBeGreaterThan(20);
     expect(texts[0]).toContain(cue);
     expect(texts[0]).toContain("## Frozen Contract");
     expect(texts[0]).toContain("- x-1-001 (fixture)");
-    expect(opening).toContain("- x-1-001 (fixture)");
-    expect(opening).toContain("- x-1-002 (fixture)");
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
-    expect(texts[3]).not.toContain(cue);
     expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");
   });
 
   it("skips trailing calls in a multi-tool turn when rest closes the conversation", async () => {
-    const multiSupplyThenTrailing = fauxAssistantMessage(
-      [fauxToolCall(PROPOSE, { tasks: [instance(2)] }), fauxToolCall(PROPOSE, { tasks: [instance(3)] })],
+    const multiFinishThenTrailing = fauxAssistantMessage(
+      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { tasks: [instance(3)] })],
       { stopReason: "toolUse" },
     );
-    const s = seat("write", [multiSupplyThenTrailing]);
+    const s = seat("write", [propose(2), multiFinishThenTrailing]);
     const examined = await examine({
       ...s.request,
       wanted: 1,
@@ -1146,7 +1261,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(examined.ended).toBe("supplied");
     expect(examined.held).toHaveLength(1);
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
-    expect(texts[1]).toContain("The previous ask ended and the session is closing.");
+    expect(texts[2]).toContain("The previous ask ended and the session is closing.");
   });
 
   it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {
@@ -1173,9 +1288,10 @@ describe("one Examiner conversation across the host's asks", () => {
       return wrapped;
     };
 
-    const ask2Drifted = seat("write", [propose(2), propose(3), finish]);
+    const ask2Drifted = seat("write", [propose(2), finish, propose(3), finish]);
     const driftRested: string[] = [];
     const ask2Models = withServed(ask2Drifted.request.models(), [
+      `${ask2Drifted.request.model.id}-2026-04-01`,
       `${ask2Drifted.request.model.id}-2026-04-01`,
       "claude-opus-4-8",
     ]);
@@ -1193,7 +1309,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(driftRested).toEqual(["supplied"]);
     expect(ask2Drifted.of("exam.started").map(({ session }) => session)).toEqual(["x-1", "x-2"]);
 
-    const aliased = seat("write", [propose(2), propose(3), finish]);
+    const aliased = seat("write", [propose(2), finish, propose(3), finish]);
     const aliasRested: string[] = [];
     const aliasModels = withServed(aliased.request.models(), ["", `${aliased.request.model.id}-20260401`]);
     const aliasAsks: Ask[] = [{ ...aliased.request, id: "x-2", wanted: 1, models: () => aliasModels }];
@@ -1210,11 +1326,13 @@ describe("one Examiner conversation across the host's asks", () => {
 
     const retiring = seat("write", [
       propose(2),
-      call("read_opening", {}),
+      bash("cat opening.md"),
       call("retire_tasks", { tasks: ["t-stale"], reason: "redundant" }),
-      call("read_opening", {}),
+      bash("cat opening.md"),
       finish,
     ]);
+    const retireKeep = join(dirname(retiring.log), "retire-home");
+    mkdirSync(retireKeep);
     append(retiring.log, "task.proposed", {
       version: "v-stale",
       taskId: "t-stale",
@@ -1222,14 +1340,39 @@ describe("one Examiner conversation across the host's asks", () => {
     });
     append(retiring.log, TASK_ADMISSION, { version: "v-stale", gate: 1, outcome: "passed" });
     append(retiring.log, "task.state", { version: "v-stale", state: "held" });
-    await examine({ ...retiring.request, wanted: 2 });
+    await examine({ ...retiring.request, wanted: 2 }, { ...WALL, keep: retireKeep });
     const reads = retiring
       .of(CALLED)
-      .filter(({ tool }) => tool === "read_opening")
+      .filter(({ tool }) => tool === "bash")
       .map(({ text }) => (isString(text) ? text : ""));
     expect(reads).toHaveLength(2);
     expect(reads[0]).toContain("t-stale");
     expect(reads[0]).toContain("x-1-001");
     expect(reads[1]).not.toContain("t-stale");
+  });
+
+  it("preserves bash structuredOutput when wrap-up auto-rests into a new ask and stops trailing bash calls cleanly", async () => {
+    const multiWrapBash = fauxAssistantMessage(
+      [
+        fauxToolCall("bash", { command: "echo wrap-final" }),
+        fauxToolCall("bash", { command: "echo trailing-after-wake" }),
+      ],
+      { stopReason: "toolUse" },
+    );
+    const s = seat("write", [propose(2), bash("echo wrap-1"), multiWrapBash, propose(3), finish]);
+    const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
+    const examined = await examine(
+      {
+        ...s.request,
+        wanted: 1,
+        rest: async () => asks.shift() ?? null,
+      },
+      WALL,
+    );
+    expect(examined.ended).toBe("supplied");
+    expect(s.of("exam.finished").map(({ session, ended, crash }) => [session, ended, crash])).toEqual([
+      ["x-1", "supplied", null],
+      ["x-2", "supplied", null],
+    ]);
   });
 });

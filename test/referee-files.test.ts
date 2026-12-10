@@ -192,6 +192,8 @@ describe("audit workspace staging and verify_dir file probes", () => {
         files: [
           { path: "memo.txt", text: "Short memo.\n" },
           { path: "big/input.csv", text: bigCsv },
+          "raw",
+          { path: "bad.bin", base64: "not-base64!" },
         ],
       },
       hidden: bigHidden,
@@ -432,34 +434,20 @@ describe("ruling reuse", () => {
   it("reuses same-check check-defect rulings across comparisons for the same task, checks, and contract while failing closed on overturns and excluding reused rows from agreement", async () => {
     const log = join(scratch, `reading-reuse-${String(++readings)}.jsonl`);
     const task: Task = { taskId: "t-reuse", family: "ledger", publicInput: { summary: false }, hidden: {} };
-    const condV1 = conditionOf("v-reuse-1", "h-1");
-    const condV2 = conditionOf("v-reuse-2", "h-1");
-    const condContract2 = { ...condV1, contract: "contract-2" };
-    const condTools2 = { ...condV1, verifierTools: "tools-2" };
-    const condWalled = conditionOf("v-reuse-walled", "h-1");
-    const condSup = conditionOf("v-reuse-sup", "h-1");
-    const condReaudit = conditionOf("v-reuse-reaudit", "h-1");
-    const condDual = conditionOf("v-reuse-dual", "h-1");
-    const cidV1 = conditionId(condV1);
-    const cidV2 = conditionId(condV2);
-    const cidContract2 = conditionId(condContract2);
-    const cidTools2 = conditionId(condTools2);
-    const cidWalled = conditionId(condWalled);
-    const cidSup = conditionId(condSup);
-    const cidReaudit = conditionId(condReaudit);
-    const cidDual = conditionId(condDual);
-    for (const [id, cond] of [
-      [cidV1, condV1],
-      [cidV2, condV2],
-      [cidContract2, condContract2],
-      [cidTools2, condTools2],
-      [cidWalled, condWalled],
-      [cidSup, condSup],
-      [cidReaudit, condReaudit],
-      [cidDual, condDual],
-    ] as const) {
+    const reg = (cond: ReturnType<typeof conditionOf>) => {
+      const id = conditionId(cond);
       append(log, "condition.recorded", { id, condition: requireJsonValue(cond) });
-    }
+      return id;
+    };
+    const condV1 = conditionOf("v-reuse-1", "h-1");
+    const cidV1 = reg(condV1);
+    const cidV2 = reg(conditionOf("v-reuse-2", "h-1"));
+    const cidContract2 = reg({ ...condV1, contract: "contract-2" });
+    const cidTools2 = reg({ ...condV1, verifierTools: "tools-2" });
+    const cidWalled = reg(conditionOf("v-reuse-walled", "h-1"));
+    const cidSup = reg(conditionOf("v-reuse-sup", "h-1"));
+    const cidReaudit = reg(conditionOf("v-reuse-reaudit", "h-1"));
+    const cidDual = reg(conditionOf("v-reuse-dual", "h-1"));
     const recordSolve = (
       solve: string,
       comparison: string | undefined,
@@ -479,91 +467,49 @@ describe("ruling reuse", () => {
         blocking: [...blocking],
       });
     };
+    const found = (solve: string, data: JsonObject) =>
+      append(log, "referee.finding", { solve, task: task.taskId, ...data });
+    const defect = (solve: string, extra: JsonObject = {}) =>
+      found(solve, { ruling: "check-defect", check: "span", probes: [1], ...extra });
+    const earned = (solve: string) =>
+      found(solve, { ruling: "solver-fail", rule: "R3", field: "$.span", probes: [1] });
+
     recordSolve("s-1", "g-1", ["span"]);
-    append(log, "referee.finding", {
-      solve: "s-1",
-      task: task.taskId,
-      ruling: "check-defect",
-      check: "span",
-      rule: null,
-      field: null,
-      reason: "check over-strict",
-      probes: [1],
-    });
-    recordSolve("s-2", "g-1", ["span"]);
-    recordSolve("s-3", "g-1", ["rows"]);
-    recordSolve("s-v2", "g-1", ["span"], cidV2);
-    recordSolve("s-contract2", "g-2", ["span"], cidContract2);
-    recordSolve("s-tools2", "g-2", ["span"], cidTools2);
-    recordSolve("s-nocond", "g-1", ["span"], "missing-cond");
-    recordSolve("s-4", "g-2", ["span"]);
-    recordSolve("s-5", undefined, ["span"]);
+    defect("s-1", { rule: null, field: null, reason: "check over-strict" });
+    for (const [solve, comp, blk, cid] of [
+      ["s-2", "g-1", ["span"], cidV1],
+      ["s-3", "g-1", ["rows"], cidV1],
+      ["s-v2", "g-1", ["span"], cidV2],
+      ["s-contract2", "g-2", ["span"], cidContract2],
+      ["s-tools2", "g-2", ["span"], cidTools2],
+      ["s-nocond", "g-1", ["span"], "missing-cond"],
+      ["s-4", "g-2", ["span"], cidV1],
+      ["s-5", undefined, ["span"], cidV1],
+    ] as const) {
+      recordSolve(solve, comp, blk, cid);
+    }
 
     recordSolve("s-walled", "g-walled", ["span"], cidWalled);
-    append(log, "referee.finding", {
-      solve: "s-walled",
-      task: task.taskId,
-      ruling: "check-defect",
-      check: "span",
-      walled: true,
-      probes: [],
-    });
+    defect("s-walled", { walled: true, probes: [] });
     recordSolve("s-after-walled", "g-walled", ["span"], cidWalled);
 
+    recordSolve("s-old-def", "g-sup", ["span"], cidSup);
+    defect("s-old-def");
     recordSolve("s-superseded", "g-sup", ["span"], cidSup);
-    append(log, "referee.finding", {
-      solve: "s-superseded",
-      task: task.taskId,
-      ruling: "check-defect",
-      check: "span",
-      probes: [1],
-    });
-    append(log, "referee.finding", {
-      solve: "s-superseded",
-      task: task.taskId,
-      ruling: "solver-fail",
-      rule: "R3",
-      field: "$.span",
-      probes: [1],
-    });
+    earned("s-superseded");
     recordSolve("s-after-sup", "g-sup", ["span"], cidSup);
 
     recordSolve("c-1", "g-re1", ["span"], cidReaudit);
-    append(log, "referee.finding", { solve: "c-1", task: task.taskId, ruling: "unclear", probes: [] });
+    found("c-1", { ruling: "unclear", probes: [] });
     recordSolve("c-2", "g-re1", ["span"], cidReaudit);
-    append(log, "referee.finding", {
-      solve: "c-2",
-      task: task.taskId,
-      ruling: "solver-fail",
-      rule: "R3",
-      field: "$.span",
-      probes: [1],
-    });
-    append(log, "referee.finding", {
-      solve: "c-1",
-      task: task.taskId,
-      ruling: "check-defect",
-      check: "span",
-      probes: [1],
-    });
+    earned("c-2");
+    defect("c-1");
     recordSolve("c-3", "g-re2", ["span"], cidReaudit);
 
     recordSolve("b-1", "g-d1", ["span"], cidDual);
-    append(log, "referee.finding", {
-      solve: "b-1",
-      task: task.taskId,
-      ruling: "check-defect",
-      check: "span",
-      probes: [1],
-    });
+    defect("b-1");
     recordSolve("b-2", "g-d2", ["span"], cidDual);
-    append(log, "referee.finding", {
-      solve: "b-2",
-      task: task.taskId,
-      ruling: "check-defect",
-      check: "span",
-      probes: [1],
-    });
+    defect("b-2");
     append(log, "comparison.reported", {
       session: "g-d1",
       settled: { labels: { "b-1": "solver-fail" } },

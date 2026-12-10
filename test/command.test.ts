@@ -13,6 +13,7 @@ import { basename, dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import {
   type CommandSandbox,
+  heldSeconds,
   makeSeatDirs,
   type NetworkReach,
   networkReach,
@@ -515,4 +516,13 @@ describe.concurrent("a wall's network reach", () => {
       }
     },
   );
+
+  it("honours explicit short timeouts below shellDefaultSeconds without clamping upward", () => {
+    const limits = { shellDefaultSeconds: 300, shellMaxSeconds: 900 };
+    expect(heldSeconds(undefined, { limits })).toEqual({ asked: 300, seconds: 300, nearEnd: false });
+    expect(heldSeconds(0, { limits })).toEqual({ asked: 1, seconds: 1, nearEnd: false });
+    expect(heldSeconds(50, { limits })).toEqual({ asked: 50, seconds: 50, nearEnd: false });
+    expect(heldSeconds(600, { limits })).toEqual({ asked: 600, seconds: 600, nearEnd: false });
+    expect(heldSeconds(5000, { limits })).toEqual({ asked: 5000, seconds: 900, nearEnd: false });
+  });
 });

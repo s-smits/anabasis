@@ -44,7 +44,7 @@ export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<D
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
 const MAX_FRESH_AUDITS = 1;
-const MAX_TOTAL_AUDITS = 2;
+const MAX_TOTAL_AUDITS = 3;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -91,7 +91,10 @@ function draftAuditGate(given: {
   readonly auditor: DraftAuditor | null;
   readonly reader: Reader | null;
 }) {
-  return async (seen: DraftSeen, signal?: AbortSignal): Promise<readonly string[]> => {
+  return async (
+    seen: DraftSeen,
+    signal?: AbortSignal,
+  ): Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }> => {
     const {
       audits,
       sessionAudits,
@@ -102,14 +105,21 @@ function draftAuditGate(given: {
     const verifiedFixed: string[] = [];
     const unverified: string[] = [];
     for (const [index, prior] of priorReviews.entries()) {
+      const later = priorReviews.slice(index + 1);
       const laterProbedTasks = new Set(
-        priorReviews
-          .slice(index + 1)
-          .flatMap((later) =>
-            later.probes.flatMap(({ task, taskDigest }) =>
-              taskDigest === undefined ? [] : [`${task}:${taskDigest}`],
-            ),
+        later.flatMap((next) =>
+          next.probes.flatMap(({ task, taskDigest }) =>
+            taskDigest === undefined ? [] : [`${task}:${taskDigest}`],
           ),
+        ),
+      );
+      const supersededTasks = new Set(
+        later.flatMap((next) => {
+          const probed = new Set(
+            next.probes.flatMap(({ task, taskDigest }) => (taskDigest === undefined ? [] : [task])),
+          );
+          return next.findings.flatMap(({ task }) => (probed.has(task) ? [task] : []));
+        }),
       );
       const replay = await replayDraftProbes(prior, {
         contract: seen.contract,
@@ -118,20 +128,23 @@ function draftAuditGate(given: {
         controls: seen.controls,
         log: given.log,
         laterProbedTasks,
+        supersededTasks,
       });
-      if (replay.stillBroken.length > 0) return replay.stillBroken;
+      if (replay.stillBroken.length > 0) return { faults: replay.stillBroken, notes: [] };
       verifiedFixed.push(...replay.verifiedFixed);
       unverified.push(...replay.unverified);
     }
-    if (given.auditor === null || given.reader === null) return [];
+    if (given.auditor === null || given.reader === null) return { faults: [], notes: [] };
     const obj = codeObjective(seen.contract.objective);
     const itemIds =
       obj === undefined ? [] : obj.items === undefined ? [OBJECTIVE.id] : obj.items.map(({ id }) => id);
     const newChecks = auditedChecks.size === 0 ? [] : seen.checkIds.filter((id) => !auditedChecks.has(id));
     const newItems = auditedChecks.size === 0 ? [] : itemIds.filter((id) => !auditedItems.has(id));
-    if (sessionAudits >= MAX_TOTAL_AUDITS) return auditLimitFaults(unverified, newChecks, newItems);
+    if (sessionAudits >= MAX_TOTAL_AUDITS) {
+      return { faults: auditLimitFaults(unverified, newChecks, newItems), notes: [] };
+    }
     const needsTargeted = newChecks.length > 0 || newItems.length > 0 || unverified.length > 0;
-    if (audits >= MAX_FRESH_AUDITS && !needsTargeted) return [];
+    if (audits >= MAX_FRESH_AUDITS && !needsTargeted) return { faults: [], notes: [] };
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
       {
@@ -158,11 +171,23 @@ function draftAuditGate(given: {
       },
     );
     if (review.verdict === "skipped") {
-      return review.error === undefined
-        ? [`independent check audit recorded no verdict (${review.summary}); submit the draft again to retry`]
-        : [];
+      return {
+        faults:
+          review.error === undefined
+            ? [
+                `independent check audit recorded no verdict (${review.summary}); submit the draft again to retry`,
+              ]
+            : [],
+        notes: [],
+      };
     }
-    return review.verdict === "defects" ? review.findings.map(formatDraftFinding) : [];
+    if (review.verdict !== "defects") return { faults: [], notes: [] };
+    const auditsLeft = Math.max(0, MAX_TOTAL_AUDITS - (sessionAudits + 1));
+    const replayNote =
+      auditsLeft === 0
+        ? "Final draft audit pass used in this session: keep audited example tasks (family, public_input, hidden) and check/rubric IDs unchanged so every prior defect probe replays mechanically and the draft can freeze."
+        : `Keep audited example tasks (family, public_input, hidden) and check/rubric IDs unchanged unless a finding specifically requires editing them so prior defect probes replay mechanically (${String(auditsLeft)} targeted audit ${auditsLeft === 1 ? "pass" : "passes"} left in this session).`;
+    return { faults: review.findings.map(formatDraftFinding), notes: [replayNote] };
   };
 }
 
@@ -225,7 +250,13 @@ async function recoverStandingDraft(given: {
   }
   const { faults, read: seen } = await draftReading(dirname(log), standing, jobs);
   if (faults.length > 0 || seen === undefined) return null;
-  const auditFaults = await draftAuditGate({ session: priorSession, prompt, log, auditor, reader })(seen);
+  const { faults: auditFaults } = await draftAuditGate({
+    session: priorSession,
+    prompt,
+    log,
+    auditor,
+    reader,
+  })(seen);
   const afterError = unaudited(read(log));
   if (afterError !== null && afterError !== DEFECTS_AFTER_STANDING) {
     if (nonRetryableProvider(afterError)) {
@@ -296,9 +327,11 @@ export async function runDraft(input: {
       reading: async (draft, home, signal) => {
         const { faults, read: seen } = await draftReading(dirname(log), draft, jobs, home);
         readings.push(seen);
+        if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
+        const audited = await auditClean(seen, signal);
         return {
-          faults: faults.length > 0 || seen === undefined ? faults : await auditClean(seen, signal),
-          notes: seen?.reading.notes ?? [],
+          faults: audited.faults,
+          notes: [...seen.reading.notes, ...audited.notes],
         };
       },
       model,

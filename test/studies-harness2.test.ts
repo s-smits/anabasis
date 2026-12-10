@@ -138,9 +138,7 @@ describe("an arm's harness, taken from a campaign", () => {
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.child);
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.starter);
     expect(readFileSync(join(staged, ".toolchain", "bin", "mark"), "utf8")).toContain("echo marked");
-    expect(readFileSync(join(staged, "agent", "BUILT_AGENTS.md"), "utf8")).not.toContain(
-      "Custom domain guide",
-    );
+    expect(existsSync(join(staged, "agent", "BUILT_AGENTS.md"))).toBe(false);
     expect(readdirSync(withPrograms.states).toSorted()).toStrictEqual(statesBefore);
 
     const unbuiltDir = join(root, "unbuilt");
@@ -413,10 +411,11 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "PATH",
       "CLAUDE_CODE_OAUTH_TOKEN",
       "CLAUDE_CODE_OAUTH_TOKEN3",
+      "CODEX_AUTH_TOKEN_JSON",
       "ANTHROPIC_API_KEY",
       "HOME",
     ];
-    expect(Object.keys(keyless(names))).toStrictEqual(names.slice(1, 4));
+    expect(Object.keys(keyless(names))).toStrictEqual(names.slice(1, 5));
     const said = async (shellEnv: Record<string, undefined>) => {
       let out = "";
       await new NodeExecutionEnv({ cwd: root, shellEnv }).exec(
@@ -562,6 +561,32 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(readExport("pi-bare")).toMatchObject({ mode: "pi", toolchain: null });
     expect(score(...piStarter, "--dry-run").exitCode).toBe(0);
     expect(score("--arm", "pi:base", "--name", "base-pi-tooled", "--dry-run").exitCode).toBe(0);
+    const codexDry = score(
+      "--arm",
+      "pi:base",
+      "--name",
+      "base-codex-dry",
+      "--solver",
+      "openai-codex/gpt-6.2-sol",
+      "--effort",
+      "high",
+      "--dry-run",
+    );
+    expect(codexDry.exitCode).toBe(0);
+    expect(decodeOutput(codexDry.stdout)).toContain("openai-codex/gpt-6.2-sol at high on pi-durable");
+    const badSolverArm = score(
+      "--arm",
+      "base",
+      "--name",
+      "bad-codex",
+      "--solver",
+      "openai-codex/gpt-6.2-sol",
+      "--dry-run",
+    );
+    expect(badSolverArm.exitCode).not.toBe(0);
+    expect(decodeOutput(badSolverArm.stderr)).toContain(
+      "--solver and --effort apply only to native pi: arms",
+    );
     expect(readExport("base-pi-tooled")).toMatchObject({ mode: "pi", toolchain: null });
     expect(readFileSync(join(out, "trees", "base-pi-tooled.build.json"), "utf8")).toBe(
       '{"of":"base","usd":0}\n',
@@ -638,9 +663,17 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(existsSync(join(staged, "agent", "BUILT_AGENTS.md"))).toBe(true);
       expect(result.ending).toBe("dry-run");
       expect(result.tools).toStrictEqual(["bash", "submit"]);
-      for (const piece of ["<tools>", "<rules>", "<project_context>", "Keep general method."]) {
+      for (const piece of [
+        "<addendum>",
+        "<project_context>",
+        "Keep general method.",
+        "<cwd>",
+        "<environment>",
+      ]) {
         expect(result.prompt).toContain(piece);
       }
+      expect(result.prompt).not.toContain("<tools>");
+      expect(result.prompt).not.toContain("<rules>");
       expect(result.prompt).not.toContain("Exam-only rule never shown outside.");
       expect(result.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       expect(dryRun("leaky", leakyTree).result.prompt).toContain(
@@ -648,7 +681,8 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       );
       const bare = dryRun("bare", bareTree).result;
       expect(bare.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
-      expect(bare.prompt).toContain("<tools>");
+      expect(bare.prompt).toContain("<addendum>");
+      expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
     } finally {

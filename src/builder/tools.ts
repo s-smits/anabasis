@@ -5,9 +5,16 @@ import { callPrograms } from "../kernel/call-programs.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
 import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
-import { callList, callText, closingOf, isHighToolErrorRate, traceOf } from "../kernel/trace.ts";
+import {
+  callList,
+  callText,
+  closingOf,
+  failedCallPreviews,
+  isHighToolErrorRate,
+  traceOf,
+} from "../kernel/trace.ts";
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
-import { answerImages, type Extracted, extract, headOf } from "../kernel/extract.ts";
+import { answerImages, type Extracted, extract, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
 import {
   ended,
@@ -32,17 +39,18 @@ import {
 } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
+import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isFunction, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
+import { mean } from "../meta/tally.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { plural } from "../meta/text.ts";
-import { ending as endSession, text, tool } from "../tools/answer.ts";
+import { ending as endSession, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { clockText } from "../solver/run.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
 import { type Listed, measuredClause, type ModePrompts, shellWalls } from "./prompt.ts";
@@ -64,7 +72,8 @@ export interface Bench extends Freezing {
   readonly within: <T>(action: () => Promise<T>) => Promise<T>;
   fatal: Error | null;
   note: string | null;
-  readonly told: Map<"broken" | "untried" | "unread", Set<string>>;
+  environmentNotes?: readonly string[];
+  readonly told: Map<"broken" | "unread", Set<string>>;
 }
 
 type Unmeasured = (digest: string) => Promise<string | null>;
@@ -89,7 +98,6 @@ interface FoldedPractice {
 
 const BAND_EDGES = [GAP_FLOOR, 0.1, 0.5, 0.9] as const;
 const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
-const PRACTICE_SOLVE = "practice solve";
 const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
   solves: [],
   passed: 0,
@@ -131,7 +139,7 @@ function endingText(ending: Ending): string {
 }
 
 function itemBandsText(against: Against, scores: Readonly<Record<string, number>> | null): string {
-  if (against.codeItems.length === 0 || scores === null) return "";
+  if (scores === null) return "";
   const source = against.itemAuthors === null ? "vs 1.0" : "vs author";
   const parts = against.codeItems.flatMap((id) => {
     const score = Object.hasOwn(scores, id) ? scores[id] : undefined;
@@ -337,6 +345,29 @@ function practicePair(
   };
 }
 
+function itemDeltaText(
+  verdicts: ReturnType<typeof verdictsOf>,
+  oldSolves: readonly string[],
+  freshSolves: readonly string[],
+  codeItems: readonly string[],
+): string {
+  const meanFor = (solves: readonly string[], item: string) =>
+    mean(
+      solves.flatMap((id) => {
+        const scores = scoresOf(verdicts.get(id)?.checker);
+        const value = scores !== null && Object.hasOwn(scores, item) ? scores[item] : undefined;
+        return value === undefined ? [] : [value];
+      }),
+    );
+  const parts = codeItems.flatMap((item) => {
+    const [oldVal, freshVal] = [meanFor(oldSolves, item), meanFor(freshSolves, item)];
+    if (oldVal === null || freshVal === null) return [];
+    const gain = gainOver(UNIT_RULE, freshVal, oldVal);
+    return [`${item} ${Math.abs(gain) < GAP_FLOOR ? "tied" : gain > 0 ? "ahead" : "behind"}`];
+  });
+  return parts.length === 0 ? "" : ` Items vs reference: ${parts.join(", ")}.`;
+}
+
 function pairedSummary(
   bench: Pick<Bench, "tasks" | "reference" | "faulty">,
   folded: FoldedPractice,
@@ -344,14 +375,18 @@ function pairedSummary(
   opts: {
     readonly candidate: string | null;
     readonly rule: ObjectiveRule | undefined;
+    readonly codeItems: readonly string[];
     readonly under: "harness" | "reference";
   },
 ): { readonly lineFor: (version: string) => string; readonly summary: string } {
-  const { candidate, rule, under } = opts;
+  const { candidate, rule, codeItems, under } = opts;
   const refDigest = bench.reference.harness.digest;
   const empty = { lineFor: () => "", summary: "" };
   if (candidate === null || candidate === refDigest) return empty;
-  const diffs = new Map<string, { readonly diff: number; readonly repeated: boolean }>();
+  const diffs = new Map<
+    string,
+    { readonly diff: number; readonly repeated: boolean; readonly items: string }
+  >();
   const aaDiffs: number[] = [];
   for (const { version } of bench.tasks) {
     if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
@@ -362,6 +397,7 @@ function pairedSummary(
     diffs.set(version, {
       diff: differenceOf(practicePair(version, oldSolves, freshSolves, folded, rule)),
       repeated: oldSolves.length >= 2 && freshSolves.length >= 2,
+      items: itemDeltaText(folded.verdicts, oldSolves, freshSolves, codeItems),
     });
     if (oldSolves.length >= 2) {
       const even = oldSolves.filter((_, at) => at % 2 === 0);
@@ -394,8 +430,8 @@ function pairedSummary(
       if (entry === undefined) return "";
       const dir = entry.diff > 0 ? "ahead" : entry.diff < 0 ? "behind" : "tied";
       return entry.repeated
-        ? `${prefix}: ${dir}.`
-        : `${prefix}: ${dir} (under 2 solves per arm; weak evidence).`;
+        ? `${prefix}: ${dir}.${entry.items}`
+        : `${prefix}: ${dir} (under 2 solves per arm; weak evidence).${entry.items}`;
     },
     summary,
   };
@@ -461,7 +497,10 @@ function formatPracticeResults(
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): string {
   const { request } = bench;
-  const events = read(request.log);
+  const events = read(
+    request.log,
+    (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"),
+  );
   const roles = [
     [under === "reference" ? null : ran.harness.digest, "this harness"],
     [bench.reference.harness.digest, "the reference harness"],
@@ -478,10 +517,13 @@ function formatPracticeResults(
   const folded = { records: recordsOf(events), verdicts: verdictsOf(events), solves };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
-  const rule = objectiveRuleOf(codeObjective(request.contract.objective));
+  const codeRule = codeObjective(request.contract.objective);
+  const rule = objectiveRuleOf(codeRule);
+  const codeItems = (codeRule?.items ?? []).map(({ id }) => id);
   const { lineFor, summary } = pairedSummary(bench, folded, taskStates(events), {
     candidate: candidateDigest,
     rule,
+    codeItems,
     under,
   });
   const said = flat.map(({ task, solve, ending, lines }, at) => {
@@ -490,10 +532,7 @@ function formatPracticeResults(
       : endingText(ending);
     const against = againstFor(task.version);
     const files = folded.verdicts.get(solve)?.files ?? [];
-    const delivered =
-      files.length === 0
-        ? ""
-        : ` Delivered: ${files.map(({ path, bytes }) => `${path} (${String(bytes)} B)`).join(", ")}.`;
+    const delivered = files.length === 0 ? "" : ` Delivered: ${formatDeliveredFiles(request.log, files)}.`;
     const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
@@ -601,7 +640,13 @@ async function readDeliveredFile(
   const { solve, path, from } = ask;
   const exact = files.find((each) => each.path === path);
   const kept = exact ?? files.find((each) => path.startsWith(`${each.path}#`));
-  if (kept === undefined) throw new Error(`${solve} delivered no file ${path}`);
+  if (kept === undefined) {
+    throw new Error(
+      files.length === 0
+        ? `${solve} delivered no files (submitted answer is shown in read_trace without file)`
+        : `${solve} delivered no file ${path} (delivered: ${files.map(({ path: name }) => name).join(", ")})`,
+    );
+  }
   const [delivered = { path: kept.path, base64: "" }] = readAnswerFiles(bench.request.log, [kept]);
   const visuals = answerImages(delivered);
   const hit = from === 0 ? visuals.find((each) => each.path === path) : undefined;
@@ -634,7 +679,10 @@ export function traceTool(bench: Bench): AgentTool {
     }),
     execute: async (args) => {
       const versions = new Set(bench.tasks.map(({ version }) => version));
-      const events = read(bench.request.log);
+      const events = read(
+        bench.request.log,
+        (kind) => (kind.endsWith(".turn") || kind.endsWith(".call")) && !kind.startsWith("solve."),
+      );
       const ran = practiceRan(events).find(({ id }) => id === args.solve);
       const released =
         ran !== undefined &&
@@ -661,12 +709,11 @@ export function traceTool(bench: Bench): AgentTool {
           answer === undefined
             ? "no answer was submitted"
             : `submitted answer: ${capturedJsonStringify(answer)}`,
-          ...(files.length === 0
-            ? []
-            : [
-                `delivered files: ${files.map(({ path, bytes }) => `${path} (${String(bytes)} B)`).join(", ")}`,
-              ]),
+          files.length === 0
+            ? "delivered files: none"
+            : `delivered files: ${formatDeliveredFiles(bench.request.log, files)}`,
           `closing text: ${closingOf(turns) ?? "(none recorded)"}`,
+          ...failedCallPreviews(calls),
           callList(calls),
         ].join("\n"),
       );
@@ -674,7 +721,7 @@ export function traceTool(bench: Bench): AgentTool {
   });
 }
 
-function rememberTold(told: Bench["told"], key: "broken" | "untried" | "unread", value: string): boolean {
+function rememberTold(told: Bench["told"], key: "broken" | "unread", value: string): boolean {
   const seen = told.get(key) ?? new Set<string>();
   if (seen.has(value)) return false;
   seen.add(value);
@@ -682,14 +729,8 @@ function rememberTold(told: Bench["told"], key: "broken" | "untried" | "unread",
   return true;
 }
 
-const hasPractiseableTask = (bench: Pick<Bench, "tasks" | "faulty">): boolean =>
-  bench.tasks.some(({ version }) => !bench.faulty.has(version));
-
-const untriedText = (left: number, tail: string): string =>
-  `harness/ has changed since your last practice solve, so no solve has run it as it stands. ${plural(left, PRACTICE_SOLVE)} ${left === 1 ? "is" : "are"} left. ${tail}`;
-
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
-  const { request, told } = bench;
+  const { told } = bench;
   const again = "or call finish again to end the session as it is";
   const now = await harnessNow(bench);
   if (!isString(now)) {
@@ -698,41 +739,13 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
     const { unpractised, practised } = bench.modePrompts.broken;
     return `${why}. Left so, ${bench.opened === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
   }
-  const events = read(request.log, CALL_KINDS);
-  const left = practiceLeft(bench, events);
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
   const unread = told.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
-  const tried =
-    bench.opened === null ||
-    now === bench.parent ||
-    now === bench.reference.harness.digest ||
-    hasPractice(bench, events, now) ||
-    (unmeasured !== undefined && unread === null);
-  const untried = !tried && left > 0 && hasPractiseableTask(bench) && rememberTold(told, "untried", now);
   if (unread !== null) rememberTold(told, "unread", unreadKey);
-  if (untried) {
-    return `${untriedText(left, `Practise it, ${again} ${bench.modePrompts.untried}.`)}${unread === null ? "" : ` ${unread}`}`;
-  }
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }
 
 export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
-
-export const openingTool = (opening: string | (() => string), description: string): AgentTool =>
-  tool({
-    name: "read_opening",
-    description,
-    parameters: Type.Object({}),
-    execute: async () => text(isFunction(opening) ? opening() : opening),
-  });
-
-export const waitTool = (description: string, next: () => Promise<string>): AgentTool =>
-  tool({
-    name: "wait",
-    description,
-    parameters: Type.Object({}),
-    execute: async () => text(await next()),
-  });
 
 export function endingWith(each: AgentTool, line: (id: string) => string): AgentTool {
   return {
@@ -740,7 +753,7 @@ export function endingWith(each: AgentTool, line: (id: string) => string): Agent
     execute: async (args, api, context) => {
       try {
         const result = await each.execute(args, api, context);
-        if (result.kind !== undefined) return result;
+        if (result.kind !== undefined || result.control?.terminate === true) return result;
         const said = line(api.callId);
         if (said === "") return result;
         const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
@@ -759,11 +772,16 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
   return tool({
     name: "finish",
     description: bench.modePrompts.finish,
-    parameters: Type.Object({ note: Type.String({ minLength: 1, maxLength: 700 }) }),
+    parameters: Type.Object({
+      note: Type.String({ minLength: 1, maxLength: 700 }),
+      environment_notes: ENVIRONMENT_NOTES,
+    }),
     execute: async (args) => {
       const stands = await finishNotice(bench, unmeasured);
       if (stands !== null) throw new Error(`Not finished. ${stands}`);
       bench.note = args.note.trim();
+      const notes = environmentNotesOf(args.environment_notes);
+      if (notes !== undefined) bench.environmentNotes = notes;
       return endSession(text("Finished."));
     },
   });

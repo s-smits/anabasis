@@ -1,5 +1,8 @@
 import {
+  type Carrier,
+  carriedBy,
   detectable,
+  differenceOf,
   power,
   type ObjectiveRule,
   objectiveRuleIn,
@@ -85,6 +88,7 @@ export interface Report {
   readonly reading: Reading;
   readonly objective: ObjectiveRule | null;
   readonly points: Measures | null;
+  readonly carried: Readonly<Record<Carrier, readonly [number, number]>> | null;
   readonly turns: Readonly<
     Record<string, { readonly old: number | null; readonly fresh: number | null }>
   > | null;
@@ -145,6 +149,7 @@ export const NOTHING = {
   settled: null,
   objective: null,
   points: null,
+  carried: null,
   turns: null,
 } as const;
 
@@ -163,6 +168,12 @@ const reportedIndex = (events: readonly LogEvent[], id: string): number =>
 function asReported(events: readonly LogEvent[], id: string): readonly LogEvent[] {
   const own = reportedIndex(events, id);
   return own === -1 || own === events.length - 1 ? events : events.slice(0, own + 1);
+}
+
+export function validTotals(histogram: readonly number[]) {
+  const [tasks, valid] = histogram.reduce(([t, v], c, k) => [t + c, v + c * k], [0, 0]);
+  const total = Math.max(0, histogram.length - 1) * tasks;
+  return { none: histogram[0] ?? 0, tasks, passed: valid, total, share: total > 0 ? valid / total : null };
 }
 
 function validOf(
@@ -371,7 +382,17 @@ export function compared(all: readonly LogEvent[], fixed: Fixed, labels: Labels)
     turns: turnsOf(solves, pairs),
     objective: fixed.objective ?? null,
     points: pairs.length === 0 ? null : pointsIn(pairs),
+    carried: pairs.length === 0 ? null : carriedIn(pairs),
   };
+}
+
+function carriedIn(pairs: readonly Paired[]): Readonly<Record<Carrier, readonly [number, number]>> {
+  const tally: Record<Carrier, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
+  for (const pair of pairs) {
+    const by = carriedBy(pair);
+    if (by !== null) tally[by][differenceOf(pair) < 0 ? 1 : 0] += 1;
+  }
+  return tally;
 }
 
 function pointsIn(pairs: readonly Paired[]): Measures {

@@ -15,7 +15,6 @@ import {
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import { existsSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
@@ -28,7 +27,7 @@ import {
   resetOf,
   servedByClaude,
 } from "./claude.ts";
-import { codexAuthFile, codexCredential } from "./codex-auth.ts";
+import { codexCredential, hasCodexAuth } from "./codex-auth.ts";
 import { durableCompactionMode } from "./compaction.ts";
 import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";
 
@@ -66,9 +65,8 @@ export interface BackendOptions {
 }
 
 const codexLogin: CredentialStore = {
-  read: async (providerId) =>
-    providerId === CODEX && existsSync(codexAuthFile()) ? codexCredential() : undefined,
-  list: async () => (existsSync(codexAuthFile()) ? [{ providerId: CODEX, type: "oauth" }] : []),
+  read: async (providerId) => (providerId === CODEX && hasCodexAuth() ? codexCredential() : undefined),
+  list: async () => (hasCodexAuth() ? [{ providerId: CODEX, type: "oauth" }] : []),
   modify: async (providerId) => {
     throw new ModelsError(
       "auth",

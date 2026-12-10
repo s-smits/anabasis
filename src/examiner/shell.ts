@@ -44,7 +44,7 @@ import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
 
 const FROM_FILE =
-  'Any JSON value may be given as { "from_file": "<path>" } relative to your home: .json loads as JSON, a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), and any other file loads as UTF-8 text.';
+  'Any JSON value may be given as { "from_file": "<path>" } relative to your home: a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), a "text" field loads raw UTF-8 text (including .json files), any other .json loads as JSON, and other files load as UTF-8 text.';
 
 export interface Wall extends ExamWall {
   readonly keep?: string | undefined;
@@ -119,7 +119,9 @@ export function fromHome<Parameters extends TSchema>(
       if (deep === 4) {
         throw new Error(`from_file names ${value.from_file} from a file 4 files deep: give it inline`);
       }
-      return expand(homeFile(home, value.from_file, field === "base64" ? "base64" : "text"), field, deep + 1);
+      if (field === "base64") return homeFile(home, value.from_file, "base64");
+      if (field === "text") return homeFile(home, value.from_file, "raw");
+      return expand(homeFile(home, value.from_file, "json"), field, deep + 1);
     }
     return Object.fromEntries(keys.map((key) => [key, expand(value[key] ?? null, key, deep)]));
   };
@@ -146,7 +148,7 @@ export function fromHome<Parameters extends TSchema>(
   };
 }
 
-function homeFile(home: string | undefined, path: string, encoding: "text" | "base64"): JsonValue {
+function homeFile(home: string | undefined, path: string, encoding: "raw" | "json" | "base64"): JsonValue {
   if (home === undefined) {
     throw new Error(`from_file names ${path}, and this session has no home: give the value inline`);
   }
@@ -175,7 +177,7 @@ function homeFile(home: string | undefined, path: string, encoding: "text" | "ba
   }
   if (encoding === "base64") return readFileSync(real).toString("base64");
   const text = readFileSync(real, "utf8");
-  if (!/\.json$/iu.test(real)) return text;
+  if (encoding === "raw" || !/\.json$/iu.test(real)) return text;
   try {
     return parseJsonAs<JsonValue>(text);
   } catch (error) {

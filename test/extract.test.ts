@@ -3,8 +3,15 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type AnswerFile, textFiles } from "../src/kernel/answer-files.ts";
-import { answerImages, EXTRACT, extract, headOf } from "../src/kernel/extract.ts";
+import { type AnswerFile, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import {
+  answerImages,
+  deliverableAnomalies,
+  EXTRACT,
+  extract,
+  formatDeliveredFiles,
+  headOf,
+} from "../src/kernel/extract.ts";
 
 const zipped = (path: string, entries: Record<string, string>): AnswerFile => {
   const [file] = textFiles([
@@ -68,6 +75,27 @@ describe("the offline file extractor", () => {
       formulaError: 0,
       zeroRefFormulaCount: 2,
     });
+    expect(
+      deliverableAnomalies(
+        workbook([[cell("A1", "<f>1/0</f><v>#DIV/0!</v>", "e"), cell("A2", "<f>SUM(B1:B3)</f>")]]),
+      ),
+    ).toEqual(["1 formula error", "1 uncached formula", "1 zero-ref formula"]);
+    expect(deliverableAnomalies(workbook([[cell("A1", "<f>SUM(B1:B3)</f><v>6</v>")]]))).toEqual([]);
+    expect(deliverableAnomalies(plain("bad.ipynb", "{not json"))).toEqual(["extract fault"]);
+    expect(deliverableAnomalies(plain("empty.md", "  "))).toEqual(["empty extract"]);
+    const bigDocx = zipped("big.docx", {
+      "word/document.xml": `<w:document><w:p><w:r><w:t>${"é".repeat(3_000_000)}</w:t></w:r></w:p></w:document>`,
+    });
+    expect(extract(bigDocx).hostFault).toContain("exceeded");
+    expect(deliverableAnomalies(bigDocx)).toEqual([]);
+    const store = mkdtempSync(join(tmpdir(), "ana-extract-fmt-"));
+    try {
+      const log = join(store, "log.jsonl");
+      const saved = keepAnswerFiles(log, [plain("empty.md", ""), plain("ok.md", "hi")]);
+      expect(formatDeliveredFiles(log, saved)).toBe("empty.md (0 B; empty extract), ok.md (2 B)");
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
   });
 
   it("reads shared, inline and escaped strings by row, and stops a sheet after its empty-row run", () => {
@@ -117,7 +145,9 @@ describe("the offline file extractor", () => {
   });
 
   it("names a fault instead of throwing, and reads a binary file as empty", () => {
-    expect(extract(plain("bad.ipynb", "{not json")).fault).toContain("could not read bad.ipynb");
+    const bad = extract(plain("bad.ipynb", "{not json"));
+    expect(bad.fault).toContain("could not read bad.ipynb");
+    expect(bad.text).toBe("{not json");
     expect(
       extract({ path: "chart.png", base64: Buffer.from([0x89, 0x50]).toString("base64") }),
     ).toMatchObject({
@@ -127,6 +157,24 @@ describe("the offline file extractor", () => {
     });
     const pdf = extract({ path: "report.pdf", base64: Buffer.from("not a pdf").toString("base64") });
     expect([pdf.kind, pdf.text, pdf.fault === null]).toEqual(["pdf", "", false]);
+    const validPdf = [
+      "%PDF-1.4",
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+      "4 0 obj << /Length 44 >> stream\nBT /F1 12 Tf 10 100 Td (Hello PDF) Tj ET\nendstream endobj",
+      "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+      "trailer << /Root 1 0 R >>",
+      "%%EOF",
+    ].join("\n");
+    const okFile: AnswerFile = { path: "ok.pdf", base64: Buffer.from(validPdf).toString("base64") };
+    const okPdf = extract(okFile);
+    if (okPdf.hostFault === undefined) {
+      expect([okPdf.kind, okPdf.fault, okPdf.text.trim()]).toEqual(["pdf", null, "Hello PDF"]);
+    } else {
+      expect([okPdf.kind, okPdf.text, okPdf.fault]).toEqual(["pdf", "", okPdf.hostFault]);
+    }
+    expect(deliverableAnomalies(okFile)).toEqual([]);
   });
 
   it("heads a reading with its size, words and prose-to-numeric ratio, its formulas and any fault", () => {

@@ -29,7 +29,9 @@ field:
 - its walled home directory, persisted across sessions.
 
 By contrast, a drafting session receives only the domain prompt, the host's validation output for
-each draft, and an empty home directory.
+each draft, an empty home directory, and live network access (`src/examiner/shell.ts`) so it can
+discover and install real OSS domain engines into `.toolchain/`, which `stageTools`
+(`tools/campaign/exam.ts`) freezes beside the exam for offline verifier runs (`runtime.tools.run`).
 
 ### Tools
 
@@ -43,9 +45,11 @@ each draft, and an empty home directory.
   excludes them from every fold. A drafting session exposes `draft_exam` in place of the task gate
   (`src/examiner/shell.ts`). Where a dedicated tool only edits structured state the seat could keep
   in a home file, prefer the file.
-- **Builder** (`src/builder/tools.ts`): standard coding tools, `practice`, `read_trace`,
-  `read_opening`, `check_harness`, `wait`, and `finish`, together with the campaign tools from
-  `AGENTS.md` section 4 when running under the campaign command.
+- **Builder** (`src/builder/tools.ts`): standard coding tools (with network access to discover,
+  install, and wrap real OSS engines and reusable domain libraries under `harness/.toolchain/`,
+  guided by `HARNESS.md`), `practice`, `read_trace`, `read_opening`, `check_harness`, `wait`, and
+  `finish`, together with the campaign tools from `AGENTS.md` section 4 when running under the
+  campaign command.
 - **Solver**: the five tools listed in `AGENTS.md` section 3. The solver writes its answer to
   `answer.json`, and calling `submit` with `malformed` flags the task instead.
 - **Auditor** (`src/audit/`): `probe_check`, `read_answer_file`, `read_check_program`, `read_task_file`, and

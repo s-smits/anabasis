@@ -1,7 +1,7 @@
 import { openingOf } from "#src/campaign/opening.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
 import {
-  AUTHOR,
+  isAuthoredInstrument,
   JUDGE,
   authoredFaults,
   type Checker,
@@ -48,7 +48,7 @@ export function keepReading(
   const admitted = new Set([
     ...word.admitted,
     ...checks.flatMap(({ id, instrument }) =>
-      (word.authored && instrument === AUTHOR) || (word.judge && instrument === JUDGE) ? [id] : [],
+      (word.authored && isAuthoredInstrument(instrument)) || (word.judge && instrument === JUDGE) ? [id] : [],
     ),
   ]);
   const faults = [...reading.faults, ...authoredFaults(checks, admitted)];

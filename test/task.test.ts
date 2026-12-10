@@ -180,6 +180,9 @@ describe("the shape check", () => {
         packageGate(CONTRACT, pkg({ publicInput: { gapM: 4, files: [{ path: reserved, text: "x" }] } })),
       ).toMatchObject({ outcome: "refused", reason: matching(/reserved workspace host path/u) });
     }
+    expect(
+      packageGate(CONTRACT, pkg({ publicInput: { from_file: "parts/in.csv", extra: 1 } })),
+    ).toMatchObject({ outcome: "passed" });
     // Exact INLINE_INPUT_BYTES boundary: exact limit passes, +1 byte refuses; publicInput.files strips body.
     expect(INLINE_INPUT_BYTES).toBe(65_536);
     const overhead = Buffer.byteLength(JSON.stringify({ d: "" }, null, 2), "utf8");

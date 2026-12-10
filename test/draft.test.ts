@@ -149,36 +149,19 @@ const putting =
     });
 
 describe("draft shape and session gate", () => {
-  it("enforces evaluator purity, syntax, exports, safe verifier tool names, and single objective decision", () => {
+  it("enforces evaluator syntax, exports, safe verifier tool names, and allows offline Node/Bun modules", () => {
     const allowed: readonly Draft[] = [
       SOUND,
       MEASURED,
+      { ...SOUND, evaluator: `import { readFileSync } from "node:fs";\n${SOUND.evaluator}` },
       { ...SOUND, evaluator: `${SOUND.evaluator}\nconst t = new Date(0).getTime();` },
-      {
-        ...SOUND,
-        evaluator: `// import x; process.env; fetch("http://x"); Math.random()\nconst note = "import fetch( process.env Date.now()";\n${SOUND.evaluator}`,
-      },
+      { ...SOUND, evaluator: `${SOUND.evaluator}\nconst run = () => Bun.spawnSync(["python3", "-V"]);` },
       withTools(["bash", "python3"]),
       { ...MEASURED, objectiveTools: ["python3"] },
     ];
     for (const draft of allowed) expect(draftFaults(draft)).toEqual([]);
 
     const rejected: readonly [Draft, string][] = [
-      [{ ...SOUND, evaluator: `import "node:fs";\n${SOUND.evaluator}` }, "import"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst r = Math.random();` }, "random number or the clock"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst t = Date.now();` }, "random number or the clock"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst d = new Date();` }, "random number or the clock"],
-      [
-        { ...SOUND, evaluator: `${SOUND.evaluator}\nconst p = performance.now();` },
-        "random number or the clock",
-      ],
-      [
-        { ...SOUND, evaluator: `${SOUND.evaluator}\nconst id = crypto.randomUUID();` },
-        "random number or the clock",
-      ],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst x = eval("1");` }, "dynamic code evaluation"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst f = new Function("return 1");` }, "dynamic code"],
-      [{ ...SOUND, evaluator: `${SOUND.evaluator}\nconst e = process["env"];` }, "runtime's own objects"],
       [{ ...SOUND, evaluator: `export const checks = { "check-product": (req) => === ;` }, "did not compile"],
       [{ ...SOUND, evaluator: `export const other = {};` }, "does not export `checks`"],
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not export `objective`"],
@@ -727,8 +710,15 @@ describe.concurrent("staging and offline reading", () => {
     writeFileSync(join(libDir, "factor.txt"), "6\n");
     const customOk = await draftReading(customDir, customDraft, 2, home);
     expect(customOk.faults).toEqual([]);
-    // Rule 10: Examiner-installed tools cannot bypass operator admission (`authoredFaults` stays 1).
-    expect(authoredFaults(customOk.read?.reading.checks ?? [], new Set())).toHaveLength(1);
+    expect(customOk.read?.reading.checks.map(({ id, instrument }) => [id, instrument])).toEqual([
+      ["check-product", "draft:scale-engine"],
+    ]);
+    const customFaults = authoredFaults(customOk.read?.reading.checks ?? [], new Set());
+    expect(customFaults).toHaveLength(1);
+    expect(customFaults[0]).toMatch(
+      /check-product runs Examiner-staged scale-engine.*--admit check-product/u,
+    );
+    expect(authoredFaults(customOk.read?.reading.checks ?? [], new Set(["check-product"]))).toEqual([]);
     rmSync(home, { recursive: true, force: true });
     // After `home` is gone, the frozen staged bundle still runs offline and pins the installed executable directly.
     const frozen = stageExam(customDir, customDraft);
@@ -771,29 +761,29 @@ describe.concurrent("staging and offline reading", () => {
     expect(() => stageExam(join(root, "symlink-tree"), customDraft, badHome)).toThrow("must be a directory");
     rmSync(badHome, { recursive: true, force: true });
 
-    // Strings inside `${...}`, nested templates, division and `obj.fetch()` are no finding; template
-    // escapes, bare `Date()` and `Function()`, indirect eval, process destructuring and `import()` are.
-    for (const clean of [
-      'export const checks = { "check-product": (r) => `${r.artifact.answer || "Date.now()"}`.length > 0 };\n',
-      'export const checks = { "check-product": () => `outer ${`inner Math.random()`}`.length > 0 };\n',
-      `export const checks = { "check-product": (r) => { let x = Number(r.artifact.answer); return (x++ / 2) + (x-- / 2) + "a / b".length + "Math.random()".length > 0; } };\n`,
-      `export const checks = { "check-product": (r) => { const bag = { fetch: (v) => Boolean(v), require: (v) => Boolean(v) }; return bag.fetch(r.artifact.answer) && bag.require(r.artifact.answer); } };\n`,
-    ]) {
-      expect(draftFaults({ ...SOUND, evaluator: clean })).toEqual([]);
-    }
-    for (const bypass of [
-      'export const checks = { "check-product": () => { const s = `${`}`}`; return Math.random() > 0; } };\n',
-      'export const checks = { "check-product": (r) => `${r.artifact.answer === "}" && Math.random()}`.length > 0 };\n',
-      `export const checks = { "check-product": () => Date().length > 0 };\n`,
-      `export const checks = { "check-product": () => new Date(...[]).getTime() > 0 };\n`,
-      `export const checks = { "check-product": () => Function("return true")() };\n`,
-      `export const checks = { "check-product": () => (0, eval)("true") };\n`,
-      `export const checks = { "check-product": () => Boolean(process?.env) };\n`,
-      `export const checks = { "check-product": () => { const { env } = process; return Boolean(env); } };\n`,
-      `export const checks = { "check-product": async () => Boolean(await import("node:fs")) };\n`,
-    ]) {
-      expect(draftFaults({ ...SOUND, evaluator: bypass }).length, bypass).toBeGreaterThan(0);
-    }
+    // Drafted evaluators may import Node/Bun stdlib and read staged request.dir; failure details surface on accept faults.
+    const fsDraft: Draft = {
+      ...SOUND,
+      evaluator: `import { readFileSync } from "node:fs";
+import { join } from "node:path";
+export const checks = {
+  "check-product": (req) => {
+    const input = JSON.parse(readFileSync(join(req.dir, "input.json"), "utf8"));
+    const answer = JSON.parse(readFileSync(join(req.dir, "answer.json"), "utf8"));
+    const expected = String(input.publicInput.base * 6);
+    return answer.answer === expected ? true : { pass: false, detail: \`got \${answer.answer} != \${expected}\` };
+  },
+};
+`,
+    };
+    expect((await draftReading(join(root, "fs-ok"), fsDraft, 2)).faults).toEqual([]);
+    const badAccept: Draft = {
+      ...fsDraft,
+      accept: fsDraft.accept.map((row, idx) => (idx === 0 ? { ...row, answer: { answer: "999" } } : row)),
+    };
+    expect((await draftReading(join(root, "fs-detail"), badAccept, 2)).faults.join("\n")).toContain(
+      "got 999 != 12",
+    );
 
     // Undeclared tool invocation and missing host binary both fail cleanly.
     const undeclared = await draftReading(
@@ -1176,13 +1166,20 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(2);
+    expect(seenPasses).toHaveLength(3);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2]);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3]);
+    const defectCalls = read(campaignLog(defectName))
+      .filter(({ kind }) => kind === "draft.call")
+      .map(({ data }) => (isString(data.text) ? data.text : ""));
+    expect(defectCalls[0]).toContain("2 targeted audit passes left in this session");
+    expect(defectCalls[1]).toContain("1 targeted audit pass left in this session");
+    expect(defectCalls[2]).toContain("Final draft audit pass used in this session");
+    expect(defectCalls[3]).toContain("draft audit limit reached in this session");
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
     expect(replayed).toMatchObject({ ended: "stands", puts: 3 });
@@ -1603,6 +1600,90 @@ describe.concurrent("campaign draft lifecycle", () => {
     );
     expect(swapPrior).toHaveLength(1);
     expect(swapPrior[0]?.[0]).toContain("example task ex-001 changed in this revision");
+
+    const thirdFirst = { ...firstTask, publicInput: { base: 11 } };
+    const thirdSound: Draft = {
+      ...SOUND,
+      tasks: [thirdFirst, ex2Task, ...tailTasks],
+      accept: SOUND.accept.map((entry) =>
+        entry.task === 0 ? { ...entry, answer: { answer: "66" } } : entry,
+      ),
+    };
+    const rev2Digest = taskContentDigest({
+      taskId: "ex-001",
+      family: revisedFirst.family,
+      publicInput: revisedFirst.publicInput,
+      hidden: revisedFirst.hidden,
+    });
+    const chainName = `${STEM}-audit-three-revisions`;
+    const chainLog = campaignLog(chainName);
+    const chainArgs = opened(chainName, false, { model: SOLVER, effort: "low" });
+    append(chainLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "stale pass 1 hole" }],
+      summary: "pass 1",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(chainLog, "referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "active pass 2 hole" }],
+      summary: "pass 2",
+      probeRows: [{ ...probeRow("hole2"), taskDigest: rev2Digest }],
+      auditedChecks: ["check-product"],
+    });
+    const chainPrior: (readonly string[] | undefined)[] = [];
+    await draftCommand(
+      [...chainArgs, "--session", "d-1", "--tries", "2"],
+      putting(thirdSound),
+      referee((target) => {
+        chainPrior.push(target.priorFindings);
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(chainPrior).toHaveLength(1);
+    expect(chainPrior[0]).toEqual([expect.stringContaining("active pass 2 hole")]);
+    expect(draftOf(read(chainLog))).toEqual(thirdSound);
+
+    const sneakName = `${STEM}-audit-clean-then-sneak`;
+    const sneakLog = campaignLog(sneakName);
+    const sneakArgs = opened(sneakName, false, { model: SOLVER, effort: "low" });
+    append(sneakLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 1 ex1 hole" }],
+      summary: "pass 1",
+      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
+      auditedChecks: ["check-product"],
+    });
+    append(sneakLog, "referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "ex-002", probe: 2, reason: "pass 2 ex2 only" }],
+      summary: "pass 2",
+      probeRows: [
+        { ...probeRow("hole1"), id: 1, task: "ex-001", taskDigest: rev2Digest },
+        { ...probeRow("hole2"), id: 2, task: "ex-002", taskDigest: ex2Digest },
+      ],
+      auditedChecks: ["check-product"],
+    });
+    const sneakPrior: (readonly string[] | undefined)[] = [];
+    await draftCommand(
+      [...sneakArgs, "--session", "d-1", "--tries", "2"],
+      putting(thirdSound),
+      referee((target) => {
+        sneakPrior.push(target.priorFindings);
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(sneakPrior).toHaveLength(1);
+    expect(sneakPrior[0]?.some((line) => line.includes("pass 1 ex1 hole"))).toBe(true);
   });
 
   it("validates, stages, and reads weighted rubric objectives with scores export and single-owner rubric faults", async () => {

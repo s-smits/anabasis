@@ -47,7 +47,14 @@ import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
-import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
+import {
+  FORK_OPTIONS,
+  openCampaign,
+  PACK_OPTIONS,
+  packNamed,
+  projectOf,
+  SETTING_OPTIONS,
+} from "./campaign.ts";
 import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
@@ -282,6 +289,12 @@ const FLAG_SPECS = {
     "the operator in the loop: freezing, admitting and promoting wait for the operator's word; kept until --no-hitl",
   ],
   "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
+  "fork-from": [
+    FORK_OPTIONS["fork-from"],
+    "simulation seed only: Builder session or Claude .jsonl transcript to fork from",
+  ],
+  "at-turn": [FORK_OPTIONS["at-turn"], "simulation seed only: 1-based complete assistant turn to fork at"],
+  nudge: [FORK_OPTIONS.nudge, "simulation seed only: opening message sent into the forked Builder"],
 } as const;
 
 type FlagOptions = { [K in keyof typeof FLAG_SPECS]: (typeof FLAG_SPECS)[K][0] };
@@ -307,12 +320,14 @@ export async function prepared(
   { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
   practice: number | undefined,
   heldBack?: (events: readonly LogEvent[]) => boolean,
+  picked?: readonly (readonly [string, string])[],
 ): Promise<number> {
   return (seats.prepare ?? runPrepare)({
     campaign: campaign ?? (await openCampaign(packNamed(values))),
     practice: practice ?? PRACTICE,
     level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
     heldBack,
+    picked,
   });
 }
 
@@ -561,8 +576,8 @@ export function selectComparison(input: {
   if (starterOwed(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
     const nextStep =
       examiningSession === null
-        ? "Call examine to write more post-promotion tasks before comparing."
-        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing.`;
+        ? "More post-promotion tasks are needed before comparing."
+        : `Examiner session ${examiningSession} is still writing post-promotion tasks.`;
     return {
       refused: `The promoted reference still owes a starter comparison before another candidate can be compared. ${nextStep}`,
       needsTasks: true,
@@ -593,8 +608,8 @@ export function selectComparison(input: {
   if (hasExaminer && supplyRun(events, plan) < plan.patience) {
     const nextStep =
       examiningSession === null
-        ? "Call examine to hold out fresh tasks before comparing another candidate."
-        : `Examiner session ${examiningSession} is already writing tasks; call wait before comparing another candidate.`;
+        ? "Fresh tasks are needed before comparing another candidate."
+        : `Examiner session ${examiningSession} is still writing tasks.`;
     if (decided.move === "examine" && decided.code === "no-room") {
       const room = headroomStatus(events, reference);
       if (room !== "room") {

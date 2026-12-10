@@ -61,7 +61,7 @@ Lock a **Baseline** in `plan.md` (commit SHA, `git complexity` prod/test nonblan
 | **Economy** | `$/comp` or active `h/comp` rising `> 1.5x` baseline |
 | **External signal (no auto-revert)** | JobBench dropping `> 15` pts below baseline triggers a repeat rollout, `comparison-review`, or operator decision — never auto-revert on one 8-task pair (rule 6) |
 
-**Revert vs patch-forward:** neutral or worse -> **REVERT CLEANLY** (unpinned top: `git rebase --onto <baseline>` + close PR; pinned top with `run/<sha>` tag: leave immutable, close as `reverted-by-ablation`, fork fresh from `<baseline>`; pinned mid-stack: atomic top-level `git revert --no-commit` PR). Patch forward only on a verified win with an isolated `< 30`-line edge bug inside one compartment. Keep open stacks `<= 12` PRs ([consolidate-stack](../consolidate-stack/SKILL.md)).
+**Revert vs patch-forward:** neutral or worse -> **REVERT CLEANLY** (unpinned top: `git rebase --onto <baseline>` + close PR; pinned top with `run/<sha>` tag: leave immutable, close as `reverted-by-ablation`, fork fresh from `<baseline>`; pinned mid-stack: atomic top-level `git revert --no-commit` PR). Patch forward only on a verified win with an isolated `< 30`-line edge bug inside one compartment. When evaluating across Claude and Codex (simultaneously when both have quota, or via propagation when one is capped), apply the dual-family triage and Keep-or-Revert parity rules in [docs/model-families.md](../../../docs/model-families.md). Keep open stacks `<= 12` PRs ([consolidate-stack](../consolidate-stack/SKILL.md)).
 
 ## 5. Urgency triage: 1 to 2 compartment overhauls per ablation
 
@@ -71,7 +71,7 @@ Rank confirmed non-§3 findings from `vetting.md` by owning compartment and tier
 | --- | --- | --- | --- |
 | **U0 — Measurement / Wall** | Rule 3 leak, practised scoring, verifier/judge corruption, packaging overflow, billing error `> 2%` | Any `I0` finding or reading flip | Fix immediately (`commit-r`) |
 | **U1 — Blocking Slop & Deadlocks** | Loops, deadlocks, split/zero-yield wakes, `> 2` draft audits, compare bounces, sticky model drift | `>= 15%` wasted wall/spend or abort | Strip slop / rewrite owner (`commit-r`) |
-| **U2 — Climb / Supply / Transfer** | Post-promo DOA `> 30%`, saturated redraws `> 10%`, validity saturation `> 95%`, `written-after` collapse, `runs bench` drag | Highest `$/promo` or untied loss | Overhaul binding compartment (`commit-r`) |
+| **U2 — Climb / Supply / Transfer** | Ungrounded synthetic exam (`0` OSS engine when one exists), post-promo DOA `> 30%`, saturated redraws `> 10%`, validity saturation `> 95%`, `written-after` collapse, non-transferring exam-coupled tools or `runs bench` drag | Highest `$/promo` or untied/transfer loss | Overhaul binding compartment (`commit-r`) |
 | **U3 — Hygiene / Readers** | Non-blocking CLI or WRI reader bugs | `I2`/`I3` non-blocking | Separate small PR; never bundle in `U0`–`U2` |
 
 **Recurrence escalation:** `>= 2` consecutive fresh runs failing the same finding/prediction forbids another local prompt tweak; run a full `commit-r` rewrite, revert, or escalate a §3 bound.

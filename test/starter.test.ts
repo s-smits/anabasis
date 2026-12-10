@@ -18,13 +18,7 @@ import { type CommandSandbox, makeSeatDirs, solveDirs } from "../src/tools/comma
 import { walledEnv } from "../src/tools/env.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
-import {
-  EXAMPLE,
-  HARNESS_ACCOUNT,
-  portableGuide,
-  STARTER_GUIDE,
-  writeStarter,
-} from "../src/harness/starter.ts";
+import { EXAMPLE, HARNESS_ACCOUNT, portableGuide, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
@@ -63,19 +57,17 @@ beforeAll(async () => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the Starter and its worked harness", () => {
-  it("has pi's coding tools selected, the starter instructions as its guide, and no program", async () => {
+  it("has pi's coding tools selected, no boilerplate guide, optional tools-spec.json, and no program", async () => {
     expect(starter.presets).toEqual([...CODING_TOOLS]);
     expect(selectedCodingTools(starter.presets)).toEqual(["read", "bash", "edit", "write"]);
     expect(starter.toolTree).toBeNull();
-    const headings = (guide: string | null) => guide?.split("\n").filter((line) => line.startsWith("#"));
-    expect(headings(starter.guide)).toEqual(headings(EXAMPLE.guide));
-    expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${STARTER_GUIDE.trimEnd()}\n\`\`\``);
-    expect(starter.guide).toBe(portableGuide(STARTER_GUIDE));
-    const again = join(dir, "again");
-    writeStarter(again);
-    expect((await openHarness(again)).digest).toBe(starter.digest);
-    expect(starter.digest).toBe("26cefa2d376237cb521a8a312989495ed972ebc1fba098bc906a8a13ff14fc7f");
+    expect(starter.guide).toBeNull();
+    expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
+    const bare = join(dir, "bare");
+    writeBare(bare);
+    expect((await openHarness(bare)).digest).toBe(starter.digest);
     expect(existsSync(join(dir, "agent", "tools.ts"))).toBe(false);
+    expect(existsSync(join(dir, "agent", "tools-spec.json"))).toBe(false);
     expect(portableGuide(EXAMPLE.guide)).toBe(EXAMPLE.guide);
     expect(EXAMPLE.guide).not.toContain("public/task.json");
     expect(portableGuide(`${HOST_ONLY}\nhidden\n`)).toBe("");

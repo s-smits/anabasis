@@ -5,6 +5,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
+  activeClockOf,
   billedFor,
   billedParts,
   billOf,
@@ -15,10 +16,17 @@ import {
   ledgerOf,
   minus,
   NOTHING_SPENT,
+  overloadOf,
   reportedShare,
   seatMeter,
   sessionLedger,
+  solveEconomyOf,
+  spansOf,
   spendOf,
+  sumSpent,
+  unionMs,
+  waitedMs,
+  waitsOf,
 } from "../src/kernel/meter.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
@@ -98,6 +106,29 @@ describe("prices", () => {
   it("refuses to freeze a model with no input or no output price", () => {
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/);
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/);
+    expect(() =>
+      freezePrices([{ ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: -1 } }]),
+    ).toThrow(/no list price/);
+    const localZero = freezePrices([
+      { ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: 0, tiers: [] } },
+    ]);
+    expect(localZero["local/claude-opus-5-5"]?.tiered).toBeUndefined();
+    const tiered = freezePrices([
+      {
+        ...opus,
+        cost: {
+          ...opus.cost,
+          tiers: [{ inputTokensAbove: 200_000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }],
+        },
+      },
+    ]);
+    expect(tiered["claude/claude-opus-5-5"]?.tiered).toBe(true);
+    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 0 } })).toEqual(
+      nearly(4, 10),
+    );
+    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 9 } })).toEqual(
+      nearly(9, 10),
+    );
   });
 });
 
@@ -393,5 +424,104 @@ describe("what a log holds billed", () => {
     ];
     expect(billedParts(events, "b-1")).toEqual({ session: 1.5, span: 5.5, comparison: 2.25 });
     expect(billedFor(events, "b-1")).toBe(5.5 + 2.25);
+  });
+
+  it("closes prior draft spans, sorts overlapping unions, bounds waits, and caps overload samples", () => {
+    const m = (minute: number) => Date.UTC(2026, 10, 1, 0, minute);
+    const at = (minute: number, kind: EventKind, data: JsonObject): LogEvent => ({
+      at: new Date(m(minute)).toISOString(),
+      kind,
+      data,
+    });
+    expect(
+      spansOf([
+        at(0, "draft.started", { session: "d-1" }),
+        at(5, "draft.started", { session: "d-2" }),
+        at(12, "build.turn", { session: "b-1" }),
+      ]),
+    ).toEqual([
+      { part: "examiner", id: "d-1", from: m(0), until: m(5) },
+      { part: "examiner", id: "d-2", from: m(5), until: m(12) },
+    ]);
+    expect(
+      unionMs([
+        { from: 10, until: 20 },
+        { from: 0, until: 15 },
+      ]),
+    ).toBe(20);
+    expect(
+      waitedMs(
+        [
+          { from: 0, until: 5 },
+          { from: 8, until: 14 },
+          { from: 20, until: 30 },
+        ],
+        10,
+        18,
+      ),
+    ).toBe(4);
+    expect(
+      waitsOf([
+        at(10, "campaign.waited", { ms: 60_000 }),
+        at(12, "campaign.waited", { for: "network", ms: 600_000 }),
+        at(13, "campaign.waited", { for: "other", ms: 60_000 }),
+        at(15, "build.turn", { session: "b-1" }),
+      ]),
+    ).toEqual([
+      { from: m(12), until: m(15), kind: "network" },
+      { from: m(9), until: m(10), kind: "load" },
+    ]);
+    expect(
+      overloadOf([
+        at(0, "solve.started", { load: 8, cores: 0 }),
+        at(5, "solve.started", { load: 8, cores: 4 }),
+        at(7, "campaign.waited", { ms: 60_000 }),
+        at(10, "solve.started", { load: 4, cores: 4 }),
+        at(30, "solve.finished", { load: 4 }),
+      ])(m(5), m(30)),
+    ).toBe(0.5 * 4 * 60_000);
+    expect(overloadOf([at(0, "solve.started", { load: 8, cores: 4 })])(m(20), m(30))).toBe(0);
+    expect(
+      overloadOf([at(5, "solve.started", { load: 8, cores: 4 }), at(30, "solve.finished", { load: 4 })])(
+        m(0),
+        m(30),
+      ),
+    ).toBe(0.5 * 15 * 60_000);
+    expect(activeClockOf([])(new Date(m(10)).toISOString())).toBe(0);
+    const clock = activeClockOf([
+      at(5, "build.started", { session: "b-1" }),
+      at(10, "campaign.waited", { ms: 120_000 }),
+    ]);
+    expect([clock("not-a-date"), clock(new Date(m(5)).toISOString())]).toEqual([0, 0]);
+    expect(clock(new Date(m(15)).toISOString())).toBeCloseTo(8 / 60, 10);
+    expect(sumSpent([])).toEqual(NOTHING_SPENT);
+    const s1 = {
+      turns: 2,
+      billed: 1.5,
+      reportedCost: 2,
+      tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cacheWrite1h: 50 },
+    };
+    const s2 = {
+      turns: 3,
+      billed: 0.5,
+      reportedCost: 1,
+      tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cacheWrite1h: 5 },
+    };
+    expect(sumSpent([s1, s2])).toEqual({
+      turns: 5,
+      billed: 2,
+      reportedCost: 3,
+      tokens: { input: 11, output: 22, cacheRead: 33, cacheWrite: 44, cacheWrite1h: 55 },
+    });
+    expect(sumSpent([s1, { ...s2, reportedCost: null }]).reportedCost).toBeNull();
+    expect(sumSpent([{ ...s1, reportedCost: null }, s2]).reportedCost).toBeNull();
+    expect(
+      solveEconomyOf([
+        { outcome: "fail", turns: 99, modelTurns: 20, billed: 1 },
+        { outcome: "pass", turns: 4, modelTurns: null, billed: 3 },
+        { outcome: "pass", turns: 6, modelTurns: 10, billed: null },
+        { outcome: "pass", turns: null, modelTurns: 20, billed: 2 },
+      ]),
+    ).toEqual({ meanBill: 2, validTurnsMedian: 5, turnCaps: [10, 20] });
   });
 });

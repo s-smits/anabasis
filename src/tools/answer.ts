@@ -51,6 +51,15 @@ const SUBMIT_PARAMETERS = Type.Object({
   ),
 });
 
+export const ENVIRONMENT_NOTES = Type.Optional(
+  Type.Array(Type.String({ minLength: 1 }), {
+    description: "Optional short notes on host, sandbox, or API friction encountered.",
+  }),
+);
+
+export const environmentNotesOf = (notes: readonly string[] | undefined): readonly string[] | undefined =>
+  notes !== undefined && notes.length > 0 ? notes : undefined;
+
 export function openDesk(): Desk {
   return { submitted: undefined, flagged: undefined };
 }

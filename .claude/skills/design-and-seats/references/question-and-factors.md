@@ -1,4 +1,8 @@
-Expands `AGENTS.md` §1 (question, four reported factors, trade-offs). Information wall lives in `wall.md`.
+Expands `AGENTS.md` §1 (unique proposition, evaluation question, four reported factors, trade-offs). Information wall lives in `wall.md`.
+
+## Unique proposition
+
+Starting from a domain prompt alone—never seeing external benchmark tasks or grades—Anabasis aims to build a frozen Built Harness that approaches task-adapted systems like Harness² on unseen real tasks. Examiner discovers and installs real OSS domain engines into `.toolchain/` (where one exists) and generates realistic multi-file datasets, checks and rubrics grounded in them; Builder discovers, installs and wraps real OSS engines and reusable tools in `harness/.toolchain/` beside a lean portable `BUILT_AGENTS.md` so the Solver solves queries *through* those engines rather than ad-hoc scripts.
 
 ## The four reported factors (`docs/plan.md`, "Goal and the four factors")
 
@@ -13,6 +17,7 @@ Excluded from factors: the wall (binary test invariant), practice results (train
 ## Further trade-offs
 
 Beyond `AGENTS.md` §1:
+- **Grounding (OSS engines & realistic datasets)**: hand-rolled approximations saturate validity or select for exam-specific conventions that fail outside. Where a domain has real open-source engines (compilers, simulators, physics/chem/structural/statistical software), Examiner installs and pins them in drafting `.toolchain/` (`stageTools`) to ground checks and datasets, and Builder wraps real OSS engines/libraries in `harness/.toolchain/` so Solver solves tasks through them on ordinary workspace files.
 - **Domain validity gradient**: hard-constraint domains (physical feasibility, compilers, simulators) separate harnesses on binary validity, whereas open-ended analytical domains saturate binary validity as a feasibility floor so the noisier objective governs. Report which measure carried a step and inspect the starter's A/A noise floor; raising `GAP_FLOOR` shifts noise while starving supply.
 - **Difficulty vs statistical power**: ties drop out; steps detect best at 30–50% reference pass rate. Watch reference validity share and untied task count.
 - **Stricter threshold vs climb speed**: 2 solves/task at 0.02 balances power and noise; an A/A step signals a loose alpha.

@@ -76,12 +76,35 @@ describe("a value given from a file in the Examiner's home", () => {
       files: [{ path: "chart.png", base64: rawBin.toString("base64") }],
     });
     writeFileSync(join(home, "data.csv"), "a,b\n1,2\n");
+    writeFileSync(join(home, "design.json"), '{"joints":[[0,0,0]]}');
+    writeFileSync(join(home, "literal.json"), '{"from_file":"loop.json"}');
     writeFileSync(
       join(home, "public.json"),
-      JSON.stringify({ files: [{ path: "data.csv", text: { from_file: "data.csv" } }] }),
+      JSON.stringify({
+        files: [
+          { path: "data.csv", text: { from_file: "data.csv" } },
+          { path: "design.json", text: { from_file: "design.json" } },
+          { path: "literal.json", text: { from_file: "literal.json" } },
+        ],
+      }),
     );
     expect(prepared({ ...large, public_input: { from_file: "public.json" }, answer: ANSWER })).toMatchObject({
-      public_input: { files: [{ path: "data.csv", text: "a,b\n1,2\n" }] },
+      public_input: {
+        files: [
+          { path: "data.csv", text: "a,b\n1,2\n" },
+          { path: "design.json", text: '{"joints":[[0,0,0]]}' },
+          { path: "literal.json", text: '{"from_file":"loop.json"}' },
+        ],
+      },
+    });
+    expect(
+      prepared({
+        ...large,
+        answer: ANSWER,
+        files: [{ path: "design.json", text: { from_file: "design.json" } }],
+      }),
+    ).toMatchObject({
+      files: [{ path: "design.json", text: '{"joints":[[0,0,0]]}' }],
     });
     writeFileSync(
       join(home, "chart-input.json"),

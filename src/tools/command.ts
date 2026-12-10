@@ -105,7 +105,7 @@ export function heldSeconds(
   now = performance.now(),
 ) {
   const asked = Math.max(1, Math.floor(timeout ?? limits.shellDefaultSeconds));
-  const seconds = Math.min(Math.max(asked, limits.shellDefaultSeconds), limits.shellMaxSeconds);
+  const seconds = Math.min(asked, limits.shellMaxSeconds);
   const used = usedSeconds(clock, now);
   if (clock === undefined || used === null) return { asked, seconds, nearEnd: false };
   const left = Math.floor(clock.seconds - used - reserveSeconds(clock.seconds));

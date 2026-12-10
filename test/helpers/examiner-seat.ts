@@ -31,7 +31,8 @@ export const MODES = ["draft", "write"] as const;
 export const KIND = { draft: "draft", write: "exam" } as const;
 export const NOTE = "Stacked two requirements.";
 export const REPO = resolve(import.meta.dir, "..", "..");
-export const USED = /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used\.$/;
+export const USED =
+  /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/;
 export const WALL: Wall = { repoRoot: REPO, packRoots: [] };
 export const CONTRACT: Contract = {
   answerFormat: {

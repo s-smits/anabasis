@@ -3,14 +3,22 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, isReferenceChange, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eventsOf,
+  isReferenceChange,
+  type LogEvent,
+  read,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import type { Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
 import { ownedBy } from "../kernel/trace.ts";
 import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import { existsSync, mkdirSync, renameSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -35,8 +43,9 @@ import { opened as openedInput, type PublicTask, publicView, taskFiles } from ".
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { type SolveRequest, solve } from "../solver/run.ts";
 import { type AgentRun, type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
-import { openingOf } from "../campaign/opening.ts";
+import { budgetLeft, openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
   copyHarness,
@@ -48,10 +57,12 @@ import {
   snapshot,
 } from "./store.ts";
 import { builderMemoryBlock, keepMemory } from "./memory.ts";
-import { formatComparisonHistory, formatPracticeFailures, formatSessionStart } from "./past.ts";
 import {
   continuation,
   firstMessage,
+  formatComparisonHistory,
+  formatPracticeFailures,
+  formatSessionStart,
   MODE_PROMPTS,
   type Solver,
   systemPrompt,
@@ -65,7 +76,6 @@ import {
   finishTool,
   hasPractice,
   listedPractice,
-  openingTool,
   practiceLeft,
   practiceTool,
   traceTool,
@@ -210,6 +220,45 @@ export function layPractice(home: string, tasks: readonly PracticeTask[]): void 
   rmSync(old, { recursive: true, force: true });
 }
 
+function makeBench(
+  request: BuildRequest,
+  parent: string,
+  reference: HarnessSnapshot,
+  home: string,
+  {
+    clock,
+    halt,
+    end,
+  }: { readonly clock: BuildClock; readonly halt: AbortController; readonly end: AbortController },
+): Bench {
+  return {
+    request,
+    modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
+    tasks: request.tasks,
+    reference,
+    home,
+    parent,
+    tree: null,
+    opened: null,
+    told: new Map(),
+    spent: 0,
+    faulty: new Set(),
+    faults: [],
+    halt,
+    kill: AbortSignal.any([
+      clock.signal,
+      halt.signal,
+      end.signal,
+      ...(request.kill === undefined ? [] : [request.kill]),
+    ]),
+    practising: Promise.resolve(),
+    steer: async () => undefined,
+    fatal: null,
+    note: null,
+    within: clock.within,
+  };
+}
+
 export async function session(
   request: BuildRequest,
   dirs: Pick<SolveDirs, "home" | "host">,
@@ -250,45 +299,27 @@ export async function session(
   });
   const clock = sessionClock(began, limits.wallSeconds);
   const [halt, end] = [new AbortController(), new AbortController()];
-  const bench: Bench = {
-    request,
-    modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
-    tasks: request.tasks,
-    reference: { dir: request.reference, harness: await openHarness(request.reference) },
-    home: dirs.home,
-    parent: parent.digest,
-    tree: null,
-    opened: null,
-    told: new Map(),
-    spent: 0,
-    faulty: new Set(),
-    faults: [],
-    halt,
-    kill: AbortSignal.any([
-      clock.signal,
-      halt.signal,
-      end.signal,
-      ...(request.kill === undefined ? [] : [request.kill]),
-    ]),
-    practising: Promise.resolve(),
-    steer: async () => undefined,
-    fatal: null,
-    note: null,
-    within: clock.within,
-  };
+  const reference = { dir: request.reference, harness: await openHarness(request.reference) };
+  const bench = makeBench(request, parent.digest, reference, dirs.home, { clock, halt, end });
   return await converse(bench, { host: dirs.host, clock, end }, walled, env);
 }
 
-function openingFor(bench: Bench): string {
+export function writeOpening(home: string, content: string): void {
+  if (home !== "") replaceFile(join(home, "opening.md"), `${content}\n`);
+}
+
+export function openingFor(bench: Bench): string {
   const { request } = bench;
   const recorded = read(request.log, CALL_KINDS);
   const campaign = campaignOf(recorded);
-  const began = recorded.findLastIndex(
-    ({ kind, data }) => kind === BUILD_STARTED && data.session === request.id,
-  );
-  const moved = recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
-    ? " The reference harness has changed since this conversation began."
-    : "";
+  const began = eventsOf(recorded, BUILD_STARTED).findLast(
+    ({ event: { data } }) => data.session === request.id,
+  )?.index;
+  const prior = began === undefined ? recorded : recorded.slice(0, began);
+  const moved =
+    began !== undefined && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
+      ? " The reference harness has changed since this conversation began."
+      : "";
   return firstMessage(
     request.contract,
     listedPractice(
@@ -312,14 +343,77 @@ function openingFor(bench: Bench): string {
       comparisons: formatComparisonHistory(campaign.steps),
       memory: builderMemoryBlock(
         request.memory,
-        recorded
-          .slice(0, began)
-          .flatMap(({ kind, data }) =>
-            kind === BUILD_STARTED && isString(data.session) ? [data.session] : [],
-          ),
+        eventsOf(prior, BUILD_STARTED).flatMap(({ event: { data } }) =>
+          isString(data.session) ? [data.session] : [],
+        ),
       ),
     },
   );
+}
+
+const joinSections = (...parts: readonly (string | undefined)[]) => parts.filter(Boolean).join("\n\n");
+
+type CampaignHooks = ReturnType<NonNullable<BuildRequest["campaign"]>>;
+
+function builderTools(
+  bench: Bench,
+  baseTools: readonly AgentTool[],
+  campaign: CampaignHooks | undefined,
+): AgentTool[] {
+  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
+  return [
+    ...baseTools,
+    ...(!servedByClaude(bench.request.model.provider) && hasText(tavilyKey)
+      ? [webSearchTool(tavilyKey)]
+      : []),
+    practiceTool(bench),
+    traceTool(bench),
+    finishTool(bench, campaign?.unmeasured),
+    ...(campaign?.tools ?? []),
+  ];
+}
+
+export async function building(request: BuildRequest) {
+  const [parent, reference] = await Promise.all([
+    openHarness(request.parent),
+    openHarness(request.reference),
+  ]);
+  const bench = makeBench(request, parent.digest, { dir: request.reference, harness: reference }, "", {
+    clock: sessionClock(0, request.limits.wallSeconds),
+    halt: new AbortController(),
+    end: new AbortController(),
+  });
+  const campaign = request.campaign?.(bench);
+  const first = openingFor(bench);
+  const dirs = sessionDirs(request.log, request.id);
+  const wall: CommandSandbox = {
+    base: {
+      profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
+      policyHash: "",
+      deniedReadRoots: [],
+      allowedReadRoots: [],
+      mechanismPath: "",
+      mechanismId: "",
+      network: true,
+    },
+    dirs,
+    toolTree: join(dirs.home, HOME_TOOL_TREE),
+    limits: request.limits,
+  };
+  const tools = builderTools(bench, walledTools(bench, wall, "uv"), campaign);
+  return {
+    system: systemPrompt(bench.modePrompts, request.contract.objective),
+    opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
+    tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    nudge: continuation(
+      { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves, practised: null },
+      request.limits,
+      parent.digest,
+      bench.modePrompts,
+      "uncounted",
+    ),
+    finish: bench.modePrompts.finish,
+  };
 }
 
 async function converse(
@@ -334,39 +428,29 @@ async function converse(
   const campaign = request.campaign?.(bench);
   const first = opening();
   const turns: AssistantMessage[] = [];
-  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => ({
-    turns: turns.length - (moment === "during-tools" ? 1 : 0),
-    seconds: clock.seconds(),
-    practiceLeft: practiceLeft(
-      bench,
-      request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS),
-    ),
-    practised: bench.opened?.harness.digest ?? null,
-  });
+  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => {
+    const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
+    const remaining = campaign === undefined ? null : budgetLeft(events);
+    return {
+      turns: turns.length - (moment === "during-tools" ? 1 : 0),
+      seconds: clock.seconds(),
+      practiceLeft: practiceLeft(bench, events),
+      practised: bench.opened?.harness.digest ?? null,
+      ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
+    };
+  };
   let told = false;
   let compacted = false;
   const footer = () => {
     if (told) return "";
     told = true;
     const cue = compacted
-      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${[campaign === undefined ? first : opening(), campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n")}`
+      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), campaign?.hook())}`
       : "";
     compacted = false;
     return `${usedLine(used("during-tools"), limits)}${cue}`;
   };
-  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
-  const tools = [
-    ...walled(bench),
-    ...(!servedByClaude(model.provider) && hasText(tavilyKey) ? [webSearchTool(tavilyKey)] : []),
-    practiceTool(bench),
-    traceTool(bench),
-    openingTool(() => {
-      compacted = false;
-      return campaign === undefined ? first : opening();
-    }, bench.modePrompts.opening),
-    finishTool(bench, campaign?.unmeasured),
-    ...(campaign?.tools ?? []),
-  ].map((each) => endingWith(each, footer));
+  const tools = builderTools(bench, walled(bench), campaign).map((each) => endingWith(each, footer));
   const halted = () => {
     campaign?.halts?.();
     if (
@@ -379,6 +463,8 @@ async function converse(
     if (bench.halt.signal.aborted) throw new Error("The session has ended at a bound.");
   };
   const started = (await campaign?.start?.()) ?? "";
+  const fullOpening = joinSections(first, started, campaign?.hook());
+  writeOpening(bench.home, fullOpening);
   const sat = await runAgent({
     models: request.models,
     home: join(host, "model"),
@@ -387,9 +473,7 @@ async function converse(
     model,
     effort: request.effort,
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening:
-      request.resumeWith ??
-      [first, started, campaign?.hook() ?? ""].filter((part) => part !== "").join("\n\n"),
+    opening: request.resumeWith ?? fullOpening,
     tools,
     ...keyIfDefined("env", env),
     trace: { log, of: "build" },
@@ -468,6 +552,7 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
     practiceSolves: bench.spent,
     faultyChecks: [...bench.faulty],
     reviewFaults: bench.faults,
+    ...keyIfDefined("environmentNotes", bench.environmentNotes),
     seconds: (performance.now() - clock.began) / 1000,
   });
   if (bench.fatal !== null) throw bench.fatal;

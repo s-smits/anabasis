@@ -13,6 +13,7 @@ import {
   readChecker,
   unadmitted,
 } from "../src/kernel/acceptance.ts";
+import { GAP_FLOOR } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import {
@@ -194,6 +195,32 @@ describe("control tallies, faults, and instruments", () => {
     expect(unrun.faults.some((f) => f.includes("mass has refused nothing"))).toBe(false);
     expect(unrun.faults.some((f) => f.includes("mass has let nothing pass"))).toBe(false);
     expect(unrun.faults.some((f) => f.includes("span has let nothing pass"))).toBe(true);
+
+    const emptyDeliverable = await reading({
+      tasks: [ROOF],
+      width: 1,
+      controls: [
+        {
+          taskId: "roof-1",
+          answer: { mass: 5 },
+          files: [
+            { path: "report.md", base64: "", text: "" },
+            { path: "notes.md", base64: Buffer.from("ok").toString("base64"), text: "ok" },
+          ],
+          refusedBy: null,
+        },
+        {
+          taskId: "roof-1",
+          answer: { mass: 50 },
+          files: [{ path: "reject.md", base64: "", text: "" }],
+          refusedBy: "span",
+        },
+      ],
+    });
+    expect(emptyDeliverable.notes).toContainEqual(
+      matching(/\[deliverable:roof-1:report\.md\].*empty extract/u),
+    );
+    expect(emptyDeliverable.notes.some((n) => n.includes("notes.md") || n.includes("reject.md"))).toBe(false);
   });
 
   it("names instruments from declared tools, enforces operator admission, and tracks checker departure", async () => {
@@ -232,6 +259,20 @@ describe("control tallies, faults, and instruments", () => {
     expect(unadmitted([logged(["span"])])).toEqual(["mass"]);
     expect(unadmitted([logged(["span"]), logged(["mass", "span"])])).toEqual([]);
     expect(unadmitted([logged(["span"])], [])).toEqual(["mass", "span"]);
+    expect(unadmitted([logged(["span"])], [], "judge")).toEqual([]);
+    expect(
+      unadmitted(
+        [
+          {
+            at: "2026-10-12T00:00:00.000Z",
+            kind: "checker.read",
+            data: { rows: [{ id: "j", instrument: JUDGE }] },
+          },
+        ],
+        [],
+        "judge",
+      ),
+    ).toEqual(["j"]);
 
     const froze = (contract: string, checks: string): LogEvent => ({
       at: "2026-10-08T00:00:00.000Z",
@@ -308,6 +349,28 @@ describe("control tallies, faults, and instruments", () => {
     const engOk = await reading({ ...sound, brief: engObj, verify: weighed, found: () => "pack" });
     expect(engOk.checks.at(-1)).toMatchObject({ id: "objective", instrument: "ngspice", missing: [] });
     expect(authoredFaults(engOk.checks, new Set(["span"]))).toEqual([]);
+    const draftEng = await reading({ ...sound, brief: engObj, verify: weighed, found: () => "draft" });
+    expect(draftEng.checks.at(-1)).toMatchObject({
+      id: "objective",
+      instrument: "draft:ngspice",
+      missing: [],
+    });
+    expect(authoredFaults(draftEng.checks, new Set(["mass", "span"]))).toEqual([
+      matching(/objective runs Examiner-staged ngspice.*--admit objective/u),
+    ]);
+    expect(authoredFaults(draftEng.checks, new Set(["mass", "span", "objective"]))).toEqual([]);
+    expect(
+      unadmitted([
+        {
+          at: "2026-10-12T00:00:00.000Z",
+          kind: "checker.read",
+          data: {
+            rows: draftEng.checks.map(({ id, instrument }) => ({ id, instrument })),
+            admitted: ["mass", "span"],
+          },
+        },
+      ]),
+    ).toEqual(["objective"]);
 
     let n = 0;
     const drifting: Verifier = async (t, a) => {
@@ -698,6 +761,66 @@ describe("the edges each probe turns on", () => {
       "fault hidden",
       "fault unbound ex-001",
     ]);
+
+    const oneItemBrief: Brief = {
+      correctnessContract: "check-program/v1",
+      truthChecks: BRIEF.truthChecks.slice(0, 1),
+      objective: { quantity: "score", direction: "higher", scale: "unit", items: [{ id: "q", weight: 1 }] },
+    };
+    const probeContract: Contract = {
+      answerFormat: { type: "object", required: ["n"], properties: { n: { type: "number" } } },
+      conventions: "",
+      rules: [],
+      scope: "",
+    };
+    const mkTasks = (n: number, withHidden = true): Task[] =>
+      Array.from({ length: n }, (_, i) => ({
+        taskId: `ex-00${String(i + 1)}`,
+        family: "f",
+        publicInput: { id: i + 1 },
+        hidden: withHidden ? { k: i + 1 } : null,
+      }));
+    const runProbe = (
+      tasks: readonly Task[],
+      check: Parameters<typeof readChecker>[0]["verify"],
+      answer: JsonObject = { n: 4 },
+    ) =>
+      readChecker({
+        brief: oneItemBrief,
+        contract: probeContract,
+        verify: check,
+        tasks,
+        controls: [{ taskId: "ex-001", answer, refusedBy: null }],
+        found: () => true,
+        width: 2,
+      });
+
+    const atFloor = await runProbe(mkTasks(2), async (task) => {
+      const value = asRecord(task.hidden)?.k === 1 ? 0 : GAP_FLOOR;
+      return { kind: "pass", objective: value, items: { q: value } };
+    });
+    expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
+
+    const singleTask = await runProbe(mkTasks(1), async () => ({
+      kind: "pass",
+      objective: 0.5,
+      items: { q: 0.5 },
+    }));
+    expect(singleTask.faults.some((f) => f.includes("passed every other example task"))).toBe(false);
+    expect(singleTask.notes.some((n) => n.includes("code rubric item q"))).toBe(true);
+
+    const zeroAccepted = await runProbe(mkTasks(2), async () => ({ kind: "fail", blocking: ["mass"] }));
+    expect(zeroAccepted.notes.some((n) => n.includes("code rubric item q"))).toBe(false);
+
+    const dupFaulty = await runProbe(
+      mkTasks(3, false),
+      async (task, answer) =>
+        asRecord(answer)?.own === task.taskId
+          ? { kind: "pass", objective: 0.5, items: { q: 0.5 } }
+          : { kind: "faulty", check: "mass", reason: "boom" },
+      { own: "ex-001", n: 4 },
+    );
+    expect(dupFaulty.faults.filter((f) => f.includes("Check mass faulted during task-swap"))).toHaveLength(1);
   });
 });
 

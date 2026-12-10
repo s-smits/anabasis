@@ -8,6 +8,7 @@ import {
   ablationPause,
   ANSWERED,
   boundedPause,
+  isAblationPaused,
   PAUSE,
   PAUSE_STOP_WINDOW_MS,
   pausePointReached,
@@ -244,6 +245,19 @@ describe("an operator's word", () => {
     expect(paused(afterAblation, 0, START + 5100, minutes)).toBe(false);
     expect(ablationPause(afterAblation)).toBeNull();
     expect(ablationPause([...afterAblation, word({ word: "stop" }, 5100)])).toBeNull();
+    expect(isAblationPaused([])).toBe(false);
+    expect(isAblationPaused(fourNoStep)).toBe(false);
+    expect(isAblationPaused([...fourNoStep, word({ word: "stop", after: ABLATION_AFTER }, 5000)])).toBe(
+      false,
+    );
+    expect(isAblationPaused(afterAblation)).toBe(true);
+    expect(isAblationPaused([...afterAblation, event("comparison.started", { session: "g-5" }, 5100)])).toBe(
+      false,
+    );
+    expect(isAblationPaused([...afterAblation, event("build.started", { session: "b-9" }, 5100)])).toBe(
+      false,
+    );
+    expect(isAblationPaused([event("exam.started", { session: "x-1" }, 100), ...afterAblation])).toBe(false);
 
     const manualEarlier = [
       event("campaign.opened", {}),

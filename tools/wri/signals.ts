@@ -103,6 +103,17 @@ export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[]
     ...(orphans > 0 ? [`${plural(orphans, "solve")} finished with no start`] : []),
     ...(twice.length > 0 ? [`comparison started twice: ${twice.map(([id]) => id).join(", ")}`] : []),
   ];
+  const envNotes = [
+    ...log.of("build.finished"),
+    ...log.of("exam.finished"),
+    ...log.of("draft.finished"),
+    ...log.of("referee.finding"),
+    ...log.of("referee.draft"),
+  ].flatMap((d) => {
+    const notes = strings(d.environmentNotes);
+    const who = text(d.session) || text(d.solve) || "seat";
+    return notes.map((note) => `${who}: ${note}`);
+  });
   return emit([
     [refused.length > 0, "RULINGS REFUSED", tally(countBy(refused, (d) => text(asRecord(d.asked)?.ruling)))],
     [endings.length > 0, "ENDED AND WENT ON", endings.join("; ")],
@@ -127,6 +138,11 @@ export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[]
       `${String(launches.length)} launch${launches.length === 1 ? "" : "es"} at ${plural(commits.size, "commit")} (${[...commits].join(", ")}), ${String(dirty)} from a dirty tree, under ${plural(logins.size, "login")}, ${plural(buns.size, "Bun version")} and ${plural(pythons.size, "recorded Python")} for the solver`,
     ],
     [orderNotes.length > 0, "LOG OUT OF ORDER", orderNotes.join("; ")],
+    [
+      envNotes.length > 0,
+      "ENVIRONMENT NOTES",
+      `${plural(envNotes.length, "note")}: ${envNotes.slice(0, MAX_SHOWN).join("; ")}${envNotes.length > MAX_SHOWN ? ` (+${String(envNotes.length - MAX_SHOWN)} more)` : ""}`,
+    ],
   ]);
 }
 
@@ -307,7 +323,16 @@ function rereadAfter(
   }
   const firstTurn = next[0]?.turn ?? null;
   const win = next.filter((c, i) => i < REREAD_WINDOW || (firstTurn !== null && c.turn === firstTurn));
-  return win.some((c) => c.tool === "read_opening" || c.text.includes(COMPACTED_OPENING_CUE)) ? "yes" : "no";
+  return win.some((c) => {
+    const readPath = asRecord(c.args)?.path;
+    return (
+      c.tool === "read_opening" ||
+      c.text.includes(COMPACTED_OPENING_CUE) ||
+      (c.tool === "read" && isString(readPath) && /(?:^|\/)opening\.md$/u.test(readPath))
+    );
+  })
+    ? "yes"
+    : "no";
 }
 
 function annotatedCompactions(traces: readonly Traced[]) {

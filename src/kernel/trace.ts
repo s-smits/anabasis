@@ -244,14 +244,25 @@ function callSize(call: Call): string {
   return `(${plural(call.text.length, "character")}${took})`;
 }
 
+const collapse = (text: string) => text.replaceAll(/\s+/gu, " ").trim();
+
+export function failedCallPreviews(calls: readonly Call[]): string[] {
+  const failed = calls
+    .flatMap((call, at) =>
+      call.isError
+        ? [`  #${String(at + 1)} ${call.tool}: ${collapse(call.text).slice(0, 240) || "(no output)"}`]
+        : [],
+    )
+    .slice(0, 3);
+  return failed.length === 0 ? [] : ["failed calls:", ...failed];
+}
+
 export function callList(calls: readonly Call[]): string {
   return (
     calls
       .map((call, index) => {
         const command = asRecord(call.args)?.command;
-        const said = (isString(command) ? command : capturedJsonStringify(call.args))
-          .replaceAll(/\s+/g, " ")
-          .trim();
+        const said = collapse(isString(command) ? command : capturedJsonStringify(call.args));
         const line = said.length > ARGUMENT_HEAD ? `${said.slice(0, ARGUMENT_HEAD)}...` : said;
         return `${String(index + 1)} ${call.tool}${call.isError ? " failed" : ""} ${callSize(call)}: ${line}`;
       })
@@ -398,24 +409,22 @@ export function comparisonToolErrors(events: readonly LogEvent[], session: strin
     const harness = asRecord(data.condition)?.harness;
     if (isString(data.id) && isString(harness)) conditionHarness.set(data.id, harness);
   }
-  const sideBySolve = new Map<string, "reference" | "candidate">();
+  const reference = { errors: 0, calls: 0 };
+  const candidate = { errors: 0, calls: 0 };
+  const bucketBySolve = new Map<string, { errors: number; calls: number }>();
   for (const {
     event: { data },
   } of eventsOf(events, SOLVE_STARTED)) {
     if (data.comparison !== session || !isString(data.solve) || !isString(data.condition)) continue;
     const harness = conditionHarness.get(data.condition);
-    if (harness === freshHarness) sideBySolve.set(data.solve, "candidate");
-    else if (harness === oldHarness) sideBySolve.set(data.solve, "reference");
+    if (harness === freshHarness) bucketBySolve.set(data.solve, candidate);
+    else if (harness === oldHarness) bucketBySolve.set(data.solve, reference);
   }
-  const reference = { errors: 0, calls: 0 };
-  const candidate = { errors: 0, calls: 0 };
   for (const {
     event: { data },
   } of eventsOf(events, "solve.call")) {
-    if (!isString(data.solve)) continue;
-    const side = sideBySolve.get(data.solve);
-    if (side === undefined) continue;
-    const bucket = side === "candidate" ? candidate : reference;
+    const bucket = isString(data.solve) ? bucketBySolve.get(data.solve) : undefined;
+    if (bucket === undefined) continue;
     bucket.calls += 1;
     if (data.isError === true) bucket.errors += 1;
   }
@@ -432,7 +441,6 @@ export function ownedBy(events: readonly LogEvent[], id: string, owners = owners
 
 export function unpricedCompactions(events: readonly LogEvent[], traces: readonly Traced[]): number {
   const zero = traces.filter((each) => each.part === "compacted" && each.billed === 0);
-  if (zero.length === 0) return 0;
   const open = new Set(unfinished(events).flatMap(({ of, id }) => (isString(id) ? [`${of}:${id}`] : [])));
   return zero.filter((each) => open.has(`${each.seat}:${each.id}`)).length;
 }

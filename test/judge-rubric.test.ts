@@ -76,6 +76,7 @@ describe("the unified rubric", () => {
   });
 
   it("refuses a judged item whose criterion is missing, broken over lines, or outside its length", () => {
+    expect(CRITERION).toEqual({ least: 20, most: 220, perContract: 1 });
     const at = (length: number) => "x".repeat(length);
     const criteria: [unknown, boolean][] = [
       [undefined, false],

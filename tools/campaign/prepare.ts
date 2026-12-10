@@ -84,6 +84,7 @@ export async function runPrepare(input: {
   readonly infeasible?: readonly string[] | undefined;
   readonly note?: string | undefined;
   readonly heldBack?: ((events: readonly LogEvent[]) => boolean) | undefined;
+  readonly picked?: readonly (readonly [string, string])[] | undefined;
 }): Promise<number> {
   const { campaign, practice, level, infeasible = [], note, heldBack = () => false } = input;
   if (!Number.isInteger(practice) || practice < 0) {
@@ -119,12 +120,14 @@ export async function runPrepare(input: {
   const pool = currentPool.frontier;
   const missing =
     infeasible.length > 0 || heldBack(events) ? 0 : Math.max(0, practice - before.released.length);
-  const picked = releaseOrder(
-    events,
-    pool,
-    Math.min(missing, Math.floor(pool.length / 2)),
-    `${contractHash(contract)}:practice`,
-  );
+  const poolSet = new Set(pool);
+  const limit = Math.min(missing, Math.floor(pool.length / 2));
+  const picked =
+    limit === 0
+      ? []
+      : input.picked === undefined
+        ? releaseOrder(events, pool, limit, `${contractHash(contract)}:practice`)
+        : input.picked.filter(([version]) => poolSet.has(version)).slice(0, limit);
   for (const [version, why] of picked) {
     record("task.state", { version, state: "released" });
     console.log(`${packages.get(version)?.taskId ?? version}${why} released for practice, and never scored`);

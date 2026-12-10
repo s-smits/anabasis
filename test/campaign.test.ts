@@ -264,7 +264,7 @@ describe("a campaign", () => {
     const least = await starter(campaign);
     const opened = await openHarness(least.dir);
     expect(least).toEqual({ dir: join(campaign.states, opened.digest), digest: opened.digest });
-    expect(opened.guide).toContain("# Operating Guide");
+    expect(opened.guide).toBeNull();
     expect(opened.presets).toEqual(["read", "bash", "edit", "write"]);
     expect(opened.toolTree).toBeNull();
     expect(await starter(campaign)).toEqual(least);

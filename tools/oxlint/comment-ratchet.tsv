@@ -60,13 +60,13 @@ studies/harness2/score.ts	12
 studies/shared/pi-solve.ts	8
 test/acceptance.test.ts	13
 test/backends.test.ts	5
-test/builder.test.ts	41
-test/draft.test.ts	28
+test/builder.test.ts	39
+test/draft.test.ts	26
 test/examiner-record.test.ts	8
 test/handover.test.ts	14
 test/meter.test.ts	17
 test/solve-sandbox.test.ts	14
-test/solver-prompt.test.ts	8
+test/solver-prompt.test.ts	6
 test/solves.test.ts	4
 test/studies-harness2.test.ts	14
 test/task.test.ts	2

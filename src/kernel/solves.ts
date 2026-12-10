@@ -1,4 +1,12 @@
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  recordOf,
+} from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
 import { type Condition, conditionsOf, type Limits, limitsIn } from "./condition.ts";
@@ -50,7 +58,7 @@ export function solvesIn(events: readonly LogEvent[], upTo = events.length - 1):
       id: data.solve,
       started: index,
       finished: null,
-      condition: isString(data.condition) ? data.condition : "",
+      condition: asString(data.condition) ?? "",
       ending: null,
       start: data,
       end: null,
@@ -88,7 +96,6 @@ export function calibratedTasks(events: readonly LogEvent[]): Set<string> {
       isString(data.id) && asRecord(data.condition)?.side === "calibrate" ? [data.id] : [],
     ),
   );
-  if (calibrated.size === 0) return new Set();
   return new Set(
     eventsOf(events, "solve.started").flatMap(({ event: { data } }) =>
       isString(data.condition) && calibrated.has(data.condition) && isString(data.task) ? [data.task] : [],
@@ -166,10 +173,11 @@ export function rulingsOf(events: readonly LogEvent[], upTo = events.length - 1)
 
 export function refereeErrorOf(events: readonly LogEvent[], solves: readonly string[]): string | null {
   const wanted = new Set(solves);
-  const error = eventsOf(events, "referee.finding").findLast(
-    ({ event: { data } }) => isString(data.solve) && wanted.has(data.solve) && isString(data.error),
-  )?.event.data.error;
-  return isString(error) ? error : null;
+  return asString(
+    eventsOf(events, "referee.finding").findLast(
+      ({ event: { data } }) => isString(data.solve) && wanted.has(data.solve) && isString(data.error),
+    )?.event.data.error,
+  );
 }
 
 export function labelsIn(
@@ -183,9 +191,7 @@ export function labelsIn(
   );
   return new Map(
     [...last.values()].flatMap((data) =>
-      Object.entries(asRecord(asRecord(data.settled)?.[field]) ?? {}).flatMap(([solve, label]) =>
-        isString(label) ? [[solve, label] as const] : [],
-      ),
+      Object.entries(recordOf(asRecord(data.settled)?.[field], asString) ?? {}),
     ),
   );
 }
@@ -210,11 +216,11 @@ export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
     if (!isString(data.solve)) continue;
     found.set(data.solve, {
       solve: data.solve,
-      task: isString(data.task) ? data.task : null,
+      task: asString(data.task),
       answer: data.answer,
       ...keyIfDefined("files", data.files === undefined ? undefined : manifestOf(data.files)),
-      kind: isString(data.kind) ? data.kind : "",
-      fault: isString(data.fault) ? data.fault : null,
+      kind: asString(data.kind) ?? "",
+      fault: asString(data.fault),
       checker: checkerVerdict(data),
     });
   }
@@ -225,12 +231,19 @@ export function checkerVerdict(data: JsonObject): Verdict | null {
   if (data.kind === "pass") {
     return {
       kind: "pass",
-      ...keyIfDefined("objective", isNumber(data.objective) ? data.objective : undefined),
+      ...keyIfDefined("objective", asNumber(data.objective) ?? undefined),
       ...keyIfDefined("scores", validScores(data.scores) ?? undefined),
     };
   }
-  if (data.kind === "fail" && Array.isArray(data.blocking) && data.blocking.length > 0) {
-    return { kind: "fail", blocking: data.blocking.filter(isString) };
+  if (data.kind === "fail") {
+    const blocking = Array.isArray(data.blocking) ? data.blocking.filter(isString) : [];
+    return blocking.length === 0
+      ? null
+      : {
+          kind: "fail",
+          blocking,
+          ...keyIfDefined("details", recordOf(data.details, asString) ?? undefined),
+        };
   }
   return data.kind === "faulty" && isString(data.check) && isString(data.reason)
     ? { kind: "faulty", check: data.check, reason: data.reason }
@@ -255,13 +268,12 @@ export function deliverablesSummary(
   } of eventsOf(events, "verdict")) {
     if (solveIds !== undefined && (!isString(data.solve) || !solveIds.has(data.solve))) continue;
     verdicts += 1;
-    if (data.files === undefined) continue;
     const files = manifestOf(data.files);
     if (files.length === 0) continue;
     withFiles += 1;
     totalFiles += files.length;
     const bytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
-    if (bytes > maxBytes) maxBytes = bytes;
+    maxBytes = Math.max(maxBytes, bytes);
     if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) atBound += 1;
   }
   return { verdicts, withFiles, totalFiles, maxBytes, atBound };

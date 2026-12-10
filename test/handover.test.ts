@@ -3,7 +3,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { campaignOf, type Handover, openSteps } from "../src/campaign/summary.ts";
-import { formatComparisonHistory, formatPracticeFailures, formatSessionStart } from "../src/builder/past.ts";
+import {
+  formatComparisonHistory,
+  formatPracticeFailures,
+  formatSessionStart,
+} from "../src/builder/prompt.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
@@ -158,6 +162,8 @@ describe("a campaign's reading", () => {
       cap: 100,
       modelTurns: null,
       points: null,
+      carried: null,
+      candidateFails: {},
       means: null,
       validity: null,
       aside: 0,
@@ -629,4 +635,60 @@ describe("the Builder's filter over that reading", () => {
       expect(told).not.toMatch(/\bs[12]\b/u);
     },
   );
+
+  it("reports aggregate carried-by dimensions and candidate fail kinds without naming tasks", () => {
+    const c = campaign();
+    const setting = settingId(conditionOf("any", "any"));
+    c.record("comparison.started", {
+      session: "g-1",
+      old: HA,
+      fresh: HB,
+      starter: STARTER,
+      setting,
+      solves: 1,
+      level: 0.1,
+      tasks: ["s1", "s2"],
+    });
+    c.record("solve.started", {
+      solve: "f-1",
+      condition: recordCondition(c.log, conditionOf("s1", HB)),
+      comparison: "g-1",
+      task: "s1",
+      model: "m",
+      effort: "medium",
+    });
+    c.record("solve.finished", {
+      solve: "f-1",
+      ending: { outcome: "fail", kind: "wall-ended" },
+      billed: 1,
+      turns: 10,
+      seconds: 600,
+    });
+    c.record("comparison.reported", {
+      session: "g-1",
+      old: HA,
+      fresh: HB,
+      starter: STARTER,
+      setting,
+      solves: 1,
+      versions: ["s1", "s2"],
+      reading: "no-step",
+      scored: { wins: 1, losses: 1, ties: 0, p: 0.5, unsolved: 0 },
+      carried: { validity: [0, 1], code: [1, 0], judge: [0, 0] },
+      aside: [],
+    });
+    const handovers = campaignOf(c.events()).steps;
+    const [told] = formatComparisonHistory(handovers);
+    expect(told).toContain("Carried by: validity +0/-1, code +1/-0.");
+    expect(told).toContain("Candidate fails: 1 wall-ended.");
+    expect(told).not.toMatch(/\bs[12]\b/u);
+    const first = handovers[0];
+    if (first?.step === "comparison") {
+      expect(
+        formatComparisonHistory([
+          { ...first, carried: { validity: [1, 0], code: [0, 0], judge: [0, 0] } },
+        ])[0],
+      ).toContain("Carried by: validity +1/-0.");
+    }
+  });
 });

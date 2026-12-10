@@ -36,6 +36,7 @@ import {
   inAuditWorkspace,
   type ProbeRow,
   reaches,
+  replayProbeRow,
   verifyDirTool,
 } from "../src/audit/probe.ts";
 import { type Reader, auditRejection } from "../src/audit/auditor.ts";
@@ -192,7 +193,9 @@ describe("verify_dir workspace probes", () => {
           onRow: (_task, row) => rows.push(row),
           used: () => rows.length,
         });
-        await expect(invoke(tool, {})).rejects.toThrow("matches the original");
+        const baseline = await invoke(tool, {});
+        expect(JSON.stringify(baseline.output)).toContain("baseline (work/ unchanged, 0 probes used):");
+        expect(rows).toHaveLength(0);
         writeFileSync(join(ws.cwd, "work/answer.json"), "not-json");
         await expect(invoke(tool, {})).rejects.toThrow("not valid JSON");
         rmSync(join(ws.cwd, "work/answer.json"));
@@ -404,66 +407,23 @@ describe("rejection adjudication and evidence gates", () => {
     expect(peer.sent[0]).not.toContain("Prior check-defect rulings");
     peer.record("verdict", { solve: "s-0", task: "t-1", answer: { span: 9, members: [] }, kind: "pass" });
     peer.record("verdict", { solve: "s-9", task: "t-2", answer: { span: 1, members: [] }, kind: "pass" });
-    peer.record("referee.finding", {
-      solve: "s-prior-1",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-reused",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-      reusedFrom: "s-prior-1",
-    });
-    peer.record("referee.finding", {
-      solve: "s-changed",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-changed",
-      task: "t-0",
-      ruling: "solver-fail",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-label-only",
-      task: "t-0",
-      ruling: "solver-fail",
-      check: "span",
-    });
-    peer.record("referee.finding", {
-      solve: "s-overturned",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-    });
+    const priorFindings: readonly JsonObject[] = [
+      { solve: "s-prior-1", ruling: "check-defect", check: "span" },
+      { solve: "s-reused", ruling: "check-defect", check: "span", reusedFrom: "s-prior-1" },
+      { solve: "s-changed", ruling: "check-defect", check: "span" },
+      { solve: "s-changed", ruling: "solver-fail", check: "span" },
+      { solve: "s-label-only", ruling: "solver-fail", check: "span" },
+      { solve: "s-overturned", ruling: "check-defect", check: "span" },
+      { solve: "s-walled", ruling: "check-defect", check: "span", walled: true },
+      { solve: "s-err", ruling: "check-defect", check: "span", error: "boom" },
+      { solve: "s-other-check", ruling: "check-defect", check: "other" },
+      { solve: "s-1", ruling: "check-defect", check: "span" },
+      { solve: "s-nocheck", ruling: "check-defect" },
+    ];
+    for (const row of priorFindings) peer.record("referee.finding", { task: "t-0", ...row });
     peer.record("comparison.reported", {
       session: "g-0",
       settled: { labels: { "s-label-only": "check-defect", "s-overturned": "solver-fail" } },
-    });
-    peer.record("referee.finding", {
-      solve: "s-walled",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-      walled: true,
-    });
-    peer.record("referee.finding", {
-      solve: "s-err",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "span",
-      error: "boom",
-    });
-    peer.record("referee.finding", {
-      solve: "s-other-check",
-      task: "t-0",
-      ruling: "check-defect",
-      check: "other",
     });
     await auditRejection(peer.reader, peer.fail());
     expect(peer.sent[1]).toContain(", case/accepted/");
@@ -738,8 +698,9 @@ describe("rejection adjudication and evidence gates", () => {
       return stopped.promise;
     };
     expect(
-      (await auditRejection({ ...wall.reader, wallSeconds: 0.05 }, wall.fail({ verify: slow }))).ruling,
+      (await auditRejection({ ...wall.reader, wallSeconds: 0.25 }, wall.fail({ verify: slow }))).ruling,
     ).toBe("unclear");
+    expect(runs).toBe(2);
     expect(read(wall.log).at(-1)?.data).toMatchObject({ walled: true, ruling: "unclear" });
     expect(signals.at(-1)?.aborted).toBe(true);
 
@@ -783,6 +744,8 @@ describe("adversarial draft audit", () => {
     const vacuousVerify: Verifier = async (_task, answer) =>
       asRecord(answer)?.span === -1 ? { kind: "fail", blocking: ["span"] } : { kind: "pass", objective: 10 };
 
+    const badDefect = (finding: JsonObject, summary: string) =>
+      reviewCall({ verdict: "defects", findings: [{ task: "t-1", ...finding }], summary });
     const s = setup([
       callTool("read", { path: "case/t-1/original/deliverables/results.csv" }),
       reviewCall({
@@ -791,74 +754,34 @@ describe("adversarial draft audit", () => {
         summary: "bad sound",
       }),
       reviewCall({ verdict: "defects", findings: [], summary: "empty" }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "no probe yet" }],
-        summary: "missing probe",
-      }),
+      badDefect({ kind: "vacuous-pass", probe: 1, reason: "no probe yet" }, "missing probe"),
       writeAnswer({ span: 999, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
       writeAnswer({ span: -1, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
       callTool("write", { path: "work/t-1/deliverables/results.csv", content: "" }),
       verifyTask("t-1"),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-2", probe: 1, reason: "wrong task" }],
-        summary: "task mismatch",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-1", probe: 2, reason: "actually failed" }],
-        summary: "wrong kind for fail",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [
-          { kind: "objective-defect", task: "t-1", probe: 2, reason: "failed probe has no objective" },
-        ],
-        summary: "wrong kind for objective-defect",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [
-          {
-            kind: "objective-defect",
-            task: "t-1",
-            item: "report",
-            probe: 2,
-            reason: "failed probe with item",
-          },
-        ],
-        summary: "wrong kind for objective-defect with item",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [
-          { kind: "objective-defect", task: "t-1", item: "report", probe: 1, reason: "no item scored" },
-        ],
-        summary: "item on a probe that scored no items",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-1", item: "report", probe: 3, reason: "item off kind" }],
-        summary: "item on a vacuous-pass",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "check-defect", task: "t-1", probe: 1, reason: "actually passed" }],
-        summary: "wrong kind for pass",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "check-defect", task: "t-1", probe: 2, reason: "missing check id" }],
-        summary: "missing check id",
-      }),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "check-defect", task: "t-1", check: "other", probe: 2, reason: "wrong check" }],
-        summary: "wrong check id",
-      }),
+      badDefect({ kind: "vacuous-pass", task: "t-2", probe: 1, reason: "wrong task" }, "task mismatch"),
+      badDefect({ kind: "vacuous-pass", probe: 2, reason: "actually failed" }, "wrong kind for fail"),
+      badDefect(
+        { kind: "objective-defect", probe: 2, reason: "failed probe has no objective" },
+        "wrong kind for objective-defect",
+      ),
+      badDefect(
+        { kind: "objective-defect", item: "report", probe: 2, reason: "failed probe with item" },
+        "wrong kind for objective-defect with item",
+      ),
+      badDefect(
+        { kind: "objective-defect", item: "report", probe: 1, reason: "no item scored" },
+        "item on a probe that scored no items",
+      ),
+      badDefect(
+        { kind: "vacuous-pass", item: "report", probe: 3, reason: "item off kind" },
+        "item on a vacuous-pass",
+      ),
+      badDefect({ kind: "check-defect", probe: 1, reason: "actually passed" }, "wrong kind for pass"),
+      badDefect({ kind: "check-defect", probe: 2, reason: "missing check id" }, "missing check id"),
+      badDefect({ kind: "check-defect", check: "other", probe: 2, reason: "wrong check" }, "wrong check id"),
       reviewCall({
         verdict: "defects",
         findings: [
@@ -922,7 +845,9 @@ describe("adversarial draft audit", () => {
     expect(
       read(s.log).some(
         ({ kind, data }) =>
-          kind === "referee.call" && isString(data.text) && data.text.includes("[Turn 1 of 36]"),
+          kind === "referee.call" &&
+          isString(data.text) &&
+          /\[Turn 1 of 48, \d+:\d{2} of 15:00 used/u.test(data.text),
       ),
     ).toBe(true);
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft")).toMatchObject([{ data: { pass: 2 } }]);
@@ -1169,6 +1094,107 @@ describe("adversarial draft audit", () => {
       expect(noopDelete.verifiedFixed).toEqual([]);
       expect(noopDelete.unverified).toHaveLength(1);
       expect(noopDelete.unverified[0]).toContain("unchanged");
+
+      const addedFile = keepAnswerFiles(log, textFiles([{ path: "extra.csv", text: "x\n1\n" }]));
+      const baseRow: DraftProbeRow = {
+        ...probeOne,
+        snapshot: { answer: { span: 12, members: [{ area: 7 }] }, files: addedFile },
+      };
+      const { snapshot: _omitted, ...legacyRow } = baseRow;
+      let seen: { answer: unknown; files: readonly string[] } | undefined;
+      const runReplay = (row: DraftProbeRow, answer: JsonObject, useLog = true) =>
+        replayProbeRow({
+          row,
+          verify: async (_task, ans, _signal, files) => {
+            seen = { answer: ans, files: (files ?? []).map(({ path }) => path) };
+            return { kind: "pass", objective: 10 };
+          },
+          task: TASK,
+          answer,
+          files: freshReport,
+          original: async () => ({ kind: "pass", objective: 10 }),
+          ...(useLog ? { log } : {}),
+        });
+      await runReplay(
+        {
+          ...baseRow,
+          changes: [
+            { path: "$.members[0].area", value: "7" },
+            { path: "$.drop", value: "null" },
+            { path: "file:extra.csv", value: "<file>" },
+          ],
+        },
+        { span: 12, drop: 1, members: [{ area: 2 }] },
+      );
+      expect(seen).toStrictEqual({
+        answer: { span: 12, members: [{ area: 7 }] },
+        files: ["report.md", "extra.csv"],
+      });
+      for (const [row, ans, useLog, want] of [
+        [{ ...baseRow, changes: [] }, { span: 12 }, true, /no recorded changes/u],
+        [
+          { ...legacyRow, changes: [{ path: "file:a.csv", value: "<file>" }] },
+          { span: 12 },
+          true,
+          /legacy file/u,
+        ],
+        [
+          { ...legacyRow, changes: [{ path: "$.span", value: null }] },
+          { span: 12 },
+          true,
+          /legacy text-edit/u,
+        ],
+        [
+          { ...legacyRow, changes: [{ path: "$.missing", value: "1" }] },
+          { span: 12 },
+          true,
+          /not an existing field/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "not-a-path", value: "1" }] },
+          { span: 12 },
+          true,
+          /valid JSON path/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.members[1]", value: "null" }] },
+          { span: 12, members: [{ area: 2 }, { area: 3 }] },
+          true,
+          /missing in snapshot/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.members[1].area", value: "7" }] },
+          { span: 12, members: [{ area: 2 }] },
+          true,
+          /array slot/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.members[0].area", value: "7" }] },
+          { span: 12, members: "bad" },
+          true,
+          /array slot/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "$.span.nested", value: "7" }] },
+          { span: 12 },
+          true,
+          /not an object/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "file:extra.csv", value: "<file>" }] },
+          { span: 12 },
+          false,
+          /log path/u,
+        ],
+        [
+          { ...baseRow, changes: [{ path: "file:missing.csv", value: "<file>" }] },
+          { span: 12 },
+          true,
+          /missing in probe snapshot/u,
+        ],
+      ] as const) {
+        await expect(runReplay(row, ans, useLog)).rejects.toThrow(want);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

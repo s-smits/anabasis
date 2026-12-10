@@ -10,6 +10,7 @@ import {
   gapAgainst,
   spreadApart,
   informative,
+  judgedOpen,
   objectiveRuleIn,
   objectiveRuleOf,
   type Paired,
@@ -26,8 +27,27 @@ import {
   wholePoints,
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
-import { PATIENCE, patienceOf, evalHeadroom } from "../src/kernel/reports.ts";
-import { EXAMINE_BATCH, howOftenValid, SIZE, sizeLines, smallestSteps } from "../src/kernel/size.ts";
+import { conditionId, settingId } from "../src/kernel/condition.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
+import {
+  PATIENCE,
+  patienceOf,
+  evalHeadroom,
+  codeRoomFor,
+  poolOf,
+  releaseOrder,
+} from "../src/kernel/reports.ts";
+import {
+  EXAMINE_BATCH,
+  howOftenValid,
+  isUnderpoweredPool,
+  MIN_POWERED_TASKS,
+  SIZE,
+  sizeLines,
+  smallestSteps,
+} from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
@@ -649,6 +669,15 @@ describe("a comparison's size, said before it runs", () => {
       expect(howOftenValid(valid)).toBe(count === 3 ? "every" : count === 0 ? "none" : "some");
     }
   });
+
+  it("flags an underpowered pool only between 1 and min(MIN_POWERED_TASKS, target) - 1", () => {
+    for (const target of [undefined, 10, MIN_POWERED_TASKS, 20]) {
+      const cap = target === undefined ? MIN_POWERED_TASKS : Math.min(MIN_POWERED_TASKS, target);
+      for (let tasks = 0; tasks <= 22; tasks += 1) {
+        expect(isUnderpoweredPool(tasks, target)).toBe(tasks > 0 && tasks < cap);
+      }
+    }
+  });
 });
 
 describe("the protocol's measured constants", () => {
@@ -725,5 +754,128 @@ describe("the protocol's measured constants", () => {
         objective: { direction: "higher", old: [0], fresh: [0.02] },
       }),
     ).toBe(1000);
+  });
+
+  it("pins codeRoomFor unit ceiling, poolOf awaitingReview/feasible/bestScores, and pickPractice failed cap", () => {
+    const unitPair: Paired = {
+      task: "t1",
+      old: [true],
+      fresh: [true],
+      objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.7] },
+    };
+    expect(codeRoomFor(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.1 });
+    expect(
+      codeRoomFor(
+        { ...unitPair, objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.6] } },
+        "old",
+        undefined,
+      ),
+    ).toEqual({ mean: 0.6, room: 0 });
+    expect(
+      codeRoomFor(
+        { ...unitPair, objective: { direction: "higher", old: [6], fresh: [8] } },
+        "old",
+        undefined,
+      ),
+    ).toEqual({ mean: 6, room: 0.25 });
+    expect(
+      judgedOpen({ ...unitPair, judged: { weights: { code: 1, judge: 0, tieBreak: true }, votes: [] } }),
+    ).toBe(false);
+
+    const ev = (kind: LogEvent["kind"], data: LogEvent["data"]): LogEvent => ({
+      at: "2026-10-01T00:00:00.000Z",
+      kind,
+      data,
+    });
+    const setting = settingId(conditionOf("v1", "h0"));
+    const condEv = (task: string, harness: string): [string, LogEvent] => {
+      const c = conditionOf(task, harness);
+      const id = conditionId(c);
+      return [id, ev("condition.recorded", { id, condition: requireJsonValue(c) })];
+    };
+    const solved = (
+      id: string,
+      session: string,
+      task: string,
+      condition: string,
+      ending: LogEvent["data"],
+    ) => [
+      ev("solve.started", { solve: id, comparison: session, task, condition }),
+      ev("solve.finished", { solve: id, ending }),
+    ];
+    const reported = (session: string, versions: string[], aside: string[] = []) =>
+      ev("comparison.reported", {
+        session,
+        old: "h0",
+        fresh: "h1",
+        setting,
+        solves: 1,
+        versions,
+        aside,
+        scored: { wins: 0, losses: 0, ties: versions.length, p: 1 },
+      });
+
+    const [[c0, c0Ev], [c1, c1Ev]] = [condEv("v1", "h0"), condEv("v1", "h1")];
+    const base: LogEvent[] = [
+      ev("campaign.opened", { starter: "h0" }),
+      c0Ev,
+      c1Ev,
+      ...["v1", "v2"].flatMap((version, i) => [
+        ev("task.proposed", { version }),
+        ev("task.gate", { version, gate: 1, outcome: "passed", reference: { valid: i === 0 ? 1 : 0 } }),
+        ev("task.state", { version, state: "held" }),
+      ]),
+      ev("task.feasible", {
+        version: "v1",
+        objective: { measure: 10, direction: "lower", scores: { q: 0.8 } },
+      }),
+      ev("task.feasible", { version: "v1", objective: { measure: 10, direction: "lower" } }),
+      ev("comparison.started", { session: "g-1", old: "h0", fresh: "h1" }),
+      ...solved("s1", "g-1", "v1", c0, { outcome: "fail", kind: "rejected" }),
+      reported("g-1", [], ["v1"]),
+    ];
+    const p1 = poolOf(base);
+    expect([
+      p1.feasible.has("v1"),
+      p1.feasible.has("v2"),
+      p1.bestScores.get("v1"),
+      p1.awaitingReview,
+    ]).toEqual([true, false, { q: 0.8 }, ["v1"]]);
+    expect(poolOf([...base, ev("task.state", { version: "v1", state: "held" })]).awaitingReview).toEqual([]);
+    expect(
+      poolOf([
+        ...base,
+        ev("comparison.started", { session: "g-2", old: "h0", fresh: "h1" }),
+        ...solved("s2", "g-2", "v1", c0, { outcome: "pass" }),
+        ...solved("s3", "g-2", "v1", c1, { outcome: "pass" }),
+        reported("g-2", ["v1"]),
+      ]).awaitingReview,
+    ).toEqual([]);
+
+    const tasks = ["f1", "f2", "f3", "f4", "p1", "p2"];
+    const practiceLog: LogEvent[] = [
+      ev("campaign.opened", { starter: "h0" }),
+      ...tasks.flatMap((t) => [condEv(t, "h0")[1], condEv(t, "h1")[1]]),
+      ...tasks.flatMap((version) => [
+        ev("task.proposed", { version, family: "f" }),
+        ev("task.gate", { version, gate: 1, outcome: "passed" }),
+        ev("task.state", { version, state: "held" }),
+      ]),
+      ev("comparison.started", { session: "g-1", old: "h0", fresh: "h1" }),
+      ...tasks.flatMap((t) => {
+        const ending = t.startsWith("f") ? { outcome: "fail", kind: "no-answer" } : { outcome: "pass" };
+        return [
+          ...solved(`o-${t}`, "g-1", t, conditionId(conditionOf(t, "h0")), ending),
+          ...solved(`n-${t}`, "g-1", t, conditionId(conditionOf(t, "h1")), ending),
+        ];
+      }),
+      reported("g-1", tasks),
+      ev("task.state", { version: "f1", state: "released" }),
+    ];
+    const picked = releaseOrder(practiceLog, tasks.slice(1), 3, "seed").map(([v]) => v);
+    expect([
+      picked.filter((v) => v.startsWith("f")).length,
+      picked.filter((v) => v.startsWith("p")).length,
+    ]).toEqual([1, 2]);
   });
 });

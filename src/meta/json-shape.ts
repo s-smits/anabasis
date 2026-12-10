@@ -52,6 +52,35 @@ export function asRecord(value: unknown): JsonObject | null {
   return isRecord(value) ? value : null;
 }
 
+export function asString(value: unknown): string | null {
+  return isString(value) ? value : null;
+}
+
+export function asNumber(value: unknown): number | null {
+  return isNumber(value) ? value : null;
+}
+
+export function recordOf<T>(
+  value: unknown,
+  read: (entry: JsonValue) => T | null,
+  strict = false,
+): Readonly<Record<string, T>> | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const out: Record<string, T> = {};
+  let count = 0;
+  for (const [key, entry] of Object.entries(record)) {
+    const parsed = read(entry);
+    if (parsed === null) {
+      if (strict) return null;
+      continue;
+    }
+    out[key] = parsed;
+    count += 1;
+  }
+  return count > 0 ? out : null;
+}
+
 export function isFunction(value: unknown): value is Callable {
   return typeof value === "function";
 }

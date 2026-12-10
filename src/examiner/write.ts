@@ -6,32 +6,34 @@ import { comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
-import { activePromotionAt, poolOf } from "../kernel/reports.ts";
-import {
-  append,
-  CALL_KINDS,
-  type EventKind,
-  eventsOf,
-  type LogEvent,
-  read,
-  TRACE_KINDS,
-} from "../kernel/log.ts";
+import { activePromotionAt, lastReports, poolOf } from "../kernel/reports.ts";
+import { EXAMINE_BATCH } from "../kernel/size.ts";
+import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
-import { objectiveOf, scoresOf, type Task, type Verdict, type Verifier } from "../kernel/verify.ts";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import {
+  formatFailureDetails,
+  formatScores,
+  objectiveOf,
+  scoresOf,
+  type Task,
+  type Verdict,
+  type Verifier,
+} from "../kernel/verify.ts";
+import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
+import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
-import { ending, text, tool } from "../tools/answer.ts";
+import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { taskHistory, measured } from "./record.ts";
-import { readReviews } from "./reviews.ts";
+import { reviewsOf } from "./reviews.ts";
 import { fromHome, type Walls } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
@@ -57,21 +59,23 @@ interface Desk {
   readonly within: <T>(work: () => Promise<T>) => Promise<T>;
   proposed: number;
   readonly seen: Map<string, "now" | "earlier">;
-  readonly answered: Map<string, { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] }>;
+  readonly answered: Map<
+    string,
+    { readonly answer: JsonValue; readonly files?: readonly AnswerFile[]; readonly measure: number | null }
+  >;
   readonly checked: Map<string, Task>;
   readonly planted: Set<string>;
   held: string[];
   refused: string[];
   replaced: number;
+  wrapUp: number | null;
   readonly refreshOpening: () => void;
-  readonly rest: (ended: "supplied") => Promise<string | null>;
   readonly home: string | undefined;
 }
 
 interface Lent {
   readonly stop?: AbortSignal;
   readonly within?: Desk["within"];
-  readonly rest?: Desk["rest"];
   readonly home?: string | undefined;
 }
 
@@ -87,7 +91,8 @@ const GIVEN = Type.Union([Type.Object(SPELLED), Type.Object({ reference: NAMED }
 });
 const PLANTED =
   "it carries, whole, an answer that passed try_answer in this session: a planted answer is for try_answer alone, and no task holds one, in its public input or its hidden values";
-const SUPPLIED = "The host has the tasks it needs. The session ends here.";
+const WRAP_UP_TURNS = 2;
+const SUPPLIED = "Target already met; call retire_tasks to drop saturated tasks, or call finish.";
 
 function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   if (planted.has(hashJsonValue(value))) return true;
@@ -152,7 +157,7 @@ function tried(verdict: Verdict): string {
     return "Every applicable check passed this answer.";
   }
   if (verdict.kind === "fail") {
-    return `Refused by ${verdict.blocking.join(", ") || "no check: the answer was missing"}.`;
+    return `Refused by ${verdict.blocking.join(", ") || "no check: the answer was missing"}${formatFailureDetails(verdict)}.`;
   }
   if (verdict.kind === "faulty") return `Check ${verdict.check} could not decide: ${verdict.reason}`;
   return `The checks could not run: ${verdict.reason}`;
@@ -243,41 +248,30 @@ function proposeTool(desk: Desk): AgentTool {
             isString(instance) ? instance : admitDraft(desk, instance, verifySignal),
           ),
         );
-        if (desk.held.length > heldBefore && !supplied(desk)) desk.refreshOpening();
+        if (desk.held.length > heldBefore) desk.refreshOpening();
         const said = `${lines.join("\n")}\n${used}`;
-        if (!supplied(desk)) return text(said);
-        const woken = await desk.rest("supplied");
-        return woken === null ? ending(text(`${said}\n\n${SUPPLIED}`)) : text(`${said}\n\n${woken}`);
+        if (!supplied(desk)) {
+          const next = spent(desk)
+            ? "Draft limit reached for this session. Call finish."
+            : "Target not yet met; keep proposing verified batches until the host reports Target met.";
+          return text(`${said}\n\n${next}`);
+        }
+        desk.wrapUp = WRAP_UP_TURNS;
+        const hasCompared = lastReports(read(desk.request.log, CALL_KINDS)).length > 0;
+        const done = hasCompared
+          ? "Call retire_tasks to drop any remaining saturated or broken tasks, or call finish."
+          : "Call finish.";
+        return text(`${said}\n\nTarget met (${String(desk.held.length)} held out). ${done}`);
       },
     }),
   );
-}
-
-function exampleTool(tasks: () => readonly Task[]): AgentTool {
-  return tool({
-    name: "read_example",
-    description:
-      "Return one task whole: its family, its public input and its hidden values. It serves the exam's tasks and every instance proposed in this campaign, this session's and those a gate refused among them.",
-    parameters: Type.Object({
-      task: Type.String({ description: "A task's or a draft's id." }),
-    }),
-    execute: async (args) => {
-      const examples = new Map(tasks().map((task) => [task.taskId, task]));
-      const example = examples.get(args.task);
-      if (example === undefined) {
-        throw new Error(`${args.task} is not one of the tasks: ${[...examples.keys()].join(", ")}`);
-      }
-      const { taskId, family, publicInput, hidden } = example;
-      return text(capturedJsonStringify({ taskId, family, publicInput, hidden }));
-    },
-  });
 }
 
 function retireTool(desk: Desk): AgentTool {
   return tool({
     name: "retire_tasks",
     description:
-      "Retire held-out tasks that are broken, carry wide reference A/A noise, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room via propose_tasks.",
+      "Retire held-out tasks that are broken, carry wide reference A/A noise, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room up to a full batch via propose_tasks.",
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1 }), {
         minItems: 1,
@@ -318,10 +312,14 @@ function retireTool(desk: Desk): AgentTool {
           });
           const own = desk.held.includes(version);
           desk.held = desk.held.filter((kept) => kept !== version);
+          const replacementCap = Math.min(
+            desk.request.limits.puts,
+            Math.max(desk.request.wanted, EXAMINE_BATCH),
+          );
           if (
             !own &&
             (proposedAt.get(version) ?? -1) > promotedAt &&
-            desk.request.wanted + desk.replaced < desk.request.limits.puts
+            desk.request.wanted + desk.replaced < replacementCap
           ) {
             desk.replaced += 1;
           }
@@ -330,7 +328,10 @@ function retireTool(desk: Desk): AgentTool {
           skipped.push(`${taskId}: not an active held-out task`);
         }
       }
-      if (retired.length > 0) desk.refreshOpening();
+      if (retired.length > 0) {
+        if (!supplied(desk)) desk.wrapUp = null;
+        desk.refreshOpening();
+      }
       const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
       return text(
         [
@@ -342,34 +343,6 @@ function retireTool(desk: Desk): AgentTool {
         ].join("\n"),
       );
     },
-  });
-}
-
-function reviewsTool(desk: Desk): AgentTool {
-  return tool({
-    name: "read_reviews",
-    description:
-      "Read reported Reviewer outputs for this campaign (newest first): pairwise judge votes per criterion, rejection audit rulings and probe summaries, and draft audit history. Unfinished comparisons are omitted, and internal solve/harness identifiers and raw answer patches are stripped.",
-    parameters: Type.Object(
-      {
-        source: Type.Optional(
-          Type.Union([Type.Literal("pair"), Type.Literal("finding"), Type.Literal("draft")], {
-            description: "Restrict to pairwise judge votes, rejection findings, or draft audits.",
-          }),
-        ),
-        outcome: Type.Optional(
-          Type.String({
-            description:
-              "Filter by ruling, verdict, or flag (solver-fail, check-defect, unclear, disagreed, holistic-oppose, incomplete, skipped).",
-          }),
-        ),
-        limit: Type.Optional(
-          Type.Integer({ minimum: 1, maximum: 20, description: "Most records returned (default 10)." }),
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    execute: async (args) => text(readReviews(desk.request.log, args)),
   });
 }
 
@@ -432,17 +405,31 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));
         desk.checked.set(content, instance);
         if (verdict.kind === "pass") {
-          desk.answered.set(content, {
-            answer,
-            ...keyIfDefined("files", files),
-          });
+          const measure = objectiveOf(verdict);
+          const previous = desk.answered.get(content);
+          const better =
+            previous === undefined ||
+            (measure === null
+              ? previous.measure === null
+              : previous.measure === null ||
+                (contract.objective?.direction === "lower"
+                  ? measure <= previous.measure
+                  : measure >= previous.measure));
+          if (better) {
+            desk.answered.set(content, {
+              answer,
+              ...keyIfDefined("files", files),
+              measure,
+            });
+          }
           desk.planted.add(hashJsonValue(answer));
           recordValidAnswer(events, taskVersion(desk.request.pack(instance)), verdict, answer, files);
         }
         const { objective } = measureOf(contract, verdict);
+        const itemScores = formatScores(scoresOf(verdict) ?? {}, (id, value) => `${id}=${measured(value)}`);
         const measure =
           isRecord(objective) && isNumber(objective.measure)
-            ? ` By the objective it measures ${measured(objective.measure)}.`
+            ? ` By the objective it measures ${measured(objective.measure)}${itemScores === "" ? "" : ` (${itemScores})`}.`
             : "";
         return text(`${admission}${tried(verdict)}${measure}\nInstance reference: ${content}.`);
       },
@@ -460,36 +447,50 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
 export function writing(
   request: Terms,
   walls: Pick<Walls, "pinned"> | undefined,
-  {
-    stop = new AbortController().signal,
-    within = (work) => work(),
-    rest = async () => null,
-    home,
-  }: Lent = {},
+  { stop = new AbortController().signal, within = (work) => work(), home }: Lent = {},
 ) {
   const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
-  const openedOn = (asked: Terms, events: readonly LogEvent[]) => {
+  const syncHome = (
+    asked: Terms,
+    events: readonly LogEvent[],
+    history: ReturnType<typeof taskHistory>,
+    opening: string,
+  ) => {
+    if (home === undefined) return;
+    replaceFile(join(home, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
+    replaceFile(join(home, "reviews.json"), `${capturedJsonStringify(reviewsOf(events), null, 2)}\n`);
+    replaceFile(join(home, "opening.md"), `${opening}\n`);
+    const tasksDir = join(home, "tasks");
+    rmSync(tasksDir, { recursive: true, force: true });
+    mkdirSync(tasksDir, { recursive: true });
+    const allTasks = new Map(
+      [...asked.tasks, ...writtenTasks(events)].map((task) => [task.taskId, task] as const),
+    );
+    for (const { taskId, family, publicInput, hidden } of allTasks.values()) {
+      if (!isSafePathSegment(taskId)) continue;
+      writeFileSync(
+        join(tasksDir, `${taskId}.json`),
+        `${capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2)}\n`,
+      );
+    }
+  };
+  const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
-    const history = taskHistory(events, tasks);
-    if (home !== undefined) {
-      const fresh = mkdtempSync(join(home, ".metrics-"));
-      writeFileSync(join(fresh, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
-      renameSync(join(fresh, "metrics.json"), join(home, "metrics.json"));
-      rmSync(fresh, { recursive: true });
-    }
-    return firstMessage(asked.contract, asked.checks, history, asked.limits, {
+    const history = taskHistory(events, tasks, undefined, wakeAfter);
+    const opening = firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
     });
+    syncHome(asked, events, history, opening);
+    return { opening, wake: history.wake ?? history };
   };
-  let told = openedOn(request, before);
+  let told = openedOn(request, before).opening;
   const desk: Desk = {
     request,
     stop,
     within,
-    rest,
     home,
     proposed: 0,
     seen: new Map(admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const)),
@@ -499,8 +500,9 @@ export function writing(
     held: [],
     refused: [],
     replaced: 0,
+    wrapUp: null,
     refreshOpening: () => {
-      told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS));
+      told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS)).opening;
     },
   };
   return {
@@ -523,33 +525,31 @@ export function writing(
         engines: (walls?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
       };
     },
-    tools: [
-      proposeTool(desk),
-      retireTool(desk),
-      exampleTool(() => [...writtenTasks(read(desk.request.log, TRACE_KINDS)), ...desk.request.tasks]),
-      reviewsTool(desk),
-      ...(verify === null ? [] : [tryTool(desk, verify)]),
-    ],
+    tools: [proposeTool(desk), retireTool(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],
     enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
     nudge: "Propose further tasks",
     finish: "End the session, with a sentence or two for the log on what you wrote.",
-    done: (): "supplied" | null => (supplied(desk) ? "supplied" : null),
+    done: (): "supplied" | null => (supplied(desk) && desk.wrapUp === 0 ? "supplied" : null),
+    supplied: (): boolean => supplied(desk),
+    onTurn: (): void => {
+      if (desk.wrapUp !== null && supplied(desk)) desk.wrapUp = Math.max(0, desk.wrapUp - 1);
+    },
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
-      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [], replaced: 0 });
+      Object.assign(desk, {
+        request: next,
+        proposed: 0,
+        held: [],
+        refused: [],
+        replaced: 0,
+        wrapUp: null,
+      });
       const events = read(next.log, OPENING_KINDS);
-      told = openedOn(next, events);
-      return wakeOn(events, next.tasks, next.limits);
+      const since = events.findLastIndex(({ kind }) => kind === "exam.started");
+      const { opening, wake } = openedOn(next, events, since);
+      told = opening;
+      return wakeMessage(wake, next.limits);
     },
   };
-}
-
-function wakeOn(
-  events: readonly LogEvent[],
-  tasks: readonly Pick<Task, "taskId" | "family">[],
-  told: Parameters<typeof wakeMessage>[1],
-): string {
-  const since = events.findLastIndex(({ kind }) => kind === "exam.started");
-  return wakeMessage(taskHistory(events, tasks, since), told);
 }

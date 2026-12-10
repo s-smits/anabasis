@@ -12,7 +12,7 @@ import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, relative } from "../meta/path.ts";
 import { hasWholeToken } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { portableGuide, STARTER_GUIDE } from "./starter.ts";
+import { portableGuide } from "./starter.ts";
 
 const INSTALLED = /(^|\/)(site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(\/|$)/;
 const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/;
@@ -30,13 +30,10 @@ export const CAMPAIGN_FILE_RE =
   /public\/(?:task\.json|files\/|resources\/)|\banswer-format\.json\b|\banswer\.json\b|\bpublicInput\b/gu;
 export const PROGRAMS_OF = "programs-of:";
 const HOST_REF_RE = new RegExp(`${CAMPAIGN_FILE_RE.source}|\\bsubmit\\b`, "gu");
-const STARTER_PORTABLE = portableGuide(STARTER_GUIDE);
 const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
-const TASK_CODE_RE = /^[A-Za-z][A-Za-z0-9_-]*[-_]\d{2,}$/;
 export const QUOTE_WORDS = 6;
-const BUILDER_QUOTE_WORDS = 8;
 const RARE_TASKS = 2;
 
 interface WrittenFile {
@@ -218,7 +215,7 @@ export function readHarnessFiles(
   ruleIds: readonly string[],
 ) {
   const { written, brokenLinks, treeFiles, size } = writtenFiles(stateDir);
-  const examKeys = answerKeys.filter((key) => !hasWholeToken(STARTER_PORTABLE, key));
+  const examKeys = answerKeys;
   let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const campaignRefFiles: string[] = [];
   const coupledBins: string[] = [];
@@ -271,7 +268,10 @@ export function harnessPortabilitySummary(info: ReturnType<typeof readHarnessFil
   return { guide, toolFiles, toolLines, ratio, hazards, coupledBins: info.coupledBins };
 }
 
-export function stripHostOnly(harnessDir: string): { readonly removed: readonly string[] } {
+export function stripHostOnly(
+  harnessDir: string,
+  answerKeys: readonly string[] = [],
+): { readonly removed: readonly string[] } {
   const removed: string[] = [];
   const guideFile = join(harnessDir, GUIDE_PATH);
   if (existsSync(guideFile)) {
@@ -284,7 +284,8 @@ export function stripHostOnly(harnessDir: string): { readonly removed: readonly 
   const tree = join(harnessDir, TOOL_TREE_DIR);
   if (!existsSync(tree)) return { removed };
   const root = realpathSync(tree);
-  const campaignFiles = new Set(readHarnessFiles(harnessDir, [], []).campaignRefFiles);
+  const info = readHarnessFiles(harnessDir, answerKeys, []);
+  const campaignFiles = new Set([...info.campaignRefFiles, ...info.coupledBins]);
   const hostDir = join(root, TOOL_HOST_DIR);
   if (existsSync(hostDir)) {
     for (const entry of readdirSync(hostDir, { withFileTypes: true })) {
@@ -317,7 +318,9 @@ function stringsIn(value: JsonValue | undefined): string[] {
     : Object.entries(record).flatMap(([key, each]) => (key === "base64" ? [key] : [key, ...stringsIn(each)]));
 }
 
-const wordsOf = (text: string): string[] => text.toLowerCase().match(WORD_RE) ?? [];
+const URL_RE = /https?:\/\/\S+/gu;
+
+const wordsOf = (text: string): string[] => text.replaceAll(URL_RE, " ").toLowerCase().match(WORD_RE) ?? [];
 
 function bigramIndex(wanted: ReadonlySet<string> | null, length: number) {
   if (wanted === null || length < 2) return null;
@@ -384,70 +387,6 @@ function quotedSpans(
     }
   }
   return hits;
-}
-
-function rareCodes(tasks: readonly TaskStrings[], wanted: ReadonlySet<string> | null = null) {
-  const codes = new Map<string, Set<string>>();
-  if (wanted?.size === 0) return codes;
-  for (const { name, strings } of tasks) {
-    for (const token of strings.flatMap((text) => text.match(TOKEN_RE) ?? [])) {
-      if (token !== name && (wanted === null ? TASK_CODE_RE.test(token) : wanted.has(token))) {
-        codes.set(token, (codes.get(token) ?? new Set()).add(name));
-      }
-    }
-  }
-  return new Map([...codes].filter(([, holders]) => holders.size <= RARE_TASKS));
-}
-
-function codeHitsIn(path: string, text: string, codes: ReadonlyMap<string, ReadonlySet<string>>): string[] {
-  if (codes.size === 0) return [];
-  const seen = new Set<string>();
-  const hits: string[] = [];
-  for (const [at, line] of text.split("\n").entries()) {
-    for (const token of line.match(TOKEN_RE) ?? []) {
-      if (seen.has(token)) continue;
-      const holders = codes.get(token);
-      if (holders === undefined) continue;
-      seen.add(token);
-      hits.push(`${path}:${String(at + 1)} uses code "${token}" from ${[...holders].toSorted().join(", ")}`);
-    }
-  }
-  return hits;
-}
-
-export function namedTasks(
-  written: readonly WrittenFile[],
-  tasks: readonly { readonly taskId: string; readonly publicInput: JsonValue }[],
-): string[] {
-  if (written.length === 0 || tasks.length === 0) return [];
-  const wantedSpans = new Set<string>();
-  const wantedCodes = new Set<string>();
-  for (const { text } of written) {
-    const words = wordsOf(text);
-    for (let from = 0; from + BUILDER_QUOTE_WORDS <= words.length; from += 1) {
-      wantedSpans.add(words.slice(from, from + BUILDER_QUOTE_WORDS).join(" "));
-    }
-    for (const token of text.match(TOKEN_RE) ?? []) {
-      if (TASK_CODE_RE.test(token)) wantedCodes.add(token);
-    }
-  }
-  const inputs = tasks.map(({ taskId, publicInput }) => ({ name: taskId, strings: stringsIn(publicInput) }));
-  const { spans } = spansOf(inputs, BUILDER_QUOTE_WORDS, wantedSpans);
-  const rare = new Map([...spans].filter(([, holders]) => holders.size <= RARE_TASKS));
-  const codes = rareCodes(inputs, wantedCodes);
-  const found: string[] = [];
-  for (const { path, text } of written) {
-    const named = tasks
-      .filter(({ taskId }) => taskId !== "" && hasWholeToken(text, taskId))
-      .map(({ taskId }) => taskId)
-      .toSorted();
-    if (named.length > 0) found.push(`${path} names ${named.join(", ")}`);
-    found.push(...codeHitsIn(path, text, codes));
-    for (const hit of quotedSpans(path, text, rare, BUILDER_QUOTE_WORDS)) {
-      found.push(`${path}:${String(hit.line)} quotes ${hit.tasks.toSorted().join(", ")} ("${hit.text}")`);
-    }
-  }
-  return found;
 }
 
 const LEAK_MIN_TOKEN = 6;

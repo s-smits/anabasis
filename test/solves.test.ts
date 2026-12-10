@@ -4,7 +4,14 @@ import { describe, expect, it } from "bun:test";
 import { rejections, type Fixed } from "../src/campaign/comparison.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { labelsIn, rejectionAside, standsOf } from "../src/kernel/solves.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
+import {
+  calibratedTasks,
+  deliverablesSummary,
+  labelsIn,
+  rejectionAside,
+  standsOf,
+} from "../src/kernel/solves.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
@@ -81,5 +88,53 @@ describe("a labelled rejection's standing", () => {
     expect(labelsIn([finding("solver-fail"), settled("g-1", { "s-1": "unclear", "s-3": 4 })])).toEqual(
       new Map([["s-1", "unclear"]]),
     );
+  });
+});
+
+describe("calibratedTasks and deliverablesSummary", () => {
+  it("collects calibrate tasks and tallies deliverables bounds with optional solve filter", () => {
+    expect(calibratedTasks([])).toEqual(new Set());
+    expect(
+      calibratedTasks([
+        { at, kind: "condition.recorded", data: { id: "c-cal", condition: { side: "calibrate" } } },
+        { at, kind: "condition.recorded", data: { id: "c-ref", condition: { side: "reference" } } },
+        { at, kind: "condition.recorded", data: { id: 7, condition: { side: "calibrate" } } },
+        { at, kind: "solve.started", data: { solve: "s-1", condition: "c-cal", task: "t-1" } },
+        { at, kind: "solve.started", data: { solve: "s-2", condition: "c-ref", task: "t-2" } },
+        { at, kind: "solve.started", data: { solve: "s-3", condition: "c-cal", task: 9 } },
+        { at, kind: "solve.started", data: { solve: "s-4", condition: 7, task: "t-4" } },
+      ]),
+    ).toEqual(new Set(["t-1"]));
+    expect(deliverablesSummary([])).toEqual({
+      verdicts: 0,
+      withFiles: 0,
+      totalFiles: 0,
+      maxBytes: 0,
+      atBound: 0,
+    });
+    const file = (path: string, bytes: number) => ({ path, bytes, sha256: "a".repeat(64) });
+    const many = Array.from({ length: DELIVERABLES.count }, (_, i) => file(`f${String(i)}.txt`, 1));
+    const events: LogEvent[] = [
+      { at, kind: "verdict", data: { solve: "s-none" } },
+      { at, kind: "verdict", data: { solve: "s-empty", files: [] } },
+      { at, kind: "verdict", data: { solve: "s-small", files: [file("a.txt", 10), file("b.txt", 20)] } },
+      { at, kind: "verdict", data: { solve: "s-count", files: many } },
+      { at, kind: "verdict", data: { solve: "s-bytes", files: [file("big.bin", DELIVERABLES.bytes)] } },
+      { at, kind: "verdict", data: { solve: 123, files: [file("x.txt", 5)] } },
+    ];
+    expect(deliverablesSummary(events)).toEqual({
+      verdicts: 6,
+      withFiles: 4,
+      totalFiles: 2 + DELIVERABLES.count + 2,
+      maxBytes: DELIVERABLES.bytes,
+      atBound: 2,
+    });
+    expect(deliverablesSummary(events, new Set(["s-none", "s-small"]))).toEqual({
+      verdicts: 2,
+      withFiles: 1,
+      totalFiles: 2,
+      maxBytes: 30,
+      atBound: 0,
+    });
   });
 });

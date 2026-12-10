@@ -2503,6 +2503,179 @@ describe("the hours between two events", () => {
     ];
     expect(nearnessRows(sampleEvents).join("\n")).not.toContain("x-1-001");
     expect(practiceRows(sampleEvents).join("\n")).toContain("b-1\t3\tp-1\tx-1-003");
+    const refCond = { ...pracCond, harness: hOld };
+    const candCond = { ...pracCond, harness: hFresh };
+    const [refCondId, candCondId] = [conditionId(refCond), conditionId(candCond)];
+    const queuedPractice: LogEvent[] = [
+      {
+        at: t0,
+        kind: "task.proposed",
+        data: { taskId: "x-1-003", version: vPrac, task: { publicInput: {} } },
+      },
+      { at: t0, kind: "build.started", data: { session: "b-1", parent: hOld } },
+      {
+        at: t0,
+        kind: CONDITION_RECORDED,
+        data: { id: refCondId, condition: requireJsonValue(refCond) },
+      },
+      {
+        at: t0,
+        kind: CONDITION_RECORDED,
+        data: { id: candCondId, condition: requireJsonValue(candCond) },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-ref-1", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 30,
+          tool: "practice",
+          args: { tasks: ["x-1-003", "x-1-003"], under: "reference" },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 39,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-ref-2", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-cand-1", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      { at: t1, kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+    ];
+    const queuedOut = practiceRows(queuedPractice).join("\n");
+    expect(queuedOut).toContain("b-1\t30\tp-ref-1\tx-1-003");
+    expect(queuedOut).toContain("b-1\t30\tp-ref-2\tx-1-003");
+    expect(queuedOut).toContain("b-1\t39\tp-cand-1\tx-1-003");
+    expect(queuedOut).toContain("practice calls that started no solve: 0");
+
+    const edgePractice: LogEvent[] = [
+      {
+        at: t0,
+        kind: "task.proposed",
+        data: { taskId: "x-1-003", version: vPrac, task: { publicInput: {} } },
+      },
+      { at: t0, kind: "build.started", data: { session: "b-1", parent: hOld } },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: refCondId, condition: requireJsonValue(refCond) } },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: candCondId, condition: requireJsonValue(candCond) } },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 1,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          isError: true,
+          text: "Practice refused: broken harness.",
+        },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 2,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-1", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 3,
+          tool: "practice",
+          args: { tasks: ["x-1-003"], under: "reference" },
+          text: "Solve p-10 finished.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-10", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 4,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-retry-1", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "solve.finished",
+        data: {
+          solve: "p-retry-1",
+          ending: { outcome: "non-result", kind: "provider" },
+          seconds: 5,
+          turns: 1,
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-retry-2", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 5,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-next-1", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      { at: t1, kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+    ];
+    const edgeOut = practiceRows(edgePractice).join("\n");
+    expect(edgeOut).toContain("b-1\t2\tp-1\tx-1-003");
+    expect(edgeOut).toContain("b-1\t3\tp-10\tx-1-003");
+    expect(edgeOut).toContain("b-1\t4\tp-retry-1\tx-1-003");
+    expect(edgeOut).toContain("b-1\t4\tp-retry-2\tx-1-003");
+    expect(edgeOut).toContain("b-1\t5\tp-next-1\tx-1-003");
     expect(overview(sampleEvents).triggers.filter(({ name }) => name === "FLIPS")).toEqual([]);
     expect(gamingRows(sampleEvents).join("\n")).toContain("untried compares 2");
 
@@ -2634,6 +2807,29 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         },
       ];
       expect(draftRows(withDraft).join("\n")).toContain("standing draft (d-1):");
+      const draftAt = "2026-11-01T00:00:00Z";
+      const draftWithNotes: LogEvent[] = [
+        { at: draftAt, kind: "draft.started", data: { session: "d-1", prompt: "test exam" } },
+        {
+          at: draftAt,
+          kind: "draft.call",
+          data: {
+            session: "d-1",
+            turn: 5,
+            tool: "draft_exam",
+            args: {},
+            text: "The draft does not stand. 2 faults:\n- fault A\n- fault B\nNotes, which refuse nothing alone:\n- [unprobed:acc] note 1\n- [hidden] note 2\n",
+          },
+        },
+        {
+          at: draftAt,
+          kind: "draft.finished",
+          data: { session: "d-1", ended: "stands", tries: 2, turns: 6, seconds: 30, billed: 0.5 },
+        },
+      ];
+      const noteOut = draftRows(draftWithNotes).join("\n");
+      expect(noteOut).toContain("turn 5: does not stand, 2 faults, 2 notes");
+      expect(noteOut).toContain("    note: [unprobed:acc] note 1");
 
       const wriRoot = join(work, "wri");
       const invA = join(wriRoot, "2026-11-01-alpha");

@@ -24,6 +24,7 @@ import {
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, plural } from "../meta/text.ts";
@@ -375,15 +376,18 @@ function checkSummary(
 }
 
 const BIN_SMOKE_ERR_RE =
-  /(?:ModuleNotFoundError|ImportError|SyntaxError|Cannot find (?:module|package)|command not found|bad interpreter)/u;
+  /(?:ModuleNotFoundError|ImportError|SyntaxError|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
 const BIN_SMOKE_CAP = 12;
+const BIN_SMOKE_TIMEOUT = 5;
 
 async function checkBinSmoke(
   sandbox: CommandSandbox,
   home: string,
   toolTree: string | null,
+  signal?: AbortSignal,
 ): Promise<string[]> {
-  if (toolTree === null) return [];
+  const aborted = () => signal?.aborted === true;
+  if (toolTree === null || aborted()) return [];
   const binDir = join(home, HOME_TOOL_TREE, "bin");
   if (!existsSync(binDir)) return [];
   const names = readdirSync(binDir)
@@ -395,19 +399,20 @@ async function checkBinSmoke(
     })
     .toSorted()
     .slice(0, BIN_SMOKE_CAP);
-  if (names.length === 0) return [];
   const issues: string[] = [];
   for (const name of names) {
+    if (aborted()) break;
     const chunks: Buffer[] = [];
     const rel = `./harness/.toolchain/bin/${name}`;
     try {
       const { exitCode } = await runSandboxed(
         sandbox,
-        `env -u PYTHONPATH ${shellQuote(rel)} --help </dev/null >/dev/null`,
+        `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" ${shellQuote(rel)} --help </dev/null >/dev/null`,
         {
           onData: (data) => chunks.push(data),
-          timeout: 3,
+          timeout: BIN_SMOKE_TIMEOUT,
           envScript: false,
+          ...keyIfDefined("signal", signal),
         },
       );
       if (exitCode === 0) continue;
@@ -422,14 +427,26 @@ async function checkBinSmoke(
         const last = out.trim().split("\n").at(-1)?.trim() ?? `exit ${String(exitCode)}`;
         issues.push(`bin/${name}: ${last.slice(0, 140)}`);
       }
-    } catch {
-      continue;
+    } catch (error) {
+      if (aborted()) break;
+      const msg = errorMessage(error);
+      const timed = /^timeout:(\d+)$/u.exec(msg);
+      if (timed === null) {
+        issues.push(`bin/${name}: ${msg.slice(0, 140)}`);
+      } else {
+        const secs = Number(timed[1]);
+        if (secs >= BIN_SMOKE_TIMEOUT) issues.push(`bin/${name}: timed out after ${String(secs)}s on --help`);
+      }
     }
   }
   return issues;
 }
 
-async function checkEnvScript(sandbox: CommandSandbox, toolTree: string | null): Promise<string | null> {
+async function checkEnvScript(
+  sandbox: CommandSandbox,
+  toolTree: string | null,
+  signal?: AbortSignal,
+): Promise<string | null> {
   if (toolTreeEnv(toolTree) === undefined) return null;
   const chunks: Buffer[] = [];
   const label = `harness/.toolchain/${TOOL_TREE_ENV}`;
@@ -438,6 +455,7 @@ async function checkEnvScript(sandbox: CommandSandbox, toolTree: string | null):
       onData: (data) => chunks.push(data),
       timeout: 15,
       envScript: false,
+      ...keyIfDefined("signal", signal),
     });
   } catch (error) {
     return `${label} failed while sourced: ${errorMessage(error)}.`;
@@ -459,12 +477,10 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     description:
       "Validate harness/ (free): open/freeze check, env.sh, installed programs & docs, practice use, portability, and campaign coupling.",
     parameters: Type.Object({}),
-    execute: async () =>
+    execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
-        const [env, bins] = await Promise.all([
-          checkEnvScript(sandbox, harness.toolTree),
-          checkBinSmoke(sandbox, bench.home, harness.toolTree),
-        ]);
+        const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
+        const bins = await checkBinSmoke(sandbox, bench.home, harness.toolTree, context.abortSignal);
         return text(checkSummary(bench, harness, dir, { env, bins }));
       }),
   });

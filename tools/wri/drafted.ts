@@ -1,6 +1,6 @@
 import { withReplacedField } from "#src/audit/probe.ts";
 import { openingOf } from "#src/campaign/opening.ts";
-import { type Draft, draftFaults, draftOf } from "#src/examiner/draft.ts";
+import { type Draft, DRAFT_NOTES_HEADING, draftFaults, draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { answerFormatFault, objectiveLine } from "#src/kernel/contract.ts";
@@ -45,7 +45,11 @@ function standingRow(draft: Draft, session: string): string {
       : `${draft.objective.direction}, a quantity of ${plural(words(draft.objective.quantity), "word")}`;
   const fields = Object.keys(asRecord(asRecord(draft.answerFormat)?.properties) ?? {}).length;
   const fams = new Set(draft.tasks.map(({ family }) => family)).size;
-  return `standing draft (${session}): ${plural(draft.rules.length, "rule")} (${draft.rules.map(({ id }) => id).join(", ")}), ${plural(draft.checks.length, "check")}, objective ${obj}, ${plural(fields, "answer field")}, ${plural(draft.tasks.length, "example")} in ${String(fams)} ${fams === 1 ? "family" : "families"}, controls ${String(draft.accept.length)} accepted and ${String(draft.reject.length)} refused`;
+  const base =
+    draft.baseline === undefined || draft.baseline.length === 0
+      ? ""
+      : `, ${String(draft.baseline.length)} baseline`;
+  return `standing draft (${session}): ${plural(draft.rules.length, "rule")} (${draft.rules.map(({ id }) => id).join(", ")}), ${plural(draft.checks.length, "check")}, objective ${obj}, ${plural(fields, "answer field")}, ${plural(draft.tasks.length, "example")} in ${String(fams)} ${fams === 1 ? "family" : "families"}, controls ${String(draft.accept.length)} accepted${base} and ${String(draft.reject.length)} refused`;
 }
 
 export function draftRows(events: readonly LogEvent[]): string[] {
@@ -86,10 +90,13 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       if (!c.text.startsWith("The draft does not stand.")) {
         return [`  ${at}: ${clip(c.text.split("\n")[0] ?? "")}`];
       }
-      const faults = c.text.split("\n").filter((l) => l.startsWith("- "));
+      const [faultSection = "", noteSection = ""] = c.text.split(`\n${DRAFT_NOTES_HEADING}\n`, 2);
+      const faults = faultSection.split("\n").filter((l) => l.startsWith("- "));
+      const notes = noteSection.split("\n").filter((l) => l.startsWith("- "));
       return [
-        `  ${at}: does not stand, ${plural(faults.length, "fault")}`,
+        `  ${at}: does not stand, ${plural(faults.length, "fault")}${notes.length === 0 ? "" : `, ${plural(notes.length, "note")}`}`,
         ...faults.map((f) => `    ${clip(f)}`),
+        ...notes.map((n) => `    note: ${clip(n.slice(2))}`),
       ];
     });
     return [

@@ -12,6 +12,7 @@ import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
+import { hasWholeToken } from "#src/meta/text.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Build, FILE_WRITERS, type Index, indexOf, practiceOf, type Solve, tally } from "./folds.ts";
@@ -133,6 +134,70 @@ export function tasksLines(events: readonly LogEvent[], form: "shape" | "blocks"
   return lines.length === 0 ? ["no comparison has scored a task"] : lines;
 }
 
+type BuildCall = ReturnType<typeof callsOf>[number];
+
+function practiceCallMatcher(
+  calls: readonly BuildCall[],
+  starter: string | null,
+  refAt: (index: number) => string | null,
+) {
+  const okCalls = calls.filter(({ isError }) => !isError);
+  const pool = okCalls.length > 0 ? okCalls : calls;
+  const remaining = new Map(
+    pool.map((c) => {
+      const tasks = asRecord(c.args)?.tasks;
+      return [c.index, Array.isArray(tasks) ? tasks.filter(isString) : []] as const;
+    }),
+  );
+  const byRequest = new Map<string, BuildCall>();
+  const baseOf = (id: string) => id.replace(/-\d+$/u, "");
+  const sideExact = (c: BuildCall, s: Solve) => {
+    const under = asRecord(c.args)?.under;
+    const ref = refAt(s.index);
+    if (under === "reference") return s.harness === ref;
+    if (under === "starter") return s.harness === starter;
+    return s.harness !== ref || ref === null;
+  };
+  const sideCompatible = (c: BuildCall, s: Solve) => {
+    const under = asRecord(c.args)?.under;
+    if (under === "reference") return s.harness === refAt(s.index);
+    if (under === "starter") return s.harness === starter;
+    return true;
+  };
+  const hasSlot = (c: BuildCall, taskId: string, version: string) =>
+    remaining.get(c.index)?.some((item) => item === taskId || item === version) === true;
+  const take = (c: BuildCall | undefined, taskId: string, version: string) => {
+    if (c === undefined) return undefined;
+    const slots = remaining.get(c.index);
+    const at = slots?.findIndex((item) => item === taskId || item === version) ?? -1;
+    if (at !== -1) slots?.splice(at, 1);
+    return c;
+  };
+  return (s: Solve, taskId: string): BuildCall | undefined => {
+    const base = baseOf(s.id);
+    const prior = byRequest.get(base);
+    if (prior !== undefined) {
+      if (s.outcome !== "non-result") byRequest.delete(base);
+      return prior;
+    }
+    const picked =
+      take(
+        pool.find((c) => hasWholeToken(c.text, s.id)) ??
+          pool.find((c) => c.index < s.index && hasSlot(c, taskId, s.version) && sideExact(c, s)) ??
+          pool.find((c) => c.index < s.index && hasSlot(c, taskId, s.version) && sideCompatible(c, s)) ??
+          pool.find((c) => hasSlot(c, taskId, s.version) && sideExact(c, s)) ??
+          pool.find((c) => hasSlot(c, taskId, s.version) && sideCompatible(c, s)) ??
+          pool.find((c) => hasSlot(c, taskId, s.version)),
+        taskId,
+        s.version,
+      ) ??
+      pool.find(({ index }) => index > s.index) ??
+      pool.findLast(({ index }) => index < s.index);
+    if (picked !== undefined && s.outcome === "non-result") byRequest.set(base, picked);
+    return picked;
+  };
+}
+
 export function practiceRows(events: readonly LogEvent[], only: string | null = null): string[] {
   const log = indexOf(events);
   const starter = starterIn(events) ?? log.builds.map(({ parent }) => parent).find(Boolean) ?? null;
@@ -147,11 +212,12 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
       ? [{ harness: data.fresh, session: data.session, reading: readings.get(data.session) ?? "no report" }]
       : [],
   );
+  const refAt = (index: number) => promotions.findLast(({ at }) => at < index)?.harness ?? starter;
   const roleOf = (s: Solve): string => {
     if (s.harness === "") {
       return "not recorded";
     }
-    const ref = promotions.findLast(({ at }) => at < s.index)?.harness ?? starter;
+    const ref = refAt(s.index);
     if (s.harness === starter && ref === starter) {
       return "starter";
     }
@@ -185,19 +251,11 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
         ({ id, tool }) => id === build.session && tool === "practice",
       );
       const answered = new Set<number>();
+      const matchCall = practiceCallMatcher(calls, starter, refAt);
       let prev = { index: build.from, harness: build.parent };
       const rows = solves.map((s) => {
         const taskId = ids.get(s.version) ?? s.version.slice(0, 8);
-        const namesTask = (c: (typeof calls)[number]) => {
-          const tasks = asRecord(c.args)?.tasks;
-          return Array.isArray(tasks) && tasks.some((item) => item === taskId || item === s.version);
-        };
-        const call =
-          calls.find((c) => c.text.includes(s.id)) ??
-          calls.findLast((c) => c.index < s.index && namesTask(c)) ??
-          calls.find((c) => c.index > s.index && namesTask(c)) ??
-          calls.find(({ index }) => index > s.index) ??
-          calls.findLast(({ index }) => index < s.index);
+        const call = matchCall(s, taskId);
         if (call !== undefined) {
           answered.add(call.index);
         }

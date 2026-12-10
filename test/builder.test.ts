@@ -2471,9 +2471,14 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("practice", { tasks: ["t-1"] }),
         install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
         install("bad-import", String.raw`#!/usr/bin/env python3\nimport no_such_dep_xyz\n`),
+        install("bad-interp", String.raw`#!/no/such/interpreter-xyz\necho hi\n`),
+        install(
+          "offline-fetch",
+          String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nexit 0\n`,
+        ),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py"',
         }),
         call("check_harness", {}),
         call("bash", {
@@ -2521,11 +2526,15 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
     expect(checked?.text).toContain(
-      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), hello 0/1, late (unpractised).\n",
+      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), bad-interp (unpractised), hello 0/1, late (unpractised), offline-fetch (unpractised).\n",
     );
     expect(checked?.text).toContain(
-      "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'.",
+      "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
     );
+    expect(checked?.text).toContain(
+      "bin/offline-fetch: error: No solution found when resolving --with dependencies",
+    );
+    expect(checked?.text).not.toContain("Names a practice task id");
     expect(checked?.text).not.toContain("Unused Python modules");
     expect(checked?.text).not.toContain("Unused docs");
     expect(checked?.text).toContain(
@@ -2657,6 +2666,15 @@ describe("harness file checks and practice task mentions", () => {
         "bin/schema-check",
         "lib/domain.py",
       ]);
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "lib", "scan.py"),
+        "import json\n# Read JSON files with path and summary\ndata = json.loads('{}')\n",
+      );
+      expect(readHarnessFiles(dirty, ["files"], []).coupledBins).toEqual([]);
+      expect(readHarnessFiles(dirty, ["files", "path"], []).coupledBins).toEqual([]);
+      expect(readHarnessFiles(dirty, ["files", "summary"], []).coupledBins).toEqual([]);
+      expect(readHarnessFiles(dirty, ["files", "files"], []).coupledBins).toEqual([]);
+      expect(readHarnessFiles(dirty, ["files", "estimateValue"], []).coupledBins).toEqual([]);
 
       const envHome = join(dir, "env-home");
       const envStates = join(dir, "env-states");

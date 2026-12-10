@@ -1,6 +1,6 @@
 import { ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { DRAFT_NOTES_HEADING, draftOf } from "#src/examiner/draft.ts";
 import {
   formatKeys,
   harnessPortabilitySummary,
@@ -167,7 +167,8 @@ function gamingScanOf(log: Index) {
   const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
   const series = (key: "checks" | "rules") => {
     const calls = puts.flatMap(({ args, text: reply }) => {
-      const faults = key === "rules" ? reply.split("\n").filter((l) => l.startsWith("- ")) : [];
+      const [faultSection = ""] = reply.split(`\n${DRAFT_NOTES_HEADING}\n`, 2);
+      const faults = key === "rules" ? faultSection.split("\n").filter((l) => l.startsWith("- ")) : [];
       if (faults.length > 0 && faults.every((l) => l.includes(ZERO_CHECK_RULE_FAULT))) {
         return [];
       }

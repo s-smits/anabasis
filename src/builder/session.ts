@@ -428,27 +428,31 @@ async function converse(
   const campaign = request.campaign?.(bench);
   const first = opening();
   const turns: AssistantMessage[] = [];
-  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => {
+  const used = async (moment: "during-tools" | "between-turns" = "between-turns"): Promise<Used> => {
     const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
     const remaining = campaign === undefined ? null : budgetLeft(events);
+    const working = await openHarness(join(bench.home, "harness")).then(
+      ({ digest }) => digest,
+      () => null,
+    );
     return {
       turns: turns.length - (moment === "during-tools" ? 1 : 0),
       seconds: clock.seconds(),
       practiceLeft: practiceLeft(bench, events),
-      practised: bench.opened?.harness.digest ?? null,
+      practised: working !== null && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
       ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
     };
   };
   let told = false;
   let compacted = false;
-  const footer = () => {
+  const footer = async () => {
     if (told) return "";
     told = true;
     const cue = compacted
       ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), campaign?.hook())}`
       : "";
     compacted = false;
-    return `${usedLine(used("during-tools"), limits)}${cue}`;
+    return `${usedLine(await used("during-tools"), limits)}${cue}`;
   };
   const tools = builderTools(bench, walled(bench), campaign).map((each) => endingWith(each, footer));
   const halted = () => {
@@ -486,7 +490,10 @@ async function converse(
       const harness = await harnessNow(bench);
       const practice =
         isString(harness) && hasPractice(bench, read(log, TRACE_KINDS), harness) ? "counted" : "uncounted";
-      return [continuation(used(), limits, harness, bench.modePrompts, practice), campaign?.hook() ?? ""]
+      return [
+        continuation(await used(), limits, harness, bench.modePrompts, practice),
+        campaign?.hook() ?? "",
+      ]
         .filter((part) => part !== "")
         .join("\n\n");
     },

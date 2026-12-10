@@ -15,7 +15,7 @@ import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
 import { conversing, type Examined, examine } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { contractHash } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
 import { patienceOf, poolOf, promoted as lastPromoted } from "#src/kernel/reports.ts";
@@ -99,6 +99,8 @@ const hasExaminerSeat = (context: CampaignContext): boolean =>
 
 const settingFor = (context: CampaignContext, events: readonly LogEvent[]): AskedSetting =>
   context.setting ?? settingAsked(context.values, recordedSetting(events));
+
+const activeExam = (context: CampaignContext) => context.examining ?? null;
 
 async function awaitExam(context: CampaignContext, bench: Bench, writing: { readonly done: Promise<void> }) {
   context.awaitingExam = (context.awaitingExam ?? 0) + 1;
@@ -361,6 +363,7 @@ async function topUpForCompare(
     writing != null &&
     ("needsTasks" in checked.named ||
       starterOwed(checked.turn.events) ||
+      (!("refused" in checked.named) && comparisonsOf(checked.turn.events).length === 0) ||
       poolOf(checked.turn.events).frontier.length <
         poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
   ) {
@@ -389,17 +392,41 @@ async function topUpForCompare(
         beforeFrontier.size < floor);
     if (!wantsMore) return;
     await startBackgroundExaminer(context, bench, signal);
-    const started = context.examining;
-    if (started != null) await awaitExam(context, bench, started);
+    const started = activeExam(context);
+    if (started !== null) await awaitExam(context, bench, started);
     if (stopped()) return;
     checked = await probe();
     if (checked === null) return;
     const afterFrontier = poolOf(checked.turn.events).frontier;
     const added = afterFrontier.some((version) => !beforeFrontier.has(version));
-    if (!added || (afterFrontier.length >= floor && !("needsTasks" in checked.named))) {
+    const crashed =
+      started !== null &&
+      eventsOf(checked.turn.events, "exam.finished").findLast(
+        ({ event: { data } }) => data.session === started.session,
+      )?.event.data.ended === "crashed" &&
+      crashedRun(checked.turn.events).count < CRASHES_IN_A_ROW;
+    if ((!added && !crashed) || (afterFrontier.length >= floor && !("needsTasks" in checked.named))) {
       return;
     }
   }
+}
+
+function practiceWaitNotice(
+  before: readonly LogEvent[],
+  after: readonly LogEvent[],
+  hadComparisonBefore: boolean,
+): string | null {
+  const drained = practiceRan(after).length - practiceRan(before).length;
+  const releasedAfter = taskSets(after).released.length;
+  const newTasks = hadComparisonBefore ? 0 : releasedAfter - taskSets(before).released.length;
+  if (drained <= 0 && newTasks <= 0) return null;
+  if (drained > 0 && newTasks > 0) {
+    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited. Review them or call compare again to measure harness/ as it stands.`;
+  }
+  if (drained > 0) {
+    return "In-flight practice solves finished while compare waited. Review their results or call compare again to measure harness/ as it stands.";
+  }
+  return `Examiner finished its opening batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
@@ -489,6 +516,8 @@ async function runCompare(
   };
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text("The campaign has been stopped by the host.");
+  const beforeCompare = read(context.log, TRACE_KINDS);
+  const hadComparisonBefore = comparisonsOf(beforeCompare).length > 0;
   await bench.within(async () => {
     await topUpForCompare(context, bench, signal);
     await bench.practising;
@@ -521,6 +550,8 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
+    const waitingNotice = practiceWaitNotice(beforeCompare, turn.events, hadComparisonBefore);
+    if (waitingNotice !== null) return text(waitingNotice);
     if (pendingSignals(turn.events).some(({ word }) => word === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");
     }

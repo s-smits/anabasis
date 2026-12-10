@@ -1730,6 +1730,12 @@ describe.concurrent("a Builder session", () => {
       expect(s.of("build.checkpoint")).toEqual(
         practice ? [{ session: "b-1", harness: s.ran.at(-1)?.digest ?? null }] : [],
       );
+      if (practice) {
+        const calls = s.of(BUILD_CALL).map(({ text: body }) => (isString(body) ? body : ""));
+        expect(calls[0]).toContain("no practice solve has run harness/");
+        expect(calls[1]).not.toContain("no practice solve has run harness/");
+        expect(calls[2]).toContain("no practice solve has run harness/");
+      }
     },
   );
 

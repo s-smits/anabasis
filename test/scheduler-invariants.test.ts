@@ -537,7 +537,29 @@ describe("scheduler decision boundaries", () => {
     expect(nextAction(notScoredStarter, PLAN)).toMatchObject({ move: "compare", fresh: "starter" });
 
     expect(practiceDue([CHECKED, ...manyHeld("t", 8)], null, 0.1)).toBeNull();
-    expect(practiceDue([CHECKED, ...manyHeld("t", 4)], 3, 0.1)?.to).toBe(2);
+    expect(practiceDue([CHECKED, ...manyHeld("t", 4)], 3, 0.1)?.to).toBe(1);
+    const disputedOpening = [
+      CHECKED,
+      ...manyHeld("ex", 1),
+      released("ex-0"),
+      ev("task.state", { version: "ex-0", state: "disputed" }),
+      ...manyHeld("t", 20),
+    ];
+    expect(practiceDue(disputedOpening, 6, 0.02, 20)?.to).toBe(5);
+    expect(
+      practiceDue(
+        [
+          CHECKED,
+          ...manyHeld("ex", 1),
+          released("ex-0"),
+          ev("task.state", { version: "ex-0", state: "disputed" }),
+          ...manyHeld("t", 15),
+        ],
+        6,
+        0.02,
+        20,
+      ),
+    ).toBeNull();
     const confirmedStarter = compared("g-s", "h-1", STARTER, "no-step", {
       level: 0.1,
       versions: ["n-0", "n-1", "n-2", "n-3"],

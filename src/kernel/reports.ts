@@ -486,7 +486,7 @@ export function isSaturatedOnReference(
   return ceiling !== null && !gapAgainst(pair, side, [other, ceiling]);
 }
 
-export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 8) {
+export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 6) {
   const valid = families.filter((family): family is string => isString(family) && family !== "");
   const ranked = Object.entries(countBy(valid, (family) => family)).toSorted(([, a], [, b]) => b - a);
   const [topFamily = null, top = 0] = ranked[0] ?? [];
@@ -495,7 +495,8 @@ export function familyConcentration(families: readonly (string | null | undefine
     distinct: ranked.length,
     top,
     topFamily,
-    concentrated: families.length >= minPool && top * 2 > families.length,
+    concentrated:
+      valid.length >= minPool && (top * 20 >= valid.length * 7 || ranked.length * 2 < valid.length),
   };
 }
 

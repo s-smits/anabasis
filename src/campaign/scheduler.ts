@@ -597,7 +597,9 @@ export function practiceDue(
   const frontier = poolOf(events).frontier;
   const reserve = target === undefined ? comparisonFloor(level) : poweredFloor(level, target);
   const allowance =
-    released === 0 && promotedAt === -1 ? Infinity : Math.max(0, frontier.length - reserve - nonFrontier);
+    released === 0 && promotedAt === -1 && frontier.length < reserve
+      ? 1
+      : Math.max(0, frontier.length - reserve - nonFrontier);
   const last = events.findLastIndex(
     ({ kind, data }, at) =>
       at <= since && (kind === PROMOTED || (kind === "task.state" && data.state === "released")),

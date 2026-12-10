@@ -11,7 +11,7 @@ import { type ControlFile, DELIVERABLES } from "../kernel/answer-files.ts";
 import { GAP_FLOOR } from "../kernel/compare.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { REACH } from "./difficulty.ts";
-import { budgetLine, FAIR, type SolveBudget, TASK, ISOLATION_RULE } from "./prompt.ts";
+import { budgetLine, FAIR, ISOLATION_RULE, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
@@ -60,6 +60,7 @@ export interface Draft {
     readonly hidden: JsonValue;
   }[];
   readonly accept: readonly DraftControl[];
+  readonly baseline?: readonly DraftControl[];
   readonly reject: readonly (DraftControl & { readonly check: string })[];
 }
 
@@ -125,7 +126,7 @@ const CHECK_ITEM_SCHEMA = Type.Object({
   }),
   tools: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
-      description: "Host or `.toolchain/` binaries invoked via `runtime.tools.run`.",
+      description: "Host or `.toolchain/` binaries invoked via `runtime.tools.run` or `Bun.spawnSync`.",
     }),
   ),
 });
@@ -157,7 +158,8 @@ const OBJECTIVE_FIELDS = {
   ),
   tools: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
-      description: "Host or `.toolchain/` binaries `objective`/`scores` invokes via `runtime.tools.run`.",
+      description:
+        "Host or `.toolchain/` binaries `objective`/`scores` invokes via `runtime.tools.run` or `Bun.spawnSync`.",
     }),
   ),
 };
@@ -185,6 +187,12 @@ const DRAFT_COMMON = {
   checks: Type.Array(CHECK_ITEM_SCHEMA, { minItems: 1 }),
   evaluator: EVALUATOR_SCHEMA,
   accept_controls: Type.Array(Type.Object(CONTROL)),
+  baseline_controls: Type.Optional(
+    Type.Array(Type.Object(CONTROL), {
+      description:
+        "Valid naive/baseline answers (same task index as an example) that pass checks while scoring clearly below the specialist accept control.",
+    }),
+  ),
   reject_controls: Type.Array(
     Type.Object({ ...CONTROL, check: Type.String({ description: "Check id that must refuse it." }) }),
   ),
@@ -231,23 +239,23 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Solvers read task inputs in \`./\` (plus \`public/task.json\`, \`public/resources/\`), write deliverables in \`./\` or \`${DELIVERABLES.folder}/\` plus \`answer.json\` matching \`answer_format\`, and pass validity when every check returns \`true\`.
 - Put workspace files and datasets under \`public_input.files\` as an array of \`{ path, text | base64 | entries }\` (using \`{"from_file": "<relative path>"}\` to load files from your home) so the host seeds them in \`./\` and strips their bodies from Turn 1.
 - For deliverable domains (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.ipynb\`, \`.sqlite\`, \`.png\`), keep \`answer.json\` minimal (delivered paths or primary keys, never campaign-only registries) and vary workspace formats across tasks.
-- The host enforces \`answer_format\` JSON Schema before checks run. Reserve binary \`checks\` strictly for machine-readable outputs (canonical CSV/TSV/SQLite/JSON/data-only sheets), domain invariants (conservation/physical laws, denominators, cross-file numeric agreement within display-rounding tolerance), and real file-openability with non-empty extracted content. Leave layout, presentation formatting, narrative clarity, and source traceability to \`conventions\` and a \`judge\` criterion on reopened extracts. Execute solver-authored scripts inside \`checks\` only when the operator prompt explicitly defines a runnable-code domain. Any numeric/size bound in \`answer_format\` is a public rule and belongs in \`scope\`.
+- The host enforces \`answer_format\` JSON Schema before checks run. Reserve binary \`checks\` for machine-readable outputs (canonical CSV/TSV/SQLite/JSON/data-only sheets), domain invariants (conservation/physical laws, denominators, cross-file numeric agreement within display-rounding tolerance), and file openability with non-empty extracted content. For spreadsheets, check reopened evaluated values (recalculating live formulas when present) rather than formula syntax or cell coordinates. Leave visual layout, presentation styling, narrative clarity, and source traceability to \`conventions\` (and a \`judge\` criterion on reopened extracts when judging is enabled). Execute solver-authored scripts inside \`checks\` only when the operator prompt explicitly defines a runnable-code domain. Any numeric/size bound in \`answer_format\` is a public rule and belongs in \`scope\`.
 - Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults or recipes). Honour every computable requirement in the operator's prompt at full strength. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for natural scalar objectives). Ties leave the test.
 - Keep binary validity \`checks\` focused on structural, domain-invariant, and cross-file correctness (avoiding tight point-estimate cutoffs that saturate smooth accuracy items at \`1.0\`). Put graded accuracy, method fidelity, and diagnostic completeness in smooth \`[0, 1]\` \`code\` rubric items—never 0/1 cliffs in \`scores\`.
 - Design bounded \`[0, 1]\` \`code\` items around distinct, non-saturating quality dimensions: use steep monotone transforms (\`1 / (1 + err / scale)\` or \`exp(-err / scale)\`) calibrated to the task's natural scale for point errors so a default pipeline lands well below ceiling, and strictly proper linearly bounded scores (\`clamp(1 - mean_loss / scale, 0, 1)\`) for intervals/uncertainty so trivially wide or under-covering intervals drop sharply. Honour any operator-stated objective formula; penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
-- Generate \`publicInput\` forward from exact \`hidden\` ground truth (underlying generating parameters, held-out outcomes, or mechanical invariants)—never from your own sample estimate on the generated data—and never solve a task with a stronger model.
+- Generate \`publicInput\` forward from exact \`hidden\` ground truth (underlying generating parameters, held-out outcomes, or mechanical invariants)—never from your own sample estimate on the generated data—and never solve a task with a stronger model. ${ORACLE_GROUNDING}
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
 - Offline Bun TypeScript module running inside the OS sandbox (no network or host paths; deterministic across repeated runs). Export \`checks\` as \`{ [checkId]: (request, runtime) => boolean | { pass: boolean, detail?: string } }\` (optional \`detail\` reaches Examiner and Auditors, never Solvers/Builder), plus \`objective\` as \`(request, runtime) => number\` for a single scalar objective or \`scores\` as \`{ [itemId]: (request, runtime) => number }\` for \`code\` rubric items.
 - \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, \`files\` (\`{ path, base64, text?, entries? }\`—read binaries from \`base64\` or disk, never treating \`entries\` as a directory), and \`dir\`: a read-only directory holding \`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present.
-- Standard Node/Bun modules (\`node:fs\`, \`node:path\`, \`Bun.spawnSync\`), host Python (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`), and relocatable \`.toolchain/bin/<engine>\` executables (locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths) run directly on \`PATH\` or via \`await runtime.tools.run({ toolId, args, files, stdin })\` for declared \`tools\`. Prefer prebuilt wheels, \`uv\`, and installed open-source engines or Python parsers over compiling C/C++ from source during drafting or hand-rolling binary/ZIP parsers.
+- Standard Node/Bun modules (\`node:fs\`, \`node:path\`, \`Bun.spawnSync\`), host Python (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`), and relocatable \`.toolchain/bin/<engine>\` executables (locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths) run directly on \`PATH\` or via \`await runtime.tools.run({ toolId, args, files, stdin })\`. Declare every host or \`.toolchain/bin/\` executable your evaluator invokes (\`python3\`, \`pdftotext\`, domain engines) in \`check.tools\` / \`objective.tools\` so its binary is declared in \`host-tools.json\` and hash-pinned in the solve condition. Prefer prebuilt wheels, \`uv\`, and installed open-source engines or Python parsers over compiling C/C++ from source during drafting or hand-rolling binary/ZIP parsers.
 - Finish well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors instead of returning \`false\`/\`0\`. Use small float epsilon (\`1e-9\`) and verify properties rather than comparing against a single fixed reference answer.`,
     `## Examples, Controls & Acceptance
-- Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none) demonstrating specialist-grade multi-source complexity, one accept control per example (proving specialist resolution that decisively beats naive default baselines by \`>= ${FLOOR}\` when an objective exists), and at least one format-valid reject control per check catching subtle domain-method flaws, not only gross schema errors.
-- Acceptance invariants verified by \`draft_exam\`: controls are deterministic; every check both passes and refuses controls; empty/minimal format-valid answers fail every task; and checks bind to the task, hidden ground truth, and deliverable files.
+- Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none) demonstrating specialist-grade multi-source complexity, one specialist \`accept_controls\` entry per example, at least one format-valid \`reject_controls\` entry per check catching subtle domain-method flaws, and—whenever \`objective\` is declared—at least one valid \`baseline_controls\` entry on an example (a realistic naive/baseline solution degraded across every \`code\` rubric dimension that passes all binary checks while scoring clearly below the specialist accept control by \`>= ${FLOOR}\`, proving checks tolerate baseline work and every rubric item discriminates across any deliverable format).
+- Seven acceptance rules verified by \`draft_exam\`: (1) control determinism and expected verdicts; (2) check, objective, and declared-tool coverage; (3) minimal schema-valid answer rejection; (4) task-swap binding; (5) hidden-value sensitivity; (6) deliverable binding and file integrity; (7) \`baseline_controls\` passing validity while scoring below specialist accept controls by \`>= ${FLOOR}\` and moving \`code\` rubric items.
 - \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the independent Draft Auditor). Fix real flaws and resubmit until fault-free.`,
   ].join("\n\n");
 
@@ -280,6 +288,7 @@ function unnamed(schema: JsonValue | undefined, answer: JsonValue, path: string)
 function controlFaults(draft: Draft): string[] {
   const controls = [
     ...draft.accept.map((each) => ({ ...each, named: "an accept control", accept: true })),
+    ...(draft.baseline ?? []).map((each) => ({ ...each, named: "a baseline control", accept: true })),
     ...draft.reject.map((each) => ({ ...each, named: `a reject control for ${each.check}`, accept: false })),
   ];
   const placed = controls.flatMap(({ task, answer, named, accept }) => {
@@ -468,6 +477,15 @@ function draftedFrom(args: DraftArgs): Draft {
       answer: answer as JsonValue,
       ...keyIfDefined("files", files),
     })),
+    ...keyIfDefined(
+      "baseline",
+      args.baseline_controls?.map(({ task, answer, files }) => ({
+        task,
+        // SAFETY: as above.
+        answer: answer as JsonValue,
+        ...keyIfDefined("files", files),
+      })),
+    ),
     // SAFETY: as above.
     reject: args.reject_controls.map(({ task, answer, files, check }) => ({
       task,
@@ -505,6 +523,8 @@ export function draftOf(events: readonly LogEvent[]): Draft | null {
   const draft = asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
   return draft === null ? null : parseJsonAs<Draft>(draft);
 }
+
+export const DRAFT_NOTES_HEADING = "Notes, which refuse nothing alone:";
 
 export function drafting(
   terms: DraftingTerms,
@@ -564,9 +584,7 @@ export function drafting(
           [
             `The ${kind} does not stand. ${plural(faults.length, "fault")}:`,
             ...faults.map((fault) => `- ${fault}`),
-            ...(notes.length > 0
-              ? ["Notes, which refuse nothing alone:", ...notes.map((note) => `- ${note}`)]
-              : []),
+            ...(notes.length > 0 ? [DRAFT_NOTES_HEADING, ...notes.map((note) => `- ${note}`)] : []),
             left > 0
               ? `Mend them and put the whole ${kind} again. This session can put ${plural(left, `more ${kind}`)}.`
               : none,

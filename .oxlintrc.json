@@ -22,6 +22,12 @@
       }
     },
     {
+      "files": ["src/kernel/acceptance.ts"],
+      "rules": {
+        "ana/no-comments": "off"
+      }
+    },
+    {
       "files": ["tools/oxlint/anti-slop/**"],
       "rules": {
         "typescript/switch-exhaustiveness-check": [

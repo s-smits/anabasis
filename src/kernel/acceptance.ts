@@ -1,3 +1,15 @@
+// Comments are allowed in this file (exempt from ana/no-comments in .oxlintrc.json) so each acceptance rule stays explicit beside its code.
+// Exam acceptance rules verified before freezing a drafted exam (`readChecker`, Rules 1-7)
+// and across campaign admissions/continuity (Rules 8-9):
+//   Rule 1  Control determinism & expected verdict (`controlFault`)
+//   Rule 2  Check, objective & declared-tool coverage (`acceptance`)
+//   Rule 3  Do-nothing schema rejection (`doNothingAnswer`, `doNothingFaults`)
+//   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
+//   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
+//   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `deliverableControlNotes` -> `[deliverable:*]`)
+//   Rule 7  Baseline validity & rubric sensitivity (`baselineSensitivity`, `flatRubricNotes` -> `[baseline:*]`, `[flat:*]`, `[binary:*]`, `[unprobed:*]`)
+//   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
+//   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { Pointer } from "typebox/value";
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -37,6 +49,7 @@ export interface Control {
   readonly taskId: string;
   readonly answer: JsonValue;
   readonly refusedBy: string | null;
+  readonly baseline?: true;
   readonly files?: readonly AnswerFile[];
 }
 
@@ -86,21 +99,7 @@ interface Finding {
 interface Probe {
   readonly run: ControlAnswerRun;
   readonly task: Task;
-  readonly answer?: JsonValue;
   readonly files: readonly AnswerFile[] | undefined;
-}
-
-const JITTER_FACTOR = 1.05;
-
-function jitterNumbers(value: JsonValue): JsonValue {
-  if (isNumber(value)) {
-    if (Number.isInteger(value)) return Math.abs(value) >= 20 ? Math.round(value * JITTER_FACTOR) : value;
-    return value === 0 ? JITTER_FACTOR - 1 : value * JITTER_FACTOR;
-  }
-  if (Array.isArray(value)) return value.map(jitterNumbers);
-  const record = asRecord(value);
-  if (record === null) return value;
-  return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, jitterNumbers(item)]));
 }
 
 type SchemaHandler = (
@@ -134,6 +133,7 @@ const BY_TYPE = new Map<string, SchemaHandler>([
   ["boolean", () => false],
 ]);
 
+// Acceptance Rule 3: synthesise the minimal schema-valid answer so checks must reject empty work.
 function doNothingAnswer(
   schema: JsonValue | undefined,
   root: JsonValue | undefined = schema,
@@ -156,14 +156,26 @@ function doNothingAnswer(
   return handler === undefined ? null : handler(held, smallest);
 }
 
-function flatRubricNotes(brief: Brief, verdicts: readonly Verdict[]): Finding[] {
-  return (codeObjective(brief.objective)?.items ?? []).flatMap(({ id }) => {
-    const seen = verdicts.flatMap((verdict) => {
+// Acceptance Rule 7: flag code rubric items that stay flat (< GAP_FLOOR) or collapse to 0/1 cliffs.
+function flatRubricNotes(
+  brief: Brief,
+  verdicts: readonly Verdict[],
+  withinGroups?: readonly (readonly Verdict[])[],
+): Finding[] {
+  const valuesIn = (list: readonly Verdict[], id: string): number[] =>
+    list.flatMap((verdict) => {
       const value = scoresOf(verdict)?.[id];
       return value === undefined ? [] : [value];
     });
+  return (codeObjective(brief.objective)?.items ?? []).flatMap(({ id }) => {
+    const seen = valuesIn(verdicts, id);
     if (seen.length < 2) return [];
-    const span = Math.max(...seen) - Math.min(...seen);
+    const spans = withinGroups
+      ?.map((group) => valuesIn(group, id))
+      .filter((values) => values.length >= 2)
+      .map((values) => Math.max(...values) - Math.min(...values));
+    const span =
+      spans !== undefined && spans.length > 0 ? Math.max(...spans) : Math.max(...seen) - Math.min(...seen);
     const binaryOnly =
       seen.length >= 4 &&
       span >= GAP_FLOOR &&
@@ -186,6 +198,34 @@ interface Probed {
   readonly verdict: Verdict;
 }
 
+// Acceptance Rule 7: each passing baseline control must score strictly below its paired specialist
+// accept control by at least GAP_FLOOR on the code objective.
+function baselineSensitivity(
+  brief: Brief,
+  accepted: readonly ControlAnswerRun[],
+  baselines: readonly ControlAnswerRun[],
+): {
+  readonly faults: readonly Finding[];
+  readonly pairs: readonly { readonly specialist: ControlAnswerRun; readonly base: ControlAnswerRun }[];
+} {
+  const rule = objectiveRuleOf(brief.objective) ?? { direction: "higher" };
+  const acceptByTask = new Map(accepted.map((run) => [run.taskId, run]));
+  const pairs = baselines.flatMap((base) => {
+    const specialist = acceptByTask.get(base.taskId);
+    return specialist === undefined ? [] : [{ specialist, base }];
+  });
+  if (codeObjective(brief.objective) === undefined) return { faults: [], pairs };
+  const faults = pairs.flatMap(({ specialist, base }) => {
+    const [acceptObj, baseObj] = [objectiveOf(specialist.verdicts[0]), objectiveOf(base.verdicts[0])];
+    return when(gainOver(rule, acceptObj, baseObj) < GAP_FLOOR, {
+      key: `baseline:${base.taskId}`,
+      text: `Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: calibrate objective/scores so specialist work clearly beats baseline work.`,
+    });
+  });
+  return { faults, pairs };
+}
+
+// Acceptance Rules 4-7: task-swap, hidden-swap, deliverable-strip, baseline separation, and rubric sensitivity probes.
 async function probeReading(
   given: Read,
   runs: readonly ControlAnswerRun[],
@@ -194,7 +234,12 @@ async function probeReading(
   const rule = objectiveRuleOf(brief.objective) ?? { direction: "higher" };
   const judged = hasJudge(brief.objective);
   const accepted = runs.filter(
-    ({ refusedBy, verdicts: [first] }) => refusedBy === null && first.kind === "pass",
+    ({ refusedBy, baseline, verdicts: [first] }) =>
+      refusedBy === null && baseline !== true && first.kind === "pass",
+  );
+  const baselines = runs.filter(
+    ({ refusedBy, baseline, verdicts: [first] }) =>
+      refusedBy === null && baseline === true && first.kind === "pass",
   );
   const ownOf = ({ verdicts: [own] }: ControlAnswerRun) => own;
   const gain = (run: ControlAnswerRun, verdict: Verdict) =>
@@ -211,9 +256,9 @@ async function probeReading(
   });
   const probed = async (probes: readonly Probe[]): Promise<Probed[]> =>
     (
-      await pooled(probes, width, async ({ run, task, answer, files }) => ({
+      await pooled(probes, width, async ({ run, task, files }) => ({
         run,
-        verdict: await given.verify(task, answer === undefined ? run.answer : answer, undefined, files),
+        verdict: await given.verify(task, run.answer, undefined, files),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
   const others = (run: ControlAnswerRun, as: (other: Task) => Task | null): Probe[] =>
@@ -223,22 +268,11 @@ async function probeReading(
     });
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
-  const jitterProbes =
-    (codeObjective(brief.objective)?.items ?? []).length === 0
-      ? []
-      : accepted.flatMap((run) => {
-          const answer = jitterNumbers(run.answer);
-          if (
-            capturedJsonStringify(answer) === capturedJsonStringify(run.answer) ||
-            answerFormatFault(given.contract.answerFormat, answer) !== null
-          ) {
-            return [];
-          }
-          return [probe(run, { answer })];
-        });
 
-  const [swaps, hidden, stripped, jitter] = await Promise.all([
+  const [swaps, hidden, stripped] = await Promise.all([
+    // Rule 4: task-swap binding.
     probed(accepted.flatMap((run) => others(run, (other) => other))),
+    // Rule 5: hidden-value sensitivity.
     probed(
       tasks.every(({ hidden: one }) => one !== null)
         ? accepted.flatMap((run) =>
@@ -248,12 +282,13 @@ async function probeReading(
           )
         : [],
     ),
+    // Rule 6: deliverable binding.
     probed(filed.map((run) => probe(run, { files: NO_FILES }))),
-    probed(jitterProbes),
   ]);
 
   const byRun = Map.groupBy(swaps, ({ run }) => run);
-  const verdicts = [swaps, hidden, stripped, jitter].flat().map(({ verdict }) => verdict);
+  const { faults: baseFaults, pairs: baselinePairs } = baselineSensitivity(brief, accepted, baselines);
+  const verdicts = [swaps, hidden, stripped].flat().map(({ verdict }) => verdict);
   const faultyFindings = (groups: readonly (readonly [string, readonly Probed[]])[]): Finding[] =>
     groups.flatMap(([kind, group]) => {
       const seen = new Set<string>();
@@ -274,11 +309,16 @@ async function probeReading(
     ["task-swap", swaps],
     ["stripped-files", stripped],
   ]);
+  const probePassed = verdicts.some(({ kind }) => kind === "pass");
+  // Cross-family hidden swaps can legitimately carry a different hidden schema, so keep throws advisory.
   const hiddenFaultNotes = faultyFindings([["hidden-swap", hidden]]);
   const hiddenBlind = blind(hidden);
   return {
     faults: [
       ...probeFaults,
+      // Rule 7: baseline specialist separation.
+      ...baseFaults,
+      // Rule 4: accept control passes every other example task.
       ...accepted.flatMap((run) => {
         const own = byRun.get(run) ?? [];
         return when(own.length > 0 && own.every(({ verdict }) => verdict.kind === "pass"), {
@@ -286,10 +326,12 @@ async function probeReading(
           text: `Accept control for ${run.taskId} passed every other example task. Fix: bind checks to publicTask/hidden so another task's answer fails.`,
         });
       }),
+      // Rule 5: hidden-swap blindness (blocking on offline exams).
       ...when(!judged && hiddenBlind, {
         key: "hidden",
         text: `Swapping hidden values across examples left every accept control passing within ${FLOOR} of its objective. Fix: read request.hidden in checks or code objective, or set hidden: null if unused.`,
       }),
+      // Rule 6: deliverable blindness.
       ...when(blind(stripped), {
         key: "files",
         text: `Removing all deliverable files left every accept control passing within ${FLOOR} of its objective. Fix: verify required request.files in checks/objective, or drop deliverable files from the contract.`,
@@ -297,14 +339,22 @@ async function probeReading(
     ],
     notes: [
       ...hiddenFaultNotes,
-      ...(verdicts.some(({ kind }) => kind === "pass")
-        ? flatRubricNotes(brief, [...accepted.map(({ verdicts: [first] }) => first), ...verdicts])
-        : accepted.length === 0
-          ? []
-          : (codeObjective(brief.objective)?.items ?? []).map(({ id }) => ({
-              key: `unprobed:${id}`,
-              text: `No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Probe realistic within-tolerance variations before freezing.`,
-            }))),
+      // Rule 7: code rubric sensitivity (flat / binary / unprobed).
+      ...(probePassed
+        ? flatRubricNotes(brief, [...accepted.map(ownOf), ...baselines.map(ownOf), ...verdicts])
+        : baselinePairs.length > 0
+          ? flatRubricNotes(
+              brief,
+              baselinePairs.flatMap(({ specialist, base }) => [ownOf(specialist), ownOf(base)]),
+              baselinePairs.map(({ specialist, base }) => [ownOf(specialist), ownOf(base)]),
+            )
+          : accepted.length === 0
+            ? []
+            : (codeObjective(brief.objective)?.items ?? []).map(({ id }) => ({
+                key: `unprobed:${id}`,
+                text: `No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
+              }))),
+      // Rule 5: hidden-swap blindness (advisory on judged exams).
       ...when(judged && hiddenBlind, {
         key: "hidden",
         text: "Swapping hidden values did not move offline checks or code objective; verify hidden values are actually used by judged criteria.",
@@ -313,6 +363,7 @@ async function probeReading(
   };
 }
 
+// Acceptance Rule 3: minimal schema-valid answer must fail every example task.
 export function doNothingFaults(idle: readonly Idle[]): string[] {
   return idle.flatMap(({ taskId, verdict }) =>
     when(
@@ -322,21 +373,33 @@ export function doNothingFaults(idle: readonly Idle[]): string[] {
   );
 }
 
-function controlFault({ taskId, refusedBy, verdicts: [first, second] }: ControlAnswerRun): string | null {
-  const named = refusedBy === null ? `Accept control for ${taskId}` : `Reject control for ${taskId}`;
+// Acceptance Rule 1: each control is deterministic across two runs and matches its expected verdict.
+function controlFault({
+  taskId,
+  refusedBy,
+  baseline,
+  verdicts: [first, second],
+}: ControlAnswerRun): string | null {
+  const named =
+    baseline === true
+      ? `Baseline control for ${taskId}`
+      : refusedBy === null
+        ? `Accept control for ${taskId}`
+        : `Reject control for ${taskId}`;
   if (spelled(first) !== spelled(second)) {
     return `${named} returned ${spelled(first)} then ${spelled(second)} on identical input. Fix: remove non-determinism from the check program.`;
   }
   if (refusedBy === null) {
     return first.kind === "pass"
       ? null
-      : `${named} failed (${spelled(first)}${formatFailureDetails(first)}). Fix: repair the accept control or over-strict check.`;
+      : `${named} failed (${spelled(first)}${formatFailureDetails(first)}). Fix: repair the ${baseline === true ? "baseline" : "accept"} control or over-strict check.`;
   }
   return first.kind === "fail" && first.blocking.includes(refusedBy)
     ? null
     : `${named} was not refused by ${refusedBy} (${spelled(first)}${formatFailureDetails(first)}). Fix: make ${refusedBy} catch this violation or fix the reject control.`;
 }
 
+// Acceptance Rule 2: every check passes and refuses controls, catches its named rejects, and resolves declared tools.
 function acceptance(
   brief: Brief,
   byId: ReadonlyMap<string, Task>,
@@ -432,9 +495,10 @@ function acceptance(
   return { checks: [...checks, ...judged], faults };
 }
 
+// Acceptance Rule 6: inspect specialist accept deliverables for mechanical anomalies (corrupt archives, NaN, uncached formulas).
 function deliverableControlNotes(runs: readonly ControlAnswerRun[]): Finding[] {
-  return runs.flatMap(({ taskId, refusedBy, files = [] }) => {
-    if (refusedBy !== null) return [];
+  return runs.flatMap(({ taskId, refusedBy, baseline, files = [] }) => {
+    if (refusedBy !== null || baseline === true) return [];
     return files.flatMap((file) => {
       const issues = deliverableAnomalies(file);
       return issues.length === 0
@@ -498,6 +562,7 @@ export async function readChecker(given: Read) {
   };
 }
 
+// Acceptance Rule 8: author-decided checks, host/drafted tools, and judge items wait for operator admission.
 export function authoredFaults(checks: readonly CheckReading[], admitted: ReadonlySet<string>): string[] {
   return checks.flatMap(({ id, instrument }) => [
     ...when(
@@ -529,6 +594,7 @@ export function unadmitted(
   });
 }
 
+// Acceptance Rule 9: once frozen, a campaign refuses contract or check-program drift.
 export function frozenChecker(events: readonly LogEvent[]): Checker | null {
   const data = eventsOf(events, "contract.frozen").at(-1)?.event.data;
   return isString(data?.contract) && isString(data.checks)

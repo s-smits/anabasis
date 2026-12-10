@@ -101,6 +101,10 @@ export const draftArgs = (draft: Draft): JsonObject => ({
     hidden,
   })),
   accept_controls: draft.accept.map((control) => ({ ...control })),
+  ...keyIfDefined(
+    "baseline_controls",
+    draft.baseline?.map((control) => ({ ...control })),
+  ),
   reject_controls: draft.reject.map((control) => ({ ...control })),
   objective: {
     ...draft.objective,

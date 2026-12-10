@@ -694,52 +694,84 @@ describe("flat and binary rubric items", () => {
       "note unprobed flat-item",
     ]);
 
-    const jitterRead = await readChecker({
-      brief: { correctnessContract: "check-program/v1", objective, truthChecks: [OK_CHECK] },
-      contract: {
-        answerFormat: {
-          type: "object",
-          required: ["tag", "est"],
-          properties: { tag: { type: "string" }, est: { type: "number" } },
-        },
-        conventions: "",
-        rules: [],
-        scope: "",
-        objective,
-      },
-      verify: async (task, answer) => {
-        const rec = asRecord(answer);
-        if (rec?.tag !== task.taskId || !isNumber(rec.est) || rec.est <= 0) {
-          return { kind: "fail", blocking: ["ok"] };
-        }
-        const target = idOf(task) * 10.5;
-        const accuracy = 1 / (1 + Math.abs(rec.est - target) / 0.5);
-        const flat = 0.996;
-        return {
-          kind: "pass",
-          objective: (3 * accuracy + flat) / 4,
-          scores: { accuracy, "flat-item": flat },
-        };
-      },
-      tasks: IDS.map((id) => ({
+    const baselineRead = (baselinePayload: string, opts: { readonly baselineFirst?: boolean } = {}) => {
+      const baseControl: Control = {
+        taskId: "ex-001",
+        answer: { files: ["deliverables/out.xlsx"] },
+        files: [{ path: "deliverables/out.xlsx", base64: baselinePayload }],
+        refusedBy: null,
+        baseline: true,
+      };
+      const specialistControls: Control[] = IDS.map((id) => ({
         taskId: `ex-00${String(id)}`,
-        family: "f",
-        publicInput: { id },
-        hidden: null,
-      })),
-      controls: [
-        ...IDS.map((id) => ({
+        answer: { files: ["deliverables/out.xlsx"] },
+        files: [{ path: "deliverables/out.xlsx", base64: `ex-00${String(id)}:specialist` }],
+        refusedBy: null,
+      }));
+      return readChecker({
+        brief: { correctnessContract: "check-program/v1", objective, truthChecks: [OK_CHECK] },
+        contract: {
+          answerFormat: {
+            type: "object",
+            required: ["files"],
+            properties: { files: { type: "array", items: { type: "string" } } },
+          },
+          conventions: "",
+          rules: [],
+          scope: "",
+          objective,
+        },
+        verify: async (task, _answer, _signal, files) => {
+          const payload = files?.find(({ path }) => path === "deliverables/out.xlsx")?.base64 ?? "";
+          if (!payload.startsWith(`${task.taskId}:`)) return { kind: "fail", blocking: ["ok"] };
+          const accuracy = payload.endsWith(":specialist")
+            ? 0.92
+            : payload.endsWith(":near")
+              ? 0.915
+              : payload.endsWith(":above")
+                ? 0.96
+                : 0.45;
+          const taskOnly = 0.6 + 0.1 * idOf(task);
+          return {
+            kind: "pass",
+            objective: (3 * accuracy + taskOnly) / 4,
+            scores: { accuracy, "flat-item": taskOnly },
+          };
+        },
+        tasks: IDS.map((id) => ({
           taskId: `ex-00${String(id)}`,
-          answer: { tag: `ex-00${String(id)}`, est: id * 10.5 },
-          refusedBy: null,
+          family: "f",
+          publicInput: { id },
+          hidden: null,
         })),
-        { taskId: "ex-001", answer: { tag: "ex-001", est: -1 }, refusedBy: "ok" },
-      ],
-      found: () => true,
-      width: 2,
-    });
-    expect(jitterRead.faults).toEqual([]);
-    expect(jitterRead.notes).toEqual([matching(/^\[flat:flat-item\]/u)]);
+        controls: [
+          ...(opts.baselineFirst === true
+            ? [baseControl, ...specialistControls]
+            : [...specialistControls, baseControl]),
+          {
+            taskId: "ex-001",
+            answer: { files: ["deliverables/out.xlsx"] },
+            files: [{ path: "deliverables/out.xlsx", base64: "invalid" }],
+            refusedBy: "ok",
+          },
+        ],
+        found: () => true,
+        width: 2,
+      });
+    };
+    const distinctBase = await baselineRead("ex-001:baseline");
+    expect(distinctBase.faults).toEqual([]);
+    expect(distinctBase.notes).toEqual([matching(/^\[flat:flat-item\]/u)]);
+    const reorderedBase = await baselineRead("ex-001:baseline", { baselineFirst: true });
+    expect(reorderedBase.faults).toEqual([]);
+    expect(reorderedBase.notes).toEqual(distinctBase.notes);
+
+    const tiedBase = await baselineRead("ex-001:near");
+    expect(tiedBase.faults).toEqual([matching(/^\[baseline:ex-001\]/u)]);
+    const invertedBase = await baselineRead("ex-001:above");
+    expect(invertedBase.faults).toEqual([matching(/^\[baseline:ex-001\]/u)]);
+    const rejectedBase = await baselineRead("invalid");
+    expect(rejectedBase.faults).toEqual([matching(/^Baseline control for ex-001 failed/u)]);
 
     const hiddenThrow = await readChecker({
       brief: { correctnessContract: "check-program/v1", truthChecks: [OK_CHECK] },

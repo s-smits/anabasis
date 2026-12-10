@@ -59,6 +59,7 @@ interface PackBrief {
 
 interface PackControls {
   readonly accept: readonly { taskId: string; artifact: JsonValue; files?: ControlFile[] }[];
+  readonly baseline?: readonly { taskId: string; artifact: JsonValue; files?: ControlFile[] }[];
   readonly reject: readonly {
     taskId: string;
     artifact: JsonValue;
@@ -94,7 +95,11 @@ export function toolOnPath(bundle: string): (toolId: string) => ToolAvailability
 }
 
 export function packControls(bundle: string): Control[] {
-  const { accept, reject } = parseJsonAs<PackControls>(readFileSync(join(bundle, CONTROLS_FILE), "utf8"));
+  const {
+    accept,
+    baseline = [],
+    reject,
+  } = parseJsonAs<PackControls>(readFileSync(join(bundle, CONTROLS_FILE), "utf8"));
   const toControl = (
     taskId: string,
     answer: JsonValue,
@@ -108,6 +113,10 @@ export function packControls(bundle: string): Control[] {
   });
   return [
     ...accept.map(({ taskId, artifact, files }) => toControl(taskId, artifact, files, null)),
+    ...baseline.map(({ taskId, artifact, files }) => ({
+      ...toControl(taskId, artifact, files, null),
+      baseline: true as const,
+    })),
     ...reject.map(({ taskId, artifact, files, expectedCheckId }) =>
       toControl(taskId, artifact, files, expectedCheckId),
     ),
@@ -272,6 +281,14 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
       artifact: answer,
       ...keyIfDefined("files", files),
     })),
+    ...keyIfDefined(
+      "baseline",
+      draft.baseline?.map(({ task, answer, files }) => ({
+        taskId: exampleId(task),
+        artifact: answer,
+        ...keyIfDefined("files", files),
+      })),
+    ),
     reject: draft.reject.map(({ task, answer, files, check }) => ({
       taskId: exampleId(task),
       artifact: answer,

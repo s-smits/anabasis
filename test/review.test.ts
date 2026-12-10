@@ -970,6 +970,69 @@ describe("adversarial draft audit", () => {
     expect(crashedReplay.stillBroken).toEqual([]);
     expect(crashedReplay.verifiedFixed).toEqual([]);
     expect(crashedReplay.unverified).toHaveLength(3);
+
+    const baselineControl = {
+      taskId: "t-1",
+      answer: { span: 5, members: [{ area: 1 }] },
+      files: textFiles([
+        { path: "results.csv", text: "a,b\n0,0\n" },
+        { path: "baseline-only.txt", text: "extra" },
+      ]),
+      refusedBy: null,
+      baseline: true as const,
+    };
+    const specialistControl = {
+      taskId: "t-1",
+      answer: ANSWER,
+      files: textFiles([{ path: "results.csv", text: "a,b\n1,2\n" }]),
+      refusedBy: null,
+    };
+    const multiVerify: Verifier = async (_task, answer, _signal, files) => {
+      const span = asRecord(answer)?.span;
+      if (span === -1) return { kind: "fail", blocking: ["span"] };
+      if ((files ?? []).find((f) => f.path === "results.csv")?.text === "") {
+        return { kind: "pass", objective: 10 };
+      }
+      return { kind: "pass", objective: span === 5 ? 40 : 10 };
+    };
+    const multi = setup([
+      callTool("bash", { command: "ls -1 case/t-1/original/deliverables" }),
+      callTool("write", { path: "work/t-1/deliverables/results.csv", content: "" }),
+      verifyTask("t-1"),
+      reviewCall({
+        verdict: "defects",
+        findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "empty csv still passes" }],
+        summary: "empty csv passes",
+      }),
+    ]);
+    const multiRes = await reviewDraft(multi.reader, {
+      ...target,
+      contract: objectiveContract,
+      verify: multiVerify,
+      controls: [baselineControl, specialistControl],
+      log: multi.log,
+    });
+    expect(multiRes.verdict).toBe("defects");
+    expect(multi.sent[0]?.match(/- t-1 \(family /gu)).toHaveLength(1);
+    expect(multi.sent[0]).not.toContain("baseline-only.txt");
+    expect(multi.sent[1]).toContain("results.csv");
+    expect(multi.sent[1]).not.toContain("baseline-only.txt");
+    const replayWorstFirst = await replayDraftProbes(multiRes, {
+      contract: objectiveContract,
+      verify: fixedVerify,
+      tasks: [TASK],
+      controls: [baselineControl, specialistControl],
+      log: multi.log,
+    });
+    const replayBestFirst = await replayDraftProbes(multiRes, {
+      contract: objectiveContract,
+      verify: fixedVerify,
+      tasks: [TASK],
+      controls: [specialistControl, baselineControl],
+      log: multi.log,
+    });
+    expect(replayWorstFirst.verifiedFixed).toHaveLength(1);
+    expect(replayBestFirst.verifiedFixed).toHaveLength(1);
   });
 
   it("rebases snapshot probes onto current accept controls so untouched control updates stay fresh", async () => {

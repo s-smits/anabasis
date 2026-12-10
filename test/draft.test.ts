@@ -449,6 +449,20 @@ describe.concurrent("staging and offline reading", () => {
       ]);
     expect(soundRes.faults).toEqual([]);
     expect(measuredRes.faults).toEqual([]);
+    const gradedBase: Draft = {
+      ...MEASURED,
+      evaluator:
+        'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };\nexport const objective = (req) => req.artifact.answer.length;\n',
+      baseline: [{ task: 0, answer: { answer: "00012" } }],
+    };
+    expect((await draftReading(join(root, "read-baseline-ok"), gradedBase, 2)).faults).toEqual([]);
+    const tiedBase = await draftReading(
+      join(root, "read-baseline-tied"),
+      { ...gradedBase, baseline: [{ task: 0, answer: { answer: "12" } }] },
+      2,
+    );
+    expect(tiedBase.faults).toHaveLength(1);
+    expect(tiedBase.faults[0]).toMatch(/^\[baseline:ex-001\]/u);
     const laxFaults = laxRes.faults;
     expect(laxFaults).toHaveLength(8);
     for (const [index, facts] of [

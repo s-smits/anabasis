@@ -1,4 +1,5 @@
 rule	files	sites	status	reason
+ana/no-comments	src/kernel/acceptance.ts	33	off	Numbered acceptance-rule labels beside each check keep the exam acceptance specification explicit in one place.
 eslint/capitalized-comments	*	1654	off	Most of its sites open with an identifier, a path or a quoted value, whose case is not the comment's to change.
 eslint/complexity	*	47	off	tools/loc/source-policy.ts owns a function's size and the simplify skill measures branches on a diff; a branch count of 20 decides nothing either reads.
 eslint/default-case	*	1	off	A `default` in a switch over a union stops `typescript/switch-exhaustiveness-check` from reporting a missing case, and its one site in src/campaign/move.ts is exhaustive.

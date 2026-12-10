@@ -544,6 +544,10 @@ class WalledEnv implements ExecutionEnv {
     return await this.file("flushFile", path, [], context);
   }
 
+  async flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
+    return await this.file("flushDir", path, [], context);
+  }
+
   async renameFile(
     sourcePath: string,
     destinationPath: string,

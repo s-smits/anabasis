@@ -8,7 +8,7 @@ import {
   type ImageProcessor,
   imageLimits,
 } from "@earendil-works/pi-durable/tools";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { asError } from "../meta/runtime-values.ts";
@@ -17,10 +17,10 @@ import { type CommandSandbox, heldSeconds } from "./command.ts";
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
 type CodingTool = (typeof CODING_TOOLS)[number];
 
-let photon: Promise<ImageProcessor> | undefined;
+let processor: Promise<ImageProcessor> | undefined;
 const images: ImageProcessor = {
   prepare: async (bytes, mimeType, limits) =>
-    (await (photon ??= createNodePhotonImages())).prepare(bytes, mimeType, limits),
+    (await (processor ??= createNodePiImages())).prepare(bytes, mimeType, limits),
 };
 
 export async function prepareImage(

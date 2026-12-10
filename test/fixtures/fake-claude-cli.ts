@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 interface Sent {
   type: string;
+  priority?: string;
   request_id?: string;
   request?: { subtype?: string };
 }
@@ -48,7 +49,7 @@ function answer(line: string): void {
     if (answered === null) return;
     const response = { ...answered, request_id: message.request_id };
     process.stdout.write(`${JSON.stringify({ type: "control_response", response })}\n`);
-  } else if (message.type === "user") {
+  } else if (message.type === "user" && message.priority !== "next") {
     process.stdout.write(readFileSync(join(home, "replay.jsonl"), "utf8"));
   }
 }

@@ -56,6 +56,7 @@ export interface AgentSpec {
   readonly turns: AssistantMessage[];
   readonly most?: number | undefined;
   readonly over?: () => boolean;
+  readonly afterTools?: () => Promise<string | null | undefined>;
   readonly next?: () => Promise<string | null>;
   readonly onTurn?: (message: AssistantMessage) => void;
   readonly onTool?: (phase: "start" | "end", callId: string, tool: string) => void;
@@ -94,7 +95,6 @@ export function traceSink(log: string, of: SeatKind, id: string | (() => string)
     afterTool: (call: ToolHookCall, result: ToolExecutionResult) => {
       const started = calls.get(call.id);
       calls.delete(call.id);
-      const woke = started !== undefined && started.whose[whose(of)] !== named()[whose(of)];
       append(log, traceKind(of, "call"), {
         ...(started?.whose ?? named()),
         toolCallId: call.id,
@@ -106,7 +106,7 @@ export function traceSink(log: string, of: SeatKind, id: string | (() => string)
           ...(result.output ?? []),
           ...(result.diagnostics ?? []).map(({ message }) => ({ type: "text", text: message })),
         ]),
-        ms: started === undefined || woke ? null : performance.now() - started.at,
+        ms: started === undefined ? null : performance.now() - started.at,
       });
     },
     steer: (text: string, refused: boolean) => {
@@ -147,6 +147,16 @@ export function traceSink(log: string, of: SeatKind, id: string | (() => string)
 
 const STEER = { type: "input", whenBusy: "steer", whenIdle: "reject" } as const;
 
+function steerSender(
+  submit: (content: string) => Promise<void>,
+  record: (text: string, refused: boolean) => void,
+) {
+  return async (content: string) => {
+    const [sent] = await Promise.allSettled([submit(content)]);
+    record(content, sent?.status === "rejected");
+  };
+}
+
 export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
   const home = seat.home ?? hostScratch("claude-cli-seat-");
   const meter = seatMeter(seat.model);
@@ -154,7 +164,8 @@ export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
   const done = new AbortController();
   const shutdown = AbortSignal.any([...stops, done.signal]);
   const halt = Promise.withResolvers<void>();
-  const frame = sessionHooks(seat, halt.resolve, meter);
+  let sendSteer: ((content: string) => Promise<void>) | undefined;
+  const frame = sessionHooks(seat, halt.resolve, meter, { shutdown, steer: () => sendSteer });
   const compactions = compactionTrace(({ spent, ...event }) => {
     seat.onCompact?.();
     if (seat.trace === undefined) return;
@@ -216,12 +227,10 @@ export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
         (await tx.doc(ProviderDoc, id)).sessionId = seat.id;
       },
     });
-    seat.steer?.(async (content) => {
-      const [sent] = await Promise.allSettled([
-        conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT),
-      ]);
-      frame.steer(content, sent?.status === "rejected");
-    });
+    sendSteer = steerSender(async (content) => {
+      await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);
+    }, frame.steer);
+    seat.steer?.(sendSteer);
     if (!shutdown.aborted) {
       const input = await conversation.submit({ type: "input", content: seat.opening }, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
@@ -262,7 +271,15 @@ export async function runAgent(seat: AgentSpec): Promise<AgentRun> {
   };
 }
 
-function sessionHooks(seat: AgentSpec, halt: () => void, meter: ReturnType<typeof seatMeter>) {
+function sessionHooks(
+  seat: AgentSpec,
+  halt: () => void,
+  meter: ReturnType<typeof seatMeter>,
+  control: {
+    readonly shutdown: AbortSignal;
+    readonly steer: () => ((content: string) => Promise<void>) | undefined;
+  },
+) {
   const sink =
     seat.trace === undefined
       ? undefined
@@ -345,7 +362,17 @@ function sessionHooks(seat: AgentSpec, halt: () => void, meter: ReturnType<typeo
           }
         },
         afterTools: async (_assistant, _results, _api, context) => {
-          if (over()) await fence(context);
+          try {
+            const wake = await seat.afterTools?.();
+            if (wake !== undefined && wake !== null && !control.shutdown.aborted) {
+              await control.steer()?.(wake);
+            }
+            if (over()) await fence(context);
+          } catch (error) {
+            if (context.abortSignal?.aborted === true) throw error;
+            frame.fail(error);
+            await fence(context);
+          }
         },
         onYield: async (_message, _api, context) => {
           if (over()) return undefined;

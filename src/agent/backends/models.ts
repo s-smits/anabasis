@@ -81,15 +81,29 @@ const codexLogin: CredentialStore = {
   },
 };
 
+export const CODEX_STREAM_TIMEOUT_MS = 360_000;
+
 export function backends(options: BackendOptions): MutableModels {
   const models = createModels({ credentials: codexLogin });
   const codex: Provider = openaiCodexProvider();
+  const timed = <T extends StreamOptions | undefined>(request: T) => ({
+    ...request,
+    timeoutMs: request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS,
+  });
   models.setProvider({
     ...codex,
     stream: (model, context, request) =>
-      codexStream(model, (hooks) => codex.stream<Api>(model, context, { ...request, ...hooks }), request),
+      codexStream(
+        model,
+        (hooks) => codex.stream<Api>(model, context, { ...timed(request), ...hooks }),
+        request,
+      ),
     streamSimple: (model, context, request) =>
-      codexStream(model, (hooks) => codex.streamSimple(model, context, { ...request, ...hooks }), request),
+      codexStream(
+        model,
+        (hooks) => codex.streamSimple(model, context, { ...timed(request), ...hooks }),
+        request,
+      ),
   });
   models.setProvider(openrouter());
   for (const each of ENDPOINTS) models.setProvider(endpoint(each));

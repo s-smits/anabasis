@@ -91,30 +91,24 @@ function withinBudget(log: string, spent: AbortController): boolean {
   return false;
 }
 
-function guardAsk(
-  each: AgentTool,
-  stopped: () => string | null,
-  autoRest?: () => Promise<string | null> | undefined,
-): AgentTool {
+function guardAsk(each: AgentTool, stopped: () => string | null, onDone?: () => void): AgentTool {
   return {
     ...each,
     execute: async (args, api, context) => {
       const reason = stopped();
       if (reason !== null) return { ...text(reason), isError: true };
       const out = await each.execute(args, api, context);
-      if (out.kind !== undefined) return out;
-      const resting = autoRest?.();
-      if (resting === undefined) return out;
-      const woken = await resting;
-      const existing = out.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
-      const suffix = woken ?? "Target met. The session ends here.";
-      const merged = { ...out, output: [...existing, { type: "text" as const, text: suffix }] };
-      return woken === null ? ending(merged) : merged;
+      if (out.kind === undefined) onDone?.();
+      return out;
     },
   };
 }
 
-function finishTool(mode: Mode, said: Said, rest: Rest): AgentTool {
+function finishTool(
+  mode: Mode,
+  said: Said,
+  queueRest: (ended: "finished" | "supplied") => boolean,
+): AgentTool {
   return tool({
     name: "finish",
     description: mode.finish,
@@ -127,15 +121,15 @@ function finishTool(mode: Mode, said: Said, rest: Rest): AgentTool {
       const notes = environmentNotesOf(args.environment_notes);
       if (notes !== undefined) said.environmentNotes = notes;
       const reason = mode.supplied?.() === true ? "supplied" : "finished";
-      const woken = mode.result().held.length === 0 ? null : await rest(reason);
-      return woken === null ? ending(text("Finished.")) : text(woken);
+      const resting = mode.result().held.length > 0 && queueRest(reason);
+      return resting ? text("Finished.") : ending(text("Finished."));
     },
   });
 }
 
 async function examining(
   request: Sitting,
-  modeOf: (stop: AbortSignal, within: Clock["within"], rest: Rest) => Mode,
+  modeOf: (stop: AbortSignal, within: Clock["within"]) => Mode,
   walls: Walls | undefined,
 ): Promise<Examined> {
   let began = walls?.began ?? performance.now();
@@ -196,6 +190,7 @@ async function examining(
         ...mode.started,
       });
     let rested: Examined | null = null;
+    let pendingRest: "finished" | "supplied" | null = null;
     let drifted = false;
     const rest: Rest = async (ended) => {
       const asking = mode.ask;
@@ -224,7 +219,6 @@ async function examining(
         return null;
       }
       [current, from, began] = [next, turns.length, performance.now()];
-      askEpoch += 1;
       compacted = false;
       watchKill(next.kill);
       said.note = null;
@@ -235,14 +229,14 @@ async function examining(
       next.opened?.();
       return woken;
     };
-    const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action), rest);
+    const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action));
     if (walls !== undefined && mode.kind === "draft") {
       replaceFile(join(walls.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
     }
     start();
     request.opened?.();
     let lastCall: string | undefined;
-    let [compacted, askEpoch, turnEpoch] = [false, 0, 0];
+    let compacted = false;
     const used = (call: string) => {
       if (call !== lastCall) return "";
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
@@ -253,17 +247,25 @@ async function examining(
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
     const shell = await examinerShell(walls?.shell, mode.enters);
+    const canRest = () => !drifted && request.rest !== undefined && mode.ask !== undefined;
+    const queueRest = (ended: "finished" | "supplied") => {
+      if (!canRest()) return false;
+      pendingRest ??= ended;
+      return true;
+    };
     const stopReason = () => {
       if (rested !== null) return "The previous ask ended and the session is closing.";
-      if (turnEpoch !== askEpoch) {
-        return "The previous ask ended and the host moved to a new ask; act on the wake message above.";
+      if (pendingRest !== null) {
+        return "The previous ask ended; any further work waits for the next ask.";
       }
       return null;
     };
-    const autoRest = () => (mode.done() === "supplied" ? rest("supplied") : undefined);
+    const onDone = () => {
+      if (mode.done() === "supplied") queueRest("supplied");
+    };
     const tools = [
-      ...[...mode.tools, ...shell].map((each) => guardAsk(endingWith(each, used), stopReason, autoRest)),
-      guardAsk(finishTool(mode, said, rest), stopReason),
+      ...[...mode.tools, ...shell].map((each) => guardAsk(endingWith(each, used), stopReason, onDone)),
+      guardAsk(finishTool(mode, said, queueRest), stopReason),
     ];
     let running = 0;
     const sat = await runAgent({
@@ -284,19 +286,24 @@ async function examining(
       turns,
       over: () => {
         if (rested !== null || said.note !== null) return true;
-        if (mode.done() === "supplied" && request.rest !== undefined) return false;
+        if (mode.done() === "supplied" && canRest()) return false;
         return mode.done() !== null || turns.length - from >= current.limits.turns;
+      },
+      afterTools: async () => {
+        if (pendingRest === null) return null;
+        const reason = pendingRest;
+        pendingRest = null;
+        return await rest(reason);
       },
       next: async () => {
         if (rested !== null || said.note !== null) return null;
-        if (mode.done() === "supplied") return request.rest === undefined ? null : await rest("supplied");
+        if (mode.done() === "supplied") return canRest() ? await rest("supplied") : null;
         if (mode.done() !== null || turns.length - from >= current.limits.turns) return null;
         return mode.supplied?.() === true
           ? "Target met. Call finish (or retire_tasks if any saturated or broken tasks remain)."
           : `You have not called finish. ${mode.nudge}, or call finish.`;
       },
       onTurn: (message) => {
-        turnEpoch = askEpoch;
         mode.onTurn?.();
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id)) {
           drifted = true;

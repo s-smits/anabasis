@@ -33,7 +33,7 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import {
   type CommandSandbox,
-  type ExamWall,
+  type ExaminerSandboxPolicy,
   inExamSandbox,
   networkReach,
   networkSentence,
@@ -46,11 +46,11 @@ import { installedPrograms } from "../harness/programs.ts";
 const FROM_FILE =
   'Any JSON value may be given as { "from_file": "<path>" } relative to your home: a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), a "text" field loads raw UTF-8 text (including .json files), any other .json loads as JSON, and other files load as UTF-8 text.';
 
-export interface Wall extends ExamWall {
+export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
 }
 
-export interface Walls {
+export interface ExaminerRuntime {
   readonly shell: CommandSandbox;
   readonly pinned: readonly Engine[];
   readonly began: number;
@@ -64,22 +64,22 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   if (shell === undefined) return [];
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
-  const walls = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`} Nothing a command starts runs on after it returns. ${enters}.`;
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
-    each.name === "bash" ? { ...each, description: `${each.description}${walls}` } : each,
+    each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
 }
 
 export async function inExaminerSandbox<T>(
   { log, id }: { readonly log: string; readonly id: string },
-  wall: Wall,
-  run: (walls: Walls) => Promise<T>,
+  sandbox: ExaminerSandbox,
+  run: (runtime: ExaminerRuntime) => Promise<T>,
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep } = wall;
+  const { keep } = sandbox;
   return inExamSandbox(
-    { dirs, wall, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
+    { dirs, sandbox, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       const carry = { recursive: true, verbatimSymlinks: true } as const;

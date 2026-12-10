@@ -54,8 +54,8 @@ function assembleCodingTools(bash: AgentTool, selected: readonly CodingTool[]): 
   return tools.filter((each) => wanted.has(each.name));
 }
 
-export function codingTools(wall: CommandSandbox, selected: readonly CodingTool[]): AgentTool[] {
-  return assembleCodingTools(bashTool(wall), selected);
+export function codingTools(sandbox: CommandSandbox, selected: readonly CodingTool[]): AgentTool[] {
+  return assembleCodingTools(bashTool(sandbox), selected);
 }
 
 export function directCodingTools(selected: readonly CodingTool[], commandPrefix?: string): AgentTool[] {
@@ -76,7 +76,7 @@ function timeoutClause(
   return `\n\nThat is the whole ${String(shellMaxSeconds)} s the host allows one command.`;
 }
 
-function bashTool(wall: CommandSandbox): AgentTool {
+function bashTool(sandbox: CommandSandbox): AgentTool {
   const pi = createBashTool();
   return {
     ...pi,
@@ -84,12 +84,12 @@ function bashTool(wall: CommandSandbox): AgentTool {
       command: Type.String({ description: "Bash command to execute" }),
       timeout: Type.Optional(
         Type.Number({
-          description: `Timeout in seconds (1 to ${String(wall.limits.shellMaxSeconds)}; ${String(wall.limits.shellDefaultSeconds)} when omitted)`,
+          description: `Timeout in seconds (1 to ${String(sandbox.limits.shellMaxSeconds)}; ${String(sandbox.limits.shellDefaultSeconds)} when omitted)`,
         }),
       ),
     }),
     execute: async (args: BashToolInput, api, context) => {
-      const { asked, seconds, nearEnd } = heldSeconds(args.timeout, wall);
+      const { asked, seconds, nearEnd } = heldSeconds(args.timeout, sandbox);
       try {
         return await pi.execute({ ...args, timeout: seconds }, api, context);
       } catch (error) {
@@ -97,7 +97,7 @@ function bashTool(wall: CommandSandbox): AgentTool {
         if (!cause.message.startsWith("Command timed out after ")) throw error;
         throw new Error(
           `Command timed out after ${String(seconds)} seconds${
-            nearEnd ? NEAR_END : timeoutClause(asked, seconds, wall.limits)
+            nearEnd ? NEAR_END : timeoutClause(asked, seconds, sandbox.limits)
           }`,
           { cause: error },
         );

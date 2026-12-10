@@ -16,7 +16,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { CODING_TOOLS, codingTools, prepareImage } from "../src/tools/coding.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
-import { walledEnv } from "../src/tools/env.ts";
+import { sandboxedEnv } from "../src/tools/env.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
@@ -74,7 +74,7 @@ async function withSeat(
       toolTree: null,
       limits: { shellDefaultSeconds: 1, shellMaxSeconds: 2 },
     };
-    env = walledEnv(wall);
+    env = sandboxedEnv(wall);
     await run(wall, caller(wall, env), repo);
   } finally {
     await env?.cleanup(BACKGROUND_CONTEXT);

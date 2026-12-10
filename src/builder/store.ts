@@ -378,7 +378,11 @@ const BIN_SMOKE_ERR_RE =
   /(?:ModuleNotFoundError|ImportError|SyntaxError|Cannot find (?:module|package)|command not found|bad interpreter)/u;
 const BIN_SMOKE_CAP = 12;
 
-async function checkBinSmoke(wall: CommandSandbox, home: string, toolTree: string | null): Promise<string[]> {
+async function checkBinSmoke(
+  sandbox: CommandSandbox,
+  home: string,
+  toolTree: string | null,
+): Promise<string[]> {
   if (toolTree === null) return [];
   const binDir = join(home, HOME_TOOL_TREE, "bin");
   if (!existsSync(binDir)) return [];
@@ -398,7 +402,7 @@ async function checkBinSmoke(wall: CommandSandbox, home: string, toolTree: strin
     const rel = `./harness/.toolchain/bin/${name}`;
     try {
       const { exitCode } = await runSandboxed(
-        wall,
+        sandbox,
         `env -u PYTHONPATH ${shellQuote(rel)} --help </dev/null >/dev/null`,
         {
           onData: (data) => chunks.push(data),
@@ -425,12 +429,12 @@ async function checkBinSmoke(wall: CommandSandbox, home: string, toolTree: strin
   return issues;
 }
 
-async function checkEnvScript(wall: CommandSandbox, toolTree: string | null): Promise<string | null> {
+async function checkEnvScript(sandbox: CommandSandbox, toolTree: string | null): Promise<string | null> {
   if (toolTreeEnv(toolTree) === undefined) return null;
   const chunks: Buffer[] = [];
   const label = `harness/.toolchain/${TOOL_TREE_ENV}`;
   try {
-    await runSandboxed(wall, `source "${label}"; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
+    await runSandboxed(sandbox, `source "${label}"; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
       onData: (data) => chunks.push(data),
       timeout: 15,
       envScript: false,
@@ -449,7 +453,7 @@ async function checkEnvScript(wall: CommandSandbox, toolTree: string | null): Pr
   return `${label} returned status ${String(code)} when sourced${before === "" ? "" : `: ${before}`}.`;
 }
 
-export function checkTool(bench: Checkable, wall: CommandSandbox): AgentTool {
+export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool {
   return tool({
     name: "check_harness",
     description:
@@ -458,8 +462,8 @@ export function checkTool(bench: Checkable, wall: CommandSandbox): AgentTool {
     execute: async () =>
       await frozen(bench, async ({ dir, harness }) => {
         const [env, bins] = await Promise.all([
-          checkEnvScript(wall, harness.toolTree),
-          checkBinSmoke(wall, bench.home, harness.toolTree),
+          checkEnvScript(sandbox, harness.toolTree),
+          checkBinSmoke(sandbox, bench.home, harness.toolTree),
         ]);
         return text(checkSummary(bench, harness, dir, { env, bins }));
       }),

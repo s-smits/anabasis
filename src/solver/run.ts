@@ -26,7 +26,7 @@ import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
 import { type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools } from "../tools/coding.ts";
-import { walledEnv } from "../tools/env.ts";
+import { sandboxedEnv } from "../tools/env.ts";
 import {
   type CommandSandbox,
   type NetworkReach,
@@ -60,17 +60,17 @@ export interface SolveRequest {
   readonly kill?: AbortSignal;
 }
 
-export interface Wall {
+export interface Deadline {
   readonly signal: AbortSignal;
   readonly onTurn: () => void;
   readonly onTool: (phase: "start" | "end") => void;
   readonly silentSeconds: number;
-  readonly lower: () => void;
+  readonly stop: () => void;
 }
 
-export interface WallClock {
+export interface DeadlineClock {
   readonly now: () => number;
-  readonly after: (ms: number, fall: () => void) => () => void;
+  readonly after: (ms: number, onExpire: () => void) => () => void;
 }
 
 interface Used {
@@ -79,7 +79,7 @@ interface Used {
   readonly modelTurns: number | undefined;
 }
 
-export interface Played {
+export interface SolveRun {
   readonly crash: string | null;
   readonly broken: string | null;
   readonly harness: string | null;
@@ -144,12 +144,12 @@ function consecutiveBareWaits(log: string): number {
 
 export async function waitOut(
   log: string,
-  said: unknown,
+  cause: unknown,
   wait?: (ms: number) => Promise<void>,
   now = new Date(),
   kill?: AbortSignal,
 ): Promise<boolean> {
-  const text = errorMessage(said);
+  const text = errorMessage(cause);
   const reset = resetOf(text, now);
   const bare = reset === null && BARE_LIMIT.test(text) && !nonRetryableProvider(text);
   const bareAttempt = bare ? consecutiveBareWaits(log) : 0;
@@ -206,17 +206,17 @@ async function attemptSolve(request: SolveRequest, id: string): Promise<Ending> 
     cores: availableParallelism(),
     ...keyIfDefined("comparison", request.comparison),
   });
-  const played = await play(request, id);
-  const [ending] = await Promise.all([judge(request, id, played), played.released]);
-  append(log, "solve.finished", {
+  const run = await executeSolve(request, id);
+  const [ending] = await Promise.all([judge(request, id, run), run.released]);
+  append(request.log, "solve.finished", {
     solve: id,
     ending,
-    ...played.spent,
-    prompts: played.prompts,
-    responseModels: [...new Set(played.turns.flatMap((turn) => turn.responseModel ?? []))],
-    harness: played.harness,
-    homeBytes: played.homeBytes,
-    ...keyIfDefined("network", played.network),
+    ...run.spent,
+    prompts: run.prompts,
+    responseModels: [...new Set(run.turns.flatMap((turn) => turn.responseModel ?? []))],
+    harness: run.harness,
+    homeBytes: run.homeBytes,
+    ...keyIfDefined("network", run.network),
     seconds: (performance.now() - started) / 1000,
     load: loadavg(),
   });
@@ -233,14 +233,14 @@ const brokenHarness = (error: unknown): never => {
   throw new BrokenHarness(errorMessage(error));
 };
 
-async function play(
+async function executeSolve(
   request: SolveRequest,
   id: string,
-): Promise<Played & { readonly spent: AgentRun["spent"]; readonly released: Promise<void> }> {
+): Promise<SolveRun & { readonly spent: AgentRun["spent"]; readonly released: Promise<void> }> {
   const { limits } = request;
   const dirs = solveDirs(id);
   let env: ExecutionEnv | undefined;
-  let deadline: Wall | null = null;
+  let deadline: Deadline | null = null;
   const desk = openDesk();
   const before = treeStamp(request.harness);
   const turns: AssistantMessage[] = [];
@@ -264,11 +264,11 @@ async function play(
     const harness = await openHarness(request.harness).catch(brokenHarness);
     digest = harness.digest;
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
-    const commandWall: CommandSandbox = { base, dirs, toolTree: harness.toolTree, limits, clock };
+    const commandSandbox: CommandSandbox = { base, dirs, toolTree: harness.toolTree, limits, clock };
     const defined = await Promise.resolve()
-      .then(() => solverTools(request, harness, commandWall, desk))
+      .then(() => solverTools(request, harness, commandSandbox, desk))
       .catch(brokenHarness);
-    network = await networkReach(commandWall, {
+    network = await networkReach(commandSandbox, {
       ...keyIfDefined("comparison", request.comparison),
     });
     const docs = installedDocs(harness.toolTree);
@@ -285,12 +285,12 @@ async function play(
     });
     prompts = 1;
     clock.started = performance.now();
-    const raised = raiseWall(limits.wallSeconds);
-    deadline = raised;
+    const timer = startDeadline(limits.wallSeconds);
+    deadline = timer;
     const used = { clock, turns: () => turns.length, modelTurns: limits.modelTurns };
     const tools = defined.map((tool) => timed(tool, used));
-    env = walledEnv(commandWall);
-    const sat = await runAgent({
+    env = sandboxedEnv(commandSandbox);
+    const run = await runAgent({
       models: request.models,
       home: join(dirs.host, "model"),
       cwd: dirs.home,
@@ -305,8 +305,8 @@ async function play(
       trace: { log: request.log, of: "solve" },
       turns,
       most: limits.modelTurns,
-      onTurn: raised.onTurn,
-      onTool: raised.onTool,
+      onTurn: timer.onTurn,
+      onTool: timer.onTool,
       over: () => desk.submitted !== undefined || desk.flagged !== undefined,
       next: async () => {
         if (desk.submitted !== undefined || desk.flagged !== undefined || prompts >= limits.turns) {
@@ -315,15 +315,15 @@ async function play(
         prompts += 1;
         return NUDGE;
       },
-      stops: [raised.signal, request.kill],
+      stops: [timer.signal, request.kill],
     });
-    crash = sat.thrown;
-    spentOn = sat.spent;
+    crash = run.thrown;
+    spentOn = run.spent;
   } catch (error) {
     if (error instanceof BrokenHarness) broken = error.message;
     else crash = errorMessage(error);
   } finally {
-    deadline?.lower();
+    deadline?.stop();
     await env?.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     homeBytes = bytesUnder(dirs.home);
     if (release !== null) released = release();
@@ -348,44 +348,44 @@ async function play(
   };
 }
 
-const PROCESS_CLOCK: WallClock = {
+const PROCESS_CLOCK: DeadlineClock = {
   now: () => performance.now(),
-  after: (ms, fall) => {
-    const timer = setTimeout(fall, ms);
+  after: (ms, onExpire) => {
+    const timer = setTimeout(onExpire, ms);
     return () => clearTimeout(timer);
   },
 };
 
-export function raiseWall(seconds: number, clock: WallClock = PROCESS_CLOCK): Wall {
-  const fall = new AbortController();
-  const raised = clock.now();
-  let heard = raised;
+export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CLOCK): Deadline {
+  const controller = new AbortController();
+  const startedAt = clock.now();
+  let lastActivity = startedAt;
   let running = 0;
   let silentSeconds = 0;
   const arm = (ms: number): (() => void) =>
     clock.after(ms, () => {
-      const left = seconds * 1000 - (clock.now() - raised);
+      const left = seconds * 1000 - (clock.now() - startedAt);
       if (left > 0) {
-        lower = arm(left);
+        cancel = arm(left);
         return;
       }
-      if (running === 0) silentSeconds = (clock.now() - heard) / 1000;
-      fall.abort();
+      if (running === 0) silentSeconds = (clock.now() - lastActivity) / 1000;
+      controller.abort();
     });
-  let lower = arm(seconds * 1000);
+  let cancel = arm(seconds * 1000);
   return {
-    signal: fall.signal,
+    signal: controller.signal,
     onTurn: () => {
-      heard = clock.now();
+      lastActivity = clock.now();
     },
     onTool: (phase) => {
       running += phase === "start" ? 1 : -1;
-      heard = clock.now();
+      lastActivity = clock.now();
     },
     get silentSeconds() {
       return silentSeconds;
     },
-    lower: () => lower(),
+    stop: () => cancel(),
   };
 }
 
@@ -415,11 +415,11 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
 function solverTools(
   request: { readonly contract: Contract; readonly task: Task },
   harness: Harness,
-  wall: CommandSandbox,
+  sandbox: CommandSandbox,
   desk: Desk,
 ): AgentTool[] {
   return [
-    ...codingTools(wall, selectedCodingTools(harness.presets)),
+    ...codingTools(sandbox, selectedCodingTools(harness.presets)),
     submitTool(desk, request.contract, seededDigests(request.task.publicInput)),
   ];
 }
@@ -433,31 +433,29 @@ const cancelledEnding = (kill: AbortSignal): Ending => ({
   cancelledBy: kill.reason instanceof Cancellation ? kill.reason.cancelledBy : "caller",
 });
 
-export async function judge(request: SolveRequest, id: string, played: Played): Promise<Ending> {
+export async function judge(request: SolveRequest, id: string, run: SolveRun): Promise<Ending> {
   if (isAborted(request.kill)) return cancelledEnding(request.kill);
-  if (played.moved) {
+  if (run.moved) {
     return {
       outcome: "non-result",
       kind: "moved-files",
       reason: `${request.harness} changed during the solve`,
     };
   }
-  if (played.submitted !== undefined) {
-    const fault = answerFormatFault(request.contract.answerFormat, played.submitted);
+  if (run.submitted !== undefined) {
+    const fault = answerFormatFault(request.contract.answerFormat, run.submitted);
     const verdict =
-      fault === null
-        ? await request.verify(request.task, played.submitted, request.kill, played.files)
-        : null;
+      fault === null ? await request.verify(request.task, run.submitted, request.kill, run.files) : null;
     if (verdict?.kind === "non-result" && isAborted(request.kill)) return cancelledEnding(request.kill);
     append(request.log, "verdict", {
       solve: id,
       task: request.task.taskId,
-      answer: played.submitted,
+      answer: run.submitted,
       ...keyIfDefined(
         "files",
-        played.files === undefined
+        run.files === undefined
           ? undefined
-          : keepAnswerFiles(request.log, played.files).map((file) => ({ ...file })),
+          : keepAnswerFiles(request.log, run.files).map((file) => ({ ...file })),
       ),
       ...(verdict ?? { kind: "fail", fault }),
     });
@@ -469,14 +467,14 @@ export async function judge(request: SolveRequest, id: string, played: Played): 
     }
     return verdict?.kind === "pass" ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" };
   }
-  if (played.flagged !== undefined) return { outcome: "flagged", reason: played.flagged };
-  if (played.crash !== null) return { outcome: "non-result", kind: "sandbox-crash", reason: played.crash };
-  if (played.broken !== null) return { outcome: "fail", kind: "broken-harness", reason: played.broken };
+  if (run.flagged !== undefined) return { outcome: "flagged", reason: run.flagged };
+  if (run.crash !== null) return { outcome: "non-result", kind: "sandbox-crash", reason: run.crash };
+  if (run.broken !== null) return { outcome: "fail", kind: "broken-harness", reason: run.broken };
   return unanswered({
-    wallEnded: played.wallEnded,
-    silentSeconds: played.silentSeconds,
-    turnsEnded: played.turnsEnded,
-    last: played.turns.at(-1),
+    wallEnded: run.wallEnded,
+    silentSeconds: run.silentSeconds,
+    turnsEnded: run.turnsEnded,
+    last: run.turns.at(-1),
   });
 }
 

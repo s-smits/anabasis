@@ -25,7 +25,7 @@ import { resolveJsonPath } from "../meta/json-evidence.ts";
 import { isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
-import type { ExamWall } from "../tools/command.ts";
+import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import {
   conclusive,
   FILE,
@@ -48,14 +48,14 @@ export interface Reader {
 
 export type Ruling = "solver-fail" | "check-defect" | "unclear";
 
-interface RefereeCase {
+interface AuditCase {
   readonly solve: string;
   readonly task: Task;
   readonly contract: Contract;
   readonly checks: string;
   readonly verify: Verifier;
   readonly log: string;
-  readonly wall?: ExamWall;
+  readonly sandbox?: ExaminerSandboxPolicy;
 }
 
 export interface AuditFinding {
@@ -298,7 +298,7 @@ function priorCheckDefects(
 }
 
 function packet(given: {
-  readonly fail: RefereeCase;
+  readonly fail: AuditCase;
   readonly verdict: LoggedVerdict;
   readonly hasAccepted: boolean;
   readonly refusing: ReadonlyMap<string, Refusing>;
@@ -403,7 +403,7 @@ function refusal(
 }
 
 function rulingTool(given: {
-  readonly fail: RefereeCase;
+  readonly fail: AuditCase;
   readonly refusing: ReadonlyMap<string, Refusing>;
   readonly answered: Pick<LoggedVerdict, "answer" | "files">;
   readonly rows: readonly ProbeRow[];
@@ -580,7 +580,7 @@ export async function runWorkspaceAudit(given: {
   );
 }
 
-export async function auditRejection(reader: Reader, fail: RefereeCase): Promise<AuditFinding> {
+export async function auditRejection(reader: Reader, fail: AuditCase): Promise<AuditFinding> {
   const events = read(fail.log, TRACE_KINDS);
   const verdict = loggedVerdict(events, fail.solve, fail.log);
   if (verdict === null) {
@@ -631,7 +631,7 @@ export async function auditRejection(reader: Reader, fail: RefereeCase): Promise
             contract: fail.contract,
             targets: [target],
             singleSlot: true,
-            wall: fail.wall,
+            sandbox: fail.sandbox,
           },
           verify: async (task, answer, signal, files) =>
             replay !== null && answer === verdict.answer && files === verdict.files

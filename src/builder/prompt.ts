@@ -7,7 +7,7 @@ import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import type { Campaign, Handover, PracticeFail } from "../campaign/summary.ts";
-import { INSTALLER_TOLD, type NetworkReach } from "../tools/command.ts";
+import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 import type { Built } from "./session.ts";
 
@@ -94,11 +94,11 @@ function tried(harness: string | Error, practice: "counted" | "uncounted"): stri
   return "harness/ has no counted practice result as it stands.";
 }
 
-export const shellWalls = (network: NetworkReach): string =>
+export const sandboxNotice = (network: NetworkReach): string =>
   ` Runs in your home (harness/, practice/, opening.md, resources.json, HARNESS.md, kept/; only harness/ is frozen). ${
     network === "unreached"
       ? "No network access."
-      : `Network reachable for installs under harness/.toolchain.${INSTALLER_TOLD[network]}`
+      : `Network reachable for installs under harness/.toolchain.${INSTALLER_NOTE[network]}`
   } Write to home or $TMPDIR (never /tmp); no repository/private access; background jobs end on return.`;
 
 export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {

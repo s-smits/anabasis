@@ -31,7 +31,7 @@ import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 import { type Desk, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
 import { sandboxBase, solveDirs } from "../src/tools/command.ts";
-import { walledEnv } from "../src/tools/env.ts";
+import { sandboxedEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
 
 const PYTHON_ZIP =
@@ -373,10 +373,10 @@ describe("submit", () => {
       const repoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-submit-wall-repo-")));
       const dirs = solveDirs(`submit-wall-${crypto.randomUUID()}`);
       const release = await claimRoot(dirs.root);
-      let env: ReturnType<typeof walledEnv> | undefined;
+      let env: ReturnType<typeof sandboxedEnv> | undefined;
       try {
         const base = await sandboxBase(dirs, { repoRoot }, "submit wall test");
-        env = walledEnv({
+        env = sandboxedEnv({
           base,
           dirs,
           toolTree: null,

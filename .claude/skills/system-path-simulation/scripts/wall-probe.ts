@@ -141,7 +141,7 @@ async function answers(tree: string, battery: readonly Probe[]): Promise<Answer[
   const dirs = command.solveDirs(`wall-probe-${String(runtimeProcess.pid)}`);
   const release = await seat.claimRoot(dirs.root);
   try {
-    command.makeSeatDirs(dirs);
+    command.makeSolveDirs(dirs);
     const policy = base.solveIsolationPolicy({ repoRoot: tree, otherTrees: [] });
     if ("unsupported" in policy) throw new Error(`this host cannot wall a command: ${policy.unsupported}`);
     const wall = {

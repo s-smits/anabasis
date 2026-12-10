@@ -53,7 +53,7 @@ import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
-import { type Listed, measuredClause, type ModePrompts, shellWalls } from "./prompt.ts";
+import { type Listed, measuredClause, type ModePrompts, sandboxNotice } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
 export interface Bench extends Freezing {
@@ -787,11 +787,11 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
   });
 }
 
-export function walledTools(bench: Bench, wall: CommandSandbox, network: NetworkReach): AgentTool[] {
+export function sandboxedTools(bench: Bench, sandbox: CommandSandbox, network: NetworkReach): AgentTool[] {
   return [
-    ...codingTools(wall, CODING_TOOLS).map((each) =>
-      each.name === "bash" ? { ...each, description: `${each.description}${shellWalls(network)}` } : each,
+    ...codingTools(sandbox, CODING_TOOLS).map((each) =>
+      each.name === "bash" ? { ...each, description: `${each.description}${sandboxNotice(network)}` } : each,
     ),
-    checkTool(bench, wall),
+    checkTool(bench, sandbox),
   ];
 }

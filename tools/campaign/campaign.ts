@@ -412,10 +412,13 @@ export async function openCampaign(args: CampaignArgs) {
     setting,
     reviewers: (reader: Reader) => {
       const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
-      const wall = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
+      const sandbox = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
       return {
         referee: (solve: string, task: TaskPackage, kill: AbortSignal) =>
-          auditRejection({ ...reader, kill }, { solve, task, contract, checks, verify, log: written, wall }),
+          auditRejection(
+            { ...reader, kill },
+            { solve, task, contract, checks, verify, log: written, sandbox },
+          ),
         reviewer: priceKey(reader.model),
         pair: (task: TaskPackage, asked: Asked, kill: AbortSignal) =>
           judgePair({ ...reader, kill }, { log: written, task, contract, prompt, ...asked }),

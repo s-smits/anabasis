@@ -1,13 +1,13 @@
 import { capturedJsonStringify } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
-import { makeSeatDirs, runSandboxed, solveDirs } from "../../src/tools/command.ts";
+import { makeSolveDirs, runSandboxed, solveDirs } from "../../src/tools/command.ts";
 import { solveIsolationPolicy } from "../../src/sandbox/base.ts";
 import { claimRoot } from "../../src/sandbox/sandbox-root.ts";
 
 const [repoRoot = "", ...commands] = runtimeProcess.argv.slice(2);
 const dirs = solveDirs(`walled-commands-${String(runtimeProcess.pid)}`);
 const release = await claimRoot(dirs.root);
-makeSeatDirs(dirs);
+makeSolveDirs(dirs);
 const base = solveIsolationPolicy({ repoRoot });
 if ("unsupported" in base) throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
 const wall = { base, dirs, toolTree: null, limits: { shellDefaultSeconds: 30, shellMaxSeconds: 30 } };

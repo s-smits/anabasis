@@ -38,7 +38,7 @@ import {
   sandboxBase,
 } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
-import { walledEnv } from "../tools/env.ts";
+import { sandboxedEnv } from "../tools/env.ts";
 import { openHarness } from "../harness/open.ts";
 import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
@@ -80,7 +80,7 @@ import {
   practiceLeft,
   practiceTool,
   traceTool,
-  walledTools,
+  sandboxedTools,
 } from "./tools.ts";
 
 const BUILD_FINISHED = "build.finished";
@@ -389,7 +389,7 @@ export async function building(request: BuildRequest) {
   const campaign = request.campaign?.(bench);
   const first = openingFor(bench);
   const dirs = sessionDirs(request.log, request.id);
-  const wall: CommandSandbox = {
+  const sandbox: CommandSandbox = {
     base: {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
       policyHash: "",
@@ -403,7 +403,7 @@ export async function building(request: BuildRequest) {
     toolTree: join(dirs.home, HOME_TOOL_TREE),
     limits: request.limits,
   };
-  const tools = builderTools(bench, walledTools(bench, wall, "uv"), campaign);
+  const tools = builderTools(bench, sandboxedTools(bench, sandbox, "uv"), campaign);
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
     opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
@@ -625,7 +625,7 @@ export async function build(request: BuildRequest): Promise<Built> {
   const dirs = sessionDirs(request.log, request.id);
   const release = await claimRoot(dirs.root);
   try {
-    const wall: CommandSandbox = {
+    const sandbox: CommandSandbox = {
       base: await sandboxBase(
         dirs,
         { repoRoot: request.repoRoot, otherTrees: request.otherTrees, packRoots: request.packRoots },
@@ -635,10 +635,10 @@ export async function build(request: BuildRequest): Promise<Built> {
       toolTree: join(dirs.home, HOME_TOOL_TREE),
       limits: request.limits,
     };
-    const network = await networkReach(wall);
-    const env = walledEnv(wall);
+    const network = await networkReach(sandbox);
+    const env = sandboxedEnv(sandbox);
     try {
-      return await session(request, dirs, (bench) => walledTools(bench, wall, network), env);
+      return await session(request, dirs, (bench) => sandboxedTools(bench, sandbox, network), env);
     } finally {
       await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     }

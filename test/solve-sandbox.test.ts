@@ -18,7 +18,7 @@ import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import {
   type CommandSandbox,
-  makeSeatDirs,
+  makeSolveDirs,
   probeSandbox,
   runSandboxed,
   solveDirs,
@@ -63,7 +63,7 @@ async function inSeat(
   const dirs = solveDirs(`sandbox-${String(runtimeProcess.pid)}-${String(Date.now())}-${String(seats++)}`);
   const release = await claimRoot(dirs.root);
   try {
-    makeSeatDirs(dirs);
+    makeSolveDirs(dirs);
     const base = solveIsolationPolicy({ repoRoot, otherTrees, readAllowRoots });
     if ("unsupported" in base) throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
     const wall: CommandSandbox = {
@@ -126,7 +126,7 @@ describe("the solve isolation's policy", () => {
     const home = join(seat, "home");
     const homeTree = join(home, "harness", ".toolchain");
     mkdirSync(join(home, "harness"), { recursive: true });
-    const dirs = { root: seat, kept: join(seat, "kept"), home, temp: join(seat, "tmp") };
+    const dirs = { root: seat, staged: join(seat, "staged"), home, temp: join(seat, "tmp") };
     const allows = (toolTree: string) => commandIsolationPolicy(base, { ...dirs, toolTree }).readAllowRoots;
     expect(allows(keptTree)).toContain(join(states, "tree-abc"));
     const bundleTree = join(realpathSync(workRepo()), "bundle", ".toolchain");
@@ -298,7 +298,7 @@ describe("the wall's probe", () => {
       expect(readdirSync(sibling)).toEqual(["package.json"]);
       expect(readdirSync(bare)).toEqual([]);
       expect(readdirSync(repoRoot)).toEqual([]);
-      expect(readdirSync(wall.dirs.kept)).toEqual([]);
+      expect(readdirSync(wall.dirs.staged)).toEqual([]);
       expect(readdirSync(wall.dirs.temp)).toEqual([]);
     });
   }, 60_000);
@@ -494,7 +494,7 @@ describe("explicit readAllowRoots inside tmpdir", () => {
     const base = solveIsolationPolicy({ repoRoot: workRepo(), readAllowRoots: [allowed] });
     if ("unsupported" in base) throw new Error(base.unsupported);
     const dirs = solveDirs(`allow-tmp-${String(runtimeProcess.pid)}-${String(Date.now())}`);
-    makeSeatDirs(dirs);
+    makeSolveDirs(dirs);
     try {
       const chunks: string[] = [];
       const res = await runSandboxed(

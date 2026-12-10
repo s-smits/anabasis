@@ -44,8 +44,14 @@ import { installedPrograms } from "../harness/programs.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
 import { text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, codingTools, directCodingTools } from "../tools/coding.ts";
-import { type ExamWall, inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
-import { walledEnv } from "../tools/env.ts";
+import {
+  type ExaminerSandboxPolicy,
+  inExamSandbox,
+  networkReach,
+  networkSentence,
+  solveDirs,
+} from "../tools/command.ts";
+import { sandboxedEnv } from "../tools/env.ts";
 
 // oxlint-disable-next-line typescript/consistent-type-definitions -- type alias stays assignable to `JsonObject`
 export type ProbeSnapshot = {
@@ -573,11 +579,11 @@ export async function inAuditWorkspace<T>(
     readonly contract: Contract;
     readonly targets: readonly AuditCaseTarget[];
     readonly singleSlot: boolean;
-    readonly wall?: ExamWall | undefined;
+    readonly sandbox?: ExaminerSandboxPolicy | undefined;
   },
   run: (workspace: AuditWorkspace) => Promise<T>,
 ): Promise<T> {
-  const { id, checks, contract, targets, singleSlot, wall } = given;
+  const { id, checks, contract, targets, singleSlot, sandbox } = given;
   const resetAll = (baseDir: string) => {
     for (const target of targets) {
       resetWorkSlot(
@@ -587,16 +593,16 @@ export async function inAuditWorkspace<T>(
       );
     }
   };
-  if (wall !== undefined) {
+  if (sandbox !== undefined) {
     const dirs = solveDirs(`audit-${id}`);
     return inExamSandbox(
-      { dirs, wall, who: "an Auditor", limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 } },
+      { dirs, sandbox, who: "an Auditor", limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 } },
       async ({ shell }) => {
         stageTargets(dirs.home, checks, contract, targets, singleSlot);
         const network = await networkReach(shell);
         const engines = installedPrograms(shell.toolTree);
         const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` The exam's declared engines are installed and run by name: ${engines.join(", ")}.`} Write scratch files under your working directory or $TMPDIR (never /tmp — writes under /tmp are denied). Use bash freely to inspect, transform, or edit files under work/ (and install packages into your workspace if needed); verify_dir runs the host's immutable checker.`;
-        const env = walledEnv(shell);
+        const env = sandboxedEnv(shell);
         try {
           return await run({
             cwd: dirs.home,

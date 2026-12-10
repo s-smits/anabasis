@@ -167,7 +167,7 @@ function draftAuditGate(given: {
         auditedRules: seen.contract.rules.map(({ id }) => id),
         checksDigest: seen.checker.checks,
         log: given.log,
-        wall: {
+        sandbox: {
           repoRoot: REPO,
           otherTrees: worktreesOf(REPO),
           engines: { checks: seen.checks, tools: join(seen.bundle, ".toolchain") },

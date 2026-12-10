@@ -34,7 +34,7 @@ import { TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { taskHistory, measured } from "./record.ts";
 import { reviewsOf } from "./reviews.ts";
-import { fromHome, type Walls } from "./shell.ts";
+import { fromHome, type ExaminerRuntime } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
@@ -446,7 +446,7 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
 
 export function writing(
   request: Terms,
-  walls: Pick<Walls, "pinned"> | undefined,
+  runtime: Pick<ExaminerRuntime, "pinned"> | undefined,
   { stop = new AbortController().signal, within = (work) => work(), home }: Lent = {},
 ) {
   const { verify } = request;
@@ -522,7 +522,7 @@ export function writing(
         },
         checks: asked.checks.map(({ id }) => id),
         examples: asked.tasks.map(({ taskId }) => taskId),
-        engines: (walls?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
+        engines: (runtime?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
       };
     },
     tools: [proposeTool(desk), retireTool(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],

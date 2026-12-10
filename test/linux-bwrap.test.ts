@@ -50,7 +50,7 @@ describe("the resolver an open network needs", () => {
       readDenies: ["/run"],
       readAllowRoots: [],
       scratchRoots: [],
-      keptRoots: [],
+      stagedRoots: [],
       remounts: [],
       environment: {},
     });

@@ -412,7 +412,7 @@ describe("audit workspace staging and verify_dir file probes", () => {
         contract: CONTRACT,
         targets: [{ slot: TASK.taskId, task: TASK, answer: {}, files: [] }],
         singleSlot: true,
-        wall: { repoRoot: resolve("."), engines: { checks: engineChecks, tools: engineTools } },
+        sandbox: { repoRoot: resolve("."), engines: { checks: engineChecks, tools: engineTools } },
       },
       async (ws) => {
         const bash = ws.tools.find((t) => t.name === "bash");

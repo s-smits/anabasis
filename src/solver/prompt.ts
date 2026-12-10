@@ -10,7 +10,7 @@ import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
-import { INSTALLER_TOLD, type NetworkReach, reserveSeconds } from "../tools/command.ts";
+import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
 import type { HarnessDoc } from "../harness/programs.ts";
 
 export interface PublicTask {
@@ -26,7 +26,7 @@ interface PromptEnvelope {
   readonly environment: string;
 }
 
-export interface Told {
+export interface SolvePromptContext {
   readonly home: string;
   readonly guide: string | null;
   readonly wallSeconds: number;
@@ -43,7 +43,7 @@ export const NUDGE = "Finish the task with the available tools, then submit your
 
 const LISTED_PROGRAMS = 20;
 
-function duty({ wallSeconds, limits, resources, files, guide }: Told): string {
+function duty({ wallSeconds, limits, resources, files, guide }: SolvePromptContext): string {
   const minutes = `${String(Math.round(wallSeconds / 60))} minutes of solve time`;
   const given =
     limits.modelTurns === undefined
@@ -86,13 +86,20 @@ export function docsEnvironmentLine(docs: readonly HarnessDoc[], docsDir: string
   return `Reference docs this harness installed under $ANA_HARNESS_DOCS (${docsDir}; open on demand with read or bash): ${listedNames(docs.map(({ name }) => name))}.`;
 }
 
-function environment({ limits, programs, docs = [], docsDir, wallSeconds, network }: Told): string {
+function environment({
+  limits,
+  programs,
+  docs = [],
+  docsDir,
+  wallSeconds,
+  network,
+}: SolvePromptContext): string {
   const listed = listedPrograms(programs);
   const docsLine = docsEnvironmentLine(docs, docsDir);
   const reach =
     network === "unreached"
       ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
-      : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_TOLD[network]}`;
+      : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_NOTE[network]}`;
   return [
     "The working directory is your home directory, $HOME. Commands and the file tools can write it and $TMPDIR, both kept for the whole task; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. They can read the host's toolchains and public runtime roots, but no repository or private data.",
     `${reach} sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
@@ -120,12 +127,12 @@ export function promptEnvelope({ home, guide, addendum, environment: env }: Prom
   ].join("\n\n");
 }
 
-export function systemPrompt(told: Told): string {
+export function systemPrompt(context: SolvePromptContext): string {
   return promptEnvelope({
-    home: told.home,
-    guide: told.guide,
-    addendum: duty(told),
-    environment: environment(told),
+    home: context.home,
+    guide: context.guide,
+    addendum: duty(context),
+    environment: environment(context),
   });
 }
 
@@ -156,7 +163,7 @@ export function seedHome(
   task: PublicTask,
   resources: readonly PublicResource[],
   answerFormat: JsonValue,
-): Pick<Told, "resources" | "files"> {
+): Pick<SolvePromptContext, "resources" | "files"> {
   const root = join(home, "public");
   mkdirSync(join(root, "resources"), { recursive: true });
   writeFileSync(join(root, "task.json"), `${capturedJsonStringify(publicView(task), null, 2)}\n`, "utf8");

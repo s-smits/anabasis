@@ -14,8 +14,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { CODING_TOOLS, codingTools, selectedCodingTools } from "../src/tools/coding.ts";
-import { type CommandSandbox, makeSeatDirs, solveDirs } from "../src/tools/command.ts";
-import { walledEnv } from "../src/tools/env.ts";
+import { type CommandSandbox, makeSolveDirs, solveDirs } from "../src/tools/command.ts";
+import { sandboxedEnv } from "../src/tools/env.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { EXAMPLE, HARNESS_ACCOUNT, portableGuide, writeBare, writeStarter } from "../src/harness/starter.ts";
@@ -88,7 +88,7 @@ describe("the Starter and its worked harness", () => {
       const dirs = solveDirs(`starter-${String(runtimeProcess.pid)}-${String(Date.now())}`);
       try {
         writeHarness(example, EXAMPLE_HARNESS);
-        makeSeatDirs(dirs);
+        makeSolveDirs(dirs);
         mkdirSync(join(dirs.home, "public"), { recursive: true });
         for (const [file, value] of [
           ["public/task.json", TASK],
@@ -120,7 +120,7 @@ describe("the Starter and its worked harness", () => {
             "callId" | "env" | "output" | "outputWindow" | "retainedOutput" | "diagnostic"
           > = {
             callId: "call",
-            env: walledEnv(wall),
+            env: sandboxedEnv(wall),
             output: (chunk) => {
               chunks.push(Buffer.from(chunk).toString("utf8"));
             },

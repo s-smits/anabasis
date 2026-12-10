@@ -35,7 +35,7 @@ import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
-import { raiseWall, timed, type Wall } from "#src/solver/run.ts";
+import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
@@ -243,7 +243,7 @@ async function solve(ask: Asked) {
   const turns: AssistantMessage[] = [];
   const started = performance.now();
   clock.started = started;
-  const wall = raiseWall(ask.wallSeconds);
+  const deadline = startDeadline(ask.wallSeconds);
   const tools = defined.map((entry) =>
     timed(entry, { clock, turns: () => turns.length, modelTurns: ask.modelTurns }),
   );
@@ -260,25 +260,25 @@ async function solve(ask: Asked) {
     system: prompt,
     opening: ask.instruction,
     tools,
-    // The benchmark's container is this seat's wall; this adapter runs only inside that container.
+    // The benchmark's container is this agent's sandbox; this adapter runs only inside that container.
     env,
     trace: { log, of: "solve" },
     turns,
     most: ask.modelTurns,
     onTurn: () => {
-      wall.onTurn();
+      deadline.onTurn();
       if (turns.reduce((sum, turn) => sum + turn.usage.cost.total, 0) >= bound) budget.abort();
     },
-    onTool: wall.onTool,
+    onTool: deadline.onTool,
     over: () => said.submitted,
     next: async () => {
       if (said.submitted || prompts >= ask.prompts) return null;
       prompts += 1;
       return NUDGE;
     },
-    stops: [wall.signal, budget.signal],
+    stops: [deadline.signal, budget.signal],
   });
-  wall.lower();
+  deadline.stop();
   // Harbor's viewer and `harbor analyze` read an agent's run from `agent/trajectory.json`.
   const named = "solver" in route ? route.solver : route.model;
   const trajectory = trajectoryOf(read(log), "solve", "pi-solve", {
@@ -288,7 +288,14 @@ async function solve(ask: Asked) {
   });
   writeFileSync(join(ask.logs, "trajectory.json"), `${capturedJsonStringify(trajectory, null, 2)}\n`);
   return {
-    ending: endingOf({ crash, submitted: said.submitted, budget: budget.signal.aborted, wall, turns, ask }),
+    ending: endingOf({
+      crash,
+      submitted: said.submitted,
+      budget: budget.signal.aborted,
+      deadline,
+      turns,
+      ask,
+    }),
     crash,
     harness: harness.digest,
     model: named,
@@ -308,22 +315,26 @@ function resolved(prefix: string | undefined, programs: readonly string[]): stri
   );
 }
 
-function endingOf(played: {
+function endingOf(run: {
   crash: string | null;
   submitted: boolean;
   budget: boolean;
-  wall: Wall;
+  deadline: Deadline;
   turns: readonly AssistantMessage[];
   ask: Asked;
 }): Ending {
-  if (played.crash !== null) return "crash";
-  if (played.submitted) return "submitted";
-  if (played.budget) return "budget";
-  const turnsEnded = played.turns.length >= (played.ask.modelTurns ?? Infinity);
-  const { wall } = played;
-  const last = played.turns.at(-1);
-  return unanswered({ wallEnded: wall.signal.aborted, silentSeconds: wall.silentSeconds, turnsEnded, last })
-    .kind;
+  if (run.crash !== null) return "crash";
+  if (run.submitted) return "submitted";
+  if (run.budget) return "budget";
+  const turnsEnded = run.turns.length >= (run.ask.modelTurns ?? Infinity);
+  const { deadline } = run;
+  const last = run.turns.at(-1);
+  return unanswered({
+    wallEnded: deadline.signal.aborted,
+    silentSeconds: deadline.silentSeconds,
+    turnsEnded,
+    last,
+  }).kind;
 }
 
 if (import.meta.main) {

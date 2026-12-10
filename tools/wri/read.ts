@@ -301,7 +301,12 @@ function comparisonTriggers(log: Index): Trigger[] {
     const fixed = strings(log.events[start]?.data.tasks);
     const moved = fixed.filter((v) => !strings(last.versions).includes(v)).length;
     const seen = new Map<string, Set<string>>();
-    for (const s of scoring.filter(measured)) {
+    for (const s of scoring.filter(
+      (solve) =>
+        measured(solve) &&
+        !aside.has(solve.version) &&
+        (solve.kind !== "rejected" || log.stands.get(solve.id) === "solver-fail"),
+    )) {
       const k = `${s.version} ${s.harness}`;
       seen.set(k, (seen.get(k) ?? new Set()).add(String(s.outcome === "pass")));
     }

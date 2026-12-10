@@ -187,12 +187,23 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
       const answered = new Set<number>();
       let prev = { index: build.from, harness: build.parent };
       const rows = solves.map((s) => {
-        const call = calls.find(({ index }) => index > s.index);
+        const taskId = ids.get(s.version) ?? s.version.slice(0, 8);
+        const namesTask = (c: (typeof calls)[number]) => {
+          const tasks = asRecord(c.args)?.tasks;
+          return Array.isArray(tasks) && tasks.some((item) => item === taskId || item === s.version);
+        };
+        const call =
+          calls.find((c) => c.text.includes(s.id)) ??
+          calls.findLast((c) => c.index < s.index && namesTask(c)) ??
+          calls.find((c) => c.index > s.index && namesTask(c)) ??
+          calls.find(({ index }) => index > s.index) ??
+          calls.findLast(({ index }) => index < s.index);
         if (call !== undefined) {
           answered.add(call.index);
         }
-        const before = calls.findLast(({ index }) => index < s.index)?.index ?? build.from;
-        const edits = editsBetween(build, before, s.index);
+        const boundary = call !== undefined && call.index < s.index ? call.index : s.index;
+        const before = calls.findLast(({ index }) => index < boundary)?.index ?? build.from;
+        const edits = editsBetween(build, before, boundary);
         const state =
           s.harness === ""
             ? `state not recorded; rests on edit calls alone: ${edits}`
@@ -475,11 +486,14 @@ export function nearnessRows(events: readonly LogEvent[]): string[] {
       Array.from({ length: words.length - SHINGLE + 1 }, (_, i) => words.slice(i, i + SHINGLE).join(" ")),
     );
   };
-  const tasks = proposedTasks(events).map((t) => ({
-    id: t.taskId ?? t.version,
-    session: t.session ?? "none",
-    grams: shinglesOf(capturedJsonStringify(t.input?.publicInput ?? null)),
-  }));
+  const { states } = taskSets(events);
+  const tasks = proposedTasks(events)
+    .filter((t) => states.get(t.version) !== "refused")
+    .map((t) => ({
+      id: t.taskId ?? t.version,
+      session: t.session ?? "none",
+      grams: shinglesOf(capturedJsonStringify(t.input?.publicInput ?? null)),
+    }));
   if (tasks.length < 2) {
     return ["nearness: fewer than two proposed tasks on record"];
   }

@@ -2,6 +2,7 @@ import { differenceOf } from "#src/kernel/compare.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
 import { type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, pairsReported } from "#src/kernel/reports.ts";
+import { taskSets } from "#src/kernel/task.ts";
 import { blockingOf } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
@@ -286,10 +287,13 @@ async function embedWithCache(log: string, wanted: readonly string[], { store, l
 }
 
 function taskSection(events: readonly LogEvent[], vectorOf: (w: string) => Float32Array): string[] {
-  const tasks = proposalsOf(events).flatMap(({ version, session, family, task }) => {
-    const words = task?.publicInput === undefined ? "" : cleanTaskInput(task.publicInput);
-    return words === "" ? [] : [{ version, session, family: family ?? "none", words }];
-  });
+  const { states } = taskSets(events);
+  const tasks = proposalsOf(events)
+    .filter(({ version }) => states.get(version) !== "refused")
+    .flatMap(({ version, session, family, task }) => {
+      const words = task?.publicInput === undefined ? "" : cleanTaskInput(task.publicInput);
+      return words === "" ? [] : [{ version, session, family: family ?? "none", words }];
+    });
   if (tasks.length < 2) {
     return [`tasks: ${String(tasks.length)} proposed task on record`];
   }

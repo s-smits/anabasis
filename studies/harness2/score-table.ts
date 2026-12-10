@@ -34,7 +34,11 @@ const cuts = (record: JsonObject | undefined): number => (Array.isArray(record?.
 
 const uncutOf = (tasks: readonly string[], records: readonly JsonObject[]): string[] =>
   fair(tasks).filter(
-    (task) => !records.some((record) => record.task === task && (record.cut === null || cuts(record) > 0)),
+    (task) =>
+      !records.some(
+        (record) =>
+          record.task === task && record.delivered !== false && (record.cut === null || cuts(record) > 0),
+      ),
   );
 
 const indexRecords = (records: readonly JsonObject[]) =>
@@ -44,7 +48,9 @@ const armTag = (arm: string, held: readonly JsonObject[]): string => {
   const runtimes = [...new Set(held.map(conditionOf))].toSorted();
   const buildOfValue = field(held[0]?.build, "of");
   const tier = solverTierOf({ arm, buildOf: isString(buildOfValue) ? buildOfValue : null });
-  const cutTasks = held.filter((row) => row.cut === null || cuts(row) > 0).length;
+  const cutTasks = held.filter(
+    (row) => row.delivered !== false && (row.cut === null || cuts(row) > 0),
+  ).length;
   const peekTasks = held.filter((row) => Array.isArray(row.peeked) && row.peeked.length > 0).length;
   const undelivered = held.filter((row) => row.delivered === false).length;
   return [
@@ -165,7 +171,10 @@ export function table(out: string, named: string | undefined, shown: readonly st
       const row = byKey.get(`${arm}\0${task}`);
       const peeked = Array.isArray(row?.peeked) && row.peeked.length > 0 ? " PEEKED" : "";
       const cut = cuts(row) > 0 ? ` CUT ${String(cuts(row))}` : "";
-      return row === undefined ? [] : [`${arm} ${text(row.points)}/${text(row.total)}${peeked}${cut}`];
+      const undelivered = row?.delivered === false ? " UNDELIVERED" : "";
+      return row === undefined
+        ? []
+        : [`${arm} ${text(row.points)}/${text(row.total)}${peeked}${cut}${undelivered}`];
     });
     if (cells.length > 0) console.log(`${task}: ${cells.join(", ")}`);
   }

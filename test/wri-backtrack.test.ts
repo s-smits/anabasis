@@ -218,4 +218,30 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
     expect(expandedSection).not.toContain("after v0.9.1");
     expect(expandedSection).not.toContain("buffer-fresh");
   });
+
+  it("excludes zero-work environment crashes and aligns judged vs code-only lanes under the same solver setting", () => {
+    const target = makeRun("buffer-fresh-gpt-r2", {
+      releaseTag: "v0.15.0",
+      releaseLabel: "after v0.15.0",
+      setting: "openai-codex/gpt-6.2-sol/xhigh 30m 50t 20x2 judged(gpt-6.2-sol)",
+    });
+    const crashed = makeRun("buffer-fresh-gpt-crash", {
+      releaseTag: "v0.15.0",
+      releaseLabel: "after v0.15.0",
+      setting: "openai-codex/gpt-6.2-sol/xhigh 30m 50t 20x2 judged(gpt-6.2-sol)",
+      activeHours: 0,
+      dollars: 0,
+      compared: 0,
+      promotions: 0,
+      ending: "environment",
+    });
+    const priorCodeOnly = makeRun("buffer-fresh-gpt-prior", {
+      releaseTag: "v0.14.0",
+      releaseLabel: "after v0.14.0",
+      setting: "openai-codex/gpt-6.2-sol/xhigh 30m 50t 20x2",
+    });
+    const report = buildBacktrack([target], [crashed, priorCodeOnly], new Map(), new Map());
+    expect(report.expanded.map(({ run }) => run.name)).toEqual(["buffer-fresh-gpt-prior"]);
+    expect(report.otherSettingCount).toBe(0);
+  });
 });

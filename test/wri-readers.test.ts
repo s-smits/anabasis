@@ -25,7 +25,7 @@ import { hashJsonValue, requireJsonValue } from "../src/meta/stable-json.ts";
 import { hasWholeToken } from "../src/meta/text.ts";
 import { solvesIn } from "../src/kernel/solves.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { aimRows } from "../tools/wri/tasks.ts";
+import { aimRows, nearnessRows, practiceRows } from "../tools/wri/tasks.ts";
 import {
   catalogueText,
   findingsLedger,
@@ -40,7 +40,7 @@ import {
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/signals.ts";
 import { deliverableRows } from "../tools/wri/rejections.ts";
-import { READERS } from "../tools/wri/derive.ts";
+import { READERS, readerOutput, readersFor, sourceOf } from "../tools/wri/derive.ts";
 import { epochSpendLines, executionRows, transferRows } from "../tools/wri/climb.ts";
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { gamingRows, portabilityRows } from "../tools/wri/names.ts";
@@ -2310,5 +2310,164 @@ describe("the hours between two events", () => {
     const exec = executionRows(indexOf(logEvents)).join("\n");
     expect(exec).toContain("turns med 4 (valid 4)/");
     expect(exec).toContain("$0.20/solve");
+  });
+
+  it("filters check-defect FLIPS and refused nearness versions, counts open untried compares, attributes async practice turns, and reads snapshot source receipts", async () => {
+    const t0 = "2026-12-10T10:00:00.000Z";
+    const t1 = "2026-12-10T10:01:00.000Z";
+    const [vRefused, vHeld, vPrac, hOld, hFresh] = [
+      "1".repeat(64),
+      "2".repeat(64),
+      "3".repeat(64),
+      "a".repeat(64),
+      "b".repeat(64),
+    ];
+    const pracCond = { ...conditionOf(vPrac, hOld), side: "test" as const };
+    const testCond = { ...conditionOf(vHeld, hOld), side: "test" as const };
+    const [pracId, testId] = [conditionId(pracCond), conditionId(testCond)];
+    const sampleEvents: LogEvent[] = [
+      {
+        at: t0,
+        kind: "task.proposed",
+        data: {
+          version: vRefused,
+          taskId: "x-1-001",
+          session: "x-1",
+          task: { publicInput: { text: "unique alpha beta gamma delta epsilon zeta" } },
+        },
+      },
+      { at: t0, kind: "task.gate", data: { version: vRefused, gate: 1, outcome: "refused" } },
+      { at: t0, kind: "task.state", data: { version: vRefused, state: "refused" } },
+      {
+        at: t0,
+        kind: "task.proposed",
+        data: {
+          version: vHeld,
+          taskId: "x-1-002",
+          session: "x-1",
+          task: { publicInput: { text: "unique alpha beta gamma delta epsilon zeta" } },
+        },
+      },
+      { at: t0, kind: "task.gate", data: { version: vHeld, gate: 1, outcome: "passed" } },
+      { at: t0, kind: "task.state", data: { version: vHeld, state: "held" } },
+      {
+        at: t0,
+        kind: "task.proposed",
+        data: {
+          version: vPrac,
+          taskId: "x-1-003",
+          session: "x-1",
+          task: { publicInput: { text: "completely separate practice prompt words here" } },
+        },
+      },
+      { at: t0, kind: "task.gate", data: { version: vPrac, gate: 1, outcome: "passed" } },
+      { at: t0, kind: "task.state", data: { version: vPrac, state: "released" } },
+      { at: t0, kind: "build.started", data: { session: "b-1", parent: hOld } },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 3,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Queued practice in background.",
+        },
+      },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: pracId, condition: requireJsonValue(pracCond) } },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-1", condition: pracId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t1,
+        kind: "solve.finished",
+        data: { solve: "p-1", outcome: "pass", seconds: 10, turns: 2, billed: 0.1 },
+      },
+      { at: t1, kind: CONDITION_RECORDED, data: { id: testId, condition: requireJsonValue(testCond) } },
+      { at: t1, kind: "build.checkpoint", data: { session: "b-1", harness: hFresh } },
+      {
+        at: t1,
+        kind: "comparison.started",
+        data: { session: "g-1", old: hOld, fresh: hFresh, starter: hOld, tasks: [vHeld] },
+      },
+      {
+        at: t1,
+        kind: "solve.started",
+        data: {
+          solve: "s-1",
+          comparison: "g-1",
+          condition: testId,
+          task: "x-1-002",
+          limits: { wallSeconds: 60 },
+        },
+      },
+      {
+        at: t1,
+        kind: "solve.finished",
+        data: { solve: "s-1", outcome: "pass", seconds: 5, turns: 2, billed: 0.1 },
+      },
+      {
+        at: t1,
+        kind: "solve.started",
+        data: {
+          solve: "s-2",
+          comparison: "g-1",
+          condition: testId,
+          task: "x-1-002",
+          limits: { wallSeconds: 60 },
+        },
+      },
+      {
+        at: t1,
+        kind: "solve.finished",
+        data: { solve: "s-2", outcome: "fail", kind: "rejected", seconds: 5, turns: 2, billed: 0.1 },
+      },
+      { at: t1, kind: "referee.finding", data: { solve: "s-2", ruling: "check-defect", check: "c1" } },
+      {
+        at: t1,
+        kind: "comparison.reported",
+        data: { session: "g-1", old: hOld, fresh: hFresh, starter: hOld, versions: [vHeld], aside: [] },
+      },
+      {
+        at: t1,
+        kind: "comparison.started",
+        data: { session: "g-2", old: hOld, fresh: "c".repeat(64), starter: hOld, tasks: [vHeld] },
+      },
+    ];
+    expect(nearnessRows(sampleEvents).join("\n")).not.toContain("x-1-001");
+    expect(practiceRows(sampleEvents).join("\n")).toContain("b-1\t3\tp-1\tx-1-003");
+    expect(overview(sampleEvents).triggers.filter(({ name }) => name === "FLIPS")).toEqual([]);
+    expect(gamingRows(sampleEvents).join("\n")).toContain("untried compares 2");
+
+    const snap = mkdtempSync(join(tmpdir(), "ana-wri-source-snap-"));
+    try {
+      const logPath = join(snap, "log.jsonl");
+      writeFileSync(logPath, "");
+      writeFileSync(
+        join(snap, "launch-run-1.json"),
+        JSON.stringify({
+          at: t0,
+          pid: 1,
+          flags: ["--name", "snap-run"],
+          envFile: null,
+          commit: "deadbeef1234",
+          dirty: false,
+          load: 0.5,
+          cores: 4,
+        }),
+      );
+      const sourceReader = readersFor(true).find(({ name }) => name === "source");
+      expect(sourceReader).toBeDefined();
+      if (sourceReader !== undefined) {
+        const out = await readerOutput(sourceReader, sourceOf(logPath, snap));
+        expect(out.ok).toBe(true);
+        expect(out.text).toContain("deadbeef");
+        expect(out.text).not.toContain("not read:");
+      }
+    } finally {
+      rmSync(snap, { recursive: true, force: true });
+    }
   });
 });

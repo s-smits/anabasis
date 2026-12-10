@@ -542,9 +542,25 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(decodeOutput(treeDry.stdout)).toMatch(/1 installed programs: \S+\/bin\/mark/u);
     expect((await openHarness(join(tree, "harness"))).digest).toBe(made.child);
     expect(existsSync(join(tree, "CLAUDE.md"))).toBe(false);
-    expect(
-      parseJsonAs<{ harness: string; mode: string }>(readFileSync(join(tree, "export.json"), "utf8")),
-    ).toMatchObject({ harness: made.child, mode: "pi" });
+    const exported = parseJsonAs<{ harness: string; mode: string; toolchainDigest: string }>(
+      readFileSync(join(tree, "export.json"), "utf8"),
+    );
+    expect(exported).toMatchObject({ harness: made.child, mode: "pi" });
+    expect(exported.toolchainDigest).toMatch(/^[0-9a-f]{64}$/u);
+    const progDry = score(
+      "--arm",
+      `pi:${made.log}`,
+      "--harness",
+      `programs-of:${made.child}`,
+      "--name",
+      "pi-programs",
+      "--dry-run",
+    );
+    expect(progDry.exitCode).toBe(0);
+    const progExport = parseJsonAs<{ toolchainDigest: string }>(
+      readFileSync(join(out, "trees", "pi-programs", "export.json"), "utf8"),
+    );
+    expect(progExport.toolchainDigest).toBe(exported.toolchainDigest);
     const elsewhere = ["--arm", `pi:${join(place, "no-campaign")}`, "--name", "pi-tooled"];
     expect(score(...elsewhere, "--dry-run").exitCode).toBe(0);
     renameSync(`${tree}.build.json`, `${tree}.build.kept`);
@@ -884,6 +900,8 @@ describe("the arms table over a store of judged records", () => {
       criteriaPassed: 2,
       criteriaTotal: 2,
       build: { of: "base", usd: 0 },
+      delivered: false,
+      cut: null,
     });
     const score = new URL("../studies/harness2/score.ts", import.meta.url).pathname;
     const printed = decodeOutput(
@@ -897,7 +915,9 @@ describe("the arms table over a store of judged records", () => {
     expect(line("far")).toContain("[claude-code, builtSolver]");
     expect(line("blind")).toContain("score 20/20 (100.0%) criteria ?/? ");
     expect(line("base-pi")).toContain("score 20/20 (100.0%) criteria 7/8 ");
-    expect(line("base-pi")).toContain("[pi-durable, bareSolver]");
+    expect(line("base-pi")).toContain("[pi-durable, bareSolver, undelivered 1]");
+    expect(printed).toContain("fair uncut 1\n");
+    expect(printed).toContain("base-pi 10/10 UNDELIVERED");
   });
 
   it("reads one arm's rollouts as a spread over the fair uncut tasks every one scored, the worst task first", () => {

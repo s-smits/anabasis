@@ -1,3 +1,4 @@
+import { openingOf } from "#src/campaign/opening.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { UNAME_PLACES } from "#src/harness/place.ts";
 import { promoted } from "#src/kernel/reports.ts";
@@ -44,6 +45,7 @@ export interface Plan {
   readonly wait: boolean;
   readonly baseline: "base" | "starter";
   readonly judged: string;
+  readonly solveFlags?: string;
 }
 
 export type SolverTier = "bareSolver" | "baseStarter" | "builtSolver";
@@ -216,8 +218,9 @@ export function stepsOf(plan: Plan): Step[] {
   const stage = `"\${TMPDIR:-/tmp}"/${quoted(`ana-outside-read-${label}`)}`;
   const on = (says: string, script: string): Step => ({ says, command: shellOn(runner, script) });
   const piped = (host: Host | undefined, script: string) => shellOn(host, script).map(quoted).join(" ");
-  const reference = `${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${plan.judged}`;
-  const bare = `${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${plan.judged}`;
+  const solveFlags = plan.solveFlags ?? "";
+  const reference = `${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${solveFlags}${plan.judged}`;
+  const bare = `${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${solveFlags}${plan.judged}`;
   const idle = `${sitting} status | head -n 1 | grep -qx idle`;
   const rolled = `${plan.store}/rolled-${label}.log`;
   const exported: Step[] = [
@@ -392,10 +395,14 @@ async function planOf(
   if (baseline !== "base" && baseline !== "starter") throw new Misused("--baseline takes base or starter");
   const { env } = runtimeProcess;
   const settings = settingsOf(run, env, values.bench);
-  const harness =
-    values.harness ??
-    promoted(logEvents((await (await import("./snapshots.ts")).readAcross(run, "record")).path));
+  const events = logEvents((await (await import("./snapshots.ts")).readAcross(run, "record")).path);
+  const harness = values.harness ?? promoted(events);
   if (harness === null) throw new Error(`${run} has promoted no harness: there is nothing to read outside`);
+  const solver = openingOf(events)?.solver ?? null;
+  const nonClaudeSolver = solver !== null && !solver.model.startsWith("claude/");
+  const solveFlags = nonClaudeSolver
+    ? ` --solver ${quoted(solver.model)} --effort ${quoted(solver.effort)}`
+    : "";
   const label = values.as ?? defaultBenchLabel(harness);
   if (!isSafePathSegment(label)) throw new Misused();
   const said = await runTextOrThrow(shellOn(settings.runner, probed(settings)));
@@ -430,13 +437,18 @@ async function planOf(
   }
   const { logins, why } =
     values.login === undefined
-      ? await (async () => {
-          const [{ roomFor }, { allowedLogins, asGathered, liveEverywhere }] = await Promise.all([
-            import("./keep.ts"),
-            import("./logins.ts"),
-          ]);
-          return await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()));
-        })()
+      ? nonClaudeSolver
+        ? await (async () => {
+            const { allowedLogins } = await import("./logins.ts");
+            return { logins: [allowedLogins(env)[0] ?? "codex"], why: "" };
+          })()
+        : await (async () => {
+            const [{ roomFor }, { allowedLogins, asGathered, liveEverywhere }] = await Promise.all([
+              import("./keep.ts"),
+              import("./logins.ts"),
+            ]);
+            return await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()));
+          })()
       : { logins: [values.login], why: "" };
   const [login] = logins;
   if (login === undefined) {
@@ -456,6 +468,7 @@ async function planOf(
     wait: values.wait,
     baseline,
     judged: values["judge-effort"] === undefined ? "" : ` --judge-effort ${quoted(values["judge-effort"])}`,
+    ...(solveFlags === "" ? {} : { solveFlags }),
   };
 }
 

@@ -24,8 +24,8 @@ import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { degradationLines } from "#tools/runs/alerts.ts";
 import { hostOf } from "#tools/runs/manage.ts";
-import { receipts } from "#tools/runs/receipt.ts";
-import { atCommit, CLI, logEvents, readNamed } from "#tools/runs/registry.ts";
+import { receipts, sources } from "#tools/runs/receipt.ts";
+import { atCommit, logEvents } from "#tools/runs/registry.ts";
 import { callRows, climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
 import { draftRows } from "./drafted.ts";
@@ -55,7 +55,6 @@ interface Source {
 interface About {
   readonly name: string;
   readonly answers: string;
-  readonly named?: boolean;
   readonly embeds?: boolean;
 }
 
@@ -155,12 +154,11 @@ export const READERS: readonly Reader[] = [
     "promotions, whether each was confirmed, and the comparisons between them",
     ({ log, events }) => [climbText([{ name: campaignName(log), events }])],
   ),
-  {
-    name: "source",
-    answers: "each launch's commit, whether clean, load, Python, and the flags that differ between launches",
-    named: true,
-    args: (log) => [CLI, "source", campaignName(log)],
-  },
+  inProc(
+    "source",
+    "each launch's commit, whether clean, load, Python, and the flags that differ between launches",
+    ({ log, repo }) => sources(log, repo, []),
+  ),
   {
     name: "replay",
     answers: "each reading again under this tree's promotion rule, with and without the bill",
@@ -314,23 +312,6 @@ export async function readerOutput(
   source: Source,
   timeout = READER_MS,
 ): Promise<{ text: string; ok: boolean; cut: boolean; size: number }> {
-  if (reader.named === true) {
-    const name = campaignName(source.log);
-    let found: string | null = null;
-    try {
-      found = readNamed(name, source.repo).path;
-    } catch {
-      // missing or duplicate name leaves `found` null
-    }
-    if (found !== source.log) {
-      return {
-        text: `not read: ${reader.name} finds a campaign by its name, and ${name} names ${found ?? "no one campaign here"}, not ${source.log}\n`,
-        ok: true,
-        cut: false,
-        size: Bun.file(source.log).size,
-      };
-    }
-  }
   if ("args" in reader) {
     const env: Record<string, string> = { ANA_HOP: "1" };
     for (const key of ENV_KEYS) {

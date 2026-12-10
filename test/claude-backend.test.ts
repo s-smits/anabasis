@@ -436,7 +436,39 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
       parent_tool_use_id: null,
       message: { model: "<synthetic>", content: [{ type: "text", text: "ignore" }], usage: {} },
     });
-    const compacted = sandbox({}, "claude", TEXT, (raw) => `${compact}\n${synth}\n${raw}`);
+    const internalTool = [
+      JSON.stringify({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          model: "claude-haiku-4-5-20251001",
+          content: [{ type: "tool_use", id: "toolu_internal", name: "WebSearch", input: { q: "x" } }],
+          usage: {
+            input_tokens: 5,
+            cache_creation_input_tokens: 100,
+            cache_read_input_tokens: 2,
+            output_tokens: 12,
+            cache_creation: { ephemeral_1h_input_tokens: 100 },
+          },
+        },
+      }),
+      JSON.stringify({
+        type: "stream_event",
+        event: {
+          type: "message_delta",
+          delta: { stop_reason: "tool_use" },
+          usage: {
+            input_tokens: 5,
+            cache_creation_input_tokens: 100,
+            cache_read_input_tokens: 2,
+            output_tokens: 12,
+            output_tokens_details: { thinking_tokens: 4 },
+          },
+        },
+      }),
+      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+    ].join("\n");
+    const compacted = sandbox({}, "claude", TEXT, (raw) => `${compact}\n${synth}\n${internalTool}\n${raw}`);
     try {
       const out = await compacted.turn([OPENING]);
       expect(out.stopReason).toBe("stop");
@@ -444,6 +476,14 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
         expect.objectContaining({ type: CLAUDE_COMPACTED, details: { tokensBefore: 180_000, seconds: 2.5 } }),
       ]);
       expect(out.content.some((part) => part.type === "text" && part.text.includes("ignore"))).toBe(false);
+      expect(out.usage).toMatchObject({
+        input: 15,
+        output: 59,
+        cacheRead: 2,
+        cacheWrite: 10_188,
+        cacheWrite1h: 10_188,
+        reasoning: 43,
+      });
     } finally {
       compacted.shutdown.abort();
     }

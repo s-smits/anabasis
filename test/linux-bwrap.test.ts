@@ -41,6 +41,38 @@ describe("Linux bubblewrap support", () => {
     expect(rewritten.mechanismDigest).not.toBe(first.mechanismDigest);
     expect(readFileSync(log, "utf8")).toBe("ran\nran\n");
   });
+
+  it("classifies unknown option, user-namespace, and generic bwrap canary refusals", () => {
+    const cases: readonly (readonly [string, string, string, string])[] = [
+      [
+        "unknown-opt",
+        'if [ "$1" = "--version" ]; then echo "bubblewrap 0.7.0"; exit 0; fi\necho "bwrap: Unknown option --clearenv" >&2\nexit 1\n',
+        "--clearenv",
+        "installed bubblewrap 0.7.0",
+      ],
+      [
+        "userns",
+        'echo "bwrap: No permissions to create a new namespace" >&2\nexit 1\n',
+        "unprivileged user namespace",
+        "user namespaces disabled",
+      ],
+      [
+        "generic",
+        'echo "bwrap: setting up uid map failed" >&2\nexit 1\n',
+        "refused its baseline policy",
+        "setting up uid map failed",
+      ],
+    ];
+    for (const [name, body, wantA, wantB] of cases) {
+      const bwrap = join(root, `bwrap-${name}`);
+      writeFileSync(bwrap, `#!/bin/sh\n${body}`);
+      chmodSync(bwrap, 0o755);
+      const res = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrap, outerSandboxed: false });
+      expect(res.ok).toBe(false);
+      expect(res.reason).toContain(wantA);
+      expect(res.reason).toContain(wantB);
+    }
+  });
 });
 
 describe("the resolver an open network needs", () => {

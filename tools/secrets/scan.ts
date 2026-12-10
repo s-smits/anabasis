@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
 import { hostTool } from "../../src/meta/host-tool.ts";
+import { keyIfDefined } from "../../src/meta/optional-key.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
 import { type SecretHit, WAIVER, scanText } from "./rules.ts";
@@ -13,19 +14,20 @@ interface ScanResult {
   refusedPaths: string[];
 }
 
-const git = (args: string[]): string =>
+const git = (args: string[], cwd?: string): string =>
   runTextSyncOrThrow([hostTool("git"), "-c", "core.quotePath=false", ...args], {
+    ...keyIfDefined("cwd", cwd),
     maxBuffer: CAPTURE_MAX_BYTES,
   });
 
 export const refusedPath = (path: string): boolean => ENV_FILE.test(path) && !ENV_TEMPLATE.test(path);
 const scannable = (path: string): boolean => !SKIP_CONTENT.some((skip) => skip.test(path));
 
-export function scanAdded(range: readonly string[]): ScanResult {
-  const refusedPaths = git(["diff", ...range, "--name-only", "--diff-filter=ACMR"])
+export function scanAdded(range: readonly string[], cwd?: string): ScanResult {
+  const refusedPaths = git(["diff", ...range, "--name-only", "--diff-filter=ACMR"], cwd)
     .split("\n")
     .filter((path) => path !== "" && refusedPath(path));
-  const diff = git(["diff", ...range, "--unified=0", "--no-color", "--diff-filter=ACMR"]);
+  const diff = git(["diff", ...range, "--unified=0", "--no-color", "--diff-filter=ACMR"], cwd);
   const hits: SecretHit[] = [];
   let path = "";
   let line = 0;

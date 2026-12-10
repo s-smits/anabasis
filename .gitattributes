@@ -1,2 +1,3 @@
 tools/oxlint/not-slop.tsv merge=union
-.claude/skills/mutation-testing/answered-survivors.tsv merge=union
+.claude/skills/test-code-alignment/answered-survivors.tsv merge=union
+.claude/skills/test-code-alignment/answered-reach.tsv merge=union

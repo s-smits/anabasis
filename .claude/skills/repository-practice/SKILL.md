@@ -31,4 +31,4 @@ bun tools/loc/source-policy.ts
 
 ## Related skills
 
-- [stack-pr](../stack-pr/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [run-management](../run-management/SKILL.md)
+- [stack-pr](../stack-pr/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [test-code-alignment](../test-code-alignment/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [run-management](../run-management/SKILL.md)

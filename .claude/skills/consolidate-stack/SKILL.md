@@ -57,4 +57,4 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
 
 ## Related skills
 
-- [stack-pr](../stack-pr/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md)
+- [stack-pr](../stack-pr/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [test-code-alignment](../test-code-alignment/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md)

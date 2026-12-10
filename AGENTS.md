@@ -7,7 +7,7 @@ Repository invariants and map; read the owning skill before editing or answering
 | Agents, prompts, sandbox, starter | `design-and-seats` (§1–3) | `system-path-simulation`, `system-audit` | `seat-view.ts`, sandbox tests |
 | Campaign loop, admission, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `run-improvement-campaign`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
 | Comparisons, scoring, sampling, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner`, `comparison-review` | `promotion-tuner` replay |
-| Commits, PRs, checks, claims, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `commit-r`, `mutation-testing`, `codex-gpt-swarm` | `bun run gate`, `preflight.ts` |
+| Commits, PRs, checks, claims, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `commit-r`, `test-code-alignment`, `codex-gpt-swarm` | `bun run gate`, `preflight.ts` |
 
 Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Metrics: `docs/plan.md`; model families: `docs/model-families.md`; v1: `docs/v1.md`, `docs/transfer.md`, `studies/`; nudges: `tools/runtime/moments.ts`.
 

@@ -14,7 +14,7 @@ policy, and test design; changes that do not touch code may skip it.
 - Dependencies run strictly one way so production code remains self-contained without auxiliary
   tooling. Production comprises `src/`, `vendor/`, `packages/`, and `tools/` outside `tools/wri/`
   — this is the battle-tested tier covered by strict runtime invariants and mutation testing
-  (`src/` and `tools/campaign/` via `.claude/skills/mutation-testing/scripts/nightly.ts`). Any
+  (`src/` and `tools/campaign/` via `.claude/skills/test-code-alignment/scripts/nightly.ts`). Any
   primitive or fact that production requires (such as `repoRoot` in `src/meta/git.ts` or
   `familySizes` in `src/kernel/history.ts`) must live in or graduate up to a production owner
   rather than staying in a helper library.

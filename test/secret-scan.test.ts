@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { gitText } from "../src/meta/git.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join as joinPath } from "../src/meta/path.ts";
 import { scanText } from "../tools/secrets/rules.ts";
-import { refusedPath } from "../tools/secrets/scan.ts";
+import { refusedPath, report, scanAdded } from "../tools/secrets/scan.ts";
 
 const join = (...parts: string[]): string => parts.join("");
 const b64url = (value: string): string =>
@@ -62,5 +66,32 @@ describe("secret scan rules", () => {
     expect(refusedPath(".env.runs.example")).toBe(false);
     expect(refusedPath(".env.runs")).toBe(true);
     expect(refusedPath("src/backends/env.ts")).toBe(false);
+  });
+
+  it("scans staged git additions, refusing dotenv files and formatting masked credential hits", () => {
+    const repo = mkdtempSync(joinPath(tmpdir(), "ana-secret-scan-"));
+    try {
+      gitText(repo, "init", "-q");
+      gitText(repo, "config", "user.name", "Test");
+      gitText(repo, "config", "user.email", "test@example.com");
+      writeFileSync(joinPath(repo, "clean.ts"), "export const ok = 1;\n");
+      gitText(repo, "add", "clean.ts");
+      gitText(repo, "commit", "-q", "-m", "init");
+
+      writeFileSync(joinPath(repo, ".env"), "SECRET=1\n");
+      writeFileSync(joinPath(repo, ".env.example"), "SECRET=placeholder\n");
+      writeFileSync(joinPath(repo, "leak.ts"), `const pat = "${GITHUB_PAT}";\n`);
+      gitText(repo, "add", ".env", ".env.example", "leak.ts");
+
+      const { hits, refusedPaths } = scanAdded(["--cached"], repo);
+      expect(refusedPaths).toEqual([".env"]);
+      expect(hits.map(({ path, rule }) => [path, rule])).toEqual([["leak.ts", "provider-key"]]);
+      const text = report(hits, refusedPaths);
+      expect(text).toContain(".env: a dotenv file may not be committed");
+      expect(text).toContain("leak.ts:1:");
+      expect(text).not.toContain(GITHUB_PAT);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

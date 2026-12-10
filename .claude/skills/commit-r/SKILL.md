@@ -26,7 +26,7 @@ Declare pass type, compartment importance, and complexity budget (`git complexit
 7. **Implement & clean the strand** *(all passes)*: implement the minimal owner, verify `bun run typecheck`, `bun run lint -- --strict`, `bun tools/loc/source-policy.ts`, `bun run simplify -- --gate`, and owning tests. Drop test-only exports (`tree/no-test-only-export`), delete orphaned helpers, and tighten `comment-ratchet.tsv` (`bun .claude/skills/simplify/scripts/ratchet.ts --write`). On multi-commit overhauls, simulate each commit ([system-path-simulation](../system-path-simulation/SKILL.md)) and send refined diffs back to the same triage subagent.
 8. **Verify against the oracle:**
    - Diff outputs on step 2's real inputs (empty diff for refolds; only intended diffs for rewrites) and close all open triage findings.
-   - When deleting/replacing high-importance suites, run [mutation-testing](../mutation-testing/SKILL.md) (`mutate.ts`: `list` → `run --stop-at-kill --timeout 120` → `report [--old old] --survivors`): delete or narrow unused production branches first, close genuine invariant gaps with cluster-killing checks, prove kills via `--only <ids>`, and record retired wording survivors (`> 15%` unexplained halts the pass). Skip `mutate.ts` on pure low-importance amputations.
+   - When deleting/replacing high-importance suites, run [test-code-alignment](../test-code-alignment/SKILL.md) (`reach.ts` for function reachability, then `mutate.ts`: `list` → `run --stop-at-kill --timeout 120` → `report [--old old] --survivors`): delete or narrow unused production branches first, close genuine invariant gaps with cluster-killing checks, prove kills via `--only <ids>`, and record retired wording survivors (`> 15%` unexplained halts the pass). Skip `mutate.ts` on pure low-importance amputations.
 9. **Measure and squash:** run `git complexity <base> HEAD` (`--per-file` when inspecting file budgets), audit the full `git diff <base>` fresh, save `git branch commit-r/<compartment> HEAD`, `git reset --soft <base>`, run `bun run commit:check`, and commit one squashed commit recording frame, before/after metrics, oracle results, and mutation counts. No separate `/simplify` pass is needed after Commit R.
 
 ## Empirical prior triage
@@ -35,4 +35,4 @@ For **behavioural rewrites** (prompts, verifier/acceptance gates, scoring/decisi
 
 ## Related skills
 
-- [simplify](../simplify/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md)
+- [simplify](../simplify/SKILL.md) · [test-code-alignment](../test-code-alignment/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md)

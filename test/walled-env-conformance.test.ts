@@ -15,7 +15,7 @@ const runner = {
     (name.startsWith("watch ") ? it.skip : it)(name, test, timeoutMs),
 };
 
-registerEnvConformance(runner, "the walled environment", async (use) => {
+async function withWalledEnv(use: (env: ReturnType<typeof sandboxedEnv>) => Promise<void>): Promise<void> {
   const repoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-conformance-repo-")));
   const dirs = solveDirs(`conformance-${crypto.randomUUID()}`);
   const release = await claimRoot(dirs.root);
@@ -34,4 +34,16 @@ registerEnvConformance(runner, "the walled environment", async (use) => {
     rmSync(dirs.host, { recursive: true, force: true });
     rmSync(repoRoot, { recursive: true, force: true });
   }
+}
+
+registerEnvConformance(runner, "the walled environment", withWalledEnv);
+
+describe("the walled environment watch refusal", () => {
+  it("refuses watch with not_supported", async () => {
+    await withWalledEnv(async (env) => {
+      const watched = await env.watch([], () => {}, BACKGROUND_CONTEXT);
+      expect(watched.ok).toBe(false);
+      if (!watched.ok) expect(watched.error.code).toBe("not_supported");
+    });
+  });
 });

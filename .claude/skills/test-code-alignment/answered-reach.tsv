@@ -1,0 +1,16 @@
+path	name	kind	reason
+src/meta/json-runtime.ts	lockJsonGlobals	spawn-boundary	freezes global Array/JSON/Object irreversibly inside spawned check-child; executed on every verification in test/verify.test.ts
+tools/campaign/campaign.ts	seatBackends	live-only	wires live provider SDK backends for paid runs; excluded from model-free tests per AGENTS.md §10
+tools/campaign/harness-builder.ts	keepReceipt	live-only	records launch receipts for paid live campaigns only (skipped in dry-run and model-free tests)
+tools/eval/accept.ts	acceptCommand	spawn-boundary	import.meta.main CLI entrypoint spawned by test/checker-commands.test.ts
+tools/loc/source-policy.ts	main	spawn-boundary	CLI entrypoint executed directly by tools/runtime/commit-check.sh and tools/runtime/gate.ts
+tools/loc/source-policy.ts	sourcePolicyFindings	spawn-boundary	whole-repo policy scan executed by tools/runtime/commit-check.sh and tools/runtime/gate.ts; pure checks tested in test/repository-source-policy.test.ts
+tools/loc/source-policy.ts	staleCopyLimits	spawn-boundary	checks copied-file ceilings during tools/runtime/commit-check.sh and tools/runtime/gate.ts (currently 0 copied-file ceilings)
+tools/secrets/scan.ts	main	spawn-boundary	CLI entrypoint executed directly by tools/runtime/commit-check.sh and tools/runtime/gate.ts
+tools/secrets/scan.ts	scanTree	spawn-boundary	whole-tree secret scan executed by tools/runtime/gate.ts; scanAdded/report/rules tested in test/secret-scan.test.ts
+tools/wri/drafted.ts	publicExam	spawn-boundary	called from import.meta.main --public CLI mode; spawned and verified by test/wri-readers.test.ts
+tools/wri/rejections.ts	main	spawn-boundary	import.meta.main CLI entrypoint spawned by test/wri-readers.test.ts
+tools/wri/rejections.ts	probeLines	spawn-boundary	called from import.meta.main --solve CLI mode; spawned and verified by test/wri-readers.test.ts
+tools/wri/rejections.ts	verdictText	spawn-boundary	formats probe verdicts inside import.meta.main --solve CLI mode; spawned and verified by test/wri-readers.test.ts
+tools/wri/semantics.ts	localEmbedder	live-only	loads external local ONNX embedding model (@huggingface/transformers); excluded from offline model-free tests
+tools/wri/tasks.ts	main	spawn-boundary	import.meta.main CLI entrypoint spawned by test/wri-tasks.test.ts

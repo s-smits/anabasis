@@ -20,7 +20,7 @@ Scope defaults to named arguments (code, worktree, PR, commit, range, paths) or 
 | `"consolidate files"` / `"merge adjacent modules"` | Run step 3's adjacent-file fold check (`H8`); escalate cross-compartment rewrites to `commit-r` |
 | Comment cleanup / `ana/no-comments` ratchet | Audit categories & tighten `tools/oxlint/comment-ratchet.tsv` via `ratchet.ts` ([complexity-and-comments.md](references/complexity-and-comments.md)) |
 | Bare `/simplify` on own diff or PR | Read the diff as if a colleague wrote it; apply steps 2–6 |
-| Mutation survivor ([mutation-testing](../mutation-testing/SKILL.md)) | Try `H1`, `H6`, and `H7` before adding any test; kill clusters, never pinned wording |
+| Mutation survivor / cold function ([test-code-alignment](../test-code-alignment/SKILL.md)) | Try `H1`, `H6`, and `H7` before adding any test; kill clusters, never pinned wording |
 
 **Self-escalate to `commit-r`** whenever (a) a diff carries `>= 3` interacting patches/workarounds, (b) you are simplifying a hand-rolled adapter or implicit state machine, or (c) local cuts leave total concepts or branches flat because the compartment boundary itself is wrong.
 
@@ -82,4 +82,4 @@ Re-run `git complexity <base> HEAD --per-file`, `bun run runs replay` (on log ch
 
 ## Related skills
 
-- [commit-r](../commit-r/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [repository-practice](../repository-practice/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md)
+- [commit-r](../commit-r/SKILL.md) · [test-code-alignment](../test-code-alignment/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [repository-practice](../repository-practice/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md)

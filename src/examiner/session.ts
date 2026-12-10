@@ -100,15 +100,16 @@ function guardAsk(
     ...each,
     execute: async (args, api, context) => {
       const reason = stopped();
-      if (reason !== null) return text(reason);
+      if (reason !== null) return { ...text(reason), isError: true };
       const out = await each.execute(args, api, context);
+      if (out.kind !== undefined) return out;
       const resting = autoRest?.();
       if (resting === undefined) return out;
       const woken = await resting;
-      const body = (out.output ?? []).map((part) => (part.type === "text" ? part.text : "")).join("\n");
-      return woken === null
-        ? ending(text(`${body}\n\nTarget met. The session ends here.`))
-        : text(`${body}\n\n${woken}`);
+      const existing = out.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
+      const suffix = woken ?? "Target met. The session ends here.";
+      const merged = { ...out, output: [...existing, { type: "text" as const, text: suffix }] };
+      return woken === null ? ending(merged) : merged;
     },
   };
 }

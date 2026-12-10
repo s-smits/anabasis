@@ -1350,4 +1350,29 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(reads[0]).toContain("x-1-001");
     expect(reads[1]).not.toContain("t-stale");
   });
+
+  it("preserves bash structuredOutput when wrap-up auto-rests into a new ask and stops trailing bash calls cleanly", async () => {
+    const multiWrapBash = fauxAssistantMessage(
+      [
+        fauxToolCall("bash", { command: "echo wrap-final" }),
+        fauxToolCall("bash", { command: "echo trailing-after-wake" }),
+      ],
+      { stopReason: "toolUse" },
+    );
+    const s = seat("write", [propose(2), bash("echo wrap-1"), multiWrapBash, propose(3), finish]);
+    const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
+    const examined = await examine(
+      {
+        ...s.request,
+        wanted: 1,
+        rest: async () => asks.shift() ?? null,
+      },
+      WALL,
+    );
+    expect(examined.ended).toBe("supplied");
+    expect(s.of("exam.finished").map(({ session, ended, crash }) => [session, ended, crash])).toEqual([
+      ["x-1", "supplied", null],
+      ["x-2", "supplied", null],
+    ]);
+  });
 });

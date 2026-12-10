@@ -924,7 +924,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(told.metrics.tasks[1]).not.toHaveProperty("flaggedReason");
   });
 
-  it("fires the high-pass cue only above 80% validity or <=20% headroom, keeps full-pool wake health, and skips stale draft audits on wake", () => {
+  it("reports factual reference validity and headroom without numeric targets, keeps full-pool wake health, and skips stale draft audits on wake", () => {
     const log = logged();
     log.add("referee.draft", { session: "d-1", pass: 1, verdict: "sound", summary: "ok", findings: [] });
     log.hold(["old-sat", "fresh-hard"]);
@@ -942,12 +942,10 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-2", "fresh-hard", "h2", [true, true], [8, 9]);
     log.reported("c-2", ["h1", "h2"], ["fresh-hard"]);
     const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, cut);
-    expect(low.highPass).toBe(false);
-    expect(low.wake?.highPass).toBe(false);
     expect(low.wake?.reviews).toContain("Saturated held tasks ready to retire (1): old-sat.");
     expect(low.wake?.reviews).not.toContain("draft audit");
     if (low.wake === undefined) throw new Error("expected wake view");
-    expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain("High-pass signal");
+    expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
 
     const hi = logged();
     hi.hold(["easy-1", "easy-2"]);
@@ -957,56 +955,9 @@ describe("a task the reference passed every attempt on", () => {
     }
     hi.reported("c-1", ["h1", "h2"], ["easy-1", "easy-2"]);
     const highView = taskHistory(hi.events, [fixture("easy-1"), fixture("easy-2")]);
-    expect(highView.highPass).toBe(true);
     expect(highView.stood).toContain(
       "Reference validity: 4/4 solves valid (100%; 2/2 tasks passed every attempt).",
     );
-    expect(wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 })).toContain(
-      "High-pass signal (>80%",
-    );
-
-    const tooHard = logged();
-    tooHard.hold(["hard-1", "hard-2"]);
-    for (const task of ["hard-1", "hard-2"]) {
-      tooHard.solved("c-1", task, "h1", [false, false]);
-      tooHard.solved("c-1", task, "h2", [false, false]);
-    }
-    tooHard.add("comparison.reported", {
-      session: "c-1",
-      reading: "no-step",
-      old: "h1",
-      fresh: "h2",
-      starter: "h1",
-      solves: 2,
-      setting: settingId(condition("any", "any")),
-      versions: ["v-hard-1", "v-hard-2"],
-      aside: [],
-      scored: { differences: [0, 0] },
-      noise: null,
-      valid: { old: [2, 0, 0], fresh: [2, 0, 0], informative: { old: 0, fresh: 0 } },
-    });
-    expect(taskHistory(tooHard.events, [fixture("hard-1"), fixture("hard-2")]).highPass).toBe(false);
-
-    const narrowPass = logged();
-    narrowPass.hold(["ok-1", "ok-2"]);
-    narrowPass.solved("c-1", "ok-1", "h1", [true, true]);
-    narrowPass.solved("c-1", "ok-1", "h2", [true, true]);
-    narrowPass.solved("c-1", "ok-2", "h1", [true, false]);
-    narrowPass.solved("c-1", "ok-2", "h2", [true, true]);
-    narrowPass.add("comparison.reported", {
-      session: "c-1",
-      reading: "no-step",
-      old: "h1",
-      fresh: "h2",
-      starter: "h1",
-      solves: 2,
-      setting: settingId(condition("any", "any")),
-      versions: ["v-ok-1", "v-ok-2"],
-      aside: [],
-      scored: { differences: [0, 0] },
-      noise: null,
-      valid: { old: [0, 1, 1], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } },
-    });
-    expect(taskHistory(narrowPass.events, [fixture("ok-1"), fixture("ok-2")]).highPass).toBe(true);
+    expect(wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
   });
 });

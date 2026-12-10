@@ -218,7 +218,7 @@ function formatOutcomeLine(
   report: Reported,
   named: string,
   pairs: readonly Paired[],
-): { readonly line: string; readonly highPass: boolean } {
+): string {
   const { events, reference, pool, answered, budget } = ctx;
   const side = report.data.fresh === reference ? "fresh" : "old";
   const largest =
@@ -246,10 +246,7 @@ function formatOutcomeLine(
   const headroomLine = isNumber(inf)
     ? `Reference headroom: ${String(inf)} of ${plural(pairs.length, "task")} left scoring headroom.`
     : null;
-  const refRate = refTotal > 0 ? refPassed / refTotal : 0;
-  const highPass =
-    refRate > 0.8 || (refRate >= 0.5 && isNumber(inf) && pairs.length > 0 && inf / pairs.length <= 0.2);
-  const line = [
+  return [
     `${named}, scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
     `Largest family: ${String(largest)} tasks.`,
     `Where its tasks landed: ${landed("beyond")} beyond both harnesses, decided ${decided.join(", ")}, ${landed("even")} even; ${String(aside)} excluded pending review.`,
@@ -264,7 +261,6 @@ function formatOutcomeLine(
           `Reference A/A control differed on ${String(own.filter((score) => score !== 0).length)} of ${String(own.length)} tasks, its largest margin ${measured(Math.max(0, ...own.map(Math.abs)))}; ${String(scores.filter((score) => Math.abs(score) > Math.max(0, ...own.map(Math.abs))).length)} of ${String(scores.length)} comparison margins were larger.`,
         ]),
   ].join(" ");
-  return { line, highPass };
 }
 
 function referenceTracesOf(
@@ -435,28 +431,23 @@ function formatTaskEntry(ctx: RecordContext, task: Pick<Task, "taskId" | "family
   return { block, heading, line, metric };
 }
 
-function outcomeSummary(
-  ctx: RecordContext,
-  after: number | undefined,
-): { readonly stood: string | null; readonly highPass: boolean } {
+function outcomeSummary(ctx: RecordContext, after: number | undefined): string | null {
   const { reports, reference, pairsOf } = ctx;
   const matching = reports.filter(({ data }) => data.old === reference || data.fresh === reference);
   const selected = after === undefined ? matching.slice(-1) : matching.filter(({ index }) => index >= after);
-  if (selected.length === 0) return { stood: null, highPass: false };
-  const formatted = selected.map((report) =>
-    formatOutcomeLine(
-      ctx,
-      report,
-      after === undefined
-        ? `The last comparison the reference harness stood in, ${report.session}`
-        : `Comparison ${report.session}, which the reference harness stood in`,
-      pairsOf(report),
-    ),
-  );
-  return {
-    stood: formatted.map(({ line }) => line).join("\n\n"),
-    highPass: formatted.some(({ highPass }) => highPass),
-  };
+  if (selected.length === 0) return null;
+  return selected
+    .map((report) =>
+      formatOutcomeLine(
+        ctx,
+        report,
+        after === undefined
+          ? `The last comparison the reference harness stood in, ${report.session}`
+          : `Comparison ${report.session}, which the reference harness stood in`,
+        pairsOf(report),
+      ),
+    )
+    .join("\n\n");
 }
 
 function comparedVersions(reports: readonly Reported[], after: number | undefined): Set<string> | null {
@@ -580,7 +571,6 @@ function collectTaskRows(
 
 export interface HistoryView {
   readonly stood: string | null;
-  readonly highPass: boolean;
   readonly reviews: string | null;
   readonly metrics: {
     readonly activeFrontier: number;
@@ -647,7 +637,7 @@ export function taskHistory(
       cut === undefined && full !== null
         ? full
         : collectTaskRows(ctx, tasks, comparedVersions(currentReports, cut));
-    const { stood, highPass } = outcomeSummary(ctx, cut);
+    const stood = outcomeSummary(ctx, cut);
     const health = cut === undefined || stood !== null ? supplyHealthLines(ctx, full ?? collected) : [];
     const reviews =
       [
@@ -662,7 +652,6 @@ export function taskHistory(
         .join("\n") || null;
     return {
       stood,
-      highPass,
       reviews,
       metrics: {
         activeFrontier: pool.frontier.length,

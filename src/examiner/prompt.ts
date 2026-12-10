@@ -27,9 +27,6 @@ export const FAIR =
 
 export const UNHELD = "Add no limit or requirement the field itself does not hold.";
 
-const AMBITION_CUE =
-  "High-pass signal (>80% reference validity or narrow headroom): be ready to raise structural difficulty decisively on this batch—not a parameter tweak. You already have full feedback in `metrics.json` (per-task outcomes, turns, item means, saturation, `referenceTrace`), `opening.md` / the summary above (headroom, DOA, saturated/noisy lists, A/A noise), `reviews.json`, and `tasks/<id>.json`—inspect them to pinpoint which default shortcut let reference solves coast, retire the ceiling-saturated cluster via `retire_tasks`, and author deeper structural families that remain exact-forward solvable.";
-
 export function systemPrompt(objective?: ObjectiveRule): string {
   const floor = `${String(GAP_FLOOR * 100)}%`;
   return [
@@ -41,7 +38,7 @@ export function systemPrompt(objective?: ObjectiveRule): string {
 - Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
 - Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes; confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
 - ${UNHELD} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, check \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. Whenever the reference passes >80% of scored solves cleanly or leaves narrow headroom—even after long solves—be ready to be much more ambitious: retire broken, high-noise, or ceiling-saturated tasks via \`retire_tasks\` and introduce deeper specialist regimes, coupled constraints, latent confounding, or conflicting-source friction instead of rescaling constants at the same reach; tighten deterministic bottlenecks when reference A/A noise swings. Propose verified tasks in small batches via \`propose_tasks\` until it reports \`Target met\` (call \`finish\` earlier only if remaining turns or time would force rushed drafts).`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, inspect \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. When reference validity is high or scoring headroom narrows, retire broken, high-noise, or ceiling-saturated tasks via \`retire_tasks\` and author deeper specialist regimes, coupled constraints, latent confounding, or conflicting-source friction rather than rescaling constants; tighten deterministic bottlenecks when reference A/A noise swings. Propose verified tasks in small batches via \`propose_tasks\` until it reports \`Target met\` (call \`finish\` earlier only if remaining turns or time would force rushed drafts).`,
   ].join("\n\n");
 }
 
@@ -95,7 +92,6 @@ export function firstMessage(
     ...(tasks.refused.length === 0
       ? []
       : [`## Refused Drafts (Not in Exam)\n${tasks.refused.map((line) => `- ${line}`).join("\n")}`]),
-    ...(tasks.highPass ? [AMBITION_CUE] : []),
     limitsLine(told, "This session has"),
   ].join("\n\n");
 }
@@ -107,7 +103,6 @@ export function wakeMessage(tasks: HistoryView, told: Told): string {
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
     ...(tasks.groups.length === 0 ? [] : [`Newly compared tasks:\n${grouped(tasks.groups)}`]),
     ...(tasks.promoted === null ? [] : [tasks.promoted]),
-    ...(tasks.highPass ? [AMBITION_CUE] : []),
     limitsLine(told, "From here the session has"),
   ].join("\n\n");
 }

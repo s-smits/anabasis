@@ -28,9 +28,10 @@ const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 
 export const AUTHOR = "author";
 export const DRAFT_TOOL = "draft:";
+export const HOST_TOOL = "host:";
 export const JUDGE = "judge";
 export const isAuthoredInstrument = (instrument: string): boolean =>
-  instrument === AUTHOR || instrument.startsWith(DRAFT_TOOL);
+  instrument === AUTHOR || instrument.startsWith(DRAFT_TOOL) || instrument.startsWith(HOST_TOOL);
 
 export interface Control {
   readonly taskId: string;
@@ -85,7 +86,21 @@ interface Finding {
 interface Probe {
   readonly run: ControlAnswerRun;
   readonly task: Task;
+  readonly answer?: JsonValue;
   readonly files: readonly AnswerFile[] | undefined;
+}
+
+const JITTER_FACTOR = 1.05;
+
+function jitterNumbers(value: JsonValue): JsonValue {
+  if (isNumber(value)) {
+    if (Number.isInteger(value)) return Math.abs(value) >= 20 ? Math.round(value * JITTER_FACTOR) : value;
+    return value === 0 ? JITTER_FACTOR - 1 : value * JITTER_FACTOR;
+  }
+  if (Array.isArray(value)) return value.map(jitterNumbers);
+  const record = asRecord(value);
+  if (record === null) return value;
+  return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, jitterNumbers(item)]));
 }
 
 type SchemaHandler = (
@@ -196,9 +211,9 @@ async function probeReading(
   });
   const probed = async (probes: readonly Probe[]): Promise<Probed[]> =>
     (
-      await pooled(probes, width, async ({ run, task, files }) => ({
+      await pooled(probes, width, async ({ run, task, answer, files }) => ({
         run,
-        verdict: await given.verify(task, run.answer, undefined, files),
+        verdict: await given.verify(task, answer === undefined ? run.answer : answer, undefined, files),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
   const others = (run: ControlAnswerRun, as: (other: Task) => Task | null): Probe[] =>
@@ -208,8 +223,21 @@ async function probeReading(
     });
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
+  const jitterProbes =
+    (codeObjective(brief.objective)?.items ?? []).length === 0
+      ? []
+      : accepted.flatMap((run) => {
+          const answer = jitterNumbers(run.answer);
+          if (
+            capturedJsonStringify(answer) === capturedJsonStringify(run.answer) ||
+            answerFormatFault(given.contract.answerFormat, answer) !== null
+          ) {
+            return [];
+          }
+          return [probe(run, { answer })];
+        });
 
-  const [swaps, hidden, stripped] = await Promise.all([
+  const [swaps, hidden, stripped, jitter] = await Promise.all([
     probed(accepted.flatMap((run) => others(run, (other) => other))),
     probed(
       tasks.every(({ hidden: one }) => one !== null)
@@ -221,30 +249,32 @@ async function probeReading(
         : [],
     ),
     probed(filed.map((run) => probe(run, { files: NO_FILES }))),
+    probed(jitterProbes),
   ]);
 
   const byRun = Map.groupBy(swaps, ({ run }) => run);
-  const verdicts = [swaps, hidden, stripped].flat().map(({ verdict }) => verdict);
-  const probeFaults = (
-    [
-      ["task-swap", swaps],
-      ["stripped-files", stripped],
-    ] as const
-  ).flatMap(([kind, group]) => {
-    const seen = new Set<string>();
-    return group.flatMap(({ verdict }) => {
-      if (verdict.kind !== "faulty") return [];
-      const key = `probe-faulty:${kind}:${verdict.check}`;
-      if (seen.has(key)) return [];
-      seen.add(key);
-      return [
-        {
-          key,
-          text: `Check ${verdict.check} faulted during ${kind} probe (${verdict.reason}). Fix: guard missing fields/files instead of throwing.`,
-        },
-      ];
+  const verdicts = [swaps, hidden, stripped, jitter].flat().map(({ verdict }) => verdict);
+  const faultyFindings = (groups: readonly (readonly [string, readonly Probed[]])[]): Finding[] =>
+    groups.flatMap(([kind, group]) => {
+      const seen = new Set<string>();
+      return group.flatMap(({ verdict }) => {
+        if (verdict.kind !== "faulty") return [];
+        const key = `probe-faulty:${kind}:${verdict.check}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [
+          {
+            key,
+            text: `Check ${verdict.check} faulted during ${kind} probe (${verdict.reason}). Fix: guard missing fields/files instead of throwing.`,
+          },
+        ];
+      });
     });
-  });
+  const probeFaults = faultyFindings([
+    ["task-swap", swaps],
+    ["stripped-files", stripped],
+  ]);
+  const hiddenFaultNotes = faultyFindings([["hidden-swap", hidden]]);
   const hiddenBlind = blind(hidden);
   return {
     faults: [
@@ -266,6 +296,7 @@ async function probeReading(
       }),
     ],
     notes: [
+      ...hiddenFaultNotes,
       ...(verdicts.some(({ kind }) => kind === "pass")
         ? flatRubricNotes(brief, [...accepted.map(({ verdicts: [first] }) => first), ...verdicts])
         : accepted.length === 0
@@ -316,8 +347,13 @@ function acceptance(
   const toolInfo = (tools: readonly string[]) => {
     const pack = tools.filter((tool) => found(tool) === true || found(tool) === "pack");
     const staged = tools.filter((tool) => found(tool) === "draft");
+    const host = tools.filter((tool) => found(tool) === "host");
     return {
-      instrument: pack.join(", ") || staged.map((tool) => `${DRAFT_TOOL}${tool}`).join(", ") || AUTHOR,
+      instrument:
+        pack.join(", ") ||
+        staged.map((tool) => `${DRAFT_TOOL}${tool}`).join(", ") ||
+        host.map((tool) => `${HOST_TOOL}${tool}`).join(", ") ||
+        AUTHOR,
       missing: tools.filter((tool) => found(tool) === false),
     };
   };
@@ -468,7 +504,9 @@ export function authoredFaults(checks: readonly CheckReading[], admitted: Readon
       isAuthoredInstrument(instrument) && !admitted.has(id),
       instrument === AUTHOR
         ? `${id} is decided by its author's own computation and no installed instrument: it stands on the operator's word alone (--admit ${id})`
-        : `${id} runs Examiner-staged ${instrument.slice(DRAFT_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`,
+        : instrument.startsWith(HOST_TOOL)
+          ? `${id} runs host tool ${instrument.slice(HOST_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`
+          : `${id} runs Examiner-staged ${instrument.slice(DRAFT_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`,
     ),
     ...when(
       instrument === JUDGE && !admitted.has(id),

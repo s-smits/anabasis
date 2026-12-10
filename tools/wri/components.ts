@@ -1,7 +1,7 @@
 import { starterIn } from "#src/campaign/climb.ts";
 import { PAUSE, pauseKindsOf, pausePointReached } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { DRAFT_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
+import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
 import { type Seat, type Traced, tracesIn } from "#src/kernel/trace.ts";
@@ -183,7 +183,8 @@ function groundingStats(events: readonly LogEvent[]) {
     checksWithTools: checks.filter(({ tools }) => (tools?.length ?? 0) > 0).length,
     objectiveTools: draft?.objectiveTools?.length ?? 0,
     readRows: rows.length,
-    draftEngines: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(DRAFT_TOOL)).length,
+    draftStaged: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(DRAFT_TOOL)).length,
+    hostTools: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(HOST_TOOL)).length,
     authored: unadmitted(events, []).length,
     admitted: strings(frozen?.admitted).length,
     faultyVerdicts: eventsOf(events, "verdict").filter(({ event }) => event.data.kind === "faulty").length,
@@ -223,7 +224,7 @@ export function groundingRows(events: readonly LogEvent[], examsDir?: string): s
     }
   }
   return [
-    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftEngines)} draft-engine, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,
+    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftStaged)} draft-staged, ${String(s.hostTools)} host-tool, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,
     `  ${stagedText}`,
     `  verifier faults: ${plural(s.faultyVerdicts, "faulty verdict")}, ${plural(s.nonResults.length, "verifier non-result")} (${tallyStrings(s.nonResults)})`,
   ];
@@ -593,7 +594,7 @@ export function componentTriggers(log: Index): Trigger[] {
     [
       stats.hasDraft && (stats.checksWithTools > 0 || stats.objectiveTools > 0 || stats.readRows > 0),
       "VERIFIER TOOL PROVENANCE",
-      `${String(stats.checksWithTools)}/${String(stats.totalChecks)} drafted checks declare tools, ${String(stats.objectiveTools)} objective tools; ${String(stats.draftEngines)} draft-engine, ${String(stats.authored)} author-decided, ${String(stats.admitted)} admitted`,
+      `${String(stats.checksWithTools)}/${String(stats.totalChecks)} drafted checks declare tools, ${String(stats.objectiveTools)} objective tools; ${String(stats.draftStaged)} draft-staged, ${String(stats.hostTools)} host-tool, ${String(stats.authored)} author-decided, ${String(stats.admitted)} admitted`,
     ],
     [
       stats.faultyVerdicts > 0 || stats.nonResults.length > 0,

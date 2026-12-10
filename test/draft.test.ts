@@ -92,6 +92,7 @@ const referee =
         "auditedItems",
         target.auditedItems === undefined ? undefined : [...target.auditedItems],
       ),
+      ...keyIfDefined("checksDigest", target.checksDigest),
       verdict: result.verdict,
       findings: result.findings,
       summary: result.summary,
@@ -277,9 +278,9 @@ describe("draft shape and session gate", () => {
     for (const phrase of [
       "returns actionable faults (which block freezing)",
       "never search for, fetch, or copy tasks from public benchmarks",
-      "Penalise degenerate or hedged claims",
+      "penalise degenerate or hedged answers",
       "runtime.tools.run",
-      "real domain invariants",
+      "machine-readable outputs",
     ]) {
       expect(s.sent[0]).toContain(phrase);
     }
@@ -540,7 +541,9 @@ describe.concurrent("staging and offline reading", () => {
     expect(decidedRead.faults).toEqual([]);
     expect(decidedRead.read?.reading.notes).toEqual([]);
     expect(noteRead.faults).toEqual([]);
-    expect(noteRead.read?.reading.notes).toEqual([]);
+    expect(noteRead.read?.reading.notes).toEqual([
+      expect.stringContaining("[probe-faulty:hidden-swap:objective]"),
+    ]);
     expect(partialRead.faults).toEqual([]);
     expect(partialRead.read?.reading.notes).toEqual([]);
   });
@@ -604,8 +607,8 @@ describe.concurrent("staging and offline reading", () => {
     expect(ok.faults).toEqual([]);
     const checks = ok.read?.reading.checks ?? [];
     expect(checks.map(({ id, instrument, missing }) => ({ id, instrument, missing }))).toEqual([
-      { id: "check-product", instrument: "author", missing: [] },
-      { id: "objective", instrument: "author", missing: [] },
+      { id: "check-product", instrument: "host:bash", missing: [] },
+      { id: "objective", instrument: "host:python3", missing: [] },
     ]);
     // Host-forwarded tools in a drafted exam never bypass Rule 10 / `--hitl` admission.
     expect(authoredFaults(checks, new Set())).toHaveLength(2);
@@ -648,7 +651,7 @@ describe.concurrent("staging and offline reading", () => {
     const extOk = await draftReading(extDir, hostGit, 2);
     expect(extOk.faults).toEqual([]);
     expect(extOk.read?.reading.checks).toMatchObject([
-      { id: "check-product", instrument: "author", missing: [] },
+      { id: "check-product", instrument: "host:git", missing: [] },
     ]);
     expect(authoredFaults(extOk.read?.reading.checks ?? [], new Set())).toHaveLength(1);
 
@@ -1054,7 +1057,7 @@ describe.concurrent("campaign draft lifecycle", () => {
       draftCommand(
         [...opened(replayName, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "3"],
         // Three puts: audit 1 flags hole1, its repeat is blocked by free probe replay, and SOUND
-        // fixes hole1 deterministically so it stands immediately without a redundant second audit.
+        // modifies check-product to fix hole1, triggering targeted Pass 2 verification before freeze.
         putting(holeOne, holeOne, SOUND),
         referee((target) => {
           replayCalls.push({
@@ -1062,6 +1065,7 @@ describe.concurrent("campaign draft lifecycle", () => {
             verifiedFixed: target.verifiedFixed,
             prior: target.priorFindings,
           });
+          if (target.pass === 2) return SOUND_AUDIT;
           return {
             verdict: "defects",
             findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
@@ -1183,8 +1187,11 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
     expect(replayed).toMatchObject({ ended: "stands", puts: 3 });
-    expect(replayCalls).toHaveLength(1);
+    expect(replayCalls).toHaveLength(2);
     expect(replayCalls[0]).toEqual({ pass: 1, verifiedFixed: [], prior: [] });
+    expect(replayCalls[1]?.pass).toBe(2);
+    expect(replayCalls[1]?.verifiedFixed?.length).toBe(1);
+    expect(replayCalls[1]?.prior).toEqual([]);
     expect(draftOf(read(campaignLog(replayName)))).toEqual(SOUND);
 
     const addedCheckName = `${STEM}-audit-new-check`;

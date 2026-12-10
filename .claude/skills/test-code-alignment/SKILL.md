@@ -1,6 +1,6 @@
 ---
 name: test-code-alignment
-description: "Verify deterministic test-to-code alignment on demand via function reachability (`reach.ts`, `answered-reach.tsv`) and mutation testing (`mutate.ts`, `nightly.ts`, `commit-r` step 8): ensure every live production function is entered by at least one component/property/boundary test, delete or simplify cold code and dense survivor clusters via `commit-r` before adding tests, keep test growth net-flat or falling, and keep exemptions lean and verified."
+description: "Verify deterministic test-to-code alignment on demand via function reachability (`reach.ts`, `answered-reach.tsv`) and mutation testing (`mutate.ts`, `nightly.ts`, `commit-r` step 5): ensure every live production function is entered by at least one component/property/boundary test, delete or simplify cold code and dense survivor clusters via `commit-r` before adding tests, keep test growth net-flat or falling, and keep exemptions lean and verified."
 ---
 
 # Test-to-Code Alignment
@@ -10,7 +10,7 @@ Deterministic, on-demand verification that production code and component tests s
 Two deterministic depths, sharing one delete-first workflow:
 
 1. **Depth 1 — Function reachability (`reach.ts`, `answered-reach.tsv`):** proves mechanically that every named production function in `src/` and `tools/` (or a `--diff`) is entered (`>= 1` body line hit) by at least one component, property, or boundary test, printing a per-compartment benchmark scorecard. `anti-slop/no-module-mocking` and `tree/no-test-only-export` block mocked unit tests and test-only exports, so `0`-hit functions are cleared by deleting dead code, fixing inert fixtures, or widening a real component path.
-2. **Depth 2 — Mutation oracle (`mutate.ts`, `nightly.ts`):** for high-importance owners (`src/kernel/`, `src/sandbox/`, `src/campaign/`, `src/audit/`) and `commit-r` step 8 rewrites, proves that component tests actually notice when branches flip.
+2. **Depth 2 — Mutation oracle (`mutate.ts`, `nightly.ts`):** for high-importance owners (`src/kernel/`, `src/sandbox/`, `src/campaign/`, `src/audit/`) and `commit-r` step 5 (L2) rewrites, proves that component tests actually notice when branches flip.
 
 ## Commands
 
@@ -20,7 +20,7 @@ bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> [paths...] [--dif
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --save-lcov <scratch>/mac.lcov
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> [--lcov <scratch>/mac.lcov]...
 
-# Depth 2: mutation testing (branch-level proof on Tier 1 owners & commit-r step 8)
+# Depth 2: mutation testing (branch-level proof on Tier 1 owners & commit-r step 5)
 bun .claude/skills/test-code-alignment/scripts/mutate.ts list <copy> <files...>
 bun .claude/skills/test-code-alignment/scripts/mutate.ts run <copy> <files...> --out <scratch>/kills.jsonl --suites <suites.json> [--fleet] [--exclude <host>]... [--local N] [--only <ids>] --stop-at-kill --timeout 120
 bun .claude/skills/test-code-alignment/scripts/mutate.ts report <scratch>/kills.jsonl [--old old] [--before <pass.jsonl>] [--survivors | --clusters]
@@ -45,9 +45,9 @@ For whole-tree cross-OS sweeps, collect `--save-lcov` on macOS and Linux and pas
 
 - **Run Depth 1 before Depth 2:** clear `0`-hit functions with `reach.ts` in seconds before spending compute mutating unreachable code.
 - **Wait out active stack churn:** do not run a multi-hour mutation sweep while a large share of the open stack is actively being rewritten; rebase onto the settled stack top and diff against `origin/main` (`--diff origin/main`).
-- **Order core-first:** `nightly.ts --diff` orders targets core-first (`src/kernel/` → `src/campaign/` → `src/audit/` → `src/builder/` → `src/examiner/` → `src/harness/` → `src/solver/` → `src/sandbox/` → `tools/campaign/` → remaining `src/` → `tools/`, smallest mutant count first within each tier) and attributes survivors back to owning functions via `reach.ts:functionsOf`, flagging `commit-r` clusters (`>= 5` in one function, `>= 10` or `>= 20%` in one file) in `report.md` and `mutate.ts report --clusters`.
-- **Host isolation and CPU caps:** exclude every host running a live campaign (`runs pulse`) with repeatable `--exclude <host>` so sweeps never contend with paid solves; throttle local workers (`--local 1`, `nice -n 10`) when keeping local CPU below 50%, and hold the nightly lock dir so scheduled sweeps do not collide. Local clones initialise standalone git trees, private `TMPDIR`s, and clean child envs (stripping ambient fleet vars); under `--stop-at-kill`, `mutate.ts` probes proven/direct killers first and batches remaining tail suites, and retries transient baseline failures once.
-- **Static-import reach gaps:** `reach.ts --diff` selects suites via static runtime imports (`gate.ts:within`) plus AST path literals (and `nightly.ts` via `gate.ts:within` plus transpiled path literals), so modules imported only with `import type` or spawned dynamically need explicit repeatable `--suites <file>` flags when checked in isolation.
+- **Order core-first:** `nightly.ts --diff` orders targets core-first (`src/kernel/` → `src/campaign/` → `src/audit/` → `src/builder/` → `src/examiner/` → `src/harness/` → `src/solver/` → `src/sandbox/` → `tools/campaign/` → remaining `src/` → `tools/`, smallest mutant count first within each tier) and attributes survivors back to owning functions via `shared.ts:functionsOf`, flagging `commit-r` clusters (`>= 5` in one function, `>= 10` or `>= 20%` in one file) in `report.md` and `mutate.ts report --clusters`.
+- **Host isolation and CPU caps:** exclude every host running a live campaign (`runs pulse`) with repeatable `--exclude <host>` so sweeps never contend with paid solves; throttle local workers (`--local 1`, `nice -n 10`) when keeping local CPU below 50%, and hold the nightly lock dir so scheduled sweeps do not collide. Local clones initialise one standalone git template copied across slots, private `TMPDIR`s, and clean child envs (stripping ambient fleet vars); local baselines collect LCOV on batched fast non-spawning suites (`> 4` suites) and isolated slow suites (`>= 5000ms`), skipping unexecuted lines fail-closed only for statically importing non-spawning suites on the same host; under `--stop-at-kill`, `mutate.ts` probes proven/direct killers first, batches remaining tail suites, and retries transient baseline failures once.
+- **Static-import reach gaps:** `reach.ts --diff` and `nightly.ts` share `shared.ts:indexSuites` (static runtime imports via `gate.ts:within` plus AST path literals), so modules imported only with `import type` or spawned dynamically need explicit repeatable `--suites <file>` flags when checked in isolation.
 
 ## Triage order (shared across Depth 1 and Depth 2)
 
@@ -56,30 +56,30 @@ For whole-tree cross-OS sweeps, collect `--save-lcov` on macOS and Linux and pas
 3. **Fix live defects & inert component fixtures in place:** fix real bugs upstream; repair existing component test fixtures that short-circuit before reaching the tested function or branch (for example a missing family, setting, cap, or shadowed setup) before writing any new test.
 4. **Close remaining load-bearing paths through component/property/boundary entry points (`AGENTS.md` §12):**
    - Extend an existing component test, bounded-exhaustive check, state-space / seeded-LCG generator, perturbation wall, or compact table rather than adding per-function unit tests or multi-dozen-line hand-rolled fixtures.
-   - **Test-bloat stop rule:** measure both prod and test nonblank lines via `git complexity <base> HEAD`. Aim for **net-flat or falling total lines** (`prod + tests <= 0`) by shrinking owners and consolidating overlapping example suites via a `commit-r` Test pass. Adding `> ~25` test lines for one owner — or adding markedly more test lines than prod lines removed — signals returning to step 2.
+   - **Test-bloat stop rule:** measure both prod and test nonblank lines via `git complexity <base> HEAD`. Aim for **net-flat or falling total lines** (`prod + tests <= 0`) by shrinking owners and consolidating overlapping example suites via a `commit-r` Suite Consolidation pass. Adding `> ~25` test lines for one owner — or adding markedly more test lines than prod lines removed — signals returning to step 2.
    - Never kill a mutant or hit a function by pinning incidental prose, hashes, cursors, or independent row order, and never bypass `no-module-mocking` or `tree/no-test-only-export`.
 5. **Answer genuine boundary exemptions sparingly:**
    - **Depth 1 (`answered-reach.tsv`):** record only exact `(path, name)` rows with `spawn-boundary`, `live-only`, or `os-only` and a concrete `reason` naming the verifying test or live boundary — never excuse dead code or untested pure folds. Prune stale and redundant rows promptly.
    - **Depth 2 (`answered-survivors.tsv`, `<= 10%` of pass survivors):** `mutate.ts report --before <pass.jsonl>` fails above 10% answered. Accepts `equivalent` (proved identical on all reachable inputs) and `presentation` / `unit-only` (only after verifying deletion/folding is worse). Prune rows whose source line changed or vanished (`test/commit-r-mutate.test.ts` enforces zero stale rows for both ledgers).
 6. **Prove alignment & report whole-surface yield:** rerun `reach.ts` and targeted mutant IDs (`survivors.ids.txt`) verifying `0` unexpected `unentered` functions, `0` stale ledger rows, and `killed` with zero `unread`, then run `bun fmt`, `typecheck`, `lint -- --strict`, `source-policy.ts`, `simplify -- --gate`, and `git complexity <base> HEAD`. Report denominators: functions entered (`entered/checkable`), answered rows, survivors read, owners/adjacent components rewritten via `commit-r`, net prod lines, net test lines, defects fixed, and rows answered or pruned.
 
-## Routing patterns & `commit-r` step 8
+## Routing patterns & `commit-r` step 5
 
 | Pattern | Route |
 | --- | --- |
 | `0`-hit function from `reach.ts` with no live caller or speculative guard | [simplify](../simplify/SKILL.md) (`H1`/`H7`/`H8`): delete or inline into caller |
 | `0`-hit function on a live feature or error path | Repair inert component fixture or widen existing component/property test through public entry point |
 | `0`-hit function behind a spawned child boundary or live provider | Record exact `(path, name)` in `answered-reach.tsv` (`spawn-boundary` or `live-only`) citing its verifying test |
-| Dense survivor cluster (`>= 5` in one fn, `>= 10` or `>= 20%` in one file) or repeated shape across siblings | [commit-r](../commit-r/SKILL.md): rewrite full owner + adjacent prod components before touching tests |
-| Test additions outpacing prod cuts (`test +lines >> prod -lines` or `> ~25` lines/owner) | [commit-r](../commit-r/SKILL.md) Rewrite + Test pass: simplify owner and fold overlapping example fixtures into space/table checks |
+| Dense survivor cluster (`>= 5` in one fn, `>= 10` or `>= 20%` in one file) or repeated shape across siblings | [commit-r](../commit-r/SKILL.md): Owner Rewrite of full owner + adjacent prod components before touching tests |
+| Test additions outpacing prod cuts (`test +lines >> prod -lines` or `> ~25` lines/owner) | [commit-r](../commit-r/SKILL.md) Owner Rewrite + Suite Consolidation: simplify owner and fold overlapping example fixtures into E2E/space/table checks |
 | Hand-rolled comparator, list formatter, reverse index loop, or `-1` sentinel | [simplify](../simplify/SKILL.md) (`H3`/`H7`): adopt native primitive (`localeCompare`, `Intl.ListFormat`, `.toReversed()`, `number \| null`, `slice(since)`) |
 | Redundant `A \|\| B`, unreached `?? default`, or already-validated seam | [simplify](../simplify/SKILL.md): delete guard or narrow the type |
 | Presentation survivors inside a decision owner | [commit-r](../commit-r/SKILL.md): separate pure fold from prose |
 | `swap rows` in decision table | [promotion-tuner](../promotion-tuner/SKILL.md): check reachability; pin precedence only if order decides |
 
-- **Comparative (`--old`; `commit-r` Test pass / interface-preserving Rewrite):** run `old`, `new`, `kept` suites on `<copy>` with old tests restored. **`> 15%` unexplained `O-` survivors or any `unread` halts the pass.**
-- **Solo (interface-changing Rewrite):** run `new` + `kept`, close decision/wall/refusal survivors.
-- **Skip `mutate.ts`** on pure low-importance amputations (keep fast `reach.ts --diff`).
+- **Comparative (`--old`; `commit-r` Suite Consolidation):** run `old`, `new`, `kept` suites on `<copy>` with old tests restored. **`> 15%` unexplained `O-` survivors or any `unread` halts the pass.**
+- **Solo (`commit-r` Owner Rewrite):** run untouched E2E/component + kept suites after L1 (`reach.ts`) reaches `0` unentered; close decision/wall/refusal survivors delete-first.
+- **Skip `mutate.ts`** on pure low-importance amputations (keep fast L1 `reach.ts --diff`).
 
 ## Rot & process hygiene
 

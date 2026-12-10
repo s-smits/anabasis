@@ -11,6 +11,8 @@ policy, and test design; changes that do not touch code may skip it.
 - Never disable a lint rule: add no new `"off"` entries to `.oxlintrc.json` and no `oxlint-disable`
   directives for plugin rules. Record a genuine false positive in the findings ledger, or tune the
   rule in a dedicated linting change.
+- Prefer fail-closed safety over faster shortcuts whenever a leaner path risks failing a long run
+  midway or losing its record, and leave behaviour unchanged for callers a fix was not proven on.
 - Dependencies run strictly one way so production code remains self-contained without auxiliary
   tooling. Production comprises `src/`, `vendor/`, `packages/`, and `tools/` outside `tools/wri/`
   — this is the battle-tested tier covered by strict runtime invariants and mutation testing
@@ -37,9 +39,9 @@ policy, and test design; changes that do not touch code may skip it.
   state-space exploration (`test/decide-explore.test.ts`), or seeded property tests
   (`test/pairs-property.test.ts`) for pure kernel/decision logic; clear regression tests for
   real-run bugs, boundaries, and hostile refusals. Pin measured constants (`JUDGE_STEP`, `GAP_FLOOR`,
-  `SIZE`, `PATIENCE`) once. Check mechanical mutants before deleting or replacing tests (`commit-r`
-  step 8). Keep bounded checks ≤~10s via symmetry, verify full-change exit codes directly (never
-  masked by pipes), and treat missing-userns wall failures as real failures.
+  `SIZE`, `PATIENCE`) once. Check reachability and mechanical mutants before deleting or replacing
+  tests (`commit-r` step 5). Keep bounded checks ≤~10s via symmetry, verify full-change exit codes
+  directly (never masked by pipes), and treat missing-userns wall failures as real failures.
 
 ## 13. Writing
 

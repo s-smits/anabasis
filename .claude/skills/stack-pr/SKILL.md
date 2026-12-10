@@ -51,7 +51,7 @@ Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate 
 
 ## 6. Restack, land & release notes
 
-Confirm GitHub shows the pushed head (`gh pr view <n> --json headRefOid`) before `--sanitize`. When a parent moves, replay children via `git rebase --onto` or `bun run land -- <top> --sanitize`. When `stack.ts` prints `off main:`, replay onto `origin/main` on operator approval:
+Confirm GitHub shows the pushed head (`gh pr view <n> --json headRefOid`) before `--sanitize`. Before pushing reordered or amended heads, check `gh pr list --base <branch>` and retarget child PR bases on GitHub first so GitHub does not close dependent pull requests. When a parent moves, replay children via `git rebase --onto` or `bun run land -- <top> --sanitize`. When `stack.ts` prints `off main:`, replay onto `origin/main` on operator approval:
 ```sh
 bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--yes]
 ```

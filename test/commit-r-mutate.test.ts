@@ -403,6 +403,97 @@ describe("the mutation oracle", () => {
       "file  killed  answered  survived  unread\nm.ts  0  0  0  1",
     );
   }, 60_000);
+
+  it("collects batch LCOV past 4 suites without skipping non-importing suites, isolates missing files in baseline, and skips baselines of completed jobs", () => {
+    const tree = join(root, "lcov-batch-tree");
+    const runsLog = join(root, "lcov-batch-runs.txt");
+    mkdirSync(tree);
+    writeFileSync(
+      join(tree, "a.ts"),
+      "export const used = (x: number) => x > 1;\nexport function dead(x: number) {\n  return x < 0;\n}\n",
+    );
+    writeFileSync(join(tree, "done.ts"), "export const kept = (x: number) => x > 0;\n");
+    const suitesMap: Record<string, string[]> = {};
+    for (const name of ["i1", "i2", "i3", "i4"]) {
+      writeFileSync(
+        join(tree, `${name}.test.ts`),
+        `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { used } from "./a.ts";\nit("${name}", () => { appendFileSync(${JSON.stringify(runsLog)}, "${name}\\n"); expect(used(2)).toBe(true); });\n`,
+      );
+      suitesMap[name] = [`${name}.test.ts`];
+    }
+    writeFileSync(
+      join(tree, "lit.test.ts"),
+      'import { readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("lit", () => expect(readFileSync("./a.ts", "utf8")).toContain("x < 0"));\n',
+    );
+    suitesMap.lit = ["lit.test.ts"];
+    suitesMap.missing = ["missing.test.ts"];
+    const suites = join(root, "lcov-batch-suites.json");
+    writeFileSync(suites, JSON.stringify(suitesMap));
+    const only = join(root, "lcov-batch-only.txt");
+    writeFileSync(only, "a.ts:87:< -> <=\n");
+    const out = join(root, "lcov-batch-out.jsonl");
+    const run = runScript(
+      "run",
+      tree,
+      "a.ts",
+      "--out",
+      out,
+      "--suites",
+      suites,
+      "--only",
+      only,
+      "--jobs",
+      "1",
+    );
+    expect(run.exitCode).toBe(0);
+    expect(run.stderr.toString()).toContain(
+      'baseline suite "missing" did not pass unmutated (no verdict); here skips it',
+    );
+    expect(rowsOf(out).map(({ killed }) => killed)).toStrictEqual([
+      { i1: false, i2: false, i3: false, i4: false, lit: true, missing: null },
+    ]);
+    expect(readFileSync(runsLog, "utf8").trim().split("\n").toSorted()).toStrictEqual([
+      "i1",
+      "i2",
+      "i3",
+      "i4",
+    ]);
+
+    writeFileSync(
+      join(tree, "broken.test.ts"),
+      'import { expect, it } from "bun:test";\nit("broken", () => expect(1).toBe(2));\n',
+    );
+    const doneOut = join(root, "active-done.jsonl");
+    writeFileSync(
+      doneOut,
+      `${JSON.stringify({ id: "done.ts:37:> -> >=", file: "done.ts", line: 1, label: "> -> >=", killed: { broken: true } })}\n${JSON.stringify({ id: "done.ts:39:0 -> 1", file: "done.ts", line: 1, label: "0 -> 1", killed: { broken: true } })}\n`,
+    );
+    const liveOut = join(root, "active-live.jsonl");
+    const activeRun = Bun.spawnSync(
+      [
+        capturedExecPath,
+        "-e",
+        `import { runMutants } from ${JSON.stringify(SCRIPT)};
+         const res = await runMutants(
+           ${JSON.stringify(tree)},
+           [
+             { file: "done.ts", out: ${JSON.stringify(doneOut)}, suites: { broken: ["broken.test.ts"] } },
+             { file: "a.ts", out: ${JSON.stringify(liveOut)}, suites: { lit: ["lit.test.ts"] }, ids: new Set(["a.ts:87:< -> <="]) },
+           ],
+           { fleet: false, jobs: 1, local: 1, stopAtKill: true, seconds: 30, deadline: Number.POSITIVE_INFINITY, clones: ${JSON.stringify(join(root, "active-clones"))} },
+         );
+         console.log(JSON.stringify(res));`,
+      ],
+      localPipe(),
+    );
+    expect(activeRun.exitCode).toBe(0);
+    expect(capturedJsonParse(activeRun.stdout.toString().trim())).toStrictEqual({
+      read: 1,
+      held: 2,
+      unrun: 0,
+    });
+    expect(rowsOf(liveOut)[0]?.killed).toStrictEqual({ lit: true });
+  }, 60_000);
 });
 
 const RUNNER = String.raw`#!/bin/sh

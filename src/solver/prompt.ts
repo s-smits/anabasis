@@ -83,7 +83,7 @@ export function listedPrograms(programs: readonly string[]): string {
 
 export function docsEnvironmentLine(docs: readonly HarnessDoc[], docsDir: string | undefined): string | null {
   if (docs.length === 0 || docsDir === undefined) return null;
-  return `Reference docs this harness installed under ${docsDir} (open on demand with read): ${listedNames(docs.map(({ name }) => name))}.`;
+  return `Reference docs this harness installed under $ANA_HARNESS_DOCS (${docsDir}; open on demand with read or bash): ${listedNames(docs.map(({ name }) => name))}.`;
 }
 
 function environment({ limits, programs, docs = [], docsDir, wallSeconds, network }: Told): string {

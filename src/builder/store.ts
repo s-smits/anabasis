@@ -27,7 +27,7 @@ import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, plural } from "../meta/text.ts";
-import { toolTreeEnv } from "../sandbox/isolation.ts";
+import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import { formatKeys, readHarnessFiles } from "../harness/files.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
@@ -332,7 +332,12 @@ function formatForeign(tree: string | null): string[] {
   ];
 }
 
-function checkSummary(bench: Checkable, harness: Harness, dir: string, envIssue: string | null): string {
+function checkSummary(
+  bench: Checkable,
+  harness: Harness,
+  dir: string,
+  runtime: { readonly env: string | null; readonly bins: readonly string[] },
+): string {
   const programs = installedPrograms(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
@@ -353,7 +358,8 @@ function checkSummary(bench: Checkable, harness: Harness, dir: string, envIssue:
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(guideLines, "line")}${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
-    ...(envIssue === null ? [] : [envIssue]),
+    ...(runtime.env === null ? [] : [runtime.env]),
+    ...(runtime.bins.length === 0 ? [] : [`Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`]),
     ...formatForeign(harness.toolTree),
     ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
     ...(info.coupledBins.length > 0
@@ -366,6 +372,57 @@ function checkSummary(bench: Checkable, harness: Harness, dir: string, envIssue:
       : []),
     ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
   ].join("\n");
+}
+
+const BIN_SMOKE_ERR_RE =
+  /(?:ModuleNotFoundError|ImportError|SyntaxError|Cannot find (?:module|package)|command not found|bad interpreter)/u;
+const BIN_SMOKE_CAP = 12;
+
+async function checkBinSmoke(wall: CommandSandbox, home: string, toolTree: string | null): Promise<string[]> {
+  if (toolTree === null) return [];
+  const binDir = join(home, HOME_TOOL_TREE, "bin");
+  if (!existsSync(binDir)) return [];
+  const names = readdirSync(binDir)
+    .filter((name) => {
+      const stat = lstatSync(join(binDir, name), { throwIfNoEntry: false });
+      return (
+        stat !== undefined && !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0)
+      );
+    })
+    .toSorted()
+    .slice(0, BIN_SMOKE_CAP);
+  if (names.length === 0) return [];
+  const issues: string[] = [];
+  for (const name of names) {
+    const chunks: Buffer[] = [];
+    const rel = `./harness/.toolchain/bin/${name}`;
+    try {
+      const { exitCode } = await runSandboxed(
+        wall,
+        `env -u PYTHONPATH ${shellQuote(rel)} --help </dev/null >/dev/null`,
+        {
+          onData: (data) => chunks.push(data),
+          timeout: 3,
+          envScript: false,
+        },
+      );
+      if (exitCode === 0) continue;
+      const out = Buffer.concat(chunks).toString("utf8");
+      const line = out
+        .split("\n")
+        .map((each) => each.trim())
+        .find((each) => BIN_SMOKE_ERR_RE.test(each));
+      if (line !== undefined) {
+        issues.push(`bin/${name}: ${line.slice(0, 140)}`);
+      } else if (exitCode === 126 || exitCode === 127) {
+        const last = out.trim().split("\n").at(-1)?.trim() ?? `exit ${String(exitCode)}`;
+        issues.push(`bin/${name}: ${last.slice(0, 140)}`);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return issues;
 }
 
 async function checkEnvScript(wall: CommandSandbox, toolTree: string | null): Promise<string | null> {
@@ -400,8 +457,11 @@ export function checkTool(bench: Checkable, wall: CommandSandbox): AgentTool {
     parameters: Type.Object({}),
     execute: async () =>
       await frozen(bench, async ({ dir, harness }) => {
-        const envIssue = await checkEnvScript(wall, harness.toolTree);
-        return text(checkSummary(bench, harness, dir, envIssue));
+        const [env, bins] = await Promise.all([
+          checkEnvScript(wall, harness.toolTree),
+          checkBinSmoke(wall, bench.home, harness.toolTree),
+        ]);
+        return text(checkSummary(bench, harness, dir, { env, bins }));
       }),
   });
 }

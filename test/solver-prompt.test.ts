@@ -268,7 +268,7 @@ describe("what a solve opens with", () => {
       docs: [{ name: "audit.md", path: "/kept/.toolchain/docs/audit.md" }],
     });
     expect(withDocs).toContain(
-      "Reference docs this harness installed under /kept/.toolchain/docs (open on demand with read): audit.md.",
+      "Reference docs this harness installed under $ANA_HARNESS_DOCS (/kept/.toolchain/docs; open on demand with read or bash): audit.md.",
     );
   });
 });

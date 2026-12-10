@@ -1,4 +1,4 @@
-import type { Carrier, Tally } from "../../../../src/kernel/compare.ts";
+import type { DecidingFactor, Tally } from "../../../../src/kernel/compare.ts";
 import { short } from "../../../../src/campaign/move.ts";
 import type {
   Carried,
@@ -33,7 +33,7 @@ export type Slot =
 
 const STEPS = [1, 2, 5, 10, 20, 25, 50, 100] as const;
 
-export const CARRIERS = ["validity", "code", "judge"] as const satisfies readonly Carrier[];
+export const CARRIERS = ["validity", "code", "judge"] as const satisfies readonly DecidingFactor[];
 
 export function comparisonSlots(bars: readonly ComparisonBar[]): Slot[] {
   return bars.flatMap((bar, at): Slot[] => {

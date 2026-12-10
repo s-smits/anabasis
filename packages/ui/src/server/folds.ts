@@ -5,7 +5,7 @@
  */
 import { epochsOf } from "../../../../src/campaign/climb.ts";
 import { toLabel } from "../../../../src/campaign/comparison.ts";
-import { campaignOf, type Handover } from "../../../../src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
 import { openingOf } from "../../../../src/campaign/opening.ts";
 import { conditionsOf } from "../../../../src/kernel/condition.ts";
 import { proposalsOf } from "../../../../src/kernel/history.ts";
@@ -93,7 +93,7 @@ export function rulingWithheld(log: Log, solve: string): Withheld {
 
 export const unsettledCount = (log: Log): number => unsettledIn(log).size;
 
-export function rulingsOf(log: Log, step: Extract<Handover, { readonly step: "comparison" }>): Rulings {
+export function rulingsOf(log: Log, step: Extract<CampaignStep, { readonly step: "comparison" }>): Rulings {
   const { rulings: kinds } = step;
   return !reportedIdsIn(log).has(step.id) || withheldComparisonsIn(log).has(step.id)
     ? { withheld: true, ruled: kinds["solver-fail"] + kinds["check-defect"] + kinds.unclear }

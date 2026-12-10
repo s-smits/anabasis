@@ -11,7 +11,7 @@ const LEAST_LABELS = 30;
 const LEAST_DEFECTS = 8;
 const LEAST_PASS_LABELS = 20;
 const MAX_WRONG_PASS = 0.1;
-const UNCLEAR_EARNED = 1 / 4;
+const UNCLEAR_SOLVER_FAIL = 1 / 4;
 
 interface Bar {
   readonly caught: number;
@@ -108,7 +108,7 @@ export function clears(measured: Agreement, bar: Bar): boolean {
 }
 
 export function unclearReport({ table, unclearEarned }: Agreement): string | null {
-  if (unclearEarned === null || unclearEarned <= UNCLEAR_EARNED) return null;
+  if (unclearEarned === null || unclearEarned <= UNCLEAR_SOLVER_FAIL) return null;
   const ruled = RULINGS.reduce((sum, label) => sum + table[label].unclear, 0);
   return `human reviewers labelled solver-fail on ${String(table["solver-fail"].unclear)} of the Auditor's ${String(ruled)} unclear rulings, more than one in four`;
 }

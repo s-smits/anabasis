@@ -4,8 +4,8 @@ import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts"
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
-import { askedOf, type Plan } from "#src/campaign/state.ts";
-import { type Campaign, campaignOf, type Handover, openSteps } from "#src/campaign/summary.ts";
+import { compareRequestOf, type Plan } from "#src/campaign/state.ts";
+import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import {
@@ -52,14 +52,14 @@ const STANDINGS = [
 
 const row = (id: string, body: string) => `  ${id.padEnd(11)} ${body}`;
 
-function stateOf(step: Exclude<Handover, { readonly step: "comparison" }>, now: number): string {
+function stateOf(step: Exclude<CampaignStep, { readonly step: "comparison" }>, now: number): string {
   if (step.ended !== null) return step.ended;
   if (step.cut) return "interrupted before completion (superseded by a later step)";
   const mins = Math.max(0, Math.round((now - Date.parse(step.last)) / MINUTE_MS));
   return `active, ${plural(step.turns, "turn")}, last event at ${step.last.slice(11, 19)}Z (${plural(mins, "minute")} ago)`;
 }
 
-function stepLine(step: Handover, now: number, called: Called): string {
+function stepLine(step: CampaignStep, now: number, called: Called): string {
   if (step.step === "examiner") {
     return row(
       step.id,
@@ -198,7 +198,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     }
     if (checkerRead && gates >= floor && /^(task|campaign)\./.test(kind)) {
       const prefix = events.slice(0, at + 1);
-      if (refusals(supplyOf(prefix), askedOf(planOn(prefix))).length === 0) return at;
+      if (refusals(supplyOf(prefix), compareRequestOf(planOn(prefix))).length === 0) return at;
     }
   }
   return -1;

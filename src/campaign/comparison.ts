@@ -1,6 +1,6 @@
 import {
-  type Carrier,
-  carriedBy,
+  type DecidingFactor,
+  decidedBy,
   detectable,
   differenceOf,
   power,
@@ -88,7 +88,7 @@ export interface Report {
   readonly reading: Reading;
   readonly objective: ObjectiveRule | null;
   readonly points: Measures | null;
-  readonly carried: Readonly<Record<Carrier, readonly [number, number]>> | null;
+  readonly carried: Readonly<Record<DecidingFactor, readonly [number, number]>> | null;
   readonly turns: Readonly<
     Record<string, { readonly old: number | null; readonly fresh: number | null }>
   > | null;
@@ -125,8 +125,8 @@ export const STARTED = "comparison.started";
 export const REPORTED = "comparison.reported";
 export const UNSETTLED = "unsettled";
 const NOTHING_TO_LABEL: ToLabel = { aside: [], others: [] };
-export const DEFECT = "check-defect";
-export const EARNED = "solver-fail";
+export const CHECK_DEFECT = "check-defect";
+export const SOLVER_FAIL = "solver-fail";
 type Labels = ReadonlyMap<string, Ruling>;
 export const NO_LABELS: Labels = new Map();
 export const NOTHING = {
@@ -272,7 +272,7 @@ export function coverageOf(all: readonly LogEvent[], fixed: Fixed, labels: Label
   const scorable = fixed.tasks.filter((task) => states.get(task) !== "disputed");
   const live = scorable.filter((task) => held.has(task));
   const open = new Set(
-    rejections(events, fixed, labels).flatMap(({ task, ruling }) => (ruling === EARNED ? [] : [task])),
+    rejections(events, fixed, labels).flatMap(({ task, ruling }) => (ruling === SOLVER_FAIL ? [] : [task])),
   );
   const sides = {
     old: fixed.old,
@@ -382,14 +382,16 @@ export function compared(all: readonly LogEvent[], fixed: Fixed, labels: Labels)
     turns: turnsOf(solves, pairs),
     objective: fixed.objective ?? null,
     points: pairs.length === 0 ? null : pointsIn(pairs),
-    carried: pairs.length === 0 ? null : carriedIn(pairs),
+    carried: pairs.length === 0 ? null : decidingFactors(pairs),
   };
 }
 
-function carriedIn(pairs: readonly Paired[]): Readonly<Record<Carrier, readonly [number, number]>> {
-  const tally: Record<Carrier, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
+function decidingFactors(
+  pairs: readonly Paired[],
+): Readonly<Record<DecidingFactor, readonly [number, number]>> {
+  const tally: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
   for (const pair of pairs) {
-    const by = carriedBy(pair);
+    const by = decidedBy(pair);
     if (by !== null) tally[by][differenceOf(pair) < 0 ? 1 : 0] += 1;
   }
   return tally;
@@ -447,7 +449,7 @@ export function wrongAsFailed(
   const wrong = wrongPasses(passes);
   return {
     events: failWrongPasses(events, wrong),
-    labels: new Map<string, Ruling>([...labels, ...[...wrong].map((solve) => [solve, EARNED] as const)]),
+    labels: new Map<string, Ruling>([...labels, ...[...wrong].map((solve) => [solve, SOLVER_FAIL] as const)]),
   };
 }
 
@@ -460,7 +462,9 @@ export function swapped(
   const fixed = fixedIn(events, id);
   const original = reported(own, id);
   if (fixed === null || original?.scored == null || settled == null || settled === UNSETTLED) return null;
-  const defects = new Set(Object.keys(settled.labels).filter((solve) => settled.labels[solve] === DEFECT));
+  const defects = new Set(
+    Object.keys(settled.labels).filter((solve) => settled.labels[solve] === CHECK_DEFECT),
+  );
   const failed = wrongAsFailed(own, new Map(Object.entries(settled.labels)), settled.passes);
   const swappedIn = failed.events.map((event) =>
     event.kind === "solve.finished" && isString(event.data.solve) && defects.has(event.data.solve)
@@ -477,8 +481,8 @@ export function swapped(
 }
 
 export function predicted(events: readonly LogEvent[], id: string): string | null {
-  const said = startOf(events, id)?.prediction;
-  return isString(said) ? said : null;
+  const hypothesis = startOf(events, id)?.prediction;
+  return isString(hypothesis) ? hypothesis : null;
 }
 
 export function startOf(events: readonly LogEvent[], id: string): JsonObject | undefined {
@@ -526,6 +530,8 @@ export function toLabel(events: readonly LogEvent[], id: string): ToLabel {
     ({ task }) => states.get(task) !== "disputed",
   );
   const pick = (set: "aside" | "others") =>
-    undisputed.flatMap(({ solve, ruling }) => ((ruling !== EARNED) === (set === "aside") ? [solve] : []));
+    undisputed.flatMap(({ solve, ruling }) =>
+      (ruling !== SOLVER_FAIL) === (set === "aside") ? [solve] : [],
+    );
   return { aside: pick("aside"), others: pick("others") };
 }

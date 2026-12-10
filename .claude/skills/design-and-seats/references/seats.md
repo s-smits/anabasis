@@ -20,13 +20,13 @@ field:
 - the contract, the operator's brief, the per-solve budget, and public examples;
 - the reference harness's per-task outcomes from the last scored comparison (`poolOf`), the turn
   counts and objective measures of its valid answers (`referenceAnswers`), and which harness won
-  each task together with the deciding measure (`carriedBy`);
+  each task together with the deciding factor (`decidedBy`);
 - the last comparison in which the reference stood, including how often its own two rollouts
   disagreed in that A/A control (`outcomeSummaryLines`), and the identifiers of checks faulted by a
   `check-defect` ruling (`faultedOf`);
 - on each subsequent invocation, only events reported since the Examiner was last informed (`heard`
   with `after`, `wakeMessage`);
-- its walled home directory, persisted across sessions.
+- its sandboxed home directory, persisted across sessions.
 
 By contrast, a drafting session receives only the domain prompt, the host's validation output for
 each draft, an empty home directory, and live network access (`src/examiner/shell.ts`) so it can

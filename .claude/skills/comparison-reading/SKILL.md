@@ -37,7 +37,7 @@ bun .claude/skills/comparison-reading/scripts/starter-reads.ts <log|dir|name>...
 Never claim a harness, model, or patch improved on an in-loop `step` alone. Report in order (and state plainly what is missing; full checklist and report template in [references/attribution-and-proof.md](references/attribution-and-proof.md)):
 1. **Post-promotion split:** `starter-reads.ts <run> --tasks` (unseen `after` tasks alone, free of selection bias).
 2. **External transfer vs `bareSolver`:** native `pi` benchmark (`bun run runs bench --store <dir>` at `$0`; rolling a new read requires approval).
-3. **Carrying component & worst case:** `carriedBy` (validity vs code objective vs `JUDGE_STEP`), A/A `noise`, worst-case tally counting quarantined/unruled tasks against the candidate, and `bun run runs source <name> --holds <fix>` confirming the mechanism ran live.
+3. **Deciding factor & worst case:** `decidedBy` (validity vs code objective vs `JUDGE_STEP`), embedded A/A control (`noise`), worst-case tally counting quarantined/unruled tasks against the candidate, and `bun run runs source <name> --holds <fix>` confirming the mechanism ran live.
 
 ## Related skills
 

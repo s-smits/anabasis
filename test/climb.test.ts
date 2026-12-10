@@ -4,7 +4,7 @@ import {
   climbReportData,
   type Epoch,
   epochsOf,
-  starterOwed,
+  needsStarterCheck,
   tasksByEpoch,
   unselectedOf,
 } from "../src/campaign/climb.ts";
@@ -811,7 +811,7 @@ describe("a campaign against its bars", () => {
     const reverted = [...failedStarter, event("harness.reverted", { harness: "h1", from: "h2" })];
     const epochs = epochsOf(reverted);
     expect(epochs.at(-1)).toMatchObject({ reference: "h1", confirmed: true, reverted: true });
-    expect(starterOwed(reverted)).toBe(false);
+    expect(needsStarterCheck(reverted)).toBe(false);
     expect(nextAction(reverted, plan).move).toBe("build");
     expect(stopRule(reverted)).toMatchObject({ sinceStep: 1, stop: false });
     expect(barLines(reverted)[0]).toContain("2 promotions (1 revert), 1 confirmed");

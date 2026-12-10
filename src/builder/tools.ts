@@ -21,9 +21,9 @@ import {
   passed,
   practiceRan,
   rejected,
-  rejectionAside,
+  isExcludedRejection,
   solvesIn,
-  standsOf,
+  effectiveRulings,
   verdictsOf,
 } from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
@@ -73,7 +73,7 @@ export interface Bench extends Freezing {
   fatal: Error | null;
   note: string | null;
   environmentNotes?: readonly string[];
-  readonly told: Map<"broken" | "unread", Set<string>>;
+  readonly shown: Map<"broken" | "unread", Set<string>>;
 }
 
 type Unmeasured = (digest: string) => Promise<string | null>;
@@ -171,10 +171,10 @@ function measuredText(
 }
 
 export function recordsOf(events: readonly LogEvent[]) {
-  const stands = standsOf(events);
+  const stands = effectiveRulings(events);
   const byTask = new Map<string, Map<string, PracticeRecord>>();
   for (const solve of ended(practiceRan(events))) {
-    if (rejectionAside(events, solve, stands)) continue;
+    if (isExcludedRejection(events, solve, stands)) continue;
     const pass = passed(solve);
     if (pass === null) continue;
     const forTask = byTask.get(solve.under.task) ?? new Map<string, PracticeRecord>();
@@ -512,7 +512,7 @@ function formatPracticeResults(
   const names = judged ? [] : [`${label} (${request.contract.objective?.quantity ?? ""})`];
   const name = () => names.shift() ?? label;
   const againstFor = againstOf(events, request.contract);
-  const stands = standsOf(events);
+  const stands = effectiveRulings(events);
   const solves = new Map(solvesIn(events).map((s) => [s.id, s]));
   const folded = { records: recordsOf(events), verdicts: verdictsOf(events), solves };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
@@ -527,7 +527,7 @@ function formatPracticeResults(
     under,
   });
   const said = flat.map(({ task, solve, ending, lines }, at) => {
-    const shown = rejectionAside(events, { id: solve, ending }, stands)
+    const shown = isExcludedRejection(events, { id: solve, ending }, stands)
       ? "rejection set aside"
       : endingText(ending);
     const against = againstFor(task.version);
@@ -705,7 +705,7 @@ export function traceTool(bench: Bench): AgentTool {
       }
       return text(
         [
-          `ending: ${rejectionAside(events, ran) ? "rejection set aside" : isString(ran.ending?.outcome) ? `${ran.ending.outcome}${isString(ran.ending.kind) ? ` (${ran.ending.kind})` : ""}` : "not recorded"}`,
+          `ending: ${isExcludedRejection(events, ran) ? "rejection set aside" : isString(ran.ending?.outcome) ? `${ran.ending.outcome}${isString(ran.ending.kind) ? ` (${ran.ending.kind})` : ""}` : "not recorded"}`,
           answer === undefined
             ? "no answer was submitted"
             : `submitted answer: ${capturedJsonStringify(answer)}`,
@@ -721,27 +721,27 @@ export function traceTool(bench: Bench): AgentTool {
   });
 }
 
-function rememberTold(told: Bench["told"], key: "broken" | "unread", value: string): boolean {
-  const seen = told.get(key) ?? new Set<string>();
+function rememberShown(shown: Bench["shown"], key: "broken" | "unread", value: string): boolean {
+  const seen = shown.get(key) ?? new Set<string>();
   if (seen.has(value)) return false;
   seen.add(value);
-  told.set(key, seen);
+  shown.set(key, seen);
   return true;
 }
 
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
-  const { told } = bench;
+  const { shown } = bench;
   const again = "or call finish again to end the session as it is";
   const now = await harnessNow(bench);
   if (!isString(now)) {
     const why = errorMessage(now);
-    if (!rememberTold(told, "broken", why)) return null;
+    if (!rememberShown(shown, "broken", why)) return null;
     const { unpractised, practised } = bench.modePrompts.broken;
     return `${why}. Left so, ${bench.opened === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
   }
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
-  const unread = told.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
-  if (unread !== null) rememberTold(told, "unread", unreadKey);
+  const unread = shown.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
+  if (unread !== null) rememberShown(shown, "unread", unreadKey);
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }
 
@@ -754,13 +754,13 @@ export function endingWith(each: AgentTool, line: (id: string) => string | Promi
       try {
         const result = await each.execute(args, api, context);
         if (result.kind !== undefined || result.control?.terminate === true) return result;
-        const said = await line(api.callId);
-        if (said === "") return result;
+        const note = await line(api.callId);
+        if (note === "") return result;
         const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
-        return { ...result, output: [...output, { type: "text", text: said }] };
+        return { ...result, output: [...output, { type: "text", text: note }] };
       } catch (error) {
-        const said = await line(api.callId);
-        throw new Error(said === "" ? errorMessage(error) : `${errorMessage(error)}\n\n${said}`, {
+        const note = await line(api.callId);
+        throw new Error(note === "" ? errorMessage(error) : `${errorMessage(error)}\n\n${note}`, {
           cause: error,
         });
       }

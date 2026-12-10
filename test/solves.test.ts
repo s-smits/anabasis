@@ -1,5 +1,5 @@
 // A rejection's standing has one reader, `rulingsOf`, so a comparison's `rejections` and practice's
-// `rejectionAside` cannot disagree over a finding with no ruling behind an earned one.
+// `isExcludedRejection` cannot disagree over a finding with no ruling behind an earned one.
 import { describe, expect, it } from "bun:test";
 import { rejections, type Fixed } from "../src/campaign/comparison.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
@@ -9,8 +9,8 @@ import {
   calibratedTasks,
   deliverablesSummary,
   labelsIn,
-  rejectionAside,
-  standsOf,
+  isExcludedRejection,
+  effectiveRulings,
 } from "../src/kernel/solves.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
@@ -56,16 +56,18 @@ describe("a rejection's standing", () => {
       [[], null],
     ];
     for (const [findings, ruling] of cases) {
-      expect(rejectionAside(findings, rejection)).toBe(ruling !== "solver-fail");
+      expect(isExcludedRejection(findings, rejection)).toBe(ruling !== "solver-fail");
       expect(rejections([...solved, ...findings], fixed, new Map())).toEqual([
         { solve: "s-1", task: "t-1", ruling },
       ]);
     }
-    expect(rejectionAside([], { id: "s-1", ending: { outcome: "fail", kind: "no-answer" } })).toBe(false);
+    expect(isExcludedRejection([], { id: "s-1", ending: { outcome: "fail", kind: "no-answer" } })).toBe(
+      false,
+    );
   });
 });
 
-// Rule 8: a person's label stands over the Referee's ruling, in practice's `rejectionAside` as in
+// Rule 8: a person's label stands over the Referee's ruling, in practice's `isExcludedRejection` as in
 // the task table and the Examiner's view.
 describe("a labelled rejection's standing", () => {
   const settled = (session: string, labels: JsonObject): LogEvent => ({
@@ -82,8 +84,8 @@ describe("a labelled rejection's standing", () => {
       [[finding("solver-fail"), settled("g-2", { "s-2": "unclear" })], "solver-fail"],
     ];
     for (const [events, standing] of cases) {
-      expect(standsOf(events).get("s-1") ?? null).toBe(standing);
-      expect(rejectionAside(events, rejection)).toBe(standing !== "solver-fail");
+      expect(effectiveRulings(events).get("s-1") ?? null).toBe(standing);
+      expect(isExcludedRejection(events, rejection)).toBe(standing !== "solver-fail");
     }
     expect(labelsIn([finding("solver-fail"), settled("g-1", { "s-1": "unclear", "s-3": 4 })])).toEqual(
       new Map([["s-1", "unclear"]]),

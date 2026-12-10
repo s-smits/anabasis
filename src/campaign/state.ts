@@ -1,13 +1,13 @@
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
 import { isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
-import { refusals, supplyOf, type Wanted } from "./admission.ts";
+import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
 
 export interface Plan {
   readonly patience: number;
   readonly unprepared: boolean;
   readonly practice: number | null;
-  readonly wanted: Pick<Wanted, "target" | "level" | "solves">;
+  readonly wanted: Pick<CompareRequest, "target" | "level" | "solves">;
   readonly pastStop: string | null;
   readonly prompted: boolean;
   readonly admits: readonly string[];
@@ -53,7 +53,7 @@ export const sessionEnded = ({ kind, data }: LogEvent) =>
 
 export const heldOut = (data: JsonObject) => Array.isArray(data.held) && data.held.length > 0;
 
-export const cutShort = (event: LogEvent) =>
+export const sessionInterrupted = (event: LogEvent) =>
   sessionEnded(event) && INTERRUPTED.has(event.data.ended) && !heldOut(event.data);
 
 export function crashedRun(events: readonly LogEvent[]) {
@@ -102,7 +102,7 @@ export function crashedRun(events: readonly LogEvent[]) {
   };
 }
 
-export const askedOf = (plan: Plan) => ({
+export const compareRequestOf = (plan: Plan) => ({
   ...plan.wanted,
   cap: plan.left,
   pastStop: plan.pastStop ?? undefined,
@@ -125,7 +125,7 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     events,
     plan,
     supply,
-    refused: new Set<string>(refusals(supply, askedOf(plan)).map(({ code }) => code)),
+    refused: new Set<string>(refusals(supply, compareRequestOf(plan)).map(({ code }) => code)),
     all,
     reports,
     reference,

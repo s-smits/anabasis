@@ -1,7 +1,7 @@
 import { campaignOf } from "#src/campaign/summary.ts";
 import { manifestOf } from "#src/kernel/answer-files.ts";
 import {
-  carriedBy,
+  decidedBy,
   differenceOf,
   gainOver,
   GAP_FLOOR,
@@ -469,7 +469,7 @@ function comparisonRows(
         sideText(p, "old"),
         sideText(p, "fresh"),
         String(differenceOf(p)),
-        carriedBy(p) ?? NONE,
+        decidedBy(p) ?? NONE,
         st === undefined ? NONE : String(st),
         reb === undefined ? NONE : String(differenceOf(reb)),
         self === undefined ? NONE : String(differenceOf(self)),

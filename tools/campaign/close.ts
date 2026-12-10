@@ -10,7 +10,7 @@ import {
   type StarterRead,
 } from "#src/campaign/climb.ts";
 import { UNSETTLED } from "#src/campaign/comparison.ts";
-import { campaignOf, type Handover } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { copyHarness } from "#src/builder/store.ts";
@@ -44,7 +44,7 @@ import {
 } from "./campaign.ts";
 import { type Campaign, type Seated, solved } from "./round.ts";
 
-type Compared = Extract<Handover, { step: "comparison" }>;
+type Compared = Extract<CampaignStep, { step: "comparison" }>;
 
 const OPTIONS = {
   ...PACK_OPTIONS,
@@ -114,7 +114,7 @@ export function riskLines(events: readonly LogEvent[]): string[] {
         `- Epoch ${String(nth)}: ${plural(risk.attempts, ATTEMPT)}, estimated false-promotion risk ${percent(risk.union)}; ${controlsClause(risk)}.`,
     ),
     `Campaign-wide estimated false-promotion risk across all epochs: ${percent(total)} (sum of per-epoch estimates capped at 100%, assuming no independence between attempts; an estimate rather than a formal bound).`,
-    "The permutation test assumes each untied task is equally likely to favour either arm under the null; solver drift can violate exchangeability. A/A controls provide an empirical check: each false positive signals noise, although a single event does not establish miscalibration. With 0 false positives in n independent comparisons sharing a common rate, the approximate 95% upper confidence limit is 3/n (the log does not establish those assumptions). These estimates cover recorded attempts only; additional attempts increase cumulative risk.",
+    "The permutation test assumes each untied task is equally likely to favour either arm under the null; solver drift can violate exchangeability. A/A controls provide an empirical check: each false positive signals excess variance or solver drift, although a single event does not establish miscalibration. With 0 false positives in n independent comparisons sharing a common rate, the approximate 95% upper confidence limit is 3/n (the log does not establish those assumptions). These estimates cover recorded attempts only; additional attempts increase cumulative risk.",
   ];
 }
 
@@ -325,7 +325,7 @@ export function validityOf(
   };
 }
 
-function economyLines(events: readonly LogEvent[], steps: readonly Handover[]): string[] {
+function economyLines(events: readonly LogEvent[], steps: readonly CampaignStep[]): string[] {
   const per = (dollars: number, count: number, what: string) =>
     count > 0 ? `$${(dollars / count).toFixed(2)} a ${what} (${String(count)})` : `no ${what}`;
   const held = steps.reduce((sum, step) => sum + (step.step === "examiner" ? step.held : 0), 0);

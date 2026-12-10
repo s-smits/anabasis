@@ -2,11 +2,11 @@ import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shap
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import {
-  carriedBy,
+  decidedBy,
   draw,
   gainOver,
   gapAgainst,
-  type Carrier,
+  type DecidingFactor,
   judgeIn,
   judgedOpen,
   knownBest,
@@ -19,7 +19,7 @@ import {
 } from "./compare.ts";
 import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
-import { passed, ranUnder, rejected, standsOf } from "./solves.ts";
+import { effectiveRulings, passed, ranUnder, rejected } from "./solves.ts";
 import { howOftenValid } from "./size.ts";
 import { taskSets } from "./task.ts";
 import { validScores } from "./verify.ts";
@@ -37,9 +37,9 @@ export type Outcome =
   | "earlier-reference"
   | "disputed";
 
-export interface Standing {
+export interface TaskOutcome {
   readonly won: "reference" | "other" | null;
-  readonly by: Carrier | null;
+  readonly by: DecidingFactor | null;
 }
 
 interface TaskReading {
@@ -47,7 +47,7 @@ interface TaskReading {
   readonly order: number;
   readonly validity: "every" | "some" | "none" | null;
   readonly won: "reference" | "other" | null;
-  readonly by: Carrier | null;
+  readonly by: DecidingFactor | null;
 }
 
 interface TaskRecord {
@@ -177,7 +177,7 @@ export function evalHeadroom(
 
 export { objectiveCeiling };
 
-export function codeRoomFor(
+export function codeHeadroom(
   pair: Paired,
   side: "old" | "fresh" | null,
   best: number | undefined,
@@ -208,9 +208,9 @@ export function pairsReported(
     return [];
   }
   const started = eventsOf(events, STARTED).find(({ event }) => event.data.session === session)?.event.data;
-  const noise = started?.noise === true;
-  const halved = sides !== "both" && !noise;
-  if ((sides === "fresh" && noise) || (halved && solves % 2 !== 0)) return [];
+  const aaOnly = started?.noise === true;
+  const halved = sides !== "both" && !aaOnly;
+  if ((sides === "fresh" && aaOnly) || (halved && solves % 2 !== 0)) return [];
   const versions = Array.isArray(data.versions) ? data.versions.filter(isString) : [];
   const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
   const source = failWrongPasses(events, wrong);
@@ -224,7 +224,7 @@ export function pairsReported(
       comparison: session,
       objective: objectiveRuleIn(data),
       judge: started === undefined ? undefined : judgeIn(started),
-      halves: noise || halved ? "mirrored" : undefined,
+      halves: aaOnly || halved ? "mirrored" : undefined,
       upTo: index,
     },
     halved ? solves / 2 : solves,
@@ -312,7 +312,7 @@ function addReportReadings(
   rejectedIn: ReadonlyMap<string, readonly string[]>,
 ): void {
   const reference = referenceOf(events);
-  const stands = standsOf(events);
+  const rulings = effectiveRulings(events);
   let order = 0;
   for (const report of lastReports(events, "all")) {
     const { index, session, data } = report;
@@ -327,14 +327,14 @@ function addReportReadings(
         order,
         validity: side === null ? null : howOftenValid(pair[side]),
         won: side === null || score === 0 ? null : score > 0 === (side === "fresh") ? "reference" : "other",
-        by: carriedBy(pair),
+        by: decidedBy(pair),
       });
     }
     for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {
       const record = recordOf(task);
       record.excludedAt = index;
       const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
-      if (own.some((solve) => stands.get(solve) !== "solver-fail")) record.awaitingReviewAt = index;
+      if (own.some((solve) => rulings.get(solve) !== "solver-fail")) record.awaitingReviewAt = index;
     }
   }
 }
@@ -363,7 +363,7 @@ export function poolOf(events: readonly LogEvent[]) {
       ),
     ),
     outcomes: new Map(records.flatMap(outcomeOf)),
-    standings: new Map(records.flatMap(standingOf)),
+    standings: new Map(records.flatMap(taskOutcomeOf)),
   };
 }
 
@@ -374,7 +374,7 @@ function outcomeOf(record: TaskRecord): [string, Outcome][] {
   return [[record.version, last.validity === null ? "earlier-reference" : `reference-${last.validity}`]];
 }
 
-function standingOf(record: TaskRecord): [string, Standing][] {
+function taskOutcomeOf(record: TaskRecord): [string, TaskOutcome][] {
   const last = lastReading(record);
   if (last === null || last === "aside" || last.validity === null) return [];
   return [[record.version, { won: last.won, by: last.by }]];
@@ -517,7 +517,7 @@ export function firstComparisonDoa(
       firstByTask.set(pair.task, {
         writer: writers.get(pair.task) ?? OPENING,
         doa: isSaturatedOnReference(pair, best ?? null),
-        room: codeRoomFor(pair, "old", best)?.room ?? null,
+        room: codeHeadroom(pair, "old", best)?.room ?? null,
       });
     }
   }

@@ -123,7 +123,7 @@ export function starterIn(events: readonly LogEvent[]): string | null {
 
 export const epochsOf = (events: readonly LogEvent[]): Epoch[] => epochsFrom(events, lastReports(events));
 
-export function starterOwed(events: readonly LogEvent[]): boolean {
+export function needsStarterCheck(events: readonly LogEvent[]): boolean {
   const last = epochsOf(events).at(-1);
   return (
     last !== undefined &&
@@ -133,7 +133,7 @@ export function starterOwed(events: readonly LogEvent[]): boolean {
   );
 }
 
-export function revertOwed(events: readonly LogEvent[]): boolean {
+export function needsRevert(events: readonly LogEvent[]): boolean {
   const last = epochsOf(events).at(-1);
   return (
     last !== undefined &&
@@ -210,8 +210,8 @@ function againstStarter(
   };
 }
 
-function measureSliceOf(data: JsonObject, noise?: JsonObject): "validity" | "objective" {
-  if (isNumber(noise?.flips)) return noise.flips > 0 ? "validity" : "objective";
+function measureSliceOf(data: JsonObject, aaControl?: JsonObject): "validity" | "objective" {
+  if (isNumber(aaControl?.flips)) return aaControl.flips > 0 ? "validity" : "objective";
   const counts = asRecord(data.valid)?.old;
   return Array.isArray(counts) && counts.slice(1, -1).some((count) => isNumber(count) && count > 0)
     ? "validity"
@@ -257,9 +257,14 @@ function starterSplits(events: readonly LogEvent[], reports: readonly Reported[]
 
 function controlsIn(reports: readonly Reported[], splits: ReadonlyMap<string, ReturnType<typeof controlOf>>) {
   return reports.flatMap((each) => {
-    const noise = asRecord(each.data.noise);
-    if (!Array.isArray(noise?.differences)) return [];
-    const own = controlOf(each.index, levelOf(each), scoresIn(noise), measureSliceOf(each.data, noise));
+    const aaControl = asRecord(each.data.noise);
+    if (!Array.isArray(aaControl?.differences)) return [];
+    const own = controlOf(
+      each.index,
+      levelOf(each),
+      scoresIn(aaControl),
+      measureSliceOf(each.data, aaControl),
+    );
     const fallback = own.able ? undefined : splits.get(each.session);
     return [fallback?.able === true ? fallback : own];
   });

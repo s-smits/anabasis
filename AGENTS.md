@@ -40,8 +40,8 @@ Name target factor and empirical count (`docs/plan.md`):
 ### Trade-offs to keep in view
 
 - **Grounding & generality**: ground exams/harnesses in real OSS engines and multi-file datasets over toy checks. One Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains (`$0` offline checks; Examiner picks `code`, `judge` or mixed when admitted).
-- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with `judge` focus (§2.3). Keep display headroom (`codeRoomFor`) empirical (no phantom `1.0` default) without heuristic damping inside `informative` or saturation gates.
-- **Confirmation & blind transfer**: promotions must beat predecessor and `baseStarter` on `written-after` tasks and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) without seeing benchmarks; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`starterOwed`). Keep queries natural and verify cross-OS portability.
+- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with `judge` focus (§2.3). Keep display headroom (`codeHeadroom`) empirical (no phantom `1.0` default) without heuristic damping inside `informative` or saturation gates.
+- **Confirmation & blind transfer**: promotions must beat predecessor and `baseStarter` on `written-after` tasks and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) without seeing benchmarks; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`needsStarterCheck`). Keep queries natural and verify cross-OS portability.
 
 ### Two sides and the isolation boundary
 

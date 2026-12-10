@@ -241,7 +241,7 @@ function makeBench(
     parent,
     tree: null,
     opened: null,
-    told: new Map(),
+    shown: new Map(),
     spent: 0,
     faulty: new Set(),
     faults: [],
@@ -422,7 +422,7 @@ export async function building(request: BuildRequest) {
 async function converse(
   bench: Bench,
   { host, clock, end }: { readonly host: string; readonly clock: BuildClock; readonly end: AbortController },
-  walled: (bench: Bench) => AgentTool[],
+  sandboxed: (bench: Bench) => AgentTool[],
   env: ExecutionEnv | undefined,
 ): Promise<Built> {
   const { request } = bench;
@@ -446,18 +446,18 @@ async function converse(
       ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
     };
   };
-  let told = false;
+  let footerSent = false;
   let compacted = false;
   const footer = async () => {
-    if (told) return "";
-    told = true;
+    if (footerSent) return "";
+    footerSent = true;
     const cue = compacted
       ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), campaign?.hook())}`
       : "";
     compacted = false;
     return `${usedLine(await used("during-tools"), limits)}${cue}`;
   };
-  const tools = builderTools(bench, walled(bench), campaign).map((each) => endingWith(each, footer));
+  const tools = builderTools(bench, sandboxed(bench), campaign).map((each) => endingWith(each, footer));
   const halted = () => {
     campaign?.halts?.();
     if (
@@ -501,7 +501,7 @@ async function converse(
         .join("\n\n");
     },
     onTurn: () => {
-      told = false;
+      footerSent = false;
     },
     onCompact: () => {
       compacted = true;

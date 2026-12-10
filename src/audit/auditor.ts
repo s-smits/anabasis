@@ -9,7 +9,7 @@ import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
-import { labelsIn, ranUnder, rulingsOf, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
+import { labelsIn, ranUnder, rulingsOf, solvesIn, effectiveRulings, verdictsOf } from "../kernel/solves.ts";
 import {
   applicableTruthChecks,
   blockingOf,
@@ -181,7 +181,7 @@ function reusedRuling(
   };
   const [labels, stands, verdicts, blockingKey] = [
     labelsIn(scoped),
-    standsOf(scoped),
+    effectiveRulings(scoped),
     verdictsOf(scoped),
     blocking.join("\n"),
   ];
@@ -274,7 +274,7 @@ function priorCheckDefects(
 ): readonly (readonly [string, number])[] {
   const { scoped } = afterCheckerRead(events);
   const rulings = rulingsOf(scoped);
-  const stands = standsOf(scoped);
+  const stands = effectiveRulings(scoped);
   const bySolve = new Map<string, string>();
   for (const {
     event: { data },

@@ -6,7 +6,7 @@ import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
-import type { Campaign, Handover, PracticeFail } from "../campaign/summary.ts";
+import type { Campaign, CampaignStep, PracticeFail } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 import type { Built } from "./session.ts";
@@ -106,7 +106,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "You are the Builder. Build and refine a Built Harness (programs and operating guide) for a separate solving model in one domain. The host owns verification, acceptance and scoring.",
     `${GOAL} Measured tasks include unseen families; never name a task, copy its text or embed its answer in harness/.`,
     [
-      'Use practice tasks (`practice`, including `under: "reference"`) and `read_trace(solve, file=...)` to diagnose general structural gaps across traces and delivered files; single solves are noisy, and narrow practice-fitted recipes fail to transfer.',
+      'Use practice tasks (`practice`, including `under: "reference"`) and `read_trace(solve, file=...)` to diagnose general structural gaps across traces and delivered files; single solves have high variance, and narrow practice-fitted recipes fail to transfer.',
       "Install or write general domain tools under `harness/.toolchain/` operating directly on plain workspace paths (solvers, workspace/schema parsers, diagnostics, and independent deliverable verifiers that reopen delivered files to check computed values and cross-file agreement) so they transfer verbatim outside this campaign. Keep critical failure-prevention invariants concise in `harness/agent/BUILT_AGENTS.md` (short-horizon solvers may not open `.toolchain/docs/`), and move detailed reference specs under `.toolchain/docs/` (exposed as `$ANA_HARNESS_DOCS`). See `HARNESS.md` for layout and portability. You may revise or rewrite from scratch, `kept/`, or starter; the solver always decides what it writes and submits.",
     ].join("\n"),
     `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(GAP_FLOOR * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
@@ -152,7 +152,7 @@ export function measuredClause(name: () => string, measures: readonly string[] =
 export function firstMessage(
   contract: Contract,
   tasks: readonly Listed[],
-  told: SessionLimits,
+  limits: SessionLimits,
   past: Past,
 ): string {
   const judged = hasJudge(contract.objective);
@@ -190,9 +190,9 @@ export function firstMessage(
     ...(past.comparisons.length === 0
       ? []
       : [`Comparisons so far, on tasks you are not shown:\n${past.comparisons.join("\n")}`]),
-    `The solver your harness is measured with is ${told.solver.model} at ${told.solver.effort} effort. Each of its solves, in practice and in a comparison, has ${plural(Math.round(told.solve.wallSeconds / 60), "minute")} and ${told.solve.modelTurns === undefined ? "its model turns unlimited" : plural(told.solve.modelTurns, "model turn")}.`,
+    `The solver your harness is measured with is ${limits.solver.model} at ${limits.solver.effort} effort. Each of its solves, in practice and in a comparison, has ${plural(Math.round(limits.solve.wallSeconds / 60), "minute")} and ${limits.solve.modelTurns === undefined ? "its model turns unlimited" : plural(limits.solve.modelTurns, "model turn")}.`,
     HANDOVER,
-    `This session has ${plural(told.practiceSolves, "practice solve")}, ${plural(Math.round(told.wallSeconds / 60), "minute")} and ${plural(told.turns, "turn")}.`,
+    `This session has ${plural(limits.practiceSolves, "practice solve")}, ${plural(Math.round(limits.wallSeconds / 60), "minute")} and ${plural(limits.turns, "turn")}.`,
   ].join("\n\n");
 }
 
@@ -239,7 +239,7 @@ export function formatPracticeFailures(
   });
 }
 
-export function formatComparisonHistory(steps: readonly Handover[]): string[] {
+export function formatComparisonHistory(steps: readonly CampaignStep[]): string[] {
   return steps.flatMap((step) => {
     const reading =
       step.step === "comparison" && step.tally !== null ? READINGS.get(step.reading ?? "") : undefined;
@@ -252,7 +252,7 @@ export function formatComparisonHistory(steps: readonly Handover[]): string[] {
         : `, each solve held to ${plural(step.modelTurns, "turn")} of the solver's`;
     const valid =
       step.valid === null ? null : { fresh: validTotals(step.valid.fresh), old: validTotals(step.valid.old) };
-    const carried =
+    const decided =
       step.carried === null
         ? []
         : (["validity", "code", "judge"] as const).flatMap((by) => {
@@ -275,7 +275,7 @@ export function formatComparisonHistory(steps: readonly Handover[]): string[] {
           step.repeat.tasks > 0 &&
           step.tasks > 0 &&
           `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
-        carried.length > 0 && `Carried by: ${carried.join(", ")}.`,
+        decided.length > 0 && `Decided by: ${decided.join(", ")}.`,
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
         step.means !== null &&
           `Mean solve: $${step.means.fresh.billed.toFixed(2)} / ${step.means.fresh.turns.toFixed(1)} turns vs reference $${step.means.old.billed.toFixed(2)} / ${step.means.old.turns.toFixed(1)} turns.`,

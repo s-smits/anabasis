@@ -2,7 +2,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { short } from "#src/campaign/move.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { campaignOf, type Handover } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { openHarness, pathsUnder, treeContent } from "#src/harness/open.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { type LogEvent, read } from "#src/kernel/log.ts";
@@ -139,7 +139,7 @@ async function partsOf(dir: string): Promise<Parts> {
   };
 }
 
-function measured(steps: readonly Handover[], digest: string) {
+function measured(steps: readonly CampaignStep[], digest: string) {
   return {
     sessions: steps.flatMap((s) => {
       if (s.step !== "builder" || s.parent !== digest) return [];

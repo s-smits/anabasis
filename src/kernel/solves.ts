@@ -196,16 +196,16 @@ export function labelsIn(
   );
 }
 
-export function standsOf(events: readonly LogEvent[]): Map<string, string | null> {
+export function effectiveRulings(events: readonly LogEvent[]): Map<string, string | null> {
   return new Map([...rulingsOf(events), ...labelsIn(events)]);
 }
 
-export function rejectionAside(
+export function isExcludedRejection(
   events: readonly LogEvent[],
   solve: Checked,
-  stands: Stands | null = null,
+  rulings: Stands | null = null,
 ): boolean {
-  return rejected(solve.ending) && (stands ?? standsOf(events)).get(solve.id) !== "solver-fail";
+  return rejected(solve.ending) && (rulings ?? effectiveRulings(events)).get(solve.id) !== "solver-fail";
 }
 
 export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {

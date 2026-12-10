@@ -1,7 +1,7 @@
 import { resetOf } from "#src/agent/backends/claude.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { short } from "#src/campaign/move.ts";
-import { campaignOf as handoverOf, type Handover, nextBound, openSteps } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep, nextBound, openSteps } from "#src/campaign/summary.ts";
 import { differenceOf, isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
 import type { Condition } from "#src/kernel/condition.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -380,7 +380,7 @@ function unendedSolves(log: Index) {
 const apart = (cut: string, open: string) =>
   [cut, open === "" ? "" : `${open} open at the log's end`].filter(Boolean).join("; ");
 
-function solveTriggers(log: Index, steps: readonly Handover[]): Trigger[] {
+function solveTriggers(log: Index, steps: readonly CampaignStep[]): Trigger[] {
   const done = log.solves.filter((s) => s.outcome !== null);
   const unended = steps.flatMap((s) => (s.step === "examiner" && s.ended === null ? [s] : []));
   const ids = (cut: boolean) => unended.flatMap((s) => (s.cut === cut ? [s.id] : [])).join(", ");
@@ -493,7 +493,7 @@ function reviewTriggers(log: Index): Trigger[] {
   ];
 }
 
-function rowsOf(log: Index, steps: readonly Handover[]): Overview["rows"] {
+function rowsOf(log: Index, steps: readonly CampaignStep[]): Overview["rows"] {
   const { cut, open } = unendedSolves(log);
   const conditions = [...log.conditions.values()];
   const distinct = (pick: (c: Condition) => string) => String(new Set(conditions.map(pick)).size);
@@ -611,7 +611,7 @@ function rowsOf(log: Index, steps: readonly Handover[]): Overview["rows"] {
 
 export function overview(events: readonly LogEvent[], launches: readonly Receipt[] = []): Overview {
   const log = indexOf(events);
-  const { steps } = handoverOf(events);
+  const { steps } = campaignOf(events);
   const won = wonOf(log);
   const wins = won.flatMap(({ session, pairs, won: w }) =>
     emitIf(

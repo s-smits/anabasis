@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
-  carriedBy,
+  decidedBy,
   detectable,
   differenceOf,
   draw,
@@ -35,7 +35,7 @@ import {
   PATIENCE,
   patienceOf,
   evalHeadroom,
-  codeRoomFor,
+  codeHeadroom,
   poolOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
@@ -353,7 +353,7 @@ describe("a task's score", () => {
       expect(differenceOf(swap(pair))).toBe(score === 0 ? 0 : -score);
       expect(Object.is(differenceOf(pair), -0)).toBe(false);
       expect(Math.abs(score)).toBeLessThanOrEqual(most);
-      expect(carriedBy(pair) === null).toBe(score === 0);
+      expect(decidedBy(pair) === null).toBe(score === 0);
       if (pair.objective === undefined) expect(pointsOf(pair).objective).toBe(0);
     }
   });
@@ -361,7 +361,7 @@ describe("a task's score", () => {
   it("credits the judged criteria only with a vote that turns the score, and with every turned score that code items leave tied", () => {
     let turned = 0;
     for (const pair of every) {
-      expect(carriedBy(pair)).not.toBe("judge");
+      expect(decidedBy(pair)).not.toBe("judge");
       const [fresh, old] = [pair.fresh.indexOf(true), pair.old.indexOf(true)];
       if (fresh < 0 || old < 0) continue;
       for (const sign of [-1, 0, 1]) {
@@ -369,7 +369,7 @@ describe("a task's score", () => {
         const judged = { ...pair, judged: { weights: { code: 1, judge: 1 }, votes } };
         const judgedScore = differenceOf(judged);
         expect(differenceOf(swap(judged))).toBe(judgedScore === 0 ? 0 : -judgedScore);
-        const by = carriedBy(judged);
+        const by = decidedBy(judged);
         if (sign === 0) expect(by).not.toBe("judge");
         if (pair.objective === undefined && wholePoints(pointsOf(judged).validity) === 0 && by !== null) {
           expect(by).toBe("judge");
@@ -759,23 +759,23 @@ describe("the protocol's measured constants", () => {
     ).toBe(1000);
   });
 
-  it("pins codeRoomFor unit ceiling, poolOf awaitingReview/feasible/bestScores, and pickPractice failed cap", () => {
+  it("pins codeHeadroom unit ceiling, poolOf awaitingReview/feasible/bestScores, and pickPractice failed cap", () => {
     const unitPair: Paired = {
       task: "t1",
       old: [true],
       fresh: [true],
       objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.7] },
     };
-    expect(codeRoomFor(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.1 });
+    expect(codeHeadroom(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.1 });
     expect(
-      codeRoomFor(
+      codeHeadroom(
         { ...unitPair, objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.6] } },
         "old",
         undefined,
       ),
     ).toEqual({ mean: 0.6, room: 0 });
     expect(
-      codeRoomFor(
+      codeHeadroom(
         { ...unitPair, objective: { direction: "higher", old: [6], fresh: [8] } },
         "old",
         undefined,

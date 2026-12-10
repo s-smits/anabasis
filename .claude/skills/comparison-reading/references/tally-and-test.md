@@ -6,7 +6,7 @@ Expands `AGENTS.md` section 7 on per-task scoring, the paired sign-flip test, re
 
 Every candidate solve is paired with every reference solve on the same task, producing whole points (`POINTS_SCALE` 1000 per task, `wholePoints`) as the unweighted sum of two measures:
 - **Validity**: fraction of pairings where only the candidate is valid minus the reverse.
-- **Declared objective**: evaluated only across pairs of valid answers (`ObjectiveRule`; `OBJECTIVE`, `src/kernel/verify.ts`) as the relative improvement over the larger measure, zeroed whenever the difference falls below `GAP_FLOOR` (`gainOver`). When no objective is declared, two valid answers tie. On a judged rubric, each valid pair also carries the mean of the swapped `judge` and `holistic` votes scaled by `JUDGE_STEP` (`judgedGain`); a task won only by that term is won by the judge's preference, so report it as such (`carriedBy`).
+- **Declared objective**: evaluated only across pairs of valid answers (`ObjectiveRule`; `OBJECTIVE`, `src/kernel/verify.ts`) as the relative improvement over the larger measure, zeroed whenever the difference falls below `GAP_FLOOR` (`gainOver`). When no objective is declared, two valid answers tie. On a judged rubric, each valid pair also carries the mean of the swapped `judge` and `holistic` votes scaled by `JUDGE_STEP` (`judgedGain`); a task won only by that term is won by the judge's preference, so report it as such (`decidedBy`).
 
 The score's sign classifies the task as a win, loss, or tie; each validity disagreement is worth a whole pairing, so validity outweighs any objective gain short of the full relative range. Older reports with a 0.1 bill weight are decoded via `scoresIn` and rescored under current host constants on replay.
 

@@ -417,9 +417,9 @@ export function differenceOf(pair: Paired): number {
   return wholePoints(validity + objective);
 }
 
-export type Carrier = "validity" | "code" | "judge";
+export type DecidingFactor = "validity" | "code" | "judge";
 
-export function carriedBy(pair: Paired): Carrier | null {
+export function decidedBy(pair: Paired): DecidingFactor | null {
   const { validity, objective } = pointsOf(pair);
   const sign = Math.sign(wholePoints(validity + objective));
   if (sign === 0) return null;

@@ -6,7 +6,7 @@ import { duration, money, time } from "./format.ts";
 import { plural } from "../../../../src/meta/text.ts";
 
 // Every move of a campaign in the order it started, one row each, in the handover's own fields
-// (`Handover`). A promotion is no move, but the reference changes there, so it stands between the rows
+// (`CampaignStep`). A promotion is no move, but the reference changes there, so it stands between the rows
 // as a divider, as between the Campaign pane's bars.
 
 type Kind = Move["step"];

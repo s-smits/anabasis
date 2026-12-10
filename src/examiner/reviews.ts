@@ -1,6 +1,6 @@
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports } from "../kernel/reports.ts";
-import { ranUnder, solvesIn, standsOf } from "../kernel/solves.ts";
+import { ranUnder, solvesIn, effectiveRulings } from "../kernel/solves.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
@@ -161,7 +161,7 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
   const reported = new Set(lastReports(events, "all").map(({ session }) => session));
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, str(start.comparison)]));
-  const stands = standsOf(events);
+  const stands = effectiveRulings(events);
   const findings = eventsOf(events, FINDING).flatMap(({ event: { data } }) => {
     const comparison = comparisonOf.get(str(data.solve) ?? "");
     return comparison === undefined || (comparison !== null && !reported.has(comparison)) ? [] : [data];

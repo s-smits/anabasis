@@ -1,6 +1,6 @@
 import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { epochsOf, revertOwed, starterOwed } from "#src/campaign/climb.ts";
+import { epochsOf, needsRevert, needsStarterCheck } from "#src/campaign/climb.ts";
 import {
   PAUSE,
   pauseCountOf,
@@ -276,10 +276,10 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
     ...more,
     ...held(after === "reported" && unpromotedStep(events), "the promotion of a reported step"),
     ...held(
-      after === "reported" && starterOwed(events),
+      after === "reported" && needsStarterCheck(events),
       "a starter comparison that tallies a task under the newest promotion",
     ),
-    ...held(after === "reported" && revertOwed(events), "the revert of an unconfirmed promotion"),
+    ...held(after === "reported" && needsRevert(events), "the revert of an unconfirmed promotion"),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),

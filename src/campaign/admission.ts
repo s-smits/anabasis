@@ -82,18 +82,23 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
 
 export function stopRule(events: readonly LogEvent[]) {
   const activeAt = activePromotionAt(events);
-  const reverts = eventsOf(events, "harness.reverted").filter(({ index }) => index > activeAt);
-  const floor = reverts.at(-1)?.index ?? activeAt;
-  const moves = lastReports(events).filter(
-    ({ index, data }) =>
-      index > floor &&
+  const reportAt = new Map(lastReports(events).map((report) => [report.index, report.data]));
+  const timeline = eventsOf(events, ["harness.promoted", "harness.reverted", "comparison.reported"]);
+  const after =
+    activeAt === null ? timeline : timeline.slice(timeline.findIndex(({ index }) => index === activeAt));
+  const reverts = after.flatMap(({ event: { kind } }, at) => (kind === "harness.reverted" ? [at] : []));
+  const moves = after.slice(reverts.at(-1)).flatMap(({ index }) => {
+    const data = reportAt.get(index);
+    return data !== undefined &&
       data.fresh !== data.starter &&
       Array.isArray(data.versions) &&
       data.versions.length > 0 &&
-      (data.reading === "step" || evalHeadroom(data) === "room"),
-  );
-  const lastStep = moves.findLastIndex(({ data }) => data.reading === "step");
-  const candidates = new Set(moves.slice(lastStep + 1).map(({ data }) => data.fresh));
+      (data.reading === "step" || evalHeadroom(data) === "room")
+      ? [data]
+      : [];
+  });
+  const lastStep = moves.findLastIndex((data) => data.reading === "step");
+  const candidates = new Set(moves.slice(lastStep + 1).map((data) => data.fresh));
   const sinceStep = candidates.size + (lastStep === -1 ? reverts.length : 0);
   return { sinceStep, stop: sinceStep >= patienceOf(events) };
 }

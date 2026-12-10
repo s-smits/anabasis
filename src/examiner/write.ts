@@ -283,9 +283,9 @@ function retireTool(desk: Desk): AgentTool {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
       const promotedAt = activePromotionAt(events);
-      const proposedAt = new Map(
-        eventsOf(events, "task.proposed").flatMap(({ index, event: { data } }) =>
-          isString(data.version) ? [[data.version, index] as const] : [],
+      const sameEpoch = new Set(
+        eventsOf(promotedAt === null ? events : events.slice(promotedAt), "task.proposed").flatMap(
+          ({ event: { data } }) => (isString(data.version) ? [data.version] : []),
         ),
       );
       const running = comparisonsOf(events).filter(({ report }) => report === null);
@@ -316,11 +316,7 @@ function retireTool(desk: Desk): AgentTool {
             desk.request.limits.puts,
             Math.max(desk.request.wanted, EXAMINE_BATCH),
           );
-          if (
-            !own &&
-            (proposedAt.get(version) ?? -1) > promotedAt &&
-            desk.request.wanted + desk.replaced < replacementCap
-          ) {
+          if (!own && sameEpoch.has(version) && desk.request.wanted + desk.replaced < replacementCap) {
             desk.replaced += 1;
           }
           retired.push(taskId);

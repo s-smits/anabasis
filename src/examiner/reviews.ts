@@ -2,7 +2,7 @@ import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports } from "../kernel/reports.ts";
 import { ranUnder, solvesIn, effectiveRulings } from "../kernel/solves.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asNumber, asRecord, isNumber, isString, type JsonObject, recordOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 
 type Source = "pair" | "finding" | "draft";
@@ -18,7 +18,6 @@ const [PAIR, FINDING, DRAFT] = ["referee.pair", "referee.finding", "referee.draf
 const REASON_BYTES = 600;
 const HOLISTIC = "holistic";
 
-const num = (value: unknown): number => (isNumber(value) ? value : 0);
 const str = (value: unknown): string | null => (isString(value) ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isString) : []);
 const fmt = (value: number): string => String(Number(Math.abs(value).toPrecision(4)));
@@ -52,10 +51,9 @@ function probeOf(raw: unknown): { readonly id: unknown; readonly text: string } 
 }
 
 function extractNote(data: JsonObject): string {
-  const ext = asRecord(data.extracts);
+  const ext = recordOf(data.extracts, asNumber);
   if (ext === null) return "";
-  const [files, empty, faults, truncated] = [ext.files, ext.empty, ext.faults, ext.truncated].map(num);
-  return ` | extracts: ${String(files)} files (${String(empty)} empty, ${String(faults)} faults, ${String(truncated)} truncated)`;
+  return ` | extracts: ${String(ext.files ?? 0)} files (${String(ext.empty ?? 0)} empty, ${String(ext.faults ?? 0)} faults, ${String(ext.truncated ?? 0)} truncated)`;
 }
 
 function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {

@@ -544,17 +544,10 @@ function buildsOn(ground: CampaignState): string {
 function releasedSince(
   events: readonly LogEvent[],
   from: number,
-  states = taskSets(events).states,
+  released = taskSets(events).released,
 ): string[] {
-  return events.flatMap(({ kind, data }, at) =>
-    at > from &&
-    kind === "task.state" &&
-    data.state === "released" &&
-    isString(data.version) &&
-    states.get(data.version) === "released"
-      ? [data.version]
-      : [],
-  );
+  const before = new Set(taskSets(events, from).released);
+  return released.filter((version) => !before.has(version));
 }
 
 export function practiceDue(
@@ -582,7 +575,7 @@ export function practiceDue(
       since = at;
     }
   }
-  const releases = releasedSince(events, since, sets.states);
+  const releases = releasedSince(events, since, sets.released);
   const count = releases.length;
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   let nonFrontier = 0;

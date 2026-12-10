@@ -1,4 +1,4 @@
-import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import {
@@ -42,24 +42,21 @@ export interface TaskOutcome {
   readonly by: DecidingFactor | null;
 }
 
-interface TaskReading {
-  readonly index: number;
-  readonly order: number;
-  readonly validity: "every" | "some" | "none" | null;
-  readonly won: "reference" | "other" | null;
-  readonly by: DecidingFactor | null;
-}
+type TaskReading =
+  | { readonly validity: null }
+  | {
+      readonly validity: "every" | "some" | "none";
+      readonly won: "reference" | "other" | null;
+      readonly by: DecidingFactor | null;
+    };
 
 interface TaskRecord {
   readonly version: string;
   readonly held: boolean;
-  heldAt: number;
   validAnswer: boolean;
   best: number | null;
   bestScores: Readonly<Record<string, number>> | null;
-  readonly tallied: TaskReading[];
-  excludedAt: number;
-  awaitingReviewAt: number | null;
+  last: TaskReading | "aside" | null;
 }
 
 export interface Cap {
@@ -231,19 +228,6 @@ export function pairsReported(
   ).pairs;
 }
 
-function orderedBy(
-  records: readonly TaskRecord[],
-  place: (record: TaskRecord) => number | undefined,
-): string[] {
-  return records
-    .flatMap((record) => {
-      const at = place(record);
-      return at === undefined ? [] : [[record.version, at] as const];
-    })
-    .toSorted((one, other) => one[1] - other[1])
-    .map(([version]) => version);
-}
-
 const solveKey = (comparison: string, task: string, harness: string) => `${comparison} ${task} ${harness}`;
 
 function recordFeasibleBest(record: TaskRecord, obj: JsonObject | null): void {
@@ -267,89 +251,103 @@ function taskRecords(events: readonly LogEvent[]) {
     const made: TaskRecord = {
       version,
       held: held.has(version),
-      heldAt: -1,
       validAnswer: false,
       best: null,
       bestScores: null,
-      tallied: [],
-      excludedAt: -1,
-      awaitingReviewAt: null,
+      last: null,
     };
     records.set(version, made);
     return made;
   };
-  for (const { index, event } of eventsOf(events, RECORD_KINDS)) {
-    const { kind, data } = event;
-    if (!isString(data.version)) continue;
-    if (kind === "task.state") {
-      if (data.state === "held") recordOf(data.version).heldAt = index;
-    } else if (kind === "task.gate") {
-      const valid = asRecord(data.reference)?.valid;
-      if (isNumber(valid) && valid > 0) recordOf(data.version).validAnswer = true;
-    } else if (kind === "task.feasible") {
-      const record = recordOf(data.version);
-      record.validAnswer = true;
-      recordFeasibleBest(record, asRecord(data.objective));
-    }
-  }
   const wrong = wrongPassesIn(events);
+  const passedTasks = new Set<string>();
   const rejectedIn = new Map<string, string[]>();
   for (const solve of ranUnder(events)) {
     const { task, harness } = solve.under;
     const { comparison } = solve.start;
-    if (passed(solve) === true && !wrong.has(solve.id)) recordOf(task).validAnswer = true;
+    if (passed(solve) === true && !wrong.has(solve.id)) passedTasks.add(task);
     if (!isString(comparison)) continue;
     const key = solveKey(comparison, task, harness);
     if (rejected(solve.ending)) rejectedIn.set(key, [...(rejectedIn.get(key) ?? []), solve.id]);
   }
-  addReportReadings(events, recordOf, rejectedIn);
-  return { records: [...records.values()], held: heldOut, released };
-}
-
-function addReportReadings(
-  events: readonly LogEvent[],
-  recordOf: (version: string) => TaskRecord,
-  rejectedIn: ReadonlyMap<string, readonly string[]>,
-): void {
+  const reportAt = new Map(lastReports(events, "all").map((report) => [report.index, report]));
   const reference = referenceOf(events);
   const rulings = effectiveRulings(events);
-  let order = 0;
-  for (const report of lastReports(events, "all")) {
-    const { index, session, data } = report;
-    const side = data.fresh === reference ? "fresh" : data.old === reference ? "old" : null;
-    const refHarness = side === null ? undefined : data[side];
-    for (const pair of pairsReported(events, report)) {
-      const { task } = pair;
-      const score = differenceOf(pair);
-      order += 1;
-      recordOf(task).tallied.push({
-        index,
-        order,
-        validity: side === null ? null : howOftenValid(pair[side]),
-        won: side === null || score === 0 ? null : score > 0 === (side === "fresh") ? "reference" : "other",
-        by: decidedBy(pair),
-      });
+  const lastTallied = new Map<TaskRecord, TaskReading>();
+  const awaiting = new Set<string>();
+  for (const { index, event } of eventsOf(events, [...RECORD_KINDS, REPORTED])) {
+    const { kind, data } = event;
+    if (kind === REPORTED) {
+      const report = reportAt.get(index);
+      if (report !== undefined) {
+        addReportReading(events, report, { reference, rulings, recordOf, rejectedIn, lastTallied, awaiting });
+      }
+      continue;
     }
-    for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {
-      const record = recordOf(task);
-      record.excludedAt = index;
-      const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
-      if (own.some((solve) => rulings.get(solve) !== "solver-fail")) record.awaitingReviewAt = index;
+    const version = asString(data.version) ?? "";
+    if (kind === "task.state") {
+      if (data.state === "held") awaiting.delete(version);
+    } else if (kind === "task.gate") {
+      const valid = asRecord(data.reference)?.valid;
+      if (isNumber(valid) && valid > 0) recordOf(version).validAnswer = true;
+    } else {
+      const record = recordOf(version);
+      record.validAnswer = true;
+      recordFeasibleBest(record, asRecord(data.objective));
     }
+  }
+  for (const task of passedTasks) recordOf(task).validAnswer = true;
+  const awaitingReview = [...awaiting].filter((version) => held.has(version));
+  return { records: [...records.values()], lastTallied, awaitingReview, held: heldOut, released };
+}
+
+function addReportReading(
+  events: readonly LogEvent[],
+  report: Reported,
+  ctx: {
+    readonly reference: string | null;
+    readonly rulings: ReadonlyMap<string, string | null>;
+    readonly recordOf: (version: string) => TaskRecord;
+    readonly rejectedIn: ReadonlyMap<string, readonly string[]>;
+    readonly lastTallied: Map<TaskRecord, TaskReading>;
+    readonly awaiting: Set<string>;
+  },
+): void {
+  const { session, data } = report;
+  const { reference, rulings, recordOf, rejectedIn, lastTallied, awaiting } = ctx;
+  const side = data.fresh === reference ? "fresh" : data.old === reference ? "old" : null;
+  const refHarness = side === null ? undefined : data[side];
+  for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {
+    const record = recordOf(task);
+    record.last = "aside";
+    lastTallied.delete(record);
+    const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
+    if (own.some((solve) => rulings.get(solve) !== "solver-fail")) {
+      awaiting.delete(task);
+      awaiting.add(task);
+    }
+  }
+  for (const pair of pairsReported(events, report)) {
+    const score = differenceOf(pair);
+    const sign = Math.sign(side === "fresh" ? score : -score);
+    const record = recordOf(pair.task);
+    const reading: TaskReading =
+      side === null
+        ? { validity: null }
+        : {
+            validity: howOftenValid(pair[side]),
+            won: sign === 0 ? null : sign === -1 ? "other" : "reference",
+            by: decidedBy(pair),
+          };
+    record.last = reading;
+    awaiting.delete(pair.task);
+    lastTallied.delete(record);
+    lastTallied.set(record, reading);
   }
 }
 
 export function poolOf(events: readonly LogEvent[]) {
-  const { records, held } = taskRecords(events);
-  const heldRecords = records.filter((record) => record.held);
-  const awaitingReview = orderedBy(heldRecords, ({ awaitingReviewAt, heldAt, tallied }) => {
-    const lastTallied = tallied.at(-1)?.index;
-    return awaitingReviewAt !== null &&
-      awaitingReviewAt > heldAt &&
-      (lastTallied === undefined || awaitingReviewAt > lastTallied)
-      ? awaitingReviewAt
-      : undefined;
-  });
+  const { records, awaitingReview, held } = taskRecords(events);
   const prior = new Set(beforePromotion(events).held);
   const awaitingReviewSet = new Set(awaitingReview);
   return {
@@ -367,29 +365,27 @@ export function poolOf(events: readonly LogEvent[]) {
   };
 }
 
-function outcomeOf(record: TaskRecord): [string, Outcome][] {
-  const last = lastReading(record);
+function outcomeOf({ version, last }: TaskRecord): [string, Outcome][] {
   if (last === null) return [];
-  if (last === "aside") return [[record.version, "disputed"]];
-  return [[record.version, last.validity === null ? "earlier-reference" : `reference-${last.validity}`]];
+  if (last === "aside") return [[version, "disputed"]];
+  return [[version, last.validity === null ? "earlier-reference" : `reference-${last.validity}`]];
 }
 
-function taskOutcomeOf(record: TaskRecord): [string, TaskOutcome][] {
-  const last = lastReading(record);
+function taskOutcomeOf({ version, last }: TaskRecord): [string, TaskOutcome][] {
   if (last === null || last === "aside" || last.validity === null) return [];
-  return [[record.version, { won: last.won, by: last.by }]];
+  return [[version, { won: last.won, by: last.by }]];
 }
 
-export function activePromotionAt(events: readonly LogEvent[]): number {
+export function activePromotionAt(events: readonly LogEvent[]): number | null {
   const installed = new Map<string, number>();
-  let current = -1;
+  let current: number | null = null;
   for (const {
     index,
     event: { kind, data },
   } of eventsOf(events, REFERENCE_KINDS)) {
     if (!isString(data.harness)) continue;
     if (kind === REVERTED) {
-      current = installed.get(data.harness) ?? -1;
+      current = installed.get(data.harness) ?? null;
     } else {
       installed.set(data.harness, index);
       current = index;
@@ -398,7 +394,10 @@ export function activePromotionAt(events: readonly LogEvent[]): number {
   return current;
 }
 
-const beforePromotion = (events: readonly LogEvent[]) => taskSets(events, activePromotionAt(events));
+const beforePromotion = (events: readonly LogEvent[]) => {
+  const at = activePromotionAt(events);
+  return at === null ? { states: new Map(), held: [], released: [] } : taskSets(events, at);
+};
 
 export function releaseOrder(
   events: readonly LogEvent[],
@@ -406,18 +405,18 @@ export function releaseOrder(
   count: number,
   seed: string,
 ): [string, string][] {
-  const { records, released } = taskRecords(events);
+  const { lastTallied, released } = taskRecords(events);
   const releasedSet = new Set(released);
   const prior = beforePromotion(events);
   const priorEpoch = new Set([...prior.held, ...prior.released]);
-  const eligible = records.filter(
-    ({ held, version }) => !priorEpoch.has(version) && (held || releasedSet.has(version)),
+  const failed = [...lastTallied].flatMap(([{ version, held }, { validity }]) =>
+    !priorEpoch.has(version) &&
+    (held || releasedSet.has(version)) &&
+    validity !== null &&
+    validity !== "every"
+      ? [version]
+      : [],
   );
-  const failed = orderedBy(eligible, (record) => {
-    const last = lastReading(record);
-    if (last === null || last === "aside" || last.validity === null) return undefined;
-    return last.validity === "every" ? undefined : last.order;
-  });
   const poolSet = new Set(pool);
   const failedLimit = Math.floor(failed.length / 2);
   const failedAlreadyReleased = failed.filter((version) => releasedSet.has(version)).length;
@@ -463,12 +462,6 @@ export function releaseOrder(
     version,
     failedSet.has(version) ? ": the reference harness failed it in the last comparison, and it is" : ":",
   ]);
-}
-
-function lastReading({ tallied, excludedAt }: TaskRecord): TaskReading | "aside" | null {
-  const last = tallied.at(-1);
-  if (last === undefined) return excludedAt === -1 ? null : "aside";
-  return excludedAt > last.index ? "aside" : last;
 }
 
 export function isSaturatedOnReference(

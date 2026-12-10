@@ -823,9 +823,9 @@ describe("the protocol's measured constants", () => {
       ev("campaign.opened", { starter: "h0" }),
       c0Ev,
       c1Ev,
-      ...["v1", "v2"].flatMap((version, i) => [
+      ...["v1", "v2", "v3"].flatMap((version, i) => [
         ev("task.proposed", { version }),
-        ev("task.gate", { version, gate: 1, outcome: "passed", reference: { valid: i === 0 ? 1 : 0 } }),
+        ev("task.gate", { version, gate: 1, outcome: "passed", reference: { valid: i === 2 ? 1 : 0 } }),
         ev("task.state", { version, state: "held" }),
       ]),
       ev("task.feasible", {
@@ -841,9 +841,10 @@ describe("the protocol's measured constants", () => {
     expect([
       p1.feasible.has("v1"),
       p1.feasible.has("v2"),
+      p1.feasible.has("v3"),
       p1.bestScores.get("v1"),
       p1.awaitingReview,
-    ]).toEqual([true, false, { q: 0.8 }, ["v1"]]);
+    ]).toEqual([true, false, true, { q: 0.8 }, ["v1"]]);
     expect(poolOf([...base, ev("task.state", { version: "v1", state: "held" })]).awaitingReview).toEqual([]);
     expect(
       poolOf([

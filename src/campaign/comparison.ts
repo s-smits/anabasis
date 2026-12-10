@@ -392,7 +392,7 @@ function decidingFactors(
   const tally: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
   for (const pair of pairs) {
     const by = decidedBy(pair);
-    if (by !== null) tally[by][differenceOf(pair) < 0 ? 1 : 0] += 1;
+    if (by !== null) tally[by][Math.sign(differenceOf(pair)) === 1 ? 0 : 1] += 1;
   }
   return tally;
 }

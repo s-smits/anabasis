@@ -150,7 +150,7 @@ const isDirectFinding = (data: LogEvent["data"]): boolean =>
 
 function afterCheckerRead(events: readonly LogEvent[]) {
   const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  return { since, scoped: events.slice(since + 1) };
+  return { since, scoped: since === -1 ? events : events.slice(since) };
 }
 
 function reusedRuling(

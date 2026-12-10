@@ -327,20 +327,21 @@ async function runMade(
   log: string,
   from: number,
   setting: AskedSetting,
-): Promise<boolean> {
+): Promise<Made["move"] | null> {
   try {
     await make(decided, turn, log, setting);
     if (read(log).length <= from + 1) {
       throw new Error(`the move changed nothing in ${log}: made again it would change nothing again`);
     }
-    return true;
   } catch (error) {
-    if (await goesOn(log, from, asError(error), turn.seats.host)) return false;
+    if (await goesOn(log, from, asError(error), turn.seats.host)) return null;
     if (read(log).length > from) {
       append(log, ENDED, { ending: "environment", why: errorMessage(error), move: decided.move });
     }
     throw error;
   }
+  await waitCrashed(log, turn.seats.host);
+  return decided.move;
 }
 
 function keepReceipt(log: string, args: readonly string[]): void {
@@ -543,11 +544,8 @@ export async function harnessBuilder(
         console.log(awaitsOperator(name, decided.harness));
         return decided;
       }
-      const completed = await runMade(decided, turn, log, from, setting);
+      last = await runMade(decided, turn, log, from, setting);
       made += 1;
-      if (!completed) continue;
-      last = decided.move;
-      await waitCrashed(log, seats.host);
     }
   });
 }

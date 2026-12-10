@@ -84,6 +84,8 @@ const refereeRole = (id: string) =>
 const passesText = (n: number) => (n === 1 ? "1 pass" : `${String(n)} passes`);
 const tallyStrings = (values: readonly string[]) => tally(countBy(values, (v) => v));
 
+const sessionOf = (data: LogEvent["data"]) => text(data.session) || "d-?";
+
 export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] {
   return eventsOf(events, REFEREE_DRAFT).map(({ index, event: { data } }) => {
     const probeRows = items(data.probeRows);
@@ -100,7 +102,7 @@ export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] 
     });
     return {
       index,
-      session: text(data.session) || "d-?",
+      session: sessionOf(data),
       pass: isNumber(data.pass) ? data.pass : 1,
       verdict: text(data.verdict) || "unknown",
       findings: rawFindings.map(({ kind }) => kind),
@@ -114,18 +116,21 @@ export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] 
 }
 
 function finalDefectPasses(events: readonly LogEvent[], passes: readonly DraftAuditPass[]) {
-  const draftedBy = new Map(
-    eventsOf(events, "exam.drafted").map(
-      ({ index, event }) => [text(event.data.session) || "d-?", index] as const,
-    ),
-  );
-  const [unverified, replayed]: [DraftAuditPass[], DraftAuditPass[]] = [[], []];
-  for (const [session, freezeAt] of draftedBy) {
-    const last = passes.findLast((r) => r.session === session && r.index < freezeAt);
-    if (last?.verdict !== "defects") {
-      continue;
+  const byIndex = new Map(passes.map((pass) => [pass.index, pass]));
+  const latest = new Map<string, DraftAuditPass>();
+  const finalBySession = new Map<string, DraftAuditPass | undefined>();
+  for (const { index, event } of eventsOf(events, [REFEREE_DRAFT, "exam.drafted"])) {
+    if (event.kind === "exam.drafted") {
+      const session = sessionOf(event.data);
+      finalBySession.set(session, latest.get(session));
+    } else {
+      const pass = byIndex.get(index);
+      if (pass !== undefined) latest.set(pass.session, pass);
     }
-    (last.allFindingsProbed ? replayed : unverified).push(last);
+  }
+  const [unverified, replayed]: [DraftAuditPass[], DraftAuditPass[]] = [[], []];
+  for (const last of finalBySession.values()) {
+    if (last?.verdict === "defects") (last.allFindingsProbed ? replayed : unverified).push(last);
   }
   return { unverified, replayed };
 }

@@ -72,7 +72,7 @@ export interface BackendOptions {
 
 const codexLogin: CredentialStore = {
   read: async (providerId) => (providerId === CODEX && hasCodexAuth() ? codexCredential() : undefined),
-  list: async () => (hasCodexAuth() ? [{ providerId: CODEX, type: "oauth" }] : []),
+  list: async () => [],
   modify: async (providerId) => {
     throw new ModelsError(
       "auth",

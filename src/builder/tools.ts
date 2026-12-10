@@ -39,7 +39,7 @@ import {
 } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
-import { clockText } from "../meta/clock.ts";
+import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -604,7 +604,7 @@ export function practiceTool(bench: Bench): AgentTool {
       );
       const seconds = request.practiceWaitSeconds ?? PRACTICE_WAIT_SECONDS;
       const cutoff = Promise.withResolvers<null>();
-      const timer = setTimeout(() => cutoff.resolve(null), seconds * 1000);
+      const timer = setTimeout(() => cutoff.resolve(null), seconds * SECOND_MS);
       const done = await Promise.race([run, cutoff.promise]).finally(() => clearTimeout(timer));
       if (done !== null) return text(done);
       bench.practising = run.then(

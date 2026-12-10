@@ -202,7 +202,7 @@ async function voted(
     description: "Inspect an image file delivered by Answer A or Answer B.",
     parameters: Type.Object({
       answer: Type.Union([Type.Literal("A"), Type.Literal("B")]),
-      path: Type.String({ minLength: 1 }),
+      path: Type.String(),
     }),
     execute: async (args) => {
       const image = (args.answer === "A" ? a.images : b.images).get(

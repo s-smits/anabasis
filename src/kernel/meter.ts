@@ -483,7 +483,7 @@ export function activeClockOf(events: readonly LogEvent[]): (at: string) => numb
   const idle = [...waits, ...silences];
   return (at) => {
     const ms = Date.parse(at);
-    return ms > first ? (ms - first - waitedMs(idle, first, ms)) / HOUR_MS : 0;
+    return Number.isNaN(ms) ? 0 : Math.max(0, ms - first - waitedMs(idle, first, ms)) / HOUR_MS;
   };
 }
 

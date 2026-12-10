@@ -1,6 +1,7 @@
 import { GAP_FLOOR, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
 import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import type { HistoryView } from "./record.ts";
@@ -100,9 +101,11 @@ export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     "The host asks for more tasks under the same exam.",
     tasks.stood ?? "This is a new ask. No comparison reported since the last ask.",
-    ...(tasks.reviews === null ? [] : [tasks.reviews]),
-    ...(tasks.groups.length === 0 ? [] : [`Newly compared tasks:\n${grouped(tasks.groups)}`]),
-    ...(tasks.promoted === null ? [] : [tasks.promoted]),
+    tasks.reviews,
+    tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,
+    tasks.promoted,
     limitsLine(limits, "From here the session has"),
-  ].join("\n\n");
+  ]
+    .filter(isString)
+    .join("\n\n");
 }

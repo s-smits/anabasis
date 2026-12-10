@@ -95,25 +95,20 @@ export const JUDGE_STEP = 0.15;
 export const TIE_BREAK_STEP = GAP_FLOOR;
 const BOUND_TAIL = 0.05;
 
-function plusTotalChances(sizes: readonly number[], share: number): Float64Array {
-  const chances = new Float64Array(sumOf(sizes) + 1);
-  chances[0] = 1;
+function plusTotalChances(sizes: readonly number[], share: number): number[] {
   const keep = 1 - share;
-  let top = 0;
-  for (const size of sizes) {
-    for (let at = top; at >= 0; at -= 1) {
-      const chance = chances[at] ?? 0;
-      chances[at] = chance * keep;
-      chances[at + size] = (chances[at + size] ?? 0) + chance * share;
-    }
-    top += size;
-  }
-  return chances;
+  return sizes.reduce(
+    (prev, size) =>
+      Array.from(
+        { length: prev.length + size },
+        (_, at) => (prev[at] ?? 0) * keep + (prev[at - size] ?? 0) * share,
+      ),
+    [1],
+  );
 }
 
 const sumOf = (values: readonly number[]) => values.reduce((sum, one) => sum + one, 0);
-const chanceOfAtLeast = (chances: Float64Array, from: number) =>
-  chances.subarray(Math.max(0, from)).reduce((sum, one) => sum + one, 0);
+const chanceOfAtLeast = (chances: readonly number[], from: number) => sumOf(chances.slice(Math.max(0, from)));
 
 export function upperBound(hits: number, trials: number): number {
   const units = Array.from({ length: trials }, () => 1);

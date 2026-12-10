@@ -118,6 +118,12 @@ async function mcpPost(body: unknown, auth?: string) {
 }
 
 const unauthStatus = (await mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })).status;
+const getStatus = (
+  await fetch(bridge.serverUrl, {
+    method: "GET",
+    headers: { accept: "text/event-stream", authorization: bridge.headers.Authorization },
+  })
+).status;
 const listed = await (
   await mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, bridge.headers.Authorization)
 ).json();
@@ -239,11 +245,13 @@ writeFileSync(
   ${JSON.stringify(recordPath)},
   JSON.stringify({
     args,
+    home: process.env.HOME ?? "",
     path: process.env.PATH ?? "",
     bashEnv: process.env.BASH_ENV ?? "",
     agentMd,
     existingKept: mcpCfg.mcpServers.existing?.serverUrl ?? null,
     unauthStatus,
+    getStatus,
     listed: listed.result?.tools?.map((t: { name: string }) => t.name) ?? [],
     invalidError: invalidCall.result?.isError ?? false,
     validResult: validCall.result ?? null,
@@ -335,11 +343,16 @@ writeFileSync(
     expect(permissions?.allow).toEqual(["mcp(anabasis/*)"]);
     expect(permissions?.deny).toContain("write_file(*)");
     expect(permissions?.deny).toContain("read_url(*)");
+    expect(permissions?.deny).toContain("download_url(*)");
+    const isolatedHome = asString(captured?.home) ?? "";
+    expect(isolatedHome).toContain("ana-agy-home-");
+    expect(existsSync(isolatedHome)).toBe(false);
     expect((asString(captured?.path) ?? "").startsWith(join(toolTree, "bin"))).toBe(true);
     expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
     expect(captured?.agentMd).toContain("Solve the task carefully.");
     expect(captured?.existingKept).toBe("http://127.0.0.1:9");
     expect(captured?.unauthStatus).toBe(401);
+    expect(captured?.getStatus).toBe(405);
     expect(captured?.listed).toEqual(["submit"]);
     expect(captured?.invalidError).toBe(true);
     const validResult = asRecord(captured?.validResult);

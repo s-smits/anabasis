@@ -1,6 +1,9 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asNumber, asRecord, asString } from "../../meta/json-shape.ts";
 import type { JsonObject } from "../../meta/json-shape.ts";
+import { homedir, tmpdir } from "../../meta/os.ts";
+import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { decodeOutput, runSync } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
@@ -80,4 +83,26 @@ export function antigravityDepletedResetUnix(modelId: string, executable: string
     .filter(Number.isFinite)
     .toSorted((a, b) => b - a)[0];
   return latest === undefined ? null : Math.ceil(latest / 1000);
+}
+
+export function stageAntigravityHome(): { readonly home: string; readonly cleanup: () => void } {
+  const realHome = homedir();
+  const isolated = mkdtempSync(join(tmpdir(), "ana-agy-home-"));
+  mkdirSync(join(isolated, ".gemini", "config"), { recursive: true });
+  const linkIfPresent = (...segments: readonly string[]) => {
+    const source = join(realHome, ...segments);
+    if (!existsSync(source)) return;
+    const target = join(isolated, ...segments);
+    mkdirSync(dirname(target), { recursive: true });
+    symlinkSync(source, target);
+  };
+  linkIfPresent(".gemini", "antigravity-cli");
+  if (runtimeProcess.platform === "darwin") linkIfPresent("Library", "Keychains");
+  if (runtimeProcess.platform === "linux") linkIfPresent(".local", "share", "keyrings");
+  return {
+    home: isolated,
+    cleanup: () => {
+      rmSync(isolated, { recursive: true, force: true });
+    },
+  };
 }

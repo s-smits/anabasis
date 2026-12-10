@@ -51,6 +51,7 @@ import {
   antigravityDepletedResetUnix,
   antigravityExecutable,
   parseJsonObject,
+  stageAntigravityHome,
 } from "./antigravity-auth.ts";
 import { resetOf } from "./claude.ts";
 
@@ -328,9 +329,13 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     fetch: async (request) => {
       if (request.headers.get("authorization") !== `Bearer ${token}`) {
         return new Response("unauthorized", { status: 401 });
+      }
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
       }
       const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
       mcp.server.setRequestHandler(ListToolsRequestSchema, () => listPayload);
@@ -427,6 +432,7 @@ function spawnAntigravity(
   executable: string,
   run: AntigravitySeatContext,
   domainTools: readonly ToolRegistration[],
+  isolatedHome: string | null,
 ) {
   const { seat, options } = run;
   const names = new Set(seat.tools.map((each) => each.name));
@@ -435,7 +441,7 @@ function spawnAntigravity(
     ...(names.has("bash") ? [] : ["command(*)"]),
     ...(hasWrite ? [] : ["write_file(*)"]),
     ...(names.has("read") ? [] : ["read_file(*)"]),
-    ...(options.webSearch === true ? [] : ["read_url(*)", "execute_url(*)"]),
+    ...(options.webSearch === true ? [] : ["read_url(*)", "execute_url(*)", "download_url(*)"]),
   ];
   const settings = capturedJsonStringify({
     ...keysIf(hasWrite, () => ({ agentMode: "accept-edits" })),
@@ -451,9 +457,11 @@ function spawnAntigravity(
     },
   });
   const env = Object.fromEntries(
-    Object.entries({ ...runtimeProcess.env, ...options.env }).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
+    Object.entries({
+      ...runtimeProcess.env,
+      ...(isolatedHome === null ? {} : { HOME: isolatedHome }),
+      ...options.env,
+    }).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
   if (seat.toolTree !== undefined && seat.toolTree !== null) {
     const bins = toolTreeSearchDirs(seat.toolTree);
@@ -680,6 +688,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   const domainTools = seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
   const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
   const unstage = stageWorkspace(run.workDir, seat.system, domainTools, mcp);
+  const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;
   const over = () =>
     seat.over?.() === true ||
     mcp?.terminated() === true ||
@@ -706,7 +715,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     seat.spending?.(async () => run.meter.spent(seat.turns, null));
     if (!run.shutdown.aborted && !over()) {
       await seat.before?.();
-      proc = spawnAntigravity(executable, run, domainTools);
+      proc = spawnAntigravity(executable, run, domainTools, isolated?.home ?? null);
       const stderrPromise = new Response(proc.stderr)
         .text()
         .then((text) => text.trim())
@@ -768,6 +777,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     await stopProcess();
     mcp?.close();
     unstage();
+    isolated?.cleanup();
   }
 
   const cut = run.stops.some((stop) => stop.aborted);

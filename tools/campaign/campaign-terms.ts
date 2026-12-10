@@ -8,8 +8,8 @@ import {
   type Opening,
   openingOf,
   planOf,
-  SEATS,
-  type Seat,
+  AGENT_ROLES,
+  type AgentConfig,
   TERMS,
 } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
@@ -364,8 +364,8 @@ const counted = (count: number, what: string): void => {
 const seatOf = (
   model: string | undefined,
   effort: string | undefined,
-  kept: Seat | null | undefined,
-): Seat | null => {
+  kept: AgentConfig | null | undefined,
+): AgentConfig | null => {
   const named = model ?? kept?.model;
   return named === undefined ? null : { model: named, effort: effort ?? kept?.effort ?? DEFAULTS.effort };
 };
@@ -397,7 +397,7 @@ function openingRecord(opening: Opening): JsonObject {
     budget: opening.budget === null ? null : { ...opening.budget },
     patience: opening.patience,
     seats: Object.fromEntries(
-      SEATS.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
+      AGENT_ROLES.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
@@ -520,7 +520,7 @@ export function nextId(events: readonly LogEvent[], prefix: string): string {
 
 export function sharedOf({ plan, opening, values, seats }: Turn): {
   readonly cap: Cap | undefined;
-  readonly reviewer: Seat | null;
+  readonly reviewer: AgentConfig | null;
   readonly pastStop: string | undefined;
 } {
   return {

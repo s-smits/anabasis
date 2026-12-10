@@ -1,5 +1,5 @@
 import type { LogEvent } from "#src/kernel/log.ts";
-import { type Call, type Seat, type Turn, tracesIn } from "#src/kernel/trace.ts";
+import { type Call, type TraceRole, type Turn, tracesIn } from "#src/kernel/trace.ts";
 import { asRecord, isNumber, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 
 const ATIF_VERSION = "ATIF-v1.8";
@@ -74,7 +74,12 @@ function stepOf(calls: readonly Call[], turn: Turn | null, stepId: number): Json
   });
 }
 
-export function trajectoryOf(events: readonly LogEvent[], seat: Seat, id: string, agent: Agent): JsonObject {
+export function trajectoryOf(
+  events: readonly LogEvent[],
+  seat: TraceRole,
+  id: string,
+  agent: Agent,
+): JsonObject {
   const steps: JsonObject[] = [];
   let pending: Call[] = [];
   let last: { readonly turn: Turn; readonly calls: Call[] } | null = null;

@@ -171,7 +171,7 @@ export function rulingsOf(events: readonly LogEvent[], upTo = events.length - 1)
   );
 }
 
-export function refereeErrorOf(events: readonly LogEvent[], solves: readonly string[]): string | null {
+export function auditErrorOf(events: readonly LogEvent[], solves: readonly string[]): string | null {
   const wanted = new Set(solves);
   return asString(
     eventsOf(events, "referee.finding").findLast(

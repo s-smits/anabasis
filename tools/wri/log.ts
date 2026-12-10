@@ -1,6 +1,6 @@
 import { familiesOf } from "#src/kernel/history.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
-import { type Seat, tracesIn } from "#src/kernel/trace.ts";
+import { type TraceRole, tracesIn } from "#src/kernel/trace.ts";
 import { existsSync, statSync } from "#src/meta/filesystem.ts";
 import {
   asRecord,
@@ -21,7 +21,7 @@ const DIGEST = /^[0-9a-f]{64}$/u;
 const NOT_RECORDED = "n/r";
 const SOLVE_PATH = "solve.";
 const GRAB_TRACES = ".claude/skills/oracle-handover/scripts/grab-traces.ts";
-const TRACE_SEATS: Readonly<Record<Seat, string>> = {
+const TRACE_SEATS: Readonly<Record<TraceRole, string>> = {
   build: "Builder",
   exam: "Examiner",
   draft: "Drafter",

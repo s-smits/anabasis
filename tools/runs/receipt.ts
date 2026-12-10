@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { SEATS } from "#src/campaign/opening.ts";
+import { AGENT_ROLES } from "#src/campaign/opening.ts";
 import { pauseSince } from "#src/campaign/signal.ts";
 import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
@@ -286,7 +286,7 @@ const OBSERVATION = "observation.json";
 const QUIET_MS = 20 * 60_000;
 const WAIT_BOUND_MS = 60 * 60_000;
 const SEAT_OPTIONS = Object.fromEntries(
-  [...SEATS, "solver"].map((name) => [name, { type: "string" as const }]),
+  [...AGENT_ROLES, "solver"].map((name) => [name, { type: "string" as const }]),
 );
 const LIVE_SCHEMA = Type.Array(
   Type.Object({

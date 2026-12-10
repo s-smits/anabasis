@@ -4,7 +4,7 @@ import { draftOf } from "#src/examiner/draft.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import { type Seat, type Traced, tracesIn } from "#src/kernel/trace.ts";
+import { type Traced, type TraceRole, tracesIn } from "#src/kernel/trace.ts";
 import { HOST_TOOLS_FILE } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -70,7 +70,7 @@ const SEAT_ROLES = {
   build: "builder",
   solve: "solver",
   referee: REFEREE_ADJUDICATE,
-} satisfies Record<Seat, string>;
+} satisfies Record<TraceRole, string>;
 const WALL_TARGET_KINDS: readonly EventKind[] = [
   "task.state",
   "task.proposed",

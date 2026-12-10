@@ -9,7 +9,7 @@ import {
   replayDraftProbes,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { openingOf, type Seat } from "#src/campaign/opening.ts";
+import { openingOf, type AgentConfig } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_STANDING, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { type Examined, examine, type Session } from "#src/examiner/session.ts";
@@ -197,7 +197,7 @@ function draftAuditGate(given: {
 
 function draftAuditReader(
   reviewer: { readonly model?: string | undefined; readonly effort?: string | undefined } | undefined,
-  recorded: Seat | null,
+  recorded: AgentConfig | null,
 ): { readonly model: string | undefined; readonly reader: Reader | null } {
   const model = reviewer?.model ?? recorded?.model;
   if (model === undefined) return { model: undefined, reader: null };
@@ -280,7 +280,7 @@ async function recoverStandingDraft(given: {
 export async function runDraft(input: {
   readonly name: string;
   readonly id: string;
-  readonly examiner: Seat;
+  readonly examiner: AgentConfig;
   readonly reviewer?:
     | { readonly model?: string | undefined; readonly effort?: string | undefined }
     | undefined;

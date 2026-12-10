@@ -7,9 +7,9 @@ import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { activeClockOf, billedBetween, seatMeter } from "#src/kernel/meter.ts";
+import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, lastReports } from "#src/kernel/reports.ts";
-import { askedOf, type Seat, traced } from "#src/kernel/trace.ts";
+import { requestedModels, type TraceRole, traced } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
@@ -36,9 +36,9 @@ const OPENED = {
   draft: "examiner",
   referee: "reviewer",
   solve: "solver",
-} as const satisfies Record<Seat, string>;
+} as const satisfies Record<TraceRole, string>;
 
-type Meter = ReturnType<typeof seatMeter>;
+type Meter = ReturnType<typeof sessionMeter>;
 
 export interface Promotion {
   readonly nth: number;
@@ -215,7 +215,7 @@ function meters(): (name: string) => Meter {
     const found = held.get(name);
     if (found !== undefined) return found;
     models ??= backends(sweepOptions());
-    const meter = seatMeter(modelNamed(name));
+    const meter = sessionMeter(modelNamed(name));
     meter.catalogue(models);
     held.set(name, meter);
     return meter;
@@ -223,7 +223,7 @@ function meters(): (name: string) => Meter {
 }
 
 function repricedOf(events: readonly LogEvent[], meterOf: (name: string) => Meter) {
-  const asked = askedOf(events);
+  const asked = requestedModels(events);
   const opening = openingOf(events);
   const seats = { ...opening?.seats, solver: opening?.solver ?? null };
   let total = 0;

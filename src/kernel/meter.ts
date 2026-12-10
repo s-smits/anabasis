@@ -203,7 +203,7 @@ export function sessionLedger(backend: Ledger | null, filed: Ledger, served: Led
   return sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 }
 
-export function seatMeter(model: Model<Api>) {
+export function sessionMeter(model: Model<Api>) {
   let prices = freezePrices([model]);
   const own = priceKey(model);
   const servedKey = ({ responseModel }: Turn) => {

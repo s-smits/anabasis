@@ -11,7 +11,7 @@
 import type { Supply } from "../../../src/campaign/admission.ts";
 import type { Handover } from "../../../src/campaign/summary.ts";
 import type { ScheduledAction, Ending as CampaignEnding } from "../../../src/campaign/move.ts";
-import type { Seat, Terms } from "../../../src/campaign/opening.ts";
+import type { AgentConfig, Terms } from "../../../src/campaign/opening.ts";
 import type { Carrier, Tally } from "../../../src/kernel/compare.ts";
 import type { EventKind } from "../../../src/kernel/log.ts";
 import type { comparedAs } from "../../../src/kernel/reports.ts";
@@ -258,10 +258,10 @@ export interface CampaignReading extends Answer {
   readonly row: CampaignRow;
   readonly prompt: string | null;
   readonly seats: {
-    readonly builder: Seat | null;
-    readonly examiner: Seat | null;
-    readonly reviewer: Seat | null;
-    readonly solver: Seat | null;
+    readonly builder: AgentConfig | null;
+    readonly examiner: AgentConfig | null;
+    readonly reviewer: AgentConfig | null;
+    readonly solver: AgentConfig | null;
   };
   readonly terms: Terms;
   readonly target: number | null;

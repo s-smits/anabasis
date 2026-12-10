@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { type Degradation, degradations, SEATS, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
+import { type Degradation, degradations, TRACE_ROLES, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -309,7 +309,7 @@ export function degradationLines(events: readonly LogEvent[]): string[] {
         : [],
     ),
   );
-  const seats = SEATS.flatMap((seat) => {
+  const seats = TRACE_ROLES.flatMap((seat) => {
     const own = rows.filter((row) => row.seat === seat);
     return own.length === 0
       ? []

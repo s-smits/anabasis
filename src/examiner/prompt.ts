@@ -17,7 +17,7 @@ export interface CheckRow {
   readonly families: "all" | readonly string[];
 }
 
-type Told = Parameters<typeof firstMessage>[3];
+type SessionLimits = Parameters<typeof firstMessage>[3];
 
 export const TASK =
   "A task has a family name naming its distinct structural problem archetype (shared across sibling tasks, not one domain-wide umbrella label), a public input and hidden values. Solvers read family and public input; checks and judged criteria receive hidden values.";
@@ -25,7 +25,7 @@ export const TASK =
 export const FAIR =
   "Author original tasks from domain principles; never search for, fetch, or copy tasks from public benchmarks. Checks enforce only published rules, scope, conventions and cited standards, avoiding brittle markup comparisons. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
 
-export const UNHELD = "Add no limit or requirement the field itself does not hold.";
+export const ISOLATION_RULE = "Add no limit or requirement the field itself does not hold.";
 
 export function systemPrompt(objective?: ObjectiveRule): string {
   const floor = `${String(GAP_FLOOR * 100)}%`;
@@ -37,7 +37,7 @@ export function systemPrompt(objective?: ObjectiveRule): string {
     `## Task Quality
 - Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
 - Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes; confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
-- ${UNHELD} ${FAIR}`,
+- ${ISOLATION_RULE} ${FAIR}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, inspect \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. When reference validity is high or scoring headroom narrows, retire broken, high-noise, or ceiling-saturated tasks via \`retire_tasks\` and author deeper specialist regimes, coupled constraints, latent confounding, or conflicting-source friction rather than rescaling constants; tighten deterministic bottlenecks when reference A/A noise swings. Propose verified tasks in small batches via \`propose_tasks\` until it reports \`Target met\` (call \`finish\` earlier only if remaining turns or time would force rushed drafts).`,
   ].join("\n\n");
 }
@@ -46,8 +46,8 @@ export function budgetLine({ modelTurns, minutes, solves }: SolveBudget): string
   return `Every solve of a task is held to ${modelTurns === null ? "no fixed number of the solver's own turns" : `${plural(modelTurns, "turn")} of the solver's own`}, a turn being one reply with the tool calls in it, and ${plural(minutes, "minute")}, and a comparison solves each task ${plural(solves, "time")} under each harness. This is the budget, fixed by the campaign's setting for every solve of it; it is no target of yours.`;
 }
 
-const limitsLine = (told: Told, lead: string) =>
-  `${lead} ${plural(Math.round(told.wallSeconds / 60), "minute")}, ${plural(told.turns, "turn")} and ${plural(told.puts, "draft")} to put to the gate.`;
+const limitsLine = (limits: SessionLimits, lead: string) =>
+  `${lead} ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, "draft")} to put to the gate.`;
 
 const grouped = (groups: HistoryView["groups"]) =>
   groups
@@ -58,7 +58,7 @@ export function firstMessage(
   contract: Contract,
   checks: readonly CheckRow[],
   tasks: HistoryView,
-  told: { readonly wallSeconds: number; readonly turns: number; readonly puts: number },
+  limits: { readonly wallSeconds: number; readonly turns: number; readonly puts: number },
   campaign: { readonly brief: string | null; readonly budget: SolveBudget | null },
 ): string {
   const { brief, budget } = campaign;
@@ -92,17 +92,17 @@ export function firstMessage(
     ...(tasks.refused.length === 0
       ? []
       : [`## Refused Drafts (Not in Exam)\n${tasks.refused.map((line) => `- ${line}`).join("\n")}`]),
-    limitsLine(told, "This session has"),
+    limitsLine(limits, "This session has"),
   ].join("\n\n");
 }
 
-export function wakeMessage(tasks: HistoryView, told: Told): string {
+export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     "The host asks for more tasks under the same exam.",
     tasks.stood ?? "This is a new ask. No comparison reported since the last ask.",
     ...(tasks.reviews === null ? [] : [tasks.reviews]),
     ...(tasks.groups.length === 0 ? [] : [`Newly compared tasks:\n${grouped(tasks.groups)}`]),
     ...(tasks.promoted === null ? [] : [tasks.promoted]),
-    limitsLine(told, "From here the session has"),
+    limitsLine(limits, "From here the session has"),
   ].join("\n\n");
 }

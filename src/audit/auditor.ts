@@ -1,7 +1,7 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
-import { type AgentTool, runAgent, type SeatModels } from "../agent/session.ts";
+import { type AgentModels, type AgentTool, runAgent } from "../agent/session.ts";
 import { endingWith } from "../builder/tools.ts";
 import { waitOut } from "../solver/run.ts";
 import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
@@ -41,7 +41,7 @@ import {
 export interface Reader {
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
-  readonly models: SeatModels;
+  readonly models: AgentModels;
   readonly wallSeconds?: number;
   readonly kill?: AbortSignal;
 }
@@ -488,7 +488,7 @@ export async function runAuditSession(given: {
     const began = performance.now();
     const deadline = AbortSignal.timeout(wallSeconds * 1000);
     const turns: AssistantMessage[] = [];
-    let told = false;
+    let nudged = false;
     const { spent, crash } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", cwd),
@@ -501,8 +501,8 @@ export async function runAuditSession(given: {
       opening,
       tools: tools.map((each) =>
         endingWith(each, () => {
-          if (told) return "";
-          told = true;
+          if (nudged) return "";
+          nudged = true;
           const elapsed = (performance.now() - began) / 1000;
           const lowTime = wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
           const wrap = most - turns.length <= 2 || lowTime;
@@ -515,7 +515,7 @@ export async function runAuditSession(given: {
       most,
       next: async () => next,
       onTurn: () => {
-        told = false;
+        nudged = false;
       },
       stops: [deadline, reader.kill],
     });

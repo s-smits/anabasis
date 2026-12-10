@@ -37,13 +37,13 @@ interface JudgeCase {
   readonly prompt?: string | undefined;
 }
 
-export interface Asked {
+export interface PairRequest {
   readonly comparison: string;
   readonly first: string;
   readonly second: string;
 }
 
-interface PairCase extends JudgeCase, Asked {}
+interface PairCase extends JudgeCase, PairRequest {}
 
 const PAIR_SYSTEM = [
   "Compare answers A and B to one task and record which serves the task better overall (holistic), or neither.",

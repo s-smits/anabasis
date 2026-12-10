@@ -7,7 +7,7 @@
  * verdict, a condition and a ruling have no line.
  */
 import type { LogEvent } from "../../../../src/kernel/log.ts";
-import type { Seat } from "../../../../src/kernel/trace.ts";
+import type { TraceRole } from "../../../../src/kernel/trace.ts";
 import { isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import type { LogEventDetail, Query, Timeline, TimelineGroup, TimelineRow } from "../models.ts";
@@ -34,7 +34,7 @@ const SEAT_LABELS = new Map<string, string | null>(
     draft: "Exam draft",
     referee: null,
     solve: null,
-  } satisfies Record<Seat, string | null>),
+  } satisfies Record<TraceRole, string | null>),
 );
 /** The kinds a line leaves out: what a solve's ending or the exam side already says. */
 const UNSAID: ReadonlySet<string> = new Set([

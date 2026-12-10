@@ -2,7 +2,7 @@ import { backends } from "#src/agent/backends/models.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { sessionEnded } from "#src/campaign/state.ts";
 import { type ScheduledAction, decidedLine } from "#src/campaign/move.ts";
-import { type Opening, openingOf, SEATS } from "#src/campaign/opening.ts";
+import { type Opening, openingOf, AGENT_ROLES } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -308,7 +308,7 @@ async function served(opening: Opening, paid: "paid" | "scripted", named?: strin
   if (paid === "scripted") return opening;
   const models = backends(sweepOptions());
   const roles = [
-    ...SEATS.map((name) => [name, opening.seats[name]?.model] as const),
+    ...AGENT_ROLES.map((name) => [name, opening.seats[name]?.model] as const),
     ["solver", named ?? opening.solver?.model] as const,
   ];
   for (const [role, model] of roles) {

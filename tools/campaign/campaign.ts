@@ -11,7 +11,7 @@ import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/age
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type Reader, auditRejection } from "#src/audit/auditor.ts";
-import { type Asked, judgePair } from "#src/audit/judge.ts";
+import { type PairRequest, judgePair } from "#src/audit/judge.ts";
 import { type Practised, practised } from "#src/builder/session.ts";
 import { writeProgramsControl } from "#src/builder/store.ts";
 import { STARTED } from "#src/campaign/comparison.ts";
@@ -420,7 +420,7 @@ export async function openCampaign(args: CampaignArgs) {
             { solve, task, contract, checks, verify, log: written, sandbox },
           ),
         reviewer: priceKey(reader.model),
-        pair: (task: TaskPackage, asked: Asked, kill: AbortSignal) =>
+        pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
           judgePair({ ...reader, kill }, { log: written, task, contract, prompt, ...asked }),
       };
     },

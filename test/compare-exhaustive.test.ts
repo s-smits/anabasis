@@ -552,10 +552,13 @@ describe("the room a task leaves a harness", () => {
       const theirNums = theirs.measured.filter((one) => one !== null);
       const theirMean =
         theirNums.length === 0 ? null : theirNums.reduce((acc, one) => acc + one, 0) / theirNums.length;
+      const observed = [...mine.measured, ...theirs.measured].filter((one): one is number => one !== null);
+      const effectiveBest =
+        best === undefined ? null : observed.length === 0 ? best : Math.max(best, ...observed);
       const expected =
         count === 0
           ? onRecord
-          : count < mine.valid.length || gapAgainst(pair, "old", [theirMean, best ?? null]);
+          : count < mine.valid.length || gapAgainst(pair, "old", [theirMean, effectiveBest]);
       const bests = new Map(best === undefined ? [] : [["t", best]]);
       expect(informative(pair, "old", new Set(onRecord ? ["t"] : []), bests)).toBe(expected);
     }

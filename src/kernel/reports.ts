@@ -9,6 +9,7 @@ import {
   type Carrier,
   judgeIn,
   judgedOpen,
+  knownBest,
   objectiveCeiling,
   objectiveRuleIn,
   type Paired,
@@ -481,10 +482,7 @@ export function isSaturatedOnReference(
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
   const other = mean(rule[side === "old" ? "fresh" : "old"].filter(isNumber));
-  const observed = [...rule.old, ...rule.fresh].filter(isNumber);
-  const bestOf = rule.direction === "lower" ? Math.min : Math.max;
-  const known = best === null ? null : observed.length === 0 ? best : bestOf(best, ...observed);
-  const ceiling = objectiveCeiling(rule, known ?? undefined);
+  const ceiling = objectiveCeiling(rule, knownBest(rule, best));
   return ceiling !== null && !gapAgainst(pair, side, [other, ceiling]);
 }
 

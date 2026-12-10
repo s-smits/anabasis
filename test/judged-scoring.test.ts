@@ -9,8 +9,10 @@ import {
   needsTieBreak,
   type Paired,
   pointsOf,
+  TIE_BREAK_STEP,
   type Vote,
 } from "../src/kernel/compare.ts";
+import { isSaturatedOnReference } from "../src/kernel/reports.ts";
 
 const MIRRORED = [-1, -0.5, 0, 0.5, 1];
 const CODE = [-1, -0.2, -0.05, 0, 0.05, 0.2, 1];
@@ -177,28 +179,13 @@ describe("judged points", () => {
     expect(needsTieBreak(saturatedCode)).toBe(false);
     expect(needsTieBreak(tbPair([false], [false], [null], [null]))).toBe(false);
     expect(needsTieBreak(tbPair([true], [false], [0.8], [null]))).toBe(false);
+    expect(needsTieBreak(tbPair([true, true], [true, false], [0.8, 0.8], [0.8, null]))).toBe(false);
     expect(needsTieBreak(tbPair([true], [true], [0.8], [0.5]))).toBe(false);
     expect(needsTieBreak(tbPair([true], [true], [0.8], [0.8]))).toBe(true);
     expect(judgedGain(tb, 0.2, vote(-1, -1))).toBe(0.2);
-    expect(judgedGain(tb, 0, vote(-1, -1))).toBe(-JUDGE_STEP);
+    expect(judgedGain(tb, 0, vote(-1, -1))).toBe(-TIE_BREAK_STEP);
     expect(
       informative(tbPair([true], [true], [0.8], [0.8], []), "old", new Set(), new Map([["t-tb", 0.8]])),
-    ).toBe(true);
-    expect(
-      informative(
-        tbPair([true], [true], [0.8], [0.8], [vote(0, 0)]),
-        "old",
-        new Set(),
-        new Map([["t-tb", 0.8]]),
-      ),
-    ).toBe(false);
-    expect(
-      informative(
-        tbPair([true], [true], [0.8], [0.8], [vote(0, 1)]),
-        "old",
-        new Set(),
-        new Map([["t-tb", 0.8]]),
-      ),
     ).toBe(false);
     expect(
       informative(
@@ -207,6 +194,19 @@ describe("judged points", () => {
         new Set(),
         new Map([["t-tb", 0.8]]),
       ),
+    ).toBe(false);
+    expect(isSaturatedOnReference(tbPair([true], [true], [0.8], [0.8], []), 0.8)).toBe(true);
+    expect(isSaturatedOnReference(tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]), 0.8)).toBe(true);
+    expect(
+      informative(
+        tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.7]]),
+      ),
     ).toBe(true);
+    expect(isSaturatedOnReference(tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []), 0.7)).toBe(
+      false,
+    );
   });
 });

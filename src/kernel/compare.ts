@@ -92,6 +92,7 @@ export const GAP_FLOOR = 0.01;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 export const JUDGE_STEP = 0.15;
+export const TIE_BREAK_STEP = GAP_FLOOR;
 const BOUND_TAIL = 0.05;
 
 function plusTotalChances(sizes: readonly number[], share: number): Float64Array {
@@ -235,14 +236,19 @@ function hasScoredJudgeVote(weights: JudgeWeights, votes: readonly Vote[]): bool
   return !isZeroGain(orderFreeSum(votes.map((vote) => floored(judgedGain(weights, 0, vote)))));
 }
 
+export function knownBest(
+  rule: NonNullable<Paired["objective"]>,
+  best: number | null | undefined,
+): number | undefined {
+  if (!isNumber(best)) return undefined;
+  const observed = [...rule.old, ...rule.fresh].filter(isNumber);
+  const bestOf = rule.direction === "lower" ? Math.min : Math.max;
+  return observed.length === 0 ? best : bestOf(best, ...observed);
+}
+
 export function judgedOpen(pair: Paired): boolean {
-  if (pair.judged === undefined) return false;
+  if (pair.judged === undefined || pair.objective !== undefined) return false;
   const { weights, votes } = pair.judged;
-  if (weights.tieBreak === true) {
-    if (!needsTieBreak(pair)) return false;
-    return votes.length === 0 || hasScoredJudgeVote(weights, votes);
-  }
-  if (pair.objective !== undefined) return false;
   const expected = Math.min(pair.old.filter(Boolean).length, pair.fresh.filter(Boolean).length);
   return votes.length < expected || hasScoredJudgeVote(weights, votes);
 }
@@ -264,7 +270,7 @@ export function informative(
   const rule = pair.objective;
   if (rule === undefined) return false;
   const other = meanOf(rule[side === "old" ? "fresh" : "old"]);
-  const best = bests.get(pair.task);
+  const best = knownBest(rule, bests.get(pair.task));
   const ceiling = best === undefined ? null : objectiveCeiling(rule, best);
   return gapAgainst(pair, side, [other, ceiling]);
 }
@@ -329,13 +335,14 @@ const isZeroGain = (total: number): boolean => Math.abs(total) <= TIE_EPSILON;
 
 export function needsTieBreak(pair: Paired): boolean {
   if (pair.judged?.weights.tieBreak !== true) return false;
+  if (pair.fresh.filter(Boolean).length !== pair.old.filter(Boolean).length) return false;
   const gains = validCodeGains(pair);
   return gains.length > 0 && isZeroGain(orderFreeSum(gains));
 }
 
 export function judgedGain(weights: JudgeWeights, code: number, vote: Vote): number {
   const meanVote = 0.5 * (vote.judge + vote.holistic);
-  const step = weights.step ?? JUDGE_STEP;
+  const step = weights.step ?? (weights.tieBreak === true ? TIE_BREAK_STEP : JUDGE_STEP);
   if (weights.tieBreak === true) {
     const g = floored(code);
     if (g !== 0) return g;

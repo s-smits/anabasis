@@ -241,7 +241,7 @@ export function knownBest(
   if (!isNumber(best)) return undefined;
   const observed = [...rule.old, ...rule.fresh].filter(isNumber);
   const bestOf = rule.direction === "lower" ? Math.min : Math.max;
-  return observed.length === 0 ? best : bestOf(best, ...observed);
+  return bestOf(best, ...observed);
 }
 
 export function judgedOpen(pair: Paired): boolean {

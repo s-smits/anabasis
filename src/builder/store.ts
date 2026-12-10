@@ -395,10 +395,8 @@ async function checkBinSmoke(
   if (!existsSync(binDir)) return [];
   const names = readdirSync(binDir)
     .filter((name) => {
-      const stat = lstatSync(join(binDir, name), { throwIfNoEntry: false });
-      return (
-        stat !== undefined && !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0)
-      );
+      const stat = lstatSync(join(binDir, name));
+      return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
     })
     .toSorted()
     .slice(0, BIN_SMOKE_CAP);
@@ -429,7 +427,11 @@ async function checkBinSmoke(
       if (line !== undefined) {
         issues.push(`bin/${name}: ${line.slice(0, 140)}`);
       } else if (exitCode === 126 || exitCode === 127) {
-        const last = out.trim().split("\n").at(-1)?.trim() ?? `exit ${String(exitCode)}`;
+        const last =
+          out
+            .split("\n")
+            .findLast((each) => each.trim() !== "")
+            ?.trim() ?? `exit ${String(exitCode)}`;
         issues.push(`bin/${name}: ${last.slice(0, 140)}`);
       }
     } catch (error) {

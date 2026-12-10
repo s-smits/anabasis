@@ -746,7 +746,13 @@ describe("adversarial draft audit", () => {
     const badDefect = (finding: JsonObject, summary: string) =>
       reviewCall({ verdict: "defects", findings: [{ task: "t-1", ...finding }], summary });
     const s = setup([
-      callTool("read", { path: "case/t-1/original/deliverables/results.csv" }),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("read", { path: "case/t-1/original/deliverables/results.csv" }),
+          fauxToolCall("read", { path: "case/contract.json" }),
+        ],
+        TOOL_USE,
+      ),
       reviewCall({
         verdict: "sound",
         findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "contradiction" }],
@@ -842,13 +848,13 @@ describe("adversarial draft audit", () => {
       ),
     ).toBe(true);
     expect(
-      read(s.log).some(
+      read(s.log).filter(
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
           /\[Turn 1 of 48, \d+:\d{2} of 15:00 used/u.test(data.text),
       ),
-    ).toBe(true);
+    ).toHaveLength(1);
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft")).toMatchObject([{ data: { pass: 2 } }]);
     expect(unfinished(read(s.log))).toEqual([]);
     expect(billedBetween(read(s.log), 0)).toBeGreaterThanOrEqual(0);

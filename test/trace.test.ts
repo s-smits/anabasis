@@ -9,6 +9,7 @@ import {
   cutSessions,
   failedCallPreviews,
   isHighToolErrorRate,
+  requestedModels,
   traceOf,
   tracesIn,
   unfinished,
@@ -133,15 +134,19 @@ describe("a trace", () => {
       expect(line.includes("failed")).toBe(index === 1);
       expect(line).toContain(index === 0 ? "7 characters" : "failed (0 characters");
       expect(line).toMatch(/\d+\.\d s/u);
-      expect(line).toContain("ls s-1");
+      expect(line).toEndWith(`: ls s-1`);
     }
+    const [passCall, failCall] = calls;
+    if (passCall === undefined || failCall === undefined) throw new Error("expected two calls");
+    expect(callList([{ ...passCall, args: { command: "x".repeat(100) } }])).toEndWith(`: ${"x".repeat(100)}`);
+    expect(callList([{ ...passCall, args: { command: "x".repeat(101) } }])).toEndWith(
+      `: ${"x".repeat(100)}...`,
+    );
     expect(callText(calls, 1)).toContain("result: listing");
     expect(callText(calls, 2)).toContain("(no result recorded)");
     expect(() => callText(calls, 3)).toThrow(/2 tool calls/u);
     expect(failedCallPreviews(calls.slice(0, 1))).toEqual([]);
     expect(failedCallPreviews(calls)).toEqual(["failed calls:", "  #2 bash: (no output)"]);
-    const [passCall, failCall] = calls;
-    if (passCall === undefined || failCall === undefined) throw new Error("expected two calls");
     const longErr = { ...failCall, text: `a\n${"x".repeat(250)}` };
     const many = failedCallPreviews([passCall, longErr, longErr, longErr, longErr]);
     expect(many).toHaveLength(4);
@@ -152,14 +157,19 @@ describe("a trace", () => {
     const sink = traceSink(log, "referee", "r-1", () => 1);
     sink.turn(fauxAssistantMessage("A ruling."));
     append(log, "referee.compacted", { reader: "r-1", usages: [{ cost: { total: 0.5 } }] });
-    expect(traceOf(read(log), "referee", "r-1").turns).toHaveLength(1);
-    expect(unfinished(read(log))).toMatchObject([{ of: "referee", id: "r-1", turns: 1, dollars: 0.5 }]);
+    sink.turn(fauxAssistantMessage("Confirmed."));
+    expect(traceOf(read(log), "referee", "r-1").turns).toHaveLength(2);
+    expect(unfinished(read(log))).toMatchObject([{ of: "referee", id: "r-1", turns: 2, dollars: 0.5 }]);
     expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(0);
     append(log, "referee.compacted", { reader: "r-1", usages: [{ cost: { total: 0 } }] });
     expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(1);
     append(log, "referee.finding", { reader: "r-1", session: "b-1", solve: "s-1", ruling: "solver-fail" });
     expect(unfinished(read(log))).toEqual([]);
     expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(0);
+    append(log, "solve.started", { solve: "s-1", model: "claude/opus" });
+    append(log, "solve.started", { solve: "s-no-model" });
+    append(log, "solve.started", { model: "claude/no-id" });
+    expect(requestedModels(read(log))).toEqual(new Map([["s-1", "claude/opus"]]));
   });
 
   it("pins isHighToolErrorRate boundaries and isolates comparisonToolErrors by session and solve", () => {

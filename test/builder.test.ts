@@ -2482,6 +2482,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           "offline-fetch",
           String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nexit 0\n`,
         ),
+        install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
         call("bash", {
           command:
             'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py"',
@@ -2532,13 +2533,13 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
     expect(checked?.text).toContain(
-      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), bad-interp (unpractised), hello 0/1, late (unpractised), offline-fetch (unpractised).\n",
+      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), bad-interp (unpractised), hello 0/1, late (unpractised), offline-fetch (unpractised), silent-127 (unpractised).\n",
     );
     expect(checked?.text).toContain(
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
     );
     expect(checked?.text).toContain(
-      "bin/offline-fetch: error: No solution found when resolving --with dependencies",
+      "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-127: exit 127.",
     );
     expect(checked?.text).not.toContain("Names a practice task id");
     expect(checked?.text).not.toContain("Unused Python modules");

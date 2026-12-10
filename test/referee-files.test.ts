@@ -577,6 +577,7 @@ describe("ruling reuse", () => {
     expect(llmCalls).toBe(9);
     recordSolve("s-3b", "g-2", ["rows"]);
     expect(await run("s-3b", ["rows"])).toMatchObject({ ruling: "unclear", check: null });
+    expect(llmCalls).toBe(9);
     recordSolve("s-3c", "g-1", ["rows", "span"]);
     expect(await run("s-3c", ["rows", "span"])).toMatchObject({ ruling: "unclear", check: null });
     expect(llmCalls).toBe(10);

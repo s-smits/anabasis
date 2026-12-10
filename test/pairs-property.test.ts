@@ -499,14 +499,18 @@ describe("report folds over ladder reports, checkpoints, references and release 
       poolOf(singleFamLog).standings.has("sf3"),
     ]).toEqual([false, 10, { a: 0.5 }, [], "other", false]);
 
-    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, 0.5)).toBe(0.5);
-    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, 1.2)).toBe(1);
-    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, 0.5)).toBe(0.5);
-    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, -0.2)).toBe(0);
-    expect(objectiveCeiling({ direction: "higher", scale: "unit" }, undefined)).toBe(1);
-    expect(objectiveCeiling({ direction: "lower", scale: "unit" }, undefined)).toBe(0);
-    expect(objectiveCeiling({ direction: "higher" }, 42)).toBe(42);
-    expect(objectiveCeiling({ direction: "higher" }, undefined)).toBeNull();
+    for (const [rule, best, expected] of [
+      [{ direction: "higher", scale: "unit" }, 0.5, 0.5],
+      [{ direction: "higher", scale: "unit" }, 1.2, 1],
+      [{ direction: "lower", scale: "unit" }, 0.5, 0.5],
+      [{ direction: "lower", scale: "unit" }, -0.2, 0],
+      [{ direction: "higher", scale: "unit" }, undefined, 1],
+      [{ direction: "lower", scale: "unit" }, undefined, 0],
+      [{ direction: "higher" }, 42, 42],
+      [{ direction: "higher" }, undefined, null],
+    ] as const) {
+      expect(objectiveCeiling(rule, best)).toBe(expected);
+    }
     expect(
       pairsReported([], {
         index: 0,
@@ -526,44 +530,45 @@ describe("report folds over ladder reports, checkpoints, references and release 
       fresh: valid,
       objective: { direction, scale: "unit" as const, old, fresh },
     });
-    expect(isSaturatedOnReference({ task: "u", old: [], fresh: [] }, null)).toBe(false);
-    expect(isSaturatedOnReference({ task: "u", old: [false], fresh: [true] }, null)).toBe(false);
-    expect(isSaturatedOnReference({ task: "u", old: [true], fresh: [true] }, null)).toBe(true);
-    expect(
-      isSaturatedOnReference(
-        {
-          task: "j",
-          old: [true],
-          fresh: [true],
-          judged: { weights: { code: 0, judge: 1 }, votes: [{ fresh: 0, old: 0, judge: 1, holistic: 0 }] },
-        },
-        null,
-      ),
-    ).toBe(true);
-    expect(
-      isSaturatedOnReference(
-        {
-          task: "j",
-          old: [true],
-          fresh: [true],
-          judged: { weights: { code: 0, judge: 1 }, votes: [{ fresh: 0, old: 0, judge: 1, holistic: 1 }] },
-        },
-        null,
-      ),
-    ).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [null]), null)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [0.995]), null)).toBe(true);
-    expect(isSaturatedOnReference(unitPair("higher", [0.99]), null)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [1]), 1.2)).toBe(true);
+    const judgedPair = (holistic: number) => ({
+      task: "j",
+      old: [true],
+      fresh: [true],
+      judged: { weights: { code: 0, judge: 1 }, votes: [{ fresh: 0, old: 0, judge: 1, holistic }] },
+    });
+    const nonUnit = {
+      task: "nu",
+      old: [true],
+      fresh: [true],
+      objective: { direction: "higher" as const, old: [10], fresh: [10] },
+    };
+    for (const [pair, best, expected] of [
+      [{ task: "u", old: [], fresh: [] }, null, false],
+      [{ task: "u", old: [false], fresh: [true] }, null, false],
+      [{ task: "u", old: [true], fresh: [true] }, null, true],
+      [judgedPair(0), null, true],
+      [judgedPair(1), null, false],
+      [unitPair("higher", [null]), null, false],
+      [unitPair("higher", [0.995]), null, true],
+      [unitPair("higher", [0.99]), null, false],
+      [unitPair("higher", [1]), 1.2, true],
+      [unitPair("higher", [0.5, 0.5]), null, false],
+      [unitPair("higher", [0.5, 0.5], [0.65, 0.65]), null, false],
+      [unitPair("higher", [0.79]), 0.79, true],
+      [unitPair("higher", [0.79]), 0.85, false],
+      [unitPair("higher", [0, 1], [0, 1]), 0.5, false],
+      [unitPair("higher", [0.7841, 0.7821], [0.7937, 0.7939]), 0.7776, false],
+      [unitPair("lower", [0.005]), null, true],
+      [unitPair("lower", [0.01]), null, false],
+      [unitPair("lower", [0.5]), 0.5, true],
+      [unitPair("lower", [0.5]), 0.4, false],
+      [nonUnit, null, false],
+      [nonUnit, 10, true],
+      [nonUnit, 20, false],
+    ] as const) {
+      expect(isSaturatedOnReference(pair, best)).toBe(expected);
+    }
     expect(informative(unitPair("higher", [1]), "old", new Set(), new Map([["u", 1.2]]))).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [0.5, 0.5]), null)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [0.5, 0.5], [0.65, 0.65]), null)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.79)).toBe(true);
-    expect(isSaturatedOnReference(unitPair("higher", [0.79]), 0.85)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [0, 1], [0, 1]), 0.5)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("higher", [0.7841, 0.7821], [0.7937, 0.7939]), 0.7776)).toBe(
-      false,
-    );
     expect(
       informative(
         {
@@ -593,57 +598,41 @@ describe("report folds over ladder reports, checkpoints, references and release 
         new Set(),
       ),
     ).toBe(true);
-    expect(isSaturatedOnReference(unitPair("lower", [0.005]), null)).toBe(true);
-    expect(isSaturatedOnReference(unitPair("lower", [0.01]), null)).toBe(false);
-    expect(isSaturatedOnReference(unitPair("lower", [0.5]), 0.5)).toBe(true);
-    expect(isSaturatedOnReference(unitPair("lower", [0.5]), 0.4)).toBe(false);
-    const nonUnit = {
-      task: "nu",
-      old: [true],
-      fresh: [true],
-      objective: { direction: "higher" as const, old: [10], fresh: [10] },
-    };
-    expect(isSaturatedOnReference(nonUnit, null)).toBe(false);
-    expect(isSaturatedOnReference(nonUnit, 10)).toBe(true);
-    expect(isSaturatedOnReference(nonUnit, 20)).toBe(false);
 
     expect(familyConcentration([])).toMatchObject({ topFamily: null, top: 0, concentrated: false });
     expect(familyConcentration(["a", "b", "b", "b", "", null, "a", "b"], 8)).toMatchObject({
+      total: 8,
       distinct: 2,
       topFamily: "b",
       top: 4,
       concentrated: false,
     });
-    expect(familyConcentration(["a", "b", "b", "b", "b", "b", "a", "a"])).toMatchObject({
-      topFamily: "b",
-      top: 5,
-      concentrated: true,
-    });
+    for (const [families, expected] of [
+      [["a", "a", "a", "b", "c", "d"], true],
+      [["a", "a", "b", "c", "d", "e"], false],
+      [["a", "a", "b", "b", "c", "c"], false],
+      [["a", "a", "a", "b", "b", "c", "c", "d", "d"], true],
+      [
+        [...Array.from({ length: 7 }, () => "a"), ...Array.from({ length: 13 }, (_, i) => `f${String(i)}`)],
+        true,
+      ],
+      [Array.from({ length: 10 }, () => null), false],
+    ] as const) {
+      expect(familyConcentration(families).concentrated).toBe(expected);
+    }
+    const admittedTask = (version: string): LogEvent[] => [
+      ...famTask(version),
+      { at: "t", kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+    ];
     expect(
-      familyConcentration([
-        ...Array.from({ length: 6 }, () => "a"),
-        ...Array.from({ length: 6 }, () => "b"),
-        ...Array.from({ length: 6 }, () => "c"),
-      ]),
-    ).toMatchObject({ total: 18, distinct: 3, top: 6, concentrated: true });
-    expect(familyConcentration(["a", "a", "a", "a", "b", "c", "d", "e", "f", "g"])).toMatchObject({
-      total: 10,
-      distinct: 7,
-      top: 4,
-      concentrated: true,
-    });
-    expect(familyConcentration(["a", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"])).toMatchObject({
-      total: 12,
-      distinct: 11,
-      top: 2,
-      concentrated: false,
-    });
-    expect(familyConcentration(Array.from({ length: 10 }, () => null))).toMatchObject({
-      total: 10,
-      distinct: 0,
-      top: 0,
-      concentrated: false,
-    });
+      poolOf([
+        ...admittedTask("t0"),
+        { at: "t", kind: "harness.promoted", data: { harness: "h1" } },
+        ...admittedTask("t1"),
+        { at: "t", kind: "harness.promoted", data: { harness: "h2" } },
+        { at: "t", kind: "harness.reverted", data: { harness: "h1" } },
+      ]).frontier,
+    ).toEqual(["t1"]);
     expect(
       firstComparisonDoa(
         [],

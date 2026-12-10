@@ -233,15 +233,12 @@ export function unaudited(events: readonly LogEvent[]): string | null {
   const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
   if (draftedAt === -1) return null;
   const session = events[draftedAt]?.data.session;
-  const lastIdx = events.findLastIndex(
-    ({ kind, data }) => kind === "referee.draft" && data.session === session,
-  );
-  const last = events[lastIdx]?.data;
+  const isDraftAudit = ({ kind, data }: LogEvent) => kind === "referee.draft" && data.session === session;
+  const last = events.findLast(isDraftAudit)?.data;
   if (isString(last?.error)) return last.error;
-  if (lastIdx > draftedAt && last?.verdict === "skipped") {
-    return isString(last.summary) ? last.summary : "draft audit skipped";
-  }
-  if (lastIdx > draftedAt && last?.verdict === "defects") return DEFECTS_AFTER_FREEZE;
+  const after = events.slice(draftedAt + 1).findLast(isDraftAudit)?.data;
+  if (after?.verdict === "skipped") return isString(after.summary) ? after.summary : "draft audit skipped";
+  if (after?.verdict === "defects") return DEFECTS_AFTER_FREEZE;
   return null;
 }
 

@@ -64,13 +64,24 @@ interface Start extends Values {
 }
 
 const LOAD_WAIT_MS = 5000;
-const CODEX_STATES: readonly CodexAuthState[] = ["ready", "expired", "missing", "invalid"];
-const ANTIGRAVITY_STATES: readonly AntigravityAuthState[] = [
-  "ready",
-  "unauthenticated",
-  "missing",
-  "invalid",
-];
+const CLI_AUTH = {
+  codex: {
+    flag: "--codex",
+    states: ["ready", "expired", "missing", "invalid"] satisfies readonly CodexAuthState[],
+    local: codexAuthStatus,
+    label: "Codex login",
+    warnLabel: "Codex login",
+    fix: (where: string) => `renew it with \`codex\` on ${where} first`,
+  },
+  antigravity: {
+    flag: "--antigravity",
+    states: ["ready", "unauthenticated", "missing", "invalid"] satisfies readonly AntigravityAuthState[],
+    local: antigravityAuthStatus,
+    label: "Antigravity CLI",
+    warnLabel: "Antigravity CLI login",
+    fix: (where: string) => `install \`agy\` and sign in interactively on ${where} first`,
+  },
+} as const;
 const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
@@ -233,18 +244,6 @@ export async function loginPresent(host: Host, login: string): Promise<boolean> 
   return answer === "true";
 }
 
-async function codexPresent(host: Host): Promise<CodexAuthState | "unknown"> {
-  const [result] = await asked(["active", "--here", "--codex"], [host]);
-  const answer = result?.lines?.join("\n").trim() ?? "";
-  return CODEX_STATES.find((state) => answer === `"${state}"`) ?? "unknown";
-}
-
-async function antigravityPresent(host: Host): Promise<AntigravityAuthState | "unknown"> {
-  const [result] = await asked(["active", "--here", "--antigravity"], [host]);
-  const answer = result?.lines?.join("\n").trim() ?? "";
-  return ANTIGRAVITY_STATES.find((state) => answer === `"${state}"`) ?? "unknown";
-}
-
 export function freshHost(
   pack: string,
   fleet: readonly Live[],
@@ -367,8 +366,8 @@ export async function fresh(args: readonly string[], read: typeof readLogins = r
     const hosts = new Map(planned.map(({ host }) => [host?.name ?? HERE, host] as const));
     let ready = true;
     for (const host of hosts.values()) {
-      if (needs.codex) ready = (await codexCarried(host)) && ready;
-      if (needs.antigravity) ready = (await antigravityCarried(host)) && ready;
+      if (needs.codex) ready = (await cliAuthCarried("codex", host)) && ready;
+      if (needs.antigravity) ready = (await cliAuthCarried("antigravity", host)) && ready;
     }
     if (!ready) return;
   }
@@ -419,34 +418,25 @@ async function carried(host: Host, login: string): Promise<boolean> {
   return false;
 }
 
-async function codexCarried(host: Host | undefined): Promise<boolean> {
-  const status = host === undefined ? codexAuthStatus() : await codexPresent(host);
+async function cliAuthCarried(kind: keyof typeof CLI_AUTH, host: Host | undefined): Promise<boolean> {
+  const spec = CLI_AUTH[kind];
+  let status: string;
+  if (host === undefined) {
+    status = spec.local();
+  } else {
+    const [result] = await asked(["active", "--here", spec.flag], [host]);
+    const answer = result?.lines?.join("\n").trim() ?? "";
+    status = spec.states.find((state) => answer === `"${state}"`) ?? "unknown";
+  }
   if (status === "ready") return true;
   if (status === "unknown") {
     console.error(
-      `warning: could not verify Codex login on ${host?.name ?? HERE} (no recognised answer); continuing`,
+      `warning: could not verify ${spec.warnLabel} on ${host?.name ?? HERE} (no recognised answer); continuing`,
     );
     return true;
   }
   const where = host === undefined ? "this host" : host.name;
-  console.error(`Codex login on ${where} is ${status}: renew it with \`codex\` on ${where} first`);
-  runtimeProcess.exitCode = 1;
-  return false;
-}
-
-async function antigravityCarried(host: Host | undefined): Promise<boolean> {
-  const status = host === undefined ? antigravityAuthStatus() : await antigravityPresent(host);
-  if (status === "ready") return true;
-  if (status === "unknown") {
-    console.error(
-      `warning: could not verify Antigravity CLI login on ${host?.name ?? HERE} (no recognised answer); continuing`,
-    );
-    return true;
-  }
-  const where = host === undefined ? "this host" : host.name;
-  console.error(
-    `Antigravity CLI on ${where} is ${status}: install \`agy\` and sign in interactively on ${where} first`,
-  );
+  console.error(`${spec.label} on ${where} is ${status}: ${spec.fix(where)}`);
   runtimeProcess.exitCode = 1;
   return false;
 }

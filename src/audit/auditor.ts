@@ -478,7 +478,7 @@ export async function runAuditSession(given: {
     const began = performance.now();
     const deadline = AbortSignal.timeout(wallSeconds * 1000);
     const turns: AssistantMessage[] = [];
-    let nudged = false;
+    let nudgedTurn: number | undefined;
     const { spent, crash } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", cwd),
@@ -491,8 +491,8 @@ export async function runAuditSession(given: {
       opening,
       tools: tools.map((each) =>
         endingWith(each, () => {
-          if (nudged) return "";
-          nudged = true;
+          if (nudgedTurn === turns.length) return "";
+          nudgedTurn = turns.length;
           const elapsed = (performance.now() - began) / 1000;
           const lowTime = wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
           const wrap = most - turns.length <= 2 || lowTime;
@@ -504,9 +504,6 @@ export async function runAuditSession(given: {
       turns,
       most,
       next: async () => next,
-      onTurn: () => {
-        nudged = false;
-      },
       stops: [deadline, reader.kill],
     });
     totals.push(spent);

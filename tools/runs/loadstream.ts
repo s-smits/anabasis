@@ -1,7 +1,15 @@
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { killProcessGroup } from "#src/meta/subprocess.ts";
 import { hostsOf } from "./host-config.ts";
-import { firstReadings, keepFollowing, secondsOf, type State, type Watched, watchersOf } from "./load.ts";
+import {
+  createLoadSampler,
+  firstReadings,
+  keepFollowing,
+  onQuit,
+  secondsOf,
+  type State,
+  type Watched,
+  watchersOf,
+} from "./load.ts";
 
 export interface Detail {
   readonly cores: number;
@@ -309,7 +317,7 @@ export const lineOf = (watched: readonly Watched<Detail>[], at = Date.now()): st
     })),
   });
 
-export async function stream(args: readonly string[]): Promise<void> {
+export async function stream(args: readonly string[], file?: string): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
@@ -321,21 +329,26 @@ export async function stream(args: readonly string[]): Promise<void> {
     DETAIL.replaceAll("@I@", String(Math.max(seconds, 0.5))),
     detailOf,
   );
-  const quit = (): never => {
-    for (const { child } of watched) if (child !== null) killProcessGroup(child, "SIGKILL");
-    return runtimeProcess.exit(0);
-  };
-  runtimeProcess.on("SIGINT", quit);
-  runtimeProcess.on("SIGTERM", quit);
+  const quit = onQuit(watched);
   if (values.once) {
     await firstReadings(watched, seconds * 1000, () => true);
     console.log(lineOf(watched));
     return;
   }
+  const sample = createLoadSampler(file);
   runtimeProcess.stdout.on("error", quit);
   keepFollowing(watched, seconds * 1000);
   for (;;) {
     await Bun.sleep(seconds * 1000);
-    runtimeProcess.stdout.write(`${lineOf(watched)}\n`);
+    const now = Date.now();
+    runtimeProcess.stdout.write(`${lineOf(watched, now)}\n`);
+    sample(
+      watched.flatMap(({ label, state }) =>
+        isReading(state)
+          ? [{ label, cores: state.cores, load15: state.loads[2], busy: 100 - state.cpu.idle }]
+          : [],
+      ),
+      now,
+    );
   }
 }

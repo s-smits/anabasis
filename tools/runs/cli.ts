@@ -155,11 +155,11 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     ),
     loadwatch: v(
       (a) =>
-        a.includes("--json")
+        a.includes("--json") && !a.includes("--history")
           ? import("./loadstream.ts").then((m) => m.stream(a))
           : import("./load.ts").then((m) => m.loadwatch(a)),
-      "each machine's CPU and load, live (--json: CPU and GPU in detail as JSON lines, loadstream.ts)",
-      "bun run runs loadwatch [<seconds>] [--once | -s|--short [-w|--window 1m|5m|15m] | --json]",
+      "each machine's CPU, load and history (--history; --json streams CPU and GPU)",
+      "bun run runs loadwatch [<seconds>] [--once | -s|--short [-w 1m|5m|15m] | -w 1h|24h|7d | --history [--json] | --json]",
     ),
   },
   "handover and simulation": {

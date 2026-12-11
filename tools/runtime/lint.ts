@@ -18,7 +18,7 @@ const ROOTS = ["src", "tools", "vendor", "test", "packages", ".claude", "studies
 const ROOT = new URL("../..", import.meta.url).pathname;
 export const OXLINT_BINARY = "node_modules/oxlint/bin/oxlint";
 const OPTIONAL_PLUGINS = new Set(PLUGINS.keys());
-const DISABLE_RULES = /(?:oxlint|eslint)-disable(?:-next-line|-line)?\b(?<rest>.*?)(?:--|\*\/|$)/su;
+const DISABLE_RULES = /(?:oxlint|eslint)-disable(?:-next-line|-line)?\b(.*?)(?:--|\*\/|$)/su;
 const SITES_CACHE = "ana/lint-sites.json";
 
 export interface Diagnostic {
@@ -68,7 +68,7 @@ export async function oxlintDiagnostics(
 }
 
 function ruleOf(diagnostic: Diagnostic): string {
-  const match = /^(?<part>[\w-]+)\((?<part2>[\w-]+)\)$/u.exec(diagnostic.code ?? "");
+  const match = /^([\w-]+)\(([\w-]+)\)$/u.exec(diagnostic.code ?? "");
   return match === null ? (diagnostic.code ?? "") : `${match[1]}/${match[2]}`;
 }
 
@@ -93,7 +93,7 @@ export function lintSite(diagnostic: Diagnostic, bytes: Uint8Array): LintSite | 
 }
 
 export function optionalFinding(diagnostic: Diagnostic, bytes: Uint8Array): boolean {
-  const plugin = /^(?<part>[\w-]+)\(/u.exec(diagnostic.code ?? "")?.[1];
+  const plugin = /^([\w-]+)\(/u.exec(diagnostic.code ?? "")?.[1];
   if (plugin !== undefined) return OPTIONAL_PLUGINS.has(plugin);
   const span = diagnostic.labels?.[0]?.span;
   if (span === undefined) return false;

@@ -1,7 +1,5 @@
-import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
-import type { AntigravityAuthState } from "#src/agent/backends/antigravity-auth.ts";
-import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
-import type { CodexAuthState } from "#src/agent/backends/codex-auth.ts";
+import { type AntigravityAuthState, antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
+import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { ANTIGRAVITY, CODEX } from "#src/agent/backends/models.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree } from "#src/meta/git.ts";
@@ -26,8 +24,7 @@ import {
   tokenOf,
 } from "./logins.ts";
 import { launch } from "./manage.ts";
-import { payerOf, seatFlagsOf } from "./receipt.ts";
-import type { Live } from "./receipt.ts";
+import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
 import { everyRun, harnessesOf, HERE, Misused, ownArgs, preparedHost, publishedAt } from "./registry.ts";
 import { asked, localCatalogue, remoteRuns, verbOn } from "./snapshots.ts";
 

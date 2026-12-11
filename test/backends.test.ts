@@ -5,17 +5,16 @@ import { antigravityAuthStatus, antigravityVendor } from "../src/agent/backends/
 import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
 import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
 import {
+  type BackendOptions,
   backends,
   CODEX_STREAM_TIMEOUT_MS,
   compactionMode,
   retryPolicy,
 } from "../src/agent/backends/models.ts";
-import type { BackendOptions } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { asRecord } from "../src/meta/json-shape.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

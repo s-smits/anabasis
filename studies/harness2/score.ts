@@ -28,8 +28,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { isNumber, isRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -51,8 +50,7 @@ import {
 } from "../shared/bundle.ts";
 import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
-import { inGroup, REFUSED } from "./h2/claude.ts";
-import type { Agent, Claude } from "./h2/claude.ts";
+import { type Agent, type Claude, inGroup, REFUSED } from "./h2/claude.ts";
 import { NAMESPACE } from "./h2/recursion.ts";
 import {
   cutOf,
@@ -221,7 +219,7 @@ function rolloutLog(store: string, task: string, label: string) {
   const attempts = texts.map((log) =>
     [
       ...log.matchAll(
-        /\[(?<part>\d\d):(?<part2>\d\d):(?<part3>\d\d)\] attempt \d+: rc=-?\d+ result=(?<part4>\S*) turns=\d+ tools=\d+ cost_usd=(?<part5>[\d.]+)/gu,
+        /\[(\d\d):(\d\d):(\d\d)\] attempt \d+: rc=-?\d+ result=(\S*) turns=\d+ tools=\d+ cost_usd=([\d.]+)/gu,
       ),
     ].map((match) => ({
       clock: match.slice(1, 4).map(Number),
@@ -230,7 +228,7 @@ function rolloutLog(store: string, task: string, label: string) {
     })),
   );
   const last = attempts.at(-1) ?? [];
-  const stamp = /(?<num>\d{4})(?<part>\d\d)(?<part2>\d\d)_(?<part3>\d\d)(?<part4>\d\d)(?<part5>\d\d)\.log$/u
+  const stamp = /(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)\.log$/u
     .exec(logs.at(-1) ?? "")
     ?.slice(1)
     .map(Number);
@@ -377,7 +375,7 @@ function sweepBuild(out: string, task: string, rollouts: readonly string[]): Bui
 /** The task before `task` in its profession, whose final harness the held-out arm solves under. */
 function before(task: string): string {
   const [profession = "", name = ""] = task.split("/");
-  const n = Number(/^task(?<num>\d+)$/u.exec(name)?.[1] ?? 0);
+  const n = Number(/^task(\d+)$/u.exec(name)?.[1] ?? 0);
   if (n < 2) throw new Error(`${task} has no task before it, so the held-out arm cannot score it`);
   return `${profession}/task${n - 1}`;
 }

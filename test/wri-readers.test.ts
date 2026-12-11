@@ -33,6 +33,7 @@ import {
   cycleViewOf,
   droppedOf,
   findingsLedger,
+  type Lane,
   lanesOf,
   ledgerOf,
   ownersOf,
@@ -44,7 +45,6 @@ import {
   stillMissingOf,
   vettingFaults,
 } from "../tools/wri/findings.ts";
-import type { Lane } from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/signals.ts";
 import { deliverableRows } from "../tools/wri/rejections.ts";
@@ -402,7 +402,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const sharedQuestion = "| Q99 | 4, 5 | synthetic shared check | none |";
     const incompleteQuestion = "| Q98 | 4, 6 | synthetic incomplete check | none |";
     const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n${sharedQuestion}\n${incompleteQuestion}\n\n## The moved variable\n\n${prediction}`;
-    const ids = [...questions.matchAll(/^\| (?<part>Q\d+) \|/gmu)].map(([, id = ""]) => id);
+    const ids = [...questions.matchAll(/^\| (Q\d+) \|/gmu)].map(([, id = ""]) => id);
     expect(ids).toHaveLength(8);
     const owedBy = new Map(
       lanes.map((each) => {
@@ -464,7 +464,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     expect(scorecardLine).toContain("1 conflict");
     expect(scorecardLine).toContain("1 incomplete");
     const bucketSum = [
-      ...scorecardLine.matchAll(/(?<num>\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
+      ...scorecardLine.matchAll(/(\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
     ].reduce((sum, [, n]) => sum + Number(n), 0);
     expect(bucketSum).toBe(10);
     expect(index).toMatch(/- Q99: [^\n]*\(conflict: lane 4 yes vs lane 5 no\)/u);

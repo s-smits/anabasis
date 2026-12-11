@@ -41,7 +41,7 @@ function commitOf(root: string, pull: Pull, given: string): string {
 export function pairs(option: string, given: readonly string[]): Map<number, string> {
   const found = new Map<number, string>();
   for (const pair of given) {
-    const match = /^#?(?<num>\d+)=(?<rest>.+)$/u.exec(pair);
+    const match = /^#?(\d+)=(.+)$/u.exec(pair);
     if (match?.[1] === undefined || match[2] === undefined) {
       throw new CommandFailure(`--${option} takes <pr>=<value>, got ${pair}`);
     }

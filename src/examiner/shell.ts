@@ -24,8 +24,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { isRecord, isString } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";

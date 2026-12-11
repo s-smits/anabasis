@@ -1,8 +1,7 @@
 import type { LogEvent } from "#src/kernel/log.ts";
 import { endedOf } from "#src/kernel/reports.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { requestedModels, traced } from "#src/kernel/trace.ts";
-import type { TraceRole } from "#src/kernel/trace.ts";
+import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -24,10 +23,8 @@ import {
 import type { Env, readLogins } from "./logins.ts";
 import { checkStart, lastRun, leaveKeeper, rerun, said, start, stop, WAIT_HOURS } from "./manage.ts";
 import type { Started } from "./manage.ts";
-import { GOES_ON, payerOf, runState } from "./receipt.ts";
-import type { Live, RunState } from "./receipt.ts";
-import { keepers, logEvents, Misused, processes, runNamed } from "./registry.ts";
-import type { Run } from "./registry.ts";
+import { GOES_ON, type Live, payerOf, runState, type RunState } from "./receipt.ts";
+import { keepers, logEvents, Misused, processes, type Run, runNamed } from "./registry.ts";
 
 export type Turn = "watch" | "move" | "continue" | "done";
 
@@ -219,7 +216,7 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
 
 function poolOf(file: string, env: Env): () => Promise<readonly string[]> {
   const named = async () =>
-    /^ANA_LOGINS=["']?(?<part>[^"'\s#]*)/mu.exec(
+    /^ANA_LOGINS=["']?([^"'\s#]*)/mu.exec(
       await Bun.file(file)
         .text()
         .catch(() => ""),

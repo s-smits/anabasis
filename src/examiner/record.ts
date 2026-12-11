@@ -1,8 +1,6 @@
-import { decidedBy, scoresIn, unsolved } from "../kernel/compare.ts";
-import type { Paired } from "../kernel/compare.ts";
+import { decidedBy, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
-import { eventsOf, isReferenceChange } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
   familyConcentration,
   firstComparisonSaturation,
@@ -16,10 +14,8 @@ import {
 import type { ComparisonReport, Outcome, TaskOutcome } from "../kernel/reports.ts";
 import { effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { formatScores, OBJECTIVE, objectiveOf, scoresOf } from "../kernel/verify.ts";
-import type { Task } from "../kernel/verify.ts";
-import { asNumber, asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
+import { asNumber, asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
@@ -49,7 +45,7 @@ const CARRIED = {
   judge: "on the judged criteria",
 } as const;
 const WON = { reference: "the reference harness", other: "the harness it was compared with" } as const;
-const SCORE_FAULT = /^score (?<part>[a-z][a-z0-9-]*) /u;
+const SCORE_FAULT = /^score ([a-z][a-z0-9-]*) /u;
 
 export const measured = (measure: number): string => String(Number(measure.toPrecision(6)));
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { beneath, chainAbove, chains, firstStack, stackHolding } from "../tools/runtime/pulls.ts";
-import type { Pull } from "../tools/runtime/pulls.ts";
+import { beneath, chainAbove, chains, firstStack, type Pull, stackHolding } from "../tools/runtime/pulls.ts";
 
 const pull = (number: number, head: string, base: string): Pull => ({
   number,

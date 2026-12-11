@@ -1,15 +1,14 @@
 // no fix
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree } from "@oxlint/plugins";
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 import { lexicalTypeParameterNames } from "../shared.ts";
 import {
   createTypeAliasEnvironment,
   hasVisibleTypeBinding,
   resolvedTypeMatches,
+  type TypeAliasEnvironment,
   typeReferenceName,
 } from "../types.ts";
-import type { TypeAliasEnvironment } from "../types.ts";
 
 type DeclaredType = ESTree.TSInterfaceDeclaration | ESTree.TSTypeAliasDeclaration;
 

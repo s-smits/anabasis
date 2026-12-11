@@ -1,28 +1,24 @@
-import { useState } from "react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { plural, tallyText } from "../../../../src/meta/text.ts";
 import { ExamSide } from "../components/exam-side.tsx";
 import { Section } from "../components/layout.tsx";
 import { Badge, Button, Card, Disclosure, HashValue } from "../components/primitives.tsx";
-import { Table } from "../components/table.tsx";
-import type { Column } from "../components/table.tsx";
+import { type Column, Table } from "../components/table.tsx";
 import { Trace } from "../components/trace.tsx";
-import { detailsOf, useMove, useSolve } from "../live.ts";
-import type { Live } from "../live.ts";
-import { shortHash } from "../models.ts";
-import type {
-  CampaignReading,
-  ComparisonBar,
-  ComparisonDetail,
-  MoveDetail,
-  Outcome,
-  ScoredTask,
-  Sensitivity,
-  SessionDetail,
-  SolveRow,
+import { detailsOf, type Live, useMove, useSolve } from "../live.ts";
+import {
+  type CampaignReading,
+  type ComparisonBar,
+  type ComparisonDetail,
+  type MoveDetail,
+  type Outcome,
+  type ScoredTask,
+  type Sensitivity,
+  type SessionDetail,
+  shortHash,
+  type SolveRow,
 } from "../models.ts";
-import { useKept } from "../route.ts";
-import type { Navigation, PaneProps } from "../route.ts";
+import { type Navigation, type PaneProps, useKept } from "../route.ts";
 import { useWaited } from "../waited.ts";
 import { carriedText, leftOutText, moveTitle, pText } from "./campaign-data.ts";
 import { AnswerIssues, DetailHead, endingOf, enter, harnessLabel, Pending, useDrill } from "./drill.tsx";

@@ -89,7 +89,7 @@ function sandbox() {
     });
   const statusesPosted = (): string[] =>
     logLines(ghLog).flatMap(
-      (call) => /statuses\/(?<word>\w+) -f state=pending -f context=mergeable /u.exec(call)?.[1] ?? [],
+      (call) => /statuses\/(\w+) -f state=pending -f context=mergeable /u.exec(call)?.[1] ?? [],
     );
   const push = async (updates: readonly string[], env: Record<string, string> = {}) => {
     const child = capturedSpawn(["sh", hook, "origin", "fixture-remote"], {

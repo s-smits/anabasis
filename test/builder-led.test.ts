@@ -5,8 +5,7 @@ import { short } from "../src/campaign/move.ts";
 import { pendingSignals } from "../src/campaign/signal.ts";
 import { examine } from "../src/examiner/session.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { append, LOG_FILE, read } from "../src/kernel/log.ts";
-import type { LogEvent } from "../src/kernel/log.ts";
+import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   cpSync,
@@ -18,8 +17,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -29,8 +27,7 @@ import { publicView } from "../src/solver/prompt.ts";
 import { campaignTools, releasePendingPractice } from "../tools/campaign/campaign-actions.ts";
 import type { CampaignContext } from "../tools/campaign/campaign-actions.ts";
 import { openCampaign, packNamed, starter } from "../tools/campaign/campaign.ts";
-import { flagsOf, HOST, opened, turnOf } from "../tools/campaign/campaign-terms.ts";
-import type { Seats } from "../tools/campaign/campaign-terms.ts";
+import { flagsOf, HOST, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
@@ -1205,7 +1202,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     return of(name, CALLED)
       .map(({ tool, text }) => `${isString(tool) ? tool : ""}: ${isString(text) ? text : ""}`)
       .join("\n")
-      .replaceAll(/\d+:\d\d (?<kind>of|elapsed)/gu, "0:00 $1")
+      .replaceAll(/\d+:\d\d (of|elapsed)/gu, "0:00 $1")
       .replaceAll(/took \d+ minutes?/gu, "took 0 minutes")
       .replaceAll(/billed \d+\.\d\d dollars/gu, "billed 0.00 dollars");
   };

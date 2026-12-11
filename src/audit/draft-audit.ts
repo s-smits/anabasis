@@ -1,11 +1,8 @@
-import { Type } from "typebox";
-import type { Static } from "typebox";
+import { type Static, Type } from "typebox";
 import type { Control } from "../kernel/acceptance.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { codeObjective } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
-import { append } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { codeObjective, type Contract } from "../kernel/contract.ts";
+import { append, type LogEvent } from "../kernel/log.ts";
 import { blockingOf, objectiveOf, scoresOf } from "../kernel/verify.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
@@ -16,8 +13,7 @@ import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../to
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { conclusive, formedOnly, replayProbeRow, taskContentDigest, throwsIn } from "./probe.ts";
 import type { DraftProbeRow } from "./probe.ts";
-import { REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
-import type { AuditorConfig } from "./auditor.ts";
+import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
 
 export interface DraftAuditCase {
   readonly session: string;

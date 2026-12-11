@@ -19,8 +19,7 @@ import type {
   TaskLeftOut,
   TaskRow,
 } from "../models.ts";
-import { Unanswerable } from "./context.ts";
-import type { Reading } from "./context.ts";
+import { type Reading, Unanswerable } from "./context.ts";
 import { drawsIn, once, proposalsIn, ranIn, setsIn } from "./folds.ts";
 import { campaignAt } from "./logs.ts";
 import { barsIn, outcomeOf, ownSolves, pairsIn, shareOf } from "./moves.ts";

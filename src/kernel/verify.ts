@@ -19,10 +19,10 @@ import {
   isNumber,
   isRecord,
   isString,
+  type JsonValue,
   recordOf,
   unitScore,
 } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
@@ -32,14 +32,11 @@ import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subp
 import { containsPath } from "../meta/path-containment.ts";
 import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
-import { solveIsolationPolicy } from "../sandbox/base.ts";
-import type { SolveIsolationPolicy } from "../sandbox/base.ts";
+import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
 import { closedHome, hostScratch, toolchainPathDirs } from "../sandbox/policy.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
-import { codeObjective, rubricFaults } from "./contract.ts";
-import type { Objective, RubricItem } from "./contract.ts";
-import { fileRowBytes } from "./answer-files.ts";
-import type { AnswerFile } from "./answer-files.ts";
+import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
+import { type AnswerFile, fileRowBytes } from "./answer-files.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 
 interface CheckExecution {

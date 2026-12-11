@@ -2,13 +2,11 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
-import { predicted } from "#src/campaign/comparison.ts";
-import type { Report } from "#src/campaign/comparison.ts";
+import { predicted, type Report } from "#src/campaign/comparison.ts";
 import type { AgentConfig } from "#src/campaign/opening.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
-import { sessionOnce } from "#src/builder/session.ts";
-import type { BuildRequest, Practised } from "#src/builder/session.ts";
+import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
@@ -20,16 +18,13 @@ import {
   TIE_BREAK_STEP,
 } from "#src/kernel/compare.ts";
 import type { JudgeWeights, ObjectiveRule } from "#src/kernel/compare.ts";
-import { codeObjective, contractHash, hasJudge } from "#src/kernel/contract.ts";
-import type { Contract } from "#src/kernel/contract.ts";
+import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import { capHolds } from "#src/kernel/reports.ts";
-import type { Cap } from "#src/kernel/reports.ts";
+import { type Cap, capHolds } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
-import { taskSets } from "#src/kernel/task.ts";
-import type { TaskPackage } from "#src/kernel/task.ts";
+import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";

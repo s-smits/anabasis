@@ -2,12 +2,10 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { isRecord } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import { isRecord, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { join } from "#src/meta/path.ts";
-import { ProposerError } from "./claude.ts";
-import type { Reply } from "./claude.ts";
+import { ProposerError, type Reply } from "./claude.ts";
 import {
   build,
   described,
@@ -17,13 +15,10 @@ import {
   treeHasNoGraderVerdicts,
 } from "./context.ts";
 import type { Candidate, Evidence, RunView } from "./context.ts";
-import { hasExperience } from "./library.ts";
-import type { Experience, Library } from "./library.ts";
-import { prompt } from "./prompts.ts";
-import type { Job, Sections } from "./prompts.ts";
+import { type Experience, hasExperience, type Library } from "./library.ts";
+import { type Job, prompt, type Sections } from "./prompts.ts";
 import { pyDumps, pySlice, pyStrip, splitLines, walkFiles } from "./py.ts";
-import { autotrigger, changedFrom, readTree, validate, writeTree } from "./tree.ts";
-import type { Tree } from "./tree.ts";
+import { autotrigger, changedFrom, readTree, type Tree, validate, writeTree } from "./tree.ts";
 
 interface Call {
   readonly mission: string;
@@ -229,7 +224,7 @@ async function runStage(
     const got = refusalOf(reply.workspace, made.root, stage.fallback);
     error = got.error;
     if (error === "") {
-      const notes = /<notes>(?<part>[\s\S]*?)<\/notes>/u.exec(reply.text)?.[1] ?? reply.text;
+      const notes = /<notes>([\s\S]*?)<\/notes>/u.exec(reply.text)?.[1] ?? reply.text;
       return {
         ...base,
         tree: got.tree,
@@ -400,9 +395,9 @@ function trivialSelection(bench: Bench, task: string, final: RunView, workDir: s
 }
 
 function lessonOf(reply: string, root: string): Experience {
-  const edits = /<edits>(?<part>[\s\S]*?)<\/edits>/u.exec(reply)?.[1];
+  const edits = /<edits>([\s\S]*?)<\/edits>/u.exec(reply)?.[1];
   if (edits !== undefined) writeFileSync(join(root, "edits.md"), `${pyStrip(edits)}\n`);
-  const block = /<experience>(?<part>[\s\S]*?)<\/experience>/u.exec(reply)?.[1] ?? "";
+  const block = /<experience>([\s\S]*?)<\/experience>/u.exec(reply)?.[1] ?? "";
   const out: Record<string, string> = {};
   for (const line of splitLines(pyStrip(block)).filter((row) => row.includes(":"))) {
     const cut = line.indexOf(":");

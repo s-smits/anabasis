@@ -2,8 +2,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { AGENT_ROLES } from "#src/campaign/opening.ts";
 import { pauseSince } from "#src/campaign/signal.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import {
@@ -51,7 +50,7 @@ export interface HostPython {
   readonly packages: readonly string[];
 }
 
-const RECEIPT = /^launch-(?<rest>.+)\.json$/u;
+const RECEIPT = /^launch-(.+)\.json$/u;
 const SHOWN = 3;
 const SHOWN_CHARS = 40;
 const CODE = ["src", "tools", "packages"];
@@ -69,7 +68,7 @@ def named(many):
     return name + "==" + version
 print(json.dumps([sys.version.split()[0], [named(many) for many in found.values()]]))`;
 const PYTHON_SECONDS = 10;
-const runOf = (session: string) => Number(/^run-(?<num>\d+)$/u.exec(session)?.[1] ?? 0);
+const runOf = (session: string) => Number(/^run-(\d+)$/u.exec(session)?.[1] ?? 0);
 
 export function hostPython(dirs: readonly string[] = toolchainPathDirs()): HostPython | null {
   const path = dirs.map((dir) => join(dir, "python3")).find((file) => existsSync(file));
@@ -91,7 +90,7 @@ function flagsOf({ flags }: Receipt): Map<string, string | true> {
   const named = new Map<string, string | true>();
   for (const [at, word] of flags.entries()) {
     if (!word.startsWith("-")) continue;
-    const [name = word, inline] = word.split(/=(?<inline>.*)/su);
+    const [name = word, inline] = word.split(/=(.*)/su);
     const next = flags[at + 1];
     named.set(name, inline ?? (next === undefined || next.startsWith("-") ? true : next));
   }

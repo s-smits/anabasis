@@ -1,14 +1,12 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
-import { runAgent, sessionClock } from "../agent/session.ts";
-import type { AgentTool } from "../agent/session.ts";
+import { type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { COMPACTED_OPENING_CUE, endingWith } from "../builder/tools.ts";
 import { replaceFile } from "../meta/filesystem.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
-import { priceKey, reportedShare } from "../kernel/meter.ts";
-import type { Spent } from "../kernel/meter.ts";
+import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
 import { sameServedModel } from "../kernel/trace.ts";
@@ -20,8 +18,7 @@ import { hasText, plural } from "../meta/text.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
-import { examinerShell, inExaminerSandbox } from "./shell.ts";
-import type { ExaminerRuntime, ExaminerSandbox } from "./shell.ts";
+import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
 import { writing } from "./write.ts";
 
 type Clock = ReturnType<typeof sessionClock>;

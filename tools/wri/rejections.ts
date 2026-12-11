@@ -1,11 +1,9 @@
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { draftDeliverableInfo } from "#src/examiner/draft.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
-import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   checkerVerdict,
   examinerSessions,

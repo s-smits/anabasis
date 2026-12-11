@@ -1,7 +1,6 @@
 import type { ToolCall } from "../models.ts";
 import { Badge } from "./primitives.tsx";
-import { asRecord, isString } from "../../../../src/meta/json-shape.ts";
-import type { JsonValue } from "../../../../src/meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
 
 // One tool call, numbered and named by its tool, opened in place to its arguments and result; Moves and
 // Tasks share it. The closed row carries the first line of what the call was given, so a session's

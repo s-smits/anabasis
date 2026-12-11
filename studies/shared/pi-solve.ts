@@ -15,8 +15,7 @@
  * refused, so a learned harness that writes any can be scored.
  */
 import type { Context } from "@earendil-works/chord/context";
-import { createModels } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ThinkingLevel } from "@earendil-works/pi-ai";
+import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { openrouter } from "#src/agent/backends/models.ts";
@@ -38,10 +37,8 @@ import { openHarness } from "#src/harness/open.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
-import { startDeadline, timed } from "#src/solver/run.ts";
-import type { Deadline } from "#src/solver/run.ts";
-import { runAgent } from "#src/agent/session.ts";
-import type { AgentSpec, AgentTool } from "#src/agent/session.ts";
+import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
+import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";

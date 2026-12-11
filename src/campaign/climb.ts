@@ -11,10 +11,8 @@ import {
 } from "../kernel/compare.ts";
 import type { Paired, Tally } from "../kernel/compare.ts";
 import { OPENING, writersOf } from "../kernel/history.ts";
-import { eventsOf, isReferenceChange } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
-import { lastReports, pairsReported } from "../kernel/reports.ts";
-import type { ComparisonReport } from "../kernel/reports.ts";
+import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
+import { type ComparisonReport, lastReports, pairsReported } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
 import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";

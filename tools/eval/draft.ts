@@ -8,12 +8,10 @@ import {
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
 import type { DraftAuditCase, DraftAuditFinding } from "#src/audit/draft-audit.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import type { AgentConfig } from "#src/campaign/opening.ts";
+import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { examine } from "#src/examiner/session.ts";
-import type { Examined, Session } from "#src/examiner/session.ts";
+import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { codeObjective } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
@@ -23,6 +21,7 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
+  type AskedSetting,
   campaignLog,
   examinerSession,
   FORK_OPTIONS,
@@ -36,7 +35,6 @@ import {
   stayAwake,
   worktreesOf,
 } from "../campaign/campaign.ts";
-import type { AskedSetting } from "../campaign/campaign.ts";
 import { draftReading } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";

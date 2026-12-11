@@ -1,11 +1,9 @@
 import { sha256 } from "../meta/digest.ts";
-import { asNumber, asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { asNumber, asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { settingId } from "./condition.ts";
-import { eventsOf } from "./log.ts";
-import type { LogEvent } from "./log.ts";
+import { eventsOf, type LogEvent } from "./log.ts";
 import { checkerVerdict, countedSolves, ended, passed, ranUnder } from "./solves.ts";
 import { taskSets } from "./task.ts";
 import { objectiveOf } from "./verify.ts";

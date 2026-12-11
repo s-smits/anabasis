@@ -2,8 +2,7 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { callPrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { read } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { type LogEvent, read } from "../kernel/log.ts";
 import { practiceRan } from "../kernel/solves.ts";
 import { traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
@@ -31,15 +30,13 @@ import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import { formatKeys, readHarnessFiles } from "../harness/files.ts";
-import { openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
-import type { Harness } from "../harness/open.ts";
+import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
-import { runSandboxed } from "../tools/command.ts";
-import type { CommandSandbox } from "../tools/command.ts";
+import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
 import { namesOf } from "../campaign/names.ts";
 
@@ -439,7 +436,7 @@ async function checkBinSmoke(
     } catch (error) {
       if (aborted()) break;
       const msg = errorMessage(error);
-      const timed = /^timeout:(?<num>\d+)$/u.exec(msg);
+      const timed = /^timeout:(\d+)$/u.exec(msg);
       if (timed === null) {
         issues.push(`bin/${name}: ${msg.slice(0, 140)}`);
       } else {

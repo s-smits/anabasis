@@ -1,6 +1,5 @@
 import type { ESTree } from "@oxlint/plugins";
-import { lexicalTypeParameterNames, walkVisitorChildren } from "./shared.ts";
-import type { VisitorKeys } from "./shared.ts";
+import { lexicalTypeParameterNames, type VisitorKeys, walkVisitorChildren } from "./shared.ts";
 
 interface TypeBinding {
   readonly alias: ESTree.TSTypeAliasDeclaration | null;

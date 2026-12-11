@@ -1,35 +1,32 @@
 import {
   decidedBy,
+  type DecidingFactor,
   differenceOf,
   informative,
   isSignificantBy,
   judgedPairs,
   judgeIn,
+  type JudgeWeights,
+  type Measures,
   minDetectableWinRate,
   needsTieBreak,
+  type ObjectiveRule,
   objectiveRuleIn,
   pairArms,
+  type Paired,
   pointsOf,
   power,
   scored,
   splitMirroredAA,
+  type StepTest,
+  type Tally,
   UNMEASURED,
   unsolved,
   wholePoints,
 } from "../kernel/compare.ts";
-import type {
-  DecidingFactor,
-  JudgeWeights,
-  Measures,
-  ObjectiveRule,
-  Paired,
-  StepTest,
-  Tally,
-} from "../kernel/compare.ts";
 import { settingId } from "../kernel/condition.ts";
 import { failWrongPasses, familiesOf, wrongPasses } from "../kernel/history.ts";
-import { eventsOf } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { countedSolves, passed, ranUnder, rejected, rulingsOf, solvesIn } from "../kernel/solves.ts";
 import type { Solve } from "../kernel/solves.ts";

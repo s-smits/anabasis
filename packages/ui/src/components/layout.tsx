@@ -1,6 +1,5 @@
 import { Info, X } from "lucide-react";
-import { useState } from "react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { Issue, Tone } from "../models.ts";
 import { Card } from "./primitives.tsx";
 import { hasText } from "../../../../src/meta/text.ts";

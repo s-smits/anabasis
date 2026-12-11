@@ -13,6 +13,7 @@ import {
   objectiveRuleIn,
   objectiveRuleOf,
   objectiveScoreDelta,
+  type Paired,
   pointsOf,
   power,
   scored,
@@ -25,7 +26,6 @@ import {
   wholePoints,
   wilcoxonP,
 } from "../src/kernel/compare.ts";
-import type { Paired } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";

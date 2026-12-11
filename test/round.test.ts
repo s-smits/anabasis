@@ -18,12 +18,10 @@ import { settleReading } from "../src/campaign/settle.ts";
 import { session, sessionOnce, spent } from "../src/builder/session.ts";
 import type { BuildRequest, Built, Practised } from "../src/builder/session.ts";
 import type { Bench } from "../src/builder/tools.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import type { Condition } from "../src/kernel/condition.ts";
+import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { draw, informative, pairArms } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, read } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { Refused, stopRule } from "../src/campaign/admission.ts";
 import { lastReports, latestBuilt, pairsReported, poolOf } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
@@ -38,8 +36,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";

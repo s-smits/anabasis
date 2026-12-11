@@ -1,7 +1,6 @@
 import { differenceOf } from "#src/kernel/compare.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
-import { read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { blockingOf } from "#src/kernel/verify.ts";
@@ -53,7 +52,7 @@ const [MODEL, REVISION, DTYPE] = [
 const [BATCH, TASK_CLONE_FLOOR, RULING_CLUSTER_FLOOR, ERROR_CLUSTER_FLOOR, HARNESS_ONLY_MIN, NAMED_CHECKS] = [
   16, 0.7, 0.85, 0.55, 4, 2,
 ];
-const CUT_PART = /\.tmp\.(?<num>\d+)\.[^/]*$/u;
+const CUT_PART = /\.tmp\.(\d+)\.[^/]*$/u;
 const CACHE_TAG = sha256(`${MODEL}@${REVISION}:${DTYPE}:cls`).slice(0, 8);
 
 export const folderOf = (store: string, log: string): string => join(store, sha256(log).slice(0, 16));
@@ -438,8 +437,7 @@ function rulingAndErrorSections(
         solve,
         harness: harnessBySolve.get(solve) ?? "unknown",
         kind:
-          /\b(?<part>[A-Za-z][A-Za-z0-9_.]*(?:Error|Exception))\b/u.exec(words)?.[1] ??
-          `tool:${tool || "unknown"}`,
+          /\b([A-Za-z][A-Za-z0-9_.]*(?:Error|Exception))\b/u.exec(words)?.[1] ?? `tool:${tool || "unknown"}`,
       },
     ];
   });

@@ -6,8 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
 import type { ComparisonBar, Outcomes, Promotion, SpendPoint } from "../src/models.ts";
-import { changedRoute, PANES, routeOf, searchOf } from "../src/route.ts";
-import type { Route, RouteChange } from "../src/route.ts";
+import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
   carriedText,
   comparisonSlots,

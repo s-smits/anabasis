@@ -1,8 +1,7 @@
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup } from "#src/meta/subprocess.ts";
 import { hostsOf } from "./host-config.ts";
-import { firstReadings, keepFollowing, secondsOf, watchersOf } from "./load.ts";
-import type { State, Watched } from "./load.ts";
+import { firstReadings, keepFollowing, secondsOf, type State, type Watched, watchersOf } from "./load.ts";
 
 export interface Detail {
   readonly cores: number;
@@ -254,8 +253,7 @@ const knownOf = (text: string): number | null => (/^\d+(?:\.\d+)?$/u.test(text) 
 
 function gpuOf(text = ""): Detail["gpu"] {
   const [, device = "", renderer = "", tiler = "", memory = "", cores = "", model = ""] =
-    /^(?<device>\S+) (?<renderer>\S+) (?<tiler>\S+) (?<memory>\S+) (?<cores>\S+) (?<model>.+)$/u.exec(text) ??
-    [];
+    /^(\S+) (\S+) (\S+) (\S+) (\S+) (.+)$/u.exec(text) ?? [];
   const busy = knownOf(device);
   return busy === null
     ? null
@@ -273,7 +271,7 @@ export function detailOf(block: string, before: State<Detail>, at = Date.now()):
   const fields = new Map<string, string>();
   const top: Detail["top"][number][] = [];
   for (const line of block.trim().split("\n")) {
-    const proc = /^proc (?<num>\d+) (?<part>\S+) (?<rest>.*)$/u.exec(line);
+    const proc = /^proc (\d+) (\S+) (.*)$/u.exec(line);
     if (proc === null) {
       const space = line.indexOf(" ");
       fields.set(space === -1 ? line : line.slice(0, space), space === -1 ? "" : line.slice(space + 1));
@@ -285,7 +283,7 @@ export function detailOf(block: string, before: State<Detail>, at = Date.now()):
   const loads = threeOf(fields.get("load"));
   const cpu = threeOf(fields.get("cpu"));
   if (!(cores > 0) || loads === null || cpu === null) return null;
-  const [, eff, perf] = /^(?<eff>\d+) (?<perf>\d+)$/u.exec(fields.get("clusters") ?? "") ?? [];
+  const [, eff, perf] = /^(\d+) (\d+)$/u.exec(fields.get("clusters") ?? "") ?? [];
   const coreText = (fields.get("core") ?? "").trim();
   return {
     cores,

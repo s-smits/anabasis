@@ -4,8 +4,7 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
-import { examine } from "../src/examiner/session.ts";
-import type { Ask } from "../src/examiner/session.ts";
+import { type Ask, examine } from "../src/examiner/session.ts";
 import { EXAMINER_HOMES, examinerDirs, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { writtenTasks } from "../src/kernel/history.ts";
@@ -24,8 +23,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import {
   bash,
@@ -462,7 +460,7 @@ describe("a session that drafts an exam", () => {
 
 function admissionSaid(text: JsonValue | undefined): (string | number | null)[][] {
   return (isString(text) ? text : "").split("\n").flatMap((line) => {
-    const said = /^(?<part>\S+): (?<kind>held out|refused)(?:.*? validly in (?<num>\d+) of)?/u.exec(line);
+    const said = /^(\S+): (held out|refused)(?:.*? validly in (\d+) of)?/u.exec(line);
     if (said === null) {
       return line === "" ||
         line.endsWith("put to the gate in this session.") ||
@@ -489,7 +487,7 @@ describe("a session that writes tasks", () => {
       });
       const said = checked.output?.[0];
       const reference =
-        said?.type === "text" ? /Instance reference: (?<word>\w+)\./u.exec(said.text)?.[1] : undefined;
+        said?.type === "text" ? /Instance reference: (\w+)\./u.exec(said.text)?.[1] : undefined;
       expect(reference).toBeDefined();
       const put = toolOf(mode, PROPOSE);
       const unknown = await invoke(put, "unknown", { tasks: [{ reference: "missing" }] });

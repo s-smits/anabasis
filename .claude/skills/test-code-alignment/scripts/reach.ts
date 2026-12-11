@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   existsSync,
   mkdirSync,

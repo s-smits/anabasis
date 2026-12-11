@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { ComparisonBar, Promotion } from "../../models.ts";
-import { outcomeLabel, outcomeTotals } from "../../views/campaign-data.ts";
-import type { Slot } from "../../views/campaign-data.ts";
+import { outcomeLabel, outcomeTotals, type Slot } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/outcome.ts";
 
 /*

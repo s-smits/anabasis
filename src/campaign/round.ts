@@ -1,17 +1,12 @@
-import { draw } from "../kernel/compare.ts";
-import type { JudgeWeights, ObjectiveRule, StepTest } from "../kernel/compare.ts";
+import { draw, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
 import { familiesOf } from "../kernel/history.ts";
-import { append, isReferenceChange, read } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
-import { capHolds, lastReports, poolOf } from "../kernel/reports.ts";
-import type { Cap } from "../kernel/reports.ts";
+import { append, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
+import { type Cap, capHolds, lastReports, poolOf } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
-import { checkCouldNotRun, nonRetryableProvider } from "../kernel/solve.ts";
-import type { Ending } from "../kernel/solve.ts";
+import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { auditErrorOf, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { sameJsonValue } from "../meta/stable-json.ts";
@@ -30,8 +25,8 @@ import {
   NO_LABELS,
   NOTHING,
   rejections,
-  REPORTED,
   reported,
+  REPORTED,
   solvesUnder,
   STARTED,
   startOf,

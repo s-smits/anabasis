@@ -10,8 +10,7 @@ import {
 import { join } from "#src/meta/path.ts";
 import { pyLen, pyStrip, splitLines, walkFiles } from "./py.ts";
 import { treeHasNoGraderVerdicts } from "./context.ts";
-import { alwaysOn, readTree, writeTree } from "./tree.ts";
-import type { Tree } from "./tree.ts";
+import { alwaysOn, readTree, type Tree, writeTree } from "./tree.ts";
 
 const LESSON_FILE = "EXPERIENCE.md";
 

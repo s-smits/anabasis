@@ -2,14 +2,11 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { runAgent } from "../src/agent/session.ts";
-import type { AgentTool } from "../src/agent/session.ts";
+import { type AgentTool, runAgent } from "../src/agent/session.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { read } from "../src/kernel/log.ts";
-import { Cancellation, SILENT_SECONDS } from "../src/kernel/solve.ts";
-import type { Ending } from "../src/kernel/solve.ts";
-import { openVerifier } from "../src/kernel/verify.ts";
-import type { VerifyResult } from "../src/kernel/verify.ts";
+import { Cancellation, type Ending, SILENT_SECONDS } from "../src/kernel/solve.ts";
+import { openVerifier, type VerifyResult } from "../src/kernel/verify.ts";
 import { manifestOf, readAnswerFiles } from "../src/kernel/answer-files.ts";
 import {
   cpSync,
@@ -22,8 +19,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -580,7 +576,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const said = spent
       .events()
       .flatMap(({ kind, data }) => (kind === "solve.call" && isString(data.text) ? [data.text] : []));
-    expect(said.map((text) => /Turn (?<num>\d+) of (?<num2>\d+)/u.exec(text)?.slice(1))).toEqual([
+    expect(said.map((text) => /Turn (\d+) of (\d+)/u.exec(text)?.slice(1))).toEqual([
       ["1", "3"],
       ["2", "3"],
       ["3", "3"],

@@ -13,18 +13,15 @@ import {
   writeFileSync,
 } from "../../../src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../../../src/meta/json-runtime.ts";
-import { asRecord } from "../../../src/meta/json-shape.ts";
-import type { JsonObject } from "../../../src/meta/json-shape.ts";
+import { asRecord, type JsonObject } from "../../../src/meta/json-shape.ts";
 import { tmpdir } from "../../../src/meta/os.ts";
 import { join } from "../../../src/meta/path.ts";
-import { TOKEN_HEADER } from "../src/models.ts";
-import type { AnswerOf, Endpoint, Query, Tier } from "../src/models.ts";
+import { type AnswerOf, type Endpoint, type Query, type Tier, TOKEN_HEADER } from "../src/models.ts";
 import { handleApiRequest } from "../src/server/api.ts";
 import { campaignsFound } from "../src/server/logs.ts";
 import { steppedOf } from "../src/server/moves.ts";
 import { campaignReading, campaignRow, factsIn } from "../src/server/campaigns.ts";
-import { MARKERS, writeFixtureCampaign, writeLedCampaign } from "./fixture-campaign.ts";
-import type { Fixture } from "./fixture-campaign.ts";
+import { type Fixture, MARKERS, writeFixtureCampaign, writeLedCampaign } from "./fixture-campaign.ts";
 
 interface Copied {
   readonly root: string;

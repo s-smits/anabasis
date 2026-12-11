@@ -11,8 +11,7 @@ import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { asError } from "../meta/runtime-values.ts";
-import { heldSeconds } from "./command.ts";
-import type { CommandSandbox } from "./command.ts";
+import { type CommandSandbox, heldSeconds } from "./command.ts";
 
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
 type CodingTool = (typeof CODING_TOOLS)[number];

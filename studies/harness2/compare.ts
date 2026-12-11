@@ -13,16 +13,13 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
-import { armOf, bothWays, levelLines, partOf } from "./levels.ts";
-import type { Graded } from "./levels.ts";
-import { capOf, keyOf, PILOT_TASKS, score } from "./score.ts";
-import type { Values } from "./score.ts";
+import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
+import { capOf, keyOf, PILOT_TASKS, score, type Values } from "./score.ts";
 import { hasOneBefore, tasksOf } from "./score-table.ts";
 
 const OPTIONS = {

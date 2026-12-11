@@ -6,14 +6,11 @@ import { GUIDE_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
-import { ANSWER_FILE, ANSWER_FORMAT_FILE } from "../tools/answer.ts";
-import type { PublicResource } from "../tools/answer.ts";
-import { INSTALLER_NOTE, reserveSeconds } from "../tools/command.ts";
-import type { NetworkReach } from "../tools/command.ts";
+import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
+import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
 import type { HarnessDoc } from "../harness/programs.ts";
 
 export interface PublicTask {

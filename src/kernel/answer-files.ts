@@ -1,7 +1,6 @@
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "../meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { boundText } from "../meta/bounded-text.ts";

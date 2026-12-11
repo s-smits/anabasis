@@ -1,7 +1,6 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { minUnanimousTasks } from "../kernel/compare.ts";
-import { isReferenceChange } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { headroomStatus, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
@@ -10,10 +9,8 @@ import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, tasksByEpoch } from "./climb.ts";
-import { campaignState, crashedRun, heldOut, sessionEnded, sessionInterrupted } from "./state.ts";
-import type { Plan } from "./state.ts";
-import { short } from "./move.ts";
-import type { Ending, ScheduledAction } from "./move.ts";
+import { campaignState, crashedRun, heldOut, type Plan, sessionEnded, sessionInterrupted } from "./state.ts";
+import { type Ending, type ScheduledAction, short } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
 
 const PROMOTED = "harness.promoted";

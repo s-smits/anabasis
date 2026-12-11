@@ -1,15 +1,12 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
-import { short } from "#src/campaign/move.ts";
-import type { ScheduledAction } from "#src/campaign/move.ts";
+import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import { affords, AGENT_ROLES, flying, inFlight, openingOf, planOf, TERMS } from "#src/campaign/opening.ts";
 import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { ABLATION_AFTER, ablationPause, PAUSE, paused } from "#src/campaign/signal.ts";
-import type { ControlSignal } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, sessionInterrupted } from "#src/campaign/state.ts";
-import type { Plan } from "#src/campaign/state.ts";
+import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
+import { comparisonsOf, crashedRun, type Plan, sessionInterrupted } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
@@ -17,17 +14,16 @@ import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import {
+  type Cap,
   lastReports,
   latestBuilt,
   MAX_STALLED_ROUNDS,
   referenceOf,
   headroomStatus as reportHeadroomStatus,
 } from "#src/kernel/reports.ts";
-import type { Cap } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { dirname, resolve } from "#src/meta/path.ts";

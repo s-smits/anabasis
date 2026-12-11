@@ -190,7 +190,7 @@ async function killStrays(pids: number[]): Promise<void> {
 
 function endNaming(roots: readonly string[]): void {
   for (const row of decodeOutput(runSync(["ps", "-axo", "pid=,args="]).stdout).split("\n")) {
-    const [, pid = "", args = ""] = /^\s*(?<pid>\d+)\s+(?<args>.*)$/u.exec(row) ?? [];
+    const [, pid = "", args = ""] = /^\s*(\d+)\s+(.*)$/u.exec(row) ?? [];
     if (Number(pid) === runtimeProcess.pid || !roots.some((root) => args.includes(root))) continue;
     try {
       runtimeProcess.kill(Number(pid), "SIGKILL");
@@ -262,7 +262,7 @@ function outputReader(cwd: string) {
       return;
     }
     list = null;
-    const ended = /^✗ (?<rest>.+?) \((?<kind>worker crashed|aborted:|no live workers)/u.exec(line);
+    const ended = /^✗ (.+?) \((worker crashed|aborted:|no live workers)/u.exec(line);
     if (ended !== null) {
       (ended[2] === "worker crashed" ? run.interrupted : run.incomplete).add(norm(ended[1] ?? ""));
       return;

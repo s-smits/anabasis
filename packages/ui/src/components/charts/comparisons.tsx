@@ -1,5 +1,4 @@
-import { memo, useMemo } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import { memo, type MouseEvent, type ReactNode, useMemo } from "react";
 import {
   Bar,
   BarChart,
@@ -8,9 +7,9 @@ import {
   useXAxisScale,
   useYAxisScale,
   XAxis,
+  type XAxisTickContentProps,
   YAxis,
 } from "recharts";
-import type { XAxisTickContentProps } from "recharts";
 import { keyIfDefined } from "../../../../../src/meta/optional-key.ts";
 import type { ComparisonBar, Outcome, Promotion } from "../../models.ts";
 import {
@@ -21,9 +20,9 @@ import {
   leftOutText,
   outcomeLabel,
   pText,
+  type Slot,
   tallyText,
 } from "../../views/campaign-data.ts";
-import type { Slot } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/outcome.ts";
 import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
 import { ChartKey, CountsTable } from "./comparisons-key.tsx";

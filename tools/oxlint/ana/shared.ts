@@ -53,8 +53,8 @@ interface PackageScope {
   readonly aliases: readonly Alias[];
 }
 
-const KEY = /^(?<part>#[^*]*)\*$/u;
-const TARGET = /^\.\/(?<part>[^*]*)\*$/u;
+const KEY = /^(#[^*]*)\*$/u;
+const TARGET = /^\.\/([^*]*)\*$/u;
 const CLIMB = /^(?:\.\.\/){3,}/u;
 const scopes = new Map<string, PackageScope | null>();
 
@@ -292,7 +292,7 @@ export function forwardingTracker() {
 
 const wordsOf = (name: string): string[] =>
   name
-    .replaceAll(/(?<part>[a-z0-9])(?<part2>[A-Z])/gu, "$1 $2")
+    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1 $2")
     .replaceAll("_", " ")
     .toLowerCase()
     .split(" ")

@@ -7,12 +7,9 @@ import { decodeOutput, runCaptured, runSync } from "#src/meta/subprocess.ts";
 import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS, toolchainBins } from "#src/sandbox/policy.ts";
 import { RUNNER_SOURCE } from "../runtime/router/install.ts";
 import { scanText } from "../secrets/rules.ts";
-import { hostsOf, isLocalOnly, ownName, quoted, shellOn } from "./host-config.ts";
-import type { Host } from "./host-config.ts";
-import { liveEverywhere } from "./logins.ts";
-import type { Env } from "./logins.ts";
-import { PYTHON_PROBE, pythonIn } from "./receipt.ts";
-import type { HostPython } from "./receipt.ts";
+import { type Host, hostsOf, isLocalOnly, ownName, quoted, shellOn } from "./host-config.ts";
+import { type Env, liveEverywhere } from "./logins.ts";
+import { type HostPython, PYTHON_PROBE, pythonIn } from "./receipt.ts";
 import { HERE } from "./registry.ts";
 import { carriedTo, scriptOn } from "./snapshots.ts";
 
@@ -133,8 +130,7 @@ function factsIn(stdout: string, tools: readonly Tool[]): Facts | null {
     pythonPath: pythonPath ?? "",
     python: pythonIn(python ?? ""),
     uv: uv ?? "",
-    runner:
-      receipt === "" ? null : (/"commit":\s*"(?<part>[^"]*)"/u.exec(receipt)?.[1] ?? "an unknown commit"),
+    runner: receipt === "" ? null : (/"commit":\s*"([^"]*)"/u.exec(receipt)?.[1] ?? "an unknown commit"),
     tools: read,
   };
 }

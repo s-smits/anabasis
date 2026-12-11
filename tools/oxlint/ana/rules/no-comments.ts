@@ -1,8 +1,7 @@
 // no fix
 import { defineRule } from "@oxlint/plugins";
 import { relative, resolve } from "#src/meta/path.ts";
-import { isConstAssertion, matchingSafetyComments } from "../../anti-slop/shared.ts";
-import type { TypeAssertionNode } from "../../anti-slop/shared.ts";
+import { isConstAssertion, matchingSafetyComments, type TypeAssertionNode } from "../../anti-slop/shared.ts";
 import {
   COMMENT_RATCHET_FILE,
   isExemptComment,

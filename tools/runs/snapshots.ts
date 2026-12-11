@@ -1,5 +1,4 @@
-import { Type } from "typebox";
-import type { Static, TSchema } from "typebox";
+import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
@@ -8,8 +7,7 @@ import { LOG_FILE, read as readLog, truncatePartial } from "#src/kernel/log.ts";
 import { cloneFile, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asNumber } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
@@ -22,6 +20,7 @@ import {
   benchesOf,
   CARRIED,
   configuredRuntime,
+  type Host,
   hostNamed,
   hostsOf,
   quoted,
@@ -32,7 +31,6 @@ import {
   sshScript,
   treeBun,
 } from "./host-config.ts";
-import type { Host } from "./host-config.ts";
 import PACKAGE_PATHS from "./package-paths.py" with { type: "text" };
 import { keepObservation, observationAt, stderrTail } from "./receipt.ts";
 import {
@@ -50,11 +48,11 @@ import {
   readable,
   readNamed,
   recordsHere,
+  type Run,
   runs,
   SEED_FILE,
   writers,
 } from "./registry.ts";
-import type { Run } from "./registry.ts";
 
 interface RemoteRun {
   readonly name: string;

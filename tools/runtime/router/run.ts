@@ -13,8 +13,7 @@ import {
 import { gitMaybe, gitText } from "#src/meta/git.ts";
 import { hostTool } from "#src/meta/host-tool.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, type JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedSpawn, processAnswers, runtimeProcess } from "#src/meta/process.ts";
@@ -108,7 +107,7 @@ const CALLER_ENV = (() => {
   const read = file !== undefined && existsSync(file) ? readFileSync(file, "utf8") : "";
   const added = new Set([
     "ANA_RUNNER_HOST_FILE",
-    ...[...read.matchAll(/^(?<part>[A-Z_][A-Z0-9_]*)=/gmu)].map(([, name]) => name),
+    ...[...read.matchAll(/^([A-Z_][A-Z0-9_]*)=/gmu)].map(([, name]) => name),
   ]);
   return Object.fromEntries(Object.entries(runtimeProcess.env).filter(([name]) => !added.has(name)));
 })();

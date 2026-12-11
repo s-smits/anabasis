@@ -1,8 +1,6 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
-import { isSignificant, judgedPairs, scored } from "#src/kernel/compare.ts";
-import type { JudgeWeights, Paired } from "#src/kernel/compare.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { isSignificant, judgedPairs, type JudgeWeights, type Paired, scored } from "#src/kernel/compare.ts";
 
 const USAGE = `usage:
   bun .claude/skills/promotion-tuner/scripts/simulate-scoring.ts

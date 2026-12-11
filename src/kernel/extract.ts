@@ -6,8 +6,7 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { zipMembers } from "../meta/zip.ts";
 import { toolchainPathDirs } from "../sandbox/policy.ts";
-import { DELIVERABLES, readAnswerFiles } from "./answer-files.ts";
-import type { AnswerFile, FileManifest } from "./answer-files.ts";
+import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
 interface Formulas {

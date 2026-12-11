@@ -1,7 +1,5 @@
-import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
-import type { ObjectiveRule } from "../kernel/compare.ts";
-import { objectiveLine } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";

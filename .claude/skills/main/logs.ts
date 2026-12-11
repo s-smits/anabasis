@@ -3,8 +3,7 @@ import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from 
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { CAMPAIGNS, campaignsIn } from "#tools/runs/registry.ts";
-import type { Run } from "#tools/runs/registry.ts";
+import { CAMPAIGNS, campaignsIn, type Run } from "#tools/runs/registry.ts";
 import { logAcross, readableAcross } from "#tools/runs/snapshots.ts";
 
 export type Found = Pick<Run, "name" | "path" | "archived">;

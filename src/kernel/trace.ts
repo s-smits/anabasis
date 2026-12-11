@@ -3,8 +3,7 @@ import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-s
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { proposalsOf } from "./history.ts";
-import { eventsOf } from "./log.ts";
-import type { EventKind, LogEvent } from "./log.ts";
+import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
 
 export const TRACE_ROLES = ["build", "exam", "draft", "referee", "solve"] as const;

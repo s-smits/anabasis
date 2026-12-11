@@ -12,8 +12,7 @@ import { asNumber, asString, isNumber, isRecord, isString } from "../../../../sr
 import { plural } from "../../../../src/meta/text.ts";
 import type { LogEventDetail, Query, Timeline, TimelineGroup, TimelineRow } from "../models.ts";
 import { money, seconds } from "../views/format.ts";
-import { Unanswerable } from "./context.ts";
-import type { Reading } from "./context.ts";
+import { type Reading, Unanswerable } from "./context.ts";
 import { once } from "./folds.ts";
 import { campaignAt } from "./logs.ts";
 

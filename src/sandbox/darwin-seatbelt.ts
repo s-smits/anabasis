@@ -3,8 +3,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { posixContainsPath } from "../meta/path-containment.ts";
 import type { RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
-import { ancestorDirectories, surroundingSandbox } from "./policy.ts";
-import type { SandboxSupport } from "./policy.ts";
+import { ancestorDirectories, type SandboxSupport, surroundingSandbox } from "./policy.ts";
 import { runtimeProcess } from "../meta/process.ts";
 
 export const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;

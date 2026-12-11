@@ -64,7 +64,7 @@ export function addedLines(repo: string, ...args: readonly string[]): Map<string
         lines,
       );
     }
-    const hunk = /^@@ -\S+ \+(?<num>\d+)(?:,(?<num2>\d+))? @@/u.exec(row);
+    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/u.exec(row);
     if (hunk === null) continue;
     header = false;
     const start = Number(hunk[1]);

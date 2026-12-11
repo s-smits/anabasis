@@ -1,11 +1,8 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { formatOf, MISSING, printed } from "#skills/main/print.ts";
-import { loadRuns, rungsOf } from "#skills/main/runs.ts";
-import type { Run } from "#skills/main/runs.ts";
-import { falseSteps as againstBar, shiftOf } from "#skills/main/stats.ts";
-import type { Shift } from "#skills/main/stats.ts";
+import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
+import { falseSteps as againstBar, type Shift, shiftOf } from "#skills/main/stats.ts";
 import { DAY_MS } from "#src/meta/clock.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { median } from "#src/meta/tally.ts";

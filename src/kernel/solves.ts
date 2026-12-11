@@ -1,14 +1,10 @@
 import { asNumber, asRecord, asString, isString, recordOf } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { DELIVERABLES, manifestOf } from "./answer-files.ts";
-import type { FileManifest } from "./answer-files.ts";
-import { conditionsOf, limitsIn } from "./condition.ts";
-import type { Condition, Limits } from "./condition.ts";
-import { eventsOf } from "./log.ts";
-import type { LogEvent } from "./log.ts";
-import { validScores } from "./verify.ts";
-import type { VerifyResult } from "./verify.ts";
+import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
+import { type Condition, conditionsOf, type Limits, limitsIn } from "./condition.ts";
+import { eventsOf, type LogEvent } from "./log.ts";
+import { validScores, type VerifyResult } from "./verify.ts";
 
 export interface Solve {
   readonly id: string;

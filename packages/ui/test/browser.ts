@@ -17,8 +17,7 @@ import {
   interruptAndReapProcessGroup,
   terminateAndReapProcessGroupId,
 } from "../../../src/meta/subprocess.ts";
-import { writeFixtureCampaign } from "./fixture-campaign.ts";
-import type { Fixture } from "./fixture-campaign.ts";
+import { type Fixture, writeFixtureCampaign } from "./fixture-campaign.ts";
 
 export interface Served {
   readonly url: (query?: string) => string;
@@ -34,9 +33,9 @@ export interface Opened {
 }
 
 const PACKAGE = join(import.meta.dir, "..");
-const STARTED = /anabasis at (?<part>http:\/\/127\.0\.0\.1:\d+)\/\?token=(?<part2>[0-9a-f]+)/u;
+const STARTED = /anabasis at (http:\/\/127\.0\.0\.1:\d+)\/\?token=([0-9a-f]+)/u;
 const START_MS = 20_000;
-const LAUNCHED = /<launched> pid=(?<num>\d+)/u;
+const LAUNCHED = /<launched> pid=(\d+)/u;
 /** How long one load, click or other action may wait: at Playwright's own 30 s, two waits fill the
  *  test's 60 s and the stuck step names nothing; at 15 s it fails with its own message. */
 const ACTION_MS = 15_000;

@@ -1,5 +1,4 @@
-import { CALL_KINDS, eventsOf } from "../kernel/log.ts";
-import type { EventKind, LogEvent } from "../kernel/log.ts";
+import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports, referenceOf } from "../kernel/reports.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { asNumber, isNumber, isString } from "../meta/json-shape.ts";

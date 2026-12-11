@@ -8,8 +8,7 @@ import {
   stopRule,
   supplyOf,
 } from "../src/campaign/admission.ts";
-import { eventsOf, read } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { type EventKind, eventsOf, type LogEvent, read } from "../src/kernel/log.ts";
 import { ended, solvesIn } from "../src/kernel/solves.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";

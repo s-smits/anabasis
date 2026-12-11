@@ -3,8 +3,7 @@ import { hostTool } from "../../src/meta/host-tool.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
-import { scanText, WAIVER } from "./rules.ts";
-import type { SecretHit } from "./rules.ts";
+import { scanText, type SecretHit, WAIVER } from "./rules.ts";
 
 const ENV_FILE = /(?:^|\/)\.env(?:\.|$)/u;
 const ENV_TEMPLATE = /(?:^|\/)\.env\.(?:[\w-]+\.)?(?:example|sample|template|dist)$/u;
@@ -38,7 +37,7 @@ export function scanAdded(range: readonly string[], cwd?: string): ScanResult {
       path = named === "/dev/null" ? "" : named.replace(/^b\//u, "");
       continue;
     }
-    const hunk = /^@@ -\d+(?:,\d+)? \+(?<num>\d+)/u.exec(row);
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/u.exec(row);
     if (hunk) {
       line = Number(hunk[1]);
       continue;

@@ -1,10 +1,8 @@
 import { Badge, NoSignal } from "../components/primitives.tsx";
-import { Table } from "../components/table.tsx";
-import type { Column } from "../components/table.tsx";
+import { type Column, Table } from "../components/table.tsx";
 import type { CampaignReading, Move, Promotion } from "../models.ts";
 import { moveTitle, outcomeLabel } from "./campaign-data.ts";
-import { harnessLabel } from "./drill.tsx";
-import type { Toned } from "./drill.tsx";
+import { harnessLabel, type Toned } from "./drill.tsx";
 import { duration, money, time } from "./format.ts";
 import { plural } from "../../../../src/meta/text.ts";
 

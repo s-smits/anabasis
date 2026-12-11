@@ -5,8 +5,7 @@ import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { firstStack, openPulls, trunkOf } from "./pulls.ts";
-import type { Pull } from "./pulls.ts";
+import { firstStack, openPulls, type Pull, trunkOf } from "./pulls.ts";
 
 interface Target {
   readonly trunk: string;

@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   appendFileSync,
   cpSync,
@@ -27,10 +26,10 @@ import {
   fleetPlaces,
   namedPlaces,
   NO_VERDICT,
+  type Place,
   placeEnv,
   spread,
 } from "#tools/runs/host-config.ts";
-import type { Place } from "#tools/runs/host-config.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
 import {
@@ -85,7 +84,7 @@ interface BaselineOpts {
   readonly coverage: Map<string, ReadonlyMap<string, ReadonlySet<number>>>;
 }
 
-const VERDICT = /\n *\d+ (?<kind>pass|fail)|\nBailed out after \d+ failures?/u;
+const VERDICT = /\n *\d+ (pass|fail)|\nBailed out after \d+ failures?/u;
 export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";
 const [ANSWERED_SHARE, BATCH_SIZE, PROBE_LIMIT, SLOW_SUITE_MS] = [0.1, 8, 3, 5000];
 const GIT_COMMIT = [

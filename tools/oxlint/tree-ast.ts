@@ -46,8 +46,7 @@ const WRAPPER_KINDS = new Set([
   K.NonNullExpression,
   K.TypeAssertionExpression,
 ]);
-const INLINE_FROM =
-  /\bfrom\s*["'][^"'\n]*?(?<part>(?:src|tools|packages|studies)\/[\w./-]+\.(?:ts|tsx|mts))["']/gu;
+const INLINE_FROM = /\bfrom\s*["'][^"'\n]*?((?:src|tools|packages|studies)\/[\w./-]+\.(?:ts|tsx|mts))["']/gu;
 
 export const isTestPath = (path: string): boolean => TEST_PATH.test(path);
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { MINUTE_MS } from "#src/meta/clock.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
@@ -138,7 +137,7 @@ const MANIFEST_FIELDS = new Set([
 ]);
 const SESSION_FIELDS = new Set(["name", "task", "workdir", "sandbox", "ownedPaths", "effort"]);
 const NAME = /^[a-z][a-z0-9_]{0,47}$/u;
-const THREAD_STARTED = /^\{"type":"thread\.started","thread_id":"(?<part>[\w-]{8,128})"/mu;
+const THREAD_STARTED = /^\{"type":"thread\.started","thread_id":"([\w-]{8,128})"/mu;
 const RATE_LIMIT = /(?:\b429\b|too many requests|(?:rate|usage).?limit)/iu;
 const CODEX_CANDIDATES = ["/Applications/ChatGPT.app/Contents/Resources/codex", "/opt/homebrew/bin/codex"];
 const RESUME_PROMPT =

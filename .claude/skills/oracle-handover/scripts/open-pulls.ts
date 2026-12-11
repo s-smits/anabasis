@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { CommandFailure, runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import {
   cpSync,
@@ -18,8 +17,7 @@ import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
 import { onCheckout } from "#tools/runtime/restack.ts";
 import { DOCUMENTATION, importsOf, lines, short, testsNear, uiTestsNear } from "#tools/runtime/gate.ts";
-import { beneath, chains, openPulls, ranksOf } from "#tools/runtime/pulls.ts";
-import type { Pull } from "#tools/runtime/pulls.ts";
+import { beneath, chains, openPulls, type Pull, ranksOf } from "#tools/runtime/pulls.ts";
 import { scanText } from "#tools/secrets/rules.ts";
 import { pullTold, tokensOf, webOf } from "./document.ts";
 import { fenced } from "./grab-traces.ts";
@@ -157,7 +155,7 @@ export function pasted(into: string, written: readonly string[]): string {
   const parts = written.map((file, index) => {
     const text = readFileSync(join(into, file), "utf8").trim();
     const name = file.replace(/\.(?:md|diff)$/u, "");
-    const [, held = "", path = ""] = /^(?<held>code\/\d+)\/(?<path>.*)$/u.exec(file) ?? [];
+    const [, held = "", path = ""] = /^(code\/\d+)\/(.*)$/u.exec(file) ?? [];
     if (held !== "") {
       const opening = (written[index - 1] ?? "").startsWith(`${held}/`)
         ? ""
@@ -168,7 +166,7 @@ export function pasted(into: string, written: readonly string[]): string {
     if (file === "README.md") return text;
     if (file.endsWith(".md")) return lowered(text);
     const files = text.split(/^(?=diff --git )/mu).map((part) => {
-      const after = /^diff --git a\/.* b\/(?<rest>.*)$/mu.exec(part)?.[1] ?? "";
+      const after = /^diff --git a\/.* b\/(.*)$/mu.exec(part)?.[1] ?? "";
       return `#### \`${after}\`\n\n${fenced(part, "diff")}`;
     });
     return [`### The diff of pull request ${name.split("-")[0] ?? name}`, ...files].join("\n\n");

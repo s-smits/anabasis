@@ -1,14 +1,13 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
-import { append, eventsOf, read } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import {
   activePromotionAt,
+  type Cap,
   headroomStatus,
   lastReports,
   maxStalledRoundsOf,
   poolOf,
 } from "../kernel/reports.ts";
-import type { Cap } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
 import { comparisonFloor, sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";

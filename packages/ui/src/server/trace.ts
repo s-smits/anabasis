@@ -8,19 +8,15 @@
  */
 import { eventsOf } from "../../../../src/kernel/log.ts";
 import type { Ending } from "../../../../src/kernel/solve.ts";
-import type { Solve } from "../../../../src/kernel/solves.ts";
-import { traceOf } from "../../../../src/kernel/trace.ts";
-import type { TraceRole } from "../../../../src/kernel/trace.ts";
-import { asNumber, asString, isString } from "../../../../src/meta/json-shape.ts";
-import type { JsonObject } from "../../../../src/meta/json-shape.ts";
+import { traceOf, type TraceRole } from "../../../../src/kernel/trace.ts";
+import { asNumber, asString, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
 import { settledLabels } from "../../../../src/audit/agreement.ts";
-import { normalizeRuling } from "../../../../src/kernel/solves.ts";
+import { normalizeRuling, type Solve } from "../../../../src/kernel/solves.ts";
 import type { Ruling } from "../../../../src/audit/auditor.ts";
 import type { SolveRow, Tier, ToolCall, Turn } from "../models.ts";
-import { conditionsIn, once, practiceIn, rulingWithheld } from "./folds.ts";
-import type { Log } from "./folds.ts";
+import { conditionsIn, type Log, once, practiceIn, rulingWithheld } from "./folds.ts";
 import { movesIn } from "./moves.ts";
 
 /** How much of a call's result an answer carries; the raw event is the exam tier's. */

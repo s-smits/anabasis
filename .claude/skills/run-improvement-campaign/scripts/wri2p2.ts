@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName, lastAt } from "#skills/main/logs.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import {
@@ -36,11 +35,11 @@ import {
   clockTurns,
   DRIVER,
   openingCommand,
+  type Progress,
   progressOf,
   TRIGGER_AT,
   triggerOf,
 } from "#tools/runs/summary.ts";
-import type { Progress } from "#tools/runs/summary.ts";
 import {
   carriedIn,
   carryOf,
@@ -736,7 +735,7 @@ function ledgerViews(
   const runs = own
     ? runsOf(dir)
     : readdirSync(dir).flatMap((file) => {
-        const legacy = /^predictions-(?<rest>.+)\.md$/u.exec(file)?.[1];
+        const legacy = /^predictions-(.+)\.md$/u.exec(file)?.[1];
         if (legacy !== undefined) return [legacy];
         return shared && file.endsWith(".md") && !file.startsWith("outcomes-") ? [file.slice(0, -3)] : [];
       });

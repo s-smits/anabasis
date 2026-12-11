@@ -5,6 +5,7 @@ import {
   differenceOf,
   isSignificant,
   objectiveScoreDelta,
+  type Paired,
   pointsOf,
   scoresIn,
   spreadApart,
@@ -14,14 +15,11 @@ import {
   wholePoints,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { Paired } from "#src/kernel/compare.ts";
 import { familiesOf, OPENING, proposalsOf } from "#src/kernel/history.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { lastReports, pairsReported, poolOf, startedComparisons } from "#src/kernel/reports.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
-import { ended, passed, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
-import type { Judged, Ran } from "#src/kernel/solves.ts";
+import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";

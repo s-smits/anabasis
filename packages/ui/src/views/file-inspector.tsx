@@ -1,12 +1,10 @@
 import { RecordView } from "../components/record.tsx";
-import { useCallback, useRef } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useRef } from "react";
 import { Callout } from "../components/layout.tsx";
 import { Badge, Button } from "../components/primitives.tsx";
 import type { FileContent } from "../models.ts";
 import { bytes } from "./format.ts";
-import { isString } from "../../../../src/meta/json-shape.ts";
-import type { JsonValue } from "../../../../src/meta/json-shape.ts";
+import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
 import { hasText } from "../../../../src/meta/text.ts";
 
 interface InspectorPayload {

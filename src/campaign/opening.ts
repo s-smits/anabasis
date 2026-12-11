@@ -1,12 +1,9 @@
-import { CALL_KINDS, eventsOf, read } from "../kernel/log.ts";
-import type { EventKind, LogEvent } from "../kernel/log.ts";
-import { maxStalledRoundsOf } from "../kernel/reports.ts";
-import type { Cap } from "../kernel/reports.ts";
+import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
-import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import type { Plan } from "./state.ts";
 
 export interface AgentConfig {

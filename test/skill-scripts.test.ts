@@ -12,8 +12,7 @@ import {
   republish,
 } from "#skills/stack-pr/scripts/republish.ts";
 import { follow, hazards, targetOf } from "#tools/runtime/follow.ts";
-import { firstStack, offMain, stackHolding } from "#tools/runtime/pulls.ts";
-import type { Pull } from "#tools/runtime/pulls.ts";
+import { firstStack, offMain, type Pull, stackHolding } from "#tools/runtime/pulls.ts";
 import {
   existsSync,
   mkdirSync,

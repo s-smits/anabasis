@@ -1,34 +1,28 @@
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
-import { layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
-import type { BuildRequest } from "#src/builder/session.ts";
+import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
-import { endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
-import type { Bench } from "#src/builder/tools.ts";
+import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
-import { short } from "#src/campaign/move.ts";
-import type { ScheduledAction } from "#src/campaign/move.ts";
+import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
-import { conversing, examine } from "#src/examiner/session.ts";
-import type { Examined } from "#src/examiner/session.ts";
+import { conversing, examine, type Examined } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { contractHash } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
 import { promoted as lastPromoted, maxStalledRoundsOf, poolOf } from "#src/kernel/reports.ts";
 import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -36,8 +30,7 @@ import { publicView } from "#src/solver/prompt.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
-import { PROMOTED, recordedSetting, resolveCheckpoint, settingAsked } from "./campaign.ts";
-import type { AskedSetting } from "./campaign.ts";
+import { type AskedSetting, PROMOTED, recordedSetting, resolveCheckpoint, settingAsked } from "./campaign.ts";
 import {
   awaitsOperator,
   checkAblationPause,
@@ -47,8 +40,8 @@ import {
   headroomStatus,
   idleOf,
   LED,
-  MOVED,
   moved,
+  MOVED,
   nextId,
   opened,
   prepared,
@@ -61,8 +54,7 @@ import {
   waitPaused,
 } from "./campaign-terms.ts";
 import type { Seats, Turn, Values } from "./campaign-terms.ts";
-import { runCheckpoint, solved } from "./round.ts";
-import type { Campaign, Seated } from "./round.ts";
+import { type Campaign, runCheckpoint, type Seated, solved } from "./round.ts";
 
 type Compare = Extract<ScheduledAction, { move: "compare" }>;
 

@@ -2,13 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
-import { campaignState } from "../src/campaign/state.ts";
-import type { Plan } from "../src/campaign/state.ts";
+import { campaignState, type Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import { minUnanimousTasks } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
-import { isReferenceChange } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
 import {
   activePromotionAt,
   comparedAs,
@@ -20,8 +18,7 @@ import {
   releaseOrder,
 } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tallied } from "./helpers/tally.ts";
 

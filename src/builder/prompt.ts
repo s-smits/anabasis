@@ -1,8 +1,6 @@
 import type { FileManifest } from "../kernel/answer-files.ts";
-import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
-import type { ObjectiveRule } from "../kernel/compare.ts";
-import { hasJudge, objectiveLine } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
 import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
@@ -11,8 +9,7 @@ import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import type { Campaign, CampaignStep, PracticeFail } from "../campaign/summary.ts";
-import { INSTALLER_NOTE } from "../tools/command.ts";
-import type { NetworkReach } from "../tools/command.ts";
+import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 import type { Built } from "./session.ts";
 

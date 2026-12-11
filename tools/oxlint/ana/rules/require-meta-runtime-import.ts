@@ -1,5 +1,4 @@
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree, Fix, Fixer } from "@oxlint/plugins";
+import { defineRule, type ESTree, type Fix, type Fixer } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 import { importSpecifier, isTestFile, isUnder } from "../shared.ts";
 
@@ -81,7 +80,7 @@ export const requireMetaRuntimeImportRule = defineRule({
       Program(node) {
         for (const statement of node.body) {
           if (statement.type !== "ImportDeclaration" || !movable(statement)) continue;
-          const [, module] = /\/meta\/(?<module>[\w-]+\.ts)$/u.exec(statement.source.value) ?? [];
+          const [, module] = /\/meta\/([\w-]+\.ts)$/u.exec(statement.source.value) ?? [];
           if (module !== undefined) metaImports.set(module, statement);
         }
       },

@@ -22,8 +22,7 @@ import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { asError } from "../meta/runtime-values.ts";
 import { terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { commandIsolationPolicy, isolatedArgv, shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { heldSeconds, runSandboxed } from "./command.ts";
-import type { CommandSandbox } from "./command.ts";
+import { type CommandSandbox, heldSeconds, runSandboxed } from "./command.ts";
 
 type Context = Parameters<ExecutionEnv["exists"]>[1];
 type Wire<T> = Result<T, { code: string; message: string; spillPath?: string }>;

@@ -1,7 +1,5 @@
-import { useCallback } from "react";
-import type { KeyboardEvent } from "react";
-import { short } from "../../../../src/campaign/move.ts";
-import type { ScheduledAction } from "../../../../src/campaign/move.ts";
+import { type KeyboardEvent, useCallback } from "react";
+import { type ScheduledAction, short } from "../../../../src/campaign/move.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
 import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/charts/diagnostics.tsx";
@@ -9,11 +7,9 @@ import { SpendChart } from "../components/charts/small.tsx";
 import { MetricCard, MetricGrid, Section } from "../components/layout.tsx";
 import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
 import { matchesTerms } from "../components/tool-call.tsx";
-import { detailsOf } from "../live.ts";
-import type { Of } from "../live.ts";
+import { detailsOf, type Of } from "../live.ts";
 import type { CampaignReading, HarnessCard, Tone } from "../models.ts";
-import { useKept } from "../route.ts";
-import type { Navigation, PaneProps } from "../route.ts";
+import { type Navigation, type PaneProps, useKept } from "../route.ts";
 import {
   carriedText,
   digestText,

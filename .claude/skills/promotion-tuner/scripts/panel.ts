@@ -18,8 +18,7 @@ import { asRecord, isFunction, isNumber, isString } from "#src/meta/json-shape.t
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
-import { once, paired, recordOf, swapped, timeOf } from "./record.ts";
-import type { Comparison, Solve, Task } from "./record.ts";
+import { type Comparison, once, paired, recordOf, type Solve, swapped, type Task, timeOf } from "./record.ts";
 
 export const MEASURES = ["validity", "objective", "bill"] as const;
 export type Measure = (typeof MEASURES)[number];

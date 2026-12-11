@@ -1,8 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { drawLines } from "#skills/comparison-reading/scripts/size.ts";
 import { wilcoxonP } from "../src/kernel/compare.ts";
-import { LOG_FILE } from "../src/kernel/log.ts";
-import type { LogEvent } from "../src/kernel/log.ts";
+import { LOG_FILE, type LogEvent } from "../src/kernel/log.ts";
 import { mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";

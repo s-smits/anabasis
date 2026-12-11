@@ -1,15 +1,13 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { conditionsOf } from "../kernel/condition.ts";
-import type { Limits } from "../kernel/condition.ts";
+import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import type { Ending } from "../kernel/solve.ts";
-import { INTERRUPTED } from "../kernel/reports.ts";
-import type { Cap } from "../kernel/reports.ts";
+import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
 import { ownedBy } from "../kernel/trace.ts";
 import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
@@ -30,13 +28,10 @@ import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { openHarness } from "../harness/open.ts";
-import { opened as openedInput, publicView, taskFiles } from "../solver/prompt.ts";
-import type { PublicTask } from "../solver/prompt.ts";
+import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
-import { solve } from "../solver/run.ts";
-import type { SolveRequest } from "../solver/run.ts";
-import { runAgent, sessionClock } from "../agent/session.ts";
-import type { AgentRun, AgentTool } from "../agent/session.ts";
+import { solve, type SolveRequest } from "../solver/run.ts";
+import { type AgentRun, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, openingOf } from "../campaign/opening.ts";
@@ -45,11 +40,11 @@ import {
   copyHarness,
   dropUnlinked,
   harnessNow,
+  type HarnessSnapshot,
   HOME_TOOL_TREE,
   seedSavedHarnesses,
   snapshot,
 } from "./store.ts";
-import type { HarnessSnapshot } from "./store.ts";
 import { builderMemoryBlock, keepMemory } from "./memory.ts";
 import {
   continuation,
@@ -63,6 +58,7 @@ import {
 } from "./prompt.ts";
 import type { Solver, Used } from "./prompt.ts";
 import {
+  type Bench,
   COMPACTED_OPENING_CUE,
   endingWith,
   finishTool,
@@ -73,7 +69,6 @@ import {
   sandboxedTools,
   traceTool,
 } from "./tools.ts";
-import type { Bench } from "./tools.ts";
 
 const BUILD_FINISHED = "build.finished";
 

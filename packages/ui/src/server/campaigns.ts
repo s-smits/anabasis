@@ -1,5 +1,4 @@
-import { decidedLine } from "../../../../src/campaign/move.ts";
-import type { ScheduledAction } from "../../../../src/campaign/move.ts";
+import { decidedLine, type ScheduledAction } from "../../../../src/campaign/move.ts";
 import { openSteps } from "../../../../src/campaign/summary.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
@@ -11,30 +10,30 @@ import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import { recordedSetting } from "../../../../tools/campaign/campaign.ts";
 import { decidedOn } from "../../../../tools/runs/view.ts";
-import { NO_PROJECT } from "../models.ts";
-import type {
-  CampaignList,
-  CampaignReading,
-  CampaignRow,
-  Counters,
-  Issue,
-  NextMove,
-  Query,
-  ShownEnding,
-  Tier,
+import {
+  type CampaignList,
+  type CampaignReading,
+  type CampaignRow,
+  type Counters,
+  type Issue,
+  type NextMove,
+  NO_PROJECT,
+  type Query,
+  type ShownEnding,
+  type Tier,
 } from "../models.ts";
 import type { Reading } from "./context.ts";
 import {
   awaitingReviewIn,
   campaignIn,
   epochsIn,
+  type Log,
   once,
   openingIn,
   reportsIn,
   stopIn,
   unsettledCount,
 } from "./folds.ts";
-import type { Log } from "./folds.ts";
 import { harnessesIn, promotionsIn, spendByRoleIn, spendIn } from "./lineage.ts";
 import { campaignAt, campaignsFound, loaded, sourceOf, stampOf, writing } from "./logs.ts";
 import type { Found, Process } from "./logs.ts";

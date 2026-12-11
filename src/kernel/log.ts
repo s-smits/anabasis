@@ -11,8 +11,7 @@ import {
   writeSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isFunction, isString } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isFunction, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { foldsEvent, taskStates } from "./task.ts";
 
 const EVENT_KINDS = [

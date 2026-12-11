@@ -1,21 +1,15 @@
 #!/usr/bin/env bun
-import { runCommand, SKILL_REPO } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
-import { campaignLogs, rehearsed } from "#skills/main/logs.ts";
-import type { Found } from "#skills/main/logs.ts";
+import { type CommandArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
+import { campaignLogs, type Found, rehearsed } from "#skills/main/logs.ts";
 import { falseSteps } from "#skills/main/stats.ts";
-import { spansOf, unionMs } from "#skills/main/time.ts";
-import type { Span } from "#skills/main/time.ts";
+import { type Span, spansOf, unionMs } from "#skills/main/time.ts";
 import { short } from "#src/campaign/move.ts";
-import { wholePoints } from "#src/kernel/compare.ts";
-import type { Paired } from "#src/kernel/compare.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { type Paired, wholePoints } from "#src/kernel/compare.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { median } from "#src/meta/tally.ts";
 import { dollars } from "#tools/runs/summary.ts";

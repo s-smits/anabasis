@@ -1,5 +1,4 @@
-import { append, eventsOf, read } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { ranUnder } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { asRecord } from "../meta/json-shape.ts";
@@ -11,8 +10,8 @@ import {
   coverageOf,
   fixedIn,
   passesIn,
-  REPORTED,
   reported,
+  REPORTED,
   startOf,
   toLabel,
   UNSETTLED,

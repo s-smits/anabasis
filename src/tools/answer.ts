@@ -3,10 +3,8 @@ import { copyJson } from "@earendil-works/chord/json";
 import { defineTool } from "@earendil-works/pi-durable";
 import type { ToolExecutionApi, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { Type } from "typebox";
-import type { TSchema } from "typebox";
-import { answerFormatFault, isWorkspaceContract } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { type TSchema, Type } from "typebox";
+import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { ANSWER_FILE, capturedFiles, DELIVERABLES, isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { AnswerFile } from "../kernel/answer-files.ts";
 import { boundText } from "../meta/bounded-text.ts";
@@ -18,8 +16,7 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { canonicalJson, compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { plural } from "../meta/text.ts";
-import { textsOf } from "../agent/session.ts";
-import type { AgentTool } from "../agent/session.ts";
+import { type AgentTool, textsOf } from "../agent/session.ts";
 
 export interface PublicResource {
   readonly name: string;

@@ -26,7 +26,7 @@ interface ReleaseProofCheck {
 }
 
 function releaseBarOf(tag: string): { readonly minConfirmed: number; readonly minDomains: number } {
-  const [, maj = "0", min = "0", pat = "0"] = /^v(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)$/u.exec(tag) ?? [];
+  const [, maj = "0", min = "0", pat = "0"] = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(tag) ?? [];
   const [major, minor, patch] = [Number(maj), Number(min), Number(pat)];
   if (major >= 1 && minor === 0 && patch === 0) return { minConfirmed: 6, minDomains: 2 };
   return patch === 0 ? { minConfirmed: 2, minDomains: 1 } : { minConfirmed: 1, minDomains: 1 };

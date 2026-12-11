@@ -4,15 +4,14 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentTool } from "../agent/session.ts";
 import {
+  type AnswerFile,
   capturedFiles,
   DELIVERABLES,
   fileRowBytes,
   keepAnswerFiles,
   readAnswerFiles,
 } from "../kernel/answer-files.ts";
-import type { AnswerFile } from "../kernel/answer-files.ts";
-import { answerFormatFault } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { answerFormatFault, type Contract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
 import {
   blockingOf,
@@ -35,8 +34,7 @@ import {
 } from "../meta/filesystem.ts";
 import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";

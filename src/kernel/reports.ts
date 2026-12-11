@@ -1,5 +1,4 @@
-import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import {
@@ -19,8 +18,7 @@ import {
 } from "./compare.ts";
 import type { DecidingFactor, Paired } from "./compare.ts";
 import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
-import { eventsOf } from "./log.ts";
-import type { EventKind, LogEvent } from "./log.ts";
+import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { effectiveRulings, passed, ranUnder, rejected } from "./solves.ts";
 import { validityConsistency } from "./size.ts";
 import { taskSets } from "./task.ts";

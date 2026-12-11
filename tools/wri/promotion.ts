@@ -1,7 +1,6 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { epochsOf as epochsRead, starterReads } from "#src/campaign/climb.ts";
-import type { TaskCohort } from "#src/campaign/climb.ts";
+import { epochsOf as epochsRead, starterReads, type TaskCohort } from "#src/campaign/climb.ts";
 import { validTotals } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import {
@@ -14,14 +13,12 @@ import {
   TIE_TOLERANCE,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import { minSignificantTallies } from "#src/kernel/size.ts";
 import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
@@ -46,7 +43,7 @@ const UNITS = ["turns", "prompts", "cpu", "seconds"] as const;
 const WALL_DENIED_RE = /\b(?:Operation not permitted|EPERM|Read-only file system)\b/u;
 const BARE = 0.5;
 const SHARED_PATH =
-  /(?:^|[\s"'=:;(|&>])(?<part>\/(?:private\/)?(?:var\/)?tmp\/(?!ana-built-bash\/)[^\s"'\\;)|&<>*]+)/gu;
+  /(?:^|[\s"'=:;(|&>])(\/(?:private\/)?(?:var\/)?tmp\/(?!ana-built-bash\/)[^\s"'\\;)|&<>*]+)/gu;
 const MOST_PATHS = 6;
 
 const largestOf = (scores: readonly number[], sign: 1 | -1) =>

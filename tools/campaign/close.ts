@@ -1,22 +1,18 @@
 import { aloneOf, climbReportData, epochsOf, starterIn } from "#src/campaign/climb.ts";
 import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
 import { UNSETTLED } from "#src/campaign/comparison.ts";
-import { campaignOf } from "#src/campaign/summary.ts";
-import type { CampaignStep } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
-import { calledBy, namesOf } from "#src/campaign/names.ts";
-import type { Called } from "#src/campaign/names.ts";
+import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { copyHarness } from "#src/builder/store.ts";
 import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
 import { spreadApart, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { LOG_FILE, read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
-import type { ComparisonReport } from "#src/kernel/reports.ts";
+import { type ComparisonReport, endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
 import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -37,8 +33,7 @@ import {
   SETTING_OPTIONS,
   settingNamed,
 } from "./campaign.ts";
-import { solved } from "./round.ts";
-import type { Campaign, Seated } from "./round.ts";
+import { type Campaign, type Seated, solved } from "./round.ts";
 
 type Compared = Extract<CampaignStep, { step: "comparison" }>;
 

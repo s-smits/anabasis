@@ -1,6 +1,5 @@
 import { useMountEffect } from "./mount.ts";
-import { changedRoute, searchOf } from "./route.ts";
-import type { Navigation } from "./route.ts";
+import { changedRoute, type Navigation, searchOf } from "./route.ts";
 
 interface RouteTarget {
   readonly project: string | null;

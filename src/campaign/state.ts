@@ -1,10 +1,7 @@
-import { eventsOf } from "../kernel/log.ts";
-import type { EventKind, LogEvent } from "../kernel/log.ts";
+import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
-import { isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
-import { refusals, supplyOf } from "./admission.ts";
-import type { CompareRequest } from "./admission.ts";
+import { isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
 
 export interface Plan {
   readonly patience: number;

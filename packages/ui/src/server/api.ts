@@ -9,8 +9,7 @@
 import { API_PREFIX, EXAM_ONLY, PARAMETERS, TOKEN_HEADER } from "../models.ts";
 import type { AnswerOf, ApiError, Endpoint, Endpoints, Query, Refusal, Tier } from "../models.ts";
 import { campaignAnswer, campaignsAnswer, readAll } from "./campaigns.ts";
-import { Unanswerable } from "./context.ts";
-import type { Handler, Reading, Trees } from "./context.ts";
+import { type Handler, type Reading, type Trees, Unanswerable } from "./context.ts";
 import { harnessAnswer, harnessDiffAnswer, harnessFileAnswer } from "./harness.ts";
 import { eventAnswer, logAnswer } from "./log.ts";
 import { moveAnswer, solveAnswer } from "./move.ts";

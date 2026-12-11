@@ -1,8 +1,7 @@
 import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
@@ -14,10 +13,8 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
-import { benchesOf, shellOn, shellPath } from "./host-config.ts";
-import type { Bench } from "./host-config.ts";
-import { ANTIGRAVITY, CODEX, countedAgainst, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
-import type { Live } from "./receipt.ts";
+import { type Bench, benchesOf, shellOn, shellPath } from "./host-config.ts";
+import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
@@ -220,7 +217,7 @@ async function viaOAuthUsage(token: string, agent: string): Promise<Read | { rea
     };
   }
   if (!res.ok) {
-    const code = /"error_code":"(?<part>[^"]+)"/u.exec(await res.text())?.[1];
+    const code = /"error_code":"([^"]+)"/u.exec(await res.text())?.[1];
     return { error: `OAuth error: HTTP ${String(res.status)}${code === undefined ? "" : ` – ${code}`}` };
   }
   const body = asRecord(capturedJsonParse(await res.text())) ?? {};

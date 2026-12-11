@@ -1,8 +1,7 @@
 import { keyIfDefined } from "./optional-key.ts";
 import { basename } from "./path.ts";
 import { capturedSpawn, runtimeProcess } from "./process.ts";
-import { errorCode, errorMessage } from "./runtime-values.ts";
-import type { RuntimeSignal } from "./runtime-values.ts";
+import { errorCode, errorMessage, type RuntimeSignal } from "./runtime-values.ts";
 
 const processKill = runtimeProcess.kill.bind(runtimeProcess);
 

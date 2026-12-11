@@ -1,8 +1,6 @@
 import { afterAll, expect, it } from "bun:test";
-import { loadRuns } from "#skills/main/runs.ts";
-import type { Promotion, Run } from "#skills/main/runs.ts";
-import { outsideLines, scoresOf } from "#skills/promotion-tuner/scripts/outside.ts";
-import type { Score } from "#skills/promotion-tuner/scripts/outside.ts";
+import { loadRuns, type Promotion, type Run } from "#skills/main/runs.ts";
+import { outsideLines, type Score, scoresOf } from "#skills/promotion-tuner/scripts/outside.ts";
 import { changeOf, comparable, MEASURES, windowsOf } from "#skills/promotion-tuner/scripts/trend.ts";
 import type { Measure } from "#skills/promotion-tuner/scripts/trend.ts";
 import type { LogEvent } from "../src/kernel/log.ts";

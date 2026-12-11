@@ -1,8 +1,6 @@
 // no fix
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree } from "@oxlint/plugins";
-import { walkVisitorChildren } from "../../anti-slop/shared.ts";
-import type { VisitorKeys } from "../../anti-slop/shared.ts";
+import { defineRule, type ESTree } from "@oxlint/plugins";
+import { type VisitorKeys, walkVisitorChildren } from "../../anti-slop/shared.ts";
 import type { RuleExample } from "../../rule-examples.ts";
 import { identifierName, inlineFunctionArgument, isCallable, isNamedMember } from "../shared.ts";
 

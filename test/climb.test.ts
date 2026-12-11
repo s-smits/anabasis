@@ -2,20 +2,18 @@ import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
 import {
   climbReportData,
+  type Epoch,
   epochsOf,
   needsStarterCheck,
   postPromotionOutcome,
   tasksByEpoch,
 } from "../src/campaign/climb.ts";
-import type { Epoch } from "../src/campaign/climb.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
-import type { Condition } from "../src/kernel/condition.ts";
-import { read } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { type Condition, conditionId, settingId } from "../src/kernel/condition.ts";
+import { type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { GUIDE_FILE } from "../src/meta/bundle-layout.ts";
 import {
   existsSync,
@@ -25,8 +23,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -93,7 +90,7 @@ afterAll(() => {
 function strengthOf(dir: string): number {
   const guide = join(dir, "agent", GUIDE_FILE);
   const found = existsSync(guide)
-    ? [...readFileSync(guide, "utf8").matchAll(/strength: (?<num>\d+)/gu)].at(-1)
+    ? [...readFileSync(guide, "utf8").matchAll(/strength: (\d+)/gu)].at(-1)
     : undefined;
   return found === undefined ? STARTER_STRENGTH : Number(found[1]);
 }
@@ -745,7 +742,7 @@ describe("a campaign against its bars", () => {
     const every = (measures: readonly [number, number]) =>
       Object.fromEntries(["t0", "t1", "t2", "t3", "t4", "t5"].map((task) => [task, measures]));
     const measured = (measures: readonly [number, number]) =>
-      /and in (?<num>\d+) uniform objective scores/u.exec(
+      /and in (\d+) uniform objective scores/u.exec(
         barLines(objectiveLog(0.05, "tied", every(measures)))[3] ?? "",
       )?.[1];
     expect(measured([1, 1])).toBe("1");

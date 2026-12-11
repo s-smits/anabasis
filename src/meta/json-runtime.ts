@@ -1,6 +1,5 @@
 import { sha256 } from "./digest.ts";
-import { isString } from "./json-shape.ts";
-import type { JsonObject, JsonValue } from "./json-shape.ts";
+import { isString, type JsonObject, type JsonValue } from "./json-shape.ts";
 
 const freeze = Object.freeze.bind(Object);
 const defineProperty = Object.defineProperty.bind(Object);

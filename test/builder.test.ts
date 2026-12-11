@@ -7,23 +7,20 @@ import {
   createModels,
   fauxAssistantMessage,
   fauxProvider,
+  type FauxResponseStep,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
 import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
 import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
-import { PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
-import type { Bench } from "../src/builder/tools.ts";
+import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import type { Condition } from "../src/kernel/condition.ts";
+import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, read } from "../src/kernel/log.ts";
-import type { EventKind } from "../src/kernel/log.ts";
+import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { latestBuilt } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
@@ -43,8 +40,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isFunction, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { isFunction, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { keysIf } from "../src/meta/optional-key.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -1206,9 +1202,7 @@ describe.concurrent("a Builder session", () => {
       objective: { quantity, direction: "lower", measure: 30 },
     });
     await session(s.request, s, s.walled);
-    const results = [
-      ...(s.sent[3] ?? "").matchAll(/"toolName":"practice","content":(?<rest>.*?),"details"/gu),
-    ];
+    const results = [...(s.sent[3] ?? "").matchAll(/"toolName":"practice","content":(.*?),"details"/gu)];
     const last = results.at(-1)?.[1] ?? "";
     expect(last).toContain(
       "Under the reference harness, which is also the harness you started from: 1 of 2, the objective against the author's answer: level.",
@@ -1431,9 +1425,7 @@ describe.concurrent("a Builder session", () => {
         });
       }
       await session(s.request, s, s.walled);
-      return clockless(
-        /"toolName":"practice","content":(?<rest>.*?),"details"/u.exec(s.sent[2] ?? "")?.[1] ?? "",
-      );
+      return clockless(/"toolName":"practice","content":(.*?),"details"/u.exec(s.sent[2] ?? "")?.[1] ?? "");
     };
     expect(await told([["v1", 12]])).toContain(
       "Measured the objective (cost) against the author's answer on record: 50 to 90% worse.",
@@ -2105,8 +2097,8 @@ describe.concurrent("what crosses to the Builder", () => {
       [...s.sent, ...files.toSorted()]
         .join("\n")
         .replaceAll(s.scratch, "<scratch>")
-        .replaceAll(/"(?<kind>timestamp|durationMs)":\d+/gu, '"$1":0')
-        .replaceAll(/(?<kind>faux|tool):\d+:\w+/gu, "$1"),
+        .replaceAll(/"(timestamp|durationMs)":\d+/gu, '"$1":0')
+        .replaceAll(/(faux|tool):\d+:\w+/gu, "$1"),
     );
   }
 

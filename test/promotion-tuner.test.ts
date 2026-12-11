@@ -1,11 +1,8 @@
 import { expect, it } from "bun:test";
-import { loadTree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
-import type { Tree } from "#skills/promotion-tuner/scripts/panel.ts";
-import { paired, selfTerms } from "#skills/promotion-tuner/scripts/record.ts";
-import type { Task } from "#skills/promotion-tuner/scripts/record.ts";
+import { loadTree, type Tree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
+import { paired, selfTerms, type Task } from "#skills/promotion-tuner/scripts/record.ts";
 import { campaignLines, emptyTotals, epochLines } from "#skills/promotion-tuner/scripts/replay.ts";
-import { scored } from "../src/kernel/compare.ts";
-import type { Paired } from "../src/kernel/compare.ts";
+import { type Paired, scored } from "../src/kernel/compare.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";

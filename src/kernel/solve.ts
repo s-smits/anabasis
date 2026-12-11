@@ -1,5 +1,4 @@
-import { isContextOverflow } from "@earendil-works/pi-ai";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { type AssistantMessage, isContextOverflow } from "@earendil-works/pi-ai";
 
 type CancellationOrigin = "session-wall" | "campaign-budget" | "caller" | "invocation" | "admission";
 

@@ -3,8 +3,7 @@ import { printed } from "#skills/main/print.ts";
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { TRACE_KINDS } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { type LogEvent, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   existsSync,
   mkdirSync,

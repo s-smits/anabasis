@@ -14,8 +14,7 @@ import {
 import type { Paired, Tally } from "#src/kernel/compare.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/history.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import {
   activeClockOf,
   billedAll,
@@ -30,8 +29,7 @@ import {
 } from "#src/kernel/meter.ts";
 import { activePromotionAt, AT_A_LIMIT } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { callsOf, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
-import type { Call, Traced } from "#src/kernel/trace.ts";
+import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";

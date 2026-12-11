@@ -11,8 +11,7 @@
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { Pointer } from "typebox/value";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
@@ -20,8 +19,7 @@ import { deliverableAnomalies } from "./extract.ts";
 import { objectiveRuleOf, objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
 import { answerFormatFault, codeObjective, hasJudge, isWorkspaceContract } from "./contract.ts";
 import type { Contract } from "./contract.ts";
-import { eventsOf } from "./log.ts";
-import type { LogEvent } from "./log.ts";
+import { eventsOf, type LogEvent } from "./log.ts";
 import {
   applicableTruthChecks,
   decided,

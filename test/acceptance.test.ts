@@ -18,8 +18,7 @@ import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { applicableTruthChecks, decides } from "../src/kernel/verify.ts";
 import type { Brief, Task, Verifier, VerifyResult } from "../src/kernel/verify.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { matching } from "./helpers/matchers.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import type { AnswerFile } from "../src/kernel/answer-files.ts";
@@ -477,8 +476,7 @@ describe("do-nothing answer and schema synthesis", () => {
   });
 });
 
-const kindOf = (text: string) =>
-  /^\[(?<kind>\S+)\] /u.exec(text)?.[1]?.replace(":", " ") ?? `unknown: ${text}`;
+const kindOf = (text: string) => /^\[(\S+)\] /u.exec(text)?.[1]?.replace(":", " ") ?? `unknown: ${text}`;
 const kindsOf = ({ faults, notes }: { faults: readonly string[]; notes: readonly string[] }) =>
   [...faults.map((one) => `fault ${kindOf(one)}`), ...notes.map((one) => `note ${kindOf(one)}`)].toSorted();
 

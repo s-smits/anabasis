@@ -280,6 +280,7 @@ export type RunState =
 
 export const GOES_ON = "environment";
 export const CODEX = "codex";
+export const ANTIGRAVITY = "antigravity";
 
 const OBSERVATION = "observation.json";
 const QUIET_MS = 20 * 60_000;
@@ -412,11 +413,13 @@ export function seatFlagsOf(flags: readonly string[]): Record<string, string | u
   );
 }
 
-export const payerOf = (login: string | undefined, flags: readonly string[]): string | undefined =>
-  login ??
-  (Object.values(seatFlagsOf(flags)).some((value) => isString(value) && value.startsWith("openai-codex/"))
-    ? CODEX
-    : undefined);
+export function payerOf(login: string | undefined, flags: readonly string[]): string | undefined {
+  if (login !== undefined) return login;
+  const models = Object.values(seatFlagsOf(flags)).filter(isString);
+  if (models.some((value) => value.startsWith("openai-codex/"))) return CODEX;
+  if (models.some((value) => value.startsWith("antigravity/"))) return ANTIGRAVITY;
+  return undefined;
+}
 
 export function seatsIn(table: readonly { readonly args: readonly string[] }[], host: string): Live[] {
   const seats = table.flatMap(({ args }) => {

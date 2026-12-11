@@ -1,3 +1,4 @@
+import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -12,7 +13,7 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
 import { type Bench, benchesOf, shellOn, shellPath } from "./host-config.ts";
-import { CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
+import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
@@ -50,10 +51,12 @@ const NOTED = [
   ["seven_day_oauth_apps", "oauth apps"],
   ["seven_day_routines", "routines"],
 ] as const;
-const SUBS: Readonly<Record<"claude" | "codex", Readonly<Record<string, string>>>> = {
+const SUBS: Readonly<Record<"claude" | "codex" | "antigravity", Readonly<Record<string, string>>>> = {
   claude: { max: "1", ultra: "2" },
   codex: { pro100: "2", pro200: "4" },
+  antigravity: { pro: "1", ultra: "2" },
 };
+const HOST_PAYERS: ReadonlySet<string> = new Set([CODEX, ANTIGRAVITY]);
 const FLAG = { type: "boolean", default: false } as const;
 
 const loginsIn = (env: Env): string[] =>
@@ -102,7 +105,7 @@ const valueOf = (list: string | undefined, login: string): string | undefined =>
     .find(([who]) => who === login)?.[1];
 
 function subOf(env: Env, login: string): { readonly sub: string; readonly runs: string } | null {
-  const offered = SUBS[login === CODEX ? "codex" : "claude"];
+  const offered = SUBS[login === CODEX ? "codex" : login === ANTIGRAVITY ? "antigravity" : "claude"];
   const sub = valueOf(env.ANA_LOGIN_SUBS, login);
   const runs = sub !== undefined && Object.hasOwn(offered, sub) ? offered[sub] : undefined;
   return sub === undefined || runs === undefined ? null : { sub, runs };
@@ -111,14 +114,14 @@ function subOf(env: Env, login: string): { readonly sub: string; readonly runs: 
 export function capOf(env: Env, login: string): string | null {
   const entries = (env.ANA_LOGIN_RUNS ?? "").split(",").map((e) => e.trim().split(":"));
   const own = entries.find(([w, m]) => w === login && m !== undefined)?.[1] ?? subOf(env, login)?.runs;
-  if (login === CODEX) return own ?? "1";
+  if (HOST_PAYERS.has(login)) return own ?? "1";
   return own ?? entries.find(([m, r]) => m !== "" && r === undefined)?.[0] ?? null;
 }
 
 export const atCap = (env: Env, allowed: readonly string[], live: readonly Live[]): Set<string> =>
   new Set(
     allowed.filter((login) => {
-      const cap = login === CODEX ? null : capOf(env, login);
+      const cap = HOST_PAYERS.has(login) ? null : capOf(env, login);
       return cap !== null && live.filter((run) => run.login === login).length >= Number(cap);
     }),
   );
@@ -129,11 +132,11 @@ export function fullOn(
   host: string,
   live: readonly Live[],
 ): string | null {
-  if (payer !== CODEX) return null;
-  const cap = capOf(env, CODEX);
-  const on = live.filter((run) => run.host === host && run.login === CODEX).length;
+  if (payer === undefined || !HOST_PAYERS.has(payer)) return null;
+  const cap = capOf(env, payer);
+  const on = live.filter((run) => run.host === host && run.login === payer).length;
   return on >= Number(cap ?? 1)
-    ? `${host} carries ${String(on)} live ${CODEX} run(s), at most ${cap ?? "1"} per host (ANA_LOGIN_RUNS): pass another --host or omit it`
+    ? `${host} carries ${String(on)} live ${payer} run(s), at most ${cap ?? "1"} per host (ANA_LOGIN_RUNS): pass another --host or omit it`
     : null;
 }
 
@@ -405,10 +408,11 @@ function activeLines(
   const lines = [...named, null].flatMap((login) => {
     const on = live.filter((run) => run.login === login).map(({ name, host }) => `${name} (${host})`);
     if (login === null && on.length === 0) return [];
-    const head = login === null ? "no login" : login === CODEX ? CODEX : `login ${login}`;
+    const hostPayer = login !== null && HOST_PAYERS.has(login);
+    const head = login === null ? "no login" : hostPayer ? login : `login ${login}`;
     const [cap, sub] = login === null ? [null, null] : [capOf(env, login), subOf(env, login)];
-    const of = cap === null || login === CODEX ? "" : `/${cap}`;
-    const most = login === CODEX ? `, at most ${String(cap)} per host` : "";
+    const of = cap === null || hostPayer ? "" : `/${cap}`;
+    const most = hostPayer ? `, at most ${String(cap)} per host` : "";
     return [
       `${head.padEnd(10)}${String(on.length)}${of} live${most}${sub === null ? "" : ` (${sub.sub})`}${on.length === 0 ? "" : `: ${on.join(", ")}`}`,
     ];
@@ -422,7 +426,7 @@ const sittingOf = ({ name, host, sitting }: Bench): string =>
 export async function active(args: readonly string[]): Promise<void> {
   const { values } = parseArgs({
     args: [...args],
-    options: { here: FLAG, login: { type: "string" }, codex: FLAG },
+    options: { here: FLAG, login: { type: "string" }, codex: FLAG, antigravity: FLAG },
   });
   const { env } = runtimeProcess;
   if (values.here) {
@@ -430,9 +434,11 @@ export async function active(args: readonly string[]): Promise<void> {
       capturedJsonStringify(
         values.codex
           ? codexAuthStatus()
-          : values.login === undefined
-            ? liveHere()
-            : loginsIn(env).includes(values.login),
+          : values.antigravity
+            ? antigravityAuthStatus()
+            : values.login === undefined
+              ? liveHere()
+              : loginsIn(env).includes(values.login),
       ),
     );
     return;

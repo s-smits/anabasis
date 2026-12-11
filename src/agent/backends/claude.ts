@@ -657,6 +657,11 @@ function delayOf(said: string, now: Date): Date | null {
 
 export function resetOf(said: string, now: Date): Date | null {
   if (!/(?:\b|_)limit(?:\b|_)/i.test(said)) return null;
+  const iso = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\b/u.exec(said)?.[1];
+  if (iso !== undefined) {
+    const at = Date.parse(iso);
+    if (Number.isFinite(at)) return new Date(at);
+  }
   const unix = /(?:limit reached\||\bresets_at"?\s*[:=]\s*)(\d{10})\b/i.exec(said)?.[1];
   if (unix !== undefined) return new Date(Number(unix) * 1000);
   const delayed = delayOf(said, now);

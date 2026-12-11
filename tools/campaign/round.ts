@@ -1,4 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
+import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
 import { predicted, type Report } from "#src/campaign/comparison.ts";
@@ -505,9 +506,11 @@ export function modelVendor(name: string): string | null {
   try {
     const model = modelNamed(name);
     if (servedByClaude(model.provider)) return "anthropic";
+    if (servedByAntigravity(model.provider)) return antigravityVendor(model.id);
     return normalize(model.id.includes("/") ? (model.id.split("/")[0] ?? "") : model.provider);
   } catch {
     const parts = name.split("/");
+    if (servedByAntigravity(parts[0] ?? "")) return antigravityVendor(parts.slice(1).join("/"));
     return normalize(parts[parts.length >= 3 ? 1 : 0] ?? "");
   }
 }

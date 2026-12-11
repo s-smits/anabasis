@@ -67,16 +67,22 @@ describe("each login's live runs, on every host", () => {
   });
 
   it("takes a login's cap from its subscription, below its own entry and above the bare number", () => {
-    const env = { ANA_LOGIN_SUBS: "1:ultra,2:max,3:ultra,4:pro200,codex:pro200", ANA_LOGIN_RUNS: "5,3:3" };
-    expect(["1", "2", "3", "4", "5", "codex"].map((login) => capOf(env, login))).toEqual([
+    const env = {
+      ANA_LOGIN_SUBS: "1:ultra,2:max,3:ultra,4:pro200,codex:pro200,antigravity:ultra",
+      ANA_LOGIN_RUNS: "5,3:3",
+    };
+    expect(["1", "2", "3", "4", "5", "codex", "antigravity"].map((login) => capOf(env, login))).toEqual([
       "2",
       "1",
       "3",
       "5",
       "5",
       "4",
+      "2",
     ]);
     expect(capOf({ ANA_LOGIN_SUBS: "codex:ultra" }, "codex")).toBe("1");
+    expect(capOf({ ANA_LOGIN_SUBS: "antigravity:pro" }, "antigravity")).toBe("1");
+    expect(capOf({}, "antigravity")).toBe("1");
   });
 
   it("refuses a start over a login's cap or a machine's Codex run, counting every run but its own", () => {
@@ -85,15 +91,21 @@ describe("each login's live runs, on every host", () => {
       { name: "a", login: "2", host: "here" },
       { name: "b", login: "2", host: "m1" },
       { name: "g", login: "codex", host: "m1" },
+      { name: "k", login: "antigravity", host: "m1" },
     ];
     const counted = { live, unasked: [] };
     const gpt = payerOf(undefined, ["--solver", "openai-codex/gpt-6.1-sol"]);
+    const agy = payerOf(undefined, ["--solver", "antigravity/gemini-4-neon"]);
     const rows: [string | undefined, string, string, string | null][] = [
       [payerOf("2", []), "here", "c", "login 2 is at its live-run cap"],
       [payerOf("2", []), "here", "a", null],
       [gpt, "m1", "h", "m1 carries 1 live codex run(s)"],
       [gpt, "here", "h", null],
       [gpt, "m1", "g", null],
+      [agy, "m1", "h", "m1 carries 1 live antigravity run(s)"],
+      [agy, "here", "h", null],
+      [agy, "m1", "k", null],
+      [payerOf(undefined, ["--solver", "google/gemini-4-neon"]), "m1", "h", null],
       [payerOf(undefined, ["--solver", "openrouter/x"]), "m1", "h", null],
       [payerOf(undefined, ["--model=openai-codex/z", "--prompt", "openai-codex/z"]), "m1", "h", null],
       [payerOf(undefined, ["--examiner=openai-codex/z"]), "m1", "h", "m1 carries 1 live codex run(s)"],

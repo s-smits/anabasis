@@ -1,0 +1,591 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { antigravityAuthStatus } from "../src/agent/backends/antigravity-auth.ts";
+import type { AntigravityOptions } from "../src/agent/backends/antigravity.ts";
+import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
+import { backends } from "../src/agent/backends/models.ts";
+import { runAgent } from "../src/agent/session.ts";
+import { read } from "../src/kernel/log.ts";
+import { traceOf } from "../src/kernel/trace.ts";
+import { asRecord, asString, isString } from "../src/meta/json-shape.ts";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join } from "../src/meta/path.ts";
+import { capturedExecPath } from "../src/meta/process.ts";
+
+const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function makeFakeAgy(name: string, body: string): string {
+  const script = join(root, `${name}.ts`);
+  const wrapper = join(root, `${name}.sh`);
+  writeFileSync(script, body);
+  writeFileSync(wrapper, `#!/bin/sh\nexec "${capturedExecPath}" "${script}" "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  return wrapper;
+}
+
+function modelsFor(antigravity: AntigravityOptions) {
+  return backends({
+    claude: { executable: claudeExecutable(), compaction: "off", home: root },
+    antigravity,
+  });
+}
+
+describe("the Antigravity CLI backend", () => {
+  it("refuses raw stream/streamSimple calls so agy never acts as a raw model proxy", async () => {
+    const readyCli = makeFakeAgy(
+      "proxy-ready",
+      `console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
+    );
+    const models = modelsFor({ executable: readyCli });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const streamed = await models.stream(model, { messages: [] }).result();
+    const simple = await models.streamSimple(model, { messages: [] }).result();
+    expect(streamed.stopReason).toBe("error");
+    expect(streamed.errorMessage).toContain("never as a raw model proxy");
+    expect(simple.stopReason).toBe("error");
+    expect(simple.errorMessage).toContain("never as a raw model proxy");
+  });
+
+  it("classifies agy usage --json auth states across ready, unauthenticated, invalid, and missing", async () => {
+    const readyCli = makeFakeAgy(
+      "auth-ready",
+      `console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
+    );
+    const unauthCli = makeFakeAgy(
+      "auth-unauth",
+      `console.error("Authentication required: please sign in"); process.exit(1);`,
+    );
+    const invalidCli = makeFakeAgy("auth-invalid", `console.log("not-json"); process.exit(2);`);
+    expect(antigravityAuthStatus(readyCli)).toBe("ready");
+    expect(antigravityAuthStatus(unauthCli)).toBe("unauthenticated");
+    expect(antigravityAuthStatus(invalidCli)).toBe("invalid");
+    expect(antigravityAuthStatus(join(root, "does-not-exist"))).toBe("missing");
+
+    const readyAuth = await modelsFor({ executable: readyCli }).getAuth("antigravity");
+    const unauthAuth = await modelsFor({ executable: unauthCli }).getAuth("antigravity");
+    expect(readyAuth?.source).toBe("agy");
+    expect(unauthAuth).toBeUndefined();
+  });
+
+  it("runs unmodified stream-json seats with loopback MCP domain tools, toolTree wiring, metering, and .agents cleanup", async () => {
+    const workDir = mkdtempSync(join(root, "work-"));
+    const toolTree = mkdtempSync(join(root, "tools-"));
+    mkdirSync(join(toolTree, "bin"), { recursive: true });
+    writeFileSync(join(toolTree, "env.sh"), "export TOOL_ENV=1\n");
+    const logPath = join(workDir, "log.jsonl");
+    const recordPath = join(root, "captured-run.json");
+    mkdirSync(join(workDir, ".agents"), { recursive: true });
+    const existingMcp = JSON.stringify({ mcpServers: { existing: { serverUrl: "http://127.0.0.1:9" } } });
+    writeFileSync(join(workDir, ".agents", "mcp_config.json"), existingMcp);
+
+    const fakeAgy = makeFakeAgy(
+      "seat-full",
+      `
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+const cwd = process.cwd();
+const agentMd = readFileSync(join(cwd, ".agents", "agents", "anabasis-seat", "agent.md"), "utf8");
+const mcpCfg = JSON.parse(readFileSync(join(cwd, ".agents", "mcp_config.json"), "utf8"));
+const bridge = mcpCfg.mcpServers.anabasis;
+
+async function mcpPost(body: unknown, auth?: string) {
+  return await fetch(bridge.serverUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(auth === undefined ? {} : { authorization: auth }),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+const unauthStatus = (await mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })).status;
+const listed = await (
+  await mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, bridge.headers.Authorization)
+).json();
+const invalidCall = await (
+  await mcpPost(
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "submit", arguments: {} } },
+    bridge.headers.Authorization,
+  )
+).json();
+const validCall = await (
+  await mcpPost(
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "submit", arguments: { answer: "42" } },
+    },
+    bridge.headers.Authorization,
+  )
+).json();
+
+const lines: string[] = [];
+const reader = Bun.stdin.stream().getReader();
+const decoder = new TextDecoder();
+let buf = "";
+async function readLine() {
+  for (;;) {
+    const nl = buf.indexOf("\\n");
+    if (nl !== -1) {
+      const out = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      return out;
+    }
+    const { done, value } = await reader.read();
+    if (done) return null;
+    buf += decoder.decode(value, { stream: true });
+  }
+}
+
+const first = JSON.parse((await readLine()) ?? "{}");
+lines.push(first.message?.content ?? "");
+console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-xhigh" } }));
+console.log(
+  JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 1,
+      step_type: "tool",
+      state: "ACTIVE",
+      tool_info: { name: "run_command", parameters: { command: "ls" } },
+    },
+  }),
+);
+console.log(
+  JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 1,
+      step_type: "tool",
+      state: "DONE",
+      tool_info: { name: "run_command", parameters: { command: "ls" }, output: "ok" },
+    },
+  }),
+);
+console.log(
+  JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 2,
+      step_type: "tool",
+      state: "DONE",
+      tool_info: { name: "mcp_anabasis_submit", parameters: { answer: "42" }, output: "dup" },
+    },
+  }),
+);
+console.log(
+  JSON.stringify({
+    event: "step_update",
+    step_update: { step_index: 3, step_type: "agent_response", state: "ACTIVE", text_delta: "Step " },
+  }),
+);
+console.log(
+  JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 3,
+      step_type: "agent_response",
+      state: "DONE",
+      text_delta: "one",
+      usage: { input_tokens: 1000, output_tokens: 200, cache_read_tokens: 500, thinking_tokens: 80 },
+    },
+  }),
+);
+console.log(
+  JSON.stringify({
+    event: "result",
+    result: {
+      status: "SUCCESS",
+      response: "Step one",
+      usage: { input_tokens: 1200, output_tokens: 250, cache_read_tokens: 500, thinking_tokens: 100 },
+    },
+  }),
+);
+
+const second = JSON.parse((await readLine()) ?? "{}");
+lines.push(second.message?.content ?? "");
+console.log(
+  JSON.stringify({
+    event: "result",
+    result: {
+      status: "SUCCESS",
+      response: "Step two",
+      usage: { input_tokens: 1500, output_tokens: 300, cache_read_tokens: 700, thinking_tokens: 100 },
+    },
+  }),
+);
+
+writeFileSync(
+  ${JSON.stringify(recordPath)},
+  JSON.stringify({
+    args,
+    path: process.env.PATH ?? "",
+    bashEnv: process.env.BASH_ENV ?? "",
+    agentMd,
+    existingKept: mcpCfg.mcpServers.existing?.serverUrl ?? null,
+    unauthStatus,
+    listed: listed.result?.tools?.map((t: { name: string }) => t.name) ?? [],
+    invalidError: invalidCall.result?.isError ?? false,
+    validResult: validCall.result ?? null,
+    prompts: lines,
+  }),
+);
+`,
+    );
+
+    let submitted: string | null = null;
+    let continued = false;
+    const turns: AssistantMessage[] = [];
+    const toolEvents: string[] = [];
+    const models = modelsFor({ executable: fakeAgy });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+
+    const run = await runAgent({
+      id: "seat-1",
+      models: () => models,
+      model,
+      effort: "xhigh",
+      system: "Solve the task carefully.",
+      opening: "First prompt",
+      cwd: workDir,
+      toolTree,
+      trace: { log: logPath, of: "solve" },
+      turns,
+      next: async () => {
+        if (continued) return null;
+        continued = true;
+        return "Second prompt";
+      },
+      onTool: (phase, _callId, tool) => toolEvents.push(`${phase}:${tool}`),
+      tools: [
+        {
+          name: "read",
+          description: "Read file",
+          parameters: Type.Object({ path: Type.String() }),
+          execute: async () => ({ output: [{ type: "text", text: "nope" }] }),
+        },
+        {
+          name: "bash",
+          description: "Run shell",
+          parameters: Type.Object({ command: Type.String() }),
+          execute: async () => ({ output: [{ type: "text", text: "nope" }] }),
+        },
+        {
+          name: "submit",
+          description: "Submit answer",
+          parameters: Type.Object({ answer: Type.String() }),
+          execute: async (input) => {
+            submitted = asString(asRecord(input)?.answer) ?? "";
+            return {
+              output: [
+                { type: "text", text: `accepted:${submitted}` },
+                { type: "image", data: "AA==", mimeType: "image/png" },
+              ],
+            };
+          },
+        },
+      ],
+      stops: [],
+    });
+
+    expect(run.cut).toBe(false);
+    expect(run.crash).toBeNull();
+    expect(submitted === "42").toBe(true);
+    expect(turns).toHaveLength(2);
+    expect(turns[0]?.responseModel).toBe("gemini-4-neon");
+    expect(turns[0]?.usage).toMatchObject({ input: 1200, output: 250, cacheRead: 500, reasoning: 100 });
+    expect(turns[1]?.usage).toMatchObject({ input: 300, output: 50, cacheRead: 200 });
+    expect(run.spent.tokens).toMatchObject({ input: 1500, output: 300, cacheRead: 700 });
+    expect(run.spent.billed).toBeGreaterThan(0);
+
+    const captured = asRecord(JSON.parse(readFileSync(recordPath, "utf8")));
+    const args = Array.isArray(captured?.args) ? captured.args.filter(isString) : [];
+    expect(args).toContain("--sandbox");
+    expect(args).toContain("gemini-4-neon-xhigh");
+    expect(args).toContain("--add-dir");
+    expect(args).toContain(toolTree);
+    const settingsIdx = args.indexOf("--settings");
+    const settings = asRecord(JSON.parse(args[settingsIdx + 1] ?? "{}"));
+    const permissions = asRecord(settings?.permissions);
+    expect(settings?.toolPermission).toBe("proceed-in-sandbox");
+    expect(settings?.allowNonWorkspaceAccess).toBe(false);
+    expect(permissions?.allow).toEqual(["mcp(anabasis/*)"]);
+    expect(permissions?.deny).toContain("write_file(*)");
+    expect(permissions?.deny).toContain("read_url(*)");
+    expect((asString(captured?.path) ?? "").startsWith(join(toolTree, "bin"))).toBe(true);
+    expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
+    expect(captured?.agentMd).toContain("Solve the task carefully.");
+    expect(captured?.existingKept).toBe("http://127.0.0.1:9");
+    expect(captured?.unauthStatus).toBe(401);
+    expect(captured?.listed).toEqual(["submit"]);
+    expect(captured?.invalidError).toBe(true);
+    const validResult = asRecord(captured?.validResult);
+    expect(validResult?.isError).toBe(false);
+    expect(Array.isArray(validResult?.content) ? validResult.content : []).toHaveLength(2);
+    expect(captured?.prompts).toEqual(["First prompt", "Second prompt"]);
+
+    expect(toolEvents.filter((event) => event === "end:submit")).toHaveLength(2);
+    expect(toolEvents).toContain("start:run_command");
+    expect(toolEvents).toContain("end:run_command");
+    const trace = traceOf(read(logPath), "solve", "seat-1");
+    expect(trace.turns).toHaveLength(2);
+    expect(trace.calls.map((entry) => entry.tool)).toEqual(["submit", "submit", "run_command"]);
+
+    expect(existsSync(join(workDir, ".agents", "agents"))).toBe(false);
+    expect(readFileSync(join(workDir, ".agents", "mcp_config.json"), "utf8")).toBe(existingMcp);
+  });
+
+  it("preserves result.usage when a terminating domain tool flips over() before the result frame", async () => {
+    const workDir = mkdtempSync(join(root, "work-over-"));
+    const fakeAgy = makeFakeAgy(
+      "seat-over",
+      `
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const mcpCfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
+const bridge = mcpCfg.mcpServers.anabasis;
+await fetch(bridge.serverUrl, {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    authorization: bridge.headers.Authorization,
+  },
+  body: JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "submit", arguments: { answer: "done" } },
+  }),
+});
+console.log(
+  JSON.stringify({
+    event: "step_update",
+    step_update: { step_index: 1, step_type: "agent_response", state: "DONE", text_delta: "Submitted." },
+  }),
+);
+console.log(
+  JSON.stringify({
+    event: "result",
+    result: {
+      status: "SUCCESS",
+      response: "Submitted.",
+      usage: { input_tokens: 400, output_tokens: 60, cache_read_tokens: 100 },
+    },
+  }),
+);
+`,
+    );
+    let done = false;
+    const turns: AssistantMessage[] = [];
+    const models = modelsFor({ executable: fakeAgy });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const run = await runAgent({
+      id: "seat-over",
+      models: () => models,
+      model,
+      effort: "medium",
+      system: "Submit once.",
+      opening: "Go",
+      cwd: workDir,
+      turns,
+      over: () => done,
+      next: async () => "Should never be sent",
+      tools: [
+        {
+          name: "submit",
+          description: "Submit answer",
+          parameters: Type.Object({ answer: Type.String() }),
+          execute: async () => {
+            done = true;
+            return { output: [{ type: "text", text: "ok" }] };
+          },
+        },
+      ],
+      stops: [],
+    });
+    expect(run.cut).toBe(false);
+    expect(run.crash).toBeNull();
+    expect(turns).toHaveLength(1);
+    expect(run.spent.tokens).toMatchObject({ input: 400, output: 60, cacheRead: 100 });
+    expect(existsSync(join(workDir, ".agents"))).toBe(false);
+  });
+
+  it("annotates quota/rate errors with the reset timestamp from agy usage --json and removes fresh .agents dir", async () => {
+    const workDir = mkdtempSync(join(root, "work-limit-"));
+    const resetIso = "2026-12-17T15:04:53Z";
+    const fakeAgy = makeFakeAgy(
+      "seat-limit",
+      `
+if (process.argv[2] === "usage") {
+  console.log(
+    JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        data: {
+          groups: [
+            {
+              name: "Gemini 4",
+              buckets: [{ id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  process.exit(0);
+}
+console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Quota limit exceeded" } }));
+`,
+    );
+    const models = modelsFor({ executable: fakeAgy });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const turns: AssistantMessage[] = [];
+    const run = await runAgent({
+      id: "seat-limit",
+      models: () => models,
+      model,
+      effort: "medium",
+      system: "Audit.",
+      opening: "Go",
+      cwd: workDir,
+      turns,
+      tools: [],
+      stops: [],
+    });
+    expect(run.cut).toBe(false);
+    expect(run.crash).toContain("Quota limit exceeded");
+    expect(resetOf(run.crash ?? "", new Date("2026-12-17T10:00:00Z"))?.toISOString()).toBe(
+      "2026-12-17T15:04:53.000Z",
+    );
+    expect(existsSync(join(workDir, ".agents"))).toBe(false);
+  });
+
+  it("stops cleanly and reaps the child process when aborted", async () => {
+    const workDir = mkdtempSync(join(root, "work-abort-"));
+    const pidFile = join(root, "child.pid");
+    const fakeAgy = makeFakeAgy(
+      "seat-hang",
+      `
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
+await new Promise(() => {});
+`,
+    );
+    const models = modelsFor({ executable: fakeAgy });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const stop = new AbortController();
+    const pending = runAgent({
+      id: "seat-abort",
+      models: () => models,
+      model,
+      effort: "medium",
+      system: "Wait.",
+      opening: "Go",
+      cwd: workDir,
+      turns: [],
+      tools: [],
+      stops: [stop.signal],
+    });
+    const deadline = Date.now() + 3000;
+    while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(20);
+    stop.abort();
+    const run = await pending;
+    expect(run.cut).toBe(true);
+    expect(run.crash).toBeNull();
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    expect(alive).toBe(false);
+    expect(existsSync(join(workDir, ".agents"))).toBe(false);
+  });
+
+  it("delivers an afterTools wake prompt before falling back to next", async () => {
+    const workDir = mkdtempSync(join(root, "work-after-tools-"));
+    const fakeAgy = makeFakeAgy(
+      "seat-after-tools",
+      `
+import { createInterface } from "node:readline";
+console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
+const rl = createInterface({ input: process.stdin });
+let seen = 0;
+for await (const line of rl) {
+  const frame = JSON.parse(line);
+  seen += 1;
+  console.log(
+    JSON.stringify({
+      event: "result",
+      result: { status: "SUCCESS", response: "seen:" + String(seen) + ":" + frame.message.content },
+    }),
+  );
+  if (seen >= 2) break;
+}
+`,
+    );
+    const models = modelsFor({ executable: fakeAgy });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const turns: AssistantMessage[] = [];
+    let woken = false;
+    let nextCalls = 0;
+    const run = await runAgent({
+      id: "seat-after-tools",
+      models: () => models,
+      model,
+      effort: "medium",
+      system: "Rest and wake.",
+      opening: "ask-1",
+      cwd: workDir,
+      turns,
+      tools: [],
+      stops: [],
+      afterTools: async () => {
+        if (woken) return null;
+        woken = true;
+        return "ask-2";
+      },
+      next: async () => {
+        nextCalls += 1;
+        return null;
+      },
+    });
+    expect(run.cut).toBe(false);
+    expect(run.crash).toBeNull();
+    expect(nextCalls).toBe(1);
+    expect(turns.map((turn) => (turn.content[0]?.type === "text" ? turn.content[0].text : ""))).toEqual([
+      "seen:1:ask-1",
+      "seen:2:ask-2",
+    ]);
+    expect(existsSync(join(workDir, ".agents"))).toBe(false);
+  });
+});

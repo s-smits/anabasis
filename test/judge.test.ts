@@ -293,7 +293,7 @@ describe("the pairwise judge", () => {
     expect(Math.max(...pairPrompts.map((shown) => Buffer.byteLength(answerA(shown))))).toBeLessThan(96_500);
   });
 
-  it("prepares valid delivered images via pi-durable Photon and exposes view_image to vision-capable judges", async () => {
+  it("prepares valid delivered images via pi-durable pi-images and exposes view_image to vision-capable judges", async () => {
     const png1x1 =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const faux = fauxProvider({

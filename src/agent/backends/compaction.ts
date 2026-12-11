@@ -9,6 +9,7 @@ import {
   type UsageState,
   type TaskId,
 } from "@earendil-works/pi-durable";
+import { servedByAntigravity } from "./antigravity-auth.ts";
 import { SWEEP_COMPACT_WINDOW, servedByClaude } from "./claude.ts";
 import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
 
@@ -21,7 +22,7 @@ interface Compacted {
 
 export function compactionPolicy(model: Pick<Model<Api>, "provider" | "contextWindow">): CompactionPolicy {
   return {
-    enabled: !servedByClaude(model.provider),
+    enabled: !servedByClaude(model.provider) && !servedByAntigravity(model.provider),
     reserveTokens: 16_384 + Math.max(0, model.contextWindow - SWEEP_COMPACT_WINDOW),
     keepRecentTokens: 20_000,
     backgroundTokens: 0,

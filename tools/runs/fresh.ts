@@ -1,5 +1,6 @@
+import { type AntigravityAuthState, antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
-import { CODEX } from "#src/agent/backends/models.ts";
+import { ANTIGRAVITY, CODEX } from "#src/agent/backends/models.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree } from "#src/meta/git.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -68,10 +69,18 @@ interface Start extends Values {
 
 const LOAD_WAIT_MS = 5000;
 const CODEX_STATES: readonly CodexAuthState[] = ["ready", "expired", "missing", "invalid"];
+const ANTIGRAVITY_STATES: readonly AntigravityAuthState[] = [
+  "ready",
+  "unauthenticated",
+  "missing",
+  "invalid",
+];
 const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
   gpt: { id: "openai-codex/gpt-6.2-sol", effort: "xxhh" },
+  agy: { id: "antigravity/gemini-4-neon", effort: "xxhh" },
+  gemini: { id: "google/gemini-4-neon", effort: "xxhh" },
   local: { id: "local/inkling-2-mini", effort: "hhhh" },
 } as const;
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
@@ -234,6 +243,12 @@ async function codexPresent(host: Host): Promise<CodexAuthState | "unknown"> {
   return CODEX_STATES.find((state) => answer === `"${state}"`) ?? "unknown";
 }
 
+async function antigravityPresent(host: Host): Promise<AntigravityAuthState | "unknown"> {
+  const [result] = await asked(["active", "--here", "--antigravity"], [host]);
+  const answer = result?.lines?.join("\n").trim() ?? "";
+  return ANTIGRAVITY_STATES.find((state) => answer === `"${state}"`) ?? "unknown";
+}
+
 export function freshHost(
   pack: string,
   fleet: readonly Live[],
@@ -316,13 +331,20 @@ export function seats(model: string, effort: string | undefined): { label: strin
   };
 }
 
-function preflightSeats(seated: readonly string[], more: readonly string[]): boolean {
+function preflightSeats(
+  seated: readonly string[],
+  more: readonly string[],
+): { readonly codex: boolean; readonly antigravity: boolean } {
   if (more.includes("--admit-judge") || more.includes("--no-admit-judge")) {
     throw new Error(
       "--admit-judge was removed: the Examiner chooses dynamically during d-1, and unattended openings with a first-party reviewer auto-admit judged items",
     );
   }
-  return Object.values(seatFlagsOf([...seated, ...more])).some((m) => m?.startsWith(`${CODEX}/`) === true);
+  const models = Object.values(seatFlagsOf([...seated, ...more]));
+  return {
+    codex: models.some((m) => m?.startsWith(`${CODEX}/`) === true),
+    antigravity: models.some((m) => m?.startsWith(`${ANTIGRAVITY}/`) === true),
+  };
 }
 
 export async function fresh(args: readonly string[], read: typeof readLogins = readLogins): Promise<void> {
@@ -338,17 +360,20 @@ export async function fresh(args: readonly string[], read: typeof readLogins = r
   }
   const here = runtimeProcess.cwd();
   const { label, seated } = seats(values.model, values.effort);
-  const needsCodex = preflightSeats(seated, more);
+  const needs = preflightSeats(seated, more);
   if (positionals.length > 1 && values.host !== undefined) {
     throw new Error("a batch chooses its hosts automatically");
   }
   if (values.host !== undefined && values.host !== HERE) hostNamed(values.host);
   const named = values.placed ? HERE : values.host;
   const planned = await plan(positionals, { ...values, named, flags: [...seated, ...more], read });
-  if (needsCodex) {
+  if (needs.codex || needs.antigravity) {
     const hosts = new Map(planned.map(({ host }) => [host?.name ?? HERE, host] as const));
     let ready = true;
-    for (const host of hosts.values()) ready = (await codexCarried(host)) && ready;
+    for (const host of hosts.values()) {
+      if (needs.codex) ready = (await codexCarried(host)) && ready;
+      if (needs.antigravity) ready = (await antigravityCarried(host)) && ready;
+    }
     if (!ready) return;
   }
   if (planned.length > 1 && !(await announced(planned, values.yes))) return;
@@ -409,6 +434,23 @@ async function codexCarried(host: Host | undefined): Promise<boolean> {
   }
   const where = host === undefined ? "this host" : host.name;
   console.error(`Codex login on ${where} is ${status}: renew it with \`codex\` on ${where} first`);
+  runtimeProcess.exitCode = 1;
+  return false;
+}
+
+async function antigravityCarried(host: Host | undefined): Promise<boolean> {
+  const status = host === undefined ? antigravityAuthStatus() : await antigravityPresent(host);
+  if (status === "ready") return true;
+  if (status === "unknown") {
+    console.error(
+      `warning: could not verify Antigravity CLI login on ${host?.name ?? HERE} (no recognised answer); continuing`,
+    );
+    return true;
+  }
+  const where = host === undefined ? "this host" : host.name;
+  console.error(
+    `Antigravity CLI on ${where} is ${status}: install \`agy\` and sign in interactively on ${where} first`,
+  );
   runtimeProcess.exitCode = 1;
   return false;
 }

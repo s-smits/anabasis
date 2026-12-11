@@ -1,4 +1,3 @@
-// The server's readings of a real log: control readings, log integrity and the wall between tiers.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { read } from "../../../src/kernel/log.ts";
 import { poolOf } from "../../../src/kernel/reports.ts";
@@ -102,9 +101,7 @@ describe("what a comparison came to", () => {
   test("counts an A/A step where its one-sided test of the scores without the bill clears the level", async () => {
     const units = `${KEY.split("/")[0] ?? ""}/${fixture.units}`;
     const { answer: controlReading } = await ask("campaign", { key: units }, "default");
-    // At two solves a side b-1 and b-2 carry an A/A too, the first solve against the second.
     const control = controlReading.comparisons.find(({ id }) => id === "c-1");
-    // The second sample lost every task: a one-sided test of its wins reads nothing, and counts none.
     expect([control?.noise?.tally, (control?.noise?.p ?? 0) > (control?.level ?? 1)]).toEqual([
       { wins: 0, losses: 4, ties: 0 },
       true,
@@ -138,8 +135,6 @@ describe("what a comparison came to", () => {
 
 describe("the scores a comparison is read on", () => {
   test("are those without the bill where a report of 26 October to 2 November holds them, else its differences", () => {
-    // 13 won, 1 lost, 2 tied with the bill, and 3 won, 0 lost, 13 tied without it, which is what the
-    // step read. Scores are whole points.
     const differences = [...Array.from({ length: 13 }, () => 10), -10, 0, 0];
     const unbilled = [60, 60, 30, ...Array.from({ length: 13 }, () => 0)];
     const scored = { wins: 13, losses: 1, ties: 2, p: 0.001, differences, unbilled, unsolved: 0 };
@@ -243,8 +238,6 @@ describe("the rulings and the endings each tier may see", () => {
     for (const tier of ["default", "exam"] as const) {
       const { answer: reading, text } = await ask("campaign", { key: KEY }, tier);
       const withheld = reading.comparisons.map(({ id, rulings }) => [id, rulings.withheld]);
-      // c-1 and b-3 hold a rejection set aside in a comparison nobody settled (b-3's unruled), and
-      // b-4 never reported; the others are settled or set nothing aside.
       expect(withheld).toEqual([
         ["b-1", false],
         ["r-1", false],
@@ -264,7 +257,6 @@ describe("the rulings and the endings each tier may see", () => {
         });
         expect(bar).toBeDefined();
       }
-      // Where one is withheld, nothing of the comparison names a kind.
       const parsed = capturedJsonParse(text);
       expect(capturedJsonStringify(parsed).match(/"kinds":/gu)?.length).toBe(2 * 5);
       expect(reading.comparisons.find(({ id }) => id === "c-1")?.rulings).toEqual({
@@ -406,7 +398,6 @@ describe("a list read again", () => {
     const ended = await names();
     expect(ended.campaigns.find(({ name }) => name === fixture.name)?.ending?.ending).toBe("operator");
     rmSync(join(root, ".ana", "d2", fixture.early), { recursive: true });
-    // Past the listing's two seconds, so the next read looks again.
     ahead = 5000;
     expect((await names()).campaigns.map(({ name }) => name)).toEqual([fixture.name, fixture.units]);
   });

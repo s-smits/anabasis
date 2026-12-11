@@ -1,8 +1,3 @@
-/**
- * What the page computes before it draws, without a browser: a route's address both ways
- * (`route.ts`), the values a pane formats (`format.ts`) and what the Campaign pane reads off a
- * comparison (`campaign-data.ts`), each over a space of inputs.
- */
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
 import type { ComparisonBar, Outcomes, Promotion, SpendPoint } from "../src/models.ts";
@@ -47,7 +42,6 @@ const BARE: Route = {
   token: null,
 };
 
-/** Every route over two values a key, one of them needing escapes, and every pane. */
 function* routes(): Generator<Route> {
   const texts = [null, "a b&c=d/é"] as const;
   const places = [null, 0, 7] as const;
@@ -148,7 +142,6 @@ describe("the address of a route", () => {
         ]);
       }
     }
-    // The shell writing back the project of a link that named a campaign alone moves nothing in it.
     expect(changedRoute({ ...full, project: null }, { project: "vowels", campaign: "c1" })).toEqual(full);
   });
 });

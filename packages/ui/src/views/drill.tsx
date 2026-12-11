@@ -8,19 +8,11 @@ import type { Navigation, RouteChange } from "../route.ts";
 import { digestText } from "./campaign-data.ts";
 import type { Ending as SolveEnding } from "../../../../src/kernel/solve.ts";
 
-// The drill-down the Moves and Tasks panes share: a list whose row opens its detail in place, the list
-// hidden rather than pushed above it, and a way back that restores the list and the focus on its row.
-// The selection is the URL's (`route.ts`), so the browser's back button is a way back too, and the
-// page's Back goes back through the history where the page itself made the entry; a detail opened from
-// a link has none, and its Back names the list as a new entry. A level waits for its answer with the
-// one before it on screen (`late.ts`).
-
 export interface Toned {
   readonly label: string;
   readonly tone: Tone;
 }
 
-/** The searches the page itself entered a detail at, and so may leave through the history. */
 const entered = new Set<string>();
 
 const SIDE_LABELS = {
@@ -43,16 +35,9 @@ function leave(navigation: Navigation, change: RouteChange): void {
   navigation.push(change);
 }
 
-/**
- * Focus as the list and its detail take turns: the detail as it opens, the row it came from as the
- * list returns (rows carry `data-row`). `selected` is what is shown, so focus never lands on a
- * level still being read. No handler owns the turn: `marker`, keyed by it, moves focus from its ref
- * in the commit, before the frame is painted.
- */
 export function useDrill(selected: string | null) {
   const list = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null);
-  // The detail opened last, kept as the render finds it: the row the list returns to.
   const [last, setLast] = useState<string | null>(selected);
   if (selected !== null && selected !== last) setLast(selected);
   const turn = useCallback(
@@ -69,7 +54,6 @@ export function useDrill(selected: string | null) {
     [selected, last],
   );
   const key = selected === null ? `list ${last ?? ""}` : `detail ${selected}`;
-  // Wrapped, so that two drills of one pane never set two markers of one key side by side.
   return {
     list,
     detail,
@@ -135,7 +119,6 @@ export function Pending<Value>({ live, what }: { live: Live<Value>; what: string
 export function endingOf(ending: SolveEnding | null): Toned {
   if (ending === null) return { label: "open", tone: "info" };
   if (ending.outcome === "pass") return { label: "valid", tone: "good" };
-  // A flag counts as the flagging side's fail (`submit`, `src/tools/answer.ts`).
   if (ending.outcome === "flagged") return { label: "flagged", tone: "bad" };
   return { label: ending.kind, tone: ending.outcome === "fail" ? "bad" : "warn" };
 }

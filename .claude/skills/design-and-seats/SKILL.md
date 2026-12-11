@@ -42,7 +42,7 @@ bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log|dir|name> -
 | Scenario | Combine with / hand off to |
 | --- | --- |
 | Quick fleet-wide check of harness size (`bin`/`lib`/`docs`/`guide`) vs climb | [campaign-checkup](../campaign-checkup/SKILL.md) (`table.ts --rows harnesses`, `runs view`) |
-| Testing any prompt, wall, or seat edit via paired counterfactual before spend | [system-path-simulation](../system-path-simulation/SKILL.md) (`live-seat.ts`, `wall-probe.ts`) |
+| Testing any prompt, wall, or seat edit via paired counterfactual before spend | [system-path-simulation](../system-path-simulation/SKILL.md) (`live-seat.ts`, Seatbelt/Bubblewrap wall tests) |
 | Editing Builder-led loop, log events, practice release, or endings | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
 | Auditing whether seat changes shifted unseen `after` transfer or A/A honesty | [comparison-reading](../comparison-reading/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
 | Running a read-only architectural review of seat boundaries | [system-audit](../system-audit/SKILL.md) |

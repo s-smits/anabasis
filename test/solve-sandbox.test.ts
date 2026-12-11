@@ -1,5 +1,3 @@
-// Each command runs as a seat's commands run (`runSandboxed`), and each refusal is paired with a read that
-// must succeed, since a wall refusing everything passes refusals alone.
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -86,7 +84,6 @@ describe("the solve isolation's policy", () => {
     const policy = solveIsolationPolicy({ repoRoot });
     if ("unsupported" in policy) throw new Error(`this host cannot run the isolation: ${policy.unsupported}`);
     expect(policy.deniedReadRoots).toContain(homedir());
-    // Both path forms of the repository, or the symlink form stays readable and the isolation leaks.
     expect(policy.deniedReadRoots).toContain(repoRoot);
     expect(policy.deniedReadRoots).toContain(realpathSync.native(repoRoot));
     expect(policy.allowedReadRoots.every((root) => root.startsWith(`${homedir()}/`))).toBe(true);
@@ -97,8 +94,6 @@ describe("the solve isolation's policy", () => {
   });
 
   it("reopens a tool tree with what it links to, but for one in the seat's root that links out of it", () => {
-    // A link must not reopen a tree's real path, or a Builder linking `harness/.toolchain` to the
-    // repository reads it through the wall; host- and pack-provided trees keep their links.
     const repoRoot = realpathSync(workRepo());
     const base: SolveIsolationPolicy = {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
@@ -170,8 +165,6 @@ describe("the solve isolation's policy", () => {
     });
   }, 60_000);
 
-  // Node's module-type walk from a kept tree reaches the checkout's package.json; the wall's refusal
-  // there must not end the tree's programs.
   it.skipIf(!realNode)(
     "runs a program of a kept tool tree with no manifest of its own, and keeps the checkout's closed",
     async () => {
@@ -213,7 +206,6 @@ describe("the solve isolation's policy", () => {
     60_000,
   );
 
-  // pip installs into the user base, and refused there it reads as a broken pip.
   it.skipIf(Bun.which("python3") === null)(
     "keeps Python's user base in the seat's home, where a package installs",
     async () => {
@@ -285,8 +277,6 @@ describe("the wall's probe", () => {
       expect(await probeSandbox(wall, repoRoot, bare)).toBeNull();
       const base = await sandboxBase(wall.dirs, { repoRoot, otherTrees: [sibling, bare] }, "a test");
       expect(base.policyHash).toBe(wall.base.policyHash);
-      // The probe writes nothing in a sibling, which another user may own, nor in the repository or the
-      // seat's own folders.
       expect(readdirSync(sibling)).toEqual(["package.json"]);
       expect(readdirSync(bare)).toEqual([]);
       expect(readdirSync(repoRoot)).toEqual([]);
@@ -334,8 +324,6 @@ describe("the rename guard", () => {
   }, 60_000);
 });
 
-// Seatbelt confines a process, not what it asks of an unconfined one: each case asks one to act and
-// checks nothing came back.
 describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
   it("is not started by `open` on an app the command wrote", async () => {
     const repoRoot = workRepo();
@@ -364,8 +352,6 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
   }, 60_000);
 
   it("reaches a socket in the seat's root and the resolver's, and no other listener's", async () => {
-    // A folder the wall reopens for reading, so only the socket rule stands between the command and
-    // the listener, as for the VPN daemon's and print server's sockets.
     const unclosed = mkdtempSync(join(tmpdir(), "ana-wall-"));
     made.push(unclosed);
     let heard = 0;

@@ -48,8 +48,6 @@ describe("the three backends", () => {
     });
     expect(catalog.getModel("openrouter", "anthropic/claude-opus-5")).toBeDefined();
     expect(catalog.getModel("claude", "claude-opus-5")?.api).toBe("claude-agent-sdk");
-    // On an API key the same backend is a provider of its own, with the same prices, and compacts as
-    // the login does.
     const [login_, key] = ["claude", "claude-api"].map((id) => catalog.getModel(id, "claude-sonnet-5-5"));
     expect(key).toMatchObject({ provider: "claude-api", api: "claude-agent-sdk", cost: login_?.cost });
     if (login_ === undefined || key === undefined) throw new Error("the catalog has no claude-sonnet-5-5");
@@ -104,8 +102,6 @@ describe("the three backends", () => {
       .find(({ maxTokens }) => maxTokens < 65_536);
     if (under === undefined) throw new Error("the OpenRouter catalog has no model below 65,536 maxTokens");
     expect(catalog.getModel("openrouter", under.id)?.maxTokens).toBe(under.maxTokens);
-    // A model nobody pinned keeps pi's own entry, routed as OpenRouter chooses; the chat listing holds
-    // the pinned one too.
     const chat = catalog.getModelsOfType("chat", "openrouter");
     expect(chat.map(({ id }) => id)).toContain("deepseek/deepseek-v4.1-flash-1017");
     expect(Math.max(...chat.map(({ maxTokens }) => maxTokens))).toBeLessThanOrEqual(65_536);
@@ -123,7 +119,6 @@ describe("the three backends", () => {
       reasoning: true,
       cost: { input: 0.098, output: 0.294, cacheRead: 0.00294 },
     });
-    // The endpoint's model carries no OpenRouter routing, whatever the release OpenRouter pins.
     expect(served?.compat ?? {}).not.toHaveProperty("openRouterRouting");
     expect(catalog.getModel("deepinfra", "deepseek/deepseek-v4.1-flash-1017")).toBeUndefined();
   });

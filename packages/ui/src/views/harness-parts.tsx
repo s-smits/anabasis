@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   AGENT_DIR,
   BYTECODE,
-  GENERATED_TOOLS_FILE,
   GUIDE_FILE,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
@@ -13,7 +12,7 @@ import { useHeld } from "./held.ts";
 
 const PARTS: readonly (readonly [string, (path: string) => boolean])[] = [
   ["Guide", (path) => path === `${AGENT_DIR}${GUIDE_FILE}`],
-  ["Tools", (path) => path === TOOLS_SPEC_FILE || path === GENERATED_TOOLS_FILE],
+  ["Tools", (path) => path === TOOLS_SPEC_FILE || path === `${AGENT_DIR}tools.ts`],
   ["Programs", (path) => path.startsWith(`${TOOL_TREE_DIR}/bin/`)],
   ["Library", (path) => path.startsWith(`${TOOL_TREE_DIR}/lib/`)],
   ["Docs", (path) => path.startsWith(`${TOOL_TREE_DIR}/docs/`)],

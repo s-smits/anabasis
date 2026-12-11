@@ -1,5 +1,3 @@
-// Every price, count and expected dollar is written out in the test that uses it, with the arithmetic
-// beside it, so a reader checks each figure by hand.
 import { describe, expect, it } from "bun:test";
 import type { Usage } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
@@ -37,13 +35,11 @@ const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 
 const catalog = getBuiltinModels("anthropic").find((model) => model.id === "claude-opus-5-5");
 if (catalog === undefined) throw new Error("pi's Anthropic catalog has no claude-opus-5-5");
-// Dollars per million tokens: input 4, output 20, cache read 0.20, cache write 5.
 const opus = {
   ...catalog,
   provider: "claude",
   cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
-// A model Claude Code has answered opus's requests with, at half opus's prices.
 const served = {
   ...opus,
   id: "claude-opus-5",
@@ -75,12 +71,6 @@ describe("prices", () => {
         dollars: 123,
       },
     });
-    // input        1,500 x  4.00 = 0.006
-    // output       5,000 x 20.00 = 0.1
-    // cache read 900,000 x  0.20 = 0.18
-    // 5-min write  8,500 x  5.00 = 0.0425
-    // 1-h write   90,000 x  8.00 = 0.72
-    // The backend's own 123 dollars are ignored: the table lists the model.
     expect(bill).toEqual(nearly(0.006 + 0.1 + 0.18 + 0.0425 + 0.72, 10));
   });
 
@@ -96,7 +86,6 @@ describe("prices", () => {
   it("prices a model the table does not list at the dollars its backend reported, never at zero", () => {
     const bill = billOf(freezePrices([opus]), {
       "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 99 },
-      // Not listed: the backend's $0.42 for a model Claude Code called on its own.
       "claude/claude-side-model": { ...none, input: 1_000_000, dollars: 0.42 },
       "tool/web_search": { ...none, dollars: 0.01 },
     });
@@ -186,7 +175,6 @@ describe("a backend's ledger", () => {
       total_cost_usd: 1.5,
       modelUsage: {
         "claude-opus-5": { ...used(1000, 1), cacheCreationEphemeral1hInputTokens: 40 },
-        // A dated name Claude Code reports beside the plain one: one model, one key.
         "claude-opus-5-20261001": { ...used(500, 0.25), canonicalModel: "claude-opus-5" },
         "claude-haiku-5-5": used(20, 0.25),
       },
@@ -242,14 +230,11 @@ describe("a session's ledger", () => {
   const turns = { "claude/claude-opus-5-5": spend(100, 0.1) };
 
   it("is the backend's where it files the turns as served and holds at least their tokens", () => {
-    // Claude Code's result: the turns' 5,150 tokens and a compaction's 40,000 the turns never saw.
     const backend = { "claude/claude-opus-5-5": spend(40_100, 0.3) };
     expect(sessionLedger(backend, turns, turns)).toEqual(backend);
   });
 
   it("bills the turns at the model that served them, and only the backend's excess at the key it filed", () => {
-    // pi-durable files every turn under the model asked for; the turns were served by another, and a
-    // retried attempt of 1,000 input tokens is in pi's ledger alone.
     const ledger = sessionLedger(
       { "openai-codex/gpt-6-luna": spend(1100, 0.12) },
       { "openai-codex/gpt-6-luna": spend(100, 0.1) },
@@ -377,7 +362,6 @@ describe("what a log holds billed", () => {
 
   it("gives each ask of one conversation its own share of the backend's total, and none where a read gave no total", () => {
     expect([reportedShare(5, 0), reportedShare(7, 5)]).toEqual([5, 2]);
-    // A read that gave no total voids its own ask and the next, which would take both asks' dollars.
     expect([reportedShare(null, 5), reportedShare(9, null)]).toEqual([null, null]);
     const asks = (second: number | null) => [
       event("exam.finished", { session: "x-1", billed: 4, reportedCost: reportedShare(5, 0) }),
@@ -414,7 +398,6 @@ describe("what a log holds billed", () => {
       event("build.started", { session: "b-1" }),
       event("solve.started", { solve: "p-1" }),
       event("solve.finished", { solve: "p-1", billed: 1 }),
-      // An Examiner session inside the Builder's span: in the span, not the session's own.
       event("exam.finished", { session: "x-1", billed: 4 }),
       event("build.finished", { session: "b-1", billed: 0.5 }),
       event("solve.started", { solve: "s-1", comparison: "b-1" }),

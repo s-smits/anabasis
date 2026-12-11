@@ -126,7 +126,6 @@ describe("a trace", () => {
     ]);
 
     const { calls } = solve;
-    // The duration is the host's clock, so only its shape is fixed.
     const listed = callList(calls).split("\n");
     expect(listed).toHaveLength(2);
     for (const [index, line] of listed.entries()) {

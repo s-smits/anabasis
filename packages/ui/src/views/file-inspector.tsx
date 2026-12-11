@@ -14,10 +14,6 @@ interface InspectorPayload {
   readonly bytes: number | null;
 }
 
-/** The read-only inspector's frame: its head, the way out by button or Escape, and the focus it
- *  takes and gives back; what it holds is `inspector.tsx`'s. The pane takes focus as it attaches
- *  and returns it as it detaches, through its ref, rather than in an effect, which StrictMode runs
- *  twice so the second run would take the pane for the origin. */
 export function FileInspector({
   label,
   path,
@@ -33,13 +29,9 @@ export function FileInspector({
   loading: boolean;
   error: string | null;
   onClose: () => void;
-  /** What the inspector shows above the payload, or in its place: a harness's file list, a diff, an
-   *  event, or the line that says the exam side holds it. */
   children?: ReactNode;
 }): React.JSX.Element {
   const origin = useRef<Element | null>(null);
-  // Stable, so the pane attaches once while it stays open, not on each render; at its detach the pane
-  // is still in the page, focused or holding focus.
   const pane = useCallback((element: HTMLElement) => {
     origin.current = document.activeElement;
     element.focus({ preventScroll: true });

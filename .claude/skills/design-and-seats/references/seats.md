@@ -35,25 +35,9 @@ discover and install real OSS domain engines into `.toolchain/`, which `stageToo
 
 ### Tools
 
-- **Examiner** (`src/examiner/write.ts`): standard coding tools in its home, `propose_tasks`,
-  `read_example`, `read_opening`, `read_reviews`, `retire_tasks`,
-  `finish`, and `try_answer`, which runs the checks against the Examiner's own answer (a pass on a
-  held-out task is logged as `task.feasible`). The host writes `metrics.json` into the home before
-  each session, with one `referenceTrace` per scored task. The Examiner has no tool that solves under
-  the reference harness: reference outcomes reach it only through comparisons and `metrics.json`.
-  Logs written before v0.14 may hold session-tagged `try_reference` solves; `countedSolves` still
-  excludes them from every fold. A drafting session exposes `draft_exam` in place of the task gate
-  (`src/examiner/shell.ts`). Where a dedicated tool only edits structured state the seat could keep
-  in a home file, prefer the file.
-- **Builder** (`src/builder/tools.ts`): standard coding tools (with network access to discover,
-  install, and wrap real OSS engines and reusable domain libraries under `harness/.toolchain/`,
-  guided by `HARNESS.md`), `practice`, `read_trace`, `read_opening`, `check_harness`, `wait`, and
-  `finish`, together with the campaign tools from `AGENTS.md` section 4 when running under the
-  campaign command.
-- **Solver**: the five tools listed in `AGENTS.md` section 3. The solver writes its answer to
-  `answer.json`, and calling `submit` with `malformed` flags the task instead.
-- **Auditor** (`src/audit/`): `probe_check`, `read_answer_file`, `read_check_program`, `read_task_file`, and
-  `record_ruling`; the pairwise judge casts `record_vote` (with `view_image`), and the draft audit
-  `record_draft_review`.
+- **Examiner** (`src/examiner/write.ts`): standard coding tools (`bash`, `read`, `write`) in its home (where the host writes `opening.md`, `metrics.json`, `reviews.json`, and `tasks/*.json`), plus `propose_tasks`, `retire_tasks`, `finish`, and `try_answer`, which runs the checks against the Examiner's own answer (a pass on a held-out task is logged as `task.feasible`). The Examiner has no tool that solves under the reference harness: reference outcomes reach it only through comparisons and `metrics.json`. Logs written before v0.14 may hold session-tagged `try_reference` solves; `countedSolves` still excludes them from every fold. A drafting session exposes `draft_exam` in place of the task gate (`src/examiner/shell.ts`). Where a dedicated tool only edits structured state the seat could keep in a home file, prefer the file.
+- **Builder** (`src/builder/tools.ts`): standard coding tools (with network access to discover, install, and wrap real OSS engines and reusable domain libraries under `harness/.toolchain/`, guided by `HARNESS.md`), `practice`, `read_trace`, `check_harness`, `wait`, and `finish`, together with the campaign tools from `AGENTS.md` section 4 when running under the campaign command; the current opening record lives in `opening.md`.
+- **Solver**: the five tools listed in `AGENTS.md` section 3 (`read`, `bash`, `edit`, `write`, `submit`). Plain-workspace contracts stage `INSTRUCTION.md` and task input files directly in `./`, and `submit` snapshots created, modified, and deleted deliverables (running `.toolchain/hooks/before_submit` when executable); legacy contracts with `answer_format` also read `answer.json`. Calling `submit` with `malformed` flags the task instead.
+- **Auditor** (`src/audit/`): standard coding tools (`bash`, `read`, `write`) over read-only `case/` and writable scratch `work/`, `verify_dir` (replaying mutations against the immutable check program), and `record_ruling`; the pairwise judge casts `record_vote` (with `view_image`), and the draft audit casts `record_draft_review`.
 
 Older campaign logs may still contain `diagnosis.*` events from a retired Diagnoser seat.

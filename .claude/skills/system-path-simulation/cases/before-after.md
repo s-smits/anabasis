@@ -19,7 +19,7 @@ Cut matching seeds with distinct names `sim-<what>-before` / `sim-<what>-after` 
 | Prompt & schema | `live-seat.ts prompt --tree <arm> --name sim-<what>-<arm> -- <cmd>` | Exact diff of system prompt, opening, tools, and schemas |
 | Blinded actor | `live-seat.ts actor --tree <arm> --name sim-<what>-<arm> -- <cmd>` | Paired blinded subagent roleplay + debrief ([actor-sim](actor-sim.md)) |
 | Decision & path | `harness-builder.ts --dry-run` and `bun run runs rehearse` | Decision row, readings, endings, event counts ([rehearsal](rehearsal.md)) |
-| Sandbox wall | `scripts/wall-probe.ts <before> <after>` | Commands whose exit/output changed |
+| Sandbox wall | `bun run test -- test/solve-sandbox.test.ts test/darwin-seatbelt.test.ts` (and `test/linux-bwrap.test.ts` on Linux) | `0` failures across Seatbelt and Linux Bubblewrap |
 | Cross-OS & verifier | `ANA_CHECK_HOST=<linux-runner> ANA_RUNNER_SPARE_HELD=1 bun test test/plain-workspace-and-hooks.test.ts test/verify.test.ts test/draft.test.ts test/review.test.ts test/judge.test.ts test/round.test.ts` | `0` failures across both macOS Seatbelt and Linux Bubblewrap |
 
 Ignore the host-code digest line when diffing readers (solve-path edits change `host` while keeping `sandbox` unchanged). Pre-register intended effect, null effect, strongest objection, and side-effect checks before running (`AGENTS.md` §8 rule 4); unmentioned shifts are findings and unchanged expected lines are `unreached`.

@@ -1,6 +1,3 @@
-// What a writing session hears of its campaign's past (`heard`): the last comparison the reference
-// stood in, from its side, then every task under the reference's outcome on it, with its turns,
-// measures and checks ruled at fault, then the promotion; at a wake, only what came since.
 import { beforeAll, describe, expect, it } from "bun:test";
 import { wakeMessage } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
@@ -397,8 +394,6 @@ describe("after a promotion", () => {
       ["old", "new"].map(fixture),
     );
     expect(unpromoted.promoted).toBeNull();
-    // A conversation that last heard before the promotion is told it at its wake, and one that
-    // heard after it is not told it again.
     const at = log.events.findIndex(({ kind }) => kind === "harness.promoted");
     const woken = taskHistory(log.events, ["old", "new"].map(fixture), at - 1);
     expect(woken.promoted).toContain("g-9");
@@ -458,7 +453,6 @@ describe("a wake", () => {
     const promotion = taskHistory(read(s.log), [fixture("run")]).promoted ?? "no promotion line";
     expect(first).toContain(promotion);
     expect(second).not.toContain(promotion);
-    // What the opening told stays out of the wake, and the next wake repeats nothing.
     expect(first).not.toContain("mixed (fixture)");
     expect(second).not.toContain("b-2");
     expect(second).not.toContain("run (fixture)");
@@ -550,7 +544,6 @@ describe("the largest family of a comparison the reference stood in", () => {
     const told = taskHistory(log.events, []).latestComparison;
     expect(told).toContain("scored 4 tasks");
     expect(told).toContain("Largest family: 3 tasks.");
-    // The exam holds four of that family and then five: a count over the exam would say so.
     log.hold(["later"], "wide");
     expect(taskHistory(log.events, []).latestComparison).toBe(told);
   });
@@ -576,7 +569,6 @@ describe("the author's answer to a task", () => {
     expect(block(told, "Passed every").closed).toContain(
       "measured 0.94, 0.94; the author's answer measured 0.95",
     );
-    // A task the reference answered in no solve has no measure of its own to set the author's beside.
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.latestComparison).toBe(
       "Latest reference comparison (c-1) scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Task outcomes: 1 unsolved by both arms; decided on validity (0), code items (1), and judged criteria (0), with 0 tied and 0 excluded pending review. Reference validity: 2/4 solves valid (50%; 1/2 tasks passed every attempt). Reference valid solves used median 6.5 turns. Reference code-item mean 0.94 (mean headroom 0.0105263).",

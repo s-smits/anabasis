@@ -1,11 +1,3 @@
-/**
- * The page's API: every `/api/*` request ends here with a JSON answer. Three refusals come before
- * any reading: a `Host` that is not a loopback name, so a page on another origin cannot reach the
- * server through a name it controls; a missing or wrong token, since on macOS a seat's shell can
- * reach loopback ports; and an `EXAM_ONLY` endpoint on a server without `--exam-side`. Nothing here
- * writes; a log is refolded only where its size or time changed (`logs.ts`), so a step that lands
- * is on the next poll.
- */
 import { API_PREFIX, EXAM_ONLY, PARAMETERS, TOKEN_HEADER } from "../models.ts";
 import type { AnswerOf, ApiError, Endpoint, Endpoints, Query, Refusal, Tier } from "../models.ts";
 import { campaignAnswer, campaignsAnswer, readAll } from "./campaigns.ts";
@@ -52,8 +44,6 @@ function json(status: number, body: AnswerOf<Endpoint> | ApiError): Response {
 
 const refusal = (refused: Refusal, error: string): Response => json(403, { error, refused });
 
-/** Whether a `Host` header names the loopback; one with none is refused, as every browser and
- *  HTTP/1.1 client sends one. */
 function loopbackHost(host: string | null): boolean {
   if (host === null) return false;
   const named = host.trim().toLowerCase();
@@ -61,7 +51,6 @@ function loopbackHost(host: string | null): boolean {
   return LOOPBACK.has(name);
 }
 
-/** The two tokens compared in a time that does not depend on where they first differ. */
 function sameToken(offered: string | null, token: string): boolean {
   if (offered === null || offered.length !== token.length) return false;
   let differs = 0;
@@ -73,8 +62,6 @@ function sameToken(offered: string | null, token: string): boolean {
 
 const isEndpoint = (name: string): name is Endpoint => Object.hasOwn(PARAMETERS, name);
 
-/** The 403 for an endpoint the exam tier alone answers, on a server in the default tier; null
- *  where the endpoint may answer. */
 function examSideRefusal(endpoint: Endpoint, tier: Tier): Response | null {
   if (tier === "exam" || !EXAM_ONLY.has(endpoint)) return null;
   return refusal(
@@ -94,8 +81,6 @@ function queryOf<Name extends Endpoint>(endpoint: Name, url: URL): Query<Name> {
     const value = url.searchParams.get(name);
     if (value !== null) query[name] = value;
   }
-  // Every required parameter of the endpoint was found above, and the optional ones are present
-  // only where the URL holds them: the query each handler is typed to take.
   return query;
 }
 
@@ -108,8 +93,6 @@ function answerOf<Name extends Endpoint>(
   return handler(reading, query);
 }
 
-/** Every `/api/*` request, answered. The list reads every log first (`readAll`), letting a request
- *  for one campaign in between its logs. */
 export async function handleApiRequest(options: ServerOptions, request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (!loopbackHost(request.headers.get("host"))) {

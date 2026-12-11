@@ -1,5 +1,3 @@
-// A rejection's standing has one reader, `rulingsOf`, so a comparison's `rejections` and practice's
-// `isExcludedRejection` cannot disagree over a finding with no ruling behind an earned one.
 import { describe, expect, it } from "bun:test";
 import { type ComparisonSpec, rejections } from "../src/campaign/comparison.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
@@ -66,8 +64,6 @@ describe("a rejection's standing", () => {
   });
 });
 
-// Rule 8: a person's label stands over the Referee's ruling, in practice's `isExcludedRejection` as in
-// the task table and the Examiner's view.
 describe("a labelled rejection's standing", () => {
   const settled = (session: string, labels: JsonObject): LogEvent => ({
     at,

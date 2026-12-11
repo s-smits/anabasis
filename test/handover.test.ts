@@ -1,5 +1,3 @@
-// A campaign has one reading: each step's handover, folded once from its log. The operator's view
-// prints it whole, and the Builder's opening message is the same rows through the Builder's filter.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
@@ -254,8 +252,6 @@ describe("a led Builder's lifetime and bill", () => {
     expect(steps(c, "builder")).toMatchObject([{ ...live, cut: true }]);
   });
 
-  // A reading's turns name its reader alone, so an open Builder is not billed every comparison's
-  // readings inside its window.
   it("bills an open led Builder the readings of its own practice, and a comparison's to the comparison", () => {
     const c = campaign();
     c.record("campaign.opened", { led: true });
@@ -271,8 +267,6 @@ describe("a led Builder's lifetime and bill", () => {
     expect(steps(c, "builder")).toMatchObject([{ id: "b-1", ended: null, billed: 2 }]);
   });
 
-  // An ended session is not billed everything in its span, which could make its steps sum past the
-  // campaign's bill.
   it("bills an ended led Builder its own turns and practice alone, and each dollar of the log to one step", () => {
     const c = campaign();
     c.record("campaign.opened", { led: true });
@@ -403,8 +397,6 @@ describe("practice repair histories", () => {
 });
 
 describe("the Builder's filter over that reading", () => {
-  // b-2 is told more than a digest, rather than finding by listing harness/ that b-1's crash had
-  // left it the starter.
   it("tells where the starting harness came from, and how the last Builder session ended", () => {
     const c = campaign();
     const none = formatSessionStart(campaignOf(c.events()), STARTER, "b-1");
@@ -439,8 +431,6 @@ describe("the Builder's filter over that reading", () => {
     expect(killed).toMatch(/\bbbbbbbbb\b.*\bb-1\b.*\bstopped when the run ended\b/su);
     expect(killed).toMatch(/\bonly its notes and harness above remain\b/u);
     expect(killed).not.toContain("Starter Built Harness");
-    // A crashed ending names the harness its tree held past its last checkpoint (`latestBuilt`), so b-2
-    // is not told its checkpoint came from no session.
     const crash = campaign();
     crash.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
     crash.record("build.checkpoint", { session: "b-1", harness: HA });
@@ -585,8 +575,6 @@ describe("the Builder's filter over that reading", () => {
 
   it("tells a report that also scored the bill by the tally its step was read on", () => {
     const c = campaign();
-    // Three tasks won with the bill tie without it, as an older report stored them, so the line says 1
-    // won and 3 tied.
     const billed = tallied("no-step", 4, 0);
     const scored = { wins: 4, losses: 0, ties: 0, p: 0.0625, unsolved: 0, differences: [700, 100, 100, 100] };
     c.compared("g-1", { old: HA, fresh: HB }, { ...billed, scored: { ...scored, unbilled: [600, 0, 0, 0] } });
@@ -595,8 +583,6 @@ describe("the Builder's filter over that reading", () => {
     expect(told).not.toContain("bill");
   });
 
-  // After a no-step of 18 won and 5 lost held by one validity loss, a Builder told the tally alone
-  // would practise on, though no practice task could be the one it lost.
   it.each([
     ["fail", "Validity differed on 1 of the 2 tasks"],
     ["pass", "Validity differed on none of the 2 tasks"],

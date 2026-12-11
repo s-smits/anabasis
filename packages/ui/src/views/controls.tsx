@@ -5,8 +5,6 @@ export function Filters({ children }: { children: ReactNode }): React.JSX.Elemen
   return <div className="ana-filters">{children}</div>;
 }
 
-/** The page's one search box, in a filter row, over a harness's files and in the campaign picker;
- *  `input` passes a ref, keys and the ARIA a combobox's box needs. */
 export function Search({
   value,
   onChange,

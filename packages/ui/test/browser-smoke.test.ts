@@ -1,9 +1,3 @@
-/**
- * Two smoke tests of what only a drawn page shows (`browser.ts`): in the default tier no pane,
- * move, solve or task shows or receives anything of the exam side (`MARKERS`) and the page reports
- * no error; on an upright phone every pane fits the width and breaks no WCAG 2.2 AA rule axe
- * checks.
- */
 import { afterAll, beforeAll, test } from "bun:test";
 import type { Browser, Page } from "@playwright/test";
 import { PANES } from "../src/route.ts";
@@ -32,7 +26,6 @@ afterAll(async () => {
   await served.stop();
 });
 
-/** The page at `query` within the fixture's main campaign, once it has drawn, and its text. */
 async function shown(page: Page, query: string): Promise<string> {
   await page.goto(served.url(`campaign=${encodeURIComponent(served.fixture.key)}&${query}`));
   await expect.poll(() => drawn(page)).toBe("settled");
@@ -62,8 +55,6 @@ test("in the default tier shows and receives nothing of the exam side on any pan
   const texts: string[] = [];
   for (const query of queries) texts.push(await shown(page, query));
   expect(read.length).toBeGreaterThan(queries.length);
-  // The nearest hostile case: the pages drew the fixture's solves rather than an empty shell, and every
-  // marker is one the exam tier answers with (`readings.test.ts`).
   const pages = texts.join("\n");
   expect([fixture.practiceSolve, fixture.heldOutSolve].filter((solve) => !pages.includes(solve))).toEqual([]);
   for (const marker of Object.values(MARKERS)) {

@@ -1,6 +1,3 @@
-// Behavioural, boundary, and seeded property-based tests for checker acceptance
-// (`src/kernel/acceptance.ts`): control tallies, instruments and admission, do-nothing schemas,
-// cross-example and hidden-value probes (`probeReading`), and frozen checker departure.
 import { describe, expect, it } from "bun:test";
 import {
   AUTHOR,
@@ -135,7 +132,6 @@ describe("control tallies, faults, and instruments", () => {
       reading({ tasks: [ROOF], controls: [{ taskId: "ghost-1", answer: { mass: 5 }, refusedBy: null }] }),
     ).rejects.toThrow("ghost-1, which the pack holds no task for");
 
-    // Wrong label, flaky verdict, and accidental refusal without a naming reject control.
     let calls = 0;
     const flaky: Verifier = async (task, answer) => {
       if (asRecord(answer)?.flaky === true) {
@@ -172,8 +168,6 @@ describe("control tallies, faults, and instruments", () => {
     });
     expect(once.faults.some((f) => f.includes("mass has refused no reject control"))).toBe(true);
 
-    // Missing tool and unrun check: a faulty check is named missing and `could not run`, never `refused
-    // nothing` or `let nothing pass`.
     const crashing: Verifier = async (_task, answer) =>
       asRecord(answer)?.mass === 5
         ? { kind: "faulty", check: "mass", reason: "segfault" }
@@ -324,7 +318,6 @@ describe("control tallies, faults, and instruments", () => {
       matching(/style.*--admit-judge/u),
     ]);
 
-    // Host-forwarded objectiveTools stay author-decided while still faulting when missing; pack-installed engines clear authoredFaults.
     const pyObj: Brief = { ...measured, objectiveTools: ["python3"] };
     const pyHost = await reading({
       ...sound,
@@ -427,7 +420,6 @@ describe("do-nothing answer and schema synthesis", () => {
     ]);
     expect(await idleFaults(async () => ({ kind: "fail", blocking: ["mass"] }))).toEqual([]);
 
-    // Unformed schema emits a note, not a do-nothing fault.
     const unformed = await readUnder(massField({ type: "string", pattern: "^[0-9]+$" }));
     expect(unformed.rejected).toEqual([]);
     expect(unformed.faults.filter((f) => f.startsWith("Minimal schema-valid"))).toEqual([]);
@@ -450,7 +442,6 @@ describe("do-nothing answer and schema synthesis", () => {
       expect((await readUnder(schema)).idle).toEqual(expected);
     }
 
-    // Escaped local `$ref` paths, shared sibling refs, recursive local cycle, and non-local `$id` self-ref.
     const cites = { type: "array", items: { type: "string" } };
     for (const $ref of ["#/$defs/ci~1tes~0", "#/$defs/choices/anyOf/0"]) {
       const referred = await readUnder({
@@ -673,7 +664,6 @@ describe("flat and binary rubric items", () => {
         width: 2,
       });
     const hiddens = IDS.map((h) => ({ h }));
-    // Accuracy 0 against 0.01 moves the weighted objective by under the floor, so hidden values read as blind.
     const rows: readonly [readonly [number, number], string[]][] = [
       [[0.2, 0.9], ["note flat flat-item"]],
       [
@@ -973,7 +963,6 @@ describe("seeded property invariants", () => {
     const rng = prng(20_261_123);
     const families = ["alpha", "beta", "gamma"] as const;
 
-    // 1. Check-tally conservation across 30 random briefs, tasks and controls.
     for (let trial = 0; trial < 30; trial += 1) {
       const checkCount = 1 + rng.int(4);
       const truthChecks: Brief["truthChecks"] = Array.from({ length: checkCount }, (_, i) => ({
@@ -1048,7 +1037,6 @@ describe("seeded property invariants", () => {
         prev = now;
       }
 
-      // Permutation symmetry, on the first 15 trials.
       if (trial < 15) {
         const perm = await reading({
           brief: randBrief,
@@ -1062,7 +1050,6 @@ describe("seeded property invariants", () => {
       }
     }
 
-    // 2. doNothingAnswer termination across 30 random schemas, some with a self-cycle in `$defs`.
     const genSchema = (depth: number): JsonObject => {
       if (depth <= 0) {
         return rng.pick<JsonObject>([

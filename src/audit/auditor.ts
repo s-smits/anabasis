@@ -129,8 +129,9 @@ function hostRuling(verdict: LoggedVerdict, replay: VerifyResult | null): AuditF
       );
 }
 
+const NO_RULING = "the Referee recorded no ruling";
 const isDirectFinding = (data: LogEvent["data"]): boolean =>
-  !isString(data.reusedFrom) && data.walled !== true && !isString(data.error);
+  !isString(data.reusedFrom) && data.walled !== true && !isString(data.error) && data.reason !== NO_RULING;
 
 function afterCheckerRead(events: readonly LogEvent[]) {
   const since = events.findLastIndex(({ kind }) => kind === "checker.read");
@@ -439,6 +440,7 @@ function rulingTool(given: {
 
 export async function runAuditSession(given: {
   readonly id: string;
+  readonly cacheSessionId?: string | undefined;
   readonly reader: AuditorConfig;
   readonly system: string;
   readonly opening: string;
@@ -455,6 +457,7 @@ export async function runAuditSession(given: {
 }) {
   const {
     id,
+    cacheSessionId,
     reader,
     system,
     opening,
@@ -470,6 +473,7 @@ export async function runAuditSession(given: {
     onRetry,
   } = given;
   const totals: Spent[] = [];
+  let billedWaits = 0;
   for (;;) {
     const wallSeconds = reader.wallSeconds ?? defaultSeconds;
     const began = performance.now();
@@ -481,6 +485,7 @@ export async function runAuditSession(given: {
       ...keyIfDefined("cwd", cwd),
       ...keyIfDefined("home", home),
       ...keyIfDefined("env", env),
+      ...keyIfDefined("cacheSessionId", cacheSessionId),
       id,
       model: reader.model,
       effort: reader.effort,
@@ -508,7 +513,7 @@ export async function runAuditSession(given: {
     if (
       error === null ||
       over() ||
-      spent.billed > 0 ||
+      (spent.billed > 0 && billedWaits >= 1) ||
       !(await waitOut(log, error, undefined, new Date(), reader.kill)) ||
       reader.kill?.aborted === true
     ) {
@@ -520,6 +525,7 @@ export async function runAuditSession(given: {
         ...sumSpent(totals),
       };
     }
+    if (spent.billed > 0) billedWaits += 1;
     onRetry?.();
   }
 }
@@ -654,7 +660,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
       check: null,
       rule: null,
       field: null,
-      reason: "the Referee recorded no ruling",
+      reason: NO_RULING,
       probes: [],
     };
   append(fail.log, "referee.finding", {

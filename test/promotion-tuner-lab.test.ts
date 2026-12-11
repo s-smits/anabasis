@@ -8,7 +8,7 @@ import {
   TODAY,
 } from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, type Solve, type Task } from "#skills/promotion-tuner/scripts/record.ts";
-import { differenceOf, wilcoxonP } from "../src/kernel/compare.ts";
+import { differenceOf, TIE_BREAK_STEP, wilcoxonP } from "../src/kernel/compare.ts";
 
 const LEVEL = 0.02;
 const solve = (billed: number, measure: number | null = null, valid = true): Solve => ({
@@ -156,6 +156,10 @@ describe("knobs at today's values", () => {
     ];
     expect([off.score(scaleAttack), tiebreak.score(scaleAttack)]).toEqual([-100, -100]);
     expect(weighted.score(scaleAttack)).toBeGreaterThan(-100);
-    expect([off.score(codeTied), tiebreak.score(codeTied), weighted.score(codeTied)]).toEqual([0, 10, 75]);
+    expect([off.score(codeTied), tiebreak.score(codeTied), weighted.score(codeTied)]).toEqual([
+      0,
+      Math.round(TIE_BREAK_STEP * 1000),
+      75,
+    ]);
   });
 });

@@ -6,6 +6,7 @@ import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
   decidedBy,
+  differenceOf,
   informative,
   JUDGE_STEP,
   judgeIn,
@@ -280,6 +281,16 @@ describe("referee.pair extract telemetry", () => {
     expect(needsTieBreak(multiCodeTie)).toBe(true);
     expect(pointsOf(multiCodeTie).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
     expect(decidedBy(multiCodeTie)).toBe("judge");
+    const smallestCodeWin: Paired = {
+      task: "t-smallest-code",
+      old: [true, true],
+      fresh: [true, true],
+      objective: { direction: "higher", scale: "unit", old: [0.5, 0.5], fresh: [0.51, 0.5] },
+      judged: { weights, votes: [] },
+    };
+    expect(Math.abs(pointsOf(multiCodeTie).objective)).toBeLessThan(
+      Math.abs(pointsOf(smallestCodeWin).objective),
+    );
 
     const floatResidueTie: Paired = {
       task: "t-float-tie",
@@ -306,5 +317,26 @@ describe("referee.pair extract telemetry", () => {
       },
     };
     expect(pointsOf(legacyStep).objective).toBeCloseTo(JUDGE_STEP * 1000, 9);
+
+    const fourSolveSingleValid: Paired = {
+      task: "t-4s-1v",
+      old: [true, false, false, false],
+      fresh: [true, false, false, false],
+      objective: {
+        direction: "higher",
+        scale: "unit",
+        old: [0.5, null, null, null],
+        fresh: [0.5, null, null, null],
+      },
+      judged: { weights, votes: [{ fresh: 0, old: 0, judge: 1, holistic: 1 }] },
+    };
+    const fourSolveFlipped: Paired = {
+      ...fourSolveSingleValid,
+      judged: { weights, votes: [{ fresh: 0, old: 0, judge: -1, holistic: -1 }] },
+    };
+    expect(needsTieBreak(fourSolveSingleValid)).toBe(true);
+    expect(differenceOf(fourSolveSingleValid)).toBe(1);
+    expect(differenceOf(fourSolveFlipped)).toBe(-1);
+    expect(decidedBy(fourSolveSingleValid)).toBe("judge");
   });
 });

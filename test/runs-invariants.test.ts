@@ -486,5 +486,37 @@ describe("firstComparisonDelay", () => {
     const fromChecker = firstComparisonDelay(lateChecker);
     expect(fromChecker?.long).toBe(false);
     expect(fromChecker?.hours).toBeCloseTo(60 / 60, 2);
+
+    const duringOpenExam = [
+      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
+      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(2), kind: "contract.frozen" as const, data: {} },
+      { at: at(3), kind: "exam.started" as const, data: { session: "x-1" } },
+      ...Array.from({ length: 15 }, (_, index) => {
+        const version = `x-${String(index)}`;
+        return [
+          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
+          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+        ];
+      }).flat(),
+      { at: at(90), kind: "exam.finished" as const, data: { session: "x-1" } },
+      { at: at(175), kind: "build.call" as const, data: { tool: "compare", ms: 40 * 60_000 } },
+      { at: at(180), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const examWait = firstComparisonDelay(duringOpenExam);
+    expect(examWait?.long).toBe(false);
+    expect(examWait?.hours).toBeCloseTo(90 / 60, 2);
+    expect(examWait?.summary).toContain("0.67 h inside Builder waits");
+
+    const stillExamining = duringOpenExam.slice(0, -3);
+    expect(firstComparisonDelay(stillExamining)).toBeNull();
+
+    const crashedExam = [
+      ...stillExamining,
+      { at: at(200), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const crashedDelay = firstComparisonDelay(crashedExam);
+    expect(crashedDelay?.long).toBe(true);
+    expect(crashedDelay?.hours).toBeGreaterThan(2.5);
   });
 });

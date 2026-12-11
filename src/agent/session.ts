@@ -24,7 +24,7 @@ import {
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { servedByAntigravity } from "./backends/antigravity-auth.ts";
 import { antigravityOptionsOf, runAntigravitySeat } from "./backends/antigravity.ts";
-import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow } from "./backends/claude.ts";
+import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow, servedByClaude } from "./backends/claude.ts";
 import { retryPolicy } from "./backends/models.ts";
 import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
 import { append } from "../kernel/log.ts";
@@ -47,6 +47,7 @@ export interface AgentSpec {
   readonly home?: string;
   readonly cwd?: string;
   readonly id: string;
+  readonly cacheSessionId?: string | undefined;
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
   readonly system: string;
@@ -160,6 +161,9 @@ function steerSender(
   };
 }
 
+const providerSessionId = (spec: AgentSpec): string =>
+  servedByClaude(spec.model.provider) ? spec.id : (spec.cacheSessionId ?? spec.id);
+
 export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
   if (servedByAntigravity(spec.model.provider)) return runAntigravity(spec);
   const home = spec.home ?? hostScratch("claude-cli-agent-");
@@ -228,7 +232,7 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
     const conversation = await harness.root(BACKGROUND_CONTEXT, {
       agent: { model: { provider: spec.model.provider, modelId: spec.model.id }, thinkingLevel: spec.effort },
       init: async (tx, id) => {
-        (await tx.doc(ProviderDoc, id)).sessionId = spec.id;
+        (await tx.doc(ProviderDoc, id)).sessionId = providerSessionId(spec);
       },
     });
     sendSteer = steerSender(async (content) => {
@@ -254,6 +258,7 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
     done.abort();
     usage = (await harness?.usage(BACKGROUND_CONTEXT).catch(() => null)) ?? null;
     await harness?.close(BACKGROUND_CONTEXT).catch(frame.fail);
+    frame.flushRetried();
     shutdown.removeEventListener("abort", wakeOnStop);
   }
   let ledger: Awaited<ReturnType<typeof claudeLedger>>;
@@ -319,6 +324,7 @@ function sessionHooks(
   const tools = toolHooks(spec, sink);
   const retry = retryPolicy(spec.model.provider);
   const retried: string[] = [];
+  let lastRetried: AssistantMessage | null = null;
   let thrown: string | null = null;
   const frame = {
     get thrown(): string | null {
@@ -360,6 +366,14 @@ function sessionHooks(
     before,
     steer: (text: string, refused: boolean) => sink?.steer(text, refused),
     committed: tools.committed,
+    flushRetried: () => {
+      if (lastRetried === null || retried.length === 0) return;
+      lastRetried.usage.cost = { ...lastRetried.usage.cost, total: meter.turn(lastRetried) };
+      spec.turns.push(lastRetried);
+      sink?.turn(lastRetried, retried);
+      lastRetried = null;
+      retried.length = 0;
+    },
     hooks: [
       hook(GenerationTask, {
         beforeRequest: before,
@@ -374,6 +388,7 @@ function sessionHooks(
               retry.enabled &&
               attempt <= retry.maxRetries
             ) {
+              lastRetried = message;
               retried.push(message.errorMessage ?? "provider failure");
               return;
             }
@@ -384,6 +399,7 @@ function sessionHooks(
             if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
               spec.onCompact?.();
             }
+            lastRetried = null;
             retried.length = 0;
             spec.onTurn?.(message);
             if (message.stopReason === "error" && over()) await fence(context);

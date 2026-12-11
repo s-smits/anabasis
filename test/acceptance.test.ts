@@ -772,7 +772,7 @@ describe("flat and binary rubric items", () => {
     const rejectedBase = await baselineRead("invalid");
     expect(rejectedBase.faults).toEqual([matching(/^Baseline control for ex-001 failed/u)]);
 
-    const hiddenThrow = await readChecker({
+    const hiddenThrowBase = {
       brief: { correctnessContract: "check-program/v1", truthChecks: [OK_CHECK] },
       contract: {
         answerFormat: { type: "object", required: ["v"], properties: { v: { type: "number" } } },
@@ -780,30 +780,57 @@ describe("flat and binary rubric items", () => {
         rules: [],
         scope: "",
       },
-      verify: async (task, answer) => {
-        if (asRecord(answer)?.v !== idOf(task)) return { kind: "fail", blocking: ["ok"] };
+      verify: async (task: Task, answer: JsonValue | undefined) => {
+        if (asRecord(answer)?.v !== idOf(task)) return { kind: "fail" as const, blocking: ["ok"] };
         if (asRecord(task.hidden)?.k !== idOf(task)) {
-          return { kind: "faulty", check: "ok", reason: "missing hidden.calibration" };
+          return { kind: "faulty" as const, check: "ok", reason: "missing hidden.calibration" };
         }
-        return { kind: "pass" };
+        return { kind: "pass" as const };
       },
-      tasks: IDS.map((id) => ({
-        taskId: `ex-00${String(id)}`,
-        family: "f",
-        publicInput: { id },
-        hidden: { k: id },
-      })),
       controls: [
         ...IDS.map((id) => ({ taskId: `ex-00${String(id)}`, answer: { v: id }, refusedBy: null })),
         { taskId: "ex-001", answer: { v: 0 }, refusedBy: "ok" },
       ],
       found: () => true,
       width: 2,
+    };
+    const diffSchemaThrow = await readChecker({
+      ...hiddenThrowBase,
+      tasks: IDS.map((id) => ({
+        taskId: `ex-00${String(id)}`,
+        family: "f",
+        publicInput: { id },
+        hidden: { [`k${String(id)}`]: id },
+      })),
+      verify: async (task, answer) => {
+        if (asRecord(answer)?.v !== idOf(task)) {
+          return { kind: "fail" as const, blocking: ["ok"], details: {} };
+        }
+        if (asRecord(task.hidden)?.[`k${String(idOf(task))}`] !== idOf(task)) {
+          return { kind: "faulty" as const, check: "ok", reason: "missing hidden.calibration" };
+        }
+        return { kind: "pass" as const };
+      },
     });
-    expect(hiddenThrow.faults).toEqual([]);
-    expect(hiddenThrow.notes).toEqual([
+    expect(diffSchemaThrow.faults).toEqual([]);
+    expect(diffSchemaThrow.notes).toEqual([
       matching(/^\[probe-faulty:hidden-swap:ok\] .*hidden-swap probe \(missing hidden\.calibration\)/u),
     ]);
+    const sameSchemaThrow = await readChecker({
+      ...hiddenThrowBase,
+      tasks: IDS.map((id) => ({
+        taskId: `ex-00${String(id)}`,
+        family: "f",
+        publicInput: { id },
+        hidden: { k: id },
+      })),
+    });
+    expect(sameSchemaThrow.faults).toEqual([
+      matching(
+        /^\[probe-faulty:hidden-swap:ok\] .*hidden-swap probe \(missing hidden\.calibration\).*worst-case score.*falling back by position/u,
+      ),
+    ]);
+    expect(sameSchemaThrow.notes).toEqual([]);
   });
 });
 

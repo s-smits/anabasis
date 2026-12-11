@@ -3,7 +3,7 @@ import type { AgentTool } from "../agent/session.ts";
 import { callPrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { type LogEvent, read } from "../kernel/log.ts";
-import { practiceRan } from "../kernel/solves.ts";
+import { ended, practiceRan } from "../kernel/solves.ts";
 import { traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
@@ -29,7 +29,7 @@ import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { formatKeys, readHarnessFiles } from "../harness/files.ts";
+import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
 import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
@@ -222,7 +222,7 @@ async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Pr
 }
 
 function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): string[] {
-  const guideRefs = files.keptHostRefNames.filter((name) => name !== "submit");
+  const guideRefs = files.keptHostRefNames;
   return [
     ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
     ...files.campaignRefFiles.map((file) => `.toolchain/${file}`),
@@ -276,7 +276,9 @@ function programUsageLine(
   programs: readonly string[],
 ): string[] {
   if (programs.length === 0) return [];
-  const ran = practiceRan(events).filter(({ under }) => under.harness !== reference);
+  const ran = ended(practiceRan(events)).filter(
+    ({ under, ending }) => under.harness !== reference && ending?.outcome !== "non-result",
+  );
   if (ran.length === 0) return [];
   const runs = ran.map(({ id, under }) => {
     const { calls } = traceOf(events, "solve", id);
@@ -340,9 +342,11 @@ function hookLine(
   hook: string | null,
 ): string[] {
   if (hook === null) return [];
-  const ran = practiceRan(events).filter(
-    ({ under }) =>
-      under.harness !== reference && beforeSubmitHook(join(states, under.harness, TOOL_TREE_DIR)) !== null,
+  const ran = ended(practiceRan(events)).filter(
+    ({ under, ending }) =>
+      under.harness !== reference &&
+      ending?.outcome !== "non-result" &&
+      beforeSubmitHook(join(states, under.harness, TOOL_TREE_DIR)) !== null,
   );
   if (ran.length === 0) return ["Hooks: before_submit."];
   const nudged = ran.filter(({ id }) =>
@@ -351,6 +355,33 @@ function hookLine(
     ),
   ).length;
   return [`Hooks: before_submit (${String(nudged)}/${String(ran.length)} nudged in practice).`];
+}
+
+function practiceLeakNotes(
+  written: readonly { readonly path: string; readonly text: string }[],
+  tasks: readonly { readonly task: PublicTask }[],
+): string[] {
+  if (tasks.length < 2 || written.length === 0) return [];
+  const entries = written.map(({ path, text: body }) => [path, body] as const);
+  const targets = tasks.map(({ task }, index) => ({
+    version: task.taskId || `p-${String(index)}`,
+    taskId: task.taskId || null,
+    family: task.family || null,
+    publicInput: task.publicInput,
+  }));
+  const hits = (scanTaskLeaks([{ digest: "current", entries }], targets).scanned[0]?.hits ?? []).filter(
+    ({ kind, tasks: matched }) =>
+      kind === "phrase" ||
+      (kind === "public" && matched.length < tasks.length && (tasks.length > 4 || matched.length === 1)),
+  );
+  if (hits.length === 0) return [];
+  const shown = hits
+    .slice(0, 4)
+    .map(({ path, line, tasks: matched }) => `${path}:${String(line)} (${matched.join(",")})`);
+  const extra = hits.length > 4 ? `, +${String(hits.length - 4)} more` : "";
+  return [
+    `Practice-task literals in harness (${plural(hits.length, "hit")}: ${shown.join("; ")}${extra}): generalise instead of hardcoding practice schemas or phrasing.`,
+  ];
 }
 
 function checkSummary(
@@ -370,6 +401,7 @@ function checkSummary(
     ...(info.brokenLinks > 0 ? [plural(info.brokenLinks, "broken link")] : []),
   ];
   const mentions = namedTaskIds(info.written, bench.tasks);
+  const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
   const guideLines = info.size?.guide ?? 0;
   return [
@@ -385,15 +417,21 @@ function checkSummary(
     ...(runtime.bins.length === 0 ? [] : [`Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`]),
     ...formatForeign(harness.toolTree),
     ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
+    ...(info.unvendoredFetchers.length > 0
+      ? [
+          `Unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with or pip install at solve time.`,
+        ]
+      : []),
     ...(info.coupledBins.length > 0
       ? [
-          `Programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+          `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
         ]
       : []),
     ...(ties.length > 0
       ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
       : []),
     ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
+    ...leaks,
   ].join("\n");
 }
 

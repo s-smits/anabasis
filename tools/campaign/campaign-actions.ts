@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
-import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
+import { harnessNow, seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
@@ -19,7 +19,7 @@ import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
 import { promoted as lastPromoted, maxStalledRoundsOf, poolOf } from "#src/kernel/reports.ts";
-import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.ts";
+import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -414,16 +414,30 @@ async function topUpForCompare(
   }
 }
 
-function practiceWaitNotice(before: readonly LogEvent[], after: readonly LogEvent[]): string | null {
-  const drained = practiceRan(after).length - practiceRan(before).length;
+function practiceWaitNotice(
+  before: readonly LogEvent[],
+  after: readonly LogEvent[],
+  currentDigest?: string | null,
+): string | null {
+  const afterDone = endedSolves(practiceRan(after));
+  const drained = afterDone.length - endedSolves(practiceRan(before)).length;
   const releasedAfter = taskSets(after).released.length;
   const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
   if (drained <= 0 && newTasks <= 0) return null;
+  const untried =
+    drained > 0 &&
+    isString(currentDigest) &&
+    currentDigest !== "" &&
+    !afterDone.some(
+      ({ under, ending }) => under.harness === currentDigest && ending?.outcome !== "non-result",
+    )
+      ? " Current harness/ bytes have 0 practice solves; practise them before calling compare again."
+      : "";
   if (drained > 0 && newTasks > 0) {
-    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited. Review them or call compare again to measure harness/ as it stands.`;
+    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited.${untried} Review them or call compare again to measure harness/ as it stands.`;
   }
   if (drained > 0) {
-    return "In-flight practice solves finished while compare waited. Review their results or call compare again to measure harness/ as it stands.";
+    return `In-flight practice solves finished while compare waited.${untried} Review their results or call compare again to measure harness/ as it stands.`;
   }
   return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
 }
@@ -550,7 +564,14 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    const waitingNotice = practiceWaitNotice(beforeCompare, turn.events);
+    const drainedPractice =
+      endedSolves(practiceRan(turn.events)).length > endedSolves(practiceRan(beforeCompare)).length;
+    const nowDigest = drainedPractice ? await harnessNow(bench) : null;
+    const waitingNotice = practiceWaitNotice(
+      beforeCompare,
+      turn.events,
+      nowDigest instanceof Error ? null : nowDigest,
+    );
     if (waitingNotice !== null) return text(waitingNotice);
     if (pendingSignals(turn.events).some(({ kind }) => kind === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");

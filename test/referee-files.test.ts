@@ -447,6 +447,7 @@ describe("ruling reuse", () => {
     const cidSup = reg(conditionOf("v-reuse-sup", "h-1"));
     const cidReaudit = reg(conditionOf("v-reuse-reaudit", "h-1"));
     const cidDual = reg(conditionOf("v-reuse-dual", "h-1"));
+    const cidExhausted = reg(conditionOf("v-reuse-exhausted", "h-1"));
     const recordSolve = (
       solve: string,
       comparison: string | undefined,
@@ -515,6 +516,15 @@ describe("ruling reuse", () => {
     });
     recordSolve("b-3", "g-d3", ["span"], cidDual);
 
+    recordSolve("s-exhausted", "g-exh", ["span"], cidExhausted);
+    found("s-exhausted", {
+      ruling: "unclear",
+      reason: "the Referee recorded no ruling",
+      walled: false,
+      probes: [],
+    });
+    recordSolve("s-after-exhausted", "g-exh", ["span"], cidExhausted);
+
     let llmCalls = 0;
     const faux = fauxProvider({
       models: [
@@ -526,7 +536,7 @@ describe("ruling reuse", () => {
       ],
     });
     faux.setResponses(
-      Array.from({ length: 12 }, () => () => {
+      Array.from({ length: 13 }, () => () => {
         llmCalls += 1;
         return ruling({ ruling: "unclear", reason: "Fresh session.", probes: [] });
       }),
@@ -569,16 +579,17 @@ describe("ruling reuse", () => {
       ["s-after-walled", ["span"]],
       ["s-after-sup", ["span"]],
       ["b-3", ["span"]],
+      ["s-after-exhausted", ["span"]],
     ] as const) {
       expect((await run(solve, blk)).ruling).toBe("unclear");
     }
-    expect(llmCalls).toBe(9);
+    expect(llmCalls).toBe(10);
     recordSolve("s-3b", "g-2", ["rows"]);
     expect(await run("s-3b", ["rows"])).toMatchObject({ ruling: "unclear", check: null });
-    expect(llmCalls).toBe(9);
+    expect(llmCalls).toBe(10);
     recordSolve("s-3c", "g-1", ["rows", "span"]);
     expect(await run("s-3c", ["rows", "span"])).toMatchObject({ ruling: "unclear", check: null });
-    expect(llmCalls).toBe(10);
+    expect(llmCalls).toBe(11);
     recordSolve("s-rows-def", "g-1", ["rows"]);
     append(log, "referee.finding", {
       solve: "s-rows-def",
@@ -590,7 +601,7 @@ describe("ruling reuse", () => {
     });
     recordSolve("s-3d", "g-1", ["rows", "span"]);
     expect(await run("s-3d", ["rows", "span"])).toMatchObject({ ruling: "check-defect", probes: [] });
-    expect(llmCalls).toBe(10);
+    expect(llmCalls).toBe(11);
 
     append(log, "comparison.reported", {
       session: "g-2",
@@ -598,12 +609,12 @@ describe("ruling reuse", () => {
     });
     recordSolve("s-after-reused-settled", "g-3", ["span"]);
     expect((await run("s-after-reused-settled", ["span"])).ruling).toBe("unclear");
-    expect(llmCalls).toBe(11);
+    expect(llmCalls).toBe(12);
 
     append(log, "checker.read", { checks: "reloaded" });
     recordSolve("c-after-reload", "g-re3", ["span"], cidReaudit);
     expect((await run("c-after-reload", ["span"])).ruling).toBe("unclear");
-    expect(llmCalls).toBe(12);
+    expect(llmCalls).toBe(13);
 
     const events = read(log);
     const reusedRow = events.find(({ kind, data }) => kind === "referee.finding" && data.solve === "s-2");

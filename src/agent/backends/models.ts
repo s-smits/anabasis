@@ -152,51 +152,91 @@ function codexResponseResetAt(headers: Readonly<Record<string, string>>): number
 
 function codexStream(
   model: Model<Api>,
-  start: (hooks: Pick<StreamOptions, "onProviderStreamEvent" | "onResponse">) => AssistantMessageEventStream,
+  start: (
+    hooks: Pick<StreamOptions, "onProviderStreamEvent" | "onResponse" | "signal">,
+  ) => AssistantMessageEventStream,
   request: StreamOptions | undefined,
 ): AssistantMessageEventStream {
-  return lazyStream(model, async () => {
-    let responseModel: string | undefined;
-    let resetsAt: number | undefined;
-    const stream = start({
-      onResponse: async (response, asked) => {
-        resetsAt = response.status === 429 ? (codexResponseResetAt(response.headers) ?? resetsAt) : undefined;
-        await request?.onResponse?.(response, asked);
-      },
-      onProviderStreamEvent: async (event, asked) => {
-        const data = asRecord(event);
-        if (
-          isString(data?.type) &&
-          ["response.done", "response.completed", "response.incomplete", "response.failed"].includes(
-            data.type,
-          )
-        ) {
-          const served = asRecord(data.response)?.model;
-          responseModel = isString(served) ? served : undefined;
-        }
-        resetsAt = codexEventResetAt(data) ?? resetsAt;
-        await request?.onProviderStreamEvent?.(event, asked);
-      },
-    });
-    return {
-      async *[Symbol.asyncIterator]() {
-        for await (const event of stream) {
-          const turn =
-            event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
-          if (turn !== undefined && responseModel !== undefined) turn.responseModel = responseModel;
+  const timeoutMs = request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS;
+  const outerTimeoutMs =
+    timeoutMs > 0 ? timeoutMs + Math.min(30_000, Math.max(10, Math.round(timeoutMs * 0.1))) : 0;
+  return lazyStream(
+    model,
+    async () => {
+      let responseModel: string | undefined;
+      let resetsAt: number | undefined;
+      const idle = new AbortController();
+      const signal =
+        request?.signal === undefined ? idle.signal : AbortSignal.any([request.signal, idle.signal]);
+      const stream = start({
+        signal,
+        onResponse: async (response, asked) => {
+          resetsAt =
+            response.status === 429 ? (codexResponseResetAt(response.headers) ?? resetsAt) : undefined;
+          await request?.onResponse?.(response, asked);
+        },
+        onProviderStreamEvent: async (event, asked) => {
+          const data = asRecord(event);
           if (
-            event.type === "error" &&
-            resetsAt !== undefined &&
-            turn?.errorMessage !== undefined &&
-            resetOf(turn.errorMessage, new Date()) === null
+            isString(data?.type) &&
+            ["response.done", "response.completed", "response.incomplete", "response.failed"].includes(
+              data.type,
+            )
           ) {
-            turn.errorMessage = `${turn.errorMessage} (limit reached|${String(resetsAt)})`;
+            const served = asRecord(data.response)?.model;
+            responseModel = isString(served) ? served : undefined;
           }
-          yield event;
-        }
-      },
-    };
-  });
+          resetsAt = codexEventResetAt(data) ?? resetsAt;
+          await request?.onProviderStreamEvent?.(event, asked);
+        },
+      });
+      return {
+        async *[Symbol.asyncIterator]() {
+          const iterator = stream[Symbol.asyncIterator]();
+          const idleError = () => new Error(`Codex stream idle timeout after ${String(outerTimeoutMs)}ms`);
+          try {
+            for (;;) {
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              const next =
+                outerTimeoutMs > 0
+                  ? await Promise.race([
+                      iterator.next(),
+                      new Promise<never>((_, reject) => {
+                        timer = setTimeout(() => {
+                          const err = idleError();
+                          reject(err);
+                          idle.abort(err);
+                        }, outerTimeoutMs);
+                      }),
+                    ]).finally(() => {
+                      if (timer !== undefined) clearTimeout(timer);
+                    })
+                  : await iterator.next();
+              if (next.done === true) break;
+              const event = next.value;
+              const turn =
+                event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
+              if (turn !== undefined && responseModel !== undefined) turn.responseModel = responseModel;
+              if (
+                event.type === "error" &&
+                resetsAt !== undefined &&
+                turn?.errorMessage !== undefined &&
+                resetOf(turn.errorMessage, new Date()) === null
+              ) {
+                turn.errorMessage = `${turn.errorMessage} (limit reached|${String(resetsAt)})`;
+              }
+              yield event;
+            }
+          } finally {
+            if (!idle.signal.aborted) idle.abort();
+            iterator.return?.().catch(() => undefined);
+          }
+        },
+      };
+    },
+    undefined,
+    request?.signal,
+  );
 }
 
 export function retryPolicy(provider: string): ConversationRetryPolicy {

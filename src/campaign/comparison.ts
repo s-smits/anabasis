@@ -314,14 +314,17 @@ export function judgingLeft(all: readonly LogEvent[], fixed: ComparisonSpec) {
   if (fixed.judge === undefined) return [];
   const events = asReported(all, fixed.id);
   const { pairs } = coverageOf(events, fixed, NO_LABELS);
-  const asked = [
-    ...pairs,
-    ...mirroredPairs(
-      events,
-      fixed,
-      pairs.map(({ task }) => task),
-    ),
-  ];
+  const includeAA = fixed.judge.tieBreak !== true || pairs.some(needsTieBreak);
+  const asked = includeAA
+    ? [
+        ...pairs,
+        ...mirroredPairs(
+          events,
+          fixed,
+          pairs.map(({ task }) => task),
+        ),
+      ]
+    : pairs;
   return asked.flatMap((pair) => {
     const { task, fresh, old, solves, judged } = pair;
     if (solves === undefined || judged === undefined) return [];

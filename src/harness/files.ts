@@ -30,7 +30,18 @@ const HOST_SHEBANG_RE = /^#!\s*\/(?:Users|home|opt\/homebrew|Library)\//u;
 export const CAMPAIGN_FILE_RE =
   /public\/(?:task\.json|files\/|resources\/)|\banswer-format\.json\b|\banswer\.json\b|\bpublicInput\b/gu;
 export const PROGRAMS_OF = "programs-of:";
-const HOST_REF_RE = new RegExp(`${CAMPAIGN_FILE_RE.source}|\\bsubmit\\b`, "gu");
+const UNVENDORED_FETCH_RE =
+  /(?:^|[;&|]\s*|\n\s*)(?:uv\s+run\b[^\n#]*(?:--with(?:\s|=)|-w\s)|uv\s+tool\s+run\b|uvx\b|(?:python[\d.]*\s+-m\s+)?pip[\d.]*\s+install\b(?![^\n#]*--no-index\b))/u;
+
+export const isBinPath = (rel: string): boolean =>
+  rel.startsWith("bin/") || rel.startsWith("shims/") || rel.startsWith("sbin/");
+
+export const isLibraryPath = (rel: string): boolean =>
+  rel.includes("/") &&
+  !isBinPath(rel) &&
+  !rel.startsWith("docs/") &&
+  !rel.startsWith("hooks/") &&
+  !rel.startsWith(`${TOOL_HOST_DIR}/`);
 const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
@@ -223,22 +234,24 @@ export function readHarnessFiles(
   let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const campaignRefFiles: string[] = [];
   const coupledBins: string[] = [];
+  const unvendoredFetchers: string[] = [];
   const specificKeys = examKeys.filter((key) => !GENERIC_KEY_RE.test(key));
   const minKeys = specificKeys.length === 0 ? 0 : examKeys.length >= 2 ? 2 : 1;
   for (const { path, text, executable } of written) {
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
+    const codeFile = isBinPath(path) || isLibraryPath(path);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
-    plainBins += Number(
-      (path.startsWith("bin/") || hostOnly || path === "hooks/before_submit") && !executable,
-    );
+    plainBins += Number((isBinPath(path) || hostOnly || path === "hooks/before_submit") && !executable);
     if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (
       !hostOnly &&
-      minKeys > 0 &&
-      (path.startsWith("bin/") || path.startsWith("lib/")) &&
-      JSON_CLI_RE.test(text)
+      (codeFile || path === "hooks/before_submit" || path === "env.sh") &&
+      UNVENDORED_FETCH_RE.test(text)
     ) {
+      unvendoredFetchers.push(path);
+    }
+    if (!hostOnly && minKeys > 0 && codeFile && JSON_CLI_RE.test(text)) {
       const matched = examKeys.filter((key) => hasWholeToken(text, key));
       if (matched.length >= minKeys && matched.some((key) => !GENERIC_KEY_RE.test(key))) {
         coupledBins.push(path);
@@ -247,7 +260,7 @@ export function readHarnessFiles(
   }
   const guideEntry = written.find(({ path }) => path === "guide");
   const kept = guideEntry === undefined ? "" : portableGuide(guideEntry.text);
-  const keptHostRefMatches = kept.match(HOST_REF_RE) ?? [];
+  const keptHostRefMatches = kept.match(CAMPAIGN_FILE_RE) ?? [];
   const keptHostRefNames = [...new Set(keptHostRefMatches)].toSorted();
   const keptFormatKeyNames = examKeys.filter((key) => hasWholeToken(kept, key)).toSorted();
   const keptRuleIdNames = ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted();
@@ -269,6 +282,7 @@ export function readHarnessFiles(
     plainBins,
     campaignRefFiles: campaignRefFiles.toSorted(),
     coupledBins: coupledBins.toSorted(),
+    unvendoredFetchers: unvendoredFetchers.toSorted(),
   };
 }
 
@@ -297,12 +311,51 @@ export function stripHostOnly(
   const root = realpathSync(tree);
   const info = readHarnessFiles(harnessDir, answerKeys, []);
   const campaignFiles = new Set([...info.campaignRefFiles, ...info.coupledBins]);
+  const coupledModules = [
+    ...new Set(
+      [...campaignFiles].flatMap((rel) => {
+        if (!isLibraryPath(rel)) return [];
+        const fileName = rel.split("/").at(-1) ?? "";
+        const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
+        const base = parts.at(-1) ?? "";
+        const isDunder = base === "__init__" || base === "__main__";
+        const pkgParts = isDunder ? parts.slice(0, -1) : parts;
+        const dotted = pkgParts.length >= 2 ? pkgParts.join(".") : "";
+        const tail = pkgParts.length >= 2 ? pkgParts.slice(-2).join(".") : "";
+        const leafPkg =
+          isDunder && pkgParts.length >= 2 && !/^(?:lib|src|python|helpers)$/u.test(pkgParts.at(-1) ?? "")
+            ? (pkgParts.at(-1) ?? "")
+            : "";
+        return [
+          rel,
+          ...(isDunder || fileName === "" ? [] : [fileName]),
+          ...(dotted === "" ? [] : [dotted]),
+          ...(tail === "" || tail === dotted ? [] : [tail]),
+          ...(leafPkg === "" ? [] : [leafPkg]),
+        ];
+      }),
+    ),
+  ];
+  const callsCoupled = (text: string) => coupledModules.some((mod) => hasWholeToken(text, mod));
+  for (const { path, text } of info.written) {
+    if (isBinPath(path) && !campaignFiles.has(path) && callsCoupled(text)) {
+      campaignFiles.add(path);
+    }
+  }
   const hostDir = join(root, TOOL_HOST_DIR);
   if (existsSync(hostDir)) {
     for (const entry of readdirSync(hostDir, { withFileTypes: true })) {
       removed.push(`${TOOL_HOST_DIR}/${entry.name}`);
     }
     rmSync(hostDir, { recursive: true });
+  }
+  for (const rel of [...campaignFiles].toSorted()) {
+    if (!isLibraryPath(rel)) continue;
+    const full = join(root, rel);
+    if (existsSync(full)) {
+      rmSync(full);
+      removed.push(rel);
+    }
   }
   for (const dir of toolTreeSearchDirs(root)) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -468,11 +521,13 @@ function buildLeakIndex(
       publics.set(word, (publics.get(word) ?? new Set()).add(name));
     }
   }
+  const everyone = inputs.length;
   for (const [word, holders] of publics) {
     if (
       !tokens.has(word) &&
       word.length >= LEAK_MIN_TOKEN &&
       holders.size <= RARE_TASKS &&
+      (everyone < 2 || holders.size < everyone) &&
       LEAK_IDENTIFIER.test(word)
     ) {
       for (const task of holders) add("public", word, task);

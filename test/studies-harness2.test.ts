@@ -731,15 +731,45 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       hostPrograms: { "run-host": "#!/bin/sh\necho host\n" },
     });
     mkdirSync(join(linkedDir, TOOL_TREE_DIR, "lib"), { recursive: true });
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "python"), { recursive: true });
     writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "check_lib.sh"), "#!/bin/sh\ncat answer.json\n", {
       mode: 0o755,
     });
+    writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "parse.py"), 'x = open("answer.json").read()\n', {
+      mode: 0o644,
+    });
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "bin", "analyze"),
+      "#!/usr/bin/env python3\nimport argparse\nprint('ok')\n",
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "python", "coupled_release.py"),
+      'import json\ndef run(): return json.loads(open("x").read())["study_payload"]\n',
+      { mode: 0o644 },
+    );
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "bin", "release-shim"),
+      '#!/bin/sh\nexec python3 -m python.coupled_release "$@"\n',
+      { mode: 0o755 },
+    );
     symlinkSync("../lib/check_lib.sh", join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"));
     symlinkSync("../host/run-host", join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"));
-    const linkedRemoved = stripHostOnly(linkedDir).removed;
-    expect(linkedRemoved).toStrictEqual(["bin/check-link", "bin/host-link", "host/run-host"]);
+    const linkedRemoved = stripHostOnly(linkedDir, ["study_payload"]).removed;
+    expect(linkedRemoved).toStrictEqual([
+      "bin/check-link",
+      "bin/host-link",
+      "bin/release-shim",
+      "host/run-host",
+      "lib/check_lib.sh",
+      "lib/parse.py",
+      "python/coupled_release.py",
+    ]);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"))).toBe(false);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"))).toBe(false);
+    expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "release-shim"))).toBe(false);
+    expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "python", "coupled_release.py"))).toBe(false);
+    expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "analyze"))).toBe(true);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "ws-scan"))).toBe(true);
     const linkedGuide = join(linkedDir, "agent", "BUILT_AGENTS.md");
     for (const [guide, kept] of [

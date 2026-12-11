@@ -969,7 +969,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       `${cleanDigest.slice(0, 8)} (promoted): guide 4L (host-only yes, portable 2L, above-leaks 0, above-keys 0, above-rules 0)`,
     );
     expect(portText).toContain(
-      `${leakDigest.slice(0, 8)} (promoted): guide 4L (host-only yes, portable 2L, above-leaks 3, above-keys 0, above-rules 0)`,
+      `${leakDigest.slice(0, 8)} (promoted): guide 4L (host-only yes, portable 2L, above-leaks 2, above-keys 0, above-rules 0)`,
     );
 
     const leakPhrase = "calibrating the western tidal gauge sensor array carefully";
@@ -1300,6 +1300,16 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(grText).toContain("1 drafted check (1 with tools)");
     expect(grText).toContain("none or unavailable");
     expect(grText).not.toContain("SECRET-FAULT");
+    const multiHostText = groundingRows([
+      {
+        at: AT,
+        kind: "checker.read",
+        data: {
+          rows: [{ instrument: "host:gcc, host:make" }, { instrument: "host:gcc" }, { instrument: "host:" }],
+        },
+      },
+    ]).join("\n");
+    expect(multiHostText).toContain("3 host-tool (gcc, make)");
     const tcDir = join(examsDir, hashJsonValue(draftHash).slice(0, 16), "bundle", TOOL_TREE_DIR);
     mkdirSync(tcDir, { recursive: true });
     expect(groundingRows(compLog, examsDir)[1]).toContain("origin=absent, host-tools=0, staged-bins=0");

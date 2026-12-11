@@ -71,7 +71,7 @@ export const TIE_TOLERANCE = 0.01;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 export const JUDGE_STEP = 0.15;
-export const TIE_BREAK_STEP = TIE_TOLERANCE;
+export const TIE_BREAK_STEP = 0.002;
 const BOUND_TAIL = 0.05;
 
 function sumOf(values: Iterable<number>): number {
@@ -407,15 +407,14 @@ function judgedGainTotal(
   silent = false,
 ): number {
   return orderFreeSum(
-    votes.map((vote) =>
-      applyGapTolerance(
-        judgedGain(
-          weights,
-          weights.tieBreak === true ? 0 : applyGapTolerance(codeGain(pair, vote.fresh, vote.old)),
-          silent ? undefined : vote,
-        ),
-      ),
-    ),
+    votes.map((vote) => {
+      const gain = judgedGain(
+        weights,
+        weights.tieBreak === true ? 0 : applyGapTolerance(codeGain(pair, vote.fresh, vote.old)),
+        silent ? undefined : vote,
+      );
+      return weights.tieBreak === true ? gain : applyGapTolerance(gain);
+    }),
   );
 }
 
@@ -462,9 +461,11 @@ function scoreComponents(pair: Paired) {
   const tieBreak = weights?.tieBreak === true;
   if (weights !== undefined && votes.length > 0 && (!tieBreak || isZeroGain(codeGainTotal(pair)))) {
     const scale = (freshValid * oldValid * each) / votes.length;
+    const raw = judgedGainTotal(pair, weights, votes) * scale;
+    const objective = tieBreak && raw !== 0 ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;
     return {
       validity,
-      objective: judgedGainTotal(pair, weights, votes) * scale,
+      objective,
       judged: { weights, votes, scale },
     };
   }

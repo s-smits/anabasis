@@ -1,8 +1,9 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
+import { countsLine } from "#skills/main/print.ts";
 import { CLAUDE_SESSIONS_DIR, transcriptTurns } from "#src/agent/backends/claude-transcript.ts";
 import type { ParsedTranscript } from "#src/agent/backends/claude-transcript.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { eventsOf, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import { callsOf, TRACE_ROLES, traceOf, tracesIn } from "#src/kernel/trace.ts";
 import type { Call, TraceRole, Turn } from "#src/kernel/trace.ts";
@@ -15,14 +16,24 @@ import { plural } from "#src/meta/text.ts";
 import { seedCampaign } from "#tools/runs/manage.ts";
 import { BUILDER, CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
+import { lockedSolverOf } from "./seat-tools.ts";
 
 type ForkSeat = "draft" | "exam" | "build";
-
 const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam", "build"];
 const FORK_ROLES: readonly (ForkSeat | "all")[] = [...FORK_SEATS, "all"];
 const ALL_ROLES: readonly (TraceRole | "all")[] = [...TRACE_ROLES, "all"];
 const SLOW_MS = 30_000;
 const WAIT_TOOLS = new Set(["compare", "wait", "practice"]);
+const SIGNAL_TOOLS = new Set([
+  "draft_exam",
+  "check_harness",
+  "steer",
+  "submit",
+  "record_draft_review",
+  "record_ruling",
+  "propose_tasks",
+  "finish",
+]);
 const ERROR_LINE = /error|denied|not found|no such|not permitted|timed out|refused|invalid|cannot|failed/iu;
 const COMMAND_FOR_SEAT: Readonly<Record<ForkSeat, string>> = { draft: DRAFT, exam: EXAMINE, build: BUILDER };
 
@@ -36,6 +47,16 @@ const errorHeadOf = (text: string): string => {
   const lines = text.split("\n").filter((line) => line.trim() !== "");
   return clip((lines.findLast((line) => ERROR_LINE.test(line)) ?? lines[0] ?? "").trim(), 90);
 };
+const noteHeadOf = (text: string): string =>
+  clip(
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "" && !line.startsWith("["))
+      .slice(0, 2)
+      .join(" | "),
+    140,
+  );
 
 function transcriptLoader(folder: string) {
   const cache = new Map<string, { readonly path: string; readonly parsed: ParsedTranscript } | null>();
@@ -114,39 +135,123 @@ export function resolveCutEvent(
   };
 }
 
+function examShapeOf(events: readonly LogEvent[]): string | null {
+  const drafted = asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
+  const inline = events.findLast(
+    ({ kind, data }) =>
+      kind === "draft.call" && data.tool === "draft_exam" && asRecord(data.args)?.checks !== undefined,
+  )?.data.args;
+  const source = drafted ?? asRecord(inline);
+  if (source === null) return null;
+  const mode =
+    source.answerFormat === undefined && source.answer_format === undefined
+      ? "plain-workspace"
+      : "answer_format";
+  const lang = asString(source.evaluatorLanguage) ?? asString(source.evaluator_language) ?? "ts";
+  return `${mode}, ${lang}${Array.isArray(source.checks) ? `, ${plural(source.checks.length, "check")}` : ""}`;
+}
+
+export function artifactSummary(
+  events: readonly LogEvent[],
+  from: number,
+  sessionFilter: string | null = null,
+): string[] {
+  const stretch = events.slice(from);
+  const forDraft =
+    sessionFilter === null || sessionFilter.startsWith("d-") || sessionFilter.startsWith("draft-");
+  const forBuild = sessionFilter === null || sessionFilter.startsWith("b-");
+  const lines: string[] = [];
+  if (forDraft) {
+    const draftEvents =
+      sessionFilter === null
+        ? stretch
+        : stretch.filter(
+            ({ data }) =>
+              data.session === sessionFilter ||
+              asString(data.reader)?.startsWith(`draft-${sessionFilter}-`) === true ||
+              data.reader === sessionFilter,
+          );
+    const verify = tracesIn(draftEvents).filter(
+      (item): item is Call => item.part === "call" && item.tool === "verify_dir",
+    );
+    const audits = countBy(
+      eventsOf(draftEvents, "referee.draft"),
+      ({ event }) => asString(event.data.verdict) ?? "unknown",
+    );
+    const frozen = sessionFilter === null ? eventsOf(stretch, "contract.frozen").length : 0;
+    const shape = examShapeOf(draftEvents);
+    const draftParts = [
+      ...(shape === null ? [] : [shape]),
+      ...(verify.length > 0
+        ? [`verify_dir ${String(verify.filter((c) => !c.isError).length)}/${String(verify.length)} ok`]
+        : []),
+      ...(Object.keys(audits).length > 0 ? [`audits ${countsLine(audits)}`] : []),
+      ...(frozen > 0 ? [`frozen ${String(frozen)}`] : []),
+    ];
+    if (draftParts.length > 0) lines.push(`artifacts (draft): ${draftParts.join("; ")}`);
+  }
+  if (forBuild) {
+    const versions = eventsOf(stretch, "harness.version").filter(
+      ({ event }) => sessionFilter === null || event.data.session === sessionFilter,
+    );
+    const solves =
+      sessionFilter === null
+        ? eventsOf(stretch, "solve.finished")
+        : (() => {
+            const ids = new Set<string>();
+            let inSession = false;
+            for (const { kind, data } of stretch) {
+              if (kind === "build.started" && data.session === sessionFilter) inSession = true;
+              else if (kind === "build.finished" && data.session === sessionFilter) inSession = false;
+              else if (
+                inSession &&
+                kind === "solve.started" &&
+                isString(data.solve) &&
+                !isString(data.comparison)
+              ) {
+                ids.add(data.solve);
+              }
+            }
+            return eventsOf(stretch, "solve.finished").filter(
+              ({ event }) => isString(event.data.solve) && ids.has(event.data.solve),
+            );
+          })();
+    const latest = asString(versions.at(-1)?.event.data.version)?.slice(0, 8);
+    const buildParts = [
+      ...(versions.length > 0
+        ? [
+            `${plural(versions.length, "harness version")}${latest === undefined ? "" : ` (latest ${latest})`}`,
+          ]
+        : []),
+      ...(solves.length > 0
+        ? [
+            `solves ${countsLine(countBy(solves, ({ event }) => asString(asRecord(event.data.ending)?.outcome) ?? "unknown"))}`,
+          ]
+        : []),
+    ];
+    if (buildParts.length > 0) lines.push(`artifacts (build): ${buildParts.join("; ")}`);
+  }
+  return lines;
+}
+
 export function forkCatalog(
   folder: string,
   events: readonly LogEvent[],
   seatFilter: ForkSeat | "all" = "all",
 ) {
   const load = transcriptLoader(folder);
-  const sessions: {
-    readonly seat: ForkSeat;
-    readonly session: string;
-    readonly root: string;
-    readonly turns: number;
-    readonly forkable: number;
-    readonly errors: number;
-    readonly slow: number;
-    readonly compactions: readonly number[];
-    readonly preCompactionUnlockable: number;
-  }[] = [];
-  const boundarySessions: {
-    readonly seat: ForkSeat;
-    readonly session: string;
-    readonly model: string;
-    readonly turns: number;
-    readonly errors: number;
-    readonly slow: number;
-  }[] = [];
+  const sessions = [];
+  const boundarySessions = [];
   for (const seat of seatFilter === "all" ? FORK_SEATS : [seatFilter]) {
     for (const event of events) {
       if (event.kind !== `${seat}.started` || !isString(event.data.session)) continue;
       const { session } = event.data;
       const root = asString(event.data.conversation) ?? session;
       const trace = traceOf(events, seat, session);
-      const errors = trace.calls.filter(({ isError }) => isError).length;
-      const slow = trace.calls.filter(isSlow).length;
+      const [errors, slow] = [
+        trace.calls.filter(({ isError }) => isError).length,
+        trace.calls.filter(isSlow).length,
+      ];
       const loaded = load(root);
       if (loaded === null) {
         boundarySessions.push({
@@ -160,7 +265,7 @@ export function forkCatalog(
         continue;
       }
       const lastCompact = loaded.parsed.compactions.at(-1) ?? 0;
-      const forkableTurns = trace.turns.flatMap((turn, idx) => {
+      const forkable = trace.turns.flatMap((turn, idx) => {
         const tTurn = root === session ? idx + 1 : (turn.turn ?? -1);
         const saved = loaded.parsed.turns[tTurn - 1];
         return saved?.open.length === 0 && !saved.compactedInside ? [tTurn] : [];
@@ -170,15 +275,23 @@ export function forkCatalog(
         session,
         root,
         turns: trace.turns.length,
-        forkable: forkableTurns.length,
+        forkable: forkable.length,
         errors,
         slow,
         compactions: loaded.parsed.compactions,
-        preCompactionUnlockable: forkableTurns.filter((t) => t <= lastCompact).length,
+        preCompactionUnlockable: forkable.filter((t) => t <= lastCompact).length,
       });
     }
   }
-  return { sessions, boundarySessions };
+  return {
+    sessions,
+    boundarySessions,
+    comparisons: eventsOf(events, "comparison.started").flatMap(({ event }) =>
+      isString(event.data.session) ? [event.data.session] : [],
+    ),
+    lockedSolver: lockedSolverOf(events),
+    examShape: examShapeOf(events),
+  };
 }
 
 export function traceReadingOf(
@@ -231,6 +344,7 @@ export function traceReadingOf(
             isError: call.isError,
             ms: call.ms,
             errorHead: call.isError ? errorHeadOf(call.text) : "",
+            note: !call.isError && SIGNAL_TOOLS.has(call.tool) ? noteHeadOf(call.text) : "",
           };
         },
       );
@@ -386,6 +500,74 @@ async function runCalls(
   ];
 }
 
+async function runForks(args: CommandArgs, rest: readonly string[]): Promise<number> {
+  if (rest.length !== 1) args.die("name one campaign or log path");
+  const target = rest[0] ?? "";
+  const log = existsSync(join(target, LOG_FILE)) ? join(target, LOG_FILE) : await logAcross(target);
+  if (!existsSync(log)) args.die(`${log} does not exist`);
+  const campaign = basename(dirname(log));
+  const cat = forkCatalog(
+    seedFolderOf(log),
+    read(log),
+    pickRole(args.value("role"), "all", FORK_ROLES, args.die),
+  );
+  const meta = [
+    cat.lockedSolver === null
+      ? "solver unlocked"
+      : `locked solver ${cat.lockedSolver.model} (${cat.lockedSolver.effort})`,
+    ...(cat.examShape === null ? [] : [`exam ${cat.examShape}`]),
+  ].join("; ");
+  const comps = cat.comparisons.map((id) => `  comp  ${id.padEnd(4)} -> --before ${id}`);
+  const rows =
+    cat.sessions.length === 0
+      ? [
+          `forkable Claude sessions in ${campaign}: none (cut non-Claude seats with --before <session>)`,
+          ...cat.boundarySessions.map(
+            (s) =>
+              `  ${s.seat.padEnd(5)} ${s.session.padEnd(4)} (${s.model}): ${plural(s.turns, "turn")}, ${plural(s.errors, "error")}, ${plural(s.slow, "slow call")} -> --before ${s.session}`,
+          ),
+        ]
+      : [
+          `forkable Claude sessions in ${campaign}:`,
+          ...cat.sessions.map(
+            (s) =>
+              `  ${s.seat.padEnd(5)} ${s.session.padEnd(4)} (${s.root}.jsonl): ${String(s.forkable)}/${String(s.turns)} forkable, ${plural(s.errors, "error")}, ${plural(s.slow, "slow call")}; compactions ${s.compactions.join(", ") || "none"}`,
+          ),
+        ];
+  console.log([`campaign ${campaign}: ${meta}`, ...rows, ...comps].join("\n"));
+  return 0;
+}
+
+async function runCut(args: CommandArgs): Promise<number> {
+  const [fromArg, tree, name, session] = [
+    args.required("from"),
+    args.required("tree"),
+    args.required("name"),
+    args.required("session"),
+  ];
+  const atTurn = args.int("at-turn") ?? args.die("--at-turn is required");
+  if (!name.startsWith("sim-")) args.die(`--name ${name}: a simulation seed starts with sim-`);
+  const source = existsSync(join(fromArg, LOG_FILE)) ? fromArg : dirname(await logAcross(fromArg, "whole"));
+  const log = join(source, LOG_FILE);
+  if (!existsSync(log)) args.die(`${log} does not exist`);
+  const resolved = resolveCutEvent(source, read(log), session, atTurn);
+  const target = join(tree, CAMPAIGNS, name);
+  seedCampaign(source, target, { events: String(resolved.cutEvents) });
+  if (args.flag("json")) {
+    console.log(capturedJsonStringify({ ...resolved, target, basename: basename(target) }, null, 2));
+    return 0;
+  }
+  const common = `--fork-from ${resolved.session} --at-turn ${String(resolved.atTurn)}`;
+  const runCmd =
+    resolved.seat === "build"
+      ? `${BUILDER} --moves 1 ${common}`
+      : `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
+  console.log(
+    `seeded ${name} at event ${String(resolved.cutEvents)} (${resolved.session} T${String(resolved.atTurn)}${resolved.preCompaction ? ", pre-compaction" : ""})\n  run: bun .claude/skills/system-path-simulation/scripts/live-seat.ts start --tree <tree> --name ${name} --out <scratch>/${name} --cap 6 --minutes 20 --login <N> --model <model> -- ${runCmd}`,
+  );
+  return 0;
+}
+
 export async function runTraceVerb(
   verb: "calls" | "forks" | "cut" | "trace",
   args: CommandArgs,
@@ -405,65 +587,8 @@ export async function runTraceVerb(
     );
     return 0;
   }
-  if (verb === "forks") {
-    if (rest.length !== 1) args.die("name one campaign or log path");
-    const target = rest[0] ?? "";
-    const log = existsSync(join(target, LOG_FILE)) ? join(target, LOG_FILE) : await logAcross(target);
-    if (!existsSync(log)) args.die(`${log} does not exist`);
-    const campaign = basename(dirname(log));
-    const cat = forkCatalog(
-      seedFolderOf(log),
-      read(log),
-      pickRole(args.value("role"), "all", FORK_ROLES, args.die),
-    );
-    const out =
-      cat.sessions.length === 0
-        ? [
-            `forkable Claude sessions in ${campaign}: none (cut non-Claude seats with --before <session>)`,
-            ...cat.boundarySessions.map(
-              (s) =>
-                `  ${s.seat.padEnd(5)} ${s.session.padEnd(4)} (${s.model}): ${plural(s.turns, "turn")}, ${plural(s.errors, "error")}, ${plural(s.slow, "slow call")} -> --before ${s.session}`,
-            ),
-          ]
-        : [
-            `forkable Claude sessions in ${campaign}:`,
-            ...cat.sessions.map(
-              (s) =>
-                `  ${s.seat.padEnd(5)} ${s.session.padEnd(4)} (${s.root}.jsonl): ${String(s.forkable)}/${String(s.turns)} forkable, ${plural(s.errors, "error")}, ${plural(s.slow, "slow call")}; compactions ${s.compactions.join(", ") || "none"}`,
-            ),
-          ];
-    console.log(out.join("\n"));
-    return 0;
-  }
-  if (verb === "cut") {
-    const [fromArg, tree, name, session] = [
-      args.required("from"),
-      args.required("tree"),
-      args.required("name"),
-      args.required("session"),
-    ];
-    const atTurn = args.int("at-turn") ?? args.die("--at-turn is required");
-    if (!name.startsWith("sim-")) args.die(`--name ${name}: a simulation seed starts with sim-`);
-    const source = existsSync(join(fromArg, LOG_FILE)) ? fromArg : dirname(await logAcross(fromArg, "whole"));
-    const log = join(source, LOG_FILE);
-    if (!existsSync(log)) args.die(`${log} does not exist`);
-    const resolved = resolveCutEvent(source, read(log), session, atTurn);
-    const target = join(tree, CAMPAIGNS, name);
-    seedCampaign(source, target, { events: String(resolved.cutEvents) });
-    if (args.flag("json")) {
-      console.log(capturedJsonStringify({ ...resolved, target, basename: basename(target) }, null, 2));
-      return 0;
-    }
-    const common = `--fork-from ${resolved.session} --at-turn ${String(resolved.atTurn)}`;
-    const runCmd =
-      resolved.seat === "build"
-        ? `${BUILDER} --moves 1 ${common}`
-        : `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
-    console.log(
-      `seeded ${name} at event ${String(resolved.cutEvents)} (${resolved.session} T${String(resolved.atTurn)}${resolved.preCompaction ? ", pre-compaction" : ""})\n  run: bun .claude/skills/system-path-simulation/scripts/live-seat.ts start --tree <tree> --name ${name} --out <scratch>/${name} --cap 6 --minutes 20 --login <N> --model <model> -- ${runCmd}`,
-    );
-    return 0;
-  }
+  if (verb === "forks") return runForks(args, rest);
+  if (verb === "cut") return runCut(args);
   const sessionFilter = args.value("session");
   if (rest.length === 2) {
     const [a, b] = [io.readSeat(rest[0] ?? ""), io.readSeat(rest[1] ?? "")];
@@ -481,14 +606,20 @@ export async function runTraceVerb(
   const stretch = io.stretch();
   const log = await logAcross(stretch.log);
   if (!existsSync(log)) args.die(`${log} does not exist`);
-  const r = traceReadingOf(seedFolderOf(log), read(log), stretch.from, sessionFilter);
+  const events = read(log);
+  const r = traceReadingOf(seedFolderOf(log), events, stretch.from, sessionFilter);
   console.log(
     [
       `trace: ${plural(r.rows.length, "turn")}, ${plural(r.totalErrors, "tool error")}, ${plural(r.slowCalls.length, "slow call")} (>=30s), $${r.billed.toFixed(2)} billed; ended ${r.endings.join(", ") || "none yet"}`,
+      ...artifactSummary(events, stretch.from, sessionFilter),
       ...r.rows.flatMap((row) => [
         `  ${row.session} T${String(row.logTurn ?? row.index)}: ${toolLine(row)}`,
         ...row.tools.flatMap((c) =>
-          c.isError && c.errorHead !== "" ? [`    err(${c.tool}): ${c.errorHead}`] : [],
+          c.isError && c.errorHead !== ""
+            ? [`    err(${c.tool}): ${c.errorHead}`]
+            : row.thinking === "" && c.note !== ""
+              ? [`    -> ${c.tool}: ${c.note}`]
+              : [],
         ),
         ...(row.thinking === "" ? [] : [`    thought: ${row.thinking}`]),
       ]),

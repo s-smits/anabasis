@@ -22,7 +22,7 @@ bun run runs rehearse --name sim-<what> [--held old:new] [--starter pass|fail|no
 ## Script behaviours and expected readings
 
 - **Builder**: appends one line to the harness guide inside its walled shell and exits from `--parent latest`, yielding a deterministic harness digest. Calls `examine` once on a frontier-overlap refusal.
-- **Solver**: `pass` submits a previously accepted answer, `fail` submits a previously rejected answer (setting the task aside until `tools/campaign/settle.ts` labels it), and `none` submits nothing (`answersOf`, `draftedSource`; missing answers exit 1). `--held old:new` configures reference and candidate arms; `--starter` configures the Starter.
+- **Solver**: `pass` submits a previously accepted answer, `fail` submits a previously rejected answer (setting the task aside until `tools/campaign/settle.ts` labels it), and `none` submits nothing (`answersOf`, `draftedSource`; missing answers exit 1). On plain-workspace contracts (`isWorkspaceContract`), scripted solvers write deliverable files directly to `<path>` without `answer.json`. `--held old:new` configures reference and candidate arms; `--starter` configures the Starter.
 - **Examiner**: `scriptedExaminer` proposes subsequent tasks from the source campaign followed by up to `--supply N` copies of answered tasks.
 - **Judge**: on judged contracts, `scriptedJudge` deterministically votes by answer digest so swapped orders agree.
 
@@ -33,11 +33,11 @@ Assuming four frontier tasks, two solves per side, `--level 0.10`, and no object
 | `--held none:pass` (default) | `step`, `valid.old` 4/0/0, `valid.fresh` 0/0/4 | four wins give p = 0.0625 |
 | `--held pass:pass` | `no-step` | four ties |
 | `--held none:none` | `no-step`, `unsolved` 4 | with no valid answer each task stays in the frontier as a tie (`poolOf`) |
-| `--held fail:pass` | `not-scored`, `aside` 4 tasks, `counted` 4-0; `step` once `settle.ts` labels each `earned` | unruled rejections |
+| `--held fail:pass` | `not-scored`, `aside` 4 tasks, `counted` 4-0; `step` once `settle.ts` labels each `solver-fail` | unruled rejections |
 | a Builder edit that does not land | `no-change` | the harness froze to its parent's digest |
 | `--held none:pass --starter pass --supply 40` | repeated promotions | each `step` promotes automatically outside `--hitl` |
 
-`valid` tallies tasks with zero, one, and two valid solves (`Valid`, `src/campaign/comparison.ts`). Because paid launch admission gates are bypassed during rehearsal, a passing rehearsal does not establish paid launch admission.
+`valid` tallies tasks with zero, one, and two valid solves (`Valid`, `src/campaign/comparison.ts`). Two-stage futility screening (`SCREEN_TASKS = 8` tasks × `solves`) cuts clear losers early when `tasks.length > screen` while keeping intact A/A controls and replay parity (`test/plain-workspace-and-hooks.test.ts`). Because paid launch admission gates are bypassed during rehearsal, a passing rehearsal does not establish paid launch admission.
 
 ## Downstream readers and crash recovery
 

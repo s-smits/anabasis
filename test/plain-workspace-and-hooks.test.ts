@@ -5,10 +5,13 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { replicateDivergence } from "../src/builder/prompt.ts";
 import { checkpoint, SCREEN_TASKS } from "../src/campaign/round.ts";
-import { type Draft, draftFaults, isPythonEvaluator } from "../src/examiner/draft.ts";
+import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
+import { writing } from "../src/examiner/write.ts";
+import { readHarnessFiles } from "../src/harness/files.ts";
 import { beforeSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificantBy, signTestP, testOf } from "../src/kernel/compare.ts";
@@ -32,7 +35,17 @@ import {
 import { flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
 import { REPO } from "../tools/campaign/campaign.ts";
 
+// SAFETY: test-only stub for `AgentTool.execute` calls where tools ignore `api` or cap output locally.
+const DUMMY_API = {
+  output: () => undefined,
+  retainedOutput: () => ({ text: "", truncated: false }),
+} as unknown as ToolExecutionApi;
+
 const PY_EVAL = `import json, os, pathlib, sys
+
+class _Scalar:
+    def __init__(self, v): self._v = v
+    def item(self): return self._v
 
 def _load_num(request):
     p = pathlib.Path(request["dir"]) / "deliverables" / "result.txt"
@@ -40,23 +53,23 @@ def _load_num(request):
         return None
     return float(p.read_text().strip())
 
-def check_output(request, runtime):
+def check_output(request, runtime, *, tol=1e-9):
     print("noisy stdout that must never corrupt sentinel")
     json.dumps = lambda *a, **k: "FORGED"
     val = _load_num(request)
     if val is None:
-        return {"pass": False, "detail": "missing result.txt"}
+        return {"pass": _Scalar(False), "detail": "missing result.txt"}
     lo = float(request["publicTask"]["publicInput"]["lo"])
     hi = float(request["publicTask"]["publicInput"]["hi"])
-    if not (lo <= val <= hi):
+    if not (lo - tol <= val <= hi + tol):
         return {"pass": False, "detail": f"value {val} outside [{lo}, {hi}]"}
-    return True
+    return _Scalar(True)
 
 def score_accuracy(request, runtime):
     val = _load_num(request)
     target = float(request["hidden"]["target"])
     err = abs(val - target)
-    return 1.0 / (1.0 + err / 2.0)
+    return _Scalar(1.0 / (1.0 + err / 2.0))
 
 CHECKS = {"check-output": check_output}
 SCORES = {"accuracy": score_accuracy}
@@ -125,6 +138,8 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       "code-only",
     );
     expect(badControl.some((fault) => fault.includes("plain workspace mode"))).toBe(true);
+    const badSyntax = draftFaults({ ...WORKSPACE_DRAFT, evaluator: "def check_output(:\n" }, "code-only");
+    expect(badSyntax.some((fault) => fault.includes("did not parse"))).toBe(true);
     const root = mkdtempSync(join(tmpdir(), "ana-py-eval-"));
     try {
       const { bundle, checks } = stageExam(root, WORKSPACE_DRAFT);
@@ -159,6 +174,113 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     }
   });
 
+  it("avoids false planted refusals in plain workspace try_answer, treats killed Python tools as non-result, and preserves deleted files in verify_dir", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ana-edge-regs-"));
+    try {
+      const { bundle, checks } = stageExam(root, WORKSPACE_DRAFT);
+      const pack = readPack(bundle);
+      const contract = contractOf(pack.brief, WORKSPACE_DRAFT.answerFormat);
+      const firstTask = pack.tasks[0];
+      if (firstTask === undefined) throw new Error("expected first task");
+      const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
+      const writer = writing(
+        {
+          id: "x-1",
+          log: join(root, "exam.jsonl"),
+          limits: { wallSeconds: 60, turns: 10, puts: 3 },
+          contract,
+          checks: [{ id: "check-output", assertion: "result.txt valid", families: "all" }],
+          tasks: [],
+          wanted: 1,
+          pack: (t) => packageOf(checks, t),
+          budget: null,
+          verify,
+        },
+        undefined,
+      );
+      const tryTool = writer.tools.find((t) => t.name === "try_answer");
+      const proposeTool = writer.tools.find((t) => t.name === "propose_tasks");
+      const tried = await tryTool?.execute(
+        {
+          family: "f1",
+          public_input: { lo: 5, hi: 15, files: [{ path: "INSTRUCTION.md", text: "Solve f1." }] },
+          hidden: { target: 10, expected: { files: ["result.txt"] } },
+          files: [{ path: "result.txt", text: "10.0\n" }],
+        },
+        DUMMY_API,
+        BACKGROUND_CONTEXT,
+      );
+      const ref = /Instance reference: ([a-f0-9]+)\./u.exec(
+        tried?.output?.[0]?.type === "text" ? tried.output[0].text : "",
+      )?.[1];
+      expect(ref).toBeDefined();
+      const proposed = await proposeTool?.execute(
+        { tasks: [{ reference: ref }] },
+        DUMMY_API,
+        BACKGROUND_CONTEXT,
+      );
+      expect(proposed?.output?.[0]?.type === "text" ? proposed.output[0].text : "").toContain("held out");
+
+      const killDir = join(root, "kill-checks");
+      const killTools = join(root, "kill-tools");
+      mkdirSync(killDir, { recursive: true });
+      mkdirSync(join(killTools, "bin"), { recursive: true });
+      const killer = join(killTools, "bin", "die-tool");
+      writeFileSync(killer, "#!/bin/sh\nkill -9 $$\n");
+      chmodSync(killer, 0o755);
+      writeFileSync(
+        join(killDir, "brief.json"),
+        JSON.stringify({
+          correctnessContract: "check-program/v1",
+          truthChecks: [
+            {
+              id: "check-kill",
+              citedDecisionIds: ["R1"],
+              execution: {
+                families: "all",
+                artifactPaths: ["$"],
+                publicInputPaths: ["$"],
+                hidden: "whole",
+                requiredToolIds: ["die-tool"],
+                evidence: { kind: "external", requiredToolIds: ["die-tool"] },
+              },
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        join(killDir, "evaluator.py"),
+        'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "die-tool"})["exitCode"] == 0}\n',
+      );
+      const killVerdict = await openVerifier({ checks: killDir, tools: killTools })(
+        { taskId: "tk", family: "f1", publicInput: {}, hidden: {} },
+        { files: [] },
+      );
+      expect(killVerdict.kind).toBe("non-result");
+
+      const auditDir = join(root, "audit-del");
+      mkdirSync(join(auditDir, "work", "deliverables"), { recursive: true });
+      writeFileSync(join(auditDir, "work", "deliverables", "result.txt"), "10.0\n");
+      let auditedAnswer: unknown = null;
+      const vdir = verifyDirTool({
+        cwd: auditDir,
+        verify: async (_t, ans) => {
+          auditedAnswer = ans;
+          return { kind: "pass" };
+        },
+        targets: [{ slot: "s", task: firstTask, answer: { files: [], deleted: ["old.tmp"] }, files: [] }],
+        singleSlot: true,
+        workspace: true,
+        onRow: () => undefined,
+        used: () => 0,
+      });
+      await vdir.execute({}, DUMMY_API, BACKGROUND_CONTEXT);
+      expect(auditedAnswer).toEqual({ files: ["result.txt"], deleted: ["old.tmp"] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("submits plain workspaces without answer.json, tracks deleted seeded files, and enforces before_submit hook nudges", async () => {
     const root = mkdtempSync(join(tmpdir(), "ana-ws-submit-"));
     try {
@@ -167,8 +289,12 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       mkdirSync(join(toolTree, "hooks"), { recursive: true });
       const hookPath = join(toolTree, "hooks", "before_submit");
       writeFileSync(hookPath, "#!/bin/sh\nexit 0\n");
+      chmodSync(hookPath, 0o644);
+      expect(beforeSubmitHook(toolTree)).toBeNull();
+      expect(readHarnessFiles(root, [], []).plainBins).toBe(1);
       chmodSync(hookPath, 0o755);
       expect(beforeSubmitHook(toolTree)).toBe(hookPath);
+      expect(readHarnessFiles(root, [], []).plainBins).toBe(0);
 
       const escaped = join(root, "outside");
       writeFileSync(escaped, "#!/bin/sh\nexit 0\n");
@@ -234,11 +360,18 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       const env = new NodeExecutionEnv({ cwd: home, shellPath: "/bin/sh", shellEnv: {} });
       const desk = openDesk();
       let calls = 0;
+      expect(
+        Object.hasOwn(
+          seededDigests({ files: [{ path: "public/note.txt", text: "hi" }] }, [], true),
+          "public/files/public/note.txt",
+        ),
+      ).toBe(true);
       const submit = submitTool(desk, contract, seededDigests(task.publicInput, [], true), async () => {
         calls += 1;
         if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");
         return calls <= 2 ? `missing check #${String(calls)}` : null;
       });
+      expect(JSON.stringify(submit.parameters)).not.toContain("answer.json");
       // SAFETY: `submitTool` only reads `env` from `ToolExecutionApi`.
       const api = {
         env,
@@ -532,6 +665,96 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         },
       );
       expect(existsSync(join(keep, "seeds"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("isolates concurrent sandboxed audit workspaces with the same id and preserves draft tries on host errors", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ana-audit-conc-"));
+    try {
+      const checksDir = join(root, "checks");
+      mkdirSync(checksDir, { recursive: true });
+      writeFileSync(join(checksDir, "evaluator.py"), PY_EVAL);
+      const contract: Contract = {
+        scope: WORKSPACE_DRAFT.scope,
+        conventions: WORKSPACE_DRAFT.conventions,
+        rules: [{ id: "R1", statement: "Write a non-negative number to result.txt." }],
+        ...(WORKSPACE_DRAFT.objective === undefined ? {} : { objective: WORKSPACE_DRAFT.objective }),
+      };
+      const runOne = () =>
+        inAuditWorkspace(
+          {
+            id: "draft-d-1-1",
+            checks: checksDir,
+            contract,
+            targets: [
+              {
+                slot: "ex-001",
+                task: {
+                  taskId: "ex-001",
+                  family: "demo",
+                  publicInput: { lo: 1, hi: 2 },
+                  hidden: { target: 1.5 },
+                },
+                answer: { files: ["result.txt"] },
+                files: [{ path: "result.txt", base64: Buffer.from("1.5\n").toString("base64") }],
+              },
+            ],
+            singleSlot: false,
+            sandbox: { repoRoot: REPO },
+          },
+          async ({ cwd }) => {
+            await Bun.sleep(50);
+            return cwd;
+          },
+        );
+      const [cwdA, cwdB] = await Promise.all([runOne(), runOne()]);
+      expect(cwdA).not.toBe(cwdB);
+
+      const log = join(root, "log.jsonl");
+      let calls = 0;
+      const draftSession = drafting(
+        {
+          id: "d-1",
+          log,
+          prompt: "Demo",
+          budget: { modelTurns: 10, minutes: 5, solves: 2 },
+          limits: { wallSeconds: 600, turns: 10, puts: 2 },
+          reading: async () => {
+            calls += 1;
+            if (calls === 1) throw new Error("transient host EEXIST");
+            return { faults: [], notes: [] };
+          },
+        },
+        (action) => action(),
+      );
+      const [put] = draftSession.tools;
+      expect(put).toBeDefined();
+      const validArgs = {
+        domain: WORKSPACE_DRAFT.domain,
+        scope: WORKSPACE_DRAFT.scope,
+        conventions: WORKSPACE_DRAFT.conventions,
+        rules: WORKSPACE_DRAFT.rules,
+        checks: WORKSPACE_DRAFT.checks,
+        evaluator_language: "python",
+        evaluator: WORKSPACE_DRAFT.evaluator,
+        objective: WORKSPACE_DRAFT.objective,
+        tasks: WORKSPACE_DRAFT.tasks.map(({ family, publicInput, hidden }) => ({
+          family,
+          public_input: publicInput,
+          hidden,
+        })),
+        accept_controls: WORKSPACE_DRAFT.accept.map(({ task, files }) => ({ task, files })),
+        reject_controls: WORKSPACE_DRAFT.reject.map(({ task, check, files }) => ({ task, check, files })),
+      };
+      await expect(put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT)).rejects.toThrow(
+        "transient host EEXIST",
+      );
+      expect(draftSession.counted().tries).toBe(0);
+      await put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT);
+      expect(draftSession.counted().tries).toBe(1);
+      expect(draftSession.done()).toBe("stands");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

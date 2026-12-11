@@ -184,7 +184,9 @@ export function firstMessage(
     contract.answerFormat === undefined
       ? "The solver works directly in its working directory and submits its created or modified files (no answer.json schema)."
       : `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
-    "The public resources every solve's home holds under public/resources/ are in resources.json.",
+    contract.answerFormat === undefined
+      ? "Any public domain resources in resources.json are appended to INSTRUCTION.md in every solve's working directory."
+      : "The public resources every solve's home holds under public/resources/ are in resources.json.",
     `Practice tasks, each one's public part in practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
     `${past.start}${
       past.fails.length === 0

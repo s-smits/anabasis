@@ -64,14 +64,21 @@ const HOST_DOTFILES = new Set([
   ".wget-hsts",
   ".python_history",
   ".lesshst",
+  ".bash_history",
+  ".sh_history",
+  ".node_repl_history",
+  ".sqlite_history",
 ]);
-const SUBMIT_PARAMETERS = Type.Object({
-  malformed: Type.Optional(
-    Type.String({
-      description: `Only for a malformed task: why no answer could meet it as posed. ${ANSWER_FILE} is then not read.`,
-    }),
-  ),
-});
+const submitParameters = (workspace: boolean) =>
+  Type.Object({
+    malformed: Type.Optional(
+      Type.String({
+        description: workspace
+          ? "Only for a malformed task: why no answer could meet it as posed. Workspace files are then not submitted."
+          : `Only for a malformed task: why no answer could meet it as posed. ${ANSWER_FILE} is then not read.`,
+      }),
+    ),
+  });
 
 export const ENVIRONMENT_NOTES = Type.Optional(
   Type.Array(Type.String({ minLength: 1 }), {
@@ -319,7 +326,7 @@ export function submitTool(
     description: workspace
       ? `Submit your completed workspace files. Submit captures regular files you created or modified in your working directory, at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`
       : `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing symlinks in ${DELIVERABLES.folder}/, special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`,
-    parameters: SUBMIT_PARAMETERS,
+    parameters: submitParameters(workspace),
     execute: async ({ malformed }, api, context) => {
       if (desk.submitted !== undefined) return ending(text("Submitted."));
       const why = malformed?.trim() ?? "";

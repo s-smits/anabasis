@@ -424,7 +424,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
               measure,
             });
           }
-          desk.planted.add(hashJsonValue(answer));
+          if (!isWorkspaceContract(contract)) desk.planted.add(hashJsonValue(answer));
           recordValidAnswer(events, taskVersion(desk.request.pack(instance)), verdict, answer, files);
         }
         const { objective } = measureOf(contract, verdict);

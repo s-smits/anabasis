@@ -14,6 +14,7 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/stable-json.ts";
+import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join } from "../meta/path.ts";
@@ -344,6 +345,14 @@ export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): bool
 
 function pythonEvaluatorFaults(draft: Draft): string[] {
   const src = draft.evaluator;
+  const parsed = runSync(["python3", "-B", "-c", "import ast, sys; ast.parse(sys.stdin.read())"], {
+    input: src,
+    timeout: 5000,
+  });
+  if (parsed.exitCode !== null && parsed.exitCode !== 0) {
+    const why = decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error";
+    return [`the Python check program did not parse: ${why}`];
+  }
   const scored = codeObjective(draft.objective);
   const hasItems = scored?.items !== undefined && scored.items.length > 0;
   const hasChecks = /\b(?:CHECKS|checks)\s*=|\bdef\s+check\s*\(/u.test(src);
@@ -600,11 +609,11 @@ export function drafting(
               ]),
           ...draftFaults(draft, lane),
         ];
-        if (unformed.length === 0) desk.tries += 1;
         const { faults, notes: readNotes } =
           unformed.length > 0
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
+        if (unformed.length === 0) desk.tries += 1;
         const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
         const notes = [
           ...readNotes,

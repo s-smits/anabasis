@@ -4,6 +4,7 @@ import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
+import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
 import { LOG_FILE, read } from "#src/kernel/log.ts";
@@ -225,8 +226,9 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           bash
             ? ["bash", { command: `printf %s ${shellQuote(content)} > ${path}` }]
             : ["write", { path, content }];
+        const workspace = isWorkspaceContract(campaign.contract);
         const delivered = (control?.files ?? []).flatMap(({ path, text, base64 }) => {
-          const at = `${DELIVERABLES.folder}/${path}`;
+          const at = workspace ? path : `${DELIVERABLES.folder}/${path}`;
           if (!bash) return text === undefined ? [] : [put(at, text)];
           const chunks = (base64.match(/.{1,65536}/gsu) ?? []).map(
             (chunk) => `printf %s ${shellQuote(chunk)} | base64 -d >> ${shellQuote(at)}`,
@@ -237,7 +239,11 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
         });
         const by = scripted(
           [
-            ...(answer === null ? [] : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),
+            ...(answer === null
+              ? []
+              : workspace
+                ? delivered
+                : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),
             ["submit", {}],
           ],
           campaign.limits.turns + 1,

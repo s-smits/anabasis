@@ -346,7 +346,7 @@ function checkSummary(
   const ties = campaignTies(dir, info);
   const faults = [
     ...(info.hostShebangs > 0 ? [plural(info.hostShebangs, "host-specific shebang")] : []),
-    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/`] : []),
+    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`] : []),
     ...(info.brokenLinks > 0 ? [plural(info.brokenLinks, "broken link")] : []),
   ];
   const mentions = namedTaskIds(info.written, bench.tasks);

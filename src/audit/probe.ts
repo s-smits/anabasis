@@ -394,7 +394,9 @@ export function verifyDirTool(given: {
       });
   return tool({
     name: "verify_dir",
-    description: `Run the host's check program on your edited ${slotPath}${ANSWER_FILE} and ${slotPath}${DELIVERABLES.folder}/, diff against the immutable original, and record a probe (up to ${String(budget)}). Resets ${slotPath} afterward unless keep: true.`,
+    description: workspace
+      ? `Run the host's check program on your edited ${slotPath}${DELIVERABLES.folder}/, diff against the immutable original, and record a probe (up to ${String(budget)}). Resets ${slotPath} afterward unless keep: true.`
+      : `Run the host's check program on your edited ${slotPath}${ANSWER_FILE} and ${slotPath}${DELIVERABLES.folder}/, diff against the immutable original, and record a probe (up to ${String(budget)}). Resets ${slotPath} afterward unless keep: true.`,
     parameters,
     execute: async (args, _api, context) => {
       if (used() >= budget) throw new Error(`at most ${String(budget)} probes per review`);
@@ -408,7 +410,11 @@ export function verifyDirTool(given: {
       const mutatedFiles = capturedFiles(collectDeliverables(join(workSlot, DELIVERABLES.folder)));
       let mutatedAnswer: JsonValue;
       if (workspace) {
-        mutatedAnswer = { files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits) };
+        const deleted = asRecord(target.answer)?.deleted;
+        mutatedAnswer = {
+          files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits),
+          ...(Array.isArray(deleted) && deleted.length > 0 ? { deleted } : {}),
+        };
       } else {
         const answerPath = join(workSlot, ANSWER_FILE);
         if (!existsSync(answerPath)) throw new Error(`${answerPath} is missing`);
@@ -568,7 +574,10 @@ export async function replayProbeRow(given: {
         Array.isArray(rec.files) &&
         Object.keys(rec).every((key) => key === "files" || key === "deleted")
       ) {
-        mutatedAnswer = { files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits) };
+        mutatedAnswer = {
+          files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits),
+          ...(Array.isArray(rec.deleted) && rec.deleted.length > 0 ? { deleted: rec.deleted } : {}),
+        };
       }
     }
     if (hashJsonValue(mutatedAnswer) === hashJsonValue(answer) && filesEqual(files, mutatedFiles)) {
@@ -609,7 +618,7 @@ export async function inAuditWorkspace<T>(
     }
   };
   if (sandbox !== undefined) {
-    const dirs = solveDirs(`audit-${id}`);
+    const dirs = solveDirs(`audit-${id}-${crypto.randomUUID()}`);
     return inExamSandbox(
       { dirs, sandbox, who: "an Auditor", limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 } },
       async ({ shell }) => {

@@ -229,7 +229,9 @@ export function readHarnessFiles(
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
-    plainBins += Number((path.startsWith("bin/") || hostOnly) && !executable);
+    plainBins += Number(
+      (path.startsWith("bin/") || hostOnly || path === "hooks/before_submit") && !executable,
+    );
     if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (
       !hostOnly &&

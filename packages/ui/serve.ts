@@ -5,17 +5,6 @@ import { join, resolve } from "../../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "../../src/meta/process.ts";
 import { terminateAndReapProcessGroupId } from "../../src/meta/subprocess.ts";
 
-/**
- * Serves the page and its API on loopback only: `bun serve.ts [--exam-side] [--repo <dir>]`, `PORT`
- * changing the port (5173). Every API request needs the token printed at start, since on macOS a
- * seat's shell can reach loopback ports; it persists in `.token` beside this file, ignored by Git
- * and hidden from every seat, so a restart keeps open tabs signed in. `--exam-side` enables the
- * exam tier (task text, hidden values, answers, rulings): run it only where no Builder or solver is
- * active. `--repo <dir>` reads `<dir>/.ana/d2/<name>/log.jsonl` instead of this repository's
- * worktrees. The entry process restarts its serving child whenever `HEAD` moves, since a rebase can
- * leave Bun's watcher serving a stale module.
- */
-/** Environment variable marking the supervised child process that serves HTTP requests. */
 const SERVING = "ANA_UI_SERVING";
 const MOVED_MS = 2000;
 
@@ -40,8 +29,6 @@ if (Bun.env[SERVING] === undefined) {
     terminateAndReapProcessGroupId(child.pid).then(leave, leave);
   };
   for (const signal of ["SIGINT", "SIGTERM"] as const) runtimeProcess.on(signal, end);
-  // A parent holding a pipe to it (Bun's `stdin: "pipe"` is a socket), as the browser tests do, ends it
-  // by exiting however it exits; a terminal, `/dev/null` or a closed fd 0 changes nothing.
   try {
     const input = fstatSync(0);
     if (input.isFIFO() || input.isSocket()) Bun.stdin.text().then(end, end);

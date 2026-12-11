@@ -1,15 +1,3 @@
-/**
- * One hook an endpoint: each asks the server for one answer of the contract (`models.ts`) with the
- * URL's token and keeps what it last read on screen. The previous answer stays while a refresh runs
- * and when one fails, so a stopped server leaves its last reading beside the error; a read waits
- * for the one before it (`poll`); and a refresh keeps every unchanged part as the same object,
- * so an unchanged chart is not drawn again (DESIGN.md). Only the campaign list and the selected
- * campaign are polled; a detail is read when its selection changes and when the campaign's last
- * event moves (`since`). An answer to another request than the one asked now is shown as pending
- * (`current`). The last default-tier answer of each endpoint is kept in the tab's session storage,
- * so a reload starts from it while the server is read; an exam-side answer holds hidden values and
- * is never kept.
- */
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { API_PREFIX, PARAMETERS, TOKEN_HEADER } from "./models.ts";
 import type { AnswerOf, ApiError, CampaignReading, Endpoint, Query, Refusal } from "./models.ts";
@@ -39,12 +27,9 @@ function poll(read: () => Promise<void>, intervalMs: number): () => void {
 export interface Live<Answer> {
   readonly data: Answer | null;
   readonly key: string | null;
-  /** Whether `data` answers the request asked now; a caller treats one that does not as pending,
-   *  the previous selection's. */
   readonly current: boolean;
   readonly loading: boolean;
   readonly error: string | null;
-  /** Why the server refused the last read; `exam-side` shows as a quiet placeholder. */
   readonly refused: Refusal | null;
 }
 
@@ -80,12 +65,6 @@ class AnswerFailure extends Error {
   }
 }
 
-/**
- * One hook's reads as a store React subscribes to (`useSyncExternalStore`). A subscription is one
- * request: it reads, polls where asked and ends with its request. What the store shows outlives a
- * subscription: the last answer stays while the next request is read, and a refresh that brings the
- * same parts keeps the same objects.
- */
 class Reads<Answer> {
   #state: Omit<Live<Answer>, "current"> = NOTHING_READ;
   #text: string | null = null;
@@ -132,7 +111,6 @@ class Reads<Answer> {
           }
           this.#text = text;
           // SAFETY: the server answers this endpoint with `Answer` (`server/api.ts` routes each
-          // endpoint to the handler typed by the same map), and a failed answer threw above.
           const parsed = JSON.parse(text) as Answer;
           keep(path, text, parsed);
           const before = this.#data;
@@ -141,13 +119,11 @@ class Reads<Answer> {
         } catch (error) {
           if (!active) return;
           const refused = error instanceof AnswerFailure ? error.refused : null;
-          // `errorMessage` lives beside the process surface in `src/meta`, which a page cannot bundle.
           const message = error instanceof Error ? error.message : String(error);
           show({ ...this.#state, loading: false, error: message, refused });
         }
       };
       const stop = polled ? poll(read, POLL_MS) : null;
-      // `read` settles every failure itself; the catch is for a fault in this store.
       if (stop === null) {
         read().catch((error: unknown) =>
           console.error("Read failed.", error instanceof Error ? error : String(error)),
@@ -187,8 +163,6 @@ function parsedArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
 
-/** Whether the parsed answer `after` equals `before`; where it does not, each part equal to the
- *  same part of `before` is replaced by it, so what did not change keeps its identity. */
 function keptParts(before: unknown, after: unknown): boolean {
   if (Object.is(before, after)) return true;
   if (Array.isArray(before) && parsedArray(after)) {
@@ -257,7 +231,6 @@ function useAnswer<Name extends Endpoint>(
     () => reads.subscriber({ path, token, polled, since }),
     [reads, path, token, polled, since],
   );
-  // A page rendered to a string reads what the store holds, which is nothing read.
   const live = useSyncExternalStore(subscribe, reads.snapshot, reads.snapshot);
   return { ...live, current: path !== null && live.key === path };
 }
@@ -295,7 +268,6 @@ export function useLog({ key, since }: Of): Live<AnswerOf<"log">> {
   return useAnswer("log", key === null ? null : { key }, { since });
 }
 
-/** One raw event, which the exam tier alone answers; an event never changes once written. */
 export function useEvent(key: string | null, index: number | null): Live<AnswerOf<"event">> {
   return useAnswer("event", key === null || index === null ? null : { key, index: String(index) }, {
     since: null,

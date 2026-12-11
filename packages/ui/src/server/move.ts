@@ -1,11 +1,3 @@
-/**
- * `GET /api/move?key=&move=`: one step's detail. A session's own turns and calls (an Examiner's in
- * the exam tier only) and a Builder session's practice solves; a comparison's terms (`fixedIn`),
- * its scored tasks with each side's solves (`pairsReported`) and the tasks it set aside, or before
- * its report the tasks its start fixed with their solves so far. A round runs a Builder session and
- * its comparison under one id, so a move is named by its start's place in the log (`Move.index`);
- * an id is taken where it names exactly one move.
- */
 import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
 import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
 import type { Ran } from "../../../../src/kernel/solves.ts";
@@ -34,11 +26,8 @@ import { examTier, rulingOf, sessionTrace, solveRow, solveTrace } from "./trace.
 
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
 
-/** A task's rulings are withheld for the first of these that holds of one of its rejections. */
 const WITHHELD_ORDER = ["report", "label"] as const;
 
-/** The move `named` names: the one starting at that place in the log, else the one move of that id;
- *  an id naming two is refused with both places. */
 function moveNamed(log: Log, named: string): Move {
   const moves = movesIn(log);
   if (/^\d+$/u.test(named)) {
@@ -101,8 +90,6 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
       decidedBy(pair),
     ),
   );
-  // A task set aside is in no pair: its solves are the comparison's on it under each side, cut to its
-  // solves a side as a pair is.
   const aside = report.aside.map((task) => {
     const side = (harness: string) => rows(ownSolves(log, move.id, task, harness, move.solves));
     return scoredTask(task, "aside", [side(move.old), side(move.fresh)]);
@@ -114,8 +101,6 @@ function sensitivityOf(report: Report): Sensitivity | null {
   const { scored, frontier, valid, noise, families, overlap } = report;
   if (scored === null) return null;
   const untied = Object.values(families ?? {}).map(({ frontier: { wins, losses } }) => wins + losses);
-  // The set the step was read on: the scored tasks, or the frontier in an older report; untied on the
-  // scores the step reads (`steppedOf`).
   const test = testedSet(scored, frontier);
   const { wins, losses } = test === null ? { wins: 0, losses: 0 } : steppedOf(test).tally;
   return {
@@ -146,8 +131,6 @@ export function moveAnswer(reading: Reading, query: Query<"move">): MoveDetail {
       move.step === "builder" || examTier(tier)
         ? sessionTrace(log, move.id, move.step === "builder" ? "build" : "exam")
         : null;
-    // A Builder session's practice solves are those that started inside its window, as `campaignOf`
-    // counts them; cut at its first move, an open session would list far fewer than its head reads.
     const solves =
       move.step === "builder"
         ? ranIn(log).flatMap((solve) =>

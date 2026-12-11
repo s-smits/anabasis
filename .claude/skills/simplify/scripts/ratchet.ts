@@ -3,6 +3,8 @@ import ts from "typescript5";
 import { type CommandArgs, CommandFailure, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
 import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
+import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { asRecord, isRecord, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import {
   COMMENT_RATCHET_FILE,
@@ -24,11 +26,24 @@ Counts non-exempt comments and sheddable whole comment lines across tracked non-
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/u;
 const IGNORED_ROOTS = ["vendor/", "campaigns/", "domains/", "tmp/"] as const;
 
+function oxlintCommentDisabled(): readonly Bun.Glob[] {
+  const configPath = join(SKILL_REPO, ".oxlintrc.json");
+  if (!existsSync(configPath)) return [];
+  const config = asRecord(capturedJsonParse(readFileSync(configPath, "utf8")));
+  const overrides = Array.isArray(config?.overrides) ? config.overrides.filter(isRecord) : [];
+  return overrides.flatMap((entry) => {
+    const rules = asRecord(entry.rules);
+    if (rules?.["ana/no-comments"] !== "off" || !Array.isArray(entry.files)) return [];
+    return entry.files.filter(isString).map((pattern) => new Bun.Glob(pattern));
+  });
+}
+
 interface CommentSpan {
   readonly pos: number;
   readonly end: number;
   readonly kind: ts.SyntaxKind;
   readonly insideEmptyCatch: boolean;
+  readonly insideEmptyJsx: boolean;
 }
 
 interface NonExemptComment {
@@ -37,6 +52,7 @@ interface NonExemptComment {
   readonly line: number;
   readonly endLine: number;
   readonly text: string;
+  readonly insideEmptyJsx: boolean;
 }
 
 interface FileAudit {
@@ -51,6 +67,7 @@ function collectComments(path: string, text: string): CommentSpan[] {
   const scriptKind = path.endsWith(".tsx") || path.endsWith(".jsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sourceFile = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind);
   const emptyCatches: { readonly start: number; readonly end: number }[] = [];
+  const emptyJsx: { readonly start: number; readonly end: number }[] = [];
   const seen = new Set<string>();
   const raw: { readonly pos: number; readonly end: number; readonly kind: ts.SyntaxKind }[] = [];
 
@@ -68,6 +85,9 @@ function collectComments(path: string, text: string): CommentSpan[] {
     if (ts.isCatchClause(node) && node.block.statements.length === 0) {
       emptyCatches.push({ start: node.block.getStart(sourceFile), end: node.block.getEnd() });
     }
+    if (ts.isJsxExpression(node) && node.expression === undefined) {
+      emptyJsx.push({ start: node.getStart(sourceFile), end: node.getEnd() });
+    }
     recordRanges(ts.getLeadingCommentRanges(text, node.pos));
     recordRanges(ts.getTrailingCommentRanges(text, node.end));
     for (const child of node.getChildren(sourceFile)) visit(child);
@@ -79,6 +99,7 @@ function collectComments(path: string, text: string): CommentSpan[] {
     .map((span) => ({
       ...span,
       insideEmptyCatch: emptyCatches.some((range) => span.pos >= range.start && span.end <= range.end),
+      insideEmptyJsx: emptyJsx.some((range) => span.pos >= range.start && span.end <= range.end),
     }));
 }
 
@@ -118,6 +139,7 @@ function auditFile(path: string): FileAudit {
       line,
       endLine,
       text: raw.replaceAll(/\s*\n\s*\*?\s*/gu, " ").trim(),
+      insideEmptyJsx: span.insideEmptyJsx,
     });
 
     const lineStart = text.lastIndexOf("\n", span.pos - 1) + 1;
@@ -196,7 +218,13 @@ function writeRatchet(audits: readonly FileAudit[], mode: "init" | "tighten"): v
 
 function stripNonExempt(text: string, comments: readonly NonExemptComment[]): string {
   let out = text;
-  for (const { pos, end } of comments.toReversed()) {
+  for (const { pos: rawPos, end: rawEnd, insideEmptyJsx } of comments.toReversed()) {
+    const wrapped =
+      insideEmptyJsx &&
+      out.slice(0, rawPos).trimEnd().endsWith("{") &&
+      out.slice(rawEnd).trimStart().startsWith("}");
+    const pos = wrapped ? out.lastIndexOf("{", rawPos - 1) : rawPos;
+    const end = wrapped ? out.indexOf("}", rawEnd) + 1 : rawEnd;
     const lineStart = out.lastIndexOf("\n", pos - 1) + 1;
     const before = out.slice(lineStart, pos);
     const nextNewline = out.indexOf("\n", end);
@@ -208,7 +236,8 @@ function stripNonExempt(text: string, comments: readonly NonExemptComment[]): st
     } else if (after.trim() === "") {
       out = out.slice(0, pos).trimEnd() + out.slice(lineEnd);
     } else {
-      const space = pos > 0 && !/\s/u.test(out[pos - 1] ?? "") && !/\s/u.test(out[end] ?? "") ? " " : "";
+      const space =
+        !wrapped && pos > 0 && !/\s/u.test(out[pos - 1] ?? "") && !/\s/u.test(out[end] ?? "") ? " " : "";
       out = out.slice(0, pos) + space + out.slice(end);
     }
   }
@@ -246,8 +275,10 @@ if (import.meta.main) {
     (args: CommandArgs) => {
       const prefix = args.value("list");
       const strip = args.value("strip");
+      const disabled = oxlintCommentDisabled();
       const files = lines(gitText(SKILL_REPO, "ls-files"))
         .filter((path) => SOURCE_FILE.test(path) && !IGNORED_ROOTS.some((root) => path.startsWith(root)))
+        .filter((path) => !disabled.some((glob) => glob.match(path)))
         .filter((path) => existsSync(join(SKILL_REPO, path)))
         .toSorted();
       if (strip !== null) {

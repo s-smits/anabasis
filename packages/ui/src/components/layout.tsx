@@ -4,8 +4,6 @@ import type { Issue, Tone } from "../models.ts";
 import { Card } from "./primitives.tsx";
 import { hasText } from "../../../../src/meta/text.ts";
 
-/** One issue: its message first, and the log or path it came from behind an (i), which matters to
- *  whoever repairs a log, not whoever reads the page. */
 export function IssueCallout({
   issue,
   onDismiss,
@@ -62,7 +60,6 @@ export function Section({
   aside?: ReactNode;
   className?: string;
 }): React.JSX.Element {
-  // A `ReactNode` prop is absent or explicitly `null` for the same reason, and both mean no aside.
   const hasAside = aside !== undefined && aside !== null;
   return (
     <section className={className === undefined ? "ana-section" : `ana-section ${className}`}>

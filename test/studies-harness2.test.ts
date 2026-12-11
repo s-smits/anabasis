@@ -1,7 +1,3 @@
-// The Harness² study's halves that need no container: an arm's harness taken from a campaign by the
-// owners its handover uses, and two arms read as a campaign reads a comparison. The compiled solver
-// runs where the container's platform is the host's, and the solver from source, as the scorer's `pi:`
-// arm starts it, everywhere.
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -42,7 +38,6 @@ import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
 
-/** A harness of the shell and one program, `mark`. */
 const MARKED = {
   spec: { presets: ["bash"], tools: [] },
   programs: { mark: "#!/bin/sh\necho marked\n" },
@@ -196,8 +191,6 @@ describe("an arm's harness, taken from a campaign", () => {
 
 describe("the container solver", () => {
   it("loads as one compiled file, where no file of the tree is beside it", () => {
-    // The answer tool does not read its capture program from beside itself as it loads, which a
-    // compiled solver does not hold, or the solver would end before reading a flag.
     const solver = join(root, "pi-solve-here");
     const source = join(import.meta.dir, "..", "studies", "shared", "pi-solve.ts");
     runSync([capturedExecPath, "build", "--compile", source, "--outfile", solver]);
@@ -317,8 +310,6 @@ describe("a harness tree staged for a benchmark rollout", () => {
     writeFileSync(join(toolchain, "lib", "pkg", "mod.py"), "X = 1\n");
     writeFileSync(join(toolchain, "lib", "pkg", "__pycache__", "mod.pyc"), "compiled");
     writeFileSync(join(tree, ".claude", "settings.json"), '{"hooks": "of the tree"}\n');
-    // A link to a file, a link to a folder (as a venv's `lib64 -> lib`), and one that leads nowhere: a
-    // file-by-file copy would write the first as its target and drop the others.
     symlinkSync("python3", join(toolchain, "bin", "python"));
     symlinkSync("lib", join(toolchain, "lib64"));
     symlinkSync("/nowhere/python3.14", join(toolchain, "bin", "python3.14"));
@@ -531,7 +522,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(decodeOutput(dry.stderr)).toBe("");
     expect(dry.exitCode).toBe(0);
     expect(told).toContain("on pi-durable, inside the harness itself");
-    // Here `mark` leads the path; the export of this same harness puts it behind the machine's own.
     expect(told).toMatch(/pi-solve: tools \["bash","submit"\]; 1 installed programs: \S+\/bin\/mark/u);
     const tree = join(out, "trees", "pi-tooled");
     const inlineDry = score("--arm", `pi:${made.log}@${made.child}`, "--name", "pi-inline", "--dry-run");
@@ -566,8 +556,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     renameSync(`${tree}.build.json`, `${tree}.build.kept`);
     expect(score(...elsewhere, "--dry-run").exitCode).not.toBe(0);
     renameSync(`${tree}.build.kept`, `${tree}.build.json`);
-    // `pi:starter` has no `.toolchain` and records `toolchain: null`, so a dry run must not probe a
-    // missing toolchain folder.
     const readExport = (name: string) =>
       parseJsonAs<{ mode: string; toolchain: string | null }>(
         readFileSync(join(out, "trees", name, "export.json"), "utf8"),
@@ -963,8 +951,6 @@ describe("the arms table over a store of judged records", () => {
     judged("b", "stat/task2", 6);
     judged("a", "bio/task2", 2);
     judged("b", "bio/task2", 4);
-    // A task one rollout lacks, a first task, which is not fair, and a task another arm's record cut,
-    // which leaves the block for every arm as in `table`.
     judged("a", "chem/task2", 10);
     judged("a", "stat/task1", 10);
     judged("b", "stat/task1", 10);

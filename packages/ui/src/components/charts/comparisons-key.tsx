@@ -3,13 +3,6 @@ import type { ComparisonBar, Promotion } from "../../models.ts";
 import { outcomeLabel, outcomeTotals, type Slot } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/outcome.ts";
 
-/*
- * The comparisons chart's legend: the six outcomes with their totals over reported comparisons, then
- * the marks this chart draws. `CountsTable` gives the same counts a row a comparison, each opening it
- * in Moves as its bar does; the bars take pointer input only, so the table is the keyboard's way in,
- * hidden until focused.
- */
-
 const TEXT = "var(--ana-text)";
 const DIM = "var(--ana-dim)";
 
@@ -138,7 +131,6 @@ export function CountsTable({
   onOpen: (move: number) => void;
 }): React.JSX.Element {
   return (
-    // Tables ignore a 1px width, so the visually hidden container wraps the table in a block.
     <div className="ana-sr-only ana-shown-on-focus">
       <table className="ana-table">
         <caption>Scored tasks by outcome, one row per comparison, each opening in Timeline</caption>

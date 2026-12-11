@@ -53,7 +53,6 @@ export function HashValue({
   absent?: string;
 }): React.JSX.Element {
   const [state, setState] = useState<"idle" | "copied" | "revealed">("idle");
-  // A second copy within the "copied" time restarts it.
   const shown = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const copied = () => {
     clearTimeout(shown.current);
@@ -70,8 +69,6 @@ export function HashValue({
       title={value}
       aria-label={state === "revealed" ? `Copy ${value}` : `Copy full hash ${value}`}
       onClick={() => {
-        // A page served over plain HTTP, or a browser older than the API, has no clipboard, though the
-        // DOM types promise one.
         const clipboard: Clipboard | undefined = navigator.clipboard;
         if (clipboard === undefined) {
           setState((current) => (current === "revealed" ? "idle" : "revealed"));

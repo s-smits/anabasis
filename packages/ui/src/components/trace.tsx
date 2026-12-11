@@ -4,10 +4,6 @@ import { money } from "../views/format.ts";
 import { Badge, Button } from "./primitives.tsx";
 import { ToolCallDetail } from "./tool-call.tsx";
 
-// A trace as a reader follows it: each model turn with what it said and, under it, its calls, opened
-// one at a time. A Builder session on record ran 116 turns, so a long trace shows its first turns and a
-// long turn its first lines, the rest on request.
-
 const FIRST_TURNS = 40;
 const FIRST_CHARACTERS = 480;
 
@@ -27,7 +23,6 @@ function TurnText({ text }: { text: string }) {
   );
 }
 
-/** Every turn in order with its calls; calls whose turn is not on record follow at the end. */
 export function Trace({
   turns,
   calls,

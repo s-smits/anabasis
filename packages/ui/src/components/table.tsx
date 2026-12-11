@@ -14,15 +14,8 @@ import { Choose } from "./picker.tsx";
 import { Button, NoSignal } from "./primitives.tsx";
 import { matchesTerms } from "./tool-call.tsx";
 
-// The page's one data table (TanStack Table): rows sorted by a column's head and narrowed by a search
-// box and a choice per column, all in the browser over rows already read. It draws `ROWS` rows and the
-// rest on asking, since a log of a few thousand events drawn whole held the page for a second. Sort,
-// search, ticks and rows drawn are kept across a reload (`useKept`).
-
 const ROWS = 200;
 
-/** One column: its head, its cell, and what it sorts and filters by; without `sort` the head does
- *  not sort, and without `choice` the column has no choice. */
 export interface Column<Row> {
   readonly id: string;
   readonly head: string;
@@ -65,7 +58,6 @@ export function Table<Row>({
   rowKey: (row: Row) => string;
   search?: (row: Row) => string;
   placeholder?: string;
-  /** A divider before a row, drawn only in the list as recorded: no sort, no search, no choice. */
   between?: (row: Row, previous: Row | undefined) => ReactNode;
   after?: ReactNode;
   selected?: (row: Row) => boolean;
@@ -110,8 +102,6 @@ export function Table<Row>({
   const choiceOf = (id: string) =>
     // SAFETY: every filter value is set by a `Choose` below, whose ticks are a list of strings.
     (chosen.find((each) => each.id === id)?.value as readonly string[] | undefined) ?? [];
-  // A choice every row answers alike would narrow nothing, so it stands only where the rows differ or
-  // while it is set.
   const choices = columns.filter(
     ({ id, choice }) =>
       choice !== undefined && (choiceOf(id).length > 0 || new Set(rows.map(choice)).size > 1),
@@ -123,8 +113,6 @@ export function Table<Row>({
           <Search value={query} onChange={setQuery} placeholder={placeholder ?? `Search ${label}`} />
         )}
         {choices.map((column) => {
-          // A choice offers the values the search and the other choices leave, each with its count, in
-          // the order the rows first hold them, and keeps its own ticks while they hold none.
           const choice = column.choice ?? String;
           const ticked = choiceOf(column.id);
           const facet = (table.getColumn(column.id)?.getFacetedRowModel().rows ?? []).map(

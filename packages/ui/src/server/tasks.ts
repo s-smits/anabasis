@@ -1,10 +1,3 @@
-/**
- * `GET /api/tasks?key=` and `GET /api/task?key=&id=`: every task version against every comparison
- * (`taskSets`, `pairsReported`, `poolOf`), and one task's solves across them. A task's public part
- * is served in the default tier for a practice task alone, its hidden values in the exam tier
- * alone; the log holds either only for a task it holds whole (`proposalsOf`), since a pack's task
- * is proposed by id.
- */
 import { fixedIn, reported } from "../../../../src/campaign/comparison.ts";
 import { passed } from "../../../../src/kernel/solves.ts";
 import { isString } from "../../../../src/meta/json-shape.ts";
@@ -51,8 +44,6 @@ const rowByVersionIn = once((log) => new Map(rowsIn(log).map((row) => [row.versi
 const taskByVersionIn = once((log) => new Map(proposalsIn(log).map(({ version, task }) => [version, task])));
 const ranByTaskIn = once((log) => Map.groupBy(ranIn(log), ({ under }) => under.task));
 
-/** The report's lists naming a task it fixed and left out, in the chart's order (`splitOf`,
- *  `moves.ts`), so a task named in two counts where the chart counts it. */
 const LEFT_OUT = ["disputed", "short", "withdrawn"] as const satisfies readonly (keyof LeftOut)[];
 
 const gridIn = once((log) => {

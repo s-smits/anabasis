@@ -6,10 +6,6 @@ import { harnessLabel, type Toned } from "./drill.tsx";
 import { duration, money, time } from "./format.ts";
 import { plural } from "../../../../src/meta/text.ts";
 
-// Every move of a campaign in the order it started, one row each, in the handover's own fields
-// (`CampaignStep`). A promotion is no move, but the reference changes there, so it stands between the rows
-// as a divider, as between the Campaign pane's bars.
-
 type Kind = Move["step"];
 
 const KINDS: Readonly<Record<Kind, string>> = {
@@ -22,9 +18,6 @@ const FILTER_LABELS = new Map([
   ["builder", "Builder sessions"],
   ["comparison", "Comparisons"],
 ]);
-/** Why a move was made, in words, by the code of the table's row that named it (`ROWS`,
- *  `src/campaign/scheduler.ts`) or of a leading Builder's ask or conversation; the code stays in the
- *  row's title. */
 const ROW_WORD = new Map([
   ["stop", "operator stopped campaign"],
   ["exam", "exam failed validation"],
@@ -50,11 +43,8 @@ const READING_TONES = new Map<string, Toned["tone"]>([
   ["no-change", "neutral"],
 ]);
 
-/** The session endings that broke off, so not every ending but `finished` reads as a warning: an
- *  Examiner session that `supplied` its tasks ended as it should. */
 const BROKE: ReadonlySet<string> = new Set(["crashed", "killed"]);
 
-/** How a move stands: its ending or reading; cut, where the campaign went past it; or open. */
 export function standingOf(move: Move): Toned & { readonly detail: string } {
   if (move.step === "comparison") {
     const solves = `${String(move.solved)} of ${plural(move.begun, "solve")} ended`;
@@ -116,8 +106,6 @@ function PromotionRow({ promotion, reading }: { promotion: Promotion; reading: C
   return (
     <tr className="ana-move-divider">
       <td colSpan={6}>
-        {/* The spaces keep the parts apart for a screen reader and a copy, as the margins do on
-            screen: without them the row read "to referenceon b-1, r-1". */}
         <span>{said}</span> {rests === "" ? null : <span>on {rests}</span>}{" "}
         {promotion.despite === null ? null : (
           <Badge tone="warn" title={promotion.despite}>
@@ -130,9 +118,6 @@ function PromotionRow({ promotion, reading }: { promotion: Promotion; reading: C
   );
 }
 
-/** The list of moves, sorted, searched and narrowed by kind and standing (`Table`), each named by
- *  its place in the log. A promotion stands before the first move that started after it, in the
- *  list as recorded only: a sorted or narrowed one has lost that order. */
 export function MovesList({
   reading,
   onOpen,

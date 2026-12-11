@@ -13,13 +13,6 @@ import { useHeld } from "./held.ts";
 import { useLate } from "./late.ts";
 import { plural } from "../../../../src/meta/text.ts";
 
-// What the inspector on the right holds, as the route names it: a kept harness's file (`harness`,
-// `file`), the diff of two harnesses (`diff` to `harness`), or one raw event (`event`), read only while
-// the route names it. The event is read only in the exam tier; in the default tier its place is the
-// exam side's quiet line, never an error. An answer to the previous file or diff stays, under its own
-// head and closed to the pointer, until the next is read, and a slow read says so (`held.ts`); the
-// issues an answer carries are shown with it.
-
 interface DiffLine {
   readonly kind: "hunk" | "add" | "remove" | "same" | "note";
   readonly old: number | null;
@@ -109,9 +102,6 @@ export function HarnessFiles({
   );
 }
 
-/** Each line signed as well as tinted, so an addition and a removal read apart without colour.
- *  Files stand in part order, guide first, with only the first open, so the closed heads index what
- *  changed rather than standing thousands of pixels tall. */
 function DiffView({ diff }: { diff: HarnessDiff }) {
   const { listed, toggle } = useBuildFiles(diff.files);
   return (
@@ -130,7 +120,6 @@ function DiffView({ diff }: { diff: HarnessDiff }) {
 }
 
 function DiffFile({ file, open }: { file: HarnessDiff["files"][number]; open: boolean }) {
-  // A file the server could not diff in its bound has no lines, and its issue says why.
   const lines = file.diff === null ? [] : diffLines(file.diff);
   const added = lines.filter((line) => line.kind === "add").length;
   const removed = lines.filter((line) => line.kind === "remove").length;
@@ -167,10 +156,8 @@ function DiffFile({ file, open }: { file: HarnessDiff["files"][number]; open: bo
   );
 }
 
-/** A page in the default tier knows the server refuses a raw event, and does not ask. */
 function EventBody({ campaign, index, tier }: { campaign: string; index: number; tier: Tier }) {
   const live = useEvent(campaign, tier === "exam" ? index : null);
-  // The event before stays while the next is read, and a read is said only once it is late.
   const late = useLate(tier === "exam" ? live : null);
   if (tier === "default" || live.refused === "exam-side") return <ExamSide what="a raw event's payload" />;
   if (live.data === null || live.error !== null) {
@@ -224,8 +211,6 @@ function useNamed(of: Of, reading: CampaignReading | null, route: Navigation["ro
   return { named, ready };
 }
 
-/** The inspector the route opens, or nothing. An open file or diff stays, head and all, while the
- *  next is read (`held.ts`), so moving between them paints no empty inspector. */
 export function Inspector({
   navigation,
   reading,

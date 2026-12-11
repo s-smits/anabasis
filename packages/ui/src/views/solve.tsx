@@ -10,12 +10,6 @@ import { AnswerIssues, DetailHead, EndingBadge, harnessLabel, Pending, sideLabel
 import { money, seconds } from "./format.ts";
 import { RulingBadge } from "./solve-rows.tsx";
 
-// One solve: its task, side and harness, how it ended, and its trace, the drill-down's last step from
-// the Moves or Tasks pane. The default tier withholds a held-out task's trace, the verdict and the
-// ruling, and each place says so; a ruling also stays hidden on the exam side while its rejection waits
-// for a label or its comparison has not reported, which `SolveDetail` says, so the two absences read
-// apart.
-
 interface Back {
   readonly back: RouteChange;
   readonly backLabel: string;
@@ -92,11 +86,7 @@ function SolveDetailView({
   navigation: Navigation;
 }) {
   const { solve } = detail;
-  // Titled by its task and side: a recorded solve's id opens with the campaign's name, which can run
-  // long, so it stands in the line below.
   const task = solve.taskId ?? shortHash(solve.task, 8);
-  // The Referee rules a rejection inside a comparison only, so a practice solve's rejection does not
-  // say the exam side holds a ruling.
   const ruled =
     (detail.heldOut && isRejection(solve)) || (detail.ruling !== undefined && detail.ruling !== null);
   const facts = [

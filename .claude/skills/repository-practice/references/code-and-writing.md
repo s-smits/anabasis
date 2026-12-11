@@ -38,7 +38,7 @@ policy, and test design; changes that do not touch code may skip it.
 - Match test style to code: bounded exhaustive checks (`test/compare-exhaustive.test.ts`),
   state-space exploration (`test/decide-explore.test.ts`), or seeded property tests
   (`test/pairs-property.test.ts`) for pure kernel/decision logic; clear regression tests for
-  real-run bugs, boundaries, and hostile refusals. Pin measured constants (`JUDGE_STEP`, `TIE_TOLERANCE`,
+  real-run bugs, boundaries, and hostile refusals. Pin measured constants (`JUDGE_STEP`, `TIE_BREAK_STEP`, `TIE_TOLERANCE`,
   `SIZE`, `PATIENCE`) once. Check reachability and mechanical mutants before deleting or replacing
   tests (`commit-r` step 5). Keep bounded checks ≤~10s via symmetry, verify full-change exit codes
   directly (never masked by pipes), and treat missing-userns wall failures as real failures.

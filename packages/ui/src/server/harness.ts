@@ -1,18 +1,3 @@
-/**
- * `GET /api/harness`, `/api/harness-file` and `/api/harness-diff`: a kept harness's folder
- * (`states/<digest>/` beside the log) whole, one file of it, and two compared, one unified diff a
- * file. The listing is whatever the folder holds, `.toolchain/` included: a harness's programs live
- * in `.toolchain/bin/`, so `agent/` alone would hide its tools and its diffs. `correctness-model`,
- * the exam side's copy a v1 harness carries, is closed wherever it stands; every other path is open
- * where, resolved through every link, it lies under the campaign's `states/` and passes through no
- * closed name. A digest must be one the log names, a single path segment, and `states/<digest>`
- * must resolve to itself. A listing enters no folder twice; a file is read up to `FILE_BYTES`, and
- * one with a NUL byte in its head is listed with no value. A diff is bounded in time too
- * (`FILE_DIFF_MS`, `DIFF_MS`), since its work grows with how far apart two texts are and it runs on
- * the thread that answers every request; a file the bound cuts is listed with no diff and an issue.
- * A program is listed with its head comment (`src/harness/programs.ts`), since the guide only names
- * them.
- */
 import { createTwoFilesPatch } from "diff";
 import {
   closeSync,
@@ -58,18 +43,13 @@ interface Resolved {
   readonly why: string;
 }
 
-/** The exam side's copy a harness imported from v1 carries, closed at any depth. */
 const CLOSED = "correctness-model";
 const FILE_BYTES = 512 * 1024;
-/** How deep and how many files a listing walks, so that a harness folder cannot hold the server. */
 const DEPTH = 12;
 const MOST_FILES = 400;
-/** The most one file's diff may take, and the most one answer's diffs may take together; the
- *  library gives up past its `timeout`. */
 const FILE_DIFF_MS = 500;
 const DIFF_MS = 2000;
 const SEGMENT = /^[A-Za-z0-9._-]+$/u;
-/** The extensions read as text: a program under `.toolchain/bin` most often has none. */
 const TEXT = new Set([".md", ".txt", ".log", ".yaml", ".yml", ".js", ".mjs", ".cjs", ".py", ".sh", ""]);
 const NUL = 0;
 
@@ -111,15 +91,11 @@ function harnessRoot(
   if (states === null || root === null) {
     return refused("no such folder beside the log: the harness is not kept on this disk");
   }
-  // A link at `states/<digest>` resolves elsewhere, so this one comparison refuses it with every other
-  // way out.
   return root === join(states, digest)
     ? { kept: { root, states }, issue: null }
     : refused("the folder is a link or resolves outside states/, so it is not read");
 }
 
-/** Every file of a harness, through no link that leaves `states/` or enters a closed name, and into
- *  no folder twice. */
 function walk({ root, states }: Kept, issues: Issue[]): HarnessPart[] {
   const files: HarnessPart[] = [];
   const entered = new Set<string>([root]);
@@ -189,15 +165,12 @@ function headOf(at: string, bytes: number): string {
   }
 }
 
-/** The file's value as the inspector takes it: a whole JSON file parsed, a binary nothing, anything
- *  else (or a file cut at `FILE_BYTES`) as text. */
 function valueOf(text: string, path: string, bytes: number): JsonValue {
   if (text.includes(String.fromCodePoint(NUL))) return null;
   if (contentOf(path) !== "json" || bytes > FILE_BYTES) return text;
   try {
     return capturedJsonParse(text);
   } catch {
-    // A file named .json that does not parse is shown as the text it is.
     return text;
   }
 }

@@ -9,12 +9,6 @@ import { time } from "./format.ts";
 import { SolveTable } from "./solve-rows.tsx";
 import { countsOf, drawWords, leftOutWords, outcomeOf, STATE_WORDS } from "./tasks-grid.tsx";
 
-/*
- * One task version: what each comparison came to on it, its text where the tier shows it, and its
- * solves. A held-out task's text, family and hidden values are the exam side's; a practice task's text
- * crossed to the Builder already and shows in either tier.
- */
-
 const STATE_TONES = {
   held: "info",
   released: "neutral",

@@ -4,16 +4,6 @@ import { type FocusEvent, memo, useId, useMemo, useRef, useState } from "react";
 import { Search } from "../views/controls.tsx";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 
-// A listbox in the page's own styles, where a native `<select>` opens a system popup with no room for a
-// campaign's small label. Same keyboard contract (arrows move, Enter picks, Escape and a click outside
-// close) and one-way data flow; a group with no heading renders flat, and the search box stands above
-// the listbox, which may own options alone (aria-required-children). Focus stays on the trigger while
-// the list is open, as a combobox's does, so focus leaving the picker closes it (`onBlur`). A
-// `filtered` picker narrows the list as the operator types into a search box that takes focus as the
-// list opens; Escape clears the filter before it closes. The filter forgives typos (Fuse.js, `FUZZY`)
-// and puts the closest match first. A picker given `chosen` ticks several values, staying open as each
-// pick toggles one.
-
 interface PickerOption {
   value: string;
   label: string;
@@ -32,11 +22,8 @@ interface Entry {
   readonly option: PickerOption;
 }
 
-/** The option of a choice that ticks nothing, which every row passes. */
 const EVERY = "\u0000every";
 
-/** Lenient: a match anywhere, at most 40% misspelt, the label weighed first, and each word of the
- *  query matched apart, so "opus air" finds the Opus campaign on the Air alone. */
 const FUZZY = {
   keys: [
     { name: "option.label", weight: 2 },
@@ -54,8 +41,6 @@ function scrollNearest(option: HTMLButtonElement | null): void {
   option?.scrollIntoView({ block: "nearest" });
 }
 
-/** A press inside the list keeps focus where it is, so the list stays open under it; a press in the
- *  search box places its caret. */
 function keepFocus(event: React.MouseEvent): void {
   if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
 }
@@ -106,8 +91,6 @@ function PickerInner({
   onChange: (value: string) => void;
   placeholder?: string;
   filtered?: boolean;
-  /** The values ticked in a list that holds several: a pick toggles one and leaves the list open
-   *  until focus leaves the picker or Escape closes it. */
   chosen?: ReadonlySet<string>;
   shown?: { readonly label: string; readonly detail?: string };
   icon?: typeof Check;
@@ -118,8 +101,6 @@ function PickerInner({
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
 
-  // Flattening the groups gives the arrow keys one order to walk, so it is derived once per group or
-  // filter change, not on every hover.
   const { visible, flat, indexOf } = useMemo(() => {
     const kept = narrowed(groups, query);
     const options = kept.flatMap((group) => group.options);
@@ -231,7 +212,6 @@ function PickerInner({
             setActive(value === null ? 0 : (indexOf.get(value) ?? 0));
             if (open) close();
             else setOpen(true);
-            // Safari does not focus a button it clicks, and the list closes as focus leaves it.
             trigger.current?.focus();
           }}
           onKeyDown={onKeyDown}
@@ -324,12 +304,8 @@ function PickerInner({
   );
 }
 
-/** Memoised: the sidebar re-renders on every poll of the campaign list, and the picker can skip it
- *  when its props have not changed. */
 export const Picker = memo(PickerInner);
 
-/** A choice in a filter row, searchable as the campaign picker is: it ticks any number of values, a
- *  row passes where it holds one of them, and the first option, `every`, clears the ticks. */
 export function Choose({
   label,
   chosen,

@@ -101,7 +101,6 @@ describe("the router", () => {
 });
 
 describe("serve.ts", () => {
-  /** The pids whose command line names `root`. */
   const naming = (root: string): number[] =>
     decodeOutput(runSync(["ps", "-axo", "pid=,args="]).stdout)
       .split("\n")
@@ -130,7 +129,6 @@ describe("serve.ts", () => {
       }
       reader.releaseLock();
       root = text.split("\n")[0]?.trim() ?? "";
-      // An empty or unrecognised root would match unrelated processes or delete the wrong directory.
       expect(root).toStartWith("/");
       expect(root).toContain("ana-ui-browser-");
       expect(naming(root).length).toBeGreaterThan(0);

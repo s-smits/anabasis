@@ -420,9 +420,6 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
     if (plain.some((w) => CAMPAIGN.has(basename(w)))) {
       return "a campaign command";
     }
-    if (plain.some((w) => basename(w).replace(/\.ts$/u, "") === "gpt-sessions")) {
-      return "a paid session";
-    }
     const runs = plain.findIndex((w) => w === "runs" || w.endsWith("runs/cli.ts"));
     if (runs !== -1 && plain.slice(runs + 1).some((w) => LIFE.has(w))) {
       return "a run's life";

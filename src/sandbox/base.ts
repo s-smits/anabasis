@@ -7,7 +7,7 @@ import { covers, DARWIN_SEATBELT_ID, darwinSeatbeltSupport } from "./darwin-seat
 import type { DarwinSeatbeltRuntime } from "./darwin-seatbelt.ts";
 import { canonicalRoots, closedHome, userTempRules } from "./policy.ts";
 
-export type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;
+type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;
 
 interface OsIsolationSupport {
   ok: boolean;

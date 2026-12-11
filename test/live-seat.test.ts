@@ -284,6 +284,18 @@ describe("live-seat draft visibility", () => {
       "--examiner-effort",
       "high",
     ]);
+    expect(seats("astra", null, ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
+      "--examiner",
+      "openai-codex/gpt-6.2-astra",
+      "--examiner-effort",
+      "high",
+    ]);
+    expect(seats("gpt-6.2-astra", "medium", ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
+      "--examiner",
+      "openai-codex/gpt-6.2-astra",
+      "--examiner-effort",
+      "medium",
+    ]);
     expect(seats("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"])).toEqual([
       "--builder",
       "openai-codex/gpt-6.2-sol",
@@ -326,6 +338,13 @@ describe("live-seat draft visibility", () => {
         () => "expired",
       ),
     ).toThrow("Codex auth is expired");
+    expect(() =>
+      requireCodexReady(
+        ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-astra"],
+        die,
+        () => "missing",
+      ),
+    ).toThrow("Codex auth is missing");
     expect(() =>
       requireCodexReady(
         ["tools/eval/draft.ts", "--examiner", "claude/claude-opus-5-5"],
@@ -1235,6 +1254,25 @@ describe("live-seat draft visibility", () => {
         dryRun: true,
       }),
     ).rejects.toThrow("one model");
+    await expect(
+      runDebrief({
+        log: codexLog,
+        from: 0,
+        target: "Check prototype guard",
+        stopped: "ended",
+        modelOverride: "toString",
+        dryRun: true,
+      }),
+    ).rejects.toThrow("--model takes");
+    const astraDry = await runDebrief({
+      log: codexLog,
+      from: 0,
+      target: "Check astra alias",
+      stopped: "ended",
+      modelOverride: "gpt-6.2-astra",
+      dryRun: true,
+    });
+    expect(astraDry.seat.model).toBe("openai-codex/gpt-6.2-astra");
 
     const seatTree = join(tmp, "debrief-cli-tree");
     const seatCamp = join(seatTree, ".ana", "d2", "sim-debrief-cli");

@@ -1,6 +1,6 @@
 ---
 name: system-path-simulation
-description: "Simulate a PR or stack before live runs or landing: clear plumbing and hostile boundaries model-free, run blinded seat-acting subagent walkthroughs (`live-seat.ts actor`), then verify live behaviour via operator-approved seats with automatic post-simulation model debrief (`live-seat.ts start --debrief`, `debrief`, `trace`, `wall-probe.ts`)."
+description: "Simulate a PR or stack before live runs or landing: clear plumbing and hostile boundaries model-free, run blinded seat-acting subagent walkthroughs (`live-seat.ts actor`), then verify live behaviour via operator-approved seats with automatic post-simulation model debrief (`live-seat.ts start --debrief`, `debrief`, `trace`)."
 ---
 
 # System path simulation
@@ -11,7 +11,7 @@ Simulate a PR or stack before launching a full campaign or merging. **Plumbing a
 
 | Tier | What it runs | Cost | Best for | Reference |
 | --- | --- | --- | --- | --- |
-| **1. Model-free & hostile floor** | `runs replay`, `promotion-tuner/scripts/replay.ts`, `live-seat.ts prompt`, `seat-view.ts`, `wall-probe.ts`, `runs rehearse`, Linux Bubblewrap tests | `$0` (run first) | Plumbing floor, verifier/Python bridge, workspace/hook/judge walls, archive flips, prompt diffs | [before-after](cases/before-after.md), [rehearsal](cases/rehearsal.md) |
+| **1. Model-free & hostile floor** | `runs replay`, `promotion-tuner/scripts/replay.ts`, `live-seat.ts prompt`, `seat-view.ts`, `runs rehearse`, Seatbelt + Linux Bubblewrap tests | `$0` (run first) | Plumbing floor, verifier/Python bridge, workspace/hook/judge walls, archive flips, prompt diffs | [before-after](cases/before-after.md), [rehearsal](cases/rehearsal.md) |
 | **2. Blinded seat-acting subagent** | `live-seat.ts actor` → fresh blinded subagent inhabits seat for 3–6 turns, then unblinds to debrief against custom target (escalate to `swarm-simulation-agentic-system` for 3+ seat redesigns) | `$0` campaign spend | Prompt/schema comprehension, home-file visibility, stall/loop traps, perverse incentives before live spend | [actor-sim](cases/actor-sim.md) |
 | **3. Live-model simulation + debrief** | Real models on seeded cuts, Claude mid-session forks, Codex session-boundary/custom-domain cuts via `live-seat.ts start --debrief "<target>"` + `trace` | Operator-approved spend | Paired counterfactuals, backward compatibility, cross-domain generality, concurrent host stress, first-hand model review | [live-seat](cases/live-seat.md) |
 

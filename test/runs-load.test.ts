@@ -192,9 +192,24 @@ test("seeded LCG: 15m slot deduplication is invariant to duplicate slot writes a
     }
     for (const row of a.hourly) {
       const avg = row.hosts.box;
-      if (avg !== undefined) expect(avg.observed).toBeLessThanOrEqual(row.total);
+      if (avg !== undefined) expect(avg.observed).toBeLessThanOrEqual(avg.total);
     }
   }
+  const steady = loadHistory(
+    [1, 2, 3, 4].map((back) => ({ slot: nowSlot - back, host: "box", cores: 8, load15: 2, busy: 25 })),
+    now,
+  );
+  expect(steady.hosts[0]?.h1).toEqual({ cpu: 25, loadPerCore: 0.25, observed: 4, total: 4 });
+  const shifted = loadHistory(
+    [
+      ...[1, 2, 3, 4].map((back) => ({ slot: nowSlot - back, host: "quiet", cores: 8, load15: 2, busy: 25 })),
+      { slot: nowSlot, host: "busy", cores: 8, load15: 4, busy: 50 },
+    ],
+    now,
+    ["busy", "quiet"],
+  );
+  expect(shifted.hosts[0]?.h1.observed).toBe(1);
+  expect(shifted.hosts[1]?.h1.observed).toBe(3);
 });
 
 test("CLI --history, --history --json, and -w 1h/24h render rolling, hourly, and daily averages", async () => {
@@ -210,7 +225,7 @@ test("CLI --history, --history --json, and -w 1h/24h render rolling, hourly, and
     file,
   );
   const text = await captureLogs(() => loadwatch(["--history"], file));
-  expect(text).toContain("load history (4 slots");
+  expect(text).toContain("load history (3 slots");
   expect(text).toContain("hourly (last 24h):");
   expect(text).toContain("daily (last 14d):");
   expect(text).toContain("10% (0.13/c 1/4)");

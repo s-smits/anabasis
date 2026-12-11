@@ -532,11 +532,10 @@ export function createSlotRecorder(file?: string) {
 }
 
 export function loadHistory(rows: readonly LoadRow[], now = Date.now(), preferred: readonly string[] = []) {
-  const deduped = new Map(rows.map((r) => [`${String(r.slot)}\0${r.host}`, r] as const));
-  const byHost = Map.groupBy(
-    [...deduped.values()].toSorted((a, b) => a.slot - b.slot),
-    (r) => r.host,
-  );
+  const unique = [
+    ...new Map(rows.map((r) => [`${String(r.slot)}\0${r.host}`, r] as const)).values(),
+  ].toSorted((a, b) => a.slot - b.slot);
+  const byHost = Map.groupBy(unique, (r) => r.host);
   const order = [...new Set([...preferred.filter((n) => byHost.has(n)), ...[...byHost.keys()].toSorted()])];
   const avgIn = (list: readonly LoadRow[], from: number, to: number): WindowAvg => {
     const hit = list.filter((r) => r.slot >= from && r.slot < to);
@@ -551,7 +550,8 @@ export function loadHistory(rows: readonly LoadRow[], now = Date.now(), preferre
         };
   };
   const nowSlot = slotOf(now);
-  const last = (list: readonly LoadRow[], slots: number) => avgIn(list, nowSlot - slots + 1, nowSlot + 1);
+  const upto = unique.some((r) => r.slot === nowSlot) ? nowSlot + 1 : nowSlot;
+  const last = (list: readonly LoadRow[], slots: number) => avgIn(list, upto - slots, upto);
   const hosts = order.map((host) => {
     const list = byHost.get(host) ?? [];
     return {
@@ -573,13 +573,7 @@ export function loadHistory(rows: readonly LoadRow[], now = Date.now(), preferre
         hosts.map(({ host }) => [host, avgIn(byHost.get(host) ?? [], from, to)]),
       );
       return Object.values(rowHosts).some((avg) => avg.observed > 0)
-        ? [
-            {
-              label: localStamp(start, kind === "hour" ? 13 : 10),
-              total: Math.max(1, to - from),
-              hosts: rowHosts,
-            },
-          ]
+        ? [{ label: localStamp(start, kind === "hour" ? 13 : 10), hosts: rowHosts }]
         : [];
     });
   return { hosts, hourly: buckets("hour", 24), daily: buckets("day", 14) };
@@ -635,8 +629,7 @@ function tableOf(headers: readonly string[], rows: readonly (readonly string[])[
 }
 
 function cellOf(avg: WindowAvg | undefined): string {
-  if (avg === undefined) return "–";
-  const { cpu, loadPerCore, observed, total } = avg;
+  const { cpu = null, loadPerCore = null, observed = 0, total = 0 } = avg ?? {};
   return cpu === null || loadPerCore === null
     ? "–"
     : `${String(Math.round(cpu))}% (${loadPerCore.toFixed(2)}/c ${String(observed)}/${String(total)})`;
@@ -650,6 +643,7 @@ function printHistory(rows: readonly LoadRow[], preferred: readonly string[], js
       "no load history yet; run `bun run runs loadwatch --once` or `--json` to save samples",
     );
   }
+  const slots = new Set(rows.map((r) => r.slot)).size;
   const [first, last] = [rows[0]?.slot, rows.at(-1)?.slot];
   const span =
     first === undefined || last === undefined
@@ -662,7 +656,7 @@ function printHistory(rows: readonly LoadRow[], preferred: readonly string[], js
   ] as const;
   console.log(
     [
-      `load history (${String(rows.length)} slots${span})`,
+      `load history (${String(slots)} ${slots === 1 ? "slot" : "slots"}${span})`,
       "",
       ...tableOf(
         ["host", "cores", "last 1h", "last 24h", "last 7d"],
@@ -788,9 +782,9 @@ export async function loadwatch(args: readonly string[], file?: string): Promise
   if (values.history) return printHistory(readLoad(file), preferred, values.json);
   if (values.json) return await runStream(secondsOf(positionals, "1"), values.once, file);
   const seconds = secondsOf(positionals, "5");
-  const allWindows = [...Object.keys(LIVE_WINDOWS), ...Object.keys(PAST_WINDOWS)];
-  if (values.window !== undefined && !allWindows.includes(values.window)) {
-    throw new Misused(`-w takes ${allWindows.join(", ")}, not \`${values.window}\``);
+  if (values.window !== undefined && !isLive(values.window) && !isPast(values.window)) {
+    const names = [...Object.keys(LIVE_WINDOWS), ...Object.keys(PAST_WINDOWS)].join(", ");
+    throw new Misused(`-w takes ${names}, not \`${values.window}\``);
   }
   if (values.window !== undefined && isPast(values.window)) {
     const key = PAST_WINDOWS[values.window];

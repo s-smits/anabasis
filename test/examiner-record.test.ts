@@ -824,6 +824,22 @@ describe("a task the reference passed every attempt on", () => {
       "High-variance held tasks ready to retire (wide reference replicate spread) (1): t-open.",
     );
     expect(told.reviews).not.toContain("t-quiet");
+    log.solved("g-2", "t-quiet", "h1", [0.5, 0.5], [6, 6]);
+    log.solved("g-2", "t-quiet", "h2", [0.7, 0.7], [6, 6]);
+    log.reported("g-2", ["h1", "h2"], ["t-quiet"], {
+      objective: { direction: "higher", scale: "unit" },
+      noise: { differences: [20] },
+    });
+    const afterSecond = taskHistory(log.events, [
+      fixture("t-sat"),
+      fixture("t-open"),
+      fixture("t-beaten-author"),
+      fixture("t-quiet"),
+      fixture("t-split"),
+    ]);
+    expect(afterSecond.reviews).toContain(
+      "High-variance held tasks ready to retire (wide reference replicate spread) (1): t-open.",
+    );
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {

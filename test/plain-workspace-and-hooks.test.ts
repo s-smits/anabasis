@@ -260,8 +260,10 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(killVerdict.kind).toBe("non-result");
 
       const auditDir = join(root, "audit-del");
-      mkdirSync(join(auditDir, "work", "deliverables"), { recursive: true });
-      writeFileSync(join(auditDir, "work", "deliverables", "result.txt"), "10.0\n");
+      mkdirSync(join(auditDir, "work"), { recursive: true });
+      mkdirSync(join(auditDir, "probes", "p1"), { recursive: true });
+      writeFileSync(join(auditDir, "work", "result.txt"), "10.0\n");
+      writeFileSync(join(auditDir, "probes", "p1", "alt.txt"), "20.0\n");
       let auditedAnswer: unknown = null;
       const vdir = verifyDirTool({
         cwd: auditDir,
@@ -275,6 +277,12 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         onRow: () => undefined,
         used: () => 0,
       });
+      await vdir.execute({ dir: "p1" }, DUMMY_API, BACKGROUND_CONTEXT);
+      expect(auditedAnswer).toEqual({ files: ["alt.txt"], deleted: ["old.tmp"] });
+      expect(existsSync(join(auditDir, "work", "result.txt"))).toBe(true);
+      await expect(vdir.execute({ dir: "../outside" }, DUMMY_API, BACKGROUND_CONTEXT)).rejects.toThrow(
+        "must lie inside probes/",
+      );
       await vdir.execute({}, DUMMY_API, BACKGROUND_CONTEXT);
       expect(auditedAnswer).toEqual({ files: ["result.txt"], deleted: ["old.tmp"] });
     } finally {

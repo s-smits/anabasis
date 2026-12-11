@@ -1905,5 +1905,18 @@ describe("a judged comparison", () => {
     });
     expect(report.reading).toBe("step");
     expect(pairs(s.log)).toBe((HELD.length - 1) * 3 + 1);
+
+    const allSep = await setup([], (_version, side) => ({
+      ending: PASS,
+      objective: side === "old" ? 0.2 : 0.8,
+    }));
+    const sepReq = allSep.paired("g-tiebreak-none");
+    const sepReport = await checkpoint({
+      ...sepReq,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judging(allSep.log, sepReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(sepReport.reading).toBe("step");
+    expect(pairs(allSep.log)).toBe(0);
   });
 });

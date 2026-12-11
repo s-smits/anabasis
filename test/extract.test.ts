@@ -86,8 +86,13 @@ describe("the offline file extractor", () => {
     const bigDocx = zipped("big.docx", {
       "word/document.xml": `<w:document><w:p><w:r><w:t>${"é".repeat(3_000_000)}</w:t></w:r></w:p></w:document>`,
     });
-    expect(extract(bigDocx).hostFault).toContain("exceeded");
-    expect(deliverableAnomalies(bigDocx)).toEqual([]);
+    const boundedDocx = extract(bigDocx);
+    expect(boundedDocx.hostFault).toBeUndefined();
+    expect(boundedDocx.fault).toBeNull();
+    expect(boundedDocx.text.endsWith("\n[truncated]")).toBe(true);
+    const uncapped = { ...EXTRACT, maxChars: 4_000_000 };
+    expect(extract(bigDocx, uncapped).hostFault).toContain("exceeded");
+    expect(deliverableAnomalies(bigDocx, uncapped)).toEqual([]);
     const store = mkdtempSync(join(tmpdir(), "ana-extract-fmt-"));
     try {
       const log = join(store, "log.jsonl");
@@ -249,6 +254,25 @@ describe("the offline file extractor", () => {
     expect(got.fault).toBeNull();
     expect(got.kind).toBe("database");
     expect(got.text).toBe("## metrics\nk\tpayload\n\uFFFDA\t<blob 4 bytes>");
+    const cappedDb = extract({ path: "sample.db", base64 }, { ...EXTRACT, maxChars: 12 });
+    expect(cappedDb.fault).toBeNull();
+    expect(cappedDb.text).toEndWith("\n[truncated]");
+    expect(cappedDb.text.length).toBeLessThanOrEqual(24);
+    const cappedSheet = extract(
+      workbook([[cell("A1", "<is><t>alpha-beta-gamma-delta-epsilon</t></is>", "inlineStr")]]),
+      { ...EXTRACT, maxChars: 12 },
+    );
+    expect(cappedSheet.fault).toBeNull();
+    expect(cappedSheet.text).toEndWith("\n[truncated]");
+    const cappedSlides = extract(
+      zipped("deck.pptx", {
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:r><a:t>slide-one-long-text-exceeding-limit</a:t></a:r></a:p></p:sld>',
+      }),
+      { ...EXTRACT, maxChars: 12 },
+    );
+    expect(cappedSlides.fault).toBeNull();
+    expect(cappedSlides.text).toEndWith("\n[truncated]");
   });
 
   it("refuses zip members above the 16 MB cap", () => {

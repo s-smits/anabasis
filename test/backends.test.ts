@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { fauxProvider } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { antigravityAuthStatus, antigravityVendor } from "../src/agent/backends/antigravity-auth.ts";
@@ -244,6 +245,93 @@ describe("the three backends", () => {
       expect(turn?.usage).toMatchObject({ input: 7, output: 4, cacheRead: 3, reasoning: 2 });
       served = undefined;
     }
+
+    const abortDuringRetry = new AbortController();
+    let retryCalls = 0;
+    const retryModels = backends(options);
+    retryModels.setProvider({
+      ...provider,
+      streamSimple: (asked, context, request) => {
+        retryCalls += 1;
+        if (retryCalls === 1) setTimeout(() => abortDuringRetry.abort(), 120);
+        expect(request?.sessionId).toBe("shared-cache-key");
+        return provider.streamSimple(asked, context, {
+          ...request,
+          transport: "sse",
+          timeoutMs: 20,
+          fetch: Object.assign(
+            async () =>
+              new Response(
+                new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(
+                      new TextEncoder().encode(
+                        `data: ${JSON.stringify({ type: "response.created", response: { id: "resp-retry-abort" } })}\n\n`,
+                      ),
+                    );
+                  },
+                }),
+                { headers: { "Content-Type": "text/event-stream" } },
+              ),
+            { preconnect: globalThis.fetch.preconnect },
+          ),
+        });
+      },
+    });
+    const aborted = await runAgent({
+      models: () => retryModels,
+      id: "aborted-mid-retry",
+      cacheSessionId: "shared-cache-key",
+      model,
+      effort: "medium",
+      system: "A seat.",
+      opening: "Begin.",
+      tools: [],
+      turns: [],
+      stops: [abortDuringRetry.signal],
+      trace: { log, of: "solve" },
+    });
+    expect(aborted.cut).toBe(true);
+    const abortedTurns = read(log).filter(
+      ({ kind, data }) => kind === "solve.turn" && data.solve === "aborted-mid-retry",
+    );
+    expect(abortedTurns).toHaveLength(1);
+    expect(abortedTurns[0]?.data.turn).toBe(1);
+    expect(
+      Array.isArray(abortedTurns[0]?.data.retried) ? abortedTurns[0].data.retried.length : 0,
+    ).toBeGreaterThanOrEqual(1);
+
+    const claudeSeen: (string | undefined)[] = [];
+    const claudeStub = backends(options);
+    const claudeModel = claudeStub.getModels("claude")[0];
+    const claudeBase = claudeStub.getProvider("claude");
+    if (claudeBase === undefined || claudeModel === undefined) throw new Error("claude provider is missing");
+    claudeStub.setProvider({
+      ...claudeBase,
+      auth: fauxProvider().provider.auth,
+      streamSimple: (_asked, context, request) => {
+        claudeSeen.push(request?.sessionId);
+        return provider.streamSimple(model, context, {
+          ...request,
+          apiKey: access,
+          transport: "sse",
+          fetch,
+        });
+      },
+    });
+    await runAgent({
+      models: () => claudeStub,
+      id: "pair:ab",
+      cacheSessionId: "pair",
+      model: claudeModel,
+      effort: "medium",
+      system: "A seat.",
+      opening: "Begin.",
+      tools: [],
+      turns: [],
+      stops: [],
+    });
+    expect(claudeSeen).toEqual(["pair:ab"]);
   });
 
   it("carries Codex reset times from stream error events and 429 headers onto errorMessage", async () => {
@@ -349,6 +437,34 @@ describe("the three backends", () => {
     const ok = await models.streamSimple(model, { messages: [] }, { transport: "sse", fetch }).result();
     expect(ok.stopReason).toBe("stop");
     expect(sawSignal).toBe(true);
+
+    const hungSseFetch: typeof globalThis.fetch = Object.assign(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  `data: ${JSON.stringify({ type: "response.created", response: { id: "resp-sse-hang" } })}\n\n`,
+                ),
+              );
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    const hungSse = await models
+      .streamSimple(model, { messages: [] }, { transport: "sse", fetch: hungSseFetch, timeoutMs: 80 })
+      .result();
+    expect(hungSse.stopReason).toBe("error");
+    expect(hungSse.errorMessage).toContain("idle timeout");
+    expect(isRetryableAssistantError(hungSse)).toBe(true);
+
+    const noTimeout = await models
+      .streamSimple(model, { messages: [] }, { transport: "sse", fetch, timeoutMs: 0 })
+      .result();
+    expect(noTimeout.stopReason).toBe("stop");
 
     const server = Bun.serve({
       hostname: "127.0.0.1",

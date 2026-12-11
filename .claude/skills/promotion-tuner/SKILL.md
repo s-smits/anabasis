@@ -13,7 +13,7 @@ Evaluates scoring and promotion rules off-policy against archived solves (`AGENT
 | --- | --- | --- |
 | Validity & objective weights | unweighted sum in `differenceOf` / `pointsOf`, `src/kernel/compare.ts` | `validity=`, `objective=` |
 | Objective gap floor & gain curve | `TIE_TOLERANCE`, `objectiveScoreDelta`, `pointsOf` (`unit` scale on `[0, 1]` or relative ratio) | `room=`, `gain=` (`share`\|`sign`\|`log`) |
-| Judged rubric mode | `judgedGain` (`TIE_BREAK_STEP = 0.01`, `tieBreak: true` on mixed; unanimous swapped `holistic` vote `±1` on judged-only; legacy `JUDGE_STEP = 0.15`) | `judge=` (`tree`\|`off`\|`tiebreak`\|`weighted`) |
+| Judged rubric mode | `judgedGain` (`TIE_BREAK_STEP = 0.002`, `tieBreak: true` on mixed; unanimous swapped `holistic` vote `±1` on judged-only; legacy `JUDGE_STEP = 0.15`) | `judge=` (`tree`\|`off`\|`tiebreak`\|`weighted`) |
 | Test, screening, unit & inclusion | `wilcoxonP` / `signTestP` (`stepTestIn`), one-sided `isSignificant`, `splitMirroredAA`, Stage-1 screen (`SCREEN_TASKS = 8`, `SCREEN_MIN_TASKS = 12` in `src/campaign/round.ts`) | `test=` (`rank`\|`flip`\|`sign`), `screen=`, `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
 | Resource metric as gain or guard | none in production | `bill=`, `turns=`, `seconds=` (`when=`, `side=`, `lead=`, `floor=`); `mostBill=`, `mostTurns=`, `mostSeconds=` |
 | Custom rule or worktree | — | `--mechanism <file>`, `--against <worktree>` |

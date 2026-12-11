@@ -93,12 +93,11 @@ const SHELL_LAUNCH_FAILURE =
 const PYTHON_START_FAILURE = /^Fatal Python error: init/mu;
 const DETAIL_WIRE_MAX_CHARS = 2000;
 const PY_BRIDGE = [
-  "import importlib.util, inspect, json, math, os, shutil, subprocess, sys, tempfile",
+  "import importlib.util, inspect, json, math, os, shutil, subprocess, sys, tempfile, types",
   "def _main():",
   "    _dumps, _write, _close, _exit = json.dumps, os.write, os.close, os._exit",
   "    job = json.loads(sys.stdin.read())",
-  "    marker = job['marker']",
-  "    out_fd = os.dup(1)",
+  "    marker, out_fd, lapses = job['marker'], os.dup(1), []",
   "    os.dup2(2, 1)",
   "    def _norm(v):",
   "        if hasattr(v, 'item') and callable(v.item):",
@@ -110,20 +109,17 @@ const PY_BRIDGE = [
   "    def emit(obj):",
   String.raw`        data = ('\n' + marker + '\n' + _dumps(_norm(obj), allow_nan=False) + '\n').encode('utf-8')`,
   "        off = 0",
-  "        while off < len(data):",
-  "            off += _write(out_fd, data[off:])",
-  "        _close(out_fd)",
-  "        _exit(0)",
-  "    lapses = []",
+  "        while off < len(data): off += _write(out_fd, data[off:])",
+  "        _close(out_fd); _exit(0)",
+  "    def _lapse(kind, msg):",
+  "        lapses.append(msg)",
+  "        return {'nonResult': {'kind': kind, 'message': msg}, 'exitCode': None, 'stdout': '', 'stderr': ''}",
   "    def run_tool(call):",
   "        tid = call.get('toolId', '')",
   "        if tid not in job['allowedTools']:",
   "            raise RuntimeError(f'check {job[\"checkId\"]} ran {tid}, which it does not declare')",
   "        cmd = job['tools'].get(tid)",
-  "        if not cmd:",
-  "            msg = f'{tid} is not on the verifier tool path'",
-  "            lapses.append(msg)",
-  "            return {'nonResult': {'kind': 'verifierUnavailable', 'message': msg}, 'exitCode': None, 'stdout': '', 'stderr': ''}",
+  "        if not cmd: return _lapse('verifierUnavailable', f'{tid} is not on the verifier tool path')",
   "        tmp = tempfile.mkdtemp(prefix='tool-')",
   "        try:",
   "            for k, v in (call.get('files') or {}).items():",
@@ -134,50 +130,34 @@ const PY_BRIDGE = [
   "                raise RuntimeError(f'check {job[\"checkId\"]} passed a non-finite tool timeoutMs')",
   "            timeout = None if t_ms is None else max(0.001, min(float(t_ms), float(job['toolCeilingMs'])) / 1000.0)",
   "            p = subprocess.run([cmd, *(call.get('args') or [])], cwd=tmp, input=call.get('stdin'), text=True, capture_output=True, timeout=timeout, close_fds=True)",
-  "            if p.returncode < 0:",
-  "                msg = f'{tid} was ended by signal {-p.returncode}'",
-  "                lapses.append(msg)",
-  "                return {'nonResult': {'kind': 'crash', 'message': msg}, 'exitCode': None, 'stdout': '', 'stderr': ''}",
+  "            if p.returncode < 0: return _lapse('crash', f'{tid} was ended by signal {-p.returncode}')",
   "            return {'nonResult': None, 'exitCode': p.returncode, 'stdout': p.stdout, 'stderr': p.stderr}",
-  "        except subprocess.TimeoutExpired:",
-  "            msg = f'{tid} timed out'",
-  "            lapses.append(msg)",
-  "            return {'nonResult': {'kind': 'timeout', 'message': msg}, 'exitCode': None, 'stdout': '', 'stderr': ''}",
-  "        except OSError as exc:",
-  "            msg = f'{tid} failed to start: {exc}'",
-  "            lapses.append(msg)",
-  "            return {'nonResult': {'kind': 'protocol', 'message': msg}, 'exitCode': None, 'stdout': '', 'stderr': ''}",
-  "        finally:",
-  "            shutil.rmtree(tmp, ignore_errors=True)",
-  "    class _Tools:",
-  "        def run(self, call): return run_tool(call)",
-  "    class _Runtime:",
-  "        tools = _Tools()",
-  "    runtime = _Runtime()",
+  "        except subprocess.TimeoutExpired: return _lapse('timeout', f'{tid} timed out')",
+  "        except OSError as exc: return _lapse('protocol', f'{tid} failed to start: {exc}')",
+  "        finally: shutil.rmtree(tmp, ignore_errors=True)",
+  "    runtime = types.SimpleNamespace(tools=types.SimpleNamespace(run=run_tool))",
   "    def call_fn(fn, *args):",
   "        params = list(inspect.signature(fn).parameters.values())",
   "        pos = [p for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]",
   "        n = len(args) if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) else min(len(args), len(pos))",
   "        return fn(*args[:n])",
+  "    def dispatch(mod, table_names, fn_name, cid, req, missing):",
+  "        for name in table_names:",
+  "            table = getattr(mod, name, None)",
+  "            if isinstance(table, dict) and cid in table: return call_fn(table[cid], req, runtime)",
+  "        fn = getattr(mod, fn_name, None)",
+  "        if callable(fn): return call_fn(fn, cid, req, runtime)",
+  "        emit({'faulty': missing})",
   "    try:",
   "        spec = importlib.util.spec_from_file_location('ana_evaluator', job['program'])",
   "        mod = importlib.util.module_from_spec(spec)",
   "        spec.loader.exec_module(mod)",
   "        kind, cid, req = job['kind'], job['checkId'], job['request']",
-  "        if kind == 'check':",
-  "            table = getattr(mod, 'CHECKS', None) or getattr(mod, 'checks', None)",
-  "            if isinstance(table, dict) and cid in table: res = call_fn(table[cid], req, runtime)",
-  "            elif callable(getattr(mod, 'check', None)): res = call_fn(mod.check, cid, req, runtime)",
-  "            else: emit({'faulty': f'the check program has no check {cid}'})",
-  "        elif kind == 'score':",
-  "            table = getattr(mod, 'SCORES', None) or getattr(mod, 'scores', None)",
-  "            if isinstance(table, dict) and cid in table: res = call_fn(table[cid], req, runtime)",
-  "            elif callable(getattr(mod, 'score', None)): res = call_fn(mod.score, cid, req, runtime)",
-  "            else: emit({'faulty': f'score {cid} is missing from the check program'})",
+  "        if kind == 'check': res = dispatch(mod, ('CHECKS', 'checks'), 'check', cid, req, f'the check program has no check {cid}')",
+  "        elif kind == 'score': res = dispatch(mod, ('SCORES', 'scores'), 'score', cid, req, f'score {cid} is missing from the check program')",
   "        else:",
   "            fn = getattr(mod, 'objective', None)",
-  "            if callable(fn): res = call_fn(fn, req, runtime)",
-  "            else: emit({'faulty': 'the check program has no objective'})",
+  "            res = call_fn(fn, req, runtime) if callable(fn) else emit({'faulty': 'the check program has no objective'})",
   "        emit({'nonResult': '; '.join(lapses)} if lapses else {'value': res})",
   "    except Exception as exc:",
   "        emit({'nonResult': '; '.join(lapses)} if lapses else {'threw': f'{type(exc).__name__}: {exc}'})",
@@ -309,13 +289,15 @@ function parseMeasuredOutcome(cell: CellInput, named: string, kind: RunKind, ret
   };
 }
 
+const targetName = (kind: RunKind, checkId: string): string =>
+  kind === "objective" ? "the objective" : kind === "score" ? `score ${checkId}` : "the check";
+
 async function runPythonTarget(
   cell: CellInput,
   check: CheckInput,
   kind: RunKind,
 ): Promise<CheckResult | Measure> {
-  const named =
-    kind === "objective" ? "the objective" : kind === "score" ? `score ${check.checkId}` : "the check";
+  const named = targetName(kind, check.checkId);
   slots += 1;
   const marker = join(cell.running, `${String(slots)}.run`);
   const port: Port = { check, marker, lapses: [], live: new Set(), aborted: false };
@@ -386,8 +368,7 @@ async function runTarget(
   check: CheckInput,
   kind: RunKind,
 ): Promise<CheckResult | Measure> {
-  const named =
-    kind === "objective" ? "the objective" : kind === "score" ? `score ${check.checkId}` : "the check";
+  const named = targetName(kind, check.checkId);
   const container =
     kind === "objective" ? program : asRecord(kind === "score" ? program?.scores : program?.checks);
   const key = kind === "objective" ? "objective" : check.checkId;

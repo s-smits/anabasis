@@ -343,59 +343,58 @@ function controlFaults(draft: Draft): string[] {
 export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): boolean =>
   draft.evaluatorLanguage === "python";
 
-function pythonEvaluatorFaults(draft: Draft): string[] {
-  const src = draft.evaluator;
-  const parsed = runSync(["python3", "-B", "-c", "import ast, sys; ast.parse(sys.stdin.read())"], {
-    input: src,
-    timeout: 5000,
-  });
-  if (parsed.exitCode !== null && parsed.exitCode !== 0) {
-    const why = decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error";
-    return [`the Python check program did not parse: ${why}`];
-  }
-  const scored = codeObjective(draft.objective);
-  const hasItems = scored?.items !== undefined && scored.items.length > 0;
-  const hasChecks = /\b(?:CHECKS|checks)\s*=|\bdef\s+check\s*\(/u.test(src);
-  const hasScores = /\b(?:SCORES|scores)\s*=|\bdef\s+score\s*\(/u.test(src);
-  const hasObjective = /\bdef\s+objective\s*\(/u.test(src);
-  return [
-    ...(hasChecks ? [] : ["the Python check program defines neither `CHECKS` nor `def check(...)`"]),
-    ...(scored !== undefined && !hasItems && !hasObjective
-      ? ["the draft declares an objective, and the Python check program does not define `def objective(...)`"]
-      : []),
-    ...(hasItems && !hasScores
-      ? [
-          "the draft declares objective.items, and the Python check program defines neither `SCORES` nor `def score(...)`",
-        ]
-      : []),
-    ...(hasItems && hasObjective
-      ? ["the draft declares objective.items, which uses `SCORES`/`def score` rather than `def objective`"]
-      : []),
-  ];
-}
-
 function evaluatorFaults(draft: Draft): string[] {
-  if (isPythonEvaluator(draft)) return pythonEvaluatorFaults(draft);
-  let scanned: ReturnType<typeof EVALUATOR_TRANSPILER.scan>;
-  try {
-    scanned = EVALUATOR_TRANSPILER.scan(draft.evaluator);
-    EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
-  } catch (error) {
-    return [`the check program did not compile: ${errorMessage(error)}`];
+  const py = isPythonEvaluator(draft);
+  let hasChecks: boolean;
+  let hasScores: boolean;
+  let hasObjective: boolean;
+  if (py) {
+    const parsed = runSync(["python3", "-B", "-c", "import ast, sys; ast.parse(sys.stdin.read())"], {
+      input: draft.evaluator,
+      timeout: 5000,
+    });
+    if (parsed.exitCode !== null && parsed.exitCode !== 0) {
+      const why = decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error";
+      return [`the Python check program did not parse: ${why}`];
+    }
+    hasChecks = /\b(?:CHECKS|checks)\s*=|\bdef\s+check\s*\(/u.test(draft.evaluator);
+    hasScores = /\b(?:SCORES|scores)\s*=|\bdef\s+score\s*\(/u.test(draft.evaluator);
+    hasObjective = /\bdef\s+objective\s*\(/u.test(draft.evaluator);
+  } else {
+    try {
+      const scanned = EVALUATOR_TRANSPILER.scan(draft.evaluator);
+      EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
+      hasChecks = scanned.exports.includes("checks");
+      hasScores = scanned.exports.includes("scores");
+      hasObjective = scanned.exports.includes("objective");
+    } catch (error) {
+      return [`the check program did not compile: ${errorMessage(error)}`];
+    }
   }
   const scored = codeObjective(draft.objective);
   const hasItems = scored?.items !== undefined && scored.items.length > 0;
+  const [program, noChecks, noObj, noScores, bothObj] = py
+    ? [
+        "the Python check program",
+        "defines neither `CHECKS` nor `def check(...)`",
+        "define `def objective(...)`",
+        "defines neither `SCORES` nor `def score(...)`",
+        "`SCORES`/`def score` rather than `def objective`",
+      ]
+    : [
+        "the check program",
+        "does not export `checks`",
+        "export `objective`",
+        "does not export `scores`",
+        "`scores` rather than an `objective` export",
+      ];
   return [
-    ...(scanned.exports.includes("checks") ? [] : ["the check program does not export `checks`"]),
-    ...(scored !== undefined && !hasItems && !scanned.exports.includes("objective")
-      ? ["the draft declares an objective, and the check program does not export `objective`"]
+    ...(hasChecks ? [] : [`${program} ${noChecks}`]),
+    ...(scored !== undefined && !hasItems && !hasObjective
+      ? [`the draft declares an objective, and ${program} does not ${noObj}`]
       : []),
-    ...(hasItems && !scanned.exports.includes("scores")
-      ? ["the draft declares objective.items, and the check program does not export `scores`"]
-      : []),
-    ...(hasItems && scanned.exports.includes("objective")
-      ? ["the draft declares objective.items, which uses `scores` rather than an `objective` export"]
-      : []),
+    ...(hasItems && !hasScores ? [`the draft declares objective.items, and ${program} ${noScores}`] : []),
+    ...(hasItems && hasObjective ? [`the draft declares objective.items, which uses ${bothObj}`] : []),
   ];
 }
 

@@ -354,6 +354,14 @@ function diffFiles(
   return { changes, texts };
 }
 
+const workspaceAnswer = (files: readonly AnswerFile[], original: JsonValue): JsonValue => {
+  const deleted = asRecord(original)?.deleted;
+  return {
+    files: files.map(({ path }) => path).toSorted(compareCodeUnits),
+    ...(Array.isArray(deleted) && deleted.length > 0 ? { deleted } : {}),
+  };
+};
+
 export function verifyDirTool(given: {
   readonly cwd: string;
   readonly verify: Verifier;
@@ -394,9 +402,7 @@ export function verifyDirTool(given: {
       });
   return tool({
     name: "verify_dir",
-    description: workspace
-      ? `Run the host's check program on your edited ${slotPath}${DELIVERABLES.folder}/, diff against the immutable original, and record a probe (up to ${String(budget)}). Resets ${slotPath} afterward unless keep: true.`
-      : `Run the host's check program on your edited ${slotPath}${ANSWER_FILE} and ${slotPath}${DELIVERABLES.folder}/, diff against the immutable original, and record a probe (up to ${String(budget)}). Resets ${slotPath} afterward unless keep: true.`,
+    description: `Run the host's check program on your edited ${workspace ? "" : `${slotPath}${ANSWER_FILE} and `}${slotPath}${DELIVERABLES.folder}/, diff against the immutable original, and record a probe (up to ${String(budget)}). Resets ${slotPath} afterward unless keep: true.`,
     parameters,
     execute: async (args, _api, context) => {
       if (used() >= budget) throw new Error(`at most ${String(budget)} probes per review`);
@@ -410,11 +416,7 @@ export function verifyDirTool(given: {
       const mutatedFiles = capturedFiles(collectDeliverables(join(workSlot, DELIVERABLES.folder)));
       let mutatedAnswer: JsonValue;
       if (workspace) {
-        const deleted = asRecord(target.answer)?.deleted;
-        mutatedAnswer = {
-          files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits),
-          ...(Array.isArray(deleted) && deleted.length > 0 ? { deleted } : {}),
-        };
+        mutatedAnswer = workspaceAnswer(mutatedFiles, target.answer);
       } else {
         const answerPath = join(workSlot, ANSWER_FILE);
         if (!existsSync(answerPath)) throw new Error(`${answerPath} is missing`);
@@ -574,10 +576,7 @@ export async function replayProbeRow(given: {
         Array.isArray(rec.files) &&
         Object.keys(rec).every((key) => key === "files" || key === "deleted")
       ) {
-        mutatedAnswer = {
-          files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits),
-          ...(Array.isArray(rec.deleted) && rec.deleted.length > 0 ? { deleted: rec.deleted } : {}),
-        };
+        mutatedAnswer = workspaceAnswer(mutatedFiles, mutatedAnswer);
       }
     }
     if (hashJsonValue(mutatedAnswer) === hashJsonValue(answer) && filesEqual(files, mutatedFiles)) {

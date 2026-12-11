@@ -4,7 +4,6 @@ import {
   lockedSolverOf,
   prepareSeatCommand,
   requireCodexReady,
-  resolveSeatArgs,
 } from "#skills/system-path-simulation/scripts/seat-tools.ts";
 import {
   artifactSummary,
@@ -256,7 +255,9 @@ describe("live-seat draft visibility", () => {
     const die = (msg: string): never => {
       throw new Error(msg);
     };
-    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"], die)).toEqual([
+    const seats = (model: string | null, effort: string | null, command: readonly string[]) =>
+      prepareSeatCommand({ model, effort, command, die }).slice(command.length);
+    expect(seats("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"])).toEqual([
       "--examiner",
       "openai-codex/gpt-6.2-sol",
       "--examiner-effort",
@@ -266,15 +267,13 @@ describe("live-seat draft visibility", () => {
       "--reviewer-effort",
       "high",
     ]);
-    expect(resolveSeatArgs("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"], die)).toEqual([
+    expect(seats("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
       "--examiner",
       "openai-codex/gpt-6.2-sol",
       "--examiner-effort",
       "high",
     ]);
-    expect(
-      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"], die),
-    ).toEqual([
+    expect(seats("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"])).toEqual([
       "--builder",
       "openai-codex/gpt-6.2-sol",
       "--builder-effort",
@@ -284,10 +283,13 @@ describe("live-seat draft visibility", () => {
       "--reviewer-effort",
       "high",
     ]);
-    expect(
-      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"], die),
-    ).toEqual(["--reviewer", "openai-codex/gpt-6.2-sol", "--reviewer-effort", "high"]);
-    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"], die)).toEqual([
+    expect(seats("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"])).toEqual([
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+    ]);
+    expect(seats("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"])).toEqual([
       "--builder",
       "openai-codex/gpt-6.2-sol",
       "--builder-effort",
@@ -305,9 +307,7 @@ describe("live-seat draft visibility", () => {
       "--solver-effort",
       "high",
     ]);
-    expect(() => resolveSeatArgs("gpt-6.2-sol", "high", ["tools/other.ts"], die)).toThrow(
-      "seat harness-builder.ts",
-    );
+    expect(() => seats("gpt-6.2-sol", "high", ["tools/other.ts"])).toThrow("seat harness-builder.ts");
     expect(() =>
       requireCodexReady(
         ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-sol"],

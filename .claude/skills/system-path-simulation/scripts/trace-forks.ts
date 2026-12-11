@@ -151,36 +151,46 @@ function examShapeOf(events: readonly LogEvent[]): string | null {
   return `${mode}, ${lang}${Array.isArray(source.checks) ? `, ${plural(source.checks.length, "check")}` : ""}`;
 }
 
+function practiceSolveIds(events: readonly LogEvent[], session: string): Set<string> {
+  const ids = new Set<string>();
+  let active = false;
+  for (const { kind, data } of events) {
+    if (kind === "build.started" && data.session === session) active = true;
+    else if (kind === "build.finished" && data.session === session) active = false;
+    else if (active && kind === "solve.started" && isString(data.solve) && !isString(data.comparison)) {
+      ids.add(data.solve);
+    }
+  }
+  return ids;
+}
+
 export function artifactSummary(
   events: readonly LogEvent[],
   from: number,
   sessionFilter: string | null = null,
 ): string[] {
   const stretch = events.slice(from);
-  const forDraft =
-    sessionFilter === null || sessionFilter.startsWith("d-") || sessionFilter.startsWith("draft-");
-  const forBuild = sessionFilter === null || sessionFilter.startsWith("b-");
   const lines: string[] = [];
-  if (forDraft) {
-    const draftEvents =
+  if (sessionFilter === null || sessionFilter.startsWith("d-") || sessionFilter.startsWith("draft-")) {
+    const scope =
       sessionFilter === null
         ? stretch
         : stretch.filter(
             ({ data }) =>
               data.session === sessionFilter ||
-              asString(data.reader)?.startsWith(`draft-${sessionFilter}-`) === true ||
-              data.reader === sessionFilter,
+              data.reader === sessionFilter ||
+              asString(data.reader)?.startsWith(`draft-${sessionFilter}-`) === true,
           );
-    const verify = tracesIn(draftEvents).filter(
+    const verify = tracesIn(scope).filter(
       (item): item is Call => item.part === "call" && item.tool === "verify_dir",
     );
     const audits = countBy(
-      eventsOf(draftEvents, "referee.draft"),
+      eventsOf(scope, "referee.draft"),
       ({ event }) => asString(event.data.verdict) ?? "unknown",
     );
     const frozen = sessionFilter === null ? eventsOf(stretch, "contract.frozen").length : 0;
-    const shape = examShapeOf(draftEvents);
-    const draftParts = [
+    const shape = examShapeOf(scope);
+    const parts = [
       ...(shape === null ? [] : [shape]),
       ...(verify.length > 0
         ? [`verify_dir ${String(verify.filter((c) => !c.isError).length)}/${String(verify.length)} ok`]
@@ -188,36 +198,18 @@ export function artifactSummary(
       ...(Object.keys(audits).length > 0 ? [`audits ${countsLine(audits)}`] : []),
       ...(frozen > 0 ? [`frozen ${String(frozen)}`] : []),
     ];
-    if (draftParts.length > 0) lines.push(`artifacts (draft): ${draftParts.join("; ")}`);
+    if (parts.length > 0) lines.push(`artifacts (draft): ${parts.join("; ")}`);
   }
-  if (forBuild) {
+  if (sessionFilter === null || sessionFilter.startsWith("b-")) {
     const versions = eventsOf(stretch, "harness.version").filter(
       ({ event }) => sessionFilter === null || event.data.session === sessionFilter,
     );
-    const solves =
-      sessionFilter === null
-        ? eventsOf(stretch, "solve.finished")
-        : (() => {
-            const ids = new Set<string>();
-            let inSession = false;
-            for (const { kind, data } of stretch) {
-              if (kind === "build.started" && data.session === sessionFilter) inSession = true;
-              else if (kind === "build.finished" && data.session === sessionFilter) inSession = false;
-              else if (
-                inSession &&
-                kind === "solve.started" &&
-                isString(data.solve) &&
-                !isString(data.comparison)
-              ) {
-                ids.add(data.solve);
-              }
-            }
-            return eventsOf(stretch, "solve.finished").filter(
-              ({ event }) => isString(event.data.solve) && ids.has(event.data.solve),
-            );
-          })();
+    const ids = sessionFilter === null ? null : practiceSolveIds(stretch, sessionFilter);
+    const solves = eventsOf(stretch, "solve.finished").filter(
+      ({ event }) => ids === null || (isString(event.data.solve) && ids.has(event.data.solve)),
+    );
     const latest = asString(versions.at(-1)?.event.data.version)?.slice(0, 8);
-    const buildParts = [
+    const parts = [
       ...(versions.length > 0
         ? [
             `${plural(versions.length, "harness version")}${latest === undefined ? "" : ` (latest ${latest})`}`,
@@ -229,7 +221,7 @@ export function artifactSummary(
           ]
         : []),
     ];
-    if (buildParts.length > 0) lines.push(`artifacts (build): ${buildParts.join("; ")}`);
+    if (parts.length > 0) lines.push(`artifacts (build): ${parts.join("; ")}`);
   }
   return lines;
 }

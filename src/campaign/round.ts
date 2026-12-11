@@ -588,64 +588,58 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const fixed = begin(request);
   const work = floor(request, fixed);
   await work.ruleLeft();
+  const finish = (
+    tasks: readonly string[],
+    events: readonly LogEvent[],
+    body: Omit<Report, "old" | "fresh" | "starter" | "disputed" | "capped">,
+    screened = false,
+  ): Report => {
+    const states = taskStates(events);
+    const report: Report = {
+      old: fixed.old,
+      fresh: fixed.fresh,
+      starter: fixed.starter,
+      ...body,
+      disputed: tasks.filter((task) => states.get(task) === "disputed"),
+      capped: work.capped(),
+    };
+    return write({ ...request, tasks }, report, {
+      broken: null,
+      reviewFaults: work.faults,
+      ...(screened ? { screened: true } : {}),
+    });
+  };
   const { screen } = fixed;
   if (screen !== undefined && screen > 0 && screen < fixed.tasks.length) {
     const screenTasks = fixed.tasks.slice(0, screen);
     const screenSet = new Set(screenTasks);
-    const inStage2 = solvesUnder(read(log), fixed).some(({ under }) => !screenSet.has(under.task));
-    if (!inStage2) {
+    if (!solvesUnder(read(log), fixed).some(({ under }) => !screenSet.has(under.task))) {
       const stage1Went = await work.solveAll(screenTasks);
       const stage1Events = read(log);
-      const stage1States = taskStates(stage1Events);
       if (!stage1Went) {
-        const report: Report = {
-          old: fixed.old,
-          fresh: fixed.fresh,
-          starter: fixed.starter,
-          ...stopped(stage1Events, fixed, work.capped() ? "not-scored" : "check-defects"),
-          disputed: fixed.tasks.filter((task) => stage1States.get(task) === "disputed"),
-          capped: work.capped(),
-        };
-        return write({ ...request, tasks: fixed.tasks }, report, { broken: null, reviewFaults: work.faults });
+        return finish(
+          fixed.tasks,
+          stage1Events,
+          stopped(stage1Events, fixed, work.capped() ? "not-scored" : "check-defects"),
+        );
       }
-      const screenFixed: ComparisonSpec = { ...fixed, tasks: screenTasks };
-      const stage1 = compared(stage1Events, screenFixed, NO_LABELS);
-      const diffs = stage1.scored?.differences ?? [];
+      const stage1 = compared(stage1Events, { ...fixed, tasks: screenTasks }, NO_LABELS);
       const untied = (stage1.scored?.wins ?? 0) + (stage1.scored?.losses ?? 0);
-      const sum = diffs.reduce((total, one) => total + one, 0);
+      const sum = (stage1.scored?.differences ?? []).reduce((total, one) => total + one, 0);
       if (untied >= 2 && sum < 0) {
-        const report: Report = {
-          old: fixed.old,
-          fresh: fixed.fresh,
-          starter: fixed.starter,
-          ...stage1,
-          reading: "no-step",
-          settled: UNSETTLED,
-          disputed: screenTasks.filter((task) => stage1States.get(task) === "disputed"),
-          capped: work.capped(),
-        };
-        return write({ ...request, tasks: screenTasks }, report, {
-          broken: null,
-          reviewFaults: work.faults,
-          screened: true,
-        });
+        return finish(screenTasks, stage1Events, { ...stage1, reading: "no-step", settled: UNSETTLED }, true);
       }
     }
   }
   const went = await work.solveAll(fixed.tasks);
   const events = read(log);
-  const states = taskStates(events);
-  const report: Report = {
-    old: fixed.old,
-    fresh: fixed.fresh,
-    starter: fixed.starter,
-    ...(went
+  return finish(
+    fixed.tasks,
+    events,
+    went
       ? { ...compared(events, fixed, NO_LABELS), settled: UNSETTLED }
-      : stopped(events, fixed, work.capped() ? "not-scored" : "check-defects")),
-    disputed: fixed.tasks.filter((task) => states.get(task) === "disputed"),
-    capped: work.capped(),
-  };
-  return write({ ...request, tasks: fixed.tasks }, report, { broken: null, reviewFaults: work.faults });
+      : stopped(events, fixed, work.capped() ? "not-scored" : "check-defects"),
+  );
 }
 
 function stopped(

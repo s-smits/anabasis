@@ -48,7 +48,21 @@ const MEASURES: readonly (readonly [string, (r: Reading) => number])[] = [
 ];
 const THIN = 6;
 
-const expandedSeats = (model: string, effort: string | null, die: CommandArgs["die"]) => {
+const expandedSeats = (
+  model: string,
+  effort: string | null,
+  command: readonly string[],
+  die: CommandArgs["die"],
+) => {
+  const allowed = COMMAND_SEATS.find(([path]) => (command[0] ?? "").endsWith(path))?.[1];
+  if (allowed === undefined) {
+    return die(
+      "--model and --effort seat harness-builder.ts, draft.ts, examine.ts, session.ts, or checkpoint.ts",
+    );
+  }
+  if (command.some((one) => SEAT_FLAG_RE.test(one))) {
+    return die("do not repeat seat flags after -- when passing --model or --effort");
+  }
   const normModel = model
     .split(",")
     .map((part) => (part === "gpt-6.2-sol" ? "gpt" : part))
@@ -58,7 +72,7 @@ const expandedSeats = (model: string, effort: string | null, die: CommandArgs["d
       ? undefined
       : ((EFFORT_LETTER[effort] ?? (/^[lmhx]$/u.test(effort) ? effort : null))?.repeat(4) ?? effort);
   try {
-    return seatFlags(normModel, normEffort).seated;
+    return { allowed: new Set(allowed), full: seatFlags(normModel, normEffort).seated };
   } catch (error) {
     return die(errorMessage(error));
   }
@@ -70,32 +84,6 @@ export function lockedSolverOf(events: readonly LogEvent[]) {
   return model !== null && effort !== null ? { model, effort } : null;
 }
 
-export function resolveSeatArgs(
-  model: string | null,
-  effort: string | null,
-  command: readonly string[],
-  die: CommandArgs["die"],
-): readonly string[] {
-  if (model === null && effort === null) return [];
-  if (model === null) return die("name --model alongside --effort (e.g. --model gpt-6.2-sol --effort high)");
-  const allowed = COMMAND_SEATS.find(([path]) => (command[0] ?? "").endsWith(path))?.[1];
-  if (allowed === undefined) {
-    return die(
-      "--model and --effort seat harness-builder.ts, draft.ts, examine.ts, session.ts, or checkpoint.ts",
-    );
-  }
-  if (command.some((one) => SEAT_FLAG_RE.test(one))) {
-    return die("do not repeat seat flags after -- when passing --model or --effort");
-  }
-  const wanted = new Set(allowed);
-  const resolved = expandedSeats(model, effort, die);
-  return resolved.flatMap((part, i) =>
-    i % 2 === 0 && wanted.has(part.replace(/^--/u, "").replace(/-effort$/u, ""))
-      ? [part, resolved[i + 1] ?? ""]
-      : [],
-  );
-}
-
 export function prepareSeatCommand(input: {
   readonly model: string | null;
   readonly effort: string | null;
@@ -105,31 +93,37 @@ export function prepareSeatCommand(input: {
   readonly die: CommandArgs["die"];
 }): readonly string[] {
   const { model, effort, cap, command, events, die } = input;
-  const seatArgs = resolveSeatArgs(model, effort, command, die);
   const script = command[0] ?? "";
-  const locked =
-    events !== undefined && model !== null && USES_SOLVER.some((p) => script.endsWith(p))
-      ? lockedSolverOf(events)
-      : null;
-  if (locked !== null && model !== null) {
-    const flags = new Map(
-      expandedSeats(model, effort, die).flatMap((part, i, arr) =>
-        i % 2 === 0 ? [[part, arr[i + 1] ?? ""] as const] : [],
-      ),
+  let seatArgs: readonly string[] = [];
+  if (model !== null || effort !== null) {
+    if (model === null)
+      return die("name --model alongside --effort (e.g. --model gpt-6.2-sol --effort high)");
+    const { allowed, full } = expandedSeats(model, effort, command, die);
+    seatArgs = full.flatMap((part, i) =>
+      i % 2 === 0 && allowed.has(part.replace(/^--/u, "").replace(/-effort$/u, ""))
+        ? [part, full[i + 1] ?? ""]
+        : [],
     );
-    const [askedModel, askedEffort] = [flags.get("--solver"), flags.get("--solver-effort")];
-    if (askedModel !== undefined && askedModel !== locked.model) {
-      die(
-        `seed locks solver ${locked.model} (${locked.effort}), conflicting with --model ${model}: cut from a ${askedModel} run`,
+    const locked =
+      events !== undefined && USES_SOLVER.some((p) => script.endsWith(p)) ? lockedSolverOf(events) : null;
+    if (locked !== null) {
+      const flags = new Map(
+        full.flatMap((part, i) => (i % 2 === 0 ? [[part, full[i + 1] ?? ""] as const] : [])),
       );
-    }
-    if (askedEffort !== undefined && askedEffort !== locked.effort) {
-      const prefix = ["--builder-effort", "--examiner-effort", "--reviewer-effort"]
-        .map((flag) => EFFORT_LETTER[flags.get(flag) ?? ""] ?? "h")
-        .join("");
-      die(
-        `seed locks solver ${locked.model} (${locked.effort}), not ${askedEffort}: pass --effort ${prefix}${EFFORT_LETTER[locked.effort] ?? "m"} to match the seed, or cut from a run whose solver ran at ${askedEffort}`,
-      );
+      const [askedModel, askedEffort] = [flags.get("--solver"), flags.get("--solver-effort")];
+      if (askedModel !== undefined && askedModel !== locked.model) {
+        die(
+          `seed locks solver ${locked.model} (${locked.effort}), conflicting with --model ${model}: cut from a ${askedModel} run`,
+        );
+      }
+      if (askedEffort !== undefined && askedEffort !== locked.effort) {
+        const prefix = ["--builder-effort", "--examiner-effort", "--reviewer-effort"]
+          .map((flag) => EFFORT_LETTER[flags.get(flag) ?? ""] ?? "h")
+          .join("");
+        die(
+          `seed locks solver ${locked.model} (${locked.effort}), not ${askedEffort}: pass --effort ${prefix}${EFFORT_LETTER[locked.effort] ?? "m"} to match the seed, or cut from a run whose solver ran at ${askedEffort}`,
+        );
+      }
     }
   }
   const addCap =

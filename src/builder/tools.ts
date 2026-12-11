@@ -535,9 +535,7 @@ function formatPracticeResults(
               (folded.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).flatMap((id) => {
                 const done = folded.solves.get(id);
                 const pass = done === undefined ? null : passed(done);
-                return pass === null
-                  ? []
-                  : [{ solve: id, passed: pass, files: folded.verdicts.get(id)?.files ?? [] }];
+                return pass === null ? [] : [{ passed: pass, files: folded.verdicts.get(id)?.files ?? [] }];
               }),
             ),
           ]

@@ -1,25 +1,43 @@
+import { Type } from "typebox";
 import type { CommandArgs } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { CODEX } from "#src/agent/backends/models.ts";
 import type { BuildRequest } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
+import { namesOf } from "#src/campaign/names.ts";
+import { openingOf } from "#src/campaign/opening.ts";
+import { harnessInventory } from "#src/harness/programs.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
-import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { boundText } from "#src/meta/bounded-text.ts";
+import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "#src/meta/filesystem.ts";
+import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
+import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
+import { opened as openedInput, publicView, taskFiles } from "#src/solver/prompt.ts";
+import { ENVIRONMENT_NOTES } from "#src/tools/answer.ts";
+import { directCodingTools } from "#src/tools/coding.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
 import { seatFlagsOf } from "#tools/runs/receipt.ts";
-import { BUILDER, DRAFT, ROUND, SEED_FILE } from "#tools/runs/registry.ts";
+import { BUILDER, DRAFT, ROUND } from "#tools/runs/registry.ts";
 import type { KeptSeat, Reading, readingOf } from "./live-seat.ts";
 
-const ratioText = ({ finished, started }: { readonly finished: number; readonly started: number }) =>
+export const ratioText = ({ finished, started }: { readonly finished: number; readonly started: number }) =>
   `${String(finished)}/${String(started)}`;
 const hasDraft = (r: Reading) => r.drafted > 0 || Object.keys(r.audits).length > 0 || r.frozen > 0;
 const hasBuild = (r: Reading) =>
@@ -29,7 +47,6 @@ const hasExam = (r: Reading) => r.proposed > 0 || Object.keys(r.gates).length > 
 
 const SESSION = "tools/campaign/session.ts";
 const CHECKPOINT = "tools/campaign/checkpoint.ts";
-const SEATED = ["--examiner", "--examiner-effort", "--reviewer", "--reviewer-effort"] as const;
 const SEAT_FLAG_RE = /^--(?:builder|examiner|reviewer|solver)(?:-effort)?(?:=|$)/u;
 const CAP_FLAG_RE = /^--cap(?:=|$)/u;
 const EFFORT_LETTER: Readonly<Record<string, string>> = { low: "l", medium: "m", high: "h", xhigh: "x" };
@@ -42,11 +59,19 @@ const COMMAND_SEATS: readonly (readonly [string, readonly string[]])[] = [
 ];
 const NEEDS_CAP = [SESSION, CHECKPOINT] as const;
 const USES_SOLVER = [BUILDER, SESSION, CHECKPOINT] as const;
-const MEASURES: readonly (readonly [string, (r: Reading) => number])[] = [
-  ["held", ({ held }) => held],
-  ["proposed", ({ proposed }) => proposed],
-];
-const THIN = 6;
+const HOME_LIST_LIMIT = 30;
+const SKIP_HOME_DIRS = new Set([".git", ".venv", ".cache", "node_modules", "__pycache__", "tmp"]);
+const PRIVATE_FILE_RE = /^(?:\.env(?:\..+)?|auth\.json|.*\.(?:pem|key))$/iu;
+const GUIDE_PREVIEW_BYTES = 4096;
+const PRACTICE_PREVIEW_COUNT = 3;
+const PRACTICE_PREVIEW_BYTES = 800;
+const ACTOR_BRIEF = [
+  "You are inhabiting this seat verbatim for a blinded model-free behavioural walkthrough.",
+  "Operate strictly from === SYSTEM, === OPENING, === HOME SNAPSHOT, and the === TOOL / === SCHEMA contracts below.",
+  "Do not assume facts outside this packet.",
+  "On each turn, state brief in-character reasoning and emit concrete JSON tool call(s) matching === SCHEMA, then stop and wait for host tool results.",
+  "Stay strictly in character until told to step out of role for debrief.",
+].join("\n");
 
 const expandedSeats = (
   model: string,
@@ -218,94 +243,123 @@ export function compareSeats(
   return 0;
 }
 
-export function pairSeats(
-  specs: readonly string[],
-  limit: number | null,
-  readSeat: (seat: string) => KeptSeat,
-  readOf: typeof readingOf,
-  die: CommandArgs["die"],
-): number {
-  if (specs.length === 0) die("name each pair as <control>,<arm>");
-  const loadSeat = (seat: string) => {
-    const kept = readSeat(seat);
-    const seedPath = join(dirname(kept.log), SEED_FILE);
-    const seed = existsSync(seedPath)
-      ? parseJsonAs<{ from: string; events: number }>(readFileSync(seedPath, "utf8"))
-      : null;
-    const who = SEATED.map((flag) => {
-      const at = kept.command.indexOf(flag);
-      return at === -1 ? "default" : (kept.command[at + 1] ?? "default");
-    }).join(" ");
-    return {
-      ...kept,
-      seat: basename(seat),
-      events: read(kept.log),
-      who,
-      cut: seed === null ? "no seed" : `${basename(seed.from)} at event ${String(seed.events)}`,
-    };
+function dirSnapshot(root: string, limit = HOME_LIST_LIMIT): string[] {
+  if (!existsSync(root)) return ["(none)"];
+  const entries: string[] = [];
+  let truncated = false;
+  const walk = (dir: string, prefix: string): void => {
+    for (const item of readdirSync(dir, { withFileTypes: true }).toSorted((a, b) =>
+      compareCodeUnits(a.name, b.name),
+    )) {
+      if (item.isSymbolicLink()) continue;
+      if (item.isDirectory()) {
+        if (SKIP_HOME_DIRS.has(item.name)) continue;
+        walk(join(dir, item.name), prefix === "" ? item.name : `${prefix}/${item.name}`);
+        if (truncated) return;
+      } else if (item.isFile()) {
+        if (PRIVATE_FILE_RE.test(item.name)) continue;
+        if (entries.length >= limit) {
+          truncated = true;
+          return;
+        }
+        const full = join(dir, item.name);
+        const rel = prefix === "" ? item.name : `${prefix}/${item.name}`;
+        const size = lstatSync(full, { throwIfNoEntry: false })?.size ?? 0;
+        entries.push(`${rel} (${String(size)} B)`);
+      }
+    }
   };
-  const pairs = specs.map((spec) => {
-    const [first, second, ...rest] = spec.split(",");
-    if (first === undefined || second === undefined || rest.length > 0) die(`${spec} is no <control>,<arm>`);
-    const [control, arm] = [loadSeat(first ?? ""), loadSeat(second ?? "")];
-    if (control.who !== arm.who) {
-      die(`${spec}: the two seats differ in who sits (${control.who}; ${arm.who})`);
-    }
-    if (control.cut !== arm.cut) {
-      die(`${spec}: the two seeds differ (${control.cut}; ${arm.cut})`);
-    }
-    const horizon = Math.min(
-      limit ?? Infinity,
-      admissionsFrom(control.events, control.from).length,
-      admissionsFrom(arm.events, arm.from).length,
-    );
-    return {
-      name: `${control.seat},${arm.seat}`,
-      model: arm.who.split(" ").slice(0, 2).join(" "),
-      horizon,
-      before: readOf(cutAt(control.events, control.from, horizon), control.from, []),
-      after: readOf(cutAt(arm.events, arm.from, horizon), arm.from, []),
-    };
-  });
-  console.log(
-    printed(
-      ["pair", "examiner", "task admissions", ...MEASURES.map(([label]) => label), "$ per task admission"],
-      pairs.map(({ name, model, horizon, before, after }) => [
-        name,
-        model,
-        horizon < THIN ? `${String(horizon)} thin` : String(horizon),
-        ...MEASURES.map(([, of]) => `${String(of(before))} / ${String(of(after))}`),
-        `${moneyPer(before.billed, horizon)} / ${moneyPer(after.billed, horizon)}`,
-      ]),
-    ),
-  );
-  for (const model of new Set(pairs.map((p) => p.model))) {
-    const own = pairs.filter((p) => p.model === model && p.horizon >= THIN);
-    const thin = pairs.filter((p) => p.model === model && p.horizon < THIN).map(({ name }) => name);
-    const sum = (side: "before" | "after") => own.reduce((total, p) => total + p[side].billed, 0);
-    const admitted = own.reduce((total, { horizon }) => total + horizon, 0);
-    console.log(
-      `\n${model}, the arm against its control over ${plural(own.length, "pair")} of ${String(THIN)} task admissions or more:`,
-    );
-    console.log(
-      printed(
-        ["measure", "comparison"],
-        [
-          ...MEASURES.map(([label, of]) => {
-            const moved = own.map(({ before, after }) => Math.sign(of(after) - of(before)));
-            const n = (sign: number) => String(moved.filter((s) => s === sign).length);
-            return [label, `more in ${n(1)}, fewer in ${n(-1)}, the same in ${n(0)}`];
-          }),
-          [
-            "$ per task admission",
-            `${moneyPer(sum("before"), admitted)} against ${moneyPer(sum("after"), admitted)}`,
-          ],
-        ],
-      ),
-    );
-    if (thin.length > 0) console.log(`thin, not counted: ${thin.join(" ")}`);
-  }
-  return 0;
+  walk(root, "");
+  if (entries.length === 0) return ["(empty)"];
+  return truncated ? [...entries, "… (more files omitted)"] : entries;
+}
+
+function builderHomeSnapshot(
+  request: Pick<BuildRequest, "parent" | "states" | "tasks" | "resources">,
+  events: readonly LogEvent[],
+): string {
+  const { parent: parentDir, states: statesDir, tasks, resources } = request;
+  const parentDigest = basename(parentDir);
+  const inv = harnessInventory(parentDir);
+  const guidePath = join(parentDir, AGENT_DIR, GUIDE_FILE);
+  const guideRaw = existsSync(guidePath) ? readFileSync(guidePath, "utf8").trim() : "";
+  const guide = guideRaw === "" ? "(empty)" : boundText(guideRaw, GUIDE_PREVIEW_BYTES).shown;
+  const kept = [...namesOf(events).keys()]
+    .filter((digest) => digest !== parentDigest && existsSync(join(statesDir, digest)))
+    .map((digest) => digest.slice(0, 8));
+  const lines = [
+    `parent harness: ${parentDigest}`,
+    ...(inv === null
+      ? ["harness inventory: unavailable"]
+      : [
+          `harness inventory: programs [${inv.programs.join(", ") || "none"}], hook ${inv.hook ? "before_submit" : "none"}, docs [${inv.docs.join(", ") || "none"}], guide ${String(inv.guideLines ?? 0)} lines (${String(inv.guideBytes)} B), lib ${String(inv.libFiles)} files (${String(inv.libLines)} lines), tree ${String(inv.treeFiles)} files`,
+        ]),
+    `resources.json: ${plural(resources.length, "resource")}${resources.length > 0 ? ` (${resources.map(({ name }) => name).join(", ")})` : ""}`,
+    `kept/: ${kept.length === 0 ? "(empty)" : kept.join(", ")}`,
+    "standing home files: HARNESS.md, opening.md (MEMORY.md does not exist until written; prior notes appear in === OPENING)",
+    `practice/: ${plural(tasks.length, "released task")}`,
+    ...tasks.slice(0, 8).flatMap(({ task }, idx) => {
+      const files = taskFiles(task.publicInput);
+      const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
+      const shown =
+        files.size === 0
+          ? task
+          : { ...task, publicInput: openedInput(task.publicInput, `practice/${slug}/files`) };
+      const fileList = [...files.keys()].toSorted(compareCodeUnits).join(", ");
+      const head = `  - ${task.taskId} (family ${task.family})${fileList === "" ? "" : `; files: ${fileList}`}`;
+      if (idx >= PRACTICE_PREVIEW_COUNT) return [head];
+      const preview = boundText(
+        capturedJsonStringify(publicView(shown), null, 2),
+        PRACTICE_PREVIEW_BYTES,
+      ).shown;
+      return [head, preview];
+    }),
+    ...(tasks.length > 8 ? [`  … ${String(tasks.length - 8)} more released tasks`] : []),
+    `--- harness/${AGENT_DIR}${GUIDE_FILE} ---`,
+    guide,
+  ];
+  return lines.join("\n");
+}
+
+function examinerHomeSnapshot(log: string, events: readonly LogEvent[], syncedHome?: string): string {
+  const homeDir = join(dirname(log), "examiner-home");
+  const seedDir = openingOf(events)?.seedDir;
+  const synced = syncedHome === undefined ? [] : dirSnapshot(syncedHome).filter((line) => line !== "(empty)");
+  const persisted = dirSnapshot(homeDir);
+  const homeEntries =
+    synced.length === 0
+      ? persisted
+      : [
+          ...synced,
+          ...persisted.filter(
+            (line) =>
+              line !== "(none)" &&
+              line !== "(empty)" &&
+              !synced.some((one) => one.split(" (")[0] === line.split(" (")[0]),
+          ),
+        ];
+  return [
+    "$HOME (examiner-home/):",
+    ...homeEntries.map((line) => `  ${line}`),
+    ...(seedDir === undefined ? [] : ["seeds/:", ...dirSnapshot(seedDir).map((line) => `  ${line}`)]),
+  ].join("\n");
+}
+
+function examinerActorMode(mode: PrintableMode): PrintableMode {
+  const finishSchema = {
+    name: "finish",
+    description: mode.finish,
+    parameters: Type.Object({
+      note: Type.String({ minLength: 1 }),
+      environment_notes: ENVIRONMENT_NOTES,
+    }),
+  };
+  const coding = directCodingTools(["bash", "read", "write"]).map(({ name, description, parameters }) => ({
+    name,
+    description,
+    parameters,
+  }));
+  return { ...mode, tools: [...mode.tools, ...coding, finishSchema] };
 }
 
 interface PrintableMode {
@@ -320,10 +374,18 @@ interface PrintableMode {
   readonly finish: string;
 }
 
-function printMode(mode: PrintableMode, log: string, before: number, name: string): never {
+function printMode(
+  mode: PrintableMode,
+  log: string,
+  before: number,
+  name: string,
+  actorHome?: string,
+): never {
   const parts = [
+    ...(actorHome === undefined ? [] : [`=== ACTOR SIMULATION BRIEF\n${ACTOR_BRIEF}`]),
     `=== SYSTEM\n${mode.system}`,
     `=== OPENING\n${mode.opening}`,
+    ...(actorHome === undefined ? [] : [`=== HOME SNAPSHOT\n${actorHome}`]),
     ...mode.tools.map(
       (t) =>
         `=== TOOL ${t.name}\n${t.description}${
@@ -350,8 +412,9 @@ async function composeBuilder(input: {
   readonly before: number;
   readonly script: string;
   readonly flags: readonly string[];
+  readonly mode: "prompt" | "actor";
 }): Promise<never> {
-  const { tree, name, log, before, script, flags } = input;
+  const { tree, name, log, before, script, flags, mode } = input;
   // SAFETY: dynamically imports the target worktree's Builder and campaign modules for cross-tree prompt diffing.
   const [builderMod, campMod, roundMod, termsMod, actionsMod] = (await Promise.all([
     import(join(tree, "src/builder/session.ts")),
@@ -448,7 +511,8 @@ async function composeBuilder(input: {
         }
       : {}),
   };
-  return printMode(await builderMod.building(request), log, before, name);
+  const actorHome = mode === "actor" ? builderHomeSnapshot(request, events) : undefined;
+  return printMode(await builderMod.building(request), log, before, name, actorHome);
 }
 
 export async function composePrompt(input: {
@@ -457,45 +521,56 @@ export async function composePrompt(input: {
   readonly log: string;
   readonly command: readonly string[];
   readonly die: CommandArgs["die"];
+  readonly mode?: "prompt" | "actor" | undefined;
 }): Promise<number> {
-  const { tree, name, log, command, die } = input;
+  const { tree, name, log, command, die, mode = "prompt" } = input;
   const [script, ...flags] = command;
   if (script !== EXAMINE && script !== DRAFT && script !== BUILDER && script !== SESSION) {
     return die(
-      `prompt composes Examiner, draft, or Builder: -- ${EXAMINE} | ${DRAFT} | ${BUILDER} | ${SESSION}`,
+      `${mode} composes Examiner, draft, or Builder: -- ${EXAMINE} | ${DRAFT} | ${BUILDER} | ${SESSION}`,
     );
   }
-  const before = read(log).length;
-  const show = (mode: PrintableMode, resumeWith: string | undefined) =>
-    printMode({ ...mode, opening: resumeWith ?? mode.opening }, log, before, name);
+  const events = read(log);
+  const before = events.length;
   runtimeProcess.chdir(tree);
   if (script === BUILDER || script === SESSION) {
-    return await composeBuilder({ tree, name, log, before, script, flags });
+    return await composeBuilder({ tree, name, log, before, script, flags, mode });
   }
-  if (script === DRAFT) {
-    // SAFETY: target worktree exports draftCommand and drafting.
-    const [{ draftCommand }, { drafting }] = (await Promise.all([
+  const scratchHome = mode === "actor" ? mkdtempSync(join(tmpdir(), "ana-actor-home-")) : undefined;
+  const show = (printable: PrintableMode, resumeWith: string | undefined) => {
+    const actorHome = mode === "actor" ? examinerHomeSnapshot(log, events, scratchHome) : undefined;
+    if (scratchHome !== undefined) rmSync(scratchHome, { recursive: true, force: true });
+    const shaped = mode === "actor" ? examinerActorMode(printable) : printable;
+    return printMode({ ...shaped, opening: resumeWith ?? shaped.opening }, log, before, name, actorHome);
+  };
+  try {
+    if (script === DRAFT) {
+      // SAFETY: target worktree exports draftCommand and drafting.
+      const [{ draftCommand }, { drafting }] = (await Promise.all([
+        import(join(tree, script)),
+        import(join(tree, "src/examiner/draft.ts")),
+      ])) as [typeof import("#tools/eval/draft.ts"), typeof import("#src/examiner/draft.ts")];
+      await draftCommand(
+        [...flags, "--name", name],
+        (request) =>
+          show(
+            drafting(request, async (action) => await action(), scratchHome),
+            request.resumeWith,
+          ),
+        null,
+      );
+      return 0;
+    }
+    // SAFETY: target worktree exports examineCommand and writing.
+    const [{ examineCommand }, { writing }] = (await Promise.all([
       import(join(tree, script)),
-      import(join(tree, "src/examiner/draft.ts")),
-    ])) as [typeof import("#tools/eval/draft.ts"), typeof import("#src/examiner/draft.ts")];
-    await draftCommand(
-      [...flags, "--name", name],
-      (request) =>
-        show(
-          drafting(request, async (action) => await action(), undefined),
-          request.resumeWith,
-        ),
-      null,
+      import(join(tree, "src/examiner/write.ts")),
+    ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
+    await examineCommand([...flags, "--name", name], (request) =>
+      show(writing(request, undefined, { home: scratchHome }), request.resumeWith),
     );
     return 0;
+  } finally {
+    if (scratchHome !== undefined) rmSync(scratchHome, { recursive: true, force: true });
   }
-  // SAFETY: target worktree exports examineCommand and writing.
-  const [{ examineCommand }, { writing }] = (await Promise.all([
-    import(join(tree, script)),
-    import(join(tree, "src/examiner/write.ts")),
-  ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
-  await examineCommand([...flags, "--name", name], (request) =>
-    show(writing(request, undefined), request.resumeWith),
-  );
-  return 0;
 }

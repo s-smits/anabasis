@@ -378,7 +378,7 @@ export function traceReadingOf(
   };
 }
 
-const toolLine = (row: ReturnType<typeof traceReadingOf>["rows"][number]): string =>
+export const toolLine = (row: ReturnType<typeof traceReadingOf>["rows"][number]): string =>
   row.tools.length === 0
     ? "(text only)"
     : row.tools

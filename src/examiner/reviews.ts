@@ -141,7 +141,9 @@ function draftReview(data: JsonObject): Review {
     const one = asRecord(value);
     if (one === null) return [];
     const probe = isNumber(one.probe) ? probes.get(one.probe) : undefined;
-    const head = [asString(one.kind) ?? "defect", ...named(one, ["task", "check", "item"], "=")].join(" ");
+    const head = [asString(one.kind) ?? "defect", ...named(one, ["task", "rule", "check", "item"], "=")].join(
+      " ",
+    );
     return [`  - ${head}: ${clip(one.reason)}${probe === undefined ? "" : ` (${probe})`}`];
   });
   const summary = verdict === "skipped" ? "draft audit skipped" : clip(data.summary);

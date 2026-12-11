@@ -335,37 +335,71 @@ function retireTool(desk: Desk): AgentTool {
   });
 }
 
+const PLANTED_TEXT_MIN_BYTES = 64;
+
+function isBetterMeasure(
+  direction: "lower" | "higher" | undefined,
+  measure: number | null,
+  previous: number | null | undefined,
+): boolean {
+  if (previous === undefined || previous === null) return true;
+  if (measure === null) return false;
+  return direction === "lower" ? measure <= previous : measure >= previous;
+}
+
+function recordPassedTry(given: {
+  readonly desk: Desk;
+  readonly events: readonly LogEvent[];
+  readonly instance: Task;
+  readonly content: string;
+  readonly verdict: VerifyResult;
+  readonly answer: JsonValue;
+  readonly files: readonly AnswerFile[] | undefined;
+}): void {
+  const { desk, events, instance, content, verdict, answer, files } = given;
+  const { log, contract } = desk.request;
+  const measure = objectiveOf(verdict);
+  if (isBetterMeasure(contract.objective?.direction, measure, desk.answered.get(content)?.measure)) {
+    desk.answered.set(content, { answer, ...keyIfDefined("files", files), measure });
+  }
+  if (!isWorkspaceContract(contract)) {
+    desk.planted.add(hashJsonValue(answer));
+  } else {
+    for (const file of files ?? []) {
+      if (file.text !== undefined) {
+        if (Buffer.byteLength(file.text) >= PLANTED_TEXT_MIN_BYTES) {
+          desk.planted.add(hashJsonValue(file.text));
+        }
+      } else if (Buffer.from(file.base64, "base64").length >= PLANTED_TEXT_MIN_BYTES) {
+        desk.planted.add(hashJsonValue(file.base64));
+      }
+    }
+  }
+  const version = taskVersion(desk.request.pack(instance));
+  const sets = taskSets(events);
+  const inExam =
+    sets.held.includes(version) || sets.released.includes(version) || sets.states.get(version) === "disputed";
+  if (
+    inExam &&
+    (!poolOf(events).feasible.has(version) ||
+      acceptedAnswers(events, version).length === 0 ||
+      "objective" in measureOf(contract, verdict))
+  ) {
+    append(log, "task.feasible", {
+      version,
+      session: desk.request.id,
+      ...feasibleOf(log, contract, verdict, answer, files),
+    });
+  }
+}
+
 function tryTool(desk: Desk, verify: Verifier): AgentTool {
   const { log, contract } = desk.request;
-  const recordValidAnswer = (
-    events: readonly LogEvent[],
-    version: string,
-    verdict: VerifyResult,
-    answer: JsonValue,
-    files: readonly AnswerFile[] | undefined,
-  ) => {
-    const sets = taskSets(events);
-    const inExam =
-      sets.held.includes(version) ||
-      sets.released.includes(version) ||
-      sets.states.get(version) === "disputed";
-    if (
-      inExam &&
-      (!poolOf(events).feasible.has(version) ||
-        acceptedAnswers(events, version).length === 0 ||
-        "objective" in measureOf(contract, verdict))
-    ) {
-      append(log, "task.feasible", {
-        version,
-        session: desk.request.id,
-        ...feasibleOf(log, contract, verdict, answer, files),
-      });
-    }
-  };
   return tool(
     fromHome(desk.home, {
       name: "try_answer",
-      description: `Run the checks on an instance with an answer of yours, and say which checks refuse it, or that none does. Return an instance reference for proposing this checked content without resending it. A try enters no task in the exam. Where the checks pass, the host keeps the answer on the exam side for the Referee, for a task held with that content before or after the try. A refused task stays refused. The gate's reading of the instance's package comes first, where it would refuse it.`,
+      description:
+        "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for propose_tasks (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Referee.",
       parameters: Type.Object({
         ...SPELLED,
         answer: Type.Optional(
@@ -385,10 +419,8 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         }
         const answer: JsonValue = isWorkspaceContract(contract)
           ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-          : args.answer === undefined
-            ? null
-            : // SAFETY: a tool's arguments are JSON the provider parsed.
-              (args.answer as JsonValue);
+          : // SAFETY: a tool's arguments are JSON the provider parsed.
+            ((args.answer ?? null) as JsonValue);
         const events = read(log, CALL_KINDS);
         const content = contentOf(candidate);
         const instance = heldAs(desk.request, events, candidate) ?? candidate;
@@ -407,25 +439,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));
         desk.checked.set(content, instance);
         if (verdict.kind === "pass") {
-          const measure = objectiveOf(verdict);
-          const previous = desk.answered.get(content);
-          const better =
-            previous === undefined ||
-            (measure === null
-              ? previous.measure === null
-              : previous.measure === null ||
-                (contract.objective?.direction === "lower"
-                  ? measure <= previous.measure
-                  : measure >= previous.measure));
-          if (better) {
-            desk.answered.set(content, {
-              answer,
-              ...keyIfDefined("files", files),
-              measure,
-            });
-          }
-          if (!isWorkspaceContract(contract)) desk.planted.add(hashJsonValue(answer));
-          recordValidAnswer(events, taskVersion(desk.request.pack(instance)), verdict, answer, files);
+          recordPassedTry({ desk, events, instance, content, verdict, answer, files });
         }
         const { objective } = measureOf(contract, verdict);
         const itemScores = formatScores(scoresOf(verdict) ?? {}, (id, value) => `${id}=${measured(value)}`);
@@ -509,7 +523,7 @@ export function writing(
   };
   return {
     kind: "exam" as const,
-    system: systemPrompt(request.contract.objective),
+    system: systemPrompt(request.contract.objective, isWorkspaceContract(request.contract)),
     get opening(): string {
       return told;
     },

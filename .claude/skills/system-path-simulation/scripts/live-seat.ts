@@ -18,20 +18,23 @@ import {
 import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
 import { processGroupExists } from "#src/meta/subprocess.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { codeLine, loginEnv, release, seedCut, stopProcessTree } from "#tools/runs/manage.ts";
 import { CAMPAIGNS, processes, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
+import { runDebrief } from "./debrief.ts";
 import {
   compareSeats,
   composePrompt,
-  pairSeats,
   prepareSeatCommand,
+  ratioText,
   requireCodexReady,
 } from "./seat-tools.ts";
 import { runTraceVerb } from "./trace-forks.ts";
@@ -39,16 +42,17 @@ import { runTraceVerb } from "./trace-forks.ts";
 const USAGE = `usage:
   live-seat.ts start --tree <worktree> --name sim-<what> --out <prefix> --cap <dollars> --minutes <n>
     [--login N] [--model opus|sonnet|gpt|gpt-6.2-sol|<provider>/<id>|<b>,<e>,<r>,<s>]
-    [--effort low|medium|high|xhigh|<lmhx x4>] [--mention <text>]... -- <command> <its flags>
+    [--effort low|medium|high|xhigh|<lmhx x4>] [--debrief "<custom target>"] [--mention <text>]... -- <command> <its flags>
   live-seat.ts read --seat <prefix> | --log <path> --from <event> [--mention <text>]... [--json]
   live-seat.ts stop <prefix>...
   live-seat.ts compare <prefix>... [--gates N]
-  live-seat.ts pairs <control>,<arm>... [--gates N]
   live-seat.ts calls [--role exam|draft|build|referee|solve|all] <log or campaign folder>...
   live-seat.ts forks <run or log> [--role draft|exam|build|all]
   live-seat.ts cut --from <run or dir> --tree <worktree> --name sim-<what> --session <id> --at-turn <k> [--json]
   live-seat.ts trace (--seat <prefix> | --log <path> [--from <event>]) [--session <id>] | trace <before> <after>
-  live-seat.ts prompt --tree <worktree> --name sim-<what> [--model ...] [--effort ...] -- tools/eval/examine.ts|draft.ts|tools/campaign/harness-builder.ts|session.ts <its flags>`;
+  live-seat.ts debrief (--seat <prefix> | --log <path> [--from <event>]) [--target "<custom target>"]
+    [--session <id>] [--model <m>] [--effort <e>] [--login N] [--out <prefix>] [--dry-run]
+  live-seat.ts prompt|actor --tree <worktree> --name sim-<what> [--model ...] [--effort ...] -- tools/eval/examine.ts|draft.ts|tools/campaign/harness-builder.ts|session.ts <its flags>`;
 
 const OPTIONS = {
   tree: "abs",
@@ -59,6 +63,9 @@ const OPTIONS = {
   login: "text",
   model: "text",
   effort: "text",
+  debrief: "text",
+  target: "text",
+  "dry-run": "flag",
   seat: "abs",
   log: "abs",
   from: "text",
@@ -110,10 +117,8 @@ export interface KeptSeat {
   readonly wrapper: number | null;
   readonly commit: string;
   readonly command: readonly string[];
+  readonly debriefTarget?: string | undefined;
 }
-
-const ratioText = ({ finished, started }: { readonly finished: number; readonly started: number }) =>
-  `${String(finished)}/${String(started)}`;
 
 const shortDigest = (value: unknown) => asString(value)?.slice(0, 8) ?? "?";
 const textOf = (value: unknown) => asString(value) ?? JSON.stringify(value);
@@ -191,7 +196,9 @@ export function told(r: Reading): string[] {
   ];
   return [
     `events ${String(r.events[0])} to ${String(r.events[1])}, ${r.minutes.toFixed(0)} min, $${r.billed.toFixed(2)} billed`,
-    `sessions ${r.sessions.join(", ") || "none"}; ended ${r.ended.join(", ") || "none yet"}`,
+    ...(r.sessions.length > 0 || r.comparisons.length === 0
+      ? [`sessions ${r.sessions.join(", ") || "none"}; ended ${r.ended.join(", ") || "none yet"}`]
+      : []),
     ...(r.drafted > 0 || Object.keys(r.audits).length > 0 || r.frozen > 0
       ? [`exam drafted ${String(r.drafted)}, audits ${countsLine(r.audits)}, frozen ${String(r.frozen)}`]
       : []),
@@ -278,6 +285,7 @@ function keptSeat(seat: string, die: CommandArgs["die"]): KeptSeat {
     wrapper: asNumber(kept?.wrapper),
     commit: asString(kept?.commit) ?? "?",
     command: Array.isArray(kept?.command) ? kept.command.filter(isString) : [],
+    ...keyIfDefined("debriefTarget", asString(kept?.debriefTarget) ?? undefined),
   };
 }
 
@@ -312,6 +320,37 @@ async function releaseSeed(tree: string, name: string, log: string): Promise<voi
   );
 }
 
+async function runPostStartDebrief(input: {
+  readonly out: string;
+  readonly log: string;
+  readonly from: number;
+  readonly command: readonly string[];
+  readonly target: string;
+  readonly stopLabel: string;
+  readonly login: string | undefined;
+}): Promise<void> {
+  const { out, log, from, command, target, stopLabel, login } = input;
+  const debriefPath = `${out}.debrief.md`;
+  try {
+    const ran = await runDebrief({
+      log,
+      from,
+      command,
+      target,
+      stopped: stopLabel,
+      login,
+      outPath: debriefPath,
+      summaryLines: (events, startFrom) => told(readingOf(events, startFrom, [])),
+    });
+    const note = ran.crash === null ? "" : ` [crash: ${ran.crash}]`;
+    console.log(`debrief (${ran.seat.mode}, $${ran.billed.toFixed(2)})${note}: ${debriefPath}`);
+  } catch (error) {
+    const msg = errorMessage(error);
+    writeFileSync(debriefPath, `# Post-simulation debrief failed\n\n${msg}\n`);
+    console.error(`debrief failed: ${msg}`);
+  }
+}
+
 async function start(args: CommandArgs, command: readonly string[]): Promise<number> {
   const [tree, name, out] = [args.required("tree"), args.required("name"), args.required("out")];
   const [cap, minutes] = [
@@ -320,6 +359,14 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   ];
   if (!Number.isFinite(cap) || cap <= 0) args.die("--cap is a number of dollars above 0");
   if (command.length === 0) args.die("name the command after --");
+  if (args.value("target") !== null) {
+    args.die('start takes --debrief "<custom target>", not --target');
+  }
+  const rawDebrief = args.value("debrief");
+  const debriefTarget = rawDebrief === null ? undefined : rawDebrief.trim();
+  if (rawDebrief !== null && debriefTarget === "") {
+    args.die("--debrief must be a non-empty simulation target description");
+  }
   const closed = existsSync(`${out}.stopped`) ? readFileSync(`${out}.stopped`, "utf8") : "";
   if (closed !== "") args.die(`${out} was stopped (${closed}): its round is read; seat under another --out`);
   const log = seedLog(tree, name, args.die);
@@ -353,7 +400,7 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   const commit = gitText(tree, "rev-parse", "--short=9", "HEAD");
   writeFileSync(
     `${out}.json`,
-    `${capturedJsonStringify({ tree, name, commit, command: fullCommand, from, pid: child.pid, wrapper: runtimeProcess.pid, at: new Date().toISOString() }, null, 2)}\n`,
+    `${capturedJsonStringify({ tree, name, commit, command: fullCommand, from, pid: child.pid, wrapper: runtimeProcess.pid, at: new Date().toISOString(), ...keyIfDefined("debriefTarget", debriefTarget) }, null, 2)}\n`,
   );
   console.log(`${name} at ${commit}: pid ${String(child.pid)}, from event ${String(from)}; ${out}.err`);
   const began = Date.now();
@@ -384,13 +431,31 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
         billed >= cap
           ? `its cap, $${billed.toFixed(2)} of $${String(cap)}`
           : `its ${String(minutes)} minutes`;
+      writeFileSync(`${out}.stopped`, stopped);
       await stopProcessTree(child.pid);
     }
   }
-  stopped ??= readFileSync(`${out}.stopped`, "utf8") || null;
+  const manualStop = stopped === null && readFileSync(`${out}.stopped`, "utf8").trim() === "live-seat stop";
+  stopped ??= readFileSync(`${out}.stopped`, "utf8").trim() || null;
   await releaseSeed(tree, name, log);
-  console.log(stopped === null ? `${name} ended by itself` : `${name} stopped at ${stopped}`);
+  const stopLabel = stopped === null ? "ended by itself" : `stopped at ${stopped}`;
+  console.log(`${name} ${stopLabel}`);
   console.log(told(readingOf(read(log), from, args.list("mention"))).join("\n"));
+  if (debriefTarget !== undefined) {
+    if (manualStop) {
+      console.log(`debrief skipped on manual stop; run live-seat.ts debrief --seat ${out} if wanted`);
+    } else {
+      await runPostStartDebrief({
+        out,
+        log,
+        from,
+        command: fullCommand,
+        target: debriefTarget,
+        stopLabel,
+        login: args.value("login") ?? undefined,
+      });
+    }
+  }
   return stopped === null ? 0 : 1;
 }
 
@@ -428,23 +493,81 @@ async function stop(args: CommandArgs, seats: readonly string[]): Promise<number
   return missed === 0 ? 0 : 1;
 }
 
+async function debriefVerb(args: CommandArgs, rest: readonly string[]): Promise<number> {
+  if (rest.length > 0) args.die("debrief takes no positional arguments");
+  const stretch = stretchOf(args);
+  const seatPrefix = args.value("seat");
+  const kept = seatPrefix === null ? null : keptSeat(seatPrefix, args.die);
+  const log = await logAcross(stretch.log);
+  if (!existsSync(log)) args.die(`${log} does not exist`);
+  const target = (
+    args.value("target") ??
+    args.value("debrief") ??
+    kept?.debriefTarget ??
+    args.die('name --target "<custom simulation target>" (or pass --debrief when starting the seat)')
+  ).trim();
+  if (target === "") args.die("--target must be a non-empty simulation target description");
+  const stoppedNote =
+    seatPrefix !== null && existsSync(`${seatPrefix}.stopped`)
+      ? readFileSync(`${seatPrefix}.stopped`, "utf8").trim()
+      : "";
+  const stopped = stoppedNote !== "" ? `stopped (${stoppedNote})` : "completed";
+  const outPrefix = args.value("out") ?? seatPrefix;
+  const outPath = outPrefix === null ? null : `${outPrefix}.debrief.md`;
+  let ran: Awaited<ReturnType<typeof runDebrief>>;
+  try {
+    ran = await runDebrief({
+      log,
+      from: stretch.from,
+      command: kept?.command,
+      target,
+      stopped,
+      sessionFilter: args.value("session"),
+      modelOverride: args.value("model"),
+      effortOverride: args.value("effort"),
+      login: args.value("login") ?? undefined,
+      outPath,
+      dryRun: args.flag("dry-run"),
+      summaryLines: (events, startFrom) => told(readingOf(events, startFrom, [])),
+    });
+  } catch (error) {
+    return args.die(errorMessage(error));
+  }
+  if (args.flag("dry-run")) {
+    console.log(
+      [
+        `debrief dry-run: seat ${ran.seat.seat}${ran.seat.session === null ? "" : ` (${ran.seat.session})`}, model ${ran.seat.model ?? "?"}, effort ${ran.seat.effort}, mode ${ran.seat.mode} (${ran.seat.reason})`,
+        `=== SYSTEM\n${ran.prompt.system}`,
+        `=== OPENING\n${ran.prompt.opening}`,
+      ].join("\n\n"),
+    );
+    return 0;
+  }
+  if (ran.outPath !== null) {
+    console.log(`debrief (${ran.seat.mode}, $${ran.billed.toFixed(2)}): ${ran.outPath}`);
+  }
+  if (ran.markdown !== null) console.log(ran.markdown);
+  return ran.crash === null ? 0 : 1;
+}
+
 async function main(args: CommandArgs): Promise<number> {
   const [verb, ...rest] = args.positionals;
   const readSeat = (seat: string) => keptSeat(seat, args.die);
   if (verb === "start") return start(args, rest);
   if (verb === "stop") return stop(args, rest);
   if (verb === "compare") return compareSeats(rest, args.int("gates"), readSeat, readingOf, args.die);
-  if (verb === "pairs") return pairSeats(rest, args.int("gates"), readSeat, readingOf, args.die);
   if (verb === "calls" || verb === "forks" || verb === "cut" || verb === "trace") {
     return runTraceVerb(verb, args, rest, { cutOf, readSeat, stretch: () => stretchOf(args) });
   }
-  if (verb === "prompt") {
+  if (verb === "debrief") return debriefVerb(args, rest);
+  if (verb === "prompt" || verb === "actor") {
     const [tree, name] = [args.required("tree"), args.required("name")];
     const log = seedLog(tree, name, args.die);
     return composePrompt({
       tree,
       name,
       log,
+      mode: verb,
       command: prepareSeatCommand({
         model: args.value("model"),
         effort: args.value("effort"),
@@ -457,7 +580,7 @@ async function main(args: CommandArgs): Promise<number> {
   }
   if (verb !== "read") {
     return args.die(
-      `the verb is start, read, stop, compare, pairs, calls, forks, cut, trace or prompt, not ${verb ?? "none"}`,
+      `the verb is start, read, stop, compare, calls, forks, cut, trace, debrief, prompt or actor, not ${verb ?? "none"}`,
     );
   }
   if (rest.length > 0) args.die("read takes no command");

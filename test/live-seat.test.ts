@@ -1,4 +1,10 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import {
+  buildTracePacket,
+  debriefPrompt,
+  resolveDebriefSeat,
+  runDebrief,
+} from "#skills/system-path-simulation/scripts/debrief.ts";
 import { newsOf, readingOf, told } from "#skills/system-path-simulation/scripts/live-seat.ts";
 import {
   lockedSolverOf,
@@ -14,12 +20,14 @@ import {
 } from "#skills/system-path-simulation/scripts/trace-forks.ts";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
+import { taskVersion } from "../src/kernel/task.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import {
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -27,6 +35,8 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
+import { fixtureDraft, fixtureTasks, layOutDraft } from "./helpers/fixture-pack.ts";
+import { packageOf, readPack, stageExam } from "../tools/campaign/exam.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "ana-live-seat-"));
@@ -130,6 +140,7 @@ describe("live-seat draft visibility", () => {
     expect(compReading.rulings).toEqual({ "check-defect": 1 });
     expect(compReading.reported).toBe(1);
     expect(told(compReading)).toContain("comparisons g-5 (reported 1), solves 1/2, rulings check-defect 1");
+    expect(told(compReading).some((line) => line.startsWith("sessions "))).toBe(false);
     expect(told(compReading).some((line) => line.startsWith("drafts proposed"))).toBe(false);
     expect(newsOf(compEvents, 0)).toEqual(["ruling check-defect on s-1", "g-5 reported no-step"]);
 
@@ -632,5 +643,662 @@ describe("live-seat draft visibility", () => {
       "artifacts (build): 1 harness version (latest deadbeef); solves pass 1",
     ]);
     expect(newsOf(hhmmEvents, 0)).toContain("harness deadbeef");
+  });
+
+  it("renders blinded actor packets with wall-safe home snapshots and rejects removed pairs verb", () => {
+    const tree = join(tmp, "actor-tree");
+    mkdirSync(tree, { recursive: true });
+    execTextSync("git", ["-C", tree, "init", "-q"]);
+    cpSync(join(ROOT, "tools"), join(tree, "tools"), { recursive: true });
+    for (const entry of ["src", "node_modules", "package.json", "tsconfig.json"]) {
+      symlinkSync(join(ROOT, entry), join(tree, entry));
+    }
+
+    const draftSeed = join(tree, ".ana", "d2", "sim-actor-draft");
+    const sampleSeeds = join(tmp, "sample-seeds");
+    mkdirSync(join(draftSeed, "examiner-home", "node_modules", "pkg"), { recursive: true });
+    mkdirSync(sampleSeeds, { recursive: true });
+    writeFileSync(join(draftSeed, "examiner-home", "notes.md"), "draft notes\n");
+    writeFileSync(join(draftSeed, "examiner-home", ".env"), "SECRET=1\n");
+    writeFileSync(join(draftSeed, "examiner-home", "node_modules", "pkg", "index.js"), "x\n");
+    writeFileSync(join(sampleSeeds, "case-a.csv"), "a,b\n1,2\n");
+    writeFileSync(join(sampleSeeds, ".env.local"), "SECRET=2\n");
+    writeFileSync(join(draftSeed, "seed.json"), JSON.stringify({ from: "src", events: 1 }));
+    const draftLog = join(draftSeed, "log.jsonl");
+    append(draftLog, "campaign.opened", {
+      project: "p",
+      prompt: "Statistical diagnostics over multi-table datasets.",
+      seedDir: sampleSeeds,
+      judged: false,
+      seats: {
+        builder: { model: "claude/claude-opus-5-5", effort: "medium" },
+        examiner: { model: "claude/claude-opus-5-5", effort: "medium" },
+        reviewer: { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+      },
+      solver: { model: "claude/claude-opus-5-5", effort: "medium" },
+    });
+    const draftPacket = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "actor",
+      "--tree",
+      tree,
+      "--name",
+      "sim-actor-draft",
+      "--model",
+      "gpt-6.2-sol",
+      "--effort",
+      "high",
+      "--",
+      "tools/eval/draft.ts",
+      "--session",
+      "d-1",
+    ]);
+    expect(draftPacket).toContain("=== ACTOR SIMULATION BRIEF");
+    expect(draftPacket).toContain("=== HOME SNAPSHOT");
+    expect(draftPacket).toContain("$HOME (examiner-home/):");
+    expect(draftPacket).toContain("notes.md");
+    expect(draftPacket).toContain("seeds/:");
+    expect(draftPacket).toContain("case-a.csv");
+    expect(draftPacket).not.toContain(".env");
+    expect(draftPacket).not.toContain("node_modules");
+    expect(draftPacket).toContain("=== TOOL draft_exam");
+    expect(draftPacket).toContain("from_file");
+    expect(draftPacket).toContain("=== TOOL bash");
+    expect(draftPacket).toContain("=== TOOL read");
+    expect(draftPacket).toContain("=== TOOL write");
+    expect(draftPacket).toContain("=== TOOL finish");
+    expect(read(draftLog)).toHaveLength(1);
+
+    const buildSeed = join(tree, ".ana", "d2", "sim-actor-build");
+    const tasks = fixtureTasks(2);
+    const baseDraft = fixtureDraft(tasks, 2);
+    const buildDraft = {
+      ...baseDraft,
+      tasks: [
+        {
+          family: "fixture",
+          publicInput: { base: 2, label: "VISIBLE_PRACTICE_TASK" },
+          hidden: "SECRET_RELEASED_HIDDEN",
+        },
+        {
+          family: "fixture",
+          publicInput: { base: 3, label: "SECRET_HELD_PROMPT" },
+          hidden: "SECRET_HELD_HIDDEN",
+        },
+      ],
+    };
+    layOutDraft(buildSeed, buildDraft);
+    const staged = stageExam(buildSeed, buildDraft);
+    const pack = readPack(staged.bundle);
+    const buildLog = join(buildSeed, "log.jsonl");
+    writeFileSync(join(buildSeed, "seed.json"), JSON.stringify({ from: "src", events: 2 }));
+    const [pubTask, heldTask] = pack.tasks;
+    if (pubTask === undefined || heldTask === undefined) throw new Error("expected 2 staged tasks");
+    const pubVer = taskVersion(packageOf(staged.checks, pubTask));
+    const heldVer = taskVersion(packageOf(staged.checks, heldTask));
+    append(buildLog, "task.proposed", {
+      session: "x-1",
+      taskId: pubTask.taskId,
+      task: { ...pubTask },
+      version: pubVer,
+    });
+    append(buildLog, "task.gate", { session: "x-1", version: pubVer, gate: 1, outcome: "passed" });
+    append(buildLog, "task.state", { version: pubVer, state: "released" });
+    append(buildLog, "task.proposed", {
+      session: "x-1",
+      taskId: heldTask.taskId,
+      task: { ...heldTask },
+      version: heldVer,
+    });
+    append(buildLog, "task.gate", { session: "x-1", version: heldVer, gate: 1, outcome: "passed" });
+    const beforeBuild = read(buildLog).length;
+
+    const examPacket = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "actor",
+      "--tree",
+      tree,
+      "--name",
+      "sim-actor-build",
+      "--model",
+      "gpt-6.2-sol",
+      "--effort",
+      "high",
+      "--",
+      "tools/eval/examine.ts",
+      "--session",
+      "x-2",
+    ]);
+    expect(examPacket).toContain("=== HOME SNAPSHOT");
+    expect(examPacket).toContain("metrics.json");
+    expect(examPacket).toContain("reviews.json");
+    expect(examPacket).toContain("=== TOOL propose_tasks");
+    expect(examPacket).toContain("=== TOOL bash");
+    expect(examPacket).toContain("=== TOOL finish");
+    expect(existsSync(join(buildSeed, "examiner-home"))).toBe(false);
+    expect(read(buildLog)).toHaveLength(beforeBuild);
+
+    const buildPacket = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "actor",
+      "--tree",
+      tree,
+      "--name",
+      "sim-actor-build",
+      "--",
+      "tools/campaign/session.ts",
+      "--session",
+      "b-1",
+    ]);
+    expect(buildPacket).toContain("=== ACTOR SIMULATION BRIEF");
+    expect(buildPacket).toContain("=== HOME SNAPSHOT");
+    expect(buildPacket).toContain("harness inventory:");
+    expect(buildPacket).toContain("kept/:");
+    expect(buildPacket).toContain("practice/: 1 released task");
+    expect(buildPacket).toContain("VISIBLE_PRACTICE_TASK");
+    expect(buildPacket).not.toContain("outside your wall");
+    expect(buildPacket).not.toContain("SECRET_RELEASED_HIDDEN");
+    expect(buildPacket).not.toContain("SECRET_HELD_PROMPT");
+    expect(buildPacket).not.toContain("SECRET_HELD_HIDDEN");
+    expect(buildPacket).not.toContain("ex-002");
+    expect(read(buildLog)).toHaveLength(beforeBuild);
+
+    const removedPairs = spawnTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "pairs",
+      "a,b",
+    ]);
+    expect(removedPairs.status).not.toBe(0);
+    expect(removedPairs.stderr).toContain("debrief, prompt or actor, not pairs");
+  });
+
+  it("resolves forked-session vs trace-replay debriefs safely across sessions, interruptions, comparisons, and CLI guards", async () => {
+    const sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const row = (type: string, uuid: string, extra: JsonObject = {}) =>
+      JSON.stringify({ type, uuid, sessionId: sid, ...extra });
+    const completeTurn = (n: number) => [
+      row("assistant", `a${String(n)}`, {
+        message: {
+          id: `m_${String(n)}`,
+          model: "claude-opus-5-5",
+          content: [{ type: "tool_use", id: `tu_${String(n)}`, name: "mcp__custom-tools__check_harness" }],
+        },
+      }),
+      row("user", `u${String(n)}`, {
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: `tu_${String(n)}`, content: "ok" }],
+        },
+      }),
+    ];
+
+    const claudeCamp = join(tmp, "debrief-claude");
+    mkdirSync(join(claudeCamp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    writeFileSync(
+      join(claudeCamp, CLAUDE_SESSIONS_DIR, "x-1.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...completeTurn(1),
+        ...completeTurn(2),
+      ].join("\n")}\n`,
+    );
+    const claudeLog = join(claudeCamp, "log.jsonl");
+    append(claudeLog, "exam.started", { session: "x-1", model: "claude/claude-opus-5-5" });
+    append(claudeLog, "exam.turn", { session: "x-1", turn: 1, text: "Proposed batch 1." });
+    append(claudeLog, "exam.finished", { session: "x-1", ended: "finished" });
+    append(claudeLog, "exam.started", {
+      session: "x-2",
+      conversation: "x-1",
+      model: "claude/claude-opus-5-5",
+    });
+    append(claudeLog, "exam.turn", { session: "x-2", turn: 2, text: "Proposed batch 2." });
+    const claudeEvents = read(claudeLog);
+
+    const x1Seat = resolveDebriefSeat({
+      folder: claudeCamp,
+      events: claudeEvents,
+      from: 0,
+      sessionFilter: "x-1",
+    });
+    expect(x1Seat.mode).toBe("forked-session");
+    expect(x1Seat.fork).toEqual({
+      transcript: join(claudeCamp, CLAUDE_SESSIONS_DIR, "x-1.jsonl"),
+      atTurn: 1,
+    });
+    expect(() =>
+      resolveDebriefSeat({
+        folder: claudeCamp,
+        events: claudeEvents,
+        from: 3,
+        sessionFilter: "x-1",
+      }),
+    ).toThrow("has no events after event 3");
+
+    const crossModel = resolveDebriefSeat({
+      folder: claudeCamp,
+      events: claudeEvents,
+      from: 0,
+      sessionFilter: "x-1",
+      modelOverride: "claude/claude-sonnet-4-6",
+    });
+    expect(crossModel.mode).toBe("trace-replay");
+    expect(crossModel.fork).toBeNull();
+
+    const claudePrompt = debriefPrompt({
+      seat: x1Seat,
+      target: "Verify Examiner avoids shallow tasks",
+      stopped: "ended by itself",
+    });
+    expect(claudePrompt.opening).toContain("Verify Examiner avoids shallow tasks");
+    expect(claudePrompt.opening).not.toContain("=== TURN TRACE");
+
+    const claudeOut = join(tmp, "nested", "claude-seat.debrief.md");
+    const claudeRan = await runDebrief({
+      log: claudeLog,
+      from: 0,
+      sessionFilter: "x-1",
+      target: "Verify Examiner avoids shallow tasks",
+      stopped: "ended by itself",
+      outPath: claudeOut,
+      runModel: async (call) => {
+        expect(call.fork).toEqual(x1Seat.fork);
+        expect(call.model).toBe("claude/claude-opus-5-5");
+        return { text: "1. Avoided shallow tasks.", billed: 0.04, crash: null };
+      },
+    });
+    expect(claudeRan.crash).toBeNull();
+    expect(claudeRan.billed).toBeCloseTo(0.04, 6);
+    expect(readFileSync(claudeOut, "utf8")).toContain("forked-session");
+    expect(readFileSync(claudeOut, "utf8")).toContain("1. Avoided shallow tasks.");
+    expect(read(claudeLog)).toHaveLength(claudeEvents.length);
+
+    const lagCamp = join(tmp, "debrief-trailing-turn");
+    mkdirSync(join(lagCamp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    writeFileSync(
+      join(lagCamp, CLAUDE_SESSIONS_DIR, "d-1.jsonl"),
+      `${[row("user", "u0", { message: { role: "user", content: "Open." } }), ...completeTurn(1)].join("\n")}\n`,
+    );
+    const lagLog = join(lagCamp, "log.jsonl");
+    append(lagLog, "draft.started", { session: "d-1", model: "claude/claude-opus-5-5" });
+    append(lagLog, "draft.turn", { session: "d-1", turn: 1, text: "Checked draft." });
+    append(lagLog, "draft.call", {
+      session: "d-1",
+      turn: 1,
+      tool: "bash",
+      isError: false,
+      text: "ok",
+      ms: 20,
+    });
+    append(lagLog, "draft.turn", { session: "d-1", turn: 2, text: "Submitting final draft." });
+    append(lagLog, "draft.call", {
+      session: "d-1",
+      turn: 2,
+      tool: "draft_exam",
+      isError: false,
+      text: "The draft stands: it is the campaign's exam.",
+      ms: 400,
+    });
+    append(lagLog, "draft.finished", { session: "d-1", ended: "stands" });
+    append(lagLog, "contract.frozen", { contract: {} });
+    const lagDry = await runDebrief({
+      log: lagLog,
+      from: 0,
+      target: "Verify trailing turn appears in forked-session debrief",
+      stopped: "ended by itself",
+      dryRun: true,
+    });
+    expect(lagDry.seat.mode).toBe("forked-session");
+    expect(lagDry.seat.fork?.atTurn).toBe(1);
+    expect(lagDry.prompt.opening).toContain("=== AFTER TRANSCRIPT CUT (from log.jsonl)");
+    expect(lagDry.prompt.opening).toContain("d-1 T2: draft_exam");
+    expect(lagDry.prompt.opening).toContain("The draft stands");
+    expect(lagDry.prompt.opening).toContain("ended: d-1:stands");
+    expect(lagDry.prompt.opening).toContain("contract: frozen");
+
+    const forkLagCamp = join(tmp, "debrief-fork-trailing-turn");
+    mkdirSync(join(forkLagCamp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    writeFileSync(
+      join(forkLagCamp, CLAUDE_SESSIONS_DIR, "d-sim.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...completeTurn(1),
+        ...completeTurn(2),
+        ...completeTurn(3),
+      ].join("\n")}\n`,
+    );
+    const forkLagLog = join(forkLagCamp, "log.jsonl");
+    append(forkLagLog, "draft.started", { session: "d-sim", model: "claude/claude-opus-5-5" });
+    append(forkLagLog, "draft.turn", { session: "d-sim", turn: 1, text: "Inspecting." });
+    append(forkLagLog, "draft.call", {
+      session: "d-sim",
+      turn: 1,
+      tool: "bash",
+      isError: false,
+      text: "ok",
+      ms: 20,
+    });
+    append(forkLagLog, "draft.turn", { session: "d-sim", turn: 2, text: "Freezing." });
+    append(forkLagLog, "draft.call", {
+      session: "d-sim",
+      turn: 2,
+      tool: "draft_exam",
+      isError: false,
+      text: "The draft stands.",
+      ms: 200,
+    });
+    const forkLagDry = await runDebrief({
+      log: forkLagLog,
+      from: 0,
+      target: "Verify mid-session fork trailing turn detection",
+      stopped: "ended by itself",
+      dryRun: true,
+    });
+    expect(forkLagDry.seat.mode).toBe("forked-session");
+    expect(forkLagDry.prompt.opening).toContain("=== AFTER TRANSCRIPT CUT (from log.jsonl)");
+    expect(forkLagDry.prompt.opening).toContain("d-sim T2: draft_exam");
+    expect(forkLagDry.prompt.opening).not.toContain("d-sim T1: bash");
+
+    const cutOutTree = join(tmp, "cut-warn-tree");
+    mkdirSync(join(cutOutTree, ".ana", "d2"), { recursive: true });
+    expect(
+      JSON.parse(
+        execTextSync(process.execPath, [
+          join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+          "cut",
+          "--from",
+          lagCamp,
+          "--tree",
+          cutOutTree,
+          "--name",
+          "sim-cut-empty-home",
+          "--session",
+          "d-1",
+          "--at-turn",
+          "1",
+          "--json",
+        ]),
+      ),
+    ).toMatchObject({ examinerHome: "empty" });
+    const cutText = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "cut",
+      "--from",
+      lagCamp,
+      "--tree",
+      cutOutTree,
+      "--name",
+      "sim-cut-empty-home-text",
+      "--session",
+      "d-1",
+      "--at-turn",
+      "1",
+    ]);
+    expect(cutText).toContain("no examiner-home snapshot existed at d-1 T1");
+
+    const midToolCamp = join(tmp, "debrief-midtool");
+    mkdirSync(join(midToolCamp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    writeFileSync(
+      join(midToolCamp, CLAUDE_SESSIONS_DIR, "b-1.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...completeTurn(1),
+        row("assistant", "a2", {
+          message: {
+            id: "m_2",
+            model: "claude-opus-5-5",
+            content: [{ type: "tool_use", id: "tu_2", name: "mcp__custom-tools__bash" }],
+          },
+        }),
+      ].join("\n")}\n`,
+    );
+    const midLog = join(midToolCamp, "log.jsonl");
+    append(midLog, "build.started", { session: "b-1", model: "claude/claude-opus-5-5" });
+    append(midLog, "build.turn", { session: "b-1", turn: 1, text: "Checked parent." });
+    append(midLog, "build.turn", { session: "b-1", turn: 2, text: "Running bash." });
+    const midSeat = resolveDebriefSeat({
+      folder: midToolCamp,
+      events: read(midLog),
+      from: 0,
+    });
+    expect(midSeat.mode).toBe("trace-replay");
+    expect(midSeat.fork).toBeNull();
+    expect(midSeat.reason).toContain("interrupted mid-tool");
+
+    const forkedCamp = join(tmp, "debrief-forked-sim");
+    mkdirSync(join(forkedCamp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    writeFileSync(
+      join(forkedCamp, CLAUDE_SESSIONS_DIR, "b-2.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...completeTurn(1),
+        ...completeTurn(2),
+        ...completeTurn(3),
+        ...completeTurn(4),
+        ...completeTurn(5),
+      ].join("\n")}\n`,
+    );
+    const forkedLog = join(forkedCamp, "log.jsonl");
+    append(forkedLog, "build.started", { session: "b-2", model: "claude/claude-opus-5-5" });
+    append(forkedLog, "build.turn", { session: "b-2", turn: 1, text: "Post-cut turn 1." });
+    append(forkedLog, "build.turn", { session: "b-2", turn: 2, text: "Post-cut turn 2." });
+    const forkedSeat = resolveDebriefSeat({
+      folder: forkedCamp,
+      events: read(forkedLog),
+      from: 0,
+    });
+    expect(forkedSeat.mode).toBe("forked-session");
+    expect(forkedSeat.fork).toEqual({
+      transcript: join(forkedCamp, CLAUDE_SESSIONS_DIR, "b-2.jsonl"),
+      atTurn: 5,
+    });
+
+    writeFileSync(
+      join(forkedCamp, CLAUDE_SESSIONS_DIR, "b-2.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...completeTurn(1),
+        ...completeTurn(2),
+        ...completeTurn(3),
+        ...completeTurn(4),
+        row("assistant", "a5", {
+          message: {
+            id: "m_5",
+            model: "claude-opus-5-5",
+            content: [{ type: "tool_use", id: "tu_5", name: "mcp__custom-tools__bash" }],
+          },
+        }),
+      ].join("\n")}\n`,
+    );
+    const forkedInterrupted = resolveDebriefSeat({
+      folder: forkedCamp,
+      events: read(forkedLog),
+      from: 0,
+    });
+    expect(forkedInterrupted.mode).toBe("trace-replay");
+    expect(forkedInterrupted.fork).toBeNull();
+    expect(forkedInterrupted.reason).toContain("interrupted mid-tool");
+
+    writeFileSync(join(midToolCamp, CLAUDE_SESSIONS_DIR, "b-1.jsonl"), "{corrupt\n{also-bad\n");
+    const corruptSeat = resolveDebriefSeat({
+      folder: midToolCamp,
+      events: read(midLog),
+      from: 0,
+    });
+    expect(corruptSeat.mode).toBe("trace-replay");
+    expect(corruptSeat.reason).toContain("unreadable");
+
+    const hbEvents: LogEvent[] = [
+      {
+        at: "2026-12-11T00:00:00Z",
+        kind: "build.started",
+        data: { session: "b-1", model: "claude/claude-opus-5-5" },
+      },
+      {
+        at: "2026-12-11T00:01:00Z",
+        kind: "exam.started",
+        data: { session: "x-1", model: "claude/claude-opus-5-5" },
+      },
+      { at: "2026-12-11T00:02:00Z", kind: "comparison.started", data: { session: "g-1" } },
+    ];
+    const hbSeat = resolveDebriefSeat({
+      folder: midToolCamp,
+      events: hbEvents,
+      from: 0,
+      command: ["tools/campaign/harness-builder.ts", "--moves", "1"],
+    });
+    expect(hbSeat.seat).toBe("build");
+    expect(hbSeat.session).toBe("b-1");
+
+    const compCamp = join(tmp, "debrief-comp");
+    mkdirSync(compCamp, { recursive: true });
+    const compLog = join(compCamp, "log.jsonl");
+    append(compLog, "comparison.started", { session: "g-1" });
+    append(compLog, "solve.started", { solve: "s-1", comparison: "g-1" });
+    append(compLog, "solve.turn", { solve: "s-1", turn: 1, text: "Solved task via CLI." });
+    append(compLog, "solve.call", {
+      solve: "s-1",
+      turn: 1,
+      tool: "bash",
+      isError: false,
+      text: "ok",
+      ms: 400,
+    });
+    append(compLog, "solve.finished", { solve: "s-1", ending: { outcome: "pass" } });
+    const compDry = await runDebrief({
+      log: compLog,
+      from: 0,
+      command: ["tools/campaign/checkpoint.ts", "--reviewer", "claude/claude-opus-5-5"],
+      target: "Verify comparison runs cleanly",
+      stopped: "ended by itself",
+      dryRun: true,
+    });
+    expect(compDry.seat.seat).toBe("comparison");
+    expect(compDry.seat.mode).toBe("trace-replay");
+    expect(compDry.seat.reason).toContain("multiple solves");
+    expect(compDry.prompt.opening).toContain("s-1 T1: bash");
+    expect(compDry.prompt.opening).toContain("Solved task via CLI.");
+
+    const codexCamp = join(tmp, "debrief-codex");
+    mkdirSync(codexCamp, { recursive: true });
+    const codexLog = join(codexCamp, "log.jsonl");
+    append(codexLog, "draft.started", { session: "d-1", model: "openai-codex/gpt-6.2-sol" });
+    for (let t = 1; t <= 45; t++) {
+      append(codexLog, "draft.turn", {
+        session: "d-1",
+        turn: t,
+        text: `Turn ${String(t)} reasoning ${"x".repeat(400)}`,
+      });
+      append(codexLog, "draft.call", {
+        session: "d-1",
+        turn: t,
+        tool: t === 45 ? "draft_exam" : "compare",
+        isError: t === 45,
+        text: t === 45 ? "error: missing rule check" : "ok",
+        ms: t === 45 ? 35_000 : 600_000,
+      });
+    }
+    const codexEvents = read(codexLog);
+    const packet = buildTracePacket({ folder: codexCamp, events: codexEvents, from: 0, session: "d-1" });
+    expect(packet).toContain("draft_exam[ERR 35.0s]");
+    expect(packet).toContain("compare");
+    expect(packet).not.toContain("compare[600.0s]");
+    expect(packet).toContain("Turn 45 reasoning");
+
+    const crashOut = join(tmp, "crash-debrief.md");
+    const crashRan = await runDebrief({
+      log: codexLog,
+      from: 0,
+      target: "Check python draft quality",
+      stopped: "ended by itself",
+      outPath: crashOut,
+      runModel: async () => ({ text: "", billed: 0, crash: "debrief timed out after 180s" }),
+    });
+    expect(crashRan.crash).toBe("debrief timed out after 180s");
+    expect(readFileSync(crashOut, "utf8")).toContain("debrief timed out after 180s");
+
+    await expect(
+      runDebrief({
+        log: codexLog,
+        from: 0,
+        target: "   ",
+        stopped: "ended",
+        dryRun: true,
+      }),
+    ).rejects.toThrow("non-empty");
+    await expect(
+      runDebrief({
+        log: codexLog,
+        from: 0,
+        target: "Check model guard",
+        stopped: "ended",
+        modelOverride: "opus,gpt,gpt,opus",
+        dryRun: true,
+      }),
+    ).rejects.toThrow("one model");
+
+    const seatTree = join(tmp, "debrief-cli-tree");
+    const seatCamp = join(seatTree, ".ana", "d2", "sim-debrief-cli");
+    mkdirSync(seatCamp, { recursive: true });
+    cpSync(codexLog, join(seatCamp, "log.jsonl"));
+    const seatPrefix = join(tmp, "sim-debrief-seat");
+    writeFileSync(
+      `${seatPrefix}.json`,
+      JSON.stringify({
+        tree: seatTree,
+        name: "sim-debrief-cli",
+        commit: "abc123456",
+        command: ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-sol"],
+        from: 0,
+        pid: null,
+        wrapper: null,
+        debriefTarget: "Saved target from start --debrief",
+      }),
+    );
+    const cliDry = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "debrief",
+      "--seat",
+      seatPrefix,
+      "--dry-run",
+    ]);
+    expect(cliDry).toContain(
+      "debrief dry-run: seat draft (d-1), model openai-codex/gpt-6.2-sol, effort medium, mode trace-replay",
+    );
+    expect(cliDry).toContain("Saved target from start --debrief");
+    expect(existsSync(`${seatPrefix}.debrief.md`)).toBe(false);
+    expect(read(join(seatCamp, "log.jsonl"))).toHaveLength(codexEvents.length);
+
+    const conflict = spawnTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "debrief",
+      "--seat",
+      seatPrefix,
+      "--log",
+      codexLog,
+      "--dry-run",
+    ]);
+    expect(conflict.status).not.toBe(0);
+    expect(conflict.stderr).toContain("name a seat, or a log and an event, not both");
+
+    const badStartFlag = spawnTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "start",
+      "--tree",
+      seatTree,
+      "--name",
+      "sim-debrief-cli",
+      "--out",
+      join(tmp, "bad-start"),
+      "--cap",
+      "1",
+      "--minutes",
+      "1",
+      "--target",
+      "wrong flag",
+      "--",
+      "tools/eval/draft.ts",
+    ]);
+    expect(badStartFlag.status).not.toBe(0);
+    expect(badStartFlag.stderr).toContain("start takes --debrief");
   });
 });

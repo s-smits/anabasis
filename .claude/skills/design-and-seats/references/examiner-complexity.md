@@ -1,6 +1,6 @@
 # Examiner difficulty calibration (`src/examiner/{difficulty,draft,prompt}.ts`)
 
-A paired comparison has power only on tasks the reference harness solves inconsistently. While Examiner authors every task (`AGENTS.md` §2), durable headroom rests on realistic multi-file datasets and real domain OSS engines installed into drafting `.toolchain/` (`src/examiner/draft.ts`, `tools/campaign/exam.ts:stageTools`) rather than simplified synthetic formulas. These scripts calibrate Examiner's reach scale, worked examples from non-campaign fields, and factual performance observations without hand-editing tasks or checks (rule 2) or exposing numeric targets. Paired live-seat rounds follow [system-path-simulation](../../system-path-simulation/cases/optimize.md); the reach scale aligns with [whole-run-investigation/references/lanes.md](../../whole-run-investigation/references/lanes.md) (lane 5).
+A paired comparison has power only on tasks the reference harness solves inconsistently. While Examiner authors every task (`AGENTS.md` §2), durable headroom rests on realistic multi-file datasets and real domain OSS engines installed into drafting `.toolchain/` (`src/examiner/draft.ts`, `tools/campaign/exam.ts:stageTools`) rather than simplified synthetic formulas. These scripts calibrate Examiner's reach scale, worked examples from non-campaign fields, and factual performance observations without hand-editing tasks or checks (rule 2) or exposing numeric targets. Paired live-seat rounds follow [system-path-simulation](../../system-path-simulation/cases/live-seat.md); the reach scale aligns with [whole-run-investigation/references/lanes.md](../../whole-run-investigation/references/lanes.md) (lane 5).
 
 ## 1. Diagnose where solvers stop
 
@@ -18,7 +18,7 @@ Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/sc
 
 ## 3. Validate via prompt diff, paired seats & fresh campaigns
 
-Inspect exact prompt diffs via `live-seat.ts prompt` before any operator-approved paired live seats (`system-path-simulation/cases/optimize.md`; `pairs` at equal admission counts with matching `--reviewer` and `--reviewer-effort`). To compare power zones and supply on a fresh control/treatment campaign pair (`runs fresh ... --at <commit>` on the same domain, login, and host class):
+Inspect exact prompt diffs via `live-seat.ts prompt` and run a blinded actor walkthrough (`live-seat.ts actor`) before any operator-approved paired live seats (`system-path-simulation/cases/live-seat.md`; `compare` at matched cuts and `--gates N` with matching `--reviewer` and `--reviewer-effort`). To compare power zones and supply on a fresh control/treatment campaign pair (`runs fresh ... --at <commit>` on the same domain, login, and host class):
 
 ```sh
 bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log or campaign name>...

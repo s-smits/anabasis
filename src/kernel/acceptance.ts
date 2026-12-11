@@ -317,7 +317,7 @@ async function probeReading(
         return [
           {
             key,
-            text: `Check ${verdict.check} faulted during ${kind} probe (${verdict.reason}). Fix: guard missing fields/files instead of throwing.`,
+            text: `Check ${verdict.check} faulted during ${kind} probe (${verdict.reason}). Fix: return false (for checks) or the worst-case score (for objective/scores) when expected fields, keys, or files are missing or mismatched instead of throwing or falling back by position.`,
           },
         ];
       });

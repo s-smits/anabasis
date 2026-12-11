@@ -826,7 +826,9 @@ describe("flat and binary rubric items", () => {
       })),
     });
     expect(sameSchemaThrow.faults).toEqual([
-      matching(/^\[probe-faulty:hidden-swap:ok\] .*hidden-swap probe \(missing hidden\.calibration\)/u),
+      matching(
+        /^\[probe-faulty:hidden-swap:ok\] .*hidden-swap probe \(missing hidden\.calibration\).*worst-case score.*falling back by position/u,
+      ),
     ]);
     expect(sameSchemaThrow.notes).toEqual([]);
   });

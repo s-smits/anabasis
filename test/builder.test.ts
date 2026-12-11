@@ -2560,7 +2560,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).not.toContain("Unused Python modules");
     expect(checked?.text).not.toContain("Unused docs");
     expect(checked?.text).toContain(
-      "Programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
+      "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
     );
     expect(checked?.text).toContain("Unvendored package fetchers (bin/offline-fetch):");
     expect(checked?.text).not.toContain("bin/run");

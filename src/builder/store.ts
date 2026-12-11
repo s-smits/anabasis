@@ -424,7 +424,7 @@ function checkSummary(
       : []),
     ...(info.coupledBins.length > 0
       ? [
-          `Programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+          `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
         ]
       : []),
     ...(ties.length > 0

@@ -24,13 +24,13 @@ export const HARNESS_ACCOUNT = `# The Built Harness
 A solver is pi's coding agent (${CODING_TOOLS.join(", ")}) behind a command wall. The host reads two paths under \`harness/\`:
 
 - **\`.toolchain/\`**: executables in \`.toolchain/bin\` (or nested \`bin\`/\`shims\`/\`sbin\`) run by name first on \`PATH\`; organize supporting modules, packages, data, and docs however suits the domain. If \`.toolchain/env.sh\` exists, \`BASH_ENV\` sources it before every command—derive all paths relative to \`\${BASH_SOURCE%/*}\` (never hardcoded home paths). Prefer portable scripts and packages over host-compiled binaries so exported harnesses run on Linux too.
-- **\`agent/BUILT_AGENTS.md\`**: optional operating guide loaded into every solve's system prompt (cannot override task, tools, limits, or submission). Put on-demand reference notes under \`.toolchain/docs/\`; the host lists them in every solve's environment so solvers can open them with \`read\` without bloating every turn.
+- **\`agent/BUILT_AGENTS.md\`**: optional operating guide loaded into every solve's system prompt (cannot override task, tools, limits, or submission). Put on-demand reference notes under \`.toolchain/docs/\`; the host lists them and sets \`$ANA_HARNESS_DOCS\` automatically in every solve's sandbox (no \`env.sh\` needed) so solvers can open them with \`read\` without bloating every turn.
 
 ## Workspace layout & portability
 
 Campaign solves seed \`INSTRUCTION.md\` and task input files directly in \`./\` (matching exported workspaces). The solver writes deliverables directly in \`./\` and calls \`submit\` (which snapshots created, modified, and deleted files; legacy contracts with an \`answer_format\` also use \`answer.json\`). An optional executable \`.toolchain/hooks/before_submit\` runs automatically before \`submit\` finishes (and in exported runs) to catch formatting, lint, or invariant issues early.
 
-Exported workspaces carry none of the campaign-only paths (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`). Practice and comparisons refuse a harness whose programs or guide reference them. Keep tools general, operating on workspace file paths, and keep the guide lean.
+Exported workspaces carry none of the campaign-only paths (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`). Practice and comparisons refuse any program or guide naming these paths literally (even on legacy \`answer_format\` exams: pass input and output paths as CLI arguments instead of naming \`answer.json\` in tools or \`BUILT_AGENTS.md\`). Keep tools general, operating on workspace file paths, and keep the guide lean.
 
 Worked guide:
 

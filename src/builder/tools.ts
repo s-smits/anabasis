@@ -633,7 +633,7 @@ export function practiceTool(bench: Bench): AgentTool {
       if (done !== null) return text(done);
       steerOnFinish = true;
       return text(
-        `Practice is still running after ${String(seconds)} s.${queued ? " Queued behind an in-flight batch." : ""} Its results will arrive once it finishes, and a turn that calls no tool waits for them.`,
+        `Practice is still running after ${String(seconds)} s.${queued ? " Queued behind an in-flight batch." : ""} Continue independent work now, or end your turn with plain text (without bash sleep) to wait until its results arrive.`,
       );
     },
   });

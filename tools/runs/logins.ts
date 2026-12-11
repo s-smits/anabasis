@@ -309,19 +309,11 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
     };
     return status === null ? w : { ...w, status };
   };
-  const [overage, why, claim] = [
-    header("overage-status"),
-    header("overage-disabled-reason"),
-    header("representative-claim"),
-  ];
   return {
     via: "ratelimit-headers",
     fiveHour: win("5h"),
     sevenDay: win("7d"),
-    notes: [
-      ...(overage === null ? [] : [`overage ${overage}${why === null ? "" : ` (${why})`}`]),
-      ...(claim === null ? [] : [`binding ${claim}`]),
-    ],
+    notes: [],
   };
 }
 

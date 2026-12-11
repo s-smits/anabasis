@@ -88,7 +88,7 @@ export const TEXT_FILES = Type.Optional(
     ]),
     {
       description:
-        "Deliverable files: { path, text }, { path, base64 } (or { from_file }), or { path, entries }.",
+        'Deliverable files: [{ path, text }, { path, base64 }, or { path, entries }]. Load from disk via "text": { "from_file": "<path>" } or "base64": { "from_file": "<path>" }.',
     },
   ),
 );
@@ -176,7 +176,11 @@ const DRAFT_COMMON = {
       statement: Type.String({ pattern: "\\S" }),
       source: Type.String({ pattern: "\\S" }),
     }),
-    { minItems: 1 },
+    {
+      minItems: 1,
+      description:
+        "Pass/fail validity rules only (each rule needs >= 1 check; put ranking or optimisation goals in `objective` instead of `rules`).",
+    },
   ),
   answer_format: Type.Optional(
     Type.Unknown({
@@ -246,14 +250,14 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Cite standards without restating their procedures. Draft a broad \`scope\` covering every regime without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives). Ties leave the test.
-- Keep binary validity \`checks\` on structural and domain-invariant correctness—never tight accuracy cutoffs that saturate smooth items at \`1.0\`. Put graded accuracy, method fidelity, and diagnostics in smooth \`[0, 1]\` \`code\` rubric items (never 0/1 cliffs).
+- Keep public \`rules\` and binary \`checks\` on pass/fail structural and domain-invariant validity (put ranking, optimisation, graded accuracy, method fidelity, and diagnostics in \`objective\` / smooth \`[0, 1]\` \`code\` rubric items, never in \`rules\` or tight binary cutoffs that saturate smooth items at \`1.0\`).
 - Calibrate smooth \`code\` items so naive/default pipelines land well below ceiling while specialist methods climb cleanly; use strictly proper rules for uncertainty/intervals so wide or under-covering intervals drop sharply. Honour any operator-stated formula and penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
 - Generate \`publicInput\` forward from exact \`hidden\` ground truth—never from your own sample estimate on generated data—and never solve a task with a stronger model. ${ORACLE_GROUNDING}
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
-- Prefer native **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`, defining \`CHECKS\`/\`def check\` and \`SCORES\`/\`def score\` or \`def objective\`, returning \`bool\` or \`{"pass": bool, "detail": str}\`). TypeScript (\`evaluator_language: "typescript"\`) remains supported.
-- \`request\` holds \`publicTask\`, \`artifact\`, \`hidden\`, \`files\`, and read-only \`dir\` (\`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present).
+- Prefer native **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`). Define \`CHECKS = {id: fn(request, runtime)}\` or \`def check(check_id, request, runtime)\` returning \`bool\` or \`{"pass": bool, "detail": str}\`, plus \`SCORES = {id: fn(request, runtime)}\` or \`def score(item_id, request, runtime)\` returning a float in \`[0, 1]\` (or \`def objective(request, runtime)\` for a scalar objective). TypeScript (\`evaluator_language: "typescript"\`) remains supported.
+- Canonical \`request\` layout: \`request["dir"]\` is always a read-only directory containing \`input.json\`, \`answer.json\`, \`hidden.json\`, raw input bytes under \`workspace/<path>\` (from \`public_input.files\`), and raw submitted deliverable bytes under \`deliverables/<path>\` (in both plain-workspace and \`answer_format\` modes). \`request["files"]\` (when present) is always a list of \`{"path": str, "base64": str, "bytes": int, ...}\` (with \`"text": str\` for UTF-8 files).
 - Install real OSS domain engines into relocatable \`.toolchain/bin/<engine>\` (via prebuilt wheels/\`uv\`/binaries using \`$(dirname "$0")\`, never hardcoded home paths) instead of hand-rolling approximate solvers or parsers; invoke them on \`PATH\` or via \`runtime.tools.run({ toolId, args, files, stdin })\` and declare every executable in \`check.tools\` / \`objective.tools\`.
 - Keep the evaluator lean, deterministic, and well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors; use small float epsilon (\`1e-9\`) and verify properties rather than matching one fixed answer. Test against realistic alternative valid outputs and naive baselines in \`bash\` before calling \`draft_exam\`.`,
     `## Examples, Controls & Acceptance
@@ -374,9 +378,9 @@ function evaluatorFaults(draft: Draft): string[] {
   const [verb, checksName, objName, scoresName, objExport] = py
     ? [
         "define",
-        "`CHECKS`/`def check(...)`",
-        "`def objective(...)`",
-        "`SCORES`/`def score(...)`",
+        "`CHECKS` / `def check(check_id, request, runtime)`",
+        "`def objective(request, runtime)`",
+        "`SCORES` / `def score(item_id, request, runtime)`",
         "`def objective`",
       ]
     : ["export", "`checks`", "`objective`", "`scores`", "an `objective` export"];

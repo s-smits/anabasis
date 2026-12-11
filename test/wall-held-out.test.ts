@@ -11,8 +11,7 @@ import { campaignOf } from "../src/campaign/summary.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { poolOf, releaseOrder } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 
 const STRUCTURE: ReadonlySet<string> = new Set([

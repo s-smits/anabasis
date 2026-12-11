@@ -1,6 +1,5 @@
 import index from "./index.html";
-import { handleApiRequest } from "./src/server/api.ts";
-import type { ServerOptions } from "./src/server/api.ts";
+import { handleApiRequest, type ServerOptions } from "./src/server/api.ts";
 import { existsSync, fstatSync, readFileSync, writeFileSync } from "../../src/meta/filesystem.ts";
 import { join, resolve } from "../../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "../../src/meta/process.ts";

@@ -1,7 +1,6 @@
 import type { TSchema } from "typebox";
 import { Compile } from "typebox/compile";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 
@@ -24,12 +23,15 @@ export interface Objective {
 }
 
 export interface Contract {
-  readonly answerFormat: JsonValue;
+  readonly answerFormat?: JsonValue;
   readonly objective?: Objective;
   readonly conventions: string;
   readonly rules: readonly Rule[];
   readonly scope: string;
 }
+
+export const isWorkspaceContract = (contract: Pick<Contract, "answerFormat">): boolean =>
+  contract.answerFormat === undefined;
 
 export const CRITERION = { least: 20, most: 220, perContract: 1 };
 const RESERVED_RUBRIC_IDS = new Set(["holistic"]);
@@ -109,7 +111,7 @@ export function objectiveLine(
 }
 
 export function contractHash(contract: Contract): string {
-  answerSchema(contract.answerFormat);
+  if (contract.answerFormat !== undefined) answerSchema(contract.answerFormat);
   const ids = contract.rules.map((rule) => rule.id);
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
   if (twice !== undefined) throw new Error(`the contract names rule ${twice} twice`);
@@ -119,6 +121,7 @@ export function contractHash(contract: Contract): string {
 const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();
 
 export function answerFormatFault(answerFormat: Contract["answerFormat"], answer: JsonValue): string | null {
+  if (answerFormat === undefined) return null;
   const schema = answerSchema(answerFormat);
   try {
     let format = COMPILED.get(schema);

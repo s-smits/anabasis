@@ -1,5 +1,5 @@
 import { formatTally } from "#skills/main/print.ts";
-import { epochsOf, ORIGINS, starterReads } from "#src/campaign/climb.ts";
+import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
@@ -430,7 +430,7 @@ export function analyzeRegressions(
       ? epochsOf(events).some((e) => e.promoted === harness)
         ? "none recorded yet"
         : "not promoted in this log"
-      : `${sr.session}: ${sr.confirmed ? "confirmed" : "unconfirmed"} (overall ${formatTally(sr.stored)}, written-after ${formatTally(sr.origins[ORIGINS[2]].whole)}, ${sr.after})`;
+      : `${sr.session}: ${sr.confirmed ? "confirmed" : "unconfirmed"} (overall ${formatTally(sr.stored)}, post-promotion ${formatTally(sr.cohorts["post-promotion"].whole)}, ${sr.after})`;
   return {
     readiness,
     status: "scored",

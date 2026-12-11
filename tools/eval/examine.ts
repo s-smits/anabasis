@@ -1,7 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import type { AgentConfig } from "#src/campaign/opening.ts";
-import { examine } from "#src/examiner/session.ts";
-import type { Session } from "#src/examiner/session.ts";
+import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { examine, type Session } from "#src/examiner/session.ts";
 import { read } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
@@ -10,6 +9,7 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
+  type AskedSetting,
   campaignLog,
   FORK_OPTIONS,
   hostSession,
@@ -24,7 +24,6 @@ import {
   settingAsked,
   stayAwake,
 } from "../campaign/campaign.ts";
-import type { AskedSetting } from "../campaign/campaign.ts";
 import type { Campaign } from "../campaign/round.ts";
 
 const EXAMINE_OPTIONS = {
@@ -109,6 +108,7 @@ export async function runExamine(input: {
       otherTrees: campaign.trees,
       engines: { checks: campaign.checks, tools: join(campaign.bundle, ".toolchain") },
       keep: join(dirname(campaign.log), "examiner-home"),
+      ...keyIfDefined("seedDir", openingOf(read(campaign.log))?.seedDir),
     },
   );
   const sets = taskSets(read(campaign.log));

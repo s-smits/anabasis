@@ -191,7 +191,7 @@ export const startsOf = (recorded: readonly { tool: string; args: string[] }[]):
   recorded.filter(({ tool, args }) => tool === "nice" && args[1] === "19").length;
 
 export function reapKeepers(out: string): number {
-  const pids = [...out.matchAll(/kept by pid (?<num>\d+)/gu)].map(([, pid]) => Number(pid));
+  const pids = [...out.matchAll(/kept by pid (\d+)/gu)].map(([, pid]) => Number(pid));
   for (const pid of pids) if (processAnswers(pid)) runtimeProcess.kill(pid, "SIGKILL");
   return pids.length;
 }

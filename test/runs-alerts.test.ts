@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { rmSync } from "../src/meta/filesystem.ts";
-import { alertsOf } from "../tools/runs/alerts.ts";
-import type { AlertState, HostRows, Row } from "../tools/runs/alerts.ts";
+import { alertsOf, type AlertState, type HostRows, type Row } from "../tools/runs/alerts.ts";
 
 const folders: string[] = [];
 afterAll(() => {

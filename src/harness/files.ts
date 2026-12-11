@@ -8,8 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, relative } from "../meta/path.ts";
 import { hasWholeToken } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";

@@ -1,11 +1,9 @@
 #!/usr/bin/env bun
-import { CommandFailure, runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { namedLogs } from "#skills/main/logs.ts";
 import { formatTally } from "#skills/main/print.ts";
 import { billedRate } from "#src/campaign/admission.ts";
-import { calledBy, namesOf } from "#src/campaign/names.ts";
-import type { Called } from "#src/campaign/names.ts";
+import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import {
   decidedBy,
   isSignificant,
@@ -16,16 +14,14 @@ import {
   wilcoxonP,
 } from "#src/kernel/compare.ts";
 import type { Paired, Tally } from "#src/kernel/compare.ts";
-import { read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
-import { evalHeadroom, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
+import { type LogEvent, read } from "#src/kernel/log.ts";
+import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
 import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { sideGap } from "#tools/wri/pairs.ts";
-import type { SideGap } from "#tools/wri/pairs.ts";
+import { sideGap, type SideGap } from "#tools/wri/pairs.ts";
 import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
@@ -78,7 +74,7 @@ interface Row {
     readonly cost: number | null;
     readonly capped: boolean | null;
   };
-  readonly room: "none" | "too-hard" | "room";
+  readonly room: "saturated" | "unsolvable" | "open";
   readonly tallied: number;
   readonly apart: Readonly<Record<(typeof APART)[number], number>>;
   readonly reread: "step" | "no-step" | null;
@@ -170,7 +166,7 @@ function rowOf(
       cost: solves === null || rate === null ? null : 2 * solves * rate,
       capped: isBoolean(data.capped) ? data.capped : null,
     },
-    room: evalHeadroom(data),
+    room: headroomStatus(data),
     tallied: count(data.versions),
     apart: {
       aside: count(data.aside),

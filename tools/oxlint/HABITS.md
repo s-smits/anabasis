@@ -41,13 +41,11 @@ if (items.length)              →  if (items.length > 0)     // unicorn/explici
 if (maybe?.length)             →  if ((maybe?.length ?? 0) > 0)
 const n = +text; "" + n; !!x   →  Number(text); String(n); x !== undefined
 
-// Imports, equality, regexes & style
-import { a, type T } from "./x.ts"  →  separate `import type { T }` + sorted specifiers (`import/consistent-type-specifier-style`, `eslint/sort-imports`)
-x == null                      →  x === null || x === undefined   // eslint/eqeqeq + eslint/no-eq-null
-n++                            →  n += 1                          // outside for-loop afterthoughts (eslint/no-plusplus)
-/foo (bar|baz)/                →  /foo (?:bar|baz)/u or /foo (?<kind>bar|baz)/u   // require-unicode-regexp + prefer-named-capture-group
+// Imports, regexes & callbacks
+import { b, a } from "./x.ts"  →  import { a, b } from "./x.ts"  // eslint/sort-imports (ignoreDeclarationSort)
+/foo/                          →  /foo/u                         // eslint/require-unicode-regexp
 onData: (x) => arr.push(x)     →  onData: (x) => { arr.push(x); } // typescript/strict-void-return
-new URL("x.ts", import.meta.url) → new URL("./x.ts", import.meta.url)  // unicorn/relative-url-style
+new URL("x.ts", import.meta.url) → new URL("./x.ts", import.meta.url) // unicorn/relative-url-style
 
 // Early returns without dead else branches (eslint/no-else-return)
 if (c) { return a } else { return b }   →  if (c) return a;  return b;
@@ -106,7 +104,7 @@ Test files = `test/` or `*.test.*`.
 ## 12.6 Core rules that trip most
 
 - `typescript/strict-boolean-expressions`, `typescript/strict-void-return`, `typescript/no-floating-promises` (`ignoreVoid: false`), `typescript/no-misused-promises`, `typescript/no-unsafe-*`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, `typescript/no-dynamic-delete`, `typescript/switch-exhaustiveness-check` (`default` does not satisfy), `typescript/restrict-template-expressions`, `typescript/require-array-sort-compare` (use `compareCodeUnits` for hashed/recorded strings), `typescript/prefer-nullish-coalescing`, `typescript/only-throw-error`, `promise/no-return-in-finally`, `promise/always-return` (`ignoreLastCallback: true`).
-- `eslint/eqeqeq` + `eslint/no-eq-null`, `eslint/no-plusplus` (`allowForLoopAfterthoughts: true`), `eslint/no-use-before-define` (`functions: false`), `eslint/require-unicode-regexp`, `eslint/prefer-named-capture-group`, `eslint/sort-imports` (`ignoreDeclarationSort: true`), `eslint/prefer-destructuring` (object `VariableDeclarator`), `eslint/complexity` (`modified` max 50), `eslint/preserve-caught-error`, `eslint/max-params` (5), `eslint/max-depth` (4), `eslint/no-shadow`, `eslint/no-param-reassign`, `eslint/no-else-return`, `eslint/no-empty` (comment empty `catch`), `eslint/no-implicit-coercion`, `import/consistent-type-specifier-style` (`prefer-top-level`), `import/no-namespace` (except `typescript5`).
+- `eslint/no-use-before-define` (`functions: false`), `eslint/require-unicode-regexp`, `eslint/sort-imports` (`ignoreDeclarationSort: true`), `eslint/no-duplicate-imports` (`allowSeparateTypeImports: true`), `eslint/no-loop-func`, `eslint/complexity` (`modified` max 50), `eslint/preserve-caught-error`, `eslint/max-params` (5), `eslint/max-depth` (4), `eslint/no-shadow`, `eslint/no-param-reassign`, `eslint/no-else-return`, `eslint/no-empty` (comment empty `catch`), `eslint/no-implicit-coercion`, `import/no-namespace` (except `typescript5`).
 - `unicorn/no-lonely-if`, `unicorn/prefer-at`, `unicorn/no-array-reverse`, `unicorn/no-array-sort`, `unicorn/no-array-reduce` (simple ops allowed), `unicorn/prefer-set-has`, `unicorn/explicit-length-check`, `unicorn/no-useless-iterator-to-array`, `unicorn/switch-case-braces` (`avoid`), `unicorn/relative-url-style` (`always`), `unicorn/prefer-global-this`, `unicorn/max-nested-calls` (5), `import/no-cycle`.
 
 ## 12.7 The owners in `src/meta`
@@ -137,7 +135,7 @@ If a rule cites a moved owner, update the rule in the same change.
 
 ## 12.9 The size policy
 
-`tools/loc/source-policy.ts` enforces ≤800 nonblank lines/file, ≤115 lines/function across `src`, `tools`, `vendor` and `.claude/skills`, `AGENTS.md` ≤24,000 bytes, one-way production→helper dependencies, `.claude/skills/main/` isolation from individual skills, `studies/`, and `test/`, and runtime architectural/Rule 3 layer boundaries (`src/meta/` leaf-only; `check-child.ts` imports runtime `src/meta/*`; `src/kernel/`, `src/sandbox/`, `src/solver/` and `src/tools/` never import seats or `src/campaign/`; `src/builder/` never imports `src/{examiner,audit}/`; `src/harness/` and `src/agent/` stay domain-agnostic). `source-policy.json` stays empty, and `bun run commit:check`, `bun run gate` and `ci.yml` all run it. `tools/secrets/scan.ts` also blocks committed credentials and machine-local home directory paths (`/Users/<name>`, `/home/<name>`) outside placeholder usernames. Unused exports across authored roots and `.claude/skills/main/` are enforced by `tree/no-unused-export` (`bun run simplify -- --gate`; `commit:check` checks staged lines). No cyclomatic complexity gate exists in v2.
+`tools/loc/source-policy.ts` enforces ≤800 nonblank lines/file, ≤115 lines/function across `src`, `tools`, `vendor` and `.claude/skills`, `AGENTS.md` ≤24,000 bytes, one-way production→helper dependencies, `.claude/skills/main/` isolation from individual skills, `studies/`, and `test/`, and runtime architectural/Rule 3 layer boundaries (`src/meta/` leaf-only; `check-child.ts` imports runtime `src/meta/*`; `src/kernel/`, `src/sandbox/`, `src/solver/` and `src/tools/` never import seats or `src/campaign/`; `src/builder/` never imports `src/{examiner,audit}/`; `src/harness/` and `src/agent/` stay domain-agnostic). `source-policy.json` stays empty, and `bun run commit:check`, `bun run gate` and `ci.yml` all run it. `tools/secrets/scan.ts` also blocks committed credentials and machine-local home directory paths (`/Users/<name>`, `/home/<name>`) outside placeholder usernames. Unused exports across authored roots and `.claude/skills/main/` are enforced by `tree/no-unused-export` (`bun run simplify -- --gate`; `commit:check` checks staged lines), while `eslint/complexity` (`modified` max 50) caps runaway branches.
 
 ## 12.10 Per-path overrides
 

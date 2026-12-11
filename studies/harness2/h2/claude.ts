@@ -13,8 +13,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedSpawn } from "#src/meta/process.ts";

@@ -1,8 +1,7 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Limits } from "../kernel/condition.ts";
-import { engineReadRoots, pinnedEngines } from "../kernel/verify.ts";
-import type { Engine, VerifierTree } from "../kernel/verify.ts";
+import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
   chmodSync,
   existsSync,
@@ -23,8 +22,7 @@ import {
 } from "../sandbox/isolation.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
-import { solveIsolationPolicy } from "../sandbox/base.ts";
-import type { SolveIsolationPolicy } from "../sandbox/base.ts";
+import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
 
 export interface SolveDirs {
   readonly root: string;

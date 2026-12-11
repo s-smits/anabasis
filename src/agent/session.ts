@@ -1,28 +1,25 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import {
+  type CommitPublication,
   CompactionTask,
   createRegistry,
   defineExtension,
   GenerationTask,
   Harness,
   hook,
+  type HookApi,
   LiveDoc,
   MemoryStorage,
   ProviderDoc,
   section,
+  type ToolExecutionResult,
+  type ToolHookCall,
+  type ToolRegistration,
   ToolTask,
-} from "@earendil-works/pi-durable";
-import type {
-  CommitPublication,
-  HookApi,
-  ToolExecutionResult,
-  ToolHookCall,
-  ToolRegistration,
-  UsageState,
+  type UsageState,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { servedByAntigravity } from "./backends/antigravity-auth.ts";
@@ -31,14 +28,11 @@ import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow } from "./backends/claud
 import { retryPolicy } from "./backends/models.ts";
 import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
 import { append } from "../kernel/log.ts";
-import { durableSpend, sessionMeter } from "../kernel/meter.ts";
-import type { Spent } from "../kernel/meter.ts";
-import { sessionIdField, traceKind } from "../kernel/trace.ts";
-import type { TraceRole } from "../kernel/trace.ts";
+import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
+import { sessionIdField, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { Cancellation } from "../kernel/solve.ts";
-import { isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { isString, type JsonObject } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hostScratch } from "../sandbox/policy.ts";

@@ -1,9 +1,7 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { formatOf, MISSING, money, printed } from "#skills/main/print.ts";
-import { loadRuns, rungsOf } from "#skills/main/runs.ts";
-import type { Run } from "#skills/main/runs.ts";
+import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
 import { formatBytes, latestHarnessInventory } from "#src/harness/programs.ts";
 import { eachEvent } from "#src/kernel/log.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -127,9 +125,9 @@ const HARNESS_HEAD = [
   "guide",
   "programs",
 ];
-const HARNESS_PROGRAMS_RE = /^Programs:\s*(?<rest>.+)\.$/mu;
-const HARNESS_DOCS_RE = /^Docs:\s*(?<rest>.+)\.$/mu;
-const HARNESS_GUIDE_RE = /^Guide:\s*(?<num>\d+)\s+lines?\b/mu;
+const HARNESS_PROGRAMS_RE = /^Programs:\s*(.+)\.$/mu;
+const HARNESS_DOCS_RE = /^Docs:\s*(.+)\.$/mu;
+const HARNESS_GUIDE_RE = /^Guide:\s*(\d+)\s+lines?\b/mu;
 const CAVEAT = [
   "A rung is a promotion after set-up (the first promotion), which takes longer and is read apart; a live run is listed whatever it has promoted.",
   "Hours are on the log's own clock; active hours subtract every recorded wait (provider, network, load).",

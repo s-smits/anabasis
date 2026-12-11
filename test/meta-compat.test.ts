@@ -5,12 +5,11 @@ import { capturedSpawn, processAnswers, runtimeProcess } from "../src/meta/proce
 import { join, sep } from "../src/meta/path.ts";
 import { containsPath, posixContainsPath } from "../src/meta/path-containment.ts";
 import { errorCode } from "../src/meta/runtime-values.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
 import { hashJsonValue, sameJsonValue, stableJson } from "../src/meta/stable-json.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
 import { hasText, textOr } from "../src/meta/text.ts";
 import { interruptAndReapProcessGroup, killProcessGroup, runCaptured } from "../src/meta/subprocess.ts";
-import { isObject } from "../src/meta/json-shape.ts";
+import { isObject, type JsonValue } from "../src/meta/json-shape.ts";
 
 describe("path containment", () => {
   it("contains host paths at a separator boundary, including roots with a trailing separator", () => {

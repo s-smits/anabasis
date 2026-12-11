@@ -1,6 +1,5 @@
 import { Callout, Section } from "../components/layout.tsx";
-import { Table } from "../components/table.tsx";
-import type { Column } from "../components/table.tsx";
+import { type Column, Table } from "../components/table.tsx";
 import { detailsOf, useLog } from "../live.ts";
 import type { CampaignReading, Tier, TimelineGroup, TimelineRow } from "../models.ts";
 import type { Navigation, PaneProps } from "../route.ts";

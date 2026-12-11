@@ -1,8 +1,7 @@
 import { existsSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hostname } from "#src/meta/os.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";

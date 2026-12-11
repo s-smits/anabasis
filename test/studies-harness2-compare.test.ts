@@ -23,8 +23,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
-import { isRecord, isString } from "../src/meta/json-shape.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
+import { isRecord, isString, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
@@ -215,7 +214,7 @@ describe("the terms", () => {
 
     const pilot = fixTerms(terms(out, "pilot-4", { arms, tasks: fourTasks, burned: [] }));
     expect(pilot.join("\n")).toContain("power: 4 held-out tasks can be scored");
-    expect(pilot.join("\n")).toContain("cannot read a step");
+    expect(pilot.join("\n")).toContain("cannot reach significance");
 
     const ok = fixTerms(terms(out, "conf-1", { ...base, tasks: sixTasks }));
     expect(ok[0]).toContain("minGain 5 pts/task, confirmation sealed");

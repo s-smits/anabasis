@@ -13,21 +13,19 @@ import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "../../meta/json-shape.ts";
-import type { JsonObject } from "../../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { hasText } from "../../meta/text.ts";
 import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
-import { antigravityProvider } from "./antigravity.ts";
-import type { AntigravityOptions } from "./antigravity.ts";
+import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
   CLAUDE_API_PROVIDER,
   claudeCompactionMode,
+  type ClaudeOptions,
   claudeProvider,
   resetOf,
   servedByClaude,
 } from "./claude.ts";
-import type { ClaudeOptions } from "./claude.ts";
 import { codexCredential, hasCodexAuth } from "./codex-auth.ts";
 import { durableCompactionMode } from "./compaction.ts";
 import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";

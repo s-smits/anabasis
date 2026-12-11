@@ -4,8 +4,7 @@ import { CompactionTask, hook, UsageDoc } from "@earendil-works/pi-durable";
 import type { CommitPublication, CompactionPolicy, TaskId, UsageState } from "@earendil-works/pi-durable";
 import { servedByAntigravity } from "./antigravity-auth.ts";
 import { servedByClaude, SWEEP_COMPACT_WINDOW } from "./claude.ts";
-import { durableSpend, minus } from "../../kernel/meter.ts";
-import type { Ledger } from "../../kernel/meter.ts";
+import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
 
 interface Compacted {
   readonly tokensBefore: number;

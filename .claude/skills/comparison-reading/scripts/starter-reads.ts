@@ -1,16 +1,19 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignLogs, namedLogs, rehearsed } from "#skills/main/logs.ts";
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { aloneOf, ORIGINS, starterReads, UNSELECTED, unselectedOf } from "#src/campaign/climb.ts";
-import type { Origin, Split, StarterRead } from "#src/campaign/climb.ts";
+import {
+  aloneOf,
+  POST_PROMOTION_OUTCOMES,
+  postPromotionOutcome,
+  starterReads,
+  TASK_COHORTS,
+} from "#src/campaign/climb.ts";
+import type { Split, StarterRead, TaskCohort } from "#src/campaign/climb.ts";
 import { calledBy, namesOf } from "#src/campaign/names.ts";
-import { isSignificant, signedRanks, testOf } from "#src/kernel/compare.ts";
-import type { Tally } from "#src/kernel/compare.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { isSignificant, signedRanks, type Tally, testOf } from "#src/kernel/compare.ts";
+import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -41,10 +44,10 @@ const LEGEND = [
   "Sign draws hold every task not written after the promotion as scored and give each untied task written after either sign; each counts as the read's own test would read it (the paired sign-flip test, at the level the report records).",
   "A slice is the tasks one Examiner session wrote that a read scored as written after. It went to a side by majority where that side won more of its untied tasks, and by step where it alone reads a step for that side at the read's level.",
 ];
-const SHORT: Readonly<Record<Origin, string>> = {
-  [ORIGINS[0]]: "chosen",
-  [ORIGINS[1]]: "before",
-  [ORIGINS[2]]: "after",
+const SHORT: Readonly<Record<TaskCohort, string>> = {
+  selection: "chosen",
+  "prior-unseen": "before",
+  "post-promotion": "after",
 };
 const signedPoints = (points: number) => `${points > 0 ? "+" : ""}${String(Math.round(points))}`;
 
@@ -102,13 +105,13 @@ export function stepCount(fixed: readonly number[], free: readonly number[], lev
 }
 
 function compositionOf(each: StarterRead): Composition {
-  const after = each.rows.filter(({ origin }) => origin === ORIGINS[2]);
+  const after = each.rows.filter(({ cohort }) => cohort === "post-promotion");
   const slices = [...Map.groupBy(after, ({ writer }) => writer)].map(([writer, rows]) => {
     const margins = rows.map(({ margin }) => margin);
     const { wins, losses, ties } = testOf(margins);
-    return { writer, tally: { wins, losses, ties }, alone: unselectedOf(margins, each.level) };
+    return { writer, tally: { wins, losses, ties }, alone: postPromotionOutcome(margins, each.level) };
   });
-  const fixed = each.rows.filter(({ origin }) => origin !== ORIGINS[2]).map(({ margin }) => margin);
+  const fixed = each.rows.filter(({ cohort }) => cohort !== "post-promotion").map(({ margin }) => margin);
   const draws = each.levelled
     ? stepCount(
         fixed,
@@ -119,22 +122,22 @@ function compositionOf(each: StarterRead): Composition {
   return { slices, draws, after: after.length, fixed };
 }
 
-const originLine = (origin: Origin, { whole, validity, rest }: Split) =>
-  `  ${origin}: ${formatTally(whole)}; validity differed ${formatTally(validity)}; validity tied ${formatTally(rest)}`;
+const cohortLine = (cohort: TaskCohort, { whole, validity, rest }: Split) =>
+  `  ${cohort}: ${formatTally(whole)}; validity differed ${formatTally(validity)}; validity tied ${formatTally(rest)}`;
 
 const majorityOf = ({ wins, losses }: Tally) =>
   wins > losses ? "the reference" : losses > wins ? "the starter" : "neither";
 
 function marginLine(each: StarterRead): string {
   const all = each.rows.reduce((sum, { margin }) => sum + Math.abs(margin), 0);
-  const parts = ORIGINS.map((origin) => {
-    const own = each.rows.filter((row) => row.origin === origin);
+  const parts = TASK_COHORTS.map((cohort) => {
+    const own = each.rows.filter((row) => row.cohort === cohort);
     const net = own.reduce((sum, { margin }) => sum + margin, 0);
     const absolute = own.reduce((sum, { margin }) => sum + Math.abs(margin), 0);
     const share = all === 0 ? "" : `, ${String(Math.round((100 * absolute) / all))}%`;
-    return `${SHORT[origin]} net ${signedPoints(net)} abs ${String(Math.round(absolute))}${share}`;
+    return `${SHORT[cohort]} net ${signedPoints(net)} abs ${String(Math.round(absolute))}${share}`;
   });
-  return `  margin by origin (share of the read's absolute ${String(Math.round(all))}): ${parts.join("; ")}`;
+  return `  margin by cohort (share of the read's absolute ${String(Math.round(all))}): ${parts.join("; ")}`;
 }
 
 function drawLine(each: StarterRead, { draws, after, fixed }: Composition): string {
@@ -153,7 +156,7 @@ function readLines(each: StarterRead, called: (digest: string) => string): strin
   return [
     `${each.session}: reference ${called(each.reference)} on the old side, starter ${called(each.starter)} on the new; tallies are the reference's wins, losses and ties`,
     `  stored ${formatTally(each.stored)}, ${each.confirmed ? "a step, confirmed" : "no step"} at ${each.levelled ? String(each.level) : "a level not recorded"}; on the tasks written after alone, ${each.after}`,
-    ...ORIGINS.map((origin) => originLine(origin, each.origins[origin])),
+    ...TASK_COHORTS.map((cohort) => cohortLine(cohort, each.cohorts[cohort])),
     ...each.authors.map(({ session, tally }) => `  written by ${session}: ${formatTally(tally)}`),
     marginLine(each),
     drawLine(each, composition),
@@ -184,11 +187,11 @@ function taskLines(
     return found === null ? "-" : found.toFixed(2);
   };
   return [
-    `  ${each.session} by task: task, origin, writer, reference solves, starter solves, reference against starter, reference/best, starter/best`,
-    ...each.rows.map(({ task, origin, writer, margin, pair }) =>
+    `  ${each.session} by task: task, cohort, writer, reference solves, starter solves, reference against starter, reference/best, starter/best`,
+    ...each.rows.map(({ task, cohort, writer, margin, pair }) =>
       [
         `   ${task.slice(0, 8)}`,
-        SHORT[origin],
+        SHORT[cohort],
         writer,
         side(pair.solves?.old, pair.old),
         side(pair.solves?.fresh, pair.fresh),
@@ -201,7 +204,8 @@ function taskLines(
 }
 
 function totalLines(reads: readonly StarterRead[], campaigns?: number): string[] {
-  const of = (origin: Origin, part: keyof Split) => summed(reads.map(({ origins }) => origins[origin][part]));
+  const of = (cohort: TaskCohort, part: keyof Split) =>
+    summed(reads.map(({ cohorts }) => cohorts[cohort][part]));
   const compositions = reads.map(compositionOf);
   const counted = compositions.flatMap(({ draws }) => (draws === null ? [] : [draws]));
   const expected = counted.reduce((sum, { confirm, draws }) => sum + Number(confirm) / Number(draws), 0);
@@ -210,16 +214,16 @@ function totalLines(reads: readonly StarterRead[], campaigns?: number): string[]
   const alone = (reading: string) => slices.filter((slice) => slice.alone === reading).length;
   const over = campaigns === undefined ? "" : ` in ${plural(campaigns, "campaign")}`;
   return [
-    `${plural(reads.length, "starter read")}${over}, ${String(reads.filter(({ confirmed }) => confirmed).length)} confirmed; ${aloneOf(reads)}; on the tasks no step chose, ${UNSELECTED.map((one) => `${one} ${String(reads.filter(({ unchosen }) => unchosen.read === one).length)}`).join(", ")}`,
-    ...ORIGINS.map((origin) =>
-      originLine(origin, {
-        whole: of(origin, "whole"),
-        validity: of(origin, "validity"),
-        rest: of(origin, "rest"),
+    `${plural(reads.length, "starter read")}${over}, ${String(reads.filter(({ confirmed }) => confirmed).length)} confirmed; ${aloneOf(reads)}; on unseen tasks, ${POST_PROMOTION_OUTCOMES.map((one) => `${one} ${String(reads.filter(({ unseenTasks }) => unseenTasks.outcome === one).length)}`).join(", ")}`,
+    ...TASK_COHORTS.map((cohort) =>
+      cohortLine(cohort, {
+        whole: of(cohort, "whole"),
+        validity: of(cohort, "validity"),
+        rest: of(cohort, "rest"),
       }),
     ),
     `  sign draws: over the ${plural(counted.length, "read")} with a recorded level, the share of draws that confirm sums to ${expected.toFixed(2)}, against ${String(reads.filter(({ confirmed, levelled }) => confirmed && levelled).length)} of them confirmed`,
-    `  ${plural(slices.length, "slice")} written after: by majority to the reference ${String(majority("the reference"))}, to the starter ${String(majority("the starter"))}, to neither ${String(majority("neither"))}; alone ${UNSELECTED.map((one) => `${one} ${String(alone(one))}`).join(", ")}`,
+    `  ${plural(slices.length, "slice")} written after: by majority to the reference ${String(majority("the reference"))}, to the starter ${String(majority("the starter"))}, to neither ${String(majority("neither"))}; alone ${POST_PROMOTION_OUTCOMES.map((one) => `${one} ${String(alone(one))}`).join(", ")}`,
   ];
 }
 

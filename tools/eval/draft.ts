@@ -1,6 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { CLAUDE_SESSIONS_DIR } from "#src/agent/backends/claude-transcript.ts";
-import type { Reader } from "#src/audit/auditor.ts";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import {
   formatDraftFinding,
   persistedDraftDefects,
@@ -8,12 +8,10 @@ import {
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
 import type { DraftAuditCase, DraftAuditFinding } from "#src/audit/draft-audit.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import type { AgentConfig } from "#src/campaign/opening.ts";
+import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { examine } from "#src/examiner/session.ts";
-import type { Examined, Session } from "#src/examiner/session.ts";
+import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { codeObjective } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
@@ -23,6 +21,7 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
+  type AskedSetting,
   campaignLog,
   examinerSession,
   FORK_OPTIONS,
@@ -36,16 +35,15 @@ import {
   stayAwake,
   worktreesOf,
 } from "../campaign/campaign.ts";
-import type { AskedSetting } from "../campaign/campaign.ts";
 import { draftReading } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
-export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;
+export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
 const MAX_FRESH_AUDITS = 1;
-const MAX_TOTAL_AUDITS = 3;
+const MAX_TOTAL_AUDITS = 2;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -90,7 +88,7 @@ function draftAuditGate(given: {
   readonly prompt: string;
   readonly log: string;
   readonly auditor: DraftAuditor | null;
-  readonly reader: Reader | null;
+  readonly reader: AuditorConfig | null;
 }) {
   return async (
     seen: DraftSeen,
@@ -199,7 +197,7 @@ function draftAuditGate(given: {
 function draftAuditReader(
   reviewer: { readonly model?: string | undefined; readonly effort?: string | undefined } | undefined,
   recorded: AgentConfig | null,
-): { readonly model: string | undefined; readonly reader: Reader | null } {
+): { readonly model: string | undefined; readonly reader: AuditorConfig | null } {
   const model = reviewer?.model ?? recorded?.model;
   if (model === undefined) return { model: undefined, reader: null };
   return {
@@ -237,7 +235,7 @@ async function recoverStandingDraft(given: {
   readonly prompt: string;
   readonly jobs: number;
   readonly auditor: DraftAuditor | null;
-  readonly reader: Reader | null;
+  readonly reader: AuditorConfig | null;
 }): Promise<Examined | null> {
   const { log, events, prompt, jobs, auditor, reader } = given;
   const standing = draftOf(events);
@@ -352,7 +350,12 @@ export async function runDraft(input: {
       log,
       ...keyIfDefined("resumeWith", forked?.resumeWith),
     },
-    { repoRoot: REPO, otherTrees: worktreesOf(REPO), keep: join(dirname(log), "examiner-home") },
+    {
+      repoRoot: REPO,
+      otherTrees: worktreesOf(REPO),
+      keep: join(dirname(log), "examiner-home"),
+      ...keyIfDefined("seedDir", opening?.seedDir),
+    },
   );
   finishDraft(log, id, readings.at(-1));
   console.log(JSON.stringify(drafted, null, 2));

@@ -1,34 +1,28 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { Type } from "typebox";
-import type { Static } from "typebox";
-import { runAgent } from "../agent/session.ts";
-import type { AgentModels, AgentTool } from "../agent/session.ts";
+import { type Static, Type } from "typebox";
+import { type AgentModels, type AgentTool, runAgent } from "../agent/session.ts";
 import { endingWith } from "../builder/tools.ts";
 import { waitOut } from "../solver/run.ts";
-import { DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
-import type { AnswerFile } from "../kernel/answer-files.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
-import { append, eventsOf, read, TRACE_KINDS } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
-import { priceKey, sumSpent } from "../kernel/meter.ts";
-import type { Spent } from "../kernel/meter.ts";
+import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
 import { effectiveRulings, labelsIn, ranUnder, rulingsOf, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import { applicableTruthChecks, blockingOf, decides, readBrief } from "../kernel/verify.ts";
-import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
+import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { clockText } from "../meta/clock.ts";
 import { resolveJsonPath } from "../meta/json-evidence.ts";
-import { isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { conclusive, FILE, formedOnly, inAuditWorkspace, inFile, reaches, verifyDirTool } from "./probe.ts";
 import type { ProbeRow, ProbeSnapshot } from "./probe.ts";
 
-export interface Reader {
+export interface AuditorConfig {
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
   readonly models: AgentModels;
@@ -111,7 +105,7 @@ export function loggedVerdict(events: readonly LogEvent[], solve: string, log: s
   };
 }
 
-function hostRuling(verdict: LoggedVerdict, replay: Verdict | null): AuditFinding | null {
+function hostRuling(verdict: LoggedVerdict, replay: VerifyResult | null): AuditFinding | null {
   const ruled = (ruling: Ruling | null, check: string | null, reason: string): AuditFinding => ({
     ruling,
     check,
@@ -304,10 +298,13 @@ function packet(given: {
     verdict.files.length > 0
       ? verdict.files.map((file) => `${DELIVERABLES.folder}/${file.path}`).join(", ")
       : "none";
+  const workspace = isWorkspaceContract(fail.contract);
   return [
     `Task: ${fail.task.taskId} (family ${fail.task.family})`,
-    `Staged files: case/contract.json, case/checks/, case/task.json, case/input/, case/original/answer.json, case/original/${DELIVERABLES.folder}/ (${submitted})${hasAccepted ? ", case/accepted/" : ""}`,
-    `Edit work/answer.json or work/${DELIVERABLES.folder}/ and call verify_dir.`,
+    `Staged files: case/contract.json, case/checks/, case/task.json, case/input/, ${workspace ? "" : "case/original/answer.json, "}case/original/${DELIVERABLES.folder}/ (${submitted})${hasAccepted ? ", case/accepted/" : ""}`,
+    workspace
+      ? `Edit work/${DELIVERABLES.folder}/ and call verify_dir.`
+      : `Edit work/answer.json or work/${DELIVERABLES.folder}/ and call verify_dir.`,
     `Refusing checks:\n${lines.join("\n") || "(none named)"}`,
     ...(priorDefects.length === 0
       ? []
@@ -442,7 +439,7 @@ function rulingTool(given: {
 
 export async function runAuditSession(given: {
   readonly id: string;
-  readonly reader: Reader;
+  readonly reader: AuditorConfig;
   readonly system: string;
   readonly opening: string;
   readonly tools: readonly AgentTool[];
@@ -478,7 +475,7 @@ export async function runAuditSession(given: {
     const began = performance.now();
     const deadline = AbortSignal.timeout(wallSeconds * 1000);
     const turns: AssistantMessage[] = [];
-    let nudged = false;
+    let nudgedTurn: number | undefined;
     const { spent, crash } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", cwd),
@@ -491,8 +488,8 @@ export async function runAuditSession(given: {
       opening,
       tools: tools.map((each) =>
         endingWith(each, () => {
-          if (nudged) return "";
-          nudged = true;
+          if (nudgedTurn === turns.length) return "";
+          nudgedTurn = turns.length;
           const elapsed = (performance.now() - began) / 1000;
           const lowTime = wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
           const wrap = most - turns.length <= 2 || lowTime;
@@ -504,9 +501,6 @@ export async function runAuditSession(given: {
       turns,
       most,
       next: async () => next,
-      onTurn: () => {
-        nudged = false;
-      },
       stops: [deadline, reader.kill],
     });
     totals.push(spent);
@@ -556,6 +550,7 @@ export async function runWorkspaceAudit(given: {
           verify: formedOnly(given.workspace.contract, given.verify),
           targets: given.workspace.targets,
           singleSlot: given.workspace.singleSlot,
+          workspace: isWorkspaceContract(given.workspace.contract),
           ...keyIfDefined("budget", given.probeBudget),
           ...keyIfDefined("log", given.probeLog),
           onRow: given.onRow,
@@ -570,7 +565,7 @@ export async function runWorkspaceAudit(given: {
   );
 }
 
-export async function auditRejection(reader: Reader, fail: AuditCase): Promise<AuditFinding> {
+export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Promise<AuditFinding> {
   const events = read(fail.log, TRACE_KINDS);
   const verdict = loggedVerdict(events, fail.solve, fail.log);
   if (verdict === null) {

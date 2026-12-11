@@ -60,9 +60,7 @@ describe("repository test discovery", () => {
     const offenders: string[] = [];
     for (const path of candidateFiles().filter((p) => p.startsWith("test/") && p.endsWith(".ts"))) {
       const source = readFileSync(join(repoRoot, path), "utf8");
-      const calls = source.matchAll(
-        /mkdtempSync\((?<part>[^;]*?)["'`](?<part2>\.[a-z][A-Za-z0-9._-]*)(?:["'`]|\$\{)/gu,
-      );
+      const calls = source.matchAll(/mkdtempSync\(([^;]*?)["'`](\.[a-z][A-Za-z0-9._-]*)(?:["'`]|\$\{)/gu);
       for (const [, args = "", prefix = ""] of calls) {
         if (outsideRepo.test(args) || prefix === ".scratch") continue;
         if (!prefix.startsWith(".ana-scratch-")) offenders.push(`${path} makes ${prefix}`);

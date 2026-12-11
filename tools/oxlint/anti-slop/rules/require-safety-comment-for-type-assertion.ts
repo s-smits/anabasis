@@ -1,13 +1,10 @@
 // no fix
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree } from "@oxlint/plugins";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { defineRule, type ESTree } from "@oxlint/plugins";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { isTestFile } from "../../ana/shared.ts";
 import { isSubstantiveSafetyComment } from "../../comment-ratchet.ts";
 import type { RuleExample } from "../../rule-examples.ts";
-import { isConstAssertion, matchingSafetyComments } from "../shared.ts";
-import type { TypeAssertionNode } from "../shared.ts";
+import { isConstAssertion, matchingSafetyComments, type TypeAssertionNode } from "../shared.ts";
 
 const DEFAULT_SAFETY_MARKERS = ["SAFETY"] as const;
 

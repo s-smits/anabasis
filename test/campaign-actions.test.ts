@@ -1,11 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { ORIGINS, originSplitSummary } from "../src/campaign/climb.ts";
+import { cohortSplitSummary } from "../src/campaign/climb.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import type { Plan } from "../src/campaign/state.ts";
-import { conditionId } from "../src/kernel/condition.ts";
-import type { Condition } from "../src/kernel/condition.ts";
-import { append } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { type Condition, conditionId } from "../src/kernel/condition.ts";
+import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { comparisonToolErrors } from "../src/kernel/trace.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
@@ -354,7 +352,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     ];
     const reportedStatus = formatCampaignStatus(turnWith(reportedAndCrashed), undefined, AT_LATER);
     expect(reportedStatus).toContain(
-      "1 comparison with a tally; the last:\n- Harness 11111111 against harness 00000000",
+      "1 comparison with a tally; the last:\n- Candidate 11111111 against reference 00000000",
     );
     expect(reportedStatus).toContain("Comparison g-1 took 7 minutes and billed 1.25 dollars.");
     expect(reportedStatus).toContain(
@@ -380,7 +378,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     ];
     const twoStatus = formatCampaignStatus(turnWith(twoReported), undefined, AT_LATER);
     expect(twoStatus).toContain(
-      "2 comparisons with a tally; the last:\n- Harness 22222222 against harness 00000000",
+      "2 comparisons with a tally; the last:\n- Candidate 22222222 against reference 00000000",
     );
   });
 
@@ -546,14 +544,14 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       rest: zero,
     });
     expect(
-      originSplitSummary({
-        origins: {
-          [ORIGINS[0]]: split(6, 1, 0),
-          [ORIGINS[1]]: split(0, 0, 0),
-          [ORIGINS[2]]: split(1, 5, 2),
+      cohortSplitSummary({
+        cohorts: {
+          selection: split(6, 1, 0),
+          "prior-unseen": split(0, 0, 0),
+          "post-promotion": split(1, 5, 2),
         },
       }),
-    ).toBe("chosen 6-1-0, unseen written-after 1-5-2");
+    ).toBe("selection 6-1-0, post-promotion 1-5-2");
 
     const baseCond = (harness: string): Condition => ({
       contract: "c1",

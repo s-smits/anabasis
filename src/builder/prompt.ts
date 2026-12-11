@@ -1,16 +1,15 @@
-import { GAP_FLOOR, gapBasis } from "../kernel/compare.ts";
-import type { ObjectiveRule } from "../kernel/compare.ts";
-import { hasJudge, objectiveLine } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import type { FileManifest } from "../kernel/answer-files.ts";
+import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
 import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { compareCodeUnits } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import type { Campaign, CampaignStep, PracticeFail } from "../campaign/summary.ts";
-import { INSTALLER_NOTE } from "../tools/command.ts";
-import type { NetworkReach } from "../tools/command.ts";
+import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 import type { Built } from "./session.ts";
 
@@ -109,10 +108,10 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "You are the Builder. Build and refine a Built Harness (programs and operating guide) for a separate solving model in one domain. The host owns verification, acceptance and scoring.",
     `${GOAL} Measured tasks include unseen families; never name a task, copy its text or embed its answer in harness/.`,
     [
-      'Use practice tasks (`practice`, including `under: "reference"`) and `read_trace(solve, file=...)` to diagnose general structural gaps across traces and delivered files; single solves have high variance, and narrow practice-fitted recipes fail to transfer.',
-      "Install or write general domain tools under `harness/.toolchain/` operating directly on plain workspace paths (solvers, workspace/schema parsers, diagnostics, and independent deliverable verifiers that reopen delivered files to check computed values and cross-file agreement) so they transfer verbatim outside this campaign. Keep critical failure-prevention invariants concise in `harness/agent/BUILT_AGENTS.md` (short-horizon solvers may not open `.toolchain/docs/`), and move detailed reference specs under `.toolchain/docs/` (exposed as `$ANA_HARNESS_DOCS`). See `HARNESS.md` for layout and portability. You may revise or rewrite from scratch, `kept/`, or starter; the solver always decides what it writes and submits.",
+      'Use practice tasks (`practice`, including `under: "reference"` and repeated solves of the same task to expose replicate divergence across rollouts) and `read_trace(solve, file=...)` to diagnose general structural gaps and omitted requirements across traces and delivered files; single solves have high variance, and narrow practice-fitted recipes fail to transfer.',
+      "Install or write general domain tools under `harness/.toolchain/` operating directly on plain workspace paths (solvers, workspace/schema parsers, diagnostics, and independent deliverable verifiers that reopen delivered files to check computed values and cross-file agreement) so they transfer verbatim outside this campaign. You may also ship an executable `harness/.toolchain/hooks/before_submit` script: when the solver calls `submit`, the host runs it in the solver's sandbox (30s cap, up to 2 nudges); exit non-zero with concise stdout feedback to pause submission when required outputs, coverage checks, or invariants are missing. Keep critical failure-prevention invariants concise in `harness/agent/BUILT_AGENTS.md` (short-horizon solvers may not open `.toolchain/docs/`), and move detailed reference specs under `.toolchain/docs/` (exposed as `$ANA_HARNESS_DOCS`). See `HARNESS.md` for layout and portability. You may revise or rewrite from scratch, `kept/`, or starter; the solver always decides what it writes and submits.",
     ].join("\n"),
-    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(GAP_FLOOR * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
+    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
     "Use read, edit and write with paths relative to home (e.g. harness/agent/BUILT_AGENTS.md), and bash for everything else.",
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
@@ -164,7 +163,7 @@ export function firstMessage(
   const name = () => names.shift() ?? label;
   const listed = tasks.map(({ taskId, family, solves, passed, measures, left, reference }) => {
     if (left) {
-      return `- ${taskId} (family ${family}): no longer a practice task, since the Referee ruled a check defect on a practice answer to it; read_trace still opens its solves.`;
+      return `- ${taskId} (family ${family}): removed from practice after the Auditor found a check defect; its traces remain readable via read_trace.`;
     }
     const start =
       solves.length === 0
@@ -182,7 +181,9 @@ export function firstMessage(
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     `Scope: ${contract.scope}`,
     ...(contract.objective === undefined ? [] : [`Objective: ${objectiveLine(contract.objective)}`]),
-    `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
+    contract.answerFormat === undefined
+      ? "The solver works directly in its working directory and submits its created or modified files (no answer.json schema)."
+      : `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
     "The public resources every solve's home holds under public/resources/ are in resources.json.",
     `Practice tasks, each one's public part in practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
     `${past.start}${
@@ -201,23 +202,23 @@ export function firstMessage(
 
 const READINGS = new Map(
   Object.entries({
-    step: "a step",
-    "no-step": "no step",
-    regressed: "no step: it lost more than it won on tasks earlier comparisons had used up",
-    narrow: "no step yet: every task it won or lost was of one kind",
-    "below-starter": "no step: it did not hold against the starting harness of the campaign",
-    "starter-unread": "a step, not yet read against the starting harness of the campaign",
+    step: "significant",
+    "no-step": "inconclusive",
+    regressed: "inconclusive: regressed on tasks from earlier comparisons",
+    narrow: "inconclusive: all wins and losses came from a single family",
+    "below-starter": "inconclusive: failed to beat the Starter Pack",
+    "starter-unread": "significant (not yet confirmed against the Starter Pack)",
   }),
 );
 
 const ENDINGS = new Map<string, string>(
   Object.entries({
-    finished: "ended at its finish",
-    wall: "ended at its time limit",
-    turns: "ended at its turn limit",
-    crashed: "crashed: its conversation was lost to a provider or host error",
-    killed: "was cut when the run stopped, so only its notes and the harness above remain",
-    stopped: "was stopped as the campaign's run ended",
+    finished: "completed",
+    wall: "reached its time limit",
+    turns: "reached its turn limit",
+    crashed: "crashed due to a provider or host error",
+    killed: "stopped when the run ended; only its notes and harness above remain",
+    stopped: "stopped when the campaign ended",
   } satisfies Record<Built["ended"], string>),
 );
 
@@ -267,7 +268,7 @@ export function formatComparisonHistory(steps: readonly CampaignStep[]): string[
       .map(([kind, count]) => `${String(count)} ${kind}`);
     return [
       [
-        `- Harness ${short(step.fresh)} against harness ${short(step.old)}, one comparison over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied, which reads ${reading}.`,
+        `- Candidate ${short(step.fresh)} against reference ${short(step.old)} over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied (${reading}).`,
         step.validity !== null &&
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
         valid !== null &&
@@ -295,9 +296,8 @@ export function formatSessionStart({ steps, reference }: Campaign, digest: strin
   const named = digest === reference ? ", now the reference harness" : "";
   const origin =
     left === undefined
-      ? named ||
-        ", which no Builder session of this campaign left: the Starter Built Harness unless the operator named another"
-      : `, which session ${left.id} left${named}`;
+      ? named || ", the initial Starter Built Harness (unless overridden)"
+      : `, produced by session ${left.id}${named}`;
   const last = builders.at(-1);
   const ended =
     last?.ended === null || last?.ended === undefined
@@ -306,7 +306,7 @@ export function formatSessionStart({ steps, reference }: Campaign, digest: strin
   return [
     `You start from harness ${short(digest)}${origin}.`,
     reference !== null && reference !== digest && `The reference harness is harness ${short(reference)}.`,
-    last !== undefined && `The last Builder session, ${last.id}, ${ended}.`,
+    last !== undefined && `Last Builder session (${last.id}) ${ended}.`,
     last !== undefined &&
       last.unfinished !== null &&
       last.unfinished !== digest &&
@@ -314,4 +314,42 @@ export function formatSessionStart({ steps, reference }: Campaign, digest: strin
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+const cappedList = (items: readonly string[]): string =>
+  items.slice(0, 4).join(", ") + (items.length > 4 ? `, +${String(items.length - 4)} more` : "");
+
+export function replicateDivergence(
+  replicates: readonly { readonly passed: boolean; readonly files: readonly FileManifest[] }[],
+): string {
+  const total = replicates.length;
+  if (total < 2) return "";
+  const passed = replicates.filter((row) => row.passed).length;
+  const byPath = new Map<string, number[]>();
+  for (const row of replicates) {
+    for (const [path, bytes] of new Map(row.files.map((one) => [one.path, one.bytes]))) {
+      byPath.set(path, [...(byPath.get(path) ?? []), bytes]);
+    }
+  }
+  const entries = [...byPath.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b));
+  const partial = entries.flatMap(([path, sizes]) =>
+    sizes.length < total ? [`${path} (${String(sizes.length)}/${String(total)})`] : [],
+  );
+  const shortBytes = (bytes: number) =>
+    bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${String(bytes)} B`;
+  const sized = entries.flatMap(([path, sizes]) => {
+    if (sizes.length !== total) return [];
+    const [lo, hi] = [Math.min(...sizes), Math.max(...sizes)];
+    return hi >= 256 && (lo === 0 || hi / lo >= 1.5)
+      ? [`${path} (${shortBytes(lo)} vs ${shortBytes(hi)})`]
+      : [];
+  });
+  const parts = [
+    ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
+    ...(partial.length > 0 ? [`files omitted in some rollouts: ${cappedList(partial)}`] : []),
+    ...(sized.length > 0 ? [`file size spread: ${cappedList(sized)}`] : []),
+  ];
+  return parts.length === 0
+    ? ""
+    : `Replicate divergence (${plural(total, "solve")}): ${parts.join("; ")}. Compare rollouts with read_trace to catch omitted requirements or inconsistent steps.`;
 }

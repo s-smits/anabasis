@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { minSweep } from "#src/kernel/compare.ts";
+import { minUnanimousTasks } from "#src/kernel/compare.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -13,16 +13,13 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
-import { armOf, bothWays, levelLines, partOf } from "./levels.ts";
-import type { Graded } from "./levels.ts";
-import { capOf, keyOf, PILOT_TASKS, score } from "./score.ts";
-import type { Values } from "./score.ts";
+import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
+import { capOf, keyOf, PILOT_TASKS, score, type Values } from "./score.ts";
 import { hasOneBefore, tasksOf } from "./score-table.ts";
 
 const OPTIONS = {
@@ -200,7 +197,7 @@ export function fixTerms(planned: Planned): string[] {
   if (minGain !== undefined && (!Number.isFinite(minGain) || minGain < 0)) {
     throw new Error("--min-gain takes a number of points per task from 0");
   }
-  const minTasks = minSweep(LEVEL);
+  const minTasks = minUnanimousTasks(LEVEL);
   let sealedProfessions: string[] | undefined;
   if (confirm === true) {
     if (arms.length < 2) throw new Error("confirmation compares at least two arms");

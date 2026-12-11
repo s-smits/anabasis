@@ -1,22 +1,18 @@
-import { aloneOf, climbReportData, epochsOf, ORIGINS, starterIn } from "#src/campaign/climb.ts";
+import { aloneOf, climbReportData, epochsOf, starterIn } from "#src/campaign/climb.ts";
 import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
 import { UNSETTLED } from "#src/campaign/comparison.ts";
-import { campaignOf } from "#src/campaign/summary.ts";
-import type { CampaignStep } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
-import { calledBy, namesOf } from "#src/campaign/names.ts";
-import type { Called } from "#src/campaign/names.ts";
+import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { copyHarness } from "#src/builder/store.ts";
 import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
 import { spreadApart, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { LOG_FILE, read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import { type ComparisonReport, endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
 import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -37,8 +33,7 @@ import {
   SETTING_OPTIONS,
   settingNamed,
 } from "./campaign.ts";
-import { solved } from "./round.ts";
-import type { Campaign, Seated } from "./round.ts";
+import { type Campaign, type Seated, solved } from "./round.ts";
 
 type Compared = Extract<CampaignStep, { step: "comparison" }>;
 
@@ -64,14 +59,14 @@ function starterClause({ reference, starter_tally: tally, confirmed }: Epoch, st
   if (tally === null) return ", waiting for Starter Pack check";
   const step = confirmed === true ? "confirmed against Starter Pack" : "no step";
   const afterWriters = new Set(
-    starter?.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ writer }) => writer),
+    starter?.rows.filter(({ cohort }) => cohort === "post-promotion").map(({ writer }) => writer),
   ).size;
   const pooled = `, vs Starter Pack ${tallyText(tally)} (${step})`;
   if (starter === undefined) return pooled;
-  const unchosenClause = `, on unseen tasks ${tallyText(starter.unchosen.tally)} (${starter.unchosen.read})`;
-  if (afterWriters === 0) return `${pooled}${unchosenClause}`;
-  const { whole, validity, rest } = starter.origins[ORIGINS[2]];
-  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${starter.after})${unchosenClause}`;
+  const unseenClause = `, on unseen tasks ${tallyText(starter.unseenTasks.tally)} (${starter.unseenTasks.outcome})`;
+  if (afterWriters === 0) return `${pooled}${unseenClause}`;
+  const { whole, validity, rest } = starter.cohorts["post-promotion"];
+  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${starter.after})${unseenClause}`;
 }
 
 function controlsClause(risk: FalsePromotion): string {
@@ -136,7 +131,7 @@ function controlCounts(controls: readonly ControlReading[]): string {
   return `${plural(able, "powered A/A control")}: ${String(steps)} one-sided (95% bound ${percent(upperBound(steps, able))}), ${String(either)} two-sided false positives`;
 }
 
-function repeatLine(events: readonly LogEvent[], reports: readonly Reported[]): string {
+function repeatLine(events: readonly LogEvent[], reports: readonly ComparisonReport[]): string {
   const allSame = (values: readonly boolean[]) => new Set(values).size <= 1;
   const uniform = reports.flatMap((report) => {
     const pairs = pairsReported(events, report);
@@ -391,7 +386,9 @@ function rulesOf({ contract }: Pick<Campaign, "contract">): string {
     `Scope: ${contract.scope}`,
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n"),
-    `An answer is one JSON value that follows this schema:\n\n\`\`\`json\n${capturedJsonStringify(contract.answerFormat, null, 2)}\n\`\`\``,
+    contract.answerFormat === undefined
+      ? "Solvers work directly in their working directory and submit created or modified workspace files."
+      : `An answer is one JSON value that follows this schema:\n\n\`\`\`json\n${capturedJsonStringify(contract.answerFormat, null, 2)}\n\`\`\``,
     "",
   ].join("\n\n");
 }

@@ -1,9 +1,7 @@
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
-import { firstWord, plain, section, tablesOf, VERDICTS as VETTED } from "./findings.ts";
-import type { Lane } from "./findings.ts";
-import { TRIGGERS } from "./folds.ts";
-import type { Trigger } from "./folds.ts";
+import { firstWord, type Lane, plain, section, tablesOf, VERDICTS as VETTED } from "./findings.ts";
+import { type Trigger, TRIGGERS } from "./folds.ts";
 import type { Overview } from "./read.ts";
 
 export interface Campaign {
@@ -71,7 +69,7 @@ const QUESTION = "Question";
 const QUESTIONS_HEADING = "Operator questions";
 const QUESTION_VERDICTS = ["yes", "partial", "no", "unmeasured"] as const;
 type QuestionVerdict = (typeof QUESTION_VERDICTS)[number];
-const QUESTION_VERDICT_LEAD = /^(?<kind>yes|partial|no|unmeasured)\s*[,:;.]\s*(?<rest>.+)$/iu;
+const QUESTION_VERDICT_LEAD = /^(yes|partial|no|unmeasured)\s*[,:;.]\s*(.+)$/iu;
 const ASSIGNED_LINE = new RegExp(`^(${PREDICTION}|${QUESTION}) ([^:]+): *(.*?)\r?$`, "u");
 const DETAIL = 300;
 const FIELDS = ["Observation:", "Cause:", "Owner:", "Reverses if:", "Decision:"] as const;
@@ -226,9 +224,7 @@ export function sessionsOf(lanes: readonly Lane[], count: number): Lane[][] {
 
 export function blankSections(shared: string): string[] {
   const text = shared.replaceAll(/<!--[\s\S]*?-->/gu, "");
-  return [...text.matchAll(/^## (?<rest>.+)$/gmu)].flatMap(([, h = ""]) =>
-    section(text, h) === "" ? [h] : [],
-  );
+  return [...text.matchAll(/^## (.+)$/gmu)].flatMap(([, h = ""]) => (section(text, h) === "" ? [h] : []));
 }
 
 function assignedOf(shared: string): Assigned[] {
@@ -525,7 +521,7 @@ function writtenIn(lines: readonly string[], lane: number) {
     const val = (f: string) => own.find((l) => l.startsWith(f))?.slice(f.length) ?? "";
     const heading = lines.slice((starts[i - 1] ?? -1) + 1, at).findLast((l) => l.startsWith(TITLE)) ?? "";
     const [, named = "finding", title = heading.slice(TITLE.length)] =
-      /^### (?<named>[a-z]+): (?<title>.*)$/iu.exec(heading) ?? [];
+      /^### ([a-z]+): (.*)$/iu.exec(heading) ?? [];
     const kind = named.toLowerCase();
     kinds.push(kind);
     return {
@@ -741,13 +737,11 @@ export function reportIndex(
 }
 
 export function filled(template: string, values: Readonly<Record<string, string>>): string {
-  return template
-    .replaceAll(/<!--[\s\S]*?-->\n?/gu, "")
-    .replaceAll(/\{(?<word>\w+)\}/gu, (slot, name: string) => {
-      const value = values[name];
-      if (value === undefined) {
-        throw new Error(`the template names ${slot}, which nothing fills`);
-      }
-      return value;
-    });
+  return template.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").replaceAll(/\{(\w+)\}/gu, (slot, name: string) => {
+    const value = values[name];
+    if (value === undefined) {
+      throw new Error(`the template names ${slot}, which nothing fills`);
+    }
+    return value;
+  });
 }

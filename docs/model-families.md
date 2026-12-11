@@ -69,6 +69,7 @@ Resulting model-neutral guardrails for future edits:
 - **Keep `BUILT_AGENTS.md` lean and trigger-driven, backed by `.toolchain/docs/`.** Critical failure-prevention invariants stay concise in `BUILT_AGENTS.md` (protecting short-horizon Opus solvers), while detailed specs live in host-listed `.toolchain/docs/` (matching GPT and curbing Opus guide bloat).
 - **Prefer prebuilt wheels / `uv` / relocatable wrappers** (`$(dirname "$0")`) over compiling C/C++ from source inside `d-1`, keeping draft sessions fast on both families.
 - **Never branch seat prompts by provider.** If a finding looks provider-specific, trace it upstream until it expresses a neutral contract, measurement, or grounding fix.
+- **Keep Google and Pi OAuth clients separate.** Never reuse Pi's `google-ai-ultra` OAuth client (`PI_GOOGLE_AI_ULTRA_CLIENT` or `~/.pi/agent/auth.json`) inside Anabasis; run Google seats through unmodified `agy` or `GEMINI_API_KEY`.
 
 ## 4. Pareto audit and Opus predictions for `#1405`–`#1415`
 

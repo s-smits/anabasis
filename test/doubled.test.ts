@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { doubled } from "../tools/runtime/pulls.ts";
-import type { Pull } from "../tools/runtime/pulls.ts";
+import { doubled, type Pull } from "../tools/runtime/pulls.ts";
 
 const pull = (number: number, head: string, base: string, oid = head): Pull => ({
   number,

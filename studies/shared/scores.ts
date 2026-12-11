@@ -2,8 +2,7 @@ import { isSignificant, isSignificantTwoSided, wilcoxonP } from "#src/kernel/com
 import { CALL_KINDS, read } from "#src/kernel/log.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { mean } from "#src/meta/tally.ts";
 import { RESULT_FILE, TRACE_FILE } from "./pi-solve.ts";

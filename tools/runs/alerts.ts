@@ -1,8 +1,6 @@
-import { Type } from "typebox";
-import type { Static } from "typebox";
+import { type Static, Type } from "typebox";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { degradations, TRACE_ROLES, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
-import type { Degradation } from "#src/kernel/trace.ts";
+import { type Degradation, degradations, TRACE_ROLES, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -13,8 +11,7 @@ import { plural } from "#src/meta/text.ts";
 import { keeperActed } from "./keep.ts";
 import { keepsItself } from "./manage.ts";
 import { onStatus } from "./pulse.ts";
-import { lastLaunch, runState } from "./receipt.ts";
-import type { RunState } from "./receipt.ts";
+import { lastLaunch, runState, type RunState } from "./receipt.ts";
 import {
   archived,
   archiveOf,
@@ -29,8 +26,7 @@ import {
 } from "./registry.ts";
 import type { Run, Running } from "./registry.ts";
 import { answerOf, asked, logAcross } from "./snapshots.ts";
-import { climbed, ENDED, promotionsOf, word } from "./summary.ts";
-import type { Promotion } from "./summary.ts";
+import { climbed, ENDED, type Promotion, promotionsOf, word } from "./summary.ts";
 
 export interface Row {
   readonly name: string;

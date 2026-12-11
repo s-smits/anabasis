@@ -8,8 +8,7 @@ import {
   traceReadingOf,
 } from "#skills/system-path-simulation/scripts/trace-forks.ts";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
-import { append, read } from "../src/kernel/log.ts";
-import type { LogEvent } from "../src/kernel/log.ts";
+import { append, type LogEvent, read } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import {
   cpSync,

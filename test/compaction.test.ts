@@ -1,8 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { runAgent } from "../src/agent/session.ts";
-import type { AgentSpec } from "../src/agent/session.ts";
+import { type AgentSpec, runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { tracesIn } from "../src/kernel/trace.ts";
 import { text, tool } from "../src/tools/answer.ts";

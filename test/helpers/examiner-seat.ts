@@ -8,14 +8,11 @@ import type { ExamRequest } from "../../src/examiner/session.ts";
 import type { ExaminerSandbox } from "../../src/examiner/shell.ts";
 import type { Condition } from "../../src/kernel/condition.ts";
 import type { Contract } from "../../src/kernel/contract.ts";
-import { read } from "../../src/kernel/log.ts";
-import type { EventKind } from "../../src/kernel/log.ts";
-import { taskVersion } from "../../src/kernel/task.ts";
-import type { TaskPackage } from "../../src/kernel/task.ts";
+import { type EventKind, read } from "../../src/kernel/log.ts";
+import { type TaskPackage, taskVersion } from "../../src/kernel/task.ts";
 import type { Task } from "../../src/kernel/verify.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { isFunction, isString } from "../../src/meta/json-shape.ts";
-import type { JsonObject } from "../../src/meta/json-shape.ts";
+import { isFunction, isString, type JsonObject } from "../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
 import { tmpdir } from "../../src/meta/os.ts";
 import { join, resolve } from "../../src/meta/path.ts";
@@ -90,7 +87,8 @@ export const draftArgs = (draft: Draft): JsonObject => ({
   scope: draft.scope,
   conventions: draft.conventions,
   rules: draft.rules.map((rule) => ({ ...rule })),
-  answer_format: draft.answerFormat,
+  ...keyIfDefined("answer_format", draft.answerFormat),
+  ...keyIfDefined("evaluator_language", draft.evaluatorLanguage),
   checks: draft.checks.map((check) => ({ ...check })),
   evaluator: draft.evaluator,
   tasks: draft.tasks.map(({ family, publicInput, hidden }) => ({

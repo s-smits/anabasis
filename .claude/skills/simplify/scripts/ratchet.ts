@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import ts from "typescript5";
-import { CommandFailure, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, CommandFailure, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
 import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { join } from "#src/meta/path.ts";

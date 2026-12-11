@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   appendFileSync,
   cpSync,
@@ -18,7 +17,7 @@ import { gitMaybe } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { join, relative, resolve } from "#src/meta/path.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import {
@@ -27,24 +26,22 @@ import {
   fleetPlaces,
   namedPlaces,
   NO_VERDICT,
+  type Place,
   placeEnv,
   spread,
 } from "#tools/runs/host-config.ts";
-import type { Place } from "#tools/runs/host-config.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
-import * as ts from "typescript5";
-import { cleanLocalTestEnv, survivorClusters } from "./shared.ts";
+import {
+  cleanLocalTestEnv,
+  mutantsOf,
+  normRel,
+  parseLcov,
+  suiteSpawns,
+  survivorClusters,
+  timingsOf,
+} from "./shared.ts";
 
-interface Mutant {
-  readonly id: string;
-  readonly file: string;
-  readonly line: number;
-  readonly label: string;
-  readonly start: number;
-  readonly end: number;
-  readonly text: string;
-}
 interface Result {
   readonly id: string;
   readonly file: string;
@@ -58,7 +55,7 @@ export interface Job {
   readonly suites: Readonly<Record<string, readonly string[]>>;
   readonly ids?: ReadonlySet<string>;
 }
-export interface Settings {
+interface Settings {
   readonly fleet: boolean;
   readonly jobs: number | undefined;
   readonly local: number | undefined;
@@ -73,28 +70,24 @@ interface Worker {
   readonly clone: string;
   readonly away: boolean;
 }
+interface RunnableSuite {
+  readonly name: string;
+  readonly paths: readonly string[];
+  readonly ms: number;
+}
+interface BaselineOpts {
+  readonly seats: readonly Worker[];
+  readonly suites: ReadonlyMap<string, readonly string[]>;
+  readonly seconds: number;
+  readonly timings: ReadonlyMap<string, number>;
+  readonly spawners: ReadonlySet<string>;
+  readonly coverage: Map<string, ReadonlyMap<string, ReadonlySet<number>>>;
+}
 
-const SWAPS = new Map(
-  Object.entries({
-    "<": "<=",
-    "<=": "<",
-    ">": ">=",
-    ">=": ">",
-    "===": "!==",
-    "!==": "===",
-    "&&": "||",
-    "||": "&&",
-    "+": "-",
-    "-": "+",
-    "??": "&&",
-  }),
-);
-const VERDICT = /\n *\d+ (?<kind>pass|fail)|\nBailed out after \d+ failures?/u;
-const SPAWNS =
-  /\b(?:Bun\.spawn|Bun\.spawnSync|spawnSync|spawnTextSync|execTextSync|execFileSync|capturedSpawn|runSync|runCaptured|runTextSync|capturedExecPath|child_process)\b/u;
+const VERDICT = /\n *\d+ (pass|fail)|\nBailed out after \d+ failures?/u;
 export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";
-const ANSWERED_SHARE = 0.1;
-const GIT_CLONE_COMMIT = [
+const [ANSWERED_SHARE, BATCH_SIZE, PROBE_LIMIT, SLOW_SUITE_MS] = [0.1, 8, 3, 5000];
+const GIT_COMMIT = [
   "-c",
   "user.email=mutate@local",
   "-c",
@@ -107,148 +100,31 @@ const GIT_CLONE_COMMIT = [
   "-m",
   "clone",
 ];
-const chunkOf = <T>(items: readonly T[], size: number): T[][] => {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-};
-
-const inert = (node: ts.Node) =>
-  ts.isTypeNode(node) ||
-  ts.isImportDeclaration(node) ||
-  ts.isTemplateExpression(node) ||
-  ts.isInterfaceDeclaration(node) ||
-  ts.isTypeAliasDeclaration(node) ||
-  (ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    ts.isIdentifier(node.expression.expression) &&
-    node.expression.expression.text === "console");
-
-function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
-  const at = (one: ts.Node) => one.getStart(tree);
-  const text = (one: ts.Node) => one.getText(tree);
-  if (ts.isBinaryExpression(node)) {
-    const op = text(node.operatorToken);
-    const to = SWAPS.get(op);
-    return to === undefined
-      ? []
-      : [[at(node.operatorToken), node.operatorToken.getEnd(), to, `${op} -> ${to}`]];
-  }
-  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-    return [[at(node), at(node.operand), "", "drop !"]];
-  }
-  if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
-    const to = String(node.kind !== ts.SyntaxKind.TrueKeyword);
-    return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
-  }
-  if (ts.isNumericLiteral(node) && Number.isFinite(Number(node.text.replaceAll("_", "")))) {
-    const to = String(Number(node.text.replaceAll("_", "")) + 1);
-    return [[at(node), node.getEnd(), `(${to})`, `${node.text} -> ${to}`]];
-  }
-  if (ts.isIfStatement(node)) return [[at(node), node.getEnd(), ";", "delete if"]];
-  if (ts.isConditionalExpression(node)) {
-    return [
-      [
-        at(node),
-        node.getEnd(),
-        `(${text(node.condition)}) ? (${text(node.whenFalse)}) : (${text(node.whenTrue)})`,
-        "swap ?:",
-      ],
-    ];
-  }
-  const rows = ts.isArrayLiteralExpression(node) ? node.elements : [];
-  const row = (one: ts.Expression) =>
-    ts.isObjectLiteralExpression(one) && one.properties.some((each) => each.name?.getText(tree) === "code");
-  if (rows.length < 3 || !rows.every(row)) return [];
-  return rows.flatMap((one, i): [number, number, string, string][] => {
-    const next = rows[i + 1];
-    const deleted: [number, number, string, string] = [
-      at(one),
-      one.getEnd(),
-      '{ code: "deleted", move: () => null }',
-      `delete row ${String(i)}`,
-    ];
-    return next === undefined
-      ? [deleted]
-      : [
-          deleted,
-          [at(one), next.getEnd(), `${text(next)}, ${text(one)}`, `swap rows ${String(i)},${String(i + 1)}`],
-        ];
-  });
-}
-
-export function mutantsOf(root: string, file: string): Mutant[] {
-  const tree = ts.createSourceFile(
-    file,
-    readFileSync(join(root, file), "utf8"),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
-  const found: Mutant[] = [];
-  const visit = (node: ts.Node): void => {
-    if (inert(node)) return;
-    for (const [start, end, text, label] of edits(node, tree)) {
-      const line = tree.getLineAndCharacterOfPosition(start).line + 1;
-      found.push({ id: `${file}:${String(start)}:${label}`, file, line, label, start, end, text });
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(tree);
-  return found;
-}
+const exact = (p: string) => (/^\.{0,2}\//u.test(p) ? p : `./${p}`);
+const placeSuffix = (s: Worker) => (s.place.remote === undefined ? "" : ` on ${s.place.remote}`);
+const chunkOf = <T>(xs: readonly T[], n: number) =>
+  Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, (i + 1) * n));
 
 const linesOf = (path: string) =>
   existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
-export const resultsOf = (path: string): Result[] => linesOf(path).map((line) => parseJsonAs<Result>(line));
+export const resultsOf = (path: string) => linesOf(path).map((line) => parseJsonAs<Result>(line));
 
 export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" {
-  const verdicts = Object.values(killed);
-  if (verdicts.includes(true)) return "killed";
-  return verdicts.length > 0 && verdicts.every((one) => one === false) ? "survived" : "unread";
+  const vs = Object.values(killed);
+  return vs.includes(true) ? "killed" : vs.length > 0 && vs.every((v) => v === false) ? "survived" : "unread";
 }
 
 export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
-  const rows = new Set(ledger.split("\n").map((row) => row.split("\t").slice(0, 3).join("\t")));
-  return ({ file, line, label }: Result): boolean =>
-    [label, "*"].some((each) => rows.has([file, each, sourceOf(file, line).trim()].join("\t")));
-}
-
-function cloneTree(root: string, clone: string, standalone: boolean): void {
-  rmSync(clone, { recursive: true, force: true });
-  mkdirSync(clone, { recursive: true });
-  const listed = gitMaybe(
-    root,
-    "ls-files",
-    "-z",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--directory",
-  );
-  const ignored = new Set(["node_modules", "node_modules/", ...(listed ?? "").split("\0")]);
-  const gitDir = gitMaybe(root, "rev-parse", "--absolute-git-dir");
-  for (const name of readdirSync(root)) {
-    if (name === ".git") {
-      if (!standalone && gitDir !== null) writeFileSync(join(clone, name), `gitdir: ${gitDir}\n`);
-    } else if (!ignored.has(name) && !ignored.has(`${name}/`)) {
-      cpSync(join(root, name), join(clone, name), { recursive: true, verbatimSymlinks: true });
-    }
-  }
-  if (standalone && gitDir !== null) {
-    gitMaybe(clone, "init", "-q");
-    gitMaybe(clone, "add", "-A");
-    gitMaybe(clone, ...GIT_CLONE_COMMIT);
-  }
+  const rows = new Set(ledger.split("\n").map((r) => r.split("\t").slice(0, 3).join("\t")));
+  return ({ file, line, label }: Result) =>
+    [label, "*"].some((k) => rows.has([file, k, sourceOf(file, line).trim()].join("\t")));
 }
 
 function workersFor(root: string, settings: Settings): { places: Place[]; workers: Worker[] } {
   const excluded = settings.exclude ?? new Set<string>();
-  const explicitHost = checkHost()?.trim() ?? "";
-  const named = !settings.fleet && !["", "here"].includes(explicitHost);
-  if (named && excluded.has(explicitHost)) {
-    throw new Error(`--exclude excludes the selected host ${explicitHost}`);
-  }
+  const explicit = checkHost()?.trim() ?? "";
+  const named = !settings.fleet && !["", "here"].includes(explicit);
+  if (named && excluded.has(explicit)) throw new Error(`--exclude excludes the selected host ${explicit}`);
   let listed: readonly Place[];
   try {
     listed = (settings.fleet ? fleetPlaces : checkPlaces)(root, settings.jobs).filter(
@@ -260,55 +136,65 @@ function workersFor(root: string, settings: Settings): { places: Place[]; worker
       { cause: error },
     );
   }
-  const routed = (place: Place) => place.remote !== undefined || named;
-  const remotePlaces = listed.filter(routed);
-  const localSlots = settings.local;
+  const routed = (p: Place) => p.remote !== undefined || named;
+  const remotes = listed.filter(routed);
   const here: readonly Place[] =
-    localSlots === undefined
-      ? remotePlaces.length === 0
+    settings.local === undefined
+      ? remotes.length === 0
         ? listed
         : []
-      : localSlots > 0
-        ? [{ slots: localSlots }]
+      : settings.local > 0
+        ? [{ slots: settings.local }]
         : [];
-  const places = [...here, ...remotePlaces];
+  const places = [...here, ...remotes];
   if (places.length === 0) throw new Error("no check places remain after --exclude / --local");
   if (places.some(({ remote }) => remote !== undefined)) {
     console.error(`mutants run on ${namedPlaces(places)} at once`);
   }
+  const listedIgn = gitMaybe(
+    root,
+    "ls-files",
+    "-z",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "--directory",
+  );
+  const ignored = new Set(["node_modules", "node_modules/", ...(listedIgn ?? "").split("\0")]);
+  const gitDir = gitMaybe(root, "rev-parse", "--absolute-git-dir");
+  let template: string | null = null;
   const workers = places
-    .flatMap((place) => Array.from({ length: place.slots }, () => place))
-    .map((place, index) => {
-      const away = !here.includes(place) && routed(place);
-      const clone = `${settings.clones}.clone-${String(index)}`;
-      cloneTree(root, clone, !away);
-      const modules = resolve(root, "node_modules");
-      if (!away && existsSync(modules)) symlinkSync(modules, join(clone, "node_modules"));
+    .flatMap((p) => Array.from({ length: p.slots }, () => p))
+    .map((place, i) => {
+      const [away, clone] = [!here.includes(place), `${settings.clones}.clone-${String(i)}`];
+      rmSync(clone, { recursive: true, force: true });
+      if (!away && template !== null) {
+        cpSync(template, clone, { recursive: true, verbatimSymlinks: true });
+      } else {
+        mkdirSync(clone, { recursive: true });
+        for (const name of readdirSync(root)) {
+          if (name === ".git") {
+            if (away && gitDir !== null) writeFileSync(join(clone, name), `gitdir: ${gitDir}\n`);
+          } else if (!ignored.has(name) && !ignored.has(`${name}/`)) {
+            cpSync(join(root, name), join(clone, name), { recursive: true, verbatimSymlinks: true });
+          }
+        }
+        if (!away && gitDir !== null) {
+          gitMaybe(clone, "init", "-q");
+          gitMaybe(clone, "add", "-A");
+          gitMaybe(clone, ...GIT_COMMIT);
+        }
+        if (!away) template = clone;
+      }
       return { place, clone, away };
     });
+  const modules = resolve(root, "node_modules");
+  if (existsSync(modules)) {
+    for (const w of workers) {
+      if (!w.away) symlinkSync(modules, join(w.clone, "node_modules"));
+    }
+  }
   return { places, workers };
-}
-
-const BATCH_SIZE = 8;
-const PROBE_LIMIT = 3;
-
-const exact = (path: string) => (/^\.{0,2}\//u.test(path) ? path : `./${path}`);
-
-interface Verdict {
-  readonly said: boolean | null | "elsewhere";
-  readonly stderr: string;
-}
-interface RunnableSuite {
-  readonly name: string;
-  readonly paths: readonly string[];
-  readonly ms: number;
-}
-interface SuiteRun {
-  readonly worker: Worker;
-  readonly file: string;
-  readonly killed: Record<string, boolean | null>;
-  readonly yields: Map<string, { readonly runs: number; readonly kills: number }>;
-  readonly settings: Settings;
 }
 
 async function verdict(
@@ -316,7 +202,7 @@ async function verdict(
   paths: readonly string[],
   seconds: number,
   flags: readonly string[] = [],
-): Promise<Verdict> {
+) {
   const argv = [
     "bun",
     "test",
@@ -335,159 +221,166 @@ async function verdict(
         : cleanLocalTestEnv(runTmp ?? tmpdir()),
       ...keysIf(!worker.away, () => ({ timeout: seconds * 1000 })),
     });
-    const output = ran.stdout + ran.stderr;
-    if (worker.away && NO_VERDICT.has(ran.exitCode ?? 0)) return { said: "elsewhere", stderr: ran.stderr };
+    if (worker.away && NO_VERDICT.has(ran.exitCode ?? 0)) {
+      return { said: "elsewhere" as const, stderr: ran.stderr };
+    }
     if (ran.exitCode === null) return { said: null, stderr: ran.stderr };
-    return { said: VERDICT.test(output) ? ran.exitCode !== 0 : null, stderr: ran.stderr };
+    return { said: VERDICT.test(ran.stdout + ran.stderr) ? ran.exitCode !== 0 : null, stderr: ran.stderr };
   } finally {
     if (runTmp !== null) rmSync(runTmp, { recursive: true, force: true });
   }
 }
 
-const pathBoundary = (line: string, clean: string): boolean => {
-  const at = line.indexOf(`${clean}:`);
-  return at === 0 || (at > 0 && ["/", "(", " "].includes(line[at - 1] ?? ""));
-};
-
 function failingSuite(chunk: readonly RunnableSuite[], stderr: string): RunnableSuite | null {
   const lines = stderr.split("\n");
-  const byHeader = new Map<string, RunnableSuite>();
-  for (const suite of chunk) {
-    for (const path of suite.paths) byHeader.set(`${path.replace(/^\.\//u, "")}:`, suite);
-  }
+  const byHeader = new Map<string, RunnableSuite>(
+    chunk.flatMap((s) => s.paths.map((p): [string, RunnableSuite] => [`${p.replace(/^\.\//u, "")}:`, s])),
+  );
   let active: RunnableSuite | null = null;
   let failedAt = -1;
   for (const [i, raw] of lines.entries()) {
-    const trimmed = raw.trim();
-    const header = byHeader.get(trimmed);
-    if (header !== undefined) active = header;
-    if (/^(?:\(fail\) |\(error\) |error:|# Unhandled error)/u.test(trimmed)) {
+    const t = raw.trim();
+    active = byHeader.get(t) ?? active;
+    if (/^(?:\(fail\) |\(error\) |error:|# Unhandled error)/u.test(t)) {
       failedAt = i;
       break;
     }
   }
   if (failedAt !== -1) {
     for (const raw of lines.slice(failedAt + 1)) {
-      const hit = chunk.find((s) => s.paths.some((p) => pathBoundary(raw, p.replace(/^\.\//u, ""))));
+      const hit = chunk.find((s) =>
+        s.paths.some((p) => {
+          const at = raw.indexOf(`${p.replace(/^\.\//u, "")}:`);
+          return at === 0 || (at > 0 && ["/", "(", " "].includes(raw[at - 1] ?? ""));
+        }),
+      );
       if (hit !== undefined) return hit;
     }
   }
   return active;
 }
 
-const spawns = (root: string, paths: readonly string[]) =>
-  paths
-    .flatMap((path) => [
-      path,
-      ...[...within(root, path, Number.POSITIVE_INFINITY)].filter((f) => f.startsWith("test/")),
-    ])
-    .some((file) => existsSync(join(root, file)) && SPAWNS.test(readFileSync(join(root, file), "utf8")));
-
-function idleLines(root: string, lcov: string): Map<string, Set<number>> {
-  const realRoot = realpathSync(root);
-  const idle = new Map<string, Set<number>>();
-  let lines: Set<number> | undefined;
-  for (const rawRow of lcov.split("\n")) {
-    const row = rawRow.replace(/\r$/u, "");
-    if (row.startsWith("SF:")) {
-      const abs = resolve(root, row.slice(3).trim());
-      const norm = relative(realRoot, existsSync(abs) ? realpathSync(abs) : abs).replaceAll("\\", "/");
-      idle.set(norm, (lines = idle.get(norm) ?? new Set()));
-    } else if (row.startsWith("DA:") && row.endsWith(",0")) {
-      lines?.add(Number(row.slice(3, row.indexOf(","))));
+async function runBaselineItem(
+  seat: Worker,
+  item: { readonly entries: readonly (readonly [string, readonly string[]])[]; readonly cov: boolean },
+  seconds: number,
+  canRetry: () => boolean,
+) {
+  const dir = `${seat.clone}.coverage`;
+  const flags = item.cov ? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${dir}`] : [];
+  const runOnce = async () => {
+    if (item.cov) rmSync(dir, { recursive: true, force: true });
+    const t0 = Date.now();
+    const { said } = await verdict(
+      seat,
+      item.entries.flatMap(([, ps]) => ps),
+      seconds,
+      flags,
+    );
+    return { said, elapsed: Date.now() - t0 };
+  };
+  try {
+    let res = await runOnce();
+    if (item.entries.length === 1 && res.said !== false && res.said !== "elsewhere" && canRetry()) {
+      res = await runOnce();
     }
+    const idle =
+      res.said === false && item.cov && existsSync(join(dir, "lcov.info"))
+        ? new Map(
+            [...parseLcov(seat.clone, [readFileSync(join(dir, "lcov.info"), "utf8")])].map(
+              ([f, { lines }]) => [f, new Set([...lines].flatMap(([l, h]) => (h === 0 ? [l] : [])))],
+            ),
+          )
+        : null;
+    return { ...res, idle };
+  } finally {
+    if (item.cov) rmSync(dir, { recursive: true, force: true });
   }
-  return idle;
 }
 
-async function baseline(
-  seats: readonly Worker[],
-  suites: ReadonlyMap<string, readonly string[]>,
-  seconds: number,
-  coverage: Map<string, ReadonlyMap<string, ReadonlySet<number>>>,
-) {
+async function baseline({ seats, suites, seconds, timings, spawners, coverage }: BaselineOpts) {
   type Entry = readonly [string, readonly string[]];
-  const [away, clone] = [seats[0]?.away === true, seats[0]?.clone ?? ""];
-  const [batchable, singles]: [Entry[], Entry[]] = [[], []];
-  for (const entry of suites) {
-    const canBatch =
-      suites.size > 20 || (suites.size > 4 && (away || coverage.has(entry[0]) || spawns(clone, entry[1])));
-    (canBatch ? batchable : singles).push(entry);
+  interface QueueItem {
+    readonly entries: readonly Entry[];
+    readonly cov: boolean;
   }
-  const chunkCount = Math.ceil(batchable.length / BATCH_SIZE);
-  const chunks: Entry[][] = Array.from({ length: chunkCount }, () => []);
-  for (const [i, entry] of batchable.entries()) chunks[i % chunkCount]?.push(entry);
+  const [away, clone] = [seats[0]?.away === true, seats[0]?.clone ?? ""];
+  const estMs = (ps: readonly string[]) =>
+    ps.reduce((s, p) => s + (timings.get(p.replace(/^\.\//u, "")) ?? 0), 0);
+  const [singles, batchCov, batchNoCov]: [Entry[], Entry[], Entry[]] = [[], [], []];
+  for (const entry of suites) {
+    const [name, paths] = entry;
+    const missing = !paths.every((p) => existsSync(join(clone, p)));
+    if (suites.size <= 4 || missing || estMs(paths) >= SLOW_SUITE_MS) {
+      singles.push(entry);
+    } else {
+      (away || spawners.has(name) ? batchNoCov : batchCov).push(entry);
+    }
+  }
+  const queue: QueueItem[] = [
+    ...singles
+      .toSorted(([, a], [, b]) => estMs(b) - estMs(a))
+      .map((e): QueueItem => ({ entries: [e], cov: !away && !spawners.has(e[0]) })),
+    ...chunkOf(batchCov, BATCH_SIZE).map((entries): QueueItem => ({ entries, cov: true })),
+    ...chunkOf(batchNoCov, BATCH_SIZE).map((entries): QueueItem => ({ entries, cov: false })),
+  ];
+  const retries: QueueItem[] = [];
   const times = new Map<string, number | null>();
   const failed: string[] = [];
   let unavailable: string | null = null;
-  const noteUnavailable = (seat: Worker, name: string) => {
-    chunks.length = 0;
-    singles.length = 0;
-    const at = seat.place.remote === undefined ? "" : ` on ${seat.place.remote}`;
-    unavailable = `baseline suite "${name}" did not pass unmutated (no verdict)${at}`;
+  const drain = async (work: QueueItem[]) => {
+    const canBatch = () => suites.size > 1 && unavailable === null;
+    await Promise.all(
+      seats.map(async (seat) => {
+        for (let item = work.shift(); item !== undefined && unavailable === null; item = work.shift()) {
+          const res = await runBaselineItem(seat, item, seconds, canBatch);
+          if (res.said === "elsewhere") {
+            work.length = 0;
+            unavailable = `baseline suite "${item.entries[0]?.[0] ?? ""}" did not pass unmutated (no verdict)${placeSuffix(seat)}`;
+          } else if (res.said === false) {
+            const each =
+              item.entries.length === 1
+                ? res.elapsed
+                : Math.max(1, Math.round(res.elapsed / item.entries.length));
+            for (const [n] of item.entries) {
+              times.set(n, each);
+              if (res.idle !== null) coverage.set(n, res.idle);
+            }
+          } else if (item.entries.length > 1) {
+            for (const e of item.entries) {
+              retries.push({ entries: [e], cov: !seat.away && !spawners.has(e[0]) });
+            }
+          } else {
+            const [name = ""] = item.entries[0] ?? [];
+            times.set(name, null);
+            failed.push(
+              `baseline suite "${name}" did not pass unmutated (${res.said === true ? "failed" : "no verdict"})${placeSuffix(seat)}`,
+            );
+          }
+        }
+      }),
+    );
   };
-  await Promise.all(
-    seats.map(async (seat) => {
-      for (let chunk = chunks.shift(); chunk !== undefined; chunk = chunks.shift()) {
-        if (unavailable !== null) return;
-        const began = Date.now();
-        const { said } = await verdict(
-          seat,
-          chunk.flatMap(([, paths]) => paths),
-          seconds,
-        );
-        if (said === "elsewhere") return noteUnavailable(seat, chunk[0]?.[0] ?? "");
-        if (said === false) {
-          const each = Math.max(1, Math.round((Date.now() - began) / chunk.length));
-          for (const [name] of chunk) times.set(name, each);
-        } else if (unavailable === null) singles.push(...chunk);
-      }
-    }),
-  );
-  if (unavailable !== null) return { times, failed, unavailable };
-  await Promise.all(
-    seats.map(async (seat) => {
-      for (let next = singles.shift(); next !== undefined; next = singles.shift()) {
-        if (unavailable !== null) return;
-        const [name, paths] = next;
-        const covered = !seat.away && !coverage.has(name) && !spawns(seat.clone, paths);
-        const dir = `${seat.clone}.coverage`;
-        const flags = covered ? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${dir}`] : [];
-        const attempt = async () => {
-          rmSync(dir, { recursive: true, force: true });
-          const began = Date.now();
-          const { said } = await verdict(seat, paths, seconds, flags);
-          return { said, elapsed: Date.now() - began };
-        };
-        let tried = await attempt();
-        if (tried.said !== false && tried.said !== "elsewhere" && suites.size > 1 && unavailable === null) {
-          tried = await attempt();
-        }
-        if (tried.said === "elsewhere") return noteUnavailable(seat, name);
-        times.set(name, tried.said === false ? tried.elapsed : null);
-        if (tried.said === false && covered && existsSync(join(dir, "lcov.info"))) {
-          coverage.set(name, idleLines(seat.clone, readFileSync(join(dir, "lcov.info"), "utf8")));
-        }
-        if (tried.said === false) continue;
-        const at = seat.place.remote === undefined ? "" : ` on ${seat.place.remote}`;
-        failed.push(
-          `baseline suite "${name}" did not pass unmutated (${tried.said === true ? "failed" : "no verdict"})${at}`,
-        );
-      }
-    }),
-  );
+  await drain(queue);
+  if (unavailable === null && retries.length > 0) await drain(retries);
   return { times, failed, unavailable };
 }
 
 async function runSuiteList(
-  run: SuiteRun,
+  run: {
+    readonly worker: Worker;
+    readonly file: string;
+    readonly killed: Record<string, boolean | null>;
+    readonly yields: Map<string, { readonly runs: number; readonly kills: number }>;
+    readonly settings: Settings;
+  },
   runnable: readonly RunnableSuite[],
   probeCount: number,
 ): Promise<"done" | "elsewhere"> {
   const { worker, file, killed, yields, settings } = run;
   const bump = (name: string, hit: boolean) => {
-    const prev = yields.get(`${file}\0${name}`) ?? { runs: 0, kills: 0 };
-    yields.set(`${file}\0${name}`, { runs: prev.runs + 1, kills: prev.kills + Number(hit) });
+    const p = yields.get(`${file}\0${name}`) ?? { runs: 0, kills: 0 };
+    yields.set(`${file}\0${name}`, { runs: p.runs + 1, kills: p.kills + Number(hit) });
   };
   const runOne = async ({ name, paths, ms }: RunnableSuite) => {
     const { said } = await verdict(worker, paths, Math.min(settings.seconds, 30 + Math.ceil(ms / 100)));
@@ -497,8 +390,8 @@ async function runSuiteList(
     return said === true && settings.stopAtKill ? ("killed" as const) : ("next" as const);
   };
   const runEach = async (list: readonly RunnableSuite[]) => {
-    for (const suite of list) {
-      const step = await runOne(suite);
+    for (const s of list) {
+      const step = await runOne(s);
       if (step !== "next") return step;
     }
     return "next" as const;
@@ -528,28 +421,33 @@ async function runSuiteList(
         killed[name] = false;
         bump(name, false);
       }
-    } else if (said === true) {
-      const suspect = failingSuite(chunk, stderr);
-      if (suspect !== null) {
-        const confirm = await runOne(suspect);
-        if (confirm === "elsewhere") return "elsewhere";
-        if (confirm === "killed") return "done";
-      }
-      const step = await runEach(chunk.filter((suite) => suite !== suspect));
-      if (step !== "next") return step === "elsewhere" ? "elsewhere" : "done";
-    } else {
-      const step = await runEach(chunk);
-      if (step !== "next") return step === "elsewhere" ? "elsewhere" : "done";
+      continue;
     }
+    const suspect = said === true ? failingSuite(chunk, stderr) : null;
+    if (suspect !== null) {
+      const c = await runOne(suspect);
+      if (c !== "next") return c === "elsewhere" ? "elsewhere" : "done";
+    }
+    const step = await runEach(suspect === null ? chunk : chunk.filter((s) => s !== suspect));
+    if (step !== "next") return step === "elsewhere" ? "elsewhere" : "done";
   }
   return "done";
 }
 
-export async function runMutants(
-  root: string,
-  jobs: readonly Job[],
-  settings: Settings,
-): Promise<{ read: number; held: number; unrun: number }> {
+function indexActiveSuites(root: string, realRoot: string, suites: ReadonlyMap<string, readonly string[]>) {
+  const [staticReach, spawners] = [new Map<string, ReadonlySet<string>>(), new Set<string>()];
+  for (const [name, paths] of suites) {
+    const normPaths = paths.map((p) => normRel(root, p, realRoot));
+    staticReach.set(
+      name,
+      new Set(normPaths.flatMap((p) => [...within(realRoot, p, Number.POSITIVE_INFINITY)])),
+    );
+    if (suiteSpawns(realRoot, normPaths)) spawners.add(name);
+  }
+  return { staticReach, spawners };
+}
+
+export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
   const done = new Map(jobs.map(({ out }) => [out, new Set(resultsOf(out).map(({ id }) => id))]));
   const held = [...done.values()].reduce((sum, ids) => sum + ids.size, 0);
   const tasks = jobs.flatMap((job) => {
@@ -567,22 +465,29 @@ export async function runMutants(
       .map((mutant) => ({ mutant, job }));
   });
   if (tasks.length === 0) return { read: 0, held, unrun: 0 };
+  const activeJobs = [...new Set(tasks.map(({ job }) => job))];
   const { places, workers } = workersFor(root, settings);
   const realRoot = realpathSync(root);
-  const normFile = (file: string) => {
-    const abs = resolve(root, file);
-    return relative(realRoot, existsSync(abs) ? realpathSync(abs) : abs).replaceAll("\\", "/");
-  };
-  const originals = new Map(jobs.map(({ file }) => [file, readFileSync(join(root, file), "utf8")]));
-  const suites = new Map(jobs.flatMap((job) => Object.entries(job.suites)));
+  const originals = new Map(activeJobs.map(({ file }) => [file, readFileSync(join(root, file), "utf8")]));
+  const suites = new Map(activeJobs.flatMap((job) => Object.entries(job.suites)));
+  const timings = timingsOf(realRoot);
+  const { staticReach, spawners } = indexActiveSuites(root, realRoot, suites);
   const took = new Map<Place, ReadonlyMap<string, number | null>>();
-  const coverage = new Map<string, ReadonlyMap<string, ReadonlySet<number>>>();
+  const coverage = new Map<Place, Map<string, ReadonlyMap<string, ReadonlySet<number>>>>();
   const yields = new Map<string, { readonly runs: number; readonly kills: number }>();
   let read = 0;
   const { unrun, refused } = await spread(places, tasks, {
     qualify: async ({ place }) => {
-      const seats = workers.filter((w) => w.place === place);
-      const { times, failed, unavailable } = await baseline(seats, suites, settings.seconds, coverage);
+      const placeCov = new Map<string, ReadonlyMap<string, ReadonlySet<number>>>();
+      coverage.set(place, placeCov);
+      const { times, failed, unavailable } = await baseline({
+        seats: workers.filter((w) => w.place === place),
+        suites,
+        seconds: settings.seconds,
+        timings,
+        spawners,
+        coverage: placeCov,
+      });
       took.set(place, times);
       if (unavailable !== null) return unavailable;
       if (failed.length === suites.size) return failed[0] ?? null;
@@ -599,31 +504,44 @@ export async function runMutants(
         Object.keys(job.suites).map((n) => [n, null]),
       );
       const yieldOf = (n: string) => yields.get(`${mutant.file}\0${n}`) ?? { runs: 0, kills: 0 };
+      const rank = (n: string) => (yieldOf(n).kills > 0 ? 0 : yieldOf(n).runs === 0 ? 1 : 2);
       const odds = (n: string) => {
         const { runs, kills } = yieldOf(n);
         return (kills + 0.1) / ((runs + 1) * Math.max(50, took.get(place)?.get(n) ?? 0));
       };
-      const rank = (n: string) => (yieldOf(n).kills > 0 ? 0 : yieldOf(n).runs === 0 ? 1 : 2);
       const order = Object.entries(job.suites).toSorted(([a], [b]) =>
         settings.stopAtKill ? rank(a) - rank(b) || (rank(a) === 0 ? odds(b) - odds(a) : 0) : 0,
       );
-      const norm = normFile(mutant.file);
+      const [norm, placeCov] = [
+        normRel(root, mutant.file, realRoot),
+        worker.away ? undefined : coverage.get(place),
+      ];
       const runnable: RunnableSuite[] = [];
       for (const [name, paths] of order) {
         const ms = took.get(place)?.get(name) ?? null;
         if (ms === null) continue;
-        if (coverage.get(name)?.get(norm)?.has(mutant.line) === true) killed[name] = false;
-        else runnable.push({ name, paths, ms });
+        if (
+          !spawners.has(name) &&
+          staticReach.get(name)?.has(norm) === true &&
+          placeCov?.get(name)?.get(norm)?.has(mutant.line) === true
+        ) {
+          killed[name] = false;
+        } else {
+          runnable.push({ name, paths, ms });
+        }
       }
-      const killers = runnable.filter(({ name }) => rank(name) === 0).length;
-      const probeCount = Math.min(runnable.length, Math.max(PROBE_LIMIT, killers));
+      const probeCount = Math.min(
+        runnable.length,
+        Math.max(PROBE_LIMIT, runnable.filter(({ name }) => rank(name) === 0).length),
+      );
       try {
-        const status = await runSuiteList(
-          { worker, file: mutant.file, killed, yields, settings },
-          runnable,
-          probeCount,
-        );
-        if (status === "elsewhere") {
+        if (
+          (await runSuiteList(
+            { worker, file: mutant.file, killed, yields, settings },
+            runnable,
+            probeCount,
+          )) === "elsewhere"
+        ) {
           console.error(`${place.remote ?? "here"} gave no verdict, so takes no more mutants`);
           return "elsewhere";
         }
@@ -648,50 +566,44 @@ function report(args: CommandArgs, results: readonly string[]): number {
     new Map<string, string[]>(),
     new Map<string, Set<string>>(),
   ];
-  const sourceOf = (file: string) => {
-    if (!sources.has(file)) sources.set(file, existsSync(file) ? readFileSync(file, "utf8").split("\n") : []);
-    return sources.get(file) ?? [];
+  const sourceOf = (f: string) => {
+    if (!sources.has(f)) sources.set(f, existsSync(f) ? readFileSync(f, "utf8").split("\n") : []);
+    return sources.get(f) ?? [];
   };
   const ledger = linesOf(LEDGER);
-  const answered = answeredBy(ledger.join("\n"), (file, line) => sourceOf(file)[line - 1] ?? "");
+  const answered = answeredBy(ledger.join("\n"), (f, l) => sourceOf(f)[l - 1] ?? "");
   const current = ({ file, id }: Result) => {
-    if (!ids.has(file)) {
-      ids.set(file, new Set(existsSync(file) ? mutantsOf(".", file).map((one) => one.id) : []));
-    }
+    if (!ids.has(file)) ids.set(file, new Set(existsSync(file) ? mutantsOf(".", file).map((m) => m.id) : []));
     return ids.get(file)?.has(id) === true;
   };
   const classify =
     old === null
-      ? (row: Result) =>
-          verdictOf(row) === "killed"
+      ? (r: Result) =>
+          verdictOf(r) === "killed"
             ? "killed"
-            : current(row)
-              ? answered(row)
+            : current(r)
+              ? answered(r)
                 ? "answered"
-                : verdictOf(row)
+                : verdictOf(r)
               : "unread"
       : ({ killed }: Result) => {
-          const others = new Set(
-            Object.entries(killed).flatMap(([name, kill]) => (name === old ? [] : [kill])),
-          );
+          const others = new Set(Object.entries(killed).flatMap(([n, k]) => (n === old ? [] : [k])));
           const kept = others.has(true);
-          if (!kept && (killed[old] === null || killed[old] === undefined || others.has(null)))
-            return "unread";
-          return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
+          return !kept && (killed[old] === null || killed[old] === undefined || others.has(null))
+            ? "unread"
+            : `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
         };
-  const unanswered = rows.filter((row) =>
-    [old === null ? "survived" : "O-", "unread"].includes(classify(row)),
-  );
-  const stale = ledger.slice(1).filter((row) => {
-    const [file = "", , source = ""] = row.split("\t");
-    return !sourceOf(file).some((line) => line.trim() === source);
+  const unanswered = rows.filter((r) => [old === null ? "survived" : "O-", "unread"].includes(classify(r)));
+  const stale = ledger.slice(1).filter((r) => {
+    const [f = "", , src = ""] = r.split("\t");
+    return !sourceOf(f).some((l) => l.trim() === src);
   });
-  for (const row of stale) {
-    console.error(`ledger row matches no line of its file: ${row.split("\t").slice(0, 3).join("  ")}`);
+  for (const r of stale) {
+    console.error(`ledger row matches no line of its file: ${r.split("\t").slice(0, 3).join("  ")}`);
   }
   const before = args.value("before");
-  const found = before === null ? 0 : resultsOf(before).filter((row) => verdictOf(row) !== "killed").length;
-  const answers = rows.filter((row) => classify(row) === "answered").length;
+  const found = before === null ? 0 : resultsOf(before).filter((r) => verdictOf(r) !== "killed").length;
+  const answers = rows.filter((r) => classify(r) === "answered").length;
   const overAnswered = before !== null && answers > found * ANSWERED_SHARE;
   if (overAnswered) {
     console.error(
@@ -700,45 +612,93 @@ function report(args: CommandArgs, results: readonly string[]): number {
   }
   const open = Number(unanswered.length + stale.length > 0 || overAnswered);
   if (args.flag("survivors")) {
-    for (const row of unanswered) console.log(row.id);
+    for (const r of unanswered) console.log(r.id);
     return open;
   }
   if (args.flag("clusters")) {
-    const totals = new Map([...Map.groupBy(rows, (row) => row.file)].map(([f, g]) => [f, g.length] as const));
-    const list = survivorClusters(
-      ".",
-      unanswered.filter((row) => classify(row) !== "unread"),
-      totals,
-    );
+    const totals = new Map([...Map.groupBy(rows, (r) => r.file)].map(([f, g]) => [f, g.length] as const));
     console.log("file  function  survived  route");
-    for (const c of list) {
+    for (const c of survivorClusters(
+      ".",
+      unanswered.filter((r) => classify(r) !== "unread"),
+      totals,
+    )) {
       console.log(
         `${c.file}  ${c.fn}:${String(c.declLine)}  ${String(c.survived)}  ${c.commitR ? "commit-r" : "widen"}`,
       );
     }
     return open;
   }
-  const columns =
+  const cols =
     old === null ? ["killed", "answered", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
-  console.log(["file", ...columns].join("  "));
-  for (const [file, group] of Map.groupBy(rows, (row) => row.file)) {
-    console.log(
-      [file, ...columns.map((k) => String(group.filter((r) => classify(r) === k).length))].join("  "),
-    );
+  console.log(["file", ...cols].join("  "));
+  for (const [f, g] of Map.groupBy(rows, (r) => r.file)) {
+    console.log([f, ...cols.map((k) => String(g.filter((r) => classify(r) === k).length))].join("  "));
   }
   return open;
 }
 
+const USAGE = [
+  "usage: mutate.ts list <worktree> <file>...",
+  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json> [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
+  "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
+].join("\n");
+
+async function runCli(args: CommandArgs): Promise<number | undefined> {
+  const [sub = "", first = "", ...rest] = args.positionals;
+  if (sub === "report") return report(args, [first, ...rest]);
+  if (rest.length === 0) return args.die(USAGE);
+  if (sub === "list") {
+    for (const file of rest) console.log(`${file}\t${String(mutantsOf(first, file).length)}`);
+    return;
+  }
+  if (sub !== "run") return args.die(USAGE);
+  const out = args.required("out");
+  const suites = parseJsonAs<Record<string, string[]>>(readFileSync(args.required("suites"), "utf8"));
+  const only = args.value("only");
+  const ids = only === null ? undefined : new Set(linesOf(only));
+  const deadline = args.time("until") ?? Number.POSITIVE_INFINITY;
+  const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
+  const [jobs, local, seconds] = [
+    args.int("jobs") ?? undefined,
+    args.int("local") ?? undefined,
+    args.int("timeout") ?? 300,
+  ];
+  if (jobs !== undefined && jobs <= 0) args.die(`--jobs must be positive: ${String(jobs)}`);
+  if (local !== undefined && local < 0) args.die(`--local must be non-negative: ${String(local)}`);
+  if (seconds <= 0) args.die(`--timeout must be positive: ${String(seconds)}`);
+  let ran: Awaited<ReturnType<typeof runMutants>>;
+  try {
+    ran = await runMutants(
+      first,
+      rest.map((file) => ({ file, out, suites, ...keyIfDefined("ids", ids) })),
+      {
+        fleet: args.flag("fleet"),
+        jobs,
+        local,
+        stopAtKill: args.flag("stop-at-kill"),
+        seconds,
+        deadline,
+        clones: args.value("clones") ?? out,
+        ...keysIf(exclude.size > 0, () => ({ exclude })),
+      },
+    );
+  } catch (error) {
+    return args.die(errorMessage(error));
+  }
+  console.log(`${String(ran.read)} mutants run, ${String(ran.held)} held before`);
+  if (ran.unrun > 0) {
+    const why =
+      Date.now() >= deadline ? ` at ${new Date(deadline).toISOString()}` : ", since no place gave a verdict";
+    args.die(`${String(ran.unrun)} mutants left unrun${why}; run again`);
+  }
+}
+
 if (import.meta.main) {
-  const usage = [
-    "usage: mutate.ts list <worktree> <file>...",
-    "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json> [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
-    "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
-  ].join("\n");
   await runCommand(
     {
       name: "mutate",
-      usage,
+      usage: USAGE,
       options: {
         out: "text",
         suites: "text",
@@ -758,54 +718,6 @@ if (import.meta.main) {
       },
       positionals: [2, Number.POSITIVE_INFINITY],
     },
-    async (args: CommandArgs) => {
-      const [sub = "", first = "", ...rest] = args.positionals;
-      if (sub === "report") return report(args, [first, ...rest]);
-      if (rest.length === 0) return args.die(usage);
-      if (sub === "list") {
-        for (const file of rest) console.log(`${file}\t${String(mutantsOf(first, file).length)}`);
-        return;
-      }
-      if (sub !== "run") return args.die(usage);
-      const out = args.required("out");
-      const suites = parseJsonAs<Record<string, string[]>>(readFileSync(args.required("suites"), "utf8"));
-      const only = args.value("only");
-      const ids = only === null ? undefined : new Set(linesOf(only));
-      const deadline = args.time("until") ?? Number.POSITIVE_INFINITY;
-      const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
-      const jobs = args.int("jobs") ?? undefined;
-      if (jobs !== undefined && jobs <= 0) args.die(`--jobs must be positive: ${String(jobs)}`);
-      const local = args.int("local") ?? undefined;
-      if (local !== undefined && local < 0) args.die(`--local must be non-negative: ${String(local)}`);
-      const seconds = args.int("timeout") ?? 300;
-      if (seconds <= 0) args.die(`--timeout must be positive: ${String(seconds)}`);
-      let ran: Awaited<ReturnType<typeof runMutants>>;
-      try {
-        ran = await runMutants(
-          first,
-          rest.map((file) => ({ file, out, suites, ...keyIfDefined("ids", ids) })),
-          {
-            fleet: args.flag("fleet"),
-            jobs,
-            local,
-            stopAtKill: args.flag("stop-at-kill"),
-            seconds,
-            deadline,
-            clones: args.value("clones") ?? out,
-            ...keysIf(exclude.size > 0, () => ({ exclude })),
-          },
-        );
-      } catch (error) {
-        return args.die(errorMessage(error));
-      }
-      console.log(`${String(ran.read)} mutants run, ${String(ran.held)} held before`);
-      if (ran.unrun > 0) {
-        const why =
-          Date.now() >= deadline
-            ? ` at ${new Date(deadline).toISOString()}`
-            : ", since no place gave a verdict";
-        args.die(`${String(ran.unrun)} mutants left unrun${why}; run again`);
-      }
-    },
+    runCli,
   );
 }

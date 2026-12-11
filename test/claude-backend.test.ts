@@ -6,12 +6,12 @@ import {
   CLAUDE_COMPACTED,
   claudeCompactionMode,
   claudeLedger,
+  type ClaudeOptions,
   claudeProvider,
   claudeSpendNow,
   servedByClaude,
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
-import type { ClaudeOptions } from "../src/agent/backends/claude.ts";
 import { CLAUDE_PROJECT_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { runAgent } from "../src/agent/session.ts";
 import type { Spent } from "../src/kernel/meter.ts";
@@ -26,8 +26,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
-import { asRecord, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";

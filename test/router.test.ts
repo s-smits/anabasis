@@ -504,7 +504,7 @@ describe.concurrent("the router on the command line", () => {
     writeFileSync(receipt, '{"commit":"oldcommit"}');
     expect((await install()).status).toBe(0);
     expect(files()).toEqual(after);
-    const named = /"commit":\s*"(?<part>[^"]*)"/u.exec(readFileSync(receipt, "utf8"))?.[1] ?? "";
+    const named = /"commit":\s*"([^"]*)"/u.exec(readFileSync(receipt, "utf8"))?.[1] ?? "";
     expect(named.startsWith(gitMaybe(ROUTER, "rev-parse", "HEAD") ?? "no head")).toBe(true);
   });
 });

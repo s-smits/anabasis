@@ -3,7 +3,7 @@ import { readFileSync } from "../src/meta/filesystem.ts";
 import { drafting } from "../src/examiner/draft.ts";
 import { DIFFICULTY_SCALE, FIELDS, GRADES, REACH } from "../src/examiner/difficulty.ts";
 import { systemPrompt } from "../src/examiner/prompt.ts";
-import { GAP_FLOOR } from "../src/kernel/compare.ts";
+import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 
 const DRAFTING = drafting(
   {
@@ -43,7 +43,7 @@ describe("the Examiner's ladder", () => {
   });
 
   it("tells a drafting session the floor two valid answers are compared at, and the export that measures them", () => {
-    expect(DRAFTING).toContain(`${String(GAP_FLOOR * 100)}%`);
+    expect(DRAFTING).toContain(`${String(TIE_TOLERANCE * 100)}%`);
     expect(DRAFTING).toContain("`objective`");
     expect(systemPrompt()).toContain("of the larger measure");
     expect(systemPrompt({ direction: "higher", scale: "unit" })).toContain("on the [0, 1] scale");

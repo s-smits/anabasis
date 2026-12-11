@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { CommandFailure, runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, repoRoot } from "#src/meta/git.ts";
 import { join } from "#src/meta/path.ts";

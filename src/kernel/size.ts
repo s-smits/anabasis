@@ -1,5 +1,5 @@
 import { plural } from "../meta/text.ts";
-import { isSignificant, minSweep } from "./compare.ts";
+import { isSignificant, minUnanimousTasks } from "./compare.ts";
 
 interface Result {
   readonly wins: number;
@@ -13,7 +13,7 @@ export const MIN_POWERED_TASKS = 15;
 const COMPARISON_MARGIN = 2;
 const RESULTS_SHOWN = 3;
 
-export const comparisonFloor = (level: number): number => minSweep(level) + COMPARISON_MARGIN;
+export const comparisonFloor = (level: number): number => minUnanimousTasks(level) + COMPARISON_MARGIN;
 
 export const poweredFloor = (level: number, target: number): number =>
   Math.max(comparisonFloor(level), Math.min(target, MIN_POWERED_TASKS));
@@ -21,15 +21,15 @@ export const poweredFloor = (level: number, target: number): number =>
 export const isUnderpoweredPool = (tasks: number, target?: number): boolean =>
   tasks > 0 && tasks < MIN_POWERED_TASKS && (target === undefined || tasks < target);
 
-export function howOftenValid(valid: readonly boolean[]): "every" | "some" | "none" {
-  return valid.every(Boolean) ? "every" : valid.includes(true) ? "some" : "none";
+export function validityConsistency(valid: readonly boolean[]): "all" | "partial" | "none" {
+  return valid.every(Boolean) ? "all" : valid.includes(true) ? "partial" : "none";
 }
 
 function equalMargins(wins: number, losses: number): number[] {
   return [...Array.from({ length: wins }, () => 1), ...Array.from({ length: losses }, () => -1)];
 }
 
-export function smallestSteps(tasks: number, level: number): Result[] {
+export function minSignificantTallies(tasks: number, level: number): Result[] {
   const results: Result[] = [];
   let [wins, losses] = [1, 0];
   for (let total = 1; total <= tasks; total += 1) {
@@ -42,11 +42,11 @@ export function smallestSteps(tasks: number, level: number): Result[] {
 }
 
 export function sizeLines(tasks: number, level: number): string[] {
-  const results = smallestSteps(tasks, level);
+  const results = minSignificantTallies(tasks, level);
   const scored = `${tasks === 0 ? "no held-out task" : plural(tasks, "held-out task")} can be scored`;
   if (results.length === 0) {
     return [
-      `${scored}, and at --level ${String(level)} a step takes ${String(minSweep(level))}, all won: this comparison cannot read a step`,
+      `${scored}; at alpha = ${String(level)}, significance requires at least ${String(minUnanimousTasks(level))} unanimous wins, so this comparison cannot reach significance`,
     ];
   }
   const said = results
@@ -54,6 +54,6 @@ export function sizeLines(tasks: number, level: number): string[] {
     .map(({ wins, losses }) => `${String(wins)}-${String(losses)}`)
     .join(", ");
   return [
-    `${scored}; at --level ${String(level)} the smallest results that read a step at equal margins are ${said}, each task won or lost by as many pairs`,
+    `${scored}; at alpha = ${String(level)} with equal margins, significance requires at least ${said}`,
   ];
 }

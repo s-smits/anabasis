@@ -10,10 +10,10 @@ import {
   JUDGE_STEP,
   judgeIn,
   needsTieBreak,
+  type Paired,
   pointsOf,
   TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
-import type { Paired } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

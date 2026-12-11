@@ -1,20 +1,17 @@
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { short } from "#src/campaign/move.ts";
-import { ANSWERED, PAUSE, pendingSignals } from "#src/campaign/signal.ts";
+import { PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/signal.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
 import { COMPACTED_OPENING_CUE } from "#src/builder/tools.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { EventKind, LogEvent } from "#src/kernel/log.ts";
-import { costLine, roleOf, spansOf, spendOf, unionMs, waitsOf } from "#src/kernel/meter.ts";
-import type { Span } from "#src/kernel/meter.ts";
+import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from "#src/kernel/meter.ts";
 import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";
 import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/size.ts";
 import { deliverablesSummary } from "#src/kernel/solves.ts";
 import { degradations, isHighToolErrorRate, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import type { Call, Traced, Turn } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import type { Receipt } from "../runs/receipt.ts";
@@ -53,7 +50,7 @@ const MIN_SESSION_FAMILY_POOL = 6;
 const UNDERPOWERED_MIN_RUNS = 2;
 const UNDERPOWERED_DETECTABLE = 0.86;
 const RESIDUAL_PCT = 5;
-const RESIDUAL_RE = /\((?<part>[+-]\d+(?:\.\d+)?)%\)$/u;
+const RESIDUAL_RE = /\(([+-]\d+(?:\.\d+)?)%\)$/u;
 const DEADLINE_BOUND_SHARE = 0.95;
 const LOAD_MOVED = 2;
 const LOAD_WORTH_A_LINE = 4;
@@ -74,7 +71,7 @@ export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[]
   const words = log.events.filter(({ kind }) => kind === "campaign.word");
   const saidWord = ({ data }: LogEvent) =>
     data.word === PAUSE && isString(data.why) ? `${PAUSE} (${data.why})` : text(data.word);
-  const owed = words.filter(({ data }) => ANSWERED.some((w) => w === data.word)).length;
+  const owed = words.filter(({ data }) => SIGNAL_KINDS.some((w) => w === data.word)).length;
   const drafted = log.of("exam.drafted");
   const draftSessions = log.of("draft.finished").map((d) => {
     const status = asRecord(d.measurement)?.status;

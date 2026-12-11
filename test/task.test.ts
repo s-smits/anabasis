@@ -7,11 +7,11 @@ import {
   INLINE_INPUT_BYTES,
   opened,
   packageGate,
+  type TaskPackage,
   taskSets,
   taskStates,
   taskVersion,
 } from "../src/kernel/task.ts";
-import type { TaskPackage } from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";

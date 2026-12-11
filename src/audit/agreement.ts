@@ -1,8 +1,6 @@
-import { eventsOf } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { labelsIn, normalizeRuling } from "../kernel/solves.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import type { Ruling } from "./auditor.ts";
 
 export const RULINGS = ["solver-fail", "check-defect", "unclear"] as const;

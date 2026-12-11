@@ -1,16 +1,15 @@
 // no fix
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree } from "@oxlint/plugins";
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 import { isRepresentationOwner } from "../shared.ts";
 import {
   classifyUnsafeDictionary,
   classifyUnsafeDictionaryValue,
   createTypeEnvironment,
+  type TypeEnvironment,
   typeReferenceName,
   visibleTypeAlias,
 } from "../types.ts";
-import type { TypeEnvironment } from "../types.ts";
 
 const DICTIONARY_TYPE_KINDS = new Set([
   "TSTypeReference",

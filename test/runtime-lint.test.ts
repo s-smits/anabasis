@@ -3,8 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { join, resolve } from "../src/meta/path.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
-import { optionalFinding, strictByConfig, tsgolintPath } from "../tools/runtime/lint.ts";
-import type { Diagnostic } from "../tools/runtime/lint.ts";
+import { type Diagnostic, optionalFinding, strictByConfig, tsgolintPath } from "../tools/runtime/lint.ts";
 import { spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 
 describe("runtime lint configuration", () => {
@@ -72,7 +71,7 @@ export function complete(value: "ok" | "failed"): void {
       expect(result.error).toBeNull();
       expect(result.status).toBe(1);
       const expected = text.split("\n").flatMap((line, index) => {
-        const marked = /\/\/ REPORT (?<rest>.+)$/u.exec(line)?.[1];
+        const marked = /\/\/ REPORT (.+)$/u.exec(line)?.[1];
         return marked === undefined
           ? []
           : marked
@@ -82,7 +81,7 @@ export function complete(value: "ok" | "failed"): void {
       });
       const actual = [
         ...result.stdout.matchAll(
-          /fixture\.ts:(?<num>\d+):\d+:.*\[(?:Error|Warning)\/(?:typescript|eslint)\((?<part>[^)]+)\)\]/gu,
+          /fixture\.ts:(\d+):\d+:.*\[(?:Error|Warning)\/(?:typescript|eslint)\(([^)]+)\)\]/gu,
         ),
       ].map(([, line, rule]) => `${line}:${rule}`);
       expect(actual.toSorted()).toEqual(expected.toSorted());

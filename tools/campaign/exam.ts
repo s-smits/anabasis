@@ -1,12 +1,8 @@
 import { refuseNamingHome } from "#src/builder/store.ts";
-import { checkRuleIds, draftOf } from "#src/examiner/draft.ts";
-import type { Draft } from "#src/examiner/draft.ts";
-import { readChecker } from "#src/kernel/acceptance.ts";
-import type { Control, ToolAvailability } from "#src/kernel/acceptance.ts";
-import { textFiles } from "#src/kernel/answer-files.ts";
-import type { ControlFile } from "#src/kernel/answer-files.ts";
-import { contractHash, objectiveLine } from "#src/kernel/contract.ts";
-import type { Contract, Objective } from "#src/kernel/contract.ts";
+import { checkRuleIds, type Draft, draftOf, isPythonEvaluator } from "#src/examiner/draft.ts";
+import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
+import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
+import { type Contract, contractHash, type Objective, objectiveLine } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TaskPackage } from "#src/kernel/task.ts";
 import {
@@ -17,13 +13,14 @@ import {
   openVerifier,
   readBrief,
   resolveVerifierTool,
+  type Task,
 } from "#src/kernel/verify.ts";
-import type { Task } from "#src/kernel/verify.ts";
 import {
   BRIEF_FILE,
   CHECK_BRIEF,
   CONTROLS_FILE,
   EVALUATOR_FILE,
+  EVALUATOR_PY_FILE,
   TASKS_FILE,
   TOOL_TREE_DIR,
 } from "#src/meta/bundle-layout.ts";
@@ -45,8 +42,7 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
-import { publicResource } from "#src/tools/answer.ts";
-import type { PublicResource } from "#src/tools/answer.ts";
+import { publicResource, type PublicResource } from "#src/tools/answer.ts";
 
 interface Staged {
   readonly bundle: string;
@@ -128,8 +124,8 @@ export function packControls(bundle: string): Control[] {
   ];
 }
 
-export const contractOf = (brief: PackBrief, answerFormat: JsonValue): Contract => ({
-  answerFormat,
+export const contractOf = (brief: PackBrief, answerFormat: JsonValue | undefined): Contract => ({
+  ...keyIfDefined("answerFormat", answerFormat),
   conventions: brief.conventions ?? "",
   rules: brief.ruleDecisions.filter((rule) => rule.visibility === "public"),
   scope: brief.scope ?? brief.domain,
@@ -308,7 +304,8 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
   }
-  writeFileSync(join(model, EVALUATOR_FILE), draft.evaluator);
+  const evaluatorName = isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
+  writeFileSync(join(model, evaluatorName), draft.evaluator);
   checkProgram(bundle, checks);
   return { bundle, checks };
 }

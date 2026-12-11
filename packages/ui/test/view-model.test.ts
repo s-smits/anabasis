@@ -6,8 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
 import type { ComparisonBar, Outcomes, Promotion, SpendPoint } from "../src/models.ts";
-import { changedRoute, PANES, routeOf, searchOf } from "../src/route.ts";
-import type { Route, RouteChange } from "../src/route.ts";
+import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
   carriedText,
   comparisonSlots,
@@ -16,6 +15,8 @@ import {
   efficiencyRows,
   headroomRows,
   leftOutText,
+  moveTitle,
+  outcomeLabel,
   outcomeTotals,
   promotionSpendMarks,
   pText,
@@ -444,5 +445,35 @@ describe("what the Campaign pane reads off its comparisons", () => {
       ["notes/readme.txt", "Other"],
     ];
     for (const [path, expected] of cases) expect(partOf(path)).toBe(expected);
+  });
+
+  test("formats comparison outcomes and session titles cleanly", () => {
+    expect([
+      outcomeLabel("step"),
+      outcomeLabel("no-step"),
+      outcomeLabel("not-scored"),
+      outcomeLabel("check-defects"),
+      outcomeLabel("no-change"),
+      outcomeLabel(null),
+      outcomeLabel("custom"),
+    ]).toEqual([
+      "significant",
+      "inconclusive",
+      "unscorable",
+      "check defects",
+      "no change",
+      "no outcome",
+      "custom",
+    ]);
+    expect([
+      moveTitle("g-1", "comparison"),
+      moveTitle("r-1", "comparison"),
+      moveTitle("c-1", "comparison"),
+      moveTitle("b-1", "comparison"),
+      moveTitle("x-4", "examiner"),
+      moveTitle("d-2", "examiner"),
+      moveTitle("b-3", "builder"),
+      moveTitle("custom", "comparison"),
+    ]).toEqual(["Compare 1", "Repeat 1", "Control 1", "b-1", "Exam 4", "Draft 2", "Build 3", "custom"]);
   });
 });

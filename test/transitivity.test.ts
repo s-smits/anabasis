@@ -1,7 +1,6 @@
 import { expect, it } from "bun:test";
 import { compared, fixedIn, solvesUnder, wrongAsFailed } from "../src/campaign/comparison.ts";
-import { differenceOf } from "../src/kernel/compare.ts";
-import type { Paired } from "../src/kernel/compare.ts";
+import { differenceOf, type Paired } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
 import { capturedExecPath } from "../src/meta/process.ts";

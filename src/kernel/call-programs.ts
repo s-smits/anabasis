@@ -1,5 +1,4 @@
-import { asRecord, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 
 const SHELL_WORDS: ReadonlySet<string> = new Set([
   "if",
@@ -43,8 +42,7 @@ const INTERPRETER = /^(?:python[\d.]*|bun|node|deno|ruby|perl|Rscript|php|tsx)$/
 const PROGRAM_WORD = /^[\w./+@:-]+$/u;
 const NAME = /^(?!-)(?:[\w.@:-]*[A-Za-z_][\w.@:-]*|[\w.-]*[A-Za-z][\w.-]*\+\+)$/u;
 const ASSIGNMENT = /^\w+=/u;
-const HEREDOC =
-  /(?<!<)<<-?\s*(?<part>['"]?)(?<word>\w+)\1(?<part2>[^\n]*)(?:\n(?:[^\n]*\n)*?[ \t]*\2[ \t]*(?=\n|$)|[\s\S]*$)/gu;
+const HEREDOC = /(?<!<)<<-?\s*(['"]?)(\w+)\1([^\n]*)(?:\n(?:[^\n]*\n)*?[ \t]*\2[ \t]*(?=\n|$)|[\s\S]*$)/gu;
 const REDIRECTION = /^\d*(?:[<>]+|&>>?)&?/u;
 const FD_DUP = /&\d$/u;
 const INLINE_FLAG = /^-\w*c\w*$/u;

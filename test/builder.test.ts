@@ -7,23 +7,20 @@ import {
   createModels,
   fauxAssistantMessage,
   fauxProvider,
+  type FauxResponseStep,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
 import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
 import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
-import { PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
-import type { Bench } from "../src/builder/tools.ts";
+import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import type { Condition } from "../src/kernel/condition.ts";
+import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, read } from "../src/kernel/log.ts";
-import type { EventKind } from "../src/kernel/log.ts";
+import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { latestBuilt } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
@@ -43,8 +40,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isFunction, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { isFunction, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { keysIf } from "../src/meta/optional-key.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -459,7 +455,7 @@ describe.concurrent("a Builder session", () => {
     const built = await session(
       {
         ...s.request,
-        referee: async (solve) => {
+        auditor: async (solve) => {
           append(s.request.log, "referee.finding", { solve, ...earned });
           return earned;
         },
@@ -573,7 +569,7 @@ describe.concurrent("a Builder session", () => {
       opening.indexOf("Public rules of the domain:"),
     );
     expect(s.sent[0]).toContain(
-      `Harness ffffffff against harness ${s.digest.slice(0, 8)}, one comparison over 7 tasks: 1 won, 0 lost, 6 tied`,
+      `Candidate ffffffff against reference ${s.digest.slice(0, 8)} over 7 tasks: 1 won, 0 lost, 6 tied`,
     );
     expect(s.sent[0]).not.toContain(s.exam);
     expect(s.of(BUILD_FINISHED).at(-1)).toMatchObject({ session: "b-1", ended: "finished" });
@@ -821,7 +817,7 @@ describe.concurrent("a Builder session", () => {
         ],
         [{ outcome: "fail", kind: "rejected" }],
       );
-      const referee = async (solve: string): Promise<AuditFinding> => {
+      const auditor = async (solve: string): Promise<AuditFinding> => {
         if (ruling === "crashed") throw new Error(REASON);
         const finding: AuditFinding = {
           ruling: ruling === "absent" ? null : ruling,
@@ -834,7 +830,7 @@ describe.concurrent("a Builder session", () => {
         append(s.request.log, "referee.finding", { solve, ...finding });
         return finding;
       };
-      const built = await session(ruling === "absent" ? s.request : { ...s.request, referee }, s, s.walled);
+      const built = await session(ruling === "absent" ? s.request : { ...s.request, auditor }, s, s.walled);
       const calls = s.of(BUILD_CALL);
       expect(calls[0]?.text).toContain("t-2: rejection set aside. Solve s-3.");
       expect(calls[1]?.text).toContain("ending: rejection set aside");
@@ -1206,9 +1202,7 @@ describe.concurrent("a Builder session", () => {
       objective: { quantity, direction: "lower", measure: 30 },
     });
     await session(s.request, s, s.walled);
-    const results = [
-      ...(s.sent[3] ?? "").matchAll(/"toolName":"practice","content":(?<rest>.*?),"details"/gu),
-    ];
+    const results = [...(s.sent[3] ?? "").matchAll(/"toolName":"practice","content":(.*?),"details"/gu)];
     const last = results.at(-1)?.[1] ?? "";
     expect(last).toContain(
       "Under the reference harness, which is also the harness you started from: 1 of 2, the objective against the author's answer: level.",
@@ -1431,9 +1425,7 @@ describe.concurrent("a Builder session", () => {
         });
       }
       await session(s.request, s, s.walled);
-      return clockless(
-        /"toolName":"practice","content":(?<rest>.*?),"details"/u.exec(s.sent[2] ?? "")?.[1] ?? "",
-      );
+      return clockless(/"toolName":"practice","content":(.*?),"details"/u.exec(s.sent[2] ?? "")?.[1] ?? "");
     };
     expect(await told([["v1", 12]])).toContain(
       "Measured the objective (cost) against the author's answer on record: 50 to 90% worse.",
@@ -2068,7 +2060,7 @@ describe.concurrent("what crosses to the Builder", () => {
         ...s.request,
         limits: { ...s.request.limits, practiceSolves: 4 },
         tasks,
-        referee: async () => ({
+        auditor: async () => ({
           ruling: "solver-fail",
           check: kept.check,
           rule: "R1",
@@ -2105,8 +2097,8 @@ describe.concurrent("what crosses to the Builder", () => {
       [...s.sent, ...files.toSorted()]
         .join("\n")
         .replaceAll(s.scratch, "<scratch>")
-        .replaceAll(/"(?<kind>timestamp|durationMs)":\d+/gu, '"$1":0')
-        .replaceAll(/(?<kind>faux|tool):\d+:\w+/gu, "$1"),
+        .replaceAll(/"(timestamp|durationMs)":\d+/gu, '"$1":0')
+        .replaceAll(/(faux|tool):\d+:\w+/gu, "$1"),
     );
   }
 
@@ -2116,7 +2108,7 @@ describe.concurrent("what crosses to the Builder", () => {
     expect(one).toContain("- s-1, t-1, harness");
     expect(one).toContain("result: margin of s-3");
     expect(one).toContain(
-      "1 won, 0 lost, 1 tied, which reads no step. Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
+      "1 won, 0 lost, 1 tied (inconclusive). Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
     );
     expect(one).toContain("You have not called finish");
     expect(one).toContain("practice/t-1.json");
@@ -2482,6 +2474,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           "offline-fetch",
           String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nexit 0\n`,
         ),
+        install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
         call("bash", {
           command:
             'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py"',
@@ -2532,13 +2525,13 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
     expect(checked?.text).toContain(
-      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), bad-interp (unpractised), hello 0/1, late (unpractised), offline-fetch (unpractised).\n",
+      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), bad-interp (unpractised), hello 0/1, late (unpractised), offline-fetch (unpractised), silent-127 (unpractised).\n",
     );
     expect(checked?.text).toContain(
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
     );
     expect(checked?.text).toContain(
-      "bin/offline-fetch: error: No solution found when resolving --with dependencies",
+      "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-127: exit 127.",
     );
     expect(checked?.text).not.toContain("Names a practice task id");
     expect(checked?.text).not.toContain("Unused Python modules");

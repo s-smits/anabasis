@@ -3,8 +3,7 @@ import { taskHistory } from "../src/examiner/record.ts";
 import { reviewInventoryLine, reviewsOf } from "../src/examiner/reviews.ts";
 import { writing } from "../src/examiner/write.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
-import { append } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -602,7 +601,7 @@ describe("Examiner review projection (read_reviews)", () => {
       .join("\n\n");
     expect(out.indexOf("[finding] c-1")).toBeLessThan(out.indexOf("[draft] d-1"));
     const told = taskHistory(log.events, [{ taskId: "t-1", family: "fixture" }]);
-    expect(told.stood).toContain("Comparison stopped on check defects.");
+    expect(told.latestComparison).toContain("Comparison stopped on check defects.");
     expect(told.reviews).toBe(
       "Reported reviews in reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.",
     );

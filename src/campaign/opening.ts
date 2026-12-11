@@ -1,12 +1,9 @@
-import { CALL_KINDS, eventsOf, read } from "../kernel/log.ts";
-import type { EventKind, LogEvent } from "../kernel/log.ts";
-import { patienceOf } from "../kernel/reports.ts";
-import type { Cap } from "../kernel/reports.ts";
+import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
-import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import type { Plan } from "./state.ts";
 
 export interface AgentConfig {
@@ -21,6 +18,7 @@ export interface Opening {
   readonly attended: boolean;
   readonly judged: boolean;
   readonly prompt: string | null;
+  readonly seedDir?: string | undefined;
   readonly solver: AgentConfig | null;
   readonly terms: Terms;
 }
@@ -84,7 +82,7 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
       isNumber(budget?.dollars) && isNumber(budget.reserve)
         ? { dollars: budget.dollars, reserve: budget.reserve }
         : null,
-    patience: patienceOf(events),
+    patience: maxStalledRoundsOf(events),
     seats: {
       builder: roleConfig("builder"),
       examiner: roleConfig("examiner"),
@@ -93,6 +91,7 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
     attended: data.attended === true,
     judged: data.judged === true,
     prompt: asString(data.prompt),
+    ...(isString(data.seedDir) ? { seedDir: data.seedDir } : {}),
     solver: agentConfig(asRecord(data.solver)),
     terms: Object.fromEntries(
       TERMS.flatMap((term) => {
@@ -121,7 +120,7 @@ export function planOf(
   const autoAuthor = opening?.attended === true ? [] : unadmitted(events, undefined, "author");
   const autoJudge = opening?.judged === true ? unadmitted(events, undefined, "judge") : [];
   return {
-    patience: patienceOf(events),
+    patience: maxStalledRoundsOf(events),
     unprepared: beside.unprepared,
     wanted: {
       target: isNumber(named) ? named : (beside.target ?? SIZE.tasks),

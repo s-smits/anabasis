@@ -16,9 +16,9 @@ import {
   launchBrowser,
   openPage,
   PHONE,
+  type Served,
   serveFixture,
 } from "./browser.ts";
-import type { Served } from "./browser.ts";
 import { answersOver, MARKERS } from "./fixture-campaign.ts";
 
 let served: Served;

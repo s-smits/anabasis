@@ -172,6 +172,8 @@ describe("scheduler decision boundaries", () => {
       ev("exam.drafted", { session: "d-2" }),
     ];
     expect(unaudited(draftedLog)).toBeNull();
+    expect(unaudited([...draftedLog, ev("referee.draft", { session: "d-2", verdict: "sound" })])).toBeNull();
+    expect(unaudited([...draftedLog, ev("referee.draft", { session: "d-1", error: "other" })])).toBeNull();
     expect(unaudited([...draftedLog, ev("referee.draft", { session: "d-2", error: "new error" })])).toBe(
       "new error",
     );

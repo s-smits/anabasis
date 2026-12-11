@@ -1,11 +1,8 @@
 import { expect, it } from "bun:test";
-import { loadTree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
-import type { Tree } from "#skills/promotion-tuner/scripts/panel.ts";
-import { paired, selfTerms } from "#skills/promotion-tuner/scripts/record.ts";
-import type { Task } from "#skills/promotion-tuner/scripts/record.ts";
+import { loadTree, type Tree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
+import { paired, selfTerms, type Task } from "#skills/promotion-tuner/scripts/record.ts";
 import { campaignLines, emptyTotals, epochLines } from "#skills/promotion-tuner/scripts/replay.ts";
-import { scored } from "../src/kernel/compare.ts";
-import type { Paired } from "../src/kernel/compare.ts";
+import { type Paired, scored } from "../src/kernel/compare.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -163,7 +160,7 @@ it("uses a candidate tree's own stepOf without requiring a isSignificant export"
       writeFileSync(
         join(tree, "src", "kernel", "compare.ts"),
         `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-          "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
+          "export const { wilcoxonP, splitMirroredAA, pointsOf } = real;\n" +
           `export const stepOf = ${rule};\n`,
       );
       execTextSync("git", ["-C", tree, "init", "-q"]);
@@ -203,7 +200,8 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
     writeFileSync(
       join(tree, "src", "kernel", "compare.ts"),
       `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-        "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
+        "export const { wilcoxonP, pointsOf } = real;\n" +
+        "export const pairsOf = (events, versions, sides, solves) => real.splitMirroredAA(events, versions, { ...sides, harness: sides.old }, solves);\n" +
         "export const readsStep = real.isSignificant;\n",
     );
     execTextSync("git", ["-C", tree, "init", "-q"]);

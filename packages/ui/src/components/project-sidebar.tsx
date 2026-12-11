@@ -12,14 +12,14 @@ import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
 import type { CampaignRow } from "../models.ts";
 import type { Pane } from "../route.ts";
-import { tallyText } from "../views/campaign-data.ts";
+import { outcomeLabel, tallyText } from "../views/campaign-data.ts";
 import { standing } from "../views/format.ts";
 import { AnabasisMark, AnabasisWordmark } from "./brand.tsx";
 import { Picker } from "./picker.tsx";
 
 const NAV: readonly { readonly id: Pane; readonly label: string; readonly icon: typeof Activity }[] = [
   { id: "campaign", label: "Campaign", icon: Activity },
-  { id: "moves", label: "Moves", icon: ListOrdered },
+  { id: "moves", label: "Timeline", icon: ListOrdered },
   { id: "tasks", label: "Tasks", icon: ListChecks },
   { id: "log", label: "Log", icon: FileJson },
 ];
@@ -47,7 +47,8 @@ function groupsOf(campaigns: readonly CampaignRow[], now: number) {
       label: project,
       options: ordered.map((row) => {
         const last = row.lastReading;
-        const reading = last === null ? null : `${last.id} ${last.reading} ${tallyText(last.tally)}`;
+        const reading =
+          last === null ? null : `${last.id} ${outcomeLabel(last.reading)} ${tallyText(last.tally)}`;
         const notes = [reading, (repeated[row.name] ?? 0) > 1 ? row.tree : null].filter(
           (note) => note !== null,
         );

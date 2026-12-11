@@ -57,8 +57,8 @@ export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly Ru
   ],
   "no-unused-reexport": [
     {
-      before: 'export { evalHeadroom } from "./room.ts";',
-      after: 'import { evalHeadroom } from "./room.ts";',
+      before: 'export { headroomStatus } from "./room.ts";',
+      after: 'import { headroomStatus } from "./room.ts";',
     },
   ],
   "no-superseded-schema-tag": [
@@ -113,18 +113,17 @@ const ROOT_FILES = [
 ];
 const CODE_PATH = /\.(?:ts|tsx|mts|mjs|js|cjs)$/u;
 const DECLARATION_FILE = /\.d\.m?ts$/u;
-const SCHEMA_TAG = /["'](?<part>[a-z][a-z0-9-]*)\/v(?<num>\d+)["']/gu;
-const RELATIVE = /["'](?<part>\.\.?\/[^"'\s]*)["']/gu;
+const SCHEMA_TAG = /["']([a-z][a-z0-9-]*)\/v(\d+)["']/gu;
+const RELATIVE = /["'](\.\.?\/[^"'\s]*)["']/gu;
 const SPELLED_PATH = /[\w./-]*[\w-]\.(?:ts|tsx|mts|mjs|js|cjs)(?!\w)/gu;
-const REF_PATH =
-  /(?<![\w./#@:$-])(?<part>(?:src|tools|test|packages|docs|vendor|studies|\.claude)\/[\w./@+-]*)/gu;
-const SPAN = /`(?<part>[^`\n]+)`/gu;
-const CODE_SPAN = /(?<part>`+)(?:(?!\1)[^`\n])*\1/gu;
-const MD_LINK = /\[[^\]]*\]\((?<part>[^)\s#?]+)(?:[?#][^)\s]*)?(?:\s+"[^"]*")?\)/gu;
+const REF_PATH = /(?<![\w./#@:$-])((?:src|tools|test|packages|docs|vendor|studies|\.claude)\/[\w./@+-]*)/gu;
+const SPAN = /`([^`\n]+)`/gu;
+const CODE_SPAN = /(`+)(?:(?!\1)[^`\n])*\1/gu;
+const MD_LINK = /\[[^\]]*\]\(([^)\s#?]+)(?:[?#][^)\s]*)?(?:\s+"[^"]*")?\)/gu;
 const EXTERNAL_URI = /^(?:[a-z][a-z0-9+.-]*:|#)/iu;
 const FILE_LIKE = /\/|\.[a-z0-9]{1,8}$/iu;
 const LINK_PLACEHOLDER = /[<*{[$…]/u;
-const FENCE = /^ {0,3}(?<kind>`{3,}|~{3,})(?<rest>.*)$/u;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
 const PLACEHOLDER_AFTER = /^[<*{[$…]/u;
 const ONE_LETTER_STEM = /\/[A-Za-z]\.\w+$/u;
 const TRAILING = /[.,;:)]+$/u;

@@ -18,7 +18,7 @@ const RULES: readonly SecretRule[] = [
   {
     id: "url-credentials",
     what: "credentials embedded in a URL",
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@"']+:(?<secret>[^/\s@"']{4,})@/giu,
+    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@"']+:([^/\s@"']{4,})@/giu,
     valueGroup: 1,
   },
   {
@@ -51,13 +51,13 @@ const RULES: readonly SecretRule[] = [
     id: "secret-assignment",
     what: "a credential-named field assigned a literal",
     pattern:
-      /["'`]?\b(?<name>[A-Za-z0-9_-]*(?:api[_-]?key|apikey|secret|token|passwd|password|credential|private[_-]?key)[A-Za-z0-9_-]*)["'`]?\s*[:=]\s*["'`](?<value>[^"'`\n]{8,})["'`]/giu,
+      /["'`]?\b([A-Za-z0-9_-]*(?:api[_-]?key|apikey|secret|token|passwd|password|credential|private[_-]?key)[A-Za-z0-9_-]*)["'`]?\s*[:=]\s*["'`]([^"'`\n]{8,})["'`]/giu,
     valueGroup: 2,
   },
   {
     id: "local-home-path",
     what: "a machine-local home directory path",
-    pattern: /(?<=^|[\s"'`=:(,;])\/(?:Users|home)\/(?<user>[A-Za-z0-9._-]+)(?=[/"'`\s:;,)\]}]|$)/gu,
+    pattern: /(?<=^|[\s"'`=:(,;])\/(?:Users|home)\/([A-Za-z0-9._-]+)(?=[/"'`\s:;,)\]}]|$)/gu,
     valueGroup: 1,
     ignoreValue: (value) => PLACEHOLDER_USER.test(value),
   },

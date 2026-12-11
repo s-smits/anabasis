@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { append, LOG_FILE, read as readLog } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { append, type EventKind, LOG_FILE, type LogEvent, read as readLog } from "../src/kernel/log.ts";
 import { mkdirSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { join } from "../src/meta/path.ts";

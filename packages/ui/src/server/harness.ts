@@ -25,8 +25,7 @@ import {
 import { TOOL_TREE_DIR } from "../../../../src/meta/bundle-layout.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../../../src/meta/json-runtime.ts";
-import { isString } from "../../../../src/meta/json-shape.ts";
-import type { JsonValue } from "../../../../src/meta/json-shape.ts";
+import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
 import { containsPath } from "../../../../src/meta/path-containment.ts";
 import { isSafePathSegment } from "../../../../src/meta/path-segment.ts";
 import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
@@ -36,8 +35,7 @@ import type { FileContent, HarnessDiff, HarnessFile, HarnessFiles, Issue, Query 
 import type { Reading } from "./context.ts";
 import type { Log } from "./folds.ts";
 import { harnessesIn } from "./lineage.ts";
-import { campaignAt } from "./logs.ts";
-import type { Found } from "./logs.ts";
+import { campaignAt, type Found } from "./logs.ts";
 
 interface HarnessPart {
   readonly path: string;

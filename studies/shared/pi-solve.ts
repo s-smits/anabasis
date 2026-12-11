@@ -14,8 +14,8 @@
  * so the check stage proves the path for free. A harness that declares tools of its own is not
  * refused, so a learned harness that writes any can be scored.
  */
-import { createModels } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ThinkingLevel } from "@earendil-works/pi-ai";
+import type { Context } from "@earendil-works/chord/context";
+import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { openrouter } from "#src/agent/backends/models.ts";
@@ -34,12 +34,11 @@ import { ending, text, tool } from "#src/tools/answer.ts";
 import type { SolveClock } from "#src/tools/command.ts";
 import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { boundText } from "#src/meta/bounded-text.ts";
 import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
-import { startDeadline, timed } from "#src/solver/run.ts";
-import type { Deadline } from "#src/solver/run.ts";
-import { runAgent } from "#src/agent/session.ts";
-import type { AgentSpec, AgentTool } from "#src/agent/session.ts";
+import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
+import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
@@ -139,12 +138,30 @@ function duty(ask: Asked, guide: string | null): string {
   ].join(" ");
 }
 
-function submitTool(said: { submitted: boolean }): AgentTool {
+const MAX_HOOK_NUDGES = 2;
+const BEFORE_SUBMIT_SECONDS = 30;
+const BEFORE_SUBMIT_BYTES = 4096;
+
+function submitTool(
+  said: { submitted: boolean },
+  beforeSubmit?: (context: Context) => Promise<string | null>,
+): AgentTool {
+  let nudges = 0;
   return tool({
     name: "submit",
     description: "End the task: the working directory and the files the task names are graded as they stand.",
     parameters: Type.Object({}),
-    execute: async () => {
+    execute: async (_args, _api, context) => {
+      if (beforeSubmit !== undefined && nudges < MAX_HOOK_NUDGES) {
+        const notice = await beforeSubmit(context);
+        if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
+        if (notice !== null) {
+          nudges += 1;
+          return text(
+            `Submit paused by harness before_submit hook (check ${String(nudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
+          );
+        }
+      }
       said.submitted = true;
       return ending(text("Submitted."));
     },
@@ -195,8 +212,49 @@ async function solve(ask: Asked) {
   });
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };
+  const hookPath = beforeSubmitHook(harness.toolTree);
+  const runHook =
+    hookPath === null
+      ? undefined
+      : async (context: Context): Promise<string | null> => {
+          const left =
+            clock.started === null
+              ? BEFORE_SUBMIT_SECONDS
+              : Math.max(
+                  1,
+                  Math.min(
+                    BEFORE_SUBMIT_SECONDS,
+                    Math.floor(clock.seconds - (performance.now() - clock.started) / 1000),
+                  ),
+                );
+          const cmd = prefix === undefined ? shellQuote(hookPath) : `${prefix}\n${shellQuote(hookPath)}`;
+          let out = "";
+          let res: Awaited<ReturnType<typeof env.exec>> | null = null;
+          try {
+            res = await env.exec(
+              cmd,
+              {
+                cwd,
+                timeout: left,
+                onOutput: (chunk) => {
+                  if (out.length < BEFORE_SUBMIT_BYTES * 2) out += chunk;
+                },
+              },
+              context,
+            );
+          } catch (error) {
+            if (context.abortSignal?.aborted === true) throw error;
+          }
+          if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
+          if (res === null || !res.ok || res.value.exitCode === 0) return null;
+          const { shown } = boundText(out.trim(), BEFORE_SUBMIT_BYTES);
+          return shown === "" ? `hook exited with status ${String(res.value.exitCode ?? "unknown")}` : shown;
+        };
   // In the order a campaign's solver is given them (`solverTools`, `src/solver/run.ts`).
-  const defined = [...directCodingTools(selectedCodingTools(harness.presets), prefix), submitTool(said)];
+  const defined = [
+    ...directCodingTools(selectedCodingTools(harness.presets), prefix),
+    submitTool(said, runHook),
+  ];
   const programs = installedPrograms(harness.toolTree);
   const campaignBins = new Set(
     readHarnessFiles(ask.harness, [], []).campaignRefFiles.map((file) => basename(file)),

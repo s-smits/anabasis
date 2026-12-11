@@ -1,6 +1,5 @@
 import type { ESTree, Scope, SourceCode, Variable } from "@oxlint/plugins";
-import { isRecord, isString } from "#src/meta/json-shape.ts";
-import type { OpenRecord } from "#src/meta/json-shape.ts";
+import { isRecord, isString, type OpenRecord } from "#src/meta/json-shape.ts";
 import { isOneOf } from "../ana/shared.ts";
 
 export type KeyedNode = ESTree.Node & OpenRecord;

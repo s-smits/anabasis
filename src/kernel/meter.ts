@@ -4,8 +4,7 @@ import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
 import { asString, isNumber, isString } from "../meta/json-shape.ts";
 import { mean, median } from "../meta/tally.ts";
-import { eventsOf } from "./log.ts";
-import type { EventKind, LogEvent } from "./log.ts";
+import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
 import { ownersOf, unfinished } from "./trace.ts";
 

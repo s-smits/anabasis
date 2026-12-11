@@ -1,8 +1,7 @@
 import { ExamSide } from "../components/exam-side.tsx";
 import { Badge } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";
-import { useEvent, useHarnessDiff, useHarnessFile } from "../live.ts";
-import type { Of } from "../live.ts";
+import { type Of, useEvent, useHarnessDiff, useHarnessFile } from "../live.ts";
 import { useMemo } from "react";
 import type { CampaignReading, HarnessDiff, HarnessFile, Tier } from "../models.ts";
 import type { Navigation } from "../route.ts";
@@ -38,7 +37,7 @@ type Shown = {
 
 const LABELS = { file: "Harness file", diff: "Harness diff" } as const;
 
-const HUNK = /^@@ -(?<num>\d+)(?:,\d+)? \+(?<num2>\d+)(?:,\d+)? @@/u;
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u;
 const SIGNS = { hunk: "", add: "+", remove: "−", same: "", note: "" } as const;
 const CHANGE_TONES = { added: "good", removed: "bad", changed: "neutral" } as const;
 

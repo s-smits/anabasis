@@ -3,18 +3,15 @@
  * comparison chart's bars (`ComparisonBar`).
  */
 import { nextBound } from "../../../../src/campaign/summary.ts";
-import { fixedIn, reported } from "../../../../src/campaign/comparison.ts";
-import type { Report } from "../../../../src/campaign/comparison.ts";
+import { fixedIn, type Report, reported } from "../../../../src/campaign/comparison.ts";
 import { decidedBy, differenceOf, scoresIn, testedSet, testOf } from "../../../../src/kernel/compare.ts";
 import type { Paired } from "../../../../src/kernel/compare.ts";
 import { pairsReported } from "../../../../src/kernel/reports.ts";
-import { passed } from "../../../../src/kernel/solves.ts";
-import type { Ran } from "../../../../src/kernel/solves.ts";
+import { passed, type Ran } from "../../../../src/kernel/solves.ts";
 import { asNumber, asString, isNumber, isString } from "../../../../src/meta/json-shape.ts";
 import { median } from "../../../../src/meta/tally.ts";
 import type { Carried, ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
-import { campaignIn, once, ranIn, reportsIn, rulingsOf } from "./folds.ts";
-import type { Log } from "./folds.ts";
+import { campaignIn, type Log, once, ranIn, reportsIn, rulingsOf } from "./folds.ts";
 
 type Step = Move["step"];
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;

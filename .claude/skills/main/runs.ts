@@ -1,21 +1,18 @@
 import { backends } from "#src/agent/backends/models.ts";
-import { epochsOf, ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { epochsOf, starterIn, starterReads } from "#src/campaign/climb.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
-import { CALL_KINDS, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, lastReports } from "#src/kernel/reports.ts";
-import { requestedModels, traced } from "#src/kernel/trace.ts";
-import type { TraceRole } from "#src/kernel/trace.ts";
+import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { gitMaybe } from "#src/meta/git.ts";
-import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -25,8 +22,7 @@ import { modelNamed, recordedSetting, sweepOptions } from "#tools/campaign/campa
 import { ranWith, receipts } from "#tools/runs/receipt.ts";
 import { packOf } from "#tools/runs/registry.ts";
 import { firstComparisonDelay } from "#tools/runs/view.ts";
-import { campaignLogs, rehearsed } from "./logs.ts";
-import type { Found } from "./logs.ts";
+import { campaignLogs, type Found, rehearsed } from "./logs.ts";
 import { MISSING } from "./print.ts";
 import { summed } from "./stats.ts";
 import { overloadOf } from "./time.ts";
@@ -195,7 +191,7 @@ function heldOf(events: readonly LogEvent[], comparisons: ReturnType<typeof comp
   const reads = starterReads(events);
   const starter = starterIn(events);
   return {
-    after: summed(reads.map(({ origins }) => origins[ORIGINS[2]].whole)),
+    after: summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole)),
     compared: comparisons.filter(
       ({ report, old, fresh }) => report !== null && fresh !== old && fresh !== starter,
     ).length,

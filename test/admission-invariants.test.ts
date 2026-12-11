@@ -8,8 +8,7 @@ import {
   stopRule,
   supplyOf,
 } from "../src/campaign/admission.ts";
-import { eventsOf, read } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { type EventKind, eventsOf, type LogEvent, read } from "../src/kernel/log.ts";
 import { ended, solvesIn } from "../src/kernel/solves.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -132,7 +131,7 @@ describe("admission invariants", () => {
       },
     });
     expect(owned).toBe(1);
-    expect(exactNotes.some((n) => n.includes("holds a reserve"))).toBe(false);
+    expect(exactNotes.some((n) => n.includes("reserves $"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("no task is released"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("wait for a person's label"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("only as retained tasks"))).toBe(false);
@@ -144,7 +143,9 @@ describe("admission invariants", () => {
       seats: "paid",
       own: () => {},
     });
-    expect(shortJudgedNotes.some((n) => n.includes("for 0 solves beside about $9.00 of judging"))).toBe(true);
+    expect(shortJudgedNotes.some((n) => n.includes("0 solves guaranteed beside ~$9.00 for judging"))).toBe(
+      true,
+    );
     expect(shortJudgedNotes.some((n) => n.includes("no task is released"))).toBe(true);
 
     const oneShortNotes = admitComparison(baseLog, {
@@ -153,7 +154,7 @@ describe("admission invariants", () => {
       seats: "paid",
       own: () => {},
     });
-    expect(oneShortNotes.some((n) => n.includes("for 11 solves"))).toBe(true);
+    expect(oneShortNotes.some((n) => n.includes("11 solves guaranteed"))).toBe(true);
 
     const releasedLog = writeLog("comp-rel", [
       ...baseEvents,

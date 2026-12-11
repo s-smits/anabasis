@@ -3,23 +3,14 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
-import type { Draft } from "../src/examiner/draft.ts";
+import { type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
-import { examine } from "../src/examiner/session.ts";
-import type { Session } from "../src/examiner/session.ts";
+import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults } from "../src/kernel/acceptance.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
-import {
-  calibratedTasks,
-  countedSolves,
-  examinerSessions,
-  practiceRan,
-  solverLast,
-  solvesIn,
-} from "../src/kernel/solves.ts";
+import { countedSolves, examinerSessions, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
@@ -35,15 +26,14 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { draftCommand } from "../tools/eval/draft.ts";
 import type { DraftAuditCase, DraftAuditFinding } from "../src/audit/draft-audit.ts";
-import type { Reader } from "../src/audit/auditor.ts";
+import type { AuditorConfig } from "../src/audit/auditor.ts";
 import { taskContentDigest } from "../src/audit/probe.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
@@ -81,8 +71,8 @@ const campaigns: string[] = [];
 const SOUND_AUDIT: DraftAuditFinding = { verdict: "sound", findings: [], summary: "sound", probes: [] };
 
 const referee =
-  (audit: (target: DraftAuditCase, reader: Reader) => DraftAuditFinding) =>
-  async (reader: Reader, target: DraftAuditCase): Promise<DraftAuditFinding> => {
+  (audit: (target: DraftAuditCase, reader: AuditorConfig) => DraftAuditFinding) =>
+  async (reader: AuditorConfig, target: DraftAuditCase): Promise<DraftAuditFinding> => {
     const result = audit(target, reader);
     append(target.log, "referee.draft", {
       session: target.session,
@@ -1187,20 +1177,19 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(3);
+    expect(seenPasses).toHaveLength(2);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3]);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2]);
     const defectCalls = read(campaignLog(defectName))
       .filter(({ kind }) => kind === "draft.call")
       .map(({ data }) => (isString(data.text) ? data.text : ""));
-    expect(defectCalls[0]).toContain("2 targeted audit passes left in this session");
-    expect(defectCalls[1]).toContain("1 targeted audit pass left in this session");
-    expect(defectCalls[2]).toContain("Final draft audit pass used in this session");
-    expect(defectCalls[3]).toContain("draft audit limit reached in this session");
+    expect(defectCalls[0]).toContain("1 targeted audit pass left in this session");
+    expect(defectCalls[1]).toContain("Final draft audit pass used in this session");
+    expect(defectCalls[2]).toContain("draft audit limit reached in this session");
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
     expect(replayed).toMatchObject({ ended: "stands", puts: 3 });
@@ -1662,7 +1651,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     });
     const chainPrior: (readonly string[] | undefined)[] = [];
     await draftCommand(
-      [...chainArgs, "--session", "d-1", "--tries", "2"],
+      [...chainArgs, "--session", "d-2", "--tries", "2"],
       putting(thirdSound),
       referee((target) => {
         chainPrior.push(target.priorFindings);
@@ -1699,7 +1688,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     });
     const sneakPrior: (readonly string[] | undefined)[] = [];
     await draftCommand(
-      [...sneakArgs, "--session", "d-1", "--tries", "2"],
+      [...sneakArgs, "--session", "d-2", "--tries", "2"],
       putting(thirdSound),
       referee((target) => {
         sneakPrior.push(target.priorFindings);
@@ -1855,7 +1844,6 @@ describe.concurrent("campaign draft lifecycle", () => {
       });
     }
     const events = read(log);
-    expect(calibratedTasks(events)).toEqual(new Set(["ex-001", "ex-002", "ex-003"]));
     expect(countedSolves(events)).toEqual([]);
     expect(practiceRan(events)).toEqual([]);
     expect(solverLast(events)).toBeNull();

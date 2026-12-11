@@ -11,8 +11,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
-import { isRecord, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { isRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, join } from "../src/meta/path.ts";
 import { pooled } from "../src/meta/pool.ts";

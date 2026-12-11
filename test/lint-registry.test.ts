@@ -15,6 +15,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import {
+  type Answer,
   formatLedger,
   ledgerOnDisk,
   NOT_SLOP_LEDGER,
@@ -24,7 +25,6 @@ import {
   TREE_RULE_PREFIX,
   unanswerable,
 } from "../tools/oxlint/not-slop-ledger.ts";
-import type { Answer } from "../tools/oxlint/not-slop-ledger.ts";
 import {
   COMMENT_RATCHET_FILE,
   formatCommentRatchet,
@@ -34,8 +34,7 @@ import {
 } from "../tools/oxlint/comment-ratchet.ts";
 import { PLUGINS } from "../tools/oxlint/plugins.ts";
 import { TREE_FINDING_ARGUMENTS, treeFindings, treeSites } from "../tools/oxlint/tree-findings.ts";
-import { lintSite, OXLINT_BINARY } from "../tools/runtime/lint.ts";
-import type { Diagnostic } from "../tools/runtime/lint.ts";
+import { type Diagnostic, lintSite, OXLINT_BINARY } from "../tools/runtime/lint.ts";
 import { present } from "./helpers/matchers.ts";
 
 const RULE_NAME = /^(?:no|prefer|require|max)-[a-z]+(?:-[a-z]+)*$/u;
@@ -46,7 +45,7 @@ const DOCUMENTS = [
   ".claude/skills/simplify/SKILL.md",
 ];
 const PREFIXED = /(?<![\w./-])(?:ana|anti-slop|tree)\/[a-z][a-z0-9-]*[a-z0-9](?![\w/.-])/gu;
-const BACKTICKED = /`(?<part>(?:no|prefer|require|max)-[a-z-]+)`/gu;
+const BACKTICKED = /`((?:no|prefer|require|max)-[a-z-]+)`/gu;
 const FIXABLE = /fixable: "code"/u;
 const TOP: Readonly<Record<string, JsonValue>> = config.rules;
 const HEADER = "id\trule\tpath\tanswered\treason\texcerpt";

@@ -3,18 +3,15 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import type { AgentTool } from "../src/agent/session.ts";
-import { keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
-import type { AnswerFile } from "../src/kernel/answer-files.ts";
+import { type AnswerFile, keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, read } from "../src/kernel/log.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { billedBetween } from "../src/kernel/meter.ts";
 import { Cancellation } from "../src/kernel/solve.ts";
 import { unfinished } from "../src/kernel/trace.ts";
-import type { Task, Verdict, Verifier } from "../src/kernel/verify.ts";
+import type { Task, Verifier, VerifyResult } from "../src/kernel/verify.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -31,8 +28,7 @@ import {
 import { persistedDraftDefects, replayDraftProbes, reviewDraft } from "../src/audit/draft-audit.ts";
 import { inAuditWorkspace, reaches, replayProbeRow, verifyDirTool } from "../src/audit/probe.ts";
 import type { DraftProbeRow, ProbeRow } from "../src/audit/probe.ts";
-import { auditRejection } from "../src/audit/auditor.ts";
-import type { Reader } from "../src/audit/auditor.ts";
+import { type AuditorConfig, auditRejection } from "../src/audit/auditor.ts";
 import { containing, copies, matching, objectWith } from "./helpers/matchers.ts";
 
 // SAFETY: verify_dir reads only `context.abortSignal` and touches no execution API methods.
@@ -138,7 +134,7 @@ function setup(
   );
   const models = createModels();
   models.setProvider(faux.provider);
-  const reader: Reader = { model: faux.getModel(), effort: "medium", models: () => models };
+  const reader: AuditorConfig = { model: faux.getModel(), effort: "medium", models: () => models };
   readings += 1;
   const log = join(scratch, `reading-${String(readings)}.jsonl`);
   const record = (kind: EventKind, data: JsonObject) => append(log, kind, data);
@@ -331,7 +327,7 @@ describe("host replay shortcuts", () => {
         { kind: "faulty", check: "span", reason: "the check threw" },
         { ruling: null, reason: containing("the check threw") },
       ],
-    ] satisfies [Verdict, JsonObject][]) {
+    ] satisfies [VerifyResult, JsonObject][]) {
       const s = setup([]);
       expect(await auditRejection(s.reader, s.fail({ verify: async () => replay }))).toMatchObject(expected);
       expect(s.calls()).toBe(0);
@@ -689,7 +685,7 @@ describe("rejection adjudication and evidence gates", () => {
       runs += 1;
       signals.push(signal);
       if (runs === 1) return verify(task, answer);
-      const stopped = Promise.withResolvers<Verdict>();
+      const stopped = Promise.withResolvers<VerifyResult>();
       const stop = () => stopped.resolve({ kind: "non-result", reason: "cancelled" });
       signal?.addEventListener("abort", stop, { once: true });
       if (signal?.aborted === true) stop();
@@ -746,7 +742,13 @@ describe("adversarial draft audit", () => {
     const badDefect = (finding: JsonObject, summary: string) =>
       reviewCall({ verdict: "defects", findings: [{ task: "t-1", ...finding }], summary });
     const s = setup([
-      callTool("read", { path: "case/t-1/original/deliverables/results.csv" }),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("read", { path: "case/t-1/original/deliverables/results.csv" }),
+          fauxToolCall("read", { path: "case/contract.json" }),
+        ],
+        TOOL_USE,
+      ),
       reviewCall({
         verdict: "sound",
         findings: [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: "contradiction" }],
@@ -842,13 +844,13 @@ describe("adversarial draft audit", () => {
       ),
     ).toBe(true);
     expect(
-      read(s.log).some(
+      read(s.log).filter(
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
           /\[Turn 1 of 48, \d+:\d{2} of 15:00 used/u.test(data.text),
       ),
-    ).toBe(true);
+    ).toHaveLength(1);
     expect(read(s.log).filter(({ kind }) => kind === "referee.draft")).toMatchObject([{ data: { pass: 2 } }]);
     expect(unfinished(read(s.log))).toEqual([]);
     expect(billedBetween(read(s.log), 0)).toBeGreaterThanOrEqual(0);

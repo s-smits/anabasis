@@ -1,12 +1,18 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
-import { append, eventsOf, read } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
-import { activePromotionAt, evalHeadroom, lastReports, patienceOf, poolOf } from "../kernel/reports.ts";
-import type { Cap } from "../kernel/reports.ts";
+import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import {
+  activePromotionAt,
+  type Cap,
+  headroomStatus,
+  lastReports,
+  maxStalledRoundsOf,
+  poolOf,
+} from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
 import { comparisonFloor, sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber } from "../meta/json-shape.ts";
+import { plural } from "../meta/text.ts";
 
 export interface Supply {
   readonly held: number;
@@ -88,14 +94,14 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
       data.fresh !== data.starter &&
       Array.isArray(data.versions) &&
       data.versions.length > 0 &&
-      (data.reading === "step" || evalHeadroom(data) === "room")
+      (data.reading === "step" || headroomStatus(data) === "open")
       ? [data]
       : [];
   });
   const lastStep = moves.findLastIndex((data) => data.reading === "step");
   const candidates = new Set(moves.slice(lastStep + 1).map((data) => data.fresh));
   const sinceStep = candidates.size + (lastStep === -1 ? reverts.length : 0);
-  return { sinceStep, stop: sinceStep >= patienceOf(events) };
+  return { sinceStep, stop: sinceStep >= maxStalledRoundsOf(events) };
 }
 
 function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
@@ -174,7 +180,7 @@ function comparisonAdmission(supply: Supply, wanted: CompareRequest): Admission 
         faultNote(supply),
         [
           cap !== null && afforded < test,
-          `the cap of $${String(cap?.dollars)} holds a reserve of $${String(cap?.reserve)} for ${String(afforded)} solves${judging > 0 ? ` beside about $${judging.toFixed(2)} of judging` : ""}, and the comparison's test alone makes ${String(test)}${wanted.builds ? ", after a session whose spend the same cap holds" : ""}: it is cut short and reads not-scored unless its solves bill well under their reserve`,
+          `The $${String(cap?.dollars)} cap reserves $${String(cap?.reserve)} per solve (${plural(afforded, "solve")} guaranteed${judging > 0 ? ` beside ~$${judging.toFixed(2)} for judging` : ""}) against ${String(test)} scheduled solves${wanted.builds ? " (after the Builder session shares the same cap)" : ""}; the comparison will finish unscorable unless solves bill well below reserve.`,
         ],
       ]),
       ...stopVerdict(supply, pastStop).notes,

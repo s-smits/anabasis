@@ -1,13 +1,9 @@
 import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
-import { conditionsOf } from "#src/kernel/condition.ts";
-import type { Condition } from "#src/kernel/condition.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
-import { unsolved as noneAnswered, testOf } from "#src/kernel/compare.ts";
-import type { Paired } from "#src/kernel/compare.ts";
+import { type Condition, conditionsOf } from "#src/kernel/condition.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { unsolved as noneAnswered, type Paired, testOf } from "#src/kernel/compare.ts";
 import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
-import { tracesIn } from "#src/kernel/trace.ts";
-import type { Traced } from "#src/kernel/trace.ts";
+import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
 import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import type { Judged } from "#src/kernel/solves.ts";

@@ -13,8 +13,7 @@ import { billedAll, spendOf } from "../../../../src/kernel/meter.ts";
 import { passed } from "../../../../src/kernel/solves.ts";
 import { asString, isString } from "../../../../src/meta/json-shape.ts";
 import type { HarnessCard, Promotion, RoleSpend, SpendPoint } from "../models.ts";
-import { campaignIn, epochsIn, once, practiceIn, ranIn } from "./folds.ts";
-import type { Log } from "./folds.ts";
+import { campaignIn, epochsIn, type Log, once, practiceIn, ranIn } from "./folds.ts";
 import { barsIn, endOf, movesIn, starterIn } from "./moves.ts";
 
 interface Kept {

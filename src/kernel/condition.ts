@@ -1,10 +1,8 @@
 import { parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { hashJsonValue, requireJsonValue } from "../meta/stable-json.ts";
-import { append, eventsOf, read } from "./log.ts";
-import type { EventKind, LogEvent } from "./log.ts";
+import { append, type EventKind, eventsOf, type LogEvent, read } from "./log.ts";
 import type { PriceTable } from "./meter.ts";
 
 const RECORDED: EventKind = "condition.recorded";

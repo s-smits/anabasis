@@ -24,8 +24,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { isRecord, isString } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
@@ -42,6 +41,7 @@ const FROM_FILE =
 
 export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
+  readonly seedDir?: string | undefined;
 }
 
 export interface ExaminerRuntime {
@@ -58,7 +58,11 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   if (shell === undefined) return [];
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
-  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`} Nothing a command starts runs on after it returns. ${enters}.`;
+  const hasSeeds = existsSync(join(shell.dirs.home, "seeds"));
+  const seedNote = hasSeeds
+    ? " seeds/ holds read-only unlabeled public workspaces for domain realism (author original tasks; never copy tasks verbatim)."
+    : "";
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`}${seedNote} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
@@ -73,15 +77,26 @@ export async function inExaminerSandbox<T>(
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep } = sandbox;
+  const { keep, seedDir } = sandbox;
+  const resolvedSeeds = seedDir === undefined ? undefined : realpathSync(seedDir);
+  const policy: ExaminerSandboxPolicy =
+    resolvedSeeds === undefined
+      ? sandbox
+      : { ...sandbox, readAllowRoots: [...(sandbox.readAllowRoots ?? []), resolvedSeeds] };
   return inExamSandbox(
-    { dirs, sandbox, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
+    { dirs, sandbox: policy, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       const carry = { recursive: true, verbatimSymlinks: true } as const;
       if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
+      const seedLink = join(home, "seeds");
+      if (resolvedSeeds !== undefined) {
+        rmSync(seedLink, { recursive: true, force: true });
+        symlinkSync(resolvedSeeds, seedLink);
+      }
       const kept = (sessionId: string) => {
         if (keep === undefined) return;
+        if (resolvedSeeds !== undefined) rmSync(seedLink, { force: true });
         rmSync(keep, { recursive: true, force: true });
         cpSync(home, keep, carry);
         try {
@@ -89,6 +104,7 @@ export async function inExaminerSandbox<T>(
         } catch (error) {
           warn(`examiner home snapshot skipped for ${sessionId}: ${errorMessage(error)}`);
         }
+        if (resolvedSeeds !== undefined) symlinkSync(resolvedSeeds, seedLink);
       };
       const result = await run({ shell, pinned, began, keep: kept });
       const ended = read(log, (kind) => kind !== "exam.finished" && kind !== "draft.finished").at(-1)?.data;
@@ -194,6 +210,7 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".local",
   ".matplotlib",
   "Library",
+  "seeds",
 ]);
 
 const isPrivateName = (name: string): boolean =>

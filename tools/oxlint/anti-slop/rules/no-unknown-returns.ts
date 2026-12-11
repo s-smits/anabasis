@@ -1,9 +1,7 @@
 // no fix
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree } from "@oxlint/plugins";
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
-import { createTypeAliasEnvironment, resolvedTypeMatches } from "../types.ts";
-import type { TypeAliasEnvironment } from "../types.ts";
+import { createTypeAliasEnvironment, resolvedTypeMatches, type TypeAliasEnvironment } from "../types.ts";
 
 type FunctionWithReturnType =
   | ESTree.ArrowFunctionExpression

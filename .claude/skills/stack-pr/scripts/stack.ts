@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { doubledLines, formatStackSummary, offMain, openPulls, trunkOf } from "#tools/runtime/pulls.ts";
 

@@ -1,5 +1,4 @@
-import { eventsOf } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports } from "../kernel/reports.ts";
 import { effectiveRulings, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { boundText } from "../meta/bounded-text.ts";

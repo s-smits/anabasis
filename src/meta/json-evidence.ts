@@ -1,5 +1,4 @@
-import { isRecord } from "./json-shape.ts";
-import type { JsonValue } from "./json-shape.ts";
+import { isRecord, type JsonValue } from "./json-shape.ts";
 
 interface ResolveJsonPathResult {
   found: boolean;

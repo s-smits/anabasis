@@ -1,14 +1,12 @@
-import { memo, useState } from "react";
-import type { ComponentType } from "react";
+import { type ComponentType, memo, useState } from "react";
 import { AnabasisMark } from "./components/brand.tsx";
 import { Callout, IssueCallout } from "./components/layout.tsx";
 import { Badge, NoSignal } from "./components/primitives.tsx";
 import { ProjectSidebar } from "./components/project-sidebar.tsx";
 import type { Live } from "./live.ts";
 import type { CampaignList, CampaignReading, Issue } from "./models.ts";
-import { kept, useKept } from "./route.ts";
-import type { Navigation, Pane, PaneProps, Route } from "./route.ts";
-import { respelled, SpelledAddress } from "./spelling.ts";
+import { kept, type Navigation, type Pane, type PaneProps, type Route, useKept } from "./route.ts";
+import { canonicalRouteSearch, SyncRouteUrl } from "./url-sync.ts";
 import { CampaignPane } from "./views/campaign.tsx";
 import { Inspector } from "./views/inspector.tsx";
 import { LogPane } from "./views/log.tsx";
@@ -153,14 +151,14 @@ export function Shell({
   const [collapsed, setCollapsed] = useKept("sidebar.collapsed", false, "every-view");
   const { route, push } = navigation;
   const selection = selectionOf(campaigns.data, route);
-  const spelled = { project: selection.project, campaign: selection.campaign, navigation };
-  const respelling = campaigns.data === null ? null : respelled(spelled);
-  const spell = respelling === null ? null : <SpelledAddress key={respelling} {...spelled} />;
+  const target = { project: selection.project, campaign: selection.campaign, navigation };
+  const routeSyncKey = campaigns.data === null ? null : canonicalRouteSearch(target);
+  const routeSync = routeSyncKey === null ? null : <SyncRouteUrl key={routeSyncKey} {...target} />;
 
   if (campaigns.data?.campaigns.length === 0) {
     return (
       <main className="ana-empty-workspace">
-        {spell}
+        {routeSync}
         <AnabasisMark className="ana-brand-mark" />
         <h1>No campaigns found</h1>
         <p>No worktree of this repository holds a campaign log under .ana/d2.</p>
@@ -173,7 +171,7 @@ export function Shell({
   const inspecting = (route.harness !== null && (route.file ?? route.diff) !== null) || route.event !== null;
   return (
     <div className={`ana-shell ${collapsed ? "is-collapsed" : ""} ${inspecting ? "has-inspector" : ""}`}>
-      {spell}
+      {routeSync}
       <a className="ana-skip-link" href="#main">
         Skip to the campaign
       </a>

@@ -22,13 +22,13 @@ import {
   canonicalForms,
   canonicalRoots,
   darwinToolchainInstallRoots,
+  type EnvValues,
   hostRoots,
   hostToolchainEnv,
   toolchainPathDirs,
   traversalMetadataRules,
   userTempRules,
 } from "./policy.ts";
-import type { EnvValues } from "./policy.ts";
 
 interface CommandIsolationEnvironment extends EnvValues {
   PATH: string;

@@ -1,7 +1,6 @@
 import { antigravityAuthStatus } from "../../src/agent/backends/antigravity-auth.ts";
 import type { AntigravityAuthState } from "../../src/agent/backends/antigravity-auth.ts";
-import { codexAuthStatus } from "../../src/agent/backends/codex-auth.ts";
-import type { CodexAuthState } from "../../src/agent/backends/codex-auth.ts";
+import { type CodexAuthState, codexAuthStatus } from "../../src/agent/backends/codex-auth.ts";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "../../src/meta/filesystem.ts";
 import { gitMaybe } from "../../src/meta/git.ts";
 import { capturedJsonParse } from "../../src/meta/json-runtime.ts";

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { JsonObject as PiJsonObject, JsonValue as PiJsonValue } from "@earendil-works/pi-ai";
-import { asRecord, typeName } from "../src/meta/json-shape.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, type JsonValue, typeName } from "../src/meta/json-shape.ts";
 
 interface SdkToolUseBlock {
   input: unknown;

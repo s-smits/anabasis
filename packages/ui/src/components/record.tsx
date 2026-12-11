@@ -3,7 +3,7 @@ import { asRecord, isBoolean, isNumber, isRecord, isString } from "../../../../s
 import type { JsonObject } from "../../../../src/meta/json-shape.ts";
 
 function label(key: string) {
-  const words = key.replaceAll(/(?<part>[a-z0-9])(?<part2>[A-Z])/gu, "$1 $2").replaceAll(/[_-]/gu, " ");
+  const words = key.replaceAll(/([a-z0-9])([A-Z])/gu, "$1 $2").replaceAll(/[_-]/gu, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

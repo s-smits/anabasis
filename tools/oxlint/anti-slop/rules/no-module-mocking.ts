@@ -1,6 +1,5 @@
 // no fix
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree, SourceCode } from "@oxlint/plugins";
+import { defineRule, type ESTree, type SourceCode } from "@oxlint/plugins";
 import { isTestFile } from "../../ana/shared.ts";
 import type { RuleExample } from "../../rule-examples.ts";
 import { resolveVariable } from "../shared.ts";

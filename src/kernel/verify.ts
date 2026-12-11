@@ -1,4 +1,4 @@
-import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
   copyFileSync,
@@ -19,10 +19,10 @@ import {
   isNumber,
   isRecord,
   isString,
+  type JsonValue,
   recordOf,
   unitScore,
 } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
@@ -32,14 +32,11 @@ import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subp
 import { containsPath } from "../meta/path-containment.ts";
 import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
-import { solveIsolationPolicy } from "../sandbox/base.ts";
-import type { SolveIsolationPolicy } from "../sandbox/base.ts";
+import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
 import { closedHome, hostScratch, toolchainPathDirs } from "../sandbox/policy.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
-import { codeObjective, rubricFaults } from "./contract.ts";
-import type { Objective, RubricItem } from "./contract.ts";
-import { fileRowBytes } from "./answer-files.ts";
-import type { AnswerFile } from "./answer-files.ts";
+import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
+import { type AnswerFile, fileRowBytes } from "./answer-files.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 
 interface CheckExecution {
@@ -103,7 +100,7 @@ interface Closed {
   readonly checkMs?: number | undefined;
 }
 
-export type Verdict =
+export type VerifyResult =
   | {
       readonly kind: "pass";
       readonly objective?: number;
@@ -122,7 +119,7 @@ export type Verifier = (
   answer: JsonValue | undefined,
   signal?: AbortSignal,
   files?: readonly AnswerFile[],
-) => Promise<Verdict>;
+) => Promise<VerifyResult>;
 
 interface VerifySandbox {
   readonly tree: VerifierTree;
@@ -160,11 +157,11 @@ const CHECKS_AT_ONCE = 4;
 const DETAIL_MAX_BYTES = 500;
 export const PER_CHECK_MS = 120_000;
 
-export function objectiveOf(verdict: Verdict | null | undefined): number | null {
+export function objectiveOf(verdict: VerifyResult | null | undefined): number | null {
   return verdict?.kind === "pass" ? (verdict.objective ?? null) : null;
 }
 
-export function scoresOf(verdict: Verdict | null | undefined): Readonly<Record<string, number>> | null {
+export function scoresOf(verdict: VerifyResult | null | undefined): Readonly<Record<string, number>> | null {
   return verdict?.kind === "pass" ? (verdict.scores ?? null) : null;
 }
 
@@ -183,11 +180,11 @@ export function formatScores(
     .join(separator);
 }
 
-export function blockingOf(verdict: Verdict | null | undefined): readonly string[] {
+export function blockingOf(verdict: VerifyResult | null | undefined): readonly string[] {
   return verdict?.kind === "fail" ? verdict.blocking : [];
 }
 
-export function formatFailureDetails(verdict: Verdict | null | undefined): string {
+export function formatFailureDetails(verdict: VerifyResult | null | undefined): string {
   if (verdict?.kind !== "fail" || verdict.details === undefined) return "";
   const lines = Object.entries(verdict.details)
     .toSorted(([a], [b]) => compareCodeUnits(a, b))
@@ -196,16 +193,16 @@ export function formatFailureDetails(verdict: Verdict | null | undefined): strin
 }
 
 export function faultyOf(
-  verdict: Verdict | null | undefined,
+  verdict: VerifyResult | null | undefined,
 ): { readonly check: string; readonly reason: string } | null {
   return verdict?.kind === "faulty" ? { check: verdict.check, reason: verdict.reason } : null;
 }
 
-export function decides(verdict: Verdict): verdict is Extract<Verdict, { kind: "pass" | "fail" }> {
+export function decides(verdict: VerifyResult): verdict is Extract<VerifyResult, { kind: "pass" | "fail" }> {
   return verdict.kind === "pass" || verdict.kind === "fail";
 }
 
-export function spelled(verdict: Verdict): string {
+export function spelled(verdict: VerifyResult): string {
   if (verdict.kind === "fail") return `fail ${[...verdict.blocking].toSorted().join(",")}`;
   if (verdict.kind === "faulty") return `faulty ${verdict.check}: ${verdict.reason}`;
   if (verdict.kind === "pass") {
@@ -411,7 +408,7 @@ export function engineReadRoots(
 const stopVerdict = (
   id: string,
   outcome: CheckResult | NonNullable<CellResult["measured"]>,
-): Verdict | null =>
+): VerifyResult | null =>
   "nonResult" in outcome
     ? { kind: "non-result", reason: `${id}: ${outcome.nonResult}` }
     : "faulty" in outcome
@@ -668,8 +665,9 @@ async function runCell(
     const evalRoot = join(dirs.staged, "eval");
     const shared = stageSharedFiles(evalRoot, request);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
+    const programFile = sandbox.program.includes(EVALUATOR_PY_FILE) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
     const input: CellInput = {
-      program: join(copy, EVALUATOR_FILE),
+      program: join(copy, programFile),
       sentinel,
       tools: sandbox.toolMap,
       toolCeilingMs: sandbox.checkMs,

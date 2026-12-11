@@ -1,6 +1,5 @@
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { LOG_FILE, read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
@@ -55,7 +54,7 @@ const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here"]);
 const BY_HAND = [EXAMINE, "tools/campaign/checkpoint.ts", "tools/campaign/session.ts", DRAFT];
 const CAMPAIGN_END = "comparison.reported";
 const PACK_REVISION = /(?:-anabasis)?(?:-v\d+[a-z0-9]*)?$/u;
-const LEGACY_TOOL_DIR = /(?<kind>^|\/)tools\/(?<kind2>d2|d1b)\//u;
+const LEGACY_TOOL_DIR = /(^|\/)tools\/(d2|d1b)\//u;
 const PROMPT_HEAD_BYTES = 65_536;
 
 export function namedAt(verb: string, args: readonly string[]): number[] {

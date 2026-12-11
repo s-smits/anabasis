@@ -8,8 +8,7 @@ import {
   TOOLS_SPEC_FILE,
 } from "../../../../src/meta/bundle-layout.ts";
 import { plural } from "../../../../src/meta/text.ts";
-import { useHarness } from "../live.ts";
-import type { Of } from "../live.ts";
+import { type Of, useHarness } from "../live.ts";
 import { useHeld } from "./held.ts";
 
 const PARTS: readonly (readonly [string, (path: string) => boolean])[] = [

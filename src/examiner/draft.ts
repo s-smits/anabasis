@@ -1,24 +1,19 @@
-import { Type } from "typebox";
-import type { Static } from "typebox";
+import { type Static, Type } from "typebox";
 import { answerFormatFault, codeObjective, hasJudge, rubricFaults } from "../kernel/contract.ts";
 import type { Objective, RubricItem } from "../kernel/contract.ts";
-import { DELIVERABLES } from "../kernel/answer-files.ts";
-import type { ControlFile } from "../kernel/answer-files.ts";
-import { GAP_FLOOR } from "../kernel/compare.ts";
+import { type ControlFile, DELIVERABLES } from "../kernel/answer-files.ts";
+import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { REACH } from "./difficulty.ts";
-import { budgetLine, FAIR, ISOLATION_RULE, ORACLE_GROUNDING, TASK } from "./prompt.ts";
-import type { SolveBudget } from "./prompt.ts";
+import { budgetLine, FAIR, ISOLATION_RULE, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
-import { append, eventsOf } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join } from "../meta/path.ts";
@@ -42,7 +37,8 @@ export interface Draft {
   readonly scope: string;
   readonly conventions: string;
   readonly rules: readonly DraftedRule[];
-  readonly answerFormat: JsonValue;
+  readonly answerFormat?: JsonValue;
+  readonly evaluatorLanguage?: "python" | "typescript";
   readonly checks: readonly {
     readonly id: string;
     readonly rule: string;
@@ -99,7 +95,7 @@ const CONTROL = {
     minimum: 0,
     description: "Index into `tasks` (from 0).",
   }),
-  answer: Type.Unknown(),
+  answer: Type.Optional(Type.Unknown({ description: "Required only when `answer_format` is declared." })),
   files: TEXT_FILES,
 };
 const TASK_FIELDS = {
@@ -130,7 +126,7 @@ const CHECK_ITEM_SCHEMA = Type.Object({
   ),
 });
 const EVALUATOR_SCHEMA = Type.Union([
-  Type.String({ minLength: 1, description: "Evaluator TypeScript source." }),
+  Type.String({ minLength: 1, description: "Evaluator source (Python or TypeScript)." }),
   Type.Object({ from_file: Type.String({ minLength: 1 }) }),
 ]);
 const RUBRIC_ITEM_JUDGED = Type.Object({
@@ -180,9 +176,17 @@ const DRAFT_COMMON = {
     }),
     { minItems: 1 },
   ),
-  answer_format: Type.Unknown({
-    description: "JSON Schema of type object for `answer.json`.",
-  }),
+  answer_format: Type.Optional(
+    Type.Unknown({
+      description:
+        "Optional JSON Schema of type object for `answer.json`. Omit for plain workspace mode (recommended: solvers write real files directly in `$HOME` without `answer.json`).",
+    }),
+  ),
+  evaluator_language: Type.Optional(
+    Type.Union([Type.Literal("python"), Type.Literal("typescript")], {
+      description: 'Evaluator language ("python" for native evaluator.py, or "typescript" for evaluator.ts).',
+    }),
+  ),
   checks: Type.Array(CHECK_ITEM_SCHEMA, { minItems: 1 }),
   evaluator: EVALUATOR_SCHEMA,
   accept_controls: Type.Array(Type.Object(CONTROL)),
@@ -223,7 +227,7 @@ const DRAFT_PARAMETERS = {
 };
 type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
-const FLOOR = `${String(GAP_FLOOR * 100)}%`;
+const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 const LANE_CHOICE =
   'Scoring lane: follow any objective the operator\'s prompt specifies; otherwise express multi-dimensional measurable quality as bounded, smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), reserving a single scalar `objective` for domains with one natural measure. Stay `code`-only whenever measurable numerical or physical outcomes fully determine quality; add at most one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`) only for purely qualitative domains or mixed analytical domains where substantive narrative justification or source traceability genuinely matters beyond computed numbers (code decides on gaps `>= 1%`, and the judge breaks valid code ties).';
@@ -232,13 +236,11 @@ const LANE_CODE =
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
-    "You are the Examiner. Draft the campaign's fixed exam from the operator's prompt: public rules, scope, conventions, answer format, checks, objective, example tasks, and controls. Later sessions write tasks under this frozen contract and cannot alter it.",
+    "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## Workspace & Contract
 - ${TASK}
-- Solvers read task inputs in \`./\` (plus \`public/task.json\`, \`public/resources/\`), write deliverables in \`./\` or \`${DELIVERABLES.folder}/\` plus \`answer.json\` matching \`answer_format\`, and pass validity when every check returns \`true\`.
-- Put workspace files and datasets under \`public_input.files\` as an array of \`{ path, text | base64 | entries }\` (using \`{"from_file": "<relative path>"}\` to load files from your home) so the host seeds them in \`./\` and strips their bodies from Turn 1.
-- For deliverable domains (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.ipynb\`, \`.sqlite\`, \`.png\`), keep \`answer.json\` minimal (delivered paths or primary keys, never campaign-only registries) and vary workspace formats across tasks.
-- The host enforces \`answer_format\` JSON Schema before checks run. Reserve binary \`checks\` for machine-readable outputs (canonical CSV/TSV/SQLite/JSON/data-only sheets), domain invariants (conservation/physical laws, denominators, cross-file numeric agreement within display-rounding tolerance), and file openability with non-empty extracted content. For spreadsheets, check reopened evaluated values (recalculating live formulas when present) rather than formula syntax or cell coordinates. Leave visual layout, presentation styling, narrative clarity, and source traceability to \`conventions\` (and a \`judge\` criterion on reopened extracts when judging is enabled). Execute solver-authored scripts inside \`checks\` only when the operator prompt explicitly defines a runnable-code domain. Any numeric/size bound in \`answer_format\` is a public rule and belongs in \`scope\`.
+- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's full human brief in \`INSTRUCTION.md\` alongside real input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`{"from_file": "<relative path>"}\` to load files from your home). Solvers work directly in \`./\` and call \`submit\` to seal created/modified files—avoid inventing campaign-only JSON wrapper schemas (\`answer.json\`, \`publicInput.release\`, manifest registries) unless the domain itself genuinely requires a single JSON payload.
+- Reserve binary \`checks\` and \`code\` rubric items strictly for **computable truth**: real OSS engines (compilers, simulators, solvers), unit tests, executable code invariants, physical/conservation laws, and exact tabular/numerical checks on machine-readable outputs (CSV/TSV/SQLite/JSON/reopened evaluated spreadsheet values). NEVER regex-parse prose reports (\`report.md\`, HTML/DOCX headings, layout, styling, word counts, or narrative formatting) inside mechanical checks—leave prose, layout, and narrative traceability to \`conventions\` and a \`judge\` criterion (when judging is enabled).
 - Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults or recipes). Honour every computable requirement in the operator's prompt at full strength. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for natural scalar objectives). Ties leave the test.
@@ -248,13 +250,13 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
-- Offline Bun TypeScript module running inside the OS sandbox (no network or host paths; deterministic across repeated runs). Export \`checks\` as \`{ [checkId]: (request, runtime) => boolean | { pass: boolean, detail?: string } }\` (optional \`detail\` reaches Examiner and Auditors, never Solvers/Builder), plus \`objective\` as \`(request, runtime) => number\` for a single scalar objective or \`scores\` as \`{ [itemId]: (request, runtime) => number }\` for \`code\` rubric items.
-- \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, \`files\` (\`{ path, base64, text?, entries? }\`—read binaries from \`base64\` or disk, never treating \`entries\` as a directory), and \`dir\`: a read-only directory holding \`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present.
-- Standard Node/Bun modules (\`node:fs\`, \`node:path\`, \`Bun.spawnSync\`), host Python (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`), and relocatable \`.toolchain/bin/<engine>\` executables (locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths) run directly on \`PATH\` or via \`await runtime.tools.run({ toolId, args, files, stdin })\`. Declare every host or \`.toolchain/bin/\` executable your evaluator invokes (\`python3\`, \`pdftotext\`, domain engines) in \`check.tools\` / \`objective.tools\` so its binary is declared in \`host-tools.json\` and hash-pinned in the solve condition. Prefer prebuilt wheels, \`uv\`, and installed open-source engines or Python parsers over compiling C/C++ from source during drafting or hand-rolling binary/ZIP parsers.
+- Prefer native **Python** (\`evaluator_language: "python"\`, run directly as \`evaluator.py\` inside the OS sandbox—never stuff Python strings inside TypeScript!). Define \`CHECKS = {check_id: fn}\` (or \`def check(check_id, request, runtime)\`) returning \`bool\` or \`{"pass": bool, "detail": str}\`, plus \`SCORES = {item_id: fn}\` (or \`def score(item_id, request, runtime)\`) or \`def objective(request, runtime)\`. TypeScript (\`evaluator_language: "typescript"\`, exporting \`checks\` plus \`scores\`/\`objective\`) remains supported.
+- \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, \`files\` (\`{ path, base64, text?, entries? }\`), and \`dir\`: a read-only directory holding \`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present.
+- Standard Python libraries (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`), Node/Bun modules, and relocatable \`.toolchain/bin/<engine>\` executables (locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths) run directly on \`PATH\` or via \`runtime.tools.run({ toolId, args, files, stdin })\`. Declare every host or \`.toolchain/bin/\` executable your evaluator invokes in \`check.tools\` / \`objective.tools\` so it is recorded and hash-pinned. Prefer prebuilt wheels, \`uv\`, and installed open-source engines over compiling from source or hand-rolling parsers.
 - Finish well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors instead of returning \`false\`/\`0\`. Use small float epsilon (\`1e-9\`) and verify properties rather than comparing against a single fixed reference answer.`,
     `## Examples, Controls & Acceptance
-- Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none) demonstrating specialist-grade multi-source complexity, one specialist \`accept_controls\` entry per example, at least one format-valid \`reject_controls\` entry per check catching subtle domain-method flaws, and—whenever \`objective\` is declared—at least one valid \`baseline_controls\` entry on an example (a realistic naive/baseline solution degraded across every \`code\` rubric dimension that passes all binary checks while scoring clearly below the specialist accept control by \`>= ${FLOOR}\`, proving checks tolerate baseline work and every rubric item discriminates across any deliverable format).
-- Seven acceptance rules verified by \`draft_exam\`: (1) control determinism and expected verdicts; (2) check, objective, and declared-tool coverage; (3) minimal schema-valid answer rejection; (4) task-swap binding; (5) hidden-value sensitivity; (6) deliverable binding and file integrity; (7) \`baseline_controls\` passing validity while scoring below specialist accept controls by \`>= ${FLOOR}\` and moving \`code\` rubric items.
+- Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none) demonstrating specialist-grade multi-source complexity, one specialist \`accept_controls\` entry per example, at least one \`reject_controls\` entry per check catching subtle domain-method flaws, and—whenever \`objective\` is declared—at least one valid \`baseline_controls\` entry on an example (a realistic naive/baseline solution degraded across every \`code\` rubric dimension that passes all binary checks while scoring clearly below the specialist accept control by \`>= ${FLOOR}\`).
+- Seven acceptance rules verified by \`draft_exam\`: (1) control determinism and expected verdicts; (2) check, objective, and declared-tool coverage; (3) empty/untouched workspace (or minimal schema-valid answer) rejection; (4) task-swap binding; (5) hidden-value sensitivity; (6) deliverable binding and file integrity; (7) \`baseline_controls\` passing validity while scoring below specialist accept controls by \`>= ${FLOOR}\` and moving \`code\` rubric items.
 - \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the independent Draft Auditor). Fix real flaws and resubmit until fault-free.`,
   ].join("\n\n");
 
@@ -290,11 +292,20 @@ function controlFaults(draft: Draft): string[] {
     ...(draft.baseline ?? []).map((each) => ({ ...each, named: "a baseline control", accept: true })),
     ...draft.reject.map((each) => ({ ...each, named: `a reject control for ${each.check}`, accept: false })),
   ];
-  const placed = controls.flatMap(({ task, answer, named, accept }) => {
+  const placed = controls.flatMap(({ task, answer, files, named, accept }) => {
     if (draft.tasks[task] === undefined) {
       return [
         `${named} names example ${String(task)}, and the examples are 0 to ${String(draft.tasks.length - 1)}`,
       ];
+    }
+    if (draft.answerFormat === undefined) {
+      const expected = { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) };
+      if (!sameJsonValue(answer, expected)) {
+        return [
+          `${named} of example ${String(task)} carries an answer JSON payload, which plain workspace mode does not accept (solvers submit files only)`,
+        ];
+      }
+      return [];
     }
     const unformed = answerFormatFault(draft.answerFormat, answer);
     if (unformed !== null) {
@@ -303,11 +314,12 @@ function controlFaults(draft: Draft): string[] {
       ];
     }
     const loose = accept ? [...new Set(unnamed(draft.answerFormat, answer, "$"))] : [];
-    return loose.length === 0
-      ? []
-      : [
-          `${named} of example ${String(task)} carries ${loose.join(", ")}, which the answer format does not name: a solver learns an answer's fields from the format alone, so a check that reads one refuses a right answer spelled another way`,
-        ];
+    if (loose.length > 0) {
+      return [
+        `${named} of example ${String(task)} carries ${loose.join(", ")}, which the answer format does not name: a solver learns an answer's fields from the format alone, so a check that reads one refuses a right answer spelled another way`,
+      ];
+    }
+    return [];
   });
   return [
     ...placed,
@@ -327,7 +339,34 @@ function controlFaults(draft: Draft): string[] {
   ];
 }
 
+export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): boolean =>
+  draft.evaluatorLanguage === "python";
+
+function pythonEvaluatorFaults(draft: Draft): string[] {
+  const src = draft.evaluator;
+  const scored = codeObjective(draft.objective);
+  const hasItems = scored?.items !== undefined && scored.items.length > 0;
+  const hasChecks = /\b(?:CHECKS|checks)\s*=|\bdef\s+check\s*\(/u.test(src);
+  const hasScores = /\b(?:SCORES|scores)\s*=|\bdef\s+score\s*\(/u.test(src);
+  const hasObjective = /\bdef\s+objective\s*\(/u.test(src);
+  return [
+    ...(hasChecks ? [] : ["the Python check program defines neither `CHECKS` nor `def check(...)`"]),
+    ...(scored !== undefined && !hasItems && !hasObjective
+      ? ["the draft declares an objective, and the Python check program does not define `def objective(...)`"]
+      : []),
+    ...(hasItems && !hasScores
+      ? [
+          "the draft declares objective.items, and the Python check program defines neither `SCORES` nor `def score(...)`",
+        ]
+      : []),
+    ...(hasItems && hasObjective
+      ? ["the draft declares objective.items, which uses `SCORES`/`def score` rather than `def objective`"]
+      : []),
+  ];
+}
+
 function evaluatorFaults(draft: Draft): string[] {
+  if (isPythonEvaluator(draft)) return pythonEvaluatorFaults(draft);
   let scanned: ReturnType<typeof EVALUATOR_TRANSPILER.scan>;
   try {
     scanned = EVALUATOR_TRANSPILER.scan(draft.evaluator);
@@ -357,7 +396,7 @@ export const checkRuleIds = (check: {
 }): string[] => [...new Set([check.rule, ...(check.rules ?? [])])];
 
 export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[] {
-  if (asRecord(draft.answerFormat)?.type !== "object") {
+  if (draft.answerFormat !== undefined && asRecord(draft.answerFormat)?.type !== "object") {
     return [
       "the answer format is not a JSON Schema of type object: a solver's answer is one JSON object, which the schema describes",
     ];
@@ -442,13 +481,24 @@ function draftedFrom(args: DraftArgs): Draft {
           ...keyIfDefined("items", rubric),
         }
       : undefined;
+  const controlAnswer = (answer: unknown, files: readonly ControlFile[] | undefined): JsonValue =>
+    answer === undefined
+      ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
+      : // SAFETY: a tool's arguments are JSON the provider parsed.
+        (answer as JsonValue);
   return {
     domain: args.domain,
     scope: args.scope,
     conventions: args.conventions,
     rules: args.rules,
-    // SAFETY: a tool's arguments are JSON the provider parsed, here and for each value below.
-    answerFormat: args.answer_format as JsonValue,
+    ...keyIfDefined(
+      "answerFormat",
+      args.answer_format === undefined
+        ? undefined
+        : // SAFETY: a tool's arguments are JSON the provider parsed.
+          (args.answer_format as JsonValue),
+    ),
+    ...keyIfDefined("evaluatorLanguage", args.evaluator_language),
     checks: args.checks.map(({ id, rule, rules, assertion, tools: checkTools }) => {
       const extra = (rules ?? []).filter((each) => each !== rule);
       return {
@@ -472,23 +522,20 @@ function draftedFrom(args: DraftArgs): Draft {
     })),
     accept: args.accept_controls.map(({ task, answer, files }) => ({
       task,
-      // SAFETY: draft_exam accept control answer is a JSON value resolved by fromHome above.
-      answer: answer as JsonValue,
+      answer: controlAnswer(answer, files),
       ...keyIfDefined("files", files),
     })),
     ...keyIfDefined(
       "baseline",
       args.baseline_controls?.map(({ task, answer, files }) => ({
         task,
-        // SAFETY: draft_exam baseline control answer is a JSON value resolved by fromHome above.
-        answer: answer as JsonValue,
+        answer: controlAnswer(answer, files),
         ...keyIfDefined("files", files),
       })),
     ),
     reject: args.reject_controls.map(({ task, answer, files, check }) => ({
       task,
-      // SAFETY: draft_exam reject control answer is a JSON value resolved by fromHome above.
-      answer: answer as JsonValue,
+      answer: controlAnswer(answer, files),
       ...keyIfDefined("files", files),
       check,
     })),

@@ -10,8 +10,7 @@ import { basename, join } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural, textOr } from "#src/meta/text.ts";
-import { isCampaign, logEvents, packOf } from "../runs/registry.ts";
-import type { Run } from "../runs/registry.ts";
+import { isCampaign, logEvents, packOf, type Run } from "../runs/registry.ts";
 import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
@@ -35,7 +34,7 @@ const INDEX = "INDEX.md";
 const QUOTE = 300;
 const NAMES_SHOWN = 3;
 const RECENT_DAYS = 14;
-const DATE = /(?<num>\d{4})-?(?<num2>\d{2})-?(?<num3>\d{2})/u;
+const DATE = /(\d{4})-?(\d{2})-?(\d{2})/u;
 const STAND_INS = [/^synthesis\.md$/u, /^ab-synthesis\.md$/u, /^review.*\.md$/u];
 const WORDS = new RegExp(`\\b(${VERDICTS.join("|")})\\b`, "u");
 
@@ -100,7 +99,7 @@ function entryOf(root: string, folder: string) {
     textAt(join(dir, REPORTS)),
   ];
   const binding = synthesis === null ? null : sectionMatch(synthesis, (h) => /binding constraint/iu.test(h));
-  const title = summary === SYNTHESIS ? undefined : /^# (?<rest>.+)$/mu.exec(synthesis ?? "")?.[1];
+  const title = summary === SYNTHESIS ? undefined : /^# (.+)$/mu.exec(synthesis ?? "")?.[1];
   const constraint =
     binding === null
       ? title === undefined

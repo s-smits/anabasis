@@ -3,8 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
-import type { AnswerFile } from "../src/kernel/answer-files.ts";
+import { type AnswerFile, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
   answerImages,
   deliverableAnomalies,

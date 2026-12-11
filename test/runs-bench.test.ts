@@ -10,12 +10,12 @@ import {
   conditionOf,
   defaultBenchLabel,
   heldAs,
+  type Plan,
   probed,
   settingsOf,
   stepsOf,
   walk,
 } from "../tools/runs/bench.ts";
-import type { Plan } from "../tools/runs/bench.ts";
 
 const scratch: string[] = [];
 const HOSTS = JSON.stringify([

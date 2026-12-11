@@ -1,6 +1,5 @@
 // no fix
-import { defineRule } from "@oxlint/plugins";
-import type { ESTree } from "@oxlint/plugins";
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import { isString } from "#src/meta/json-shape.ts";
 import type { RuleExample } from "../../rule-examples.ts";
 import { isRepresentationOwner, REPRESENTATION_OWNER } from "../shared.ts";

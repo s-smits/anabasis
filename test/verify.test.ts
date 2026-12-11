@@ -6,7 +6,7 @@ import {
   openVerifier,
   pinnedEngines,
 } from "../src/kernel/verify.ts";
-import type { Task, Verdict } from "../src/kernel/verify.ts";
+import type { Task, VerifyResult } from "../src/kernel/verify.ts";
 import {
   chmodSync,
   cpSync,
@@ -200,7 +200,7 @@ async function untilMarked(word: string, present: boolean): Promise<void> {
   throw new Error(`a marked process was ${present ? "never started" : "left running"}`);
 }
 
-const within = (pending: Promise<Verdict>, ms: number) =>
+const within = (pending: Promise<VerifyResult>, ms: number) =>
   Promise.race([pending, Bun.sleep(ms).then(() => `no verdict in ${String(ms)} ms`)]);
 
 const checks = join(root, "checks");

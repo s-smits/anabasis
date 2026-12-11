@@ -1,4 +1,4 @@
-import { ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { starterIn, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import { DRAFT_NOTES_HEADING, draftOf } from "#src/examiner/draft.ts";
 import {
@@ -10,8 +10,7 @@ import {
 } from "#src/harness/files.ts";
 import { formatBytes, harnessInventory } from "#src/harness/programs.ts";
 import { objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { objectiveCeiling } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
@@ -190,8 +189,8 @@ function gamingScanOf(log: Index) {
   const valid = scored.filter((s) => s.outcome === "pass");
   const audits = draftAuditPasses(log.events);
   const reversals = starterReads(log.events).flatMap((r) => {
-    const c = testOf(r.rows.filter(({ origin }) => origin === ORIGINS[0]).map(({ margin }) => margin));
-    const a = testOf(r.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ margin }) => margin));
+    const c = testOf(r.rows.filter(({ cohort }) => cohort === "selection").map(({ margin }) => margin));
+    const a = testOf(r.rows.filter(({ cohort }) => cohort === "post-promotion").map(({ margin }) => margin));
     return c.wins > c.losses && a.losses > a.wins
       ? [
           `${r.session} (chosen ${String(c.wins)}-${String(c.losses)}, after ${String(a.wins)}-${String(a.losses)})`,

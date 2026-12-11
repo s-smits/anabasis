@@ -1,7 +1,6 @@
 import { withheldWords } from "../components/exam-side.tsx";
 import { Badge } from "../components/primitives.tsx";
-import { Table } from "../components/table.tsx";
-import type { Column as TableColumn } from "../components/table.tsx";
+import { Table, type Column as TableColumn } from "../components/table.tsx";
 import { isRejection, shortHash } from "../models.ts";
 import type { CampaignReading, SolveRow, Tier, Tone, Withheld } from "../models.ts";
 import { EndingBadge, endingOf, harnessLabel, sideLabel } from "./drill.tsx";

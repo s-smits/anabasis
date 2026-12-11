@@ -1,10 +1,7 @@
-import { asRecord, asString, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, asString, isString, type JsonValue } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
-import { manifestOf } from "./answer-files.ts";
-import type { FileManifest } from "./answer-files.ts";
-import { eventsOf } from "./log.ts";
-import type { LogEvent } from "./log.ts";
+import { type FileManifest, manifestOf } from "./answer-files.ts";
+import { eventsOf, type LogEvent } from "./log.ts";
 import type { Task } from "./verify.ts";
 
 export const OPENING = "the opening exam";

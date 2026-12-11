@@ -1,30 +1,32 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
-import { short } from "#src/campaign/move.ts";
-import type { ScheduledAction } from "#src/campaign/move.ts";
+import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import { affords, AGENT_ROLES, flying, inFlight, openingOf, planOf, TERMS } from "#src/campaign/opening.ts";
 import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { ABLATION_AFTER, ablationPause, PAUSE, paused } from "#src/campaign/signal.ts";
-import type { ControlSignal } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, sessionInterrupted } from "#src/campaign/state.ts";
-import type { Plan } from "#src/campaign/state.ts";
+import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
+import { comparisonsOf, crashedRun, type Plan, sessionInterrupted } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { evalHeadroom, lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
-import type { Cap } from "#src/kernel/reports.ts";
+import {
+  type Cap,
+  lastReports,
+  latestBuilt,
+  MAX_STALLED_ROUNDS,
+  referenceOf,
+  headroomStatus as reportHeadroomStatus,
+} from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
-import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
-import { dirname } from "#src/meta/path.ts";
+import { dirname, resolve } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
@@ -223,6 +225,10 @@ const FLAG_SPECS = {
   project: [STR, "the project the campaign is filed under; required at its opening, kept after"],
   prompt: [STR, "the operator's prompt, for a campaign whose Examiner drafts its exam"],
   "prompt-file": [STR, "the operator's prompt, read from a file (see --prompt)"],
+  "seed-dir": [
+    STR,
+    "optional directory of unlabeled public workspaces mounted read-only as seeds/ for Examiner",
+  ],
   budget: [STR, "the campaign's total in dollars; each move's cap is what is left of it"],
   reserve: [
     STR,
@@ -230,7 +236,7 @@ const FLAG_SPECS = {
   ],
   patience: [
     STR,
-    `improvement patience (moves without a gain) and supply patience (readings without room) (${String(PATIENCE)})`,
+    `improvement patience (moves without a gain) and supply patience (readings without room) (${String(MAX_STALLED_ROUNDS)})`,
   ],
   builder: [SESSION_OPTIONS.builder, "the Builder's model"],
   "builder-effort": [STR, "the Builder's effort"],
@@ -383,6 +389,7 @@ function openingRecord(opening: Opening): JsonObject {
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
+    ...keyIfDefined("seedDir", opening.seedDir),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
     terms: { ...opening.terms },
   };
@@ -442,14 +449,20 @@ export function opened(
   }
   const attended = values.hitl ?? was?.attended ?? false;
   const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
+  const rawSeed = values["seed-dir"] ?? was?.seedDir;
+  const seedDir = rawSeed === undefined ? undefined : resolve(rawSeed);
+  if (seedDir !== undefined && statSync(seedDir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+    throw new Error(`--seed-dir ${rawSeed}: not an existing directory`);
+  }
   const opening: Opening = {
     project: projectOf(log, values.project, was),
     budget,
-    patience: values.patience === undefined ? (was?.patience ?? PATIENCE) : Number(values.patience),
+    patience: values.patience === undefined ? (was?.patience ?? MAX_STALLED_ROUNDS) : Number(values.patience),
     seats: resolvedSeats,
     attended,
     judged,
     prompt,
+    ...keyIfDefined("seedDir", seedDir),
     solver,
     terms: {
       level: COMPARISON_OPTIONS.level.default,
@@ -546,10 +559,10 @@ export const readAgainst = (events: readonly LogEvent[], fresh: string, referenc
 export function headroomStatus(
   events: readonly LogEvent[],
   reference = referenceOf(events) ?? starterIn(events),
-): "none" | "too-hard" | "room" {
+): "saturated" | "unsolvable" | "open" {
   const last = lastReports(events).findLast(({ data }) => data.old === reference || data.fresh === reference);
-  if (last === undefined) return "room";
-  return evalHeadroom(last.data, last.data.old === reference ? "old" : "fresh");
+  if (last === undefined) return "open";
+  return reportHeadroomStatus(last.data, last.data.old === reference ? "old" : "fresh");
 }
 
 export function selectComparison(input: {
@@ -604,10 +617,10 @@ export function selectComparison(input: {
         ? "Fresh tasks are needed before comparing another candidate."
         : `Examiner session ${examiningSession} is still writing tasks.`;
     if (decided.move === "examine" && decided.code === "no-room") {
-      const room = headroomStatus(events, reference);
-      if (room !== "room") {
+      const status = headroomStatus(events, reference);
+      if (status !== "open") {
         const why =
-          room === "too-hard"
+          status === "unsolvable"
             ? "The last comparison produced no valid answer on either harness."
             : "The last comparison left too little scoring headroom for the reference harness.";
         return { refused: `${why} ${nextStep}`, needsTasks: true };

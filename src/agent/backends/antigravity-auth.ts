@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString } from "../../meta/json-shape.ts";
-import type { JsonObject } from "../../meta/json-shape.ts";
+import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
 import { homedir, tmpdir } from "../../meta/os.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";

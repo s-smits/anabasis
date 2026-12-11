@@ -35,8 +35,7 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString } from "../../meta/json-shape.ts";
-import type { JsonObject } from "../../meta/json-shape.ts";
+import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
 import { capturedSpawn, runtimeProcess } from "../../meta/process.ts";

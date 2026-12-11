@@ -1,5 +1,4 @@
-import { append, eventsOf, read } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { ranUnder } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { asRecord } from "../meta/json-shape.ts";
@@ -11,20 +10,20 @@ import {
   coverageOf,
   fixedIn,
   passesIn,
-  REPORTED,
   reported,
+  REPORTED,
   startOf,
   toLabel,
   UNSETTLED,
   wrongAsFailed,
 } from "./comparison.ts";
-import type { Fixed, Report } from "./comparison.ts";
+import type { ComparisonSpec, Report } from "./comparison.ts";
 import { dispute } from "./round.ts";
 
 function restopped(
   report: Report,
   events: readonly LogEvent[],
-  fixed: Fixed,
+  fixed: ComparisonSpec,
   labels: ReadonlyMap<string, Ruling>,
 ): Report {
   const { short, aside, withdrawn } = coverageOf(events, fixed, labels);
@@ -86,10 +85,14 @@ export function settleReading(
     labels,
     Object.fromEntries(passes),
   );
+  const effective =
+    last.screened === true && fixed.screen !== undefined
+      ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) }
+      : fixed;
   const found =
     report.scored === null
-      ? restopped(report, failed.events, fixed, failed.labels)
-      : compared(failed.events, fixed, failed.labels);
+      ? restopped(report, failed.events, effective, failed.labels)
+      : compared(failed.events, effective, failed.labels);
   const settled: Report = {
     old: report.old,
     fresh: report.fresh,

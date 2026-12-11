@@ -1,15 +1,12 @@
 import { resetOf } from "#src/agent/backends/claude.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { short } from "#src/campaign/move.ts";
-import { campaignOf, nextBound, openSteps } from "#src/campaign/summary.ts";
-import type { CampaignStep } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep, nextBound, openSteps } from "#src/campaign/summary.ts";
 import { differenceOf, isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
 import type { Condition } from "#src/kernel/condition.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, costLine, spendOf } from "#src/kernel/meter.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {

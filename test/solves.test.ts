@@ -1,13 +1,11 @@
 // A rejection's standing has one reader, `rulingsOf`, so a comparison's `rejections` and practice's
 // `isExcludedRejection` cannot disagree over a finding with no ruling behind an earned one.
 import { describe, expect, it } from "bun:test";
-import { rejections } from "../src/campaign/comparison.ts";
-import type { Fixed } from "../src/campaign/comparison.ts";
+import { type ComparisonSpec, rejections } from "../src/campaign/comparison.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import {
-  calibratedTasks,
   deliverablesSummary,
   effectiveRulings,
   isExcludedRejection,
@@ -20,7 +18,7 @@ import { conditionOf } from "./helpers/logged-round.ts";
 const at = "2026-11-05T00:00:00.000Z";
 const rejection = { id: "s-1", ending: { outcome: "fail", kind: "rejected" } satisfies JsonObject };
 const condition = conditionOf("t-1", "old");
-const fixed: Fixed = {
+const fixed: ComparisonSpec = {
   id: "g-1",
   old: "old",
   fresh: "new",
@@ -94,20 +92,8 @@ describe("a labelled rejection's standing", () => {
   });
 });
 
-describe("calibratedTasks and deliverablesSummary", () => {
-  it("collects calibrate tasks and tallies deliverables bounds with optional solve filter", () => {
-    expect(calibratedTasks([])).toEqual(new Set());
-    expect(
-      calibratedTasks([
-        { at, kind: "condition.recorded", data: { id: "c-cal", condition: { side: "calibrate" } } },
-        { at, kind: "condition.recorded", data: { id: "c-ref", condition: { side: "reference" } } },
-        { at, kind: "condition.recorded", data: { id: 7, condition: { side: "calibrate" } } },
-        { at, kind: "solve.started", data: { solve: "s-1", condition: "c-cal", task: "t-1" } },
-        { at, kind: "solve.started", data: { solve: "s-2", condition: "c-ref", task: "t-2" } },
-        { at, kind: "solve.started", data: { solve: "s-3", condition: "c-cal", task: 9 } },
-        { at, kind: "solve.started", data: { solve: "s-4", condition: 7, task: "t-4" } },
-      ]),
-    ).toEqual(new Set(["t-1"]));
+describe("deliverablesSummary", () => {
+  it("tallies deliverables bounds with optional solve filter", () => {
     expect(deliverablesSummary([])).toEqual({
       verdicts: 0,
       withFiles: 0,

@@ -1,19 +1,15 @@
 import { campaignLogs, rehearsed } from "#skills/main/logs.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { startOf } from "#src/campaign/comparison.ts";
-import { judgeIn, objectiveRuleIn } from "#src/kernel/compare.ts";
-import type { Paired } from "#src/kernel/compare.ts";
+import { judgeIn, objectiveRuleIn, type Paired } from "#src/kernel/compare.ts";
 import { familiesOf } from "#src/kernel/history.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
-import { lastReports, pairsReported } from "#src/kernel/reports.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { type ComparisonReport, lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asNumber, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { asNumber, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -110,7 +106,7 @@ function taskOf(
   };
 }
 
-export function selfTerms(events: readonly LogEvent[], { session, data }: Reported) {
+export function selfTerms(events: readonly LogEvent[], { session, data }: ComparisonReport) {
   const { old, setting, solves } = data;
   const start = startOf(events, session);
   const noise = start?.noise === true;
@@ -129,7 +125,7 @@ export function selfTerms(events: readonly LogEvent[], { session, data }: Report
   };
 }
 
-export function readsStarter(events: readonly LogEvent[], { session, data }: Reported): boolean {
+export function readsStarter(events: readonly LogEvent[], { session, data }: ComparisonReport): boolean {
   return data.fresh === (startOf(events, session)?.starter ?? data.starter);
 }
 

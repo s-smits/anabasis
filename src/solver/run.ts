@@ -1,38 +1,33 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { resetOf } from "../agent/backends/claude.ts";
 import type { Limits } from "../kernel/condition.ts";
-import { answerFormatFault } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
-import { keepAnswerFiles } from "../kernel/answer-files.ts";
-import type { AnswerFile } from "../kernel/answer-files.ts";
+import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, read } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import { Cancellation, checkCouldNotRun, nonRetryableProvider, unanswered } from "../kernel/solve.ts";
 import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
+import { boundText } from "../meta/bounded-text.ts";
 import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, isNumber } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { runAgent } from "../agent/session.ts";
-import type { AgentRun, AgentTool } from "../agent/session.ts";
-import { claimRoot } from "../sandbox/sandbox-root.ts";
-import type { ReleaseRoot } from "../sandbox/sandbox-root.ts";
-import { openDesk, submitTool } from "../tools/answer.ts";
-import type { Desk, PublicResource } from "../tools/answer.ts";
+import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
+import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
+import { type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools } from "../tools/coding.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { networkReach, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
+import { networkReach, runSandboxed, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
-import { openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
-import type { Harness } from "../harness/open.ts";
-import { installedDocs, installedPrograms } from "../harness/programs.ts";
+import { shellQuote } from "../sandbox/isolation.ts";
+import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
+import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
@@ -282,6 +277,7 @@ async function executeSolve(
       programs: installedPrograms(harness.toolTree),
       docs,
       ...keyIfDefined("docsDir", harness.toolTree === null ? undefined : join(harness.toolTree, "docs")),
+      workspace: isWorkspaceContract(request.contract),
       network,
     });
     prompts = 1;
@@ -299,7 +295,7 @@ async function executeSolve(
       model: request.model,
       effort: request.effort,
       system: prompt,
-      opening: firstTurn(request.task),
+      opening: firstTurn(request.task, request.resources, isWorkspaceContract(request.contract)),
       tools,
       env,
       toolTree: harness.toolTree,
@@ -414,15 +410,53 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
   };
 }
 
+const BEFORE_SUBMIT_SECONDS = 30;
+const BEFORE_SUBMIT_BYTES = 4096;
+
+function beforeSubmitRunner(
+  hookPath: string | null,
+  sandbox: CommandSandbox,
+): ((context: Context) => Promise<string | null>) | undefined {
+  if (hookPath === null) return undefined;
+  return async (context) => {
+    let out = "";
+    try {
+      const { exitCode } = await runSandboxed(sandbox, shellQuote(hookPath), {
+        timeout: BEFORE_SUBMIT_SECONDS,
+        signal: context.abortSignal,
+        onData: (data) => {
+          if (out.length < BEFORE_SUBMIT_BYTES * 2) out += data.toString("utf8");
+        },
+      });
+      if (exitCode === 0) return null;
+      const { shown } = boundText(out.trim(), BEFORE_SUBMIT_BYTES);
+      return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
+    } catch (error) {
+      if (context.abortSignal?.aborted === true) throw error;
+      return null;
+    }
+  };
+}
+
 function solverTools(
-  request: { readonly contract: Contract; readonly task: Task },
+  request: {
+    readonly contract: Contract;
+    readonly task: Task;
+    readonly resources: readonly PublicResource[];
+  },
   harness: Harness,
   sandbox: CommandSandbox,
   desk: Desk,
 ): AgentTool[] {
+  const hook = beforeSubmitRunner(beforeSubmitHook(harness.toolTree), sandbox);
+  const digests = seededDigests(
+    request.task.publicInput,
+    request.resources,
+    isWorkspaceContract(request.contract),
+  );
   return [
     ...codingTools(sandbox, selectedCodingTools(harness.presets)),
-    submitTool(desk, request.contract, seededDigests(request.task.publicInput)),
+    submitTool(desk, request.contract, digests, hook),
   ];
 }
 

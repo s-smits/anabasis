@@ -1,15 +1,12 @@
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
-import { isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
-import type { Tally } from "#src/kernel/compare.ts";
-import { eventsOf } from "#src/kernel/log.ts";
-import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
+import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
-import { comparisonFloor, sizeLines, smallestSteps } from "#src/kernel/size.ts";
+import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 
@@ -94,7 +91,7 @@ function startLine(data: JsonObject): string {
     `${plural(data.solves, "rollout")} per arm`,
     ...(retained > 0 ? [`${plural(retained, "task")} retained`] : []),
   ];
-  return `${smallestSteps(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
+  return `${minSignificantTallies(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
 }
 
 export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => string | null>> = {
@@ -148,7 +145,7 @@ export function promotionsOf(events: readonly LogEvent[]): Promotion[] {
   return epochsOf(events)
     .slice(1)
     .map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
-      const after = reads.find((each) => each.session === session)?.origins["written after"].whole;
+      const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
       return {
         digest: reference.slice(0, DIGEST_CHARS),
         read:

@@ -13,8 +13,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { sandboxBase, solveDirs } from "../src/tools/command.ts";
-import type { CommandSandbox } from "../src/tools/command.ts";
+import { type CommandSandbox, sandboxBase, solveDirs } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";

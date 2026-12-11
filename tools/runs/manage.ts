@@ -12,8 +12,7 @@ import {
 } from "#src/campaign/signal.ts";
 import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { append, LOG_FILE, read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { endedData, endingOf, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -45,12 +44,10 @@ import {
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
 import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
-import { solveDirs } from "#src/tools/command.ts";
-import type { SolveDirs } from "#src/tools/command.ts";
+import { solveDirs, type SolveDirs } from "#src/tools/command.ts";
 import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
 import { rawLocalForRoot } from "./host-config.ts";
-import { allowedLogins, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
-import type { Env } from "./logins.ts";
+import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import { GOES_ON, lastLaunch, launchedIn, launchRun, payerOf, receipts, runState } from "./receipt.ts";
 import {
   BUILDER,

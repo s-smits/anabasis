@@ -100,7 +100,7 @@ function readJsonRecord(file: string): JsonObject | null {
 
 function scoredCovers(file: string, tasks: number): boolean {
   if (!existsSync(file)) return false;
-  const head = /^all (?<num>\d+)\b/u.exec(readFileSync(file, "utf8"));
+  const head = /^all (\d+)\b/u.exec(readFileSync(file, "utf8"));
   return head === null || Number(head[1]) >= tasks;
 }
 

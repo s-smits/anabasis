@@ -12,8 +12,7 @@ import { asNumber, asString, isNumber, isRecord, isString } from "../../../../sr
 import { plural } from "../../../../src/meta/text.ts";
 import type { LogEventDetail, Query, Timeline, TimelineGroup, TimelineRow } from "../models.ts";
 import { money, seconds } from "../views/format.ts";
-import { Unanswerable } from "./context.ts";
-import type { Reading } from "./context.ts";
+import { type Reading, Unanswerable } from "./context.ts";
 import { once } from "./folds.ts";
 import { campaignAt } from "./logs.ts";
 
@@ -113,7 +112,7 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     }),
     "campaign.word": (data) => ({
       group: "campaign",
-      what: joined(`The operator's word: ${asString(data.word) ?? "?"}`, asString(data.why)),
+      what: joined(`Operator signal: ${asString(data.word) ?? "?"}`, asString(data.why)),
     }),
     "campaign.ended": (data) => ({
       group: "campaign",

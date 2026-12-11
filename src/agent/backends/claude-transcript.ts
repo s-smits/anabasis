@@ -7,8 +7,7 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asRecord, asString, isRecord, isString } from "../../meta/json-shape.ts";
-import type { JsonObject } from "../../meta/json-shape.ts";
+import { asRecord, asString, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { join } from "../../meta/path.ts";
 import { isSafePathSegment } from "../../meta/path-segment.ts";
 import { runtimeProcess } from "../../meta/process.ts";

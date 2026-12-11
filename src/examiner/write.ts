@@ -3,38 +3,31 @@ import { Type } from "typebox";
 import { fixedIn } from "../campaign/comparison.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { comparisonsOf } from "../campaign/state.ts";
-import { keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
-import type { AnswerFile } from "../kernel/answer-files.ts";
-import { answerFormatFault } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
+import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { activePromotionAt, lastReports, poolOf } from "../kernel/reports.ts";
 import { EXAMINE_BATCH } from "../kernel/size.ts";
-import { append, CALL_KINDS, eventsOf, read } from "../kernel/log.ts";
-import type { EventKind, LogEvent } from "../kernel/log.ts";
-import { packageGate as checkPackage, taskSets, taskVersion } from "../kernel/task.ts";
-import type { TaskPackage } from "../kernel/task.ts";
+import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
-import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
+import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
-import { isNumber, isRecord, isString } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES } from "./draft.ts";
-import { firstMessage, systemPrompt, wakeMessage } from "./prompt.ts";
-import type { CheckRow, SolveBudget } from "./prompt.ts";
+import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { measured, taskHistory } from "./record.ts";
 import { reviewsOf } from "./reviews.ts";
-import { fromHome } from "./shell.ts";
-import type { ExaminerRuntime } from "./shell.ts";
+import { type ExaminerRuntime, fromHome } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
@@ -123,7 +116,7 @@ function heldAs(request: Terms, events: readonly LogEvent[], candidate: Task): T
   return [...writtenTasks(events), ...request.tasks].find((task) => contentOf(task) === content);
 }
 
-function measureOf(contract: Contract, verdict: Verdict): JsonObject {
+function measureOf(contract: Contract, verdict: VerifyResult): JsonObject {
   const declared = contract.objective;
   const measure = objectiveOf(verdict);
   if (declared === undefined || measure === null) return {};
@@ -143,7 +136,7 @@ function measureOf(contract: Contract, verdict: Verdict): JsonObject {
 export const feasibleOf = (
   log: string,
   contract: Contract,
-  verdict: Verdict,
+  verdict: VerifyResult,
   answer: JsonValue,
   files: readonly AnswerFile[] = [],
 ): JsonObject => ({
@@ -152,7 +145,7 @@ export const feasibleOf = (
   ...measureOf(contract, verdict),
 });
 
-function tried(verdict: Verdict): string {
+function tried(verdict: VerifyResult): string {
   if (verdict.kind === "pass") {
     return "Every applicable check passed this answer.";
   }
@@ -189,7 +182,7 @@ async function admitDraft(desk: Desk, instance: Task, signal: AbortSignal): Prom
   const held = `${taskId}: held out.`;
   if (verify === null || answer === undefined) return held;
   const verdict = await Promise.try(() => verify(instance, answer, signal, files)).catch(
-    (error: unknown): Verdict => ({ kind: "non-result", reason: errorMessage(error) }),
+    (error: unknown): VerifyResult => ({ kind: "non-result", reason: errorMessage(error) }),
   );
   if (verdict.kind !== "pass") {
     return `${held} Author proof was not retained under this task id: ${tried(verdict)}`;
@@ -347,7 +340,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
   const recordValidAnswer = (
     events: readonly LogEvent[],
     version: string,
-    verdict: Verdict,
+    verdict: VerifyResult,
     answer: JsonValue,
     files: readonly AnswerFile[] | undefined,
   ) => {
@@ -375,13 +368,27 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
       description: `Run the checks on an instance with an answer of yours, and say which checks refuse it, or that none does. Return an instance reference for proposing this checked content without resending it. A try enters no task in the exam. Where the checks pass, the host keeps the answer on the exam side for the Referee, for a task held with that content before or after the try. A refused task stays refused. The gate's reading of the instance's package comes first, where it would refuse it.`,
       parameters: Type.Object({
         ...SPELLED,
-        answer: Type.Unknown({ description: "An answer in the domain's answer format." }),
+        answer: Type.Optional(
+          Type.Unknown({
+            description: "Answer JSON (required only when the domain declares answer_format).",
+          }),
+        ),
         files: TEXT_FILES,
       }),
       execute: async (args, _api, context) => {
         const candidate = instanceOf("try", args);
-        // SAFETY: a tool's arguments are JSON the provider parsed.
-        const answer = args.answer as JsonValue;
+        const files = args.files === undefined ? undefined : textFiles(args.files);
+        if (isWorkspaceContract(contract) && args.answer !== undefined) {
+          return text(
+            "Plain workspace exams submit files only (no answer JSON payload). Omit `answer` and pass your deliverable files under `files`.",
+          );
+        }
+        const answer: JsonValue = isWorkspaceContract(contract)
+          ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
+          : args.answer === undefined
+            ? null
+            : // SAFETY: a tool's arguments are JSON the provider parsed.
+              (args.answer as JsonValue);
         const events = read(log, CALL_KINDS);
         const content = contentOf(candidate);
         const instance = heldAs(desk.request, events, candidate) ?? candidate;
@@ -395,7 +402,6 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
             `${admission}This answer does not follow the answer format, so a solver's answer like it is refused before any check reads it, and no check was run: ${unformed}`,
           );
         }
-        const files = args.files === undefined ? undefined : textFiles(args.files);
         const verifySignal =
           context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
         const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));

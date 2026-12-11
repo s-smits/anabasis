@@ -1,16 +1,13 @@
 import { backends } from "#src/agent/backends/models.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { sessionEnded } from "#src/campaign/state.ts";
-import { decidedLine } from "#src/campaign/move.ts";
-import type { ScheduledAction } from "#src/campaign/move.ts";
-import { AGENT_ROLES, openingOf } from "#src/campaign/opening.ts";
-import type { Opening } from "#src/campaign/opening.ts";
+import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
+import { AGENT_ROLES, type Opening, openingOf } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { append, read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { append, type LogEvent, read } from "#src/kernel/log.ts";
 import { endedData, endedOf, poolOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
@@ -18,8 +15,7 @@ import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
@@ -30,6 +26,7 @@ import { runDraft } from "../eval/draft.ts";
 import { hostPython, nextRun, writeReceipt } from "../runs/receipt.ts";
 import { standing } from "../runs/registry.ts";
 import {
+  type AskedSetting,
   campaignLog,
   firstRecord,
   keepSetting,
@@ -44,9 +41,7 @@ import {
   sweepOptions,
   treeFault,
 } from "./campaign.ts";
-import type { AskedSetting } from "./campaign.ts";
-import { campaignTools, releasePendingPractice } from "./campaign-actions.ts";
-import type { CampaignContext } from "./campaign-actions.ts";
+import { type CampaignContext, campaignTools, releasePendingPractice } from "./campaign-actions.ts";
 import {
   awaitsOperator,
   checkAblationPause,
@@ -71,8 +66,7 @@ import {
 } from "./campaign-terms.ts";
 import type { Seats, Turn, Values } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
-import { runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
-import type { Campaign } from "./round.ts";
+import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
 
 const ENDED = "campaign.ended";
 const WHOLE: ReadonlySet<unknown> = new Set(["finished", "wall", "turns"]);
@@ -468,7 +462,7 @@ export async function harnessBuilder(
     let last: ScheduledAction["move"] | null = null;
     for (let made = 0; ; ) {
       let events = read(log);
-      const totals = pendingSignals(events).filter(({ word }) => word === "budget");
+      const totals = pendingSignals(events).filter(({ kind }) => kind === "budget");
       if (totals.length > 0) {
         opening = opened(log, values, paid, totals);
         events = read(log);

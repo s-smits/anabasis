@@ -1,5 +1,4 @@
-import { read as readEvents } from "#src/kernel/log.ts";
-import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import { type EventKind, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
@@ -32,11 +31,11 @@ import {
   processes,
   readLog,
   remember,
+  type Run,
   runs,
   withinDeadline,
   writers,
 } from "./registry.ts";
-import type { Run } from "./registry.ts";
 import { asked, hosts } from "./snapshots.ts";
 import {
   climbAt,
@@ -85,7 +84,7 @@ const BEGAN = "comparison.started";
 const STARTS: ReadonlySet<string> = new Set(["build.started", "exam.started", BEGAN]);
 const LOAD_WAIT_MS = 15 * 60_000;
 const PEERS_MS = 33_000;
-const ACK_LINE = /^ack (?<part>[0-9a-f]+)$/u;
+const ACK_LINE = /^ack ([0-9a-f]+)$/u;
 
 const count = (log: readonly LogEvent[], kind: EventKind) => log.filter((e) => e.kind === kind).length;
 

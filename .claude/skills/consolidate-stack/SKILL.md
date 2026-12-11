@@ -61,6 +61,6 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
 | --- | --- |
 | Branching, pushing, restacking, or landing the consolidated stack | [stack-pr](../stack-pr/SKILL.md) (`republish.ts`, `land --sanitize`, release notes) |
 | Applying `H1`–`H11` cuts and complexity measurements inside Mode B groups | [simplify](../simplify/SKILL.md) (`stack-complexity.py`, `not-slop`, `ratchet.ts`) |
-| Rewriting a high-churn or multi-patch compartment cleanly from scratch | [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) (step 8) |
+| Rewriting a high-churn or multi-patch compartment cleanly from scratch | [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) (step 5) |
 | Keeping open stacks `<= 12` PRs with `1–2` disjoint overhauls per ablation | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
 | Running parallel Codex per-group reviews when operator names Codex | [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) |

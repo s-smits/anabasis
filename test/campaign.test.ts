@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { append, read } from "../src/kernel/log.ts";
-import { latestBuilt, PATIENCE, promoted } from "../src/kernel/reports.ts";
+import { latestBuilt, MAX_STALLED_ROUNDS, promoted } from "../src/kernel/reports.ts";
 import { sizeLines } from "../src/kernel/size.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
@@ -57,7 +57,7 @@ const FRESH = `${NAME}-fresh`;
 const PROVEN = `${NAME}-proven`;
 const UNPROVEN = `${NAME}-unproven`;
 const UNRECORDED = `${NAME}-unrecorded`;
-const ASKED = { level: 0.02, patience: PATIENCE };
+const ASKED = { level: 0.02, patience: MAX_STALLED_ROUNDS };
 const TASKS = fixtureTasks(7);
 const PACK = ["--name", NAME];
 const folderOf = (name: string) => join(REPO, ".ana", "d2", name);

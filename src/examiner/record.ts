@@ -1,32 +1,28 @@
-import { decidedBy, scoresIn, unsolved } from "../kernel/compare.ts";
-import type { Paired } from "../kernel/compare.ts";
+import { decidedBy, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
-import { eventsOf, isReferenceChange } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
-  codeHeadroom,
   familyConcentration,
-  firstComparisonDoa,
-  isSaturatedOnReference,
+  firstComparisonSaturation,
+  isReferenceSaturated,
   lastReports,
   pairsReported,
   poolOf,
   referenceOf,
+  remainingCodeHeadroom,
 } from "../kernel/reports.ts";
-import type { Outcome, Reported, TaskOutcome } from "../kernel/reports.ts";
-import { calibratedTasks, effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
+import type { ComparisonReport, Outcome, TaskOutcome } from "../kernel/reports.ts";
+import { effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { formatScores, OBJECTIVE, objectiveOf, scoresOf } from "../kernel/verify.ts";
-import type { Task } from "../kernel/verify.ts";
-import { asNumber, asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
+import { asNumber, asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
 import { needsStarterCheck, starterIn, tasksByEpoch } from "../campaign/climb.ts";
 import { reviewInventoryLine } from "./reviews.ts";
 
-interface Answered {
+interface TaskSolveStats {
   readonly turns: readonly number[];
   readonly measures: readonly number[];
   readonly itemMeans: Readonly<Record<string, number>>;
@@ -35,10 +31,10 @@ interface Answered {
 
 const BLOCKS = {
   "reference-none": "Failed every attempt (reference)",
-  "reference-some": "Passed some attempts (reference)",
-  "reference-every": "Passed every attempt (reference)",
+  "reference-partial": "Passed some attempts (reference)",
+  "reference-all": "Passed every attempt (reference)",
   new: "Not yet compared",
-  disputed: "Awaiting human review on a rejection",
+  "awaiting-review": "Awaiting human review on a rejection",
   faulted: "Quarantined (check bug on an answer)",
   "earlier-reference": "Last compared between two earlier harnesses",
   practice: "Released for practice (unscored)",
@@ -49,7 +45,7 @@ const CARRIED = {
   judge: "on the judged criteria",
 } as const;
 const WON = { reference: "the reference harness", other: "the harness it was compared with" } as const;
-const SCORE_FAULT = /^score (?<part>[a-z][a-z0-9-]*) /u;
+const SCORE_FAULT = /^score ([a-z][a-z0-9-]*) /u;
 
 export const measured = (measure: number): string => String(Number(measure.toPrecision(6)));
 
@@ -59,7 +55,7 @@ function blockOf(state: string | undefined, outcome: Outcome | undefined): keyof
   return outcome ?? "new";
 }
 
-const EMPTY_ANSWERED: Answered = {
+const EMPTY_ANSWERED: TaskSolveStats = {
   turns: [],
   measures: [],
   itemMeans: {},
@@ -70,10 +66,10 @@ function clausesOf(
   block: keyof typeof BLOCKS,
   pool: ReturnType<typeof poolOf>,
   version: string,
-  { turns, measures, itemMeans, saturated }: Answered = EMPTY_ANSWERED,
+  { turns, measures, itemMeans, saturated }: TaskSolveStats = EMPTY_ANSWERED,
   budget?: number,
 ): string[] {
-  const answered = block === "reference-every" || block === "reference-some";
+  const answered = block === "reference-all" || block === "reference-partial";
   const best = pool.bests.get(version);
   const authorItems = pool.bestScores.get(version);
   const sorted = (values: readonly number[]) => values.toSorted((a, b) => a - b);
@@ -84,7 +80,7 @@ function clausesOf(
       : `${id}=${measured(value)} (author ${measured(authorVal)})`;
   });
   const standing: TaskOutcome | undefined = pool.standings.get(version);
-  const isSaturated = block === "reference-every" && saturated;
+  const isSaturated = block === "reference-all" && saturated;
   return [
     ...(answered && turns.length > 0
       ? [`in ${sorted(turns).join(", ")}${budget === undefined ? "" : ` of ${String(budget)}`} turns`]
@@ -150,15 +146,15 @@ interface SolveState {
 
 function referenceAnswers(
   state: SolveState,
-  reports: readonly Reported[],
-  pairsOf: (report: Reported) => Paired[],
+  reports: readonly ComparisonReport[],
+  pairsOf: (report: ComparisonReport) => Paired[],
   bests: ReadonlyMap<string, number>,
-): Map<string, Answered> {
+): Map<string, TaskSolveStats> {
   const { reference, solves, verdicts } = state;
   const took = new Map(
     solves.flatMap(({ id, end }) => (isNumber(end?.turns) ? [[id, end.turns] as const] : [])),
   );
-  const answered = new Map<string, Answered>();
+  const answered = new Map<string, TaskSolveStats>();
   for (const report of reports) {
     const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
     if (side === null) continue;
@@ -172,7 +168,7 @@ function referenceAnswers(
           valid.flatMap((solve) => Object.entries(scoresOf(verdicts.get(solve)?.checker) ?? {})),
         ),
         saturated:
-          pair.objective !== undefined && isSaturatedOnReference(pair, bests.get(pair.task) ?? null, side),
+          pair.objective !== undefined && isReferenceSaturated(pair, bests.get(pair.task) ?? null, side),
       });
     }
   }
@@ -181,7 +177,7 @@ function referenceAnswers(
 
 function pacingSummary(
   pairs: readonly Paired[],
-  answered: ReadonlyMap<string, Answered>,
+  answered: ReadonlyMap<string, TaskSolveStats>,
   budget: number | undefined,
 ): string | null {
   const med = median(pairs.flatMap((pair) => answered.get(pair.task)?.turns ?? []));
@@ -197,15 +193,15 @@ function objectiveSummary(
   pairs: readonly Paired[],
   side: "old" | "fresh",
   bests: ReadonlyMap<string, number>,
-  answered: ReadonlyMap<string, Answered>,
+  answered: ReadonlyMap<string, TaskSolveStats>,
 ): string | null {
-  const reads = pairs.flatMap((pair) => codeHeadroom(pair, side, bests.get(pair.task)) ?? []);
+  const reads = pairs.flatMap((pair) => remainingCodeHeadroom(pair, side, bests.get(pair.task)) ?? []);
   const avg = mean(reads.map((read) => read.mean));
-  const room = mean(reads.flatMap((read) => (read.room === null ? [] : [read.room])));
+  const headroom = mean(reads.flatMap((read) => (read.headroom === null ? [] : [read.headroom])));
   const parts: string[] = [];
   if (avg !== null) {
-    const roomPart = room === null ? "" : ` (mean room ${measured(room)})`;
-    parts.push(`Reference code-item mean ${measured(avg)}${roomPart}`);
+    const headroomPart = headroom === null ? "" : ` (mean headroom ${measured(headroom)})`;
+    parts.push(`Reference code-item mean ${measured(avg)}${headroomPart}`);
   }
   const itemText = formatScores(
     meanByItem(pairs.flatMap((pair) => Object.entries(answered.get(pair.task)?.itemMeans ?? {}))),
@@ -219,7 +215,7 @@ function objectiveSummary(
 
 function formatOutcomeLine(
   ctx: RecordContext,
-  report: Reported,
+  report: ComparisonReport,
   named: string,
   pairs: readonly Paired[],
 ): string {
@@ -234,7 +230,6 @@ function formatOutcomeLine(
   const won = (sign: number) => String(scores.filter((score) => Math.sign(score) === sign).length);
   const bandOf = (pair: Paired) => (unsolved(pair) ? "beyond" : (decidedBy(pair) ?? "even"));
   const landed = (band: string) => String(pairs.filter((pair) => bandOf(pair) === band).length);
-  const decided = Object.entries(CARRIED).map(([by, phrase]) => `${landed(by)} ${phrase}`);
   const aside = Array.isArray(report.data.aside) ? report.data.aside.length : 0;
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const objLine = objectiveSummary(pairs, side, pool.bests, answered);
@@ -251,9 +246,9 @@ function formatOutcomeLine(
     ? `Reference headroom: ${String(inf)} of ${plural(pairs.length, "task")} left scoring headroom.`
     : null;
   return [
-    `${named}, scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
+    `${named} scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
     `Largest family: ${String(largest)} tasks.`,
-    `Where its tasks landed: ${landed("beyond")} beyond both harnesses, decided ${decided.join(", ")}, ${landed("even")} even; ${String(aside)} excluded pending review.`,
+    `Task outcomes: ${landed("beyond")} unsolved by both arms; decided on validity (${landed("validity")}), code items (${landed("code")}), and judged criteria (${landed("judge")}), with ${landed("even")} tied and ${String(aside)} excluded pending review.`,
     ...(validLine === null ? [] : [validLine]),
     ...(headroomLine === null ? [] : [headroomLine]),
     ...(paceLine === null ? [] : [paceLine]),
@@ -389,9 +384,9 @@ interface RecordContext {
   readonly states: ReturnType<typeof taskStates>;
   readonly pool: ReturnType<typeof poolOf>;
   readonly reference: string | null;
-  readonly reports: readonly Reported[];
-  readonly pairsOf: (report: Reported) => Paired[];
-  readonly answered: ReadonlyMap<string, Answered>;
+  readonly reports: readonly ComparisonReport[];
+  readonly pairsOf: (report: ComparisonReport) => Paired[];
+  readonly answered: ReadonlyMap<string, TaskSolveStats>;
   readonly faulted: ReadonlyMap<string, ReadonlySet<string>>;
   readonly flagged: ReadonlyMap<string, string>;
   readonly referenceTraces: ReadonlyMap<string, JsonObject>;
@@ -422,7 +417,7 @@ function formatTaskEntry(ctx: RecordContext, task: Pick<Task, "taskId" | "family
     state: state ?? "unknown",
     outcome: heading,
     feasible: pool.feasible.has(version),
-    saturated: block === "reference-every" && ans?.saturated === true,
+    saturated: block === "reference-all" && ans?.saturated === true,
     turns: ans?.turns ?? [],
     measures: ans?.measures ?? [],
     bestAuthor: pool.bests.get(version) ?? null,
@@ -446,15 +441,18 @@ function outcomeSummary(ctx: RecordContext, after: number | undefined): string |
         ctx,
         report,
         after === undefined
-          ? `The last comparison the reference harness stood in, ${report.session}`
-          : `Comparison ${report.session}, which the reference harness stood in`,
+          ? `Latest reference comparison (${report.session})`
+          : `Reference comparison ${report.session}`,
         pairsOf(report),
       ),
     )
     .join("\n\n");
 }
 
-function comparedVersions(reports: readonly Reported[], after: number | undefined): Set<string> | null {
+function comparedVersions(
+  reports: readonly ComparisonReport[],
+  after: number | undefined,
+): Set<string> | null {
   if (after === undefined) return null;
   return new Set(
     reports
@@ -478,7 +476,7 @@ function shouldSkipTask(
 const HIGH_VARIANCE_MARGIN = 100;
 
 function highVarianceHeldTasks(
-  reports: readonly Reported[],
+  reports: readonly ComparisonReport[],
   reference: string | null,
   outcomes: ReturnType<typeof poolOf>["outcomes"],
   heldIdByVersion: ReadonlyMap<string, string>,
@@ -491,7 +489,7 @@ function highVarianceHeldTasks(
   return versions.flatMap((version, at) => {
     const id = heldIdByVersion.get(version);
     const margin = Math.abs(margins[at] ?? 0);
-    return id !== undefined && outcomes.get(version) === "reference-every" && margin >= HIGH_VARIANCE_MARGIN
+    return id !== undefined && outcomes.get(version) === "reference-all" && margin >= HIGH_VARIANCE_MARGIN
       ? [id]
       : [];
   });
@@ -504,24 +502,24 @@ function supplyHealthLines(
   const { events, reports, reference, pool, pairsOf } = ctx;
   const { saturatedHeld, heldIdByVersion, heldFamilies } = collected;
   const refReports = reference === null ? reports : reports.filter(({ data }) => data.old === reference);
-  const doa = firstComparisonDoa(
+  const saturation = firstComparisonSaturation(
     events,
     refReports.map((report) => ({ pairs: pairsOf(report) })),
     pool.bests,
   );
-  const byWriter = [...doa.byWriter]
+  const byWriter = [...saturation.byWriter]
     .filter(([writer, { total }]) => writer !== OPENING && total > 0)
-    .map(([writer, { doa: dead, total, meanRoom, roomCount }]) => {
-      const roomText =
-        meanRoom === null
+    .map(([writer, { saturated, total, meanHeadroom, headroomCount }]) => {
+      const headroomText =
+        meanHeadroom === null
           ? ""
-          : ` (mean room ${measured(meanRoom)} on ${String(roomCount)}/${String(total)})`;
-      return `${writer}: ${String(dead)}/${String(total)} DOA${roomText}`;
+          : ` (mean headroom ${measured(meanHeadroom)} across ${String(headroomCount)}/${String(total)})`;
+      return `${writer} had ${String(saturated)}/${String(total)} saturated${headroomText}`;
     });
   const highVariance = highVarianceHeldTasks(reports, reference, pool.outcomes, heldIdByVersion);
   const conc = familyConcentration(heldFamilies);
   return [
-    ...(byWriter.length > 0 ? [`First-comparison DOA on reference: ${byWriter.join(", ")}.`] : []),
+    ...(byWriter.length > 0 ? [`Saturated on first reference comparison: ${byWriter.join(", ")}.`] : []),
     ...(saturatedHeld.length > 0
       ? [
           `Saturated held tasks ready to retire (${String(saturatedHeld.length)}): ${saturatedHeld.join(", ")}.`,
@@ -563,7 +561,7 @@ function collectTaskRows(
     if (inFrontier) heldIdByVersion.set(version, task.taskId);
     if (shouldSkipTask(state, task.taskId, version, calibrated, compared)) continue;
     const row = formatTaskEntry(ctx, task, version);
-    if (inFrontier && row.block === "reference-every" && answered.get(version)?.saturated === true) {
+    if (inFrontier && row.block === "reference-all" && answered.get(version)?.saturated === true) {
       saturatedHeld.push(task.taskId);
     }
     if (row.block !== "practice") listed.push(version);
@@ -574,7 +572,7 @@ function collectTaskRows(
 }
 
 export interface HistoryView {
-  readonly stood: string | null;
+  readonly latestComparison: string | null;
   readonly reviews: string | null;
   readonly metrics: {
     readonly activeFrontier: number;
@@ -601,7 +599,7 @@ export function taskHistory(
     }),
   );
   const pairsCache = new Map<string, Paired[]>();
-  const pairsOf = (report: Reported): Paired[] => {
+  const pairsOf = (report: ComparisonReport): Paired[] => {
     const cached = pairsCache.get(report.session);
     if (cached !== undefined) return cached;
     const computed = pairsReported(events, report);
@@ -632,7 +630,11 @@ export function taskHistory(
     faulted: faultedOf(events),
     flagged: flaggedOf(ran, reference ?? starter),
     referenceTraces: referenceTracesOf(events, reference, starter, ran, verdicts),
-    calibrated: calibratedTasks(events),
+    calibrated: new Set(
+      ran.flatMap(({ under, start }) =>
+        under.side === "calibrate" && isString(start.task) ? [start.task] : [],
+      ),
+    ),
     budget,
   };
   const full = after === undefined ? collectTaskRows(ctx, tasks, null) : null;
@@ -641,13 +643,14 @@ export function taskHistory(
       cut === undefined && full !== null
         ? full
         : collectTaskRows(ctx, tasks, comparedVersions(currentReports, cut));
-    const stood = outcomeSummary(ctx, cut);
-    const health = cut === undefined || stood !== null ? supplyHealthLines(ctx, full ?? collected) : [];
+    const latestComparison = outcomeSummary(ctx, cut);
+    const health =
+      cut === undefined || latestComparison !== null ? supplyHealthLines(ctx, full ?? collected) : [];
     const reviews =
       [
         cut === undefined
           ? reviewInventoryLine(events)
-          : stood === null
+          : latestComparison === null
             ? null
             : reviewInventoryLine(events, true),
         ...health,
@@ -655,12 +658,12 @@ export function taskHistory(
         .filter(isString)
         .join("\n") || null;
     return {
-      stood,
+      latestComparison,
       reviews,
       metrics: {
         activeFrontier: pool.frontier.length,
         turnBudget: budget ?? null,
-        summary: stood,
+        summary: latestComparison,
         tasks: collected.metricRows,
       },
       groups: Object.values(BLOCKS).flatMap((heading): { heading: string; lines: string[] }[] => {

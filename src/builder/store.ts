@@ -2,8 +2,7 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { callPrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { read } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { type LogEvent, read } from "../kernel/log.ts";
 import { practiceRan } from "../kernel/solves.ts";
 import { traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
@@ -31,15 +30,13 @@ import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import { formatKeys, readHarnessFiles } from "../harness/files.ts";
-import { openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
-import type { Harness } from "../harness/open.ts";
+import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
-import { installedDocs, installedPrograms } from "../harness/programs.ts";
+import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
-import { runSandboxed } from "../tools/command.ts";
-import type { CommandSandbox } from "../tools/command.ts";
+import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
 import { namesOf } from "../campaign/names.ts";
 
@@ -343,6 +340,7 @@ function checkSummary(
   runtime: { readonly env: string | null; readonly bins: readonly string[] },
 ): string {
   const programs = installedPrograms(harness.toolTree);
+  const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
   const ties = campaignTies(dir, info);
@@ -357,6 +355,7 @@ function checkSummary(
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
+    ...(hook === null ? [] : ["Hooks: before_submit."]),
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
     ...programUsageLine(events, bench.request.states, bench.reference.harness.digest, programs),
     harness.guide === null
@@ -395,10 +394,8 @@ async function checkBinSmoke(
   if (!existsSync(binDir)) return [];
   const names = readdirSync(binDir)
     .filter((name) => {
-      const stat = lstatSync(join(binDir, name), { throwIfNoEntry: false });
-      return (
-        stat !== undefined && !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0)
-      );
+      const stat = lstatSync(join(binDir, name));
+      return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
     })
     .toSorted()
     .slice(0, BIN_SMOKE_CAP);
@@ -429,13 +426,17 @@ async function checkBinSmoke(
       if (line !== undefined) {
         issues.push(`bin/${name}: ${line.slice(0, 140)}`);
       } else if (exitCode === 126 || exitCode === 127) {
-        const last = out.trim().split("\n").at(-1)?.trim() ?? `exit ${String(exitCode)}`;
+        const last =
+          out
+            .split("\n")
+            .findLast((each) => each.trim() !== "")
+            ?.trim() ?? `exit ${String(exitCode)}`;
         issues.push(`bin/${name}: ${last.slice(0, 140)}`);
       }
     } catch (error) {
       if (aborted()) break;
       const msg = errorMessage(error);
-      const timed = /^timeout:(?<num>\d+)$/u.exec(msg);
+      const timed = /^timeout:(\d+)$/u.exec(msg);
       if (timed === null) {
         issues.push(`bin/${name}: ${msg.slice(0, 140)}`);
       } else {

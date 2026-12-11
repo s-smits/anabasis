@@ -17,8 +17,7 @@ import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
-import { append } from "../src/kernel/log.ts";
-import type { LogEvent } from "../src/kernel/log.ts";
+import { append, type LogEvent } from "../src/kernel/log.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 
@@ -406,7 +405,7 @@ describe.concurrent("proveCommits", () => {
         ANA_GATE_PULSE_SECONDS: "1",
       });
       expect(result.status).toBe(0);
-      const named = /Log: (?<part>\/\S+\.log)/u.exec(result.stderr)?.[1] ?? "";
+      const named = /Log: (\/\S+\.log)/u.exec(result.stderr)?.[1] ?? "";
       expect(readFileSync(named, "utf8")).toContain("(pass) two");
       expect(result.stderr).toContain(
         `prove: ${short(source)} still running after 0 min: 2 tests passed, 1 failed`,

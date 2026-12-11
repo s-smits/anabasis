@@ -13,13 +13,13 @@ import { runSync } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
 import { hostOf, snapshotCampaign } from "../runs/manage.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
-import { isCampaign, processes, readable, treeAt } from "../runs/registry.ts";
-import type { Running } from "../runs/registry.ts";
+import { isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
 import {
   derive,
+  type Derived,
   derivedLine,
   derivedMap,
   derivedOf,
@@ -31,11 +31,11 @@ import {
   readersFor,
   sourceOf,
 } from "./derive.ts";
-import type { Derived } from "./derive.ts";
 import { grade } from "./drafted.ts";
 import {
   catalogueText,
   findingsLedger,
+  type Lane,
   lanesOf,
   ownersOf,
   RECORD,
@@ -45,10 +45,10 @@ import {
   section,
   standingLines,
 } from "./findings.ts";
-import type { Lane } from "./findings.ts";
 import { INVESTIGATION, investigationIndex, LAUNCH, OVERVIEW, REPORTS, SHARED } from "./index.ts";
 import {
   blankSections,
+  type Campaign,
   filled,
   lanePrompt,
   movedTo,
@@ -62,7 +62,6 @@ import {
   stem,
   weightOf,
 } from "./investigation.ts";
-import type { Campaign } from "./investigation.ts";
 import { overview } from "./read.ts";
 import { analyzeRegressions, formatRegressionReport } from "./regressions.ts";
 import { domainReadinessOf, formatDomainCheck } from "./trajectory.ts";

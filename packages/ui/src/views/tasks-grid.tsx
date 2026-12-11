@@ -1,15 +1,15 @@
 import { Button, NoSignal } from "../components/primitives.tsx";
 import { matchesTerms } from "../components/tool-call.tsx";
-import { shortHash } from "../models.ts";
-import type {
-  LeftOut,
-  Outcome,
-  Share,
-  TaskCell,
-  TaskDraw,
-  TaskGrid,
-  TaskLeftOut,
-  TaskRow,
+import {
+  type LeftOut,
+  type Outcome,
+  type Share,
+  shortHash,
+  type TaskCell,
+  type TaskDraw,
+  type TaskGrid,
+  type TaskLeftOut,
+  type TaskRow,
 } from "../models.ts";
 import { Choose } from "../components/picker.tsx";
 import { choiceCounts } from "../components/table.tsx";

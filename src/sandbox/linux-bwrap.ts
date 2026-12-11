@@ -2,13 +2,11 @@ import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesyste
 import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
 import { posixContainsPath } from "../meta/path-containment.ts";
-import { asError } from "../meta/runtime-values.ts";
-import type { RuntimePlatform } from "../meta/runtime-values.ts";
+import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { capturedExecPath, runtimeProcess } from "../meta/process.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { surroundingSandbox } from "./policy.ts";
-import type { OptionalEnvValues, SandboxSupport } from "./policy.ts";
+import { type OptionalEnvValues, type SandboxSupport, surroundingSandbox } from "./policy.ts";
 
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;
 
@@ -18,7 +16,7 @@ export interface LinuxBwrapRuntime {
   outerSandboxed?: boolean;
 }
 
-const UNKNOWN_OPTION = /Unknown option (?<part>--[a-z0-9-]+)/u;
+const UNKNOWN_OPTION = /Unknown option (--[a-z0-9-]+)/u;
 
 const ATTESTED_BWRAP = new Map<string, { metadata: string; mechanismDigest: string }>();
 
@@ -93,8 +91,7 @@ function classifyBwrapRefusal(stderr: string, bwrapPath?: string): string {
   const unknown = UNKNOWN_OPTION.exec(stderr);
   if (unknown !== null) {
     const probe = bwrapPath === undefined ? null : runBwrap(bwrapPath, ["--version"]);
-    const version =
-      probe?.ok === true ? (/bubblewrap\s+(?<part>\S+)/u.exec(probe.stdout)?.[1] ?? null) : null;
+    const version = probe?.ok === true ? (/bubblewrap\s+(\S+)/u.exec(probe.stdout)?.[1] ?? null) : null;
     const installed = version === null ? "" : ` (installed bubblewrap ${version})`;
     return `this bubblewrap does not support ${unknown[1]}${installed} — the OS isolation needs bubblewrap 0.8.0 or newer; upgrade the bubblewrap package`;
   }

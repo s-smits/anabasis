@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { REPORTED } from "../src/campaign/comparison.ts";
-import { LOG_FILE, read } from "../src/kernel/log.ts";
-import type { LogEvent } from "../src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { admissionsOf, taskSets } from "../src/kernel/task.ts";
 import { cutSessions, unfinished } from "../src/kernel/trace.ts";
 import {

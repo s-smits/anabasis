@@ -1,8 +1,6 @@
 import type { LogEvent } from "#src/kernel/log.ts";
-import { tracesIn } from "#src/kernel/trace.ts";
-import type { Call, TraceRole, Turn } from "#src/kernel/trace.ts";
-import { asRecord, isNumber } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
+import { asRecord, isNumber, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 
 const ATIF_VERSION = "ATIF-v1.8";
 

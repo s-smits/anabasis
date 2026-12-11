@@ -1,9 +1,8 @@
 import { Badge, NoSignal } from "../components/primitives.tsx";
-import { Table } from "../components/table.tsx";
-import type { Column } from "../components/table.tsx";
+import { type Column, Table } from "../components/table.tsx";
 import type { CampaignReading, Move, Promotion } from "../models.ts";
-import { harnessLabel } from "./drill.tsx";
-import type { Toned } from "./drill.tsx";
+import { moveTitle, outcomeLabel } from "./campaign-data.ts";
+import { harnessLabel, type Toned } from "./drill.tsx";
 import { duration, money, time } from "./format.ts";
 import { plural } from "../../../../src/meta/text.ts";
 
@@ -60,7 +59,11 @@ export function standingOf(move: Move): Toned & { readonly detail: string } {
   if (move.step === "comparison") {
     const solves = `${String(move.solved)} of ${plural(move.begun, "solve")} ended`;
     if (move.reading !== null) {
-      return { label: move.reading, tone: READING_TONES.get(move.reading) ?? "neutral", detail: solves };
+      return {
+        label: outcomeLabel(move.reading),
+        tone: READING_TONES.get(move.reading) ?? "neutral",
+        detail: solves,
+      };
     }
     return move.cut
       ? { label: "cut", tone: "warn", detail: solves }
@@ -108,7 +111,7 @@ export function kindOf(move: Move, reading: CampaignReading): string {
 function PromotionRow({ promotion, reading }: { promotion: Promotion; reading: CampaignReading }) {
   const rests = promotion.rests.map((each) => each.comparison).join(", ");
   const said = promotion.toStarter
-    ? "Returned the reference to the starter"
+    ? "Reverted reference to Starter Pack"
     : `Promoted ${harnessLabel(reading, promotion.harness)} to reference`;
   return (
     <tr className="ana-move-divider">
@@ -139,12 +142,12 @@ export function MovesList({
 }): React.JSX.Element {
   const { moves, promotions } = reading;
   if (moves.length === 0) {
-    return <NoSignal title="No moves yet">No sessions or comparisons recorded yet</NoSignal>;
+    return <NoSignal title="No timeline entries yet">No sessions or comparisons recorded yet</NoSignal>;
   }
   const columns: readonly Column<Move>[] = [
     {
       id: "move",
-      head: "Move",
+      head: "Entry",
       sort: (move) => move.index,
       choice: (move) => move.step,
       chooser: "Kind",
@@ -157,13 +160,13 @@ export function MovesList({
             data-row={move.index}
             onClick={() => onOpen(move.index)}
           >
-            {move.id}
+            {moveTitle(move.id, move.step)}
           </button>
           <small
             className="ana-cell-note"
             title={move.named === null ? undefined : `${move.named.code}: ${move.named.why}`}
           >
-            {kindOf(move, reading)}
+            {move.id} · {kindOf(move, reading)}
             {move.named === null ? "" : ` · ${ROW_WORD.get(move.named.code) ?? `row ${move.named.code}`}`}
           </small>
         </>
@@ -171,10 +174,10 @@ export function MovesList({
     },
     {
       id: "stands",
-      head: "Result",
+      head: "Outcome",
       sort: (move) => standingOf(move).label,
       choice: (move) => standingOf(move).label,
-      chooser: "Result",
+      chooser: "Outcome",
       cell: (move) => {
         const standing = standingOf(move);
         return (
@@ -187,7 +190,7 @@ export function MovesList({
     },
     {
       id: "handed",
-      head: "Handed over",
+      head: "Summary",
       className: "ana-move-handover",
       cell: (move) => handedOver(move, reading),
     },
@@ -200,7 +203,7 @@ export function MovesList({
     },
     {
       id: "ran",
-      head: "Ran",
+      head: "Duration",
       numeric: true,
       sort: (move) => (move.endedAt === null ? null : Date.parse(move.endedAt) - Date.parse(move.startedAt)),
       cell: (move) => duration(move.startedAt, move.endedAt),
@@ -222,12 +225,14 @@ export function MovesList({
   return (
     <div className="ana-dense">
       <Table
-        label="moves"
+        label="timeline entries"
         rows={moves}
         columns={columns}
         rowKey={(move) => String(move.index)}
-        search={(move) => `${move.id} ${kindOf(move, reading)} ${handedOver(move, reading)}`}
-        placeholder="Search moves by id, kind or harness"
+        search={(move) =>
+          `${moveTitle(move.id, move.step)} ${move.id} ${kindOf(move, reading)} ${handedOver(move, reading)}`
+        }
+        placeholder="Search timeline by id, kind, or harness"
         between={(move, previous) => promotionsBetween(previous?.index ?? -1, move.index)}
         after={promotionsBetween(moves.at(-1)?.index ?? -1, Infinity)}
       />

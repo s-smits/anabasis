@@ -170,7 +170,7 @@ const ROUTES: readonly Route[] = [
   },
 ];
 
-const PATCHED = /^\*\*\* (?:Add|Update|Delete) File: (?<path>.+)$/gmu;
+const PATCHED = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gmu;
 
 function callOf(input: unknown): { command: string; paths: readonly string[] } {
   if (!isRecord(input)) return { command: "", paths: [] };

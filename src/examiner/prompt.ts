@@ -1,7 +1,5 @@
-import { GAP_FLOOR, gapBasis } from "../kernel/compare.ts";
-import type { ObjectiveRule } from "../kernel/compare.ts";
-import { objectiveLine } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
@@ -34,7 +32,7 @@ export const ORACLE_GROUNDING =
   "When grading uncertainty, intervals, or covariance against a reference distribution, derive reference uncertainty from observed data under honest prior and model uncertainty rather than centring priors on secret generating parameters or fixing unknown variance components.";
 
 export function systemPrompt(objective?: ObjectiveRule): string {
-  const floor = `${String(GAP_FLOOR * 100)}%`;
+  const floor = `${String(TIE_TOLERANCE * 100)}%`;
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules, answer format, and checks. ${TASK}`,
     `## Home & Scoring
@@ -86,10 +84,12 @@ export function firstMessage(
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
       `**Checks:**\n${checks.map((row) => `- ${row.id} (${families(row)}): ${row.assertion}`).join("\n") || "(none)"}`,
-      `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
+      contract.answerFormat === undefined
+        ? "**Submission mode:** plain workspace (solvers see `INSTRUCTION.md` and task files directly in `./` with no `public/task.json` or `answer.json`, edit files in `./`, and call `submit`)."
+        : `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
       ...(budget === null ? [] : [budgetLine(budget)]),
     ].join("\n"),
-    ...(tasks.stood === null ? [] : [`## Latest Comparison\n${tasks.stood}`]),
+    ...(tasks.latestComparison === null ? [] : [`## Latest Comparison\n${tasks.latestComparison}`]),
     ...(tasks.reviews === null ? [] : [`## Review Observations\n${tasks.reviews}`]),
     tasks.groups.length === 0
       ? "## Current Exam\nNo tasks yet."
@@ -105,7 +105,7 @@ export function firstMessage(
 export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     "The host asks for more tasks under the same exam.",
-    tasks.stood ?? "This is a new ask. No comparison reported since the last ask.",
+    tasks.latestComparison ?? "New request. No comparison has reported since the previous request.",
     tasks.reviews,
     tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,
     tasks.promoted,

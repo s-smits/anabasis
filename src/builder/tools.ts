@@ -1,13 +1,10 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { append, CALL_KINDS, eventsOf, read, TRACE_KINDS } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { callPrograms } from "../kernel/call-programs.ts";
-import { checkCouldNotRun } from "../kernel/solve.ts";
-import type { Ending } from "../kernel/solve.ts";
+import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
-import { codeObjective, hasJudge } from "../kernel/contract.ts";
-import type { Contract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import {
   callList,
   callText,
@@ -16,10 +13,8 @@ import {
   isHighToolErrorRate,
   traceOf,
 } from "../kernel/trace.ts";
-import { readAnswerFiles } from "../kernel/answer-files.ts";
-import type { FileManifest } from "../kernel/answer-files.ts";
-import { answerImages, extract, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
-import type { Extracted } from "../kernel/extract.ts";
+import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
+import { answerImages, extract, type Extracted, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
 import {
   effectiveRulings,
@@ -32,14 +27,20 @@ import {
   verdictsOf,
 } from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
-import { differenceOf, gainOver, GAP_FLOOR, gapBasis, objectiveRuleOf, testOf } from "../kernel/compare.ts";
+import {
+  differenceOf,
+  gapBasis,
+  objectiveRuleOf,
+  objectiveScoreDelta,
+  testOf,
+  TIE_TOLERANCE,
+} from "../kernel/compare.ts";
 import type { ObjectiveRule, Paired } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
 import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
 import { mean } from "../meta/tally.ts";
@@ -50,9 +51,8 @@ import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { budgetLeft } from "../campaign/opening.ts";
-import { checkTool, harnessNow, snapshot } from "./store.ts";
-import type { Freezing, HarnessSnapshot } from "./store.ts";
-import { measuredClause, sandboxNotice } from "./prompt.ts";
+import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
+import { measuredClause, replicateDivergence, sandboxNotice } from "./prompt.ts";
 import type { Listed, ModePrompts } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
@@ -96,7 +96,7 @@ interface FoldedPractice {
   readonly solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number]>;
 }
 
-const BAND_EDGES = [GAP_FLOOR, 0.1, 0.5, 0.9] as const;
+const BAND_EDGES = [TIE_TOLERANCE, 0.1, 0.5, 0.9] as const;
 const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
 const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
   solves: [],
@@ -105,13 +105,13 @@ const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: numbe
 const percent = (share: number): string => String(Math.round(share * 100));
 
 function bandOf(rule: ObjectiveRule, author: number, measure: number): string {
-  const gain = gainOver(rule, measure, author);
+  const gain = objectiveScoreDelta(rule, measure, author);
   const at = BAND_EDGES.findLastIndex((edge) => Math.abs(gain) >= edge);
   return at === -1 ? "level" : `${bandSize(at)} ${gain > 0 ? "better" : "worse"}`;
 }
 
 function bandSize(at: number): string {
-  const [lower, upper] = [BAND_EDGES[at] ?? GAP_FLOOR, BAND_EDGES[at + 1]];
+  const [lower, upper] = [BAND_EDGES[at] ?? TIE_TOLERANCE, BAND_EDGES[at + 1]];
   return upper === undefined ? `${percent(lower)}% or more` : `${percent(lower)} to ${percent(upper)}%`;
 }
 
@@ -242,9 +242,9 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
     bench.faulty.add(task.version);
     lines.push("The task's own check could not run on this answer: the task leaves this session's practice.");
   }
-  if (rejected(ending) && request.referee !== undefined) {
+  if (rejected(ending) && request.auditor !== undefined) {
     try {
-      const finding = await request.referee(solve, task, kill);
+      const finding = await request.auditor(solve, task, kill);
       if (finding.ruling === "check-defect") {
         if (taskStates(read(request.log, TRACE_KINDS)).get(task.version) === "released") {
           append(request.log, "task.state", {
@@ -362,8 +362,8 @@ function itemDeltaText(
   const parts = codeItems.flatMap((item) => {
     const [oldVal, freshVal] = [meanFor(oldSolves, item), meanFor(freshSolves, item)];
     if (oldVal === null || freshVal === null) return [];
-    const gain = gainOver(UNIT_RULE, freshVal, oldVal);
-    return [`${item} ${Math.abs(gain) < GAP_FLOOR ? "tied" : gain > 0 ? "ahead" : "behind"}`];
+    const gain = objectiveScoreDelta(UNIT_RULE, freshVal, oldVal);
+    return [`${item} ${Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind"}`];
   });
   return parts.length === 0 ? "" : ` Items vs reference: ${parts.join(", ")}.`;
 }
@@ -536,7 +536,19 @@ function formatPracticeResults(
     const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
-        ? [recordText(folded, task.version, roles, against, name), lineFor(task.version)]
+        ? [
+            recordText(folded, task.version, roles, against, name),
+            lineFor(task.version),
+            replicateDivergence(
+              (folded.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).flatMap((id) => {
+                const done = folded.solves.get(id);
+                const pass = done === undefined ? null : passed(done);
+                return pass === null
+                  ? []
+                  : [{ solve: id, passed: pass, files: folded.verdicts.get(id)?.files ?? [] }];
+              }),
+            ),
+          ]
             .filter((part) => part !== "")
             .join(" ")
         : "";
@@ -554,7 +566,7 @@ export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
     name: "practice",
-    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(GAP_FLOOR)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference on tasks with at least 2 solves per arm (pairs with under 2 solves per arm are labeled weak evidence). Broken harnesses spend nothing.`,
+    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference on tasks with at least 2 solves per arm (pairs with under 2 solves per arm are labeled weak evidence). Broken harnesses spend nothing.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(

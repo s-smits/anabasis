@@ -1,17 +1,13 @@
 #!/usr/bin/env bun
-import { runCommand } from "#skills/main/cli.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
+import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { short } from "#src/campaign/move.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { campaignOf } from "#src/campaign/summary.ts";
-import type { CampaignStep } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { nonblankLines } from "#src/harness/files.ts";
 import { openHarness, pathsUnder, treeContent } from "#src/harness/open.ts";
-import { formatHarnessInventory, harnessInventory } from "#src/harness/programs.ts";
-import type { HarnessInventory } from "#src/harness/programs.ts";
+import { formatHarnessInventory, harnessInventory, type HarnessInventory } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
-import { read } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { type LogEvent, read } from "#src/kernel/log.ts";
 import {
   AGENT_DIR,
   BYTECODE,

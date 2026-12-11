@@ -1,6 +1,5 @@
 import { ArrowLeft } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 import { IssueCallout } from "../components/layout.tsx";
 import { Badge, Button, NoSignal } from "../components/primitives.tsx";
 import type { Live } from "../live.ts";

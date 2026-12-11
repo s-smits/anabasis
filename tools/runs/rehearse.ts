@@ -1,8 +1,7 @@
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
-import type { Reader } from "#src/audit/auditor.ts";
-import { examine } from "#src/examiner/session.ts";
-import type { Examined, Session } from "#src/examiner/session.ts";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
+import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
@@ -12,8 +11,7 @@ import { examinerSessions, verdictsOf } from "#src/kernel/solves.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isFunction, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isFunction, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -156,7 +154,7 @@ function scriptedBuilder() {
   );
 }
 
-function scriptedJudge(): Reader {
+function scriptedJudge(): AuditorConfig {
   const faux = fauxProvider({ models: [{ id: "script-judge", contextWindow: 200_000, cost: PRICE }] });
   const vote: FauxResponseFactory = (context) => {
     faux.appendResponses([vote]);
@@ -168,7 +166,7 @@ function scriptedJudge(): Reader {
     ];
     const better = one === other ? "neither" : one < other ? "A" : "B";
     const ids = [
-      ...shown.slice(after("Criteria to judge:")).matchAll(/(?:\\n|\n)- (?<part>[a-z][a-z0-9-]*):/gu),
+      ...shown.slice(after("Criteria to judge:")).matchAll(/(?:\\n|\n)- ([a-z][a-z0-9-]*):/gu),
     ].map(([, id = ""]) => id);
     const payload = Object.fromEntries(
       ids.flatMap((id) => Object.entries({ [`${id}_reason`]: "scripted", [id]: better })),

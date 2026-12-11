@@ -1,13 +1,13 @@
 import { afterAll, expect, it, spyOn } from "bun:test";
-import type { Report as ComparisonReport } from "../src/campaign/comparison.ts";
 import {
   compared,
+  type Report as ComparisonReport,
   coverageOf,
   fixedIn,
   NOTHING,
   passesIn,
-  REPORTED,
   reported,
+  REPORTED,
   solvesUnder,
   STARTED,
   swapped,
@@ -16,8 +16,7 @@ import {
   wrongAsFailed,
 } from "../src/campaign/comparison.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
-import { checkpoint } from "../src/campaign/round.ts";
-import type { CheckpointRequest } from "../src/campaign/round.ts";
+import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
 import { settleReading } from "../src/campaign/settle.ts";
 import { scored } from "../src/kernel/compare.ts";
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
@@ -28,8 +27,7 @@ import type { Ending } from "../src/kernel/solve.ts";
 import { taskStates } from "../src/kernel/task.ts";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString } from "../src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";

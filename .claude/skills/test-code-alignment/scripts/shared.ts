@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -15,6 +15,8 @@ interface Mutant {
   readonly start: number;
   readonly end: number;
   readonly text: string;
+  readonly fn: string;
+  readonly fnOnly: boolean;
 }
 export interface NamedFunction {
   readonly file: string;
@@ -526,6 +528,61 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   });
 }
 
+function isPureInit(node: ts.Node): boolean {
+  if (
+    ts.isCallExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
+    ts.isAwaitExpression(node) ||
+    ts.isYieldExpression(node) ||
+    ts.isDeleteExpression(node) ||
+    ts.isFunctionLike(node) ||
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) ||
+    (ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
+  ) {
+    return false;
+  }
+  return ts.forEachChild(node, (child) => (isPureInit(child) ? undefined : false)) ?? true;
+}
+
+function privateFnOnlyConsts(tree: ts.SourceFile): ReadonlySet<string> {
+  const candidates = new Set<string>();
+  for (const stmt of tree.statements) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
+    const exported = stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
+    if (!isConst || exported) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      if (ts.isIdentifier(decl.name) && decl.initializer !== undefined && isPureInit(decl.initializer)) {
+        candidates.add(decl.name.text);
+      }
+    }
+  }
+  if (candidates.size === 0) return candidates;
+  const usedTop = new Set<string>();
+  const scanTop = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) {
+      if (node.name !== undefined) scanTop(node.name);
+      return;
+    }
+    if (ts.isIdentifier(node) && candidates.has(node.text)) {
+      const parent = node.parent;
+      const isDeclName = ts.isVariableDeclaration(parent) && parent.name === node;
+      const isPropKey =
+        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+        (ts.isPropertyAssignment(parent) && parent.name === node);
+      if (!isDeclName && !isPropKey) usedTop.add(node.text);
+    }
+    ts.forEachChild(node, scanTop);
+  };
+  scanTop(tree);
+  return new Set([...candidates].filter((name) => !usedTop.has(name)));
+}
+
 export function mutantsOf(root: string, file: string): Mutant[] {
   const tree = ts.createSourceFile(
     file,
@@ -534,9 +591,36 @@ export function mutantsOf(root: string, file: string): Mutant[] {
     true,
     ts.ScriptKind.TS,
   );
+  const fnConsts = privateFnOnlyConsts(tree);
   const found: Mutant[] = [];
-  const visit = (node: ts.Node): void => {
+  const fnNameOf = (node: ts.Node, fallback: string): string => {
+    if (ts.isFunctionDeclaration(node)) return node.name?.text ?? fallback;
+    if (ts.isConstructorDeclaration(node)) return "constructor";
+    if (
+      ts.isMethodDeclaration(node) ||
+      ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node)
+    ) {
+      return node.name.getText(tree);
+    }
+    if (
+      (ts.isVariableDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) &&
+      ts.isIdentifier(node.parent.name)
+    ) {
+      return node.parent.name.text;
+    }
+    return fallback;
+  };
+  const visit = (node: ts.Node, fn: string, fnOnly: boolean): void => {
     if (inert(node)) return;
+    const nextFnOnly =
+      fnOnly ||
+      (ts.isVariableDeclaration(node) &&
+        ts.isVariableDeclarationList(node.parent) &&
+        ts.isVariableStatement(node.parent.parent) &&
+        node.parent.parent.parent === tree &&
+        ts.isIdentifier(node.name) &&
+        fnConsts.has(node.name.text));
     for (const [start, end, text, label] of edits(node, tree)) {
       found.push({
         id: `${file}:${String(start)}:${label}`,
@@ -546,10 +630,108 @@ export function mutantsOf(root: string, file: string): Mutant[] {
         start,
         end,
         text,
+        fn,
+        fnOnly: nextFnOnly,
       });
     }
-    ts.forEachChild(node, visit);
+    if (ts.isFunctionLike(node)) {
+      const innerFn = fnNameOf(node, fn);
+      ts.forEachChild(node, (child) => {
+        const isComputedName = child === node.name;
+        visit(child, isComputedName ? fn : innerFn, isComputedName ? nextFnOnly : true);
+      });
+      return;
+    }
+    ts.forEachChild(node, (child) => visit(child, fn, nextFnOnly));
   };
-  visit(tree);
+  visit(tree, "<module>", false);
   return found;
+}
+
+export function indexActiveSuites(
+  root: string,
+  realRoot: string,
+  suites: ReadonlyMap<string, readonly string[]>,
+) {
+  const [staticReach, spawners] = [new Map<string, ReadonlySet<string>>(), new Set<string>()];
+  for (const [name, paths] of suites) {
+    const normPaths = paths.map((p) => normRel(root, p, realRoot));
+    staticReach.set(
+      name,
+      new Set(normPaths.flatMap((p) => [...within(realRoot, p, Number.POSITIVE_INFINITY)])),
+    );
+    if (suiteSpawns(realRoot, normPaths)) spawners.add(name);
+  }
+  return { staticReach, spawners };
+}
+
+export function collectMutantTasks<
+  J extends { readonly file: string; readonly out: string; readonly ids?: ReadonlySet<string> },
+>(root: string, jobs: readonly J[], done: ReadonlyMap<string, ReadonlySet<string>>) {
+  return jobs.flatMap((job) => {
+    const mutants = mutantsOf(root, job.file);
+    const wanted = [...(job.ids ?? [])].filter((id) => id.startsWith(`${job.file}:`));
+    const current = new Set(mutants.map(({ id }) => id));
+    const stale = wanted.filter((id) => !current.has(id)).length;
+    if (stale > 0) {
+      console.error(
+        `stale --only IDs in ${job.file}: ${String(stale)}/${String(wanted.length)} matched no current mutant (code moved since recorded)`,
+      );
+    }
+    return mutants
+      .filter(({ id }) => done.get(job.out)?.has(id) !== true && (job.ids?.has(id) ?? true))
+      .map((mutant) => ({ mutant, job }));
+  });
+}
+
+export function orderSuitesForMutant(req: {
+  readonly entries: readonly (readonly [string, readonly string[]])[];
+  readonly times: ReadonlyMap<string, number | null>;
+  readonly yields: ReadonlyMap<string, { readonly runs: number; readonly kills: number }>;
+  readonly file: string;
+  readonly fn: string;
+  readonly stopAtKill: boolean;
+}) {
+  const { entries, times, yields, file, fn, stopAtKill } = req;
+  const yOf = (key: string) => yields.get(key) ?? { runs: 0, kills: 0 };
+  const rankOf = (n: string) => {
+    if (yOf(`${file}\0${fn}\0${n}`).kills > 0) return 0;
+    const fy = yOf(`${file}\0${n}`);
+    return fy.kills > 0 ? 1 : fy.runs === 0 ? 2 : 3;
+  };
+  const oddsOf = (n: string) => {
+    const fnY = yOf(`${file}\0${fn}\0${n}`);
+    const y = fnY.kills > 0 ? fnY : yOf(`${file}\0${n}`);
+    return (y.kills + 0.1) / ((y.runs + 1) * Math.max(50, times.get(n) ?? 0));
+  };
+  const baselined = entries
+    .filter(([n]) => times.has(n))
+    .toSorted(([a], [b]) =>
+      stopAtKill ? rankOf(a) - rankOf(b) || (rankOf(a) <= 1 ? oddsOf(b) - oddsOf(a) : 0) : 0,
+    );
+  return { baselined, rankOf };
+}
+
+export interface Result {
+  readonly id: string;
+  readonly file: string;
+  readonly line: number;
+  readonly label: string;
+  readonly killed: Record<string, boolean | null>;
+}
+
+export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";
+export const linesOf = (path: string) =>
+  existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
+export const resultsOf = (path: string) => linesOf(path).map((line) => parseJsonAs<Result>(line));
+
+export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" {
+  const vs = Object.values(killed);
+  return vs.includes(true) ? "killed" : vs.length > 0 && vs.every((v) => v === false) ? "survived" : "unread";
+}
+
+export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
+  const rows = new Set(ledger.split("\n").map((r) => r.split("\t").slice(0, 3).join("\t")));
+  return ({ file, line, label }: Result) =>
+    [label, "*"].some((k) => rows.has([file, k, sourceOf(file, line).trim()].join("\t")));
 }

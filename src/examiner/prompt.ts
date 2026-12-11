@@ -31,10 +31,10 @@ export const ISOLATION_RULE = "Add no limit or requirement the field itself does
 export const ORACLE_GROUNDING =
   "When grading uncertainty, intervals, or covariance against a reference distribution, derive reference uncertainty from observed data under honest prior and model uncertainty rather than centring priors on secret generating parameters or fixing unknown variance components.";
 
-export function systemPrompt(objective?: ObjectiveRule): string {
+export function systemPrompt(objective?: ObjectiveRule, workspace = false): string {
   const floor = `${String(TIE_TOLERANCE * 100)}%`;
   return [
-    `You are the Examiner. Write held-out tasks under the fixed public rules, answer format, and checks. ${TASK}`,
+    `You are the Examiner. Write held-out tasks under the fixed public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
 - Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\` (contract, latest comparison, supply health), \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\` (existing tasks and drafts), and \`reviews.json\` (reported Auditor, draft-audit, and pairwise review observations, newest first).
 - Comparisons score arms afresh: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items, with judged criteria breaking valid code ties or standing alone in pure-prose domains). Check defects set tasks aside. Without an objective, valid answers always tie.`,
@@ -42,7 +42,7 @@ export function systemPrompt(objective?: ObjectiveRule): string {
 - Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
 - Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes. ${ORACLE_GROUNDING} Confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
 - ${ISOLATION_RULE} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, inspect \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. When reference validity is high or scoring headroom narrows, retire broken, high-variance, or ceiling-saturated tasks via \`retire_tasks\` and author deeper specialist regimes, coupled constraints, latent confounding, or conflicting-source friction rather than rescaling constants; tighten deterministic bottlenecks when reference replicate variance swings. Propose verified tasks in small batches via \`propose_tasks\` until it reports \`Target met\` (call \`finish\` earlier only if remaining turns or time would force rushed drafts).`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, inspect \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. When reference validity is high or headroom narrows, retire broken, high-variance, or ceiling-saturated tasks via \`retire_tasks\` and author deeper specialist regimes rather than rescaling constants. Generate 4–6 diverse candidate tasks at once in scripts (using \`from_file\`), verify them with \`try_answer\` (multiple calls per turn allowed), and admit them together via batched \`propose_tasks\` calls until it reports \`Target met\`.`,
   ].join("\n\n");
 }
 

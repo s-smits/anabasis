@@ -95,7 +95,7 @@ export const SEATS = {
     tests: [
       {
         file: "test/review.test.ts",
-        name: "handles wall timeouts, provider errors, and kill cancellations cleanly",
+        name: "handles deliverable text normalization, nested paths, archive members, and timeout/error/kill exits",
       },
     ],
   },

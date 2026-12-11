@@ -71,41 +71,43 @@ function clausesOf(
   block: keyof typeof BLOCKS,
   pool: ReturnType<typeof poolOf>,
   version: string,
-  { turns, measures, itemMeans, saturated }: TaskSolveStats = EMPTY_ANSWERED,
+  stats: TaskSolveStats = EMPTY_ANSWERED,
   budget?: number,
 ): string[] {
+  const { turns, measures, itemMeans, saturated } = stats;
   const answered = block === "reference-all" || block === "reference-partial";
-  const best = pool.bests.get(version);
-  const authorItems = pool.bestScores.get(version);
   const sorted = (values: readonly number[]) => values.toSorted((a, b) => a - b);
-  const rubricText = formatScores(itemMeans, (id, value) => {
-    const authorVal = authorItems?.[id];
-    return authorVal === undefined
-      ? `${id}=${measured(value)}`
-      : `${id}=${measured(value)} (author ${measured(authorVal)})`;
-  });
   const standing: TaskOutcome | undefined = pool.standings.get(version);
-  const isSaturated = block === "reference-all" && saturated;
-  return [
-    ...(answered && turns.length > 0
-      ? [`in ${sorted(turns).join(", ")}${budget === undefined ? "" : ` of ${String(budget)}`} turns`]
-      : []),
-    ...(answered && measures.length > 0 ? [`measured ${sorted(measures).map(measured).join(", ")}`] : []),
-    ...(answered && rubricText !== "" ? [`rubric ${rubricText}`] : []),
-    ...(answered && measures.length > 0 && best !== undefined
-      ? [`the author's answer measured ${measured(best)}`]
-      : []),
-    ...(isSaturated ? ["no code headroom (saturated)"] : []),
-    ...(answered
-      ? []
-      : [pool.feasible.has(version) ? "a valid answer on record" : "no valid answer on record"]),
-    ...(standing === undefined
+  const standingClause =
+    standing === undefined
       ? []
       : [
           standing.won === null
             ? "tied there"
             : `won there by ${WON[standing.won]}${standing.by === null ? "" : ` ${CARRIED[standing.by]}`}`,
-        ]),
+        ];
+  if (!answered) {
+    return [
+      pool.feasible.has(version) ? "a valid answer on record" : "no valid answer on record",
+      ...standingClause,
+    ];
+  }
+  const best = pool.bests.get(version);
+  const authorItems = pool.bestScores.get(version);
+  const rubricText = formatScores(itemMeans, (id, value) =>
+    authorItems?.[id] === undefined
+      ? `${id}=${measured(value)}`
+      : `${id}=${measured(value)} (author ${measured(authorItems[id])})`,
+  );
+  return [
+    ...(turns.length > 0
+      ? [`in ${sorted(turns).join(", ")}${budget === undefined ? "" : ` of ${String(budget)}`} turns`]
+      : []),
+    ...(measures.length > 0 ? [`measured ${sorted(measures).map(measured).join(", ")}`] : []),
+    ...(rubricText !== "" ? [`rubric ${rubricText}`] : []),
+    ...(measures.length > 0 && best !== undefined ? [`the author's answer measured ${measured(best)}`] : []),
+    ...(block === "reference-all" && saturated ? ["no code headroom (saturated)"] : []),
+    ...standingClause,
   ];
 }
 
@@ -195,12 +197,13 @@ function pacingSummary(
 }
 
 function objectiveSummary(
+  ctx: RecordContext,
   pairs: readonly Paired[],
   side: "old" | "fresh",
-  bests: ReadonlyMap<string, number>,
-  answered: ReadonlyMap<string, TaskSolveStats>,
 ): string | null {
-  const reads = pairs.flatMap((pair) => remainingCodeHeadroom(pair, side, bests.get(pair.task)) ?? []);
+  const reads = pairs.flatMap(
+    (pair) => remainingCodeHeadroom(pair, side, ctx.pool.bests.get(pair.task)) ?? [],
+  );
   const avg = mean(reads.map((read) => read.mean));
   const headroom = mean(reads.flatMap((read) => (read.headroom === null ? [] : [read.headroom])));
   const parts: string[] = [];
@@ -209,7 +212,7 @@ function objectiveSummary(
     parts.push(`Reference code-item mean ${measured(avg)}${headroomPart}`);
   }
   const itemText = formatScores(
-    meanByItem(pairs.flatMap((pair) => Object.entries(answered.get(pair.task)?.itemMeans ?? {}))),
+    meanByItem(pairs.flatMap((pair) => Object.entries(ctx.answered.get(pair.task)?.itemMeans ?? {}))),
     (id, val) => `${id}=${measured(val)}`,
   );
   if (itemText !== "") {
@@ -224,7 +227,7 @@ function formatOutcomeLine(
   named: string,
   pairs: readonly Paired[],
 ): string {
-  const { events, reference, pool, answered, budget } = ctx;
+  const { events, reference, answered, budget } = ctx;
   const side = report.data.fresh === reference ? "fresh" : "old";
   const largest =
     familySizes(
@@ -237,34 +240,40 @@ function formatOutcomeLine(
   const landed = (band: string) => String(pairs.filter((pair) => bandOf(pair) === band).length);
   const aside = Array.isArray(report.data.aside) ? report.data.aside.length : 0;
   const own = side === "old" ? scoresIn(report.data.noise) : [];
-  const objLine = objectiveSummary(pairs, side, pool.bests, answered);
-  const paceLine = pacingSummary(pairs, answered, budget);
+  const maxOwn = Math.max(0, ...own.map(Math.abs));
   const refPassed = pairs.reduce((sum, pair) => sum + pair[side].filter(Boolean).length, 0);
   const refTotal = pairs.reduce((sum, pair) => sum + pair[side].length, 0);
   const refEvery = pairs.filter((pair) => pair[side].length > 0 && pair[side].every(Boolean)).length;
-  const validLine =
-    refTotal > 0
-      ? `Reference validity: ${String(refPassed)}/${String(refTotal)} solves valid (${String(Math.round((refPassed / refTotal) * 100))}%; ${String(refEvery)}/${String(pairs.length)} tasks passed every attempt).`
-      : null;
   const inf = asRecord(asRecord(report.data.valid)?.informative)?.[side];
-  const headroomLine = isNumber(inf)
-    ? `Reference headroom: ${String(inf)} of ${plural(pairs.length, "task")} left scoring headroom.`
-    : null;
-  return [
+  const parts = [
     `${named} scored ${plural(pairs.length, "task")}: reference won ${won(1)}, candidate won ${won(-1)}, ${won(0)} tied.`,
     `Largest family: ${String(largest)} tasks.`,
     `Task outcomes: ${landed("beyond")} unsolved by both arms; decided on validity (${landed("validity")}), code items (${landed("code")}), and judged criteria (${landed("judge")}), with ${landed("even")} tied and ${String(aside)} excluded pending review.`,
-    ...(validLine === null ? [] : [validLine]),
-    ...(headroomLine === null ? [] : [headroomLine]),
-    ...(paceLine === null ? [] : [paceLine]),
-    ...(objLine === null ? [] : [objLine]),
-    ...(report.data.reading === "check-defects" ? ["Comparison stopped on check defects."] : []),
-    ...(own.length === 0
-      ? []
-      : [
-          `Reference A/A control differed on ${String(own.filter((score) => score !== 0).length)} of ${String(own.length)} tasks, its largest margin ${measured(Math.max(0, ...own.map(Math.abs)))}; ${String(scores.filter((score) => Math.abs(score) > Math.max(0, ...own.map(Math.abs))).length)} of ${String(scores.length)} comparison margins were larger.`,
-        ]),
-  ].join(" ");
+  ];
+  if (refTotal > 0) {
+    const pct = String(Math.round((refPassed / refTotal) * 100));
+    parts.push(
+      `Reference validity: ${String(refPassed)}/${String(refTotal)} solves valid (${pct}%; ${String(refEvery)}/${String(pairs.length)} tasks passed every attempt).`,
+    );
+  }
+  if (isNumber(inf)) {
+    parts.push(
+      `Reference headroom: ${String(inf)} of ${plural(pairs.length, "task")} left scoring headroom.`,
+    );
+  }
+  const paceLine = pacingSummary(pairs, answered, budget);
+  if (paceLine !== null) parts.push(paceLine);
+  const objLine = objectiveSummary(ctx, pairs, side);
+  if (objLine !== null) parts.push(objLine);
+  if (report.data.reading === "check-defects") parts.push("Comparison stopped on check defects.");
+  if (own.length > 0) {
+    const diffCount = own.filter((score) => score !== 0).length;
+    const largerCount = scores.filter((score) => Math.abs(score) > maxOwn).length;
+    parts.push(
+      `Reference A/A control differed on ${String(diffCount)} of ${String(own.length)} tasks, its largest margin ${measured(maxOwn)}; ${String(largerCount)} of ${String(scores.length)} comparison margins were larger.`,
+    );
+  }
+  return parts.join(" ");
 }
 
 function referenceTracesOf(
@@ -275,38 +284,32 @@ function referenceTracesOf(
   verdicts: VerdictMap,
 ): Map<string, JsonObject> {
   const passed = (id: string): boolean => verdicts.get(id)?.checker?.kind === "pass";
-  const pick = (harness: string | null): Map<string, RanSolve> => {
-    const latest = new Map<string, RanSolve>();
-    if (harness === null) return latest;
-    for (const solve of ran) {
-      const held = latest.get(solve.under.task);
-      if (solve.under.harness !== harness || solve.under.side !== "test" || solve.end === null) continue;
-      if (held === undefined || passed(solve.id) || !passed(held.id)) latest.set(solve.under.task, solve);
-    }
-    return latest;
-  };
-  const starterOnly = reference === null || reference === starter;
   const chosen = new Map<string, { readonly solve: RanSolve; readonly isStarter: boolean }>();
-  if (!starterOnly) {
-    for (const [task, solve] of pick(starter)) chosen.set(task, { solve, isStarter: true });
+  const target = reference ?? starter;
+  for (const harness of target === starter ? [starter] : [starter, target]) {
+    if (harness === null) continue;
+    const picked = new Map<string, RanSolve>();
+    for (const solve of ran) {
+      if (solve.under.harness !== harness || solve.under.side !== "test" || solve.end === null) continue;
+      const held = picked.get(solve.under.task);
+      if (held === undefined || passed(solve.id) || !passed(held.id)) picked.set(solve.under.task, solve);
+    }
+    for (const [task, solve] of picked) chosen.set(task, { solve, isStarter: harness === starter });
   }
-  for (const [task, solve] of pick(reference ?? starter)) chosen.set(task, { solve, isStarter: starterOnly });
-  const wanted = new Set([...chosen.values()].map(({ solve }) => solve.id));
-  const starterWanted = new Set(
-    [...chosen.values()].flatMap(({ solve, isStarter }) => (isStarter ? [solve.id] : [])),
-  );
+  const bySolve = new Map([...chosen.values()].map((entry) => [entry.solve.id, entry.isStarter] as const));
   const tools = new Map<string, Record<string, number>>();
   const cmds = new Map<string, string[]>();
   for (const {
     event: { data },
   } of eventsOf(events, "solve.call")) {
-    if (!isString(data.solve) || !wanted.has(data.solve)) continue;
-    const id = data.solve;
+    const id = isString(data.solve) ? data.solve : "";
+    const isStarter = bySolve.get(id);
+    if (isStarter === undefined) continue;
     const name = isString(data.tool) ? data.tool : "unknown";
     const counts = tools.get(id) ?? {};
     counts[name] = (counts[name] ?? 0) + 1;
     tools.set(id, counts);
-    if (name === "bash" && starterWanted.has(id)) {
+    if (isStarter && name === "bash") {
       const cmd = asRecord(data.args)?.command;
       const list = cmds.get(id) ?? [];
       if (isString(cmd) && list.length < 4) list.push(cmd.replaceAll(/\s+/gu, " ").trim().slice(0, 120));
@@ -466,35 +469,25 @@ function comparedVersions(
   );
 }
 
-function shouldSkipTask(
-  state: string | undefined,
-  taskId: string,
-  version: string,
-  calibrated: ReadonlySet<string>,
-  compared: ReadonlySet<string> | null,
-): boolean {
-  return (
-    state === "refused" || (state === undefined && calibrated.has(taskId)) || compared?.has(version) === false
-  );
-}
-
 const HIGH_VARIANCE_MARGIN = 100;
 
-function highVarianceHeldTasks(
-  reports: readonly ComparisonReport[],
-  reference: string | null,
-  outcomes: ReturnType<typeof poolOf>["outcomes"],
-  heldIdByVersion: ReadonlyMap<string, string>,
-): string[] {
-  if (reference === null) return [];
-  const last = reports.findLast(({ data }) => data.old === reference && scoresIn(data.noise).length > 0);
-  if (last === undefined) return [];
-  const versions = Array.isArray(last.data.versions) ? last.data.versions.filter(isString) : [];
-  const margins = scoresIn(last.data.noise);
-  return versions.flatMap((version, at) => {
+function highVarianceHeldTasks(ctx: RecordContext, heldIdByVersion: ReadonlyMap<string, string>): string[] {
+  if (ctx.reference === null) return [];
+  const latestMargin = new Map<string, number>();
+  for (const { data } of ctx.reports) {
+    if (data.old !== ctx.reference) continue;
+    const margins = scoresIn(data.noise);
+    const versions = Array.isArray(data.versions) ? data.versions.filter(isString) : [];
+    for (const [at, version] of versions.entries()) {
+      const margin = margins[at];
+      if (margin !== undefined) latestMargin.set(version, Math.abs(margin));
+    }
+  }
+  return [...latestMargin].flatMap(([version, margin]) => {
     const id = heldIdByVersion.get(version);
-    const margin = Math.abs(margins[at] ?? 0);
-    return id !== undefined && outcomes.get(version) === "reference-all" && margin >= HIGH_VARIANCE_MARGIN
+    return id !== undefined &&
+      ctx.pool.outcomes.get(version) === "reference-all" &&
+      margin >= HIGH_VARIANCE_MARGIN
       ? [id]
       : [];
   });
@@ -521,26 +514,28 @@ function supplyHealthLines(
           : ` (mean headroom ${measured(meanHeadroom)} across ${String(headroomCount)}/${String(total)})`;
       return `${writer} had ${String(saturated)}/${String(total)} saturated${headroomText}`;
     });
-  const highVariance = highVarianceHeldTasks(reports, reference, pool.outcomes, heldIdByVersion);
+  const highVariance = highVarianceHeldTasks(ctx, heldIdByVersion);
   const conc = familyConcentration(heldFamilies);
-  return [
-    ...(byWriter.length > 0 ? [`Saturated on first reference comparison: ${byWriter.join(", ")}.`] : []),
-    ...(saturatedHeld.length > 0
-      ? [
-          `Saturated held tasks ready to retire (${String(saturatedHeld.length)}): ${saturatedHeld.join(", ")}.`,
-        ]
-      : []),
-    ...(highVariance.length > 0
-      ? [
-          `High-variance held tasks ready to retire (wide reference replicate spread) (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
-        ]
-      : []),
-    ...(conc.concentrated && conc.topFamily !== null
-      ? [
-          `Held-pool family concentration: ${conc.topFamily} holds ${String(conc.top)}/${String(conc.total)} held tasks across ${String(conc.distinct)} ${conc.distinct === 1 ? "family" : "families"}.`,
-        ]
-      : []),
-  ];
+  const lines: string[] = [];
+  if (byWriter.length > 0) {
+    lines.push(`Saturated on first reference comparison: ${byWriter.join(", ")}.`);
+  }
+  if (saturatedHeld.length > 0) {
+    lines.push(
+      `Saturated held tasks ready to retire (${String(saturatedHeld.length)}): ${saturatedHeld.join(", ")}.`,
+    );
+  }
+  if (highVariance.length > 0) {
+    lines.push(
+      `High-variance held tasks ready to retire (wide reference replicate spread) (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
+    );
+  }
+  if (conc.concentrated && conc.topFamily !== null) {
+    lines.push(
+      `Held-pool family concentration: ${conc.topFamily} holds ${String(conc.top)}/${String(conc.total)} held tasks across ${String(conc.distinct)} ${conc.distinct === 1 ? "family" : "families"}.`,
+    );
+  }
+  return lines;
 }
 
 function collectTaskRows(
@@ -564,7 +559,13 @@ function collectTaskRows(
     const inFrontier = state === "held" && frontier.has(version);
     if (inFrontier || (frontier.size === 0 && state === "held")) heldFamilies.push(task.family);
     if (inFrontier) heldIdByVersion.set(version, task.taskId);
-    if (shouldSkipTask(state, task.taskId, version, calibrated, compared)) continue;
+    if (
+      state === "refused" ||
+      (state === undefined && calibrated.has(task.taskId)) ||
+      compared?.has(version) === false
+    ) {
+      continue;
+    }
     const row = formatTaskEntry(ctx, task, version);
     if (inFrontier && row.block === "reference-all" && answered.get(version)?.saturated === true) {
       saturatedHeld.push(task.taskId);

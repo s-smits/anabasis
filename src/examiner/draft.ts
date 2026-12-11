@@ -1,7 +1,7 @@
 import { type Static, Type } from "typebox";
 import { answerFormatFault, codeObjective, hasJudge, rubricFaults } from "../kernel/contract.ts";
 import type { Objective, RubricItem } from "../kernel/contract.ts";
-import { type ControlFile, DELIVERABLES } from "../kernel/answer-files.ts";
+import type { ControlFile } from "../kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { REACH } from "./difficulty.ts";
@@ -87,7 +87,8 @@ export const TEXT_FILES = Type.Optional(
       Type.Object({ path: Type.String({ minLength: 1 }), entries: Type.Array(TEXT_FILE) }),
     ]),
     {
-      description: `Files under ${DELIVERABLES.folder}/: { path, text }, { path, base64 } (or { from_file }), or { path, entries }.`,
+      description:
+        "Deliverable files: { path, text }, { path, base64 } (or { from_file }), or { path, entries }.",
     },
   ),
 );
@@ -231,34 +232,33 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 const LANE_CHOICE =
-  'Scoring lane: follow any objective the operator\'s prompt specifies; otherwise express multi-dimensional measurable quality as bounded, smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), reserving a single scalar `objective` for domains with one natural measure. Stay `code`-only whenever measurable numerical or physical outcomes fully determine quality; add at most one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`) only for purely qualitative domains or mixed analytical domains where substantive narrative justification or source traceability genuinely matters beyond computed numbers (code decides on gaps `>= 1%`, and the judge breaks valid code ties).';
+  'Scoring lane: honour any operator-specified objective; otherwise use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs. Add at most one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`) only where narrative justification or traceability matters beyond computed numbers (code decides on gaps `>= 1%`; judge breaks valid code ties).';
 const LANE_CODE =
-  'Scoring lane: this campaign has no judging reviewer—follow any objective the operator\'s prompt specifies; otherwise express multi-dimensional measurable quality as bounded, smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), reserving a single scalar `objective` for domains with one natural measure.';
+  'Scoring lane: this campaign has no judging reviewer—honour any operator-specified objective; otherwise use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
     "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## Workspace & Contract
 - ${TASK}
-- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's full human brief in \`INSTRUCTION.md\` alongside real input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`{"from_file": "<relative path>"}\` to load files from your home). Solvers work directly in \`./\` and call \`submit\` to seal created/modified files—avoid inventing campaign-only JSON wrapper schemas (\`answer.json\`, \`publicInput.release\`, manifest registries) unless the domain itself genuinely requires a single JSON payload.
-- Reserve binary \`checks\` and \`code\` rubric items strictly for **computable truth**: real OSS engines (compilers, simulators, solvers), unit tests, executable code invariants, physical/conservation laws, and exact tabular/numerical checks on machine-readable outputs (CSV/TSV/SQLite/JSON/reopened evaluated spreadsheet values). NEVER regex-parse prose reports (\`report.md\`, HTML/DOCX headings, layout, styling, word counts, or narrative formatting) inside mechanical checks—leave prose, layout, and narrative traceability to \`conventions\` and a \`judge\` criterion (when judging is enabled).
-- Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults or recipes). Honour every computable requirement in the operator's prompt at full strength. ${ISOLATION_RULE} ${FAIR}`,
+- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` alongside real input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`—avoid campaign-only JSON wrapper schemas unless the domain genuinely requires a single JSON payload.
+- Reserve binary \`checks\` and \`code\` rubric items for **computable truth**: real OSS engines (compilers, simulators, solvers), unit tests, physical/conservation laws, and numerical checks on machine-readable outputs (CSV/TSV/SQLite/JSON/reopened evaluated spreadsheets). Parse deliverables via standard libraries (\`openpyxl\`, \`csv\`, \`sqlite3\`, \`pandas\`, domain engines), locating tables by header/name and tolerating valid formatting, styled blank cells, rounding, SQLite WAL, and extra helper files unless forbidden. Never regex-parse prose reports (\`report.md\`, headings, styling, word counts); leave qualitative clarity to \`conventions\` and \`judge\`.
+- Cite standards without restating their procedures. Draft a broad \`scope\` covering every regime without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
-- Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for natural scalar objectives). Ties leave the test.
-- Keep binary validity \`checks\` focused on structural, domain-invariant, and cross-file correctness (avoiding tight point-estimate cutoffs that saturate smooth accuracy items at \`1.0\`). Put graded accuracy, method fidelity, and diagnostic completeness in smooth \`[0, 1]\` \`code\` rubric items—never 0/1 cliffs in \`scores\`.
-- Design bounded \`[0, 1]\` \`code\` items around distinct, non-saturating quality dimensions: use steep monotone transforms (\`1 / (1 + err / scale)\` or \`exp(-err / scale)\`) calibrated to the task's natural scale for point errors so a default pipeline lands well below ceiling, and strictly proper linearly bounded scores (\`clamp(1 - mean_loss / scale, 0, 1)\`) for intervals/uncertainty so trivially wide or under-covering intervals drop sharply. Honour any operator-stated objective formula; penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
-- Generate \`publicInput\` forward from exact \`hidden\` ground truth (underlying generating parameters, held-out outcomes, or mechanical invariants)—never from your own sample estimate on the generated data—and never solve a task with a stronger model. ${ORACLE_GROUNDING}
+- Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives). Ties leave the test.
+- Keep binary validity \`checks\` on structural and domain-invariant correctness—never tight accuracy cutoffs that saturate smooth items at \`1.0\`. Put graded accuracy, method fidelity, and diagnostics in smooth \`[0, 1]\` \`code\` rubric items (never 0/1 cliffs).
+- Calibrate smooth \`code\` items so naive/default pipelines land well below ceiling while specialist methods climb cleanly; use strictly proper rules for uncertainty/intervals so wide or under-covering intervals drop sharply. Honour any operator-stated formula and penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
+- Generate \`publicInput\` forward from exact \`hidden\` ground truth—never from your own sample estimate on generated data—and never solve a task with a stronger model. ${ORACLE_GROUNDING}
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
     `## Check Program (Offline Sandbox)
-- Prefer native **Python** (\`evaluator_language: "python"\`, run directly as \`evaluator.py\` inside the OS sandbox—never stuff Python strings inside TypeScript!). Define \`CHECKS = {check_id: fn}\` (or \`def check(check_id, request, runtime)\`) returning \`bool\` or \`{"pass": bool, "detail": str}\`, plus \`SCORES = {item_id: fn}\` (or \`def score(item_id, request, runtime)\`) or \`def objective(request, runtime)\`. TypeScript (\`evaluator_language: "typescript"\`, exporting \`checks\` plus \`scores\`/\`objective\`) remains supported.
-- \`request\` holds \`publicTask\` (\`{ taskId, family, publicInput }\`), \`artifact\`, \`hidden\`, \`files\` (\`{ path, base64, text?, entries? }\`), and \`dir\`: a read-only directory holding \`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present.
-- Standard Python libraries (\`openpyxl\`, \`pandas\`, \`scipy\`, \`statsmodels\`), Node/Bun modules, and relocatable \`.toolchain/bin/<engine>\` executables (locating sibling files via \`$(dirname "$0")\`, never hardcoded home paths) run directly on \`PATH\` or via \`runtime.tools.run({ toolId, args, files, stdin })\`. Declare every host or \`.toolchain/bin/\` executable your evaluator invokes in \`check.tools\` / \`objective.tools\` so it is recorded and hash-pinned. Prefer prebuilt wheels, \`uv\`, and installed open-source engines over compiling from source or hand-rolling parsers.
-- Finish well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors instead of returning \`false\`/\`0\`. Use small float epsilon (\`1e-9\`) and verify properties rather than comparing against a single fixed reference answer.`,
+- Prefer native **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`, defining \`CHECKS\`/\`def check\` and \`SCORES\`/\`def score\` or \`def objective\`, returning \`bool\` or \`{"pass": bool, "detail": str}\`). TypeScript (\`evaluator_language: "typescript"\`) remains supported.
+- \`request\` holds \`publicTask\`, \`artifact\`, \`hidden\`, \`files\`, and read-only \`dir\` (\`input.json\`, \`answer.json\`, \`hidden.json\`, plus \`workspace/\` and \`deliverables/\` when present).
+- Install real OSS domain engines into relocatable \`.toolchain/bin/<engine>\` (via prebuilt wheels/\`uv\`/binaries using \`$(dirname "$0")\`, never hardcoded home paths) instead of hand-rolling approximate solvers or parsers; invoke them on \`PATH\` or via \`runtime.tools.run({ toolId, args, files, stdin })\` and declare every executable in \`check.tools\` / \`objective.tools\`.
+- Keep the evaluator lean, deterministic, and well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors; use small float epsilon (\`1e-9\`) and verify properties rather than matching one fixed answer. Test against realistic alternative valid outputs and naive baselines in \`bash\` before calling \`draft_exam\`.`,
     `## Examples, Controls & Acceptance
-- Supply at least ${plural(EXAMPLES, "distinct example task")} (either all carry \`hidden\` or none) demonstrating specialist-grade multi-source complexity, one specialist \`accept_controls\` entry per example, at least one \`reject_controls\` entry per check catching subtle domain-method flaws, and—whenever \`objective\` is declared—at least one valid \`baseline_controls\` entry on an example (a realistic naive/baseline solution degraded across every \`code\` rubric dimension that passes all binary checks while scoring clearly below the specialist accept control by \`>= ${FLOOR}\`).
-- Seven acceptance rules verified by \`draft_exam\`: (1) control determinism and expected verdicts; (2) check, objective, and declared-tool coverage; (3) empty/untouched workspace (or minimal schema-valid answer) rejection; (4) task-swap binding; (5) hidden-value sensitivity; (6) deliverable binding and file integrity; (7) \`baseline_controls\` passing validity while scoring below specialist accept controls by \`>= ${FLOOR}\` and moving \`code\` rubric items.
-- \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the independent Draft Auditor). Fix real flaws and resubmit until fault-free.`,
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check catching subtle domain flaws, and—when \`objective\` is declared—>= 1 valid \`baseline_controls\` entry passing checks while scoring below accept by \`>= ${FLOOR}\`.
+- Acceptance rules verified by \`draft_exam\`: determinism and expected verdicts; check/objective/tool coverage; empty-workspace rejection; task-swap binding; hidden-value sensitivity; deliverable integrity; baseline separation and smooth rubric response. \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the Draft Auditor).`,
   ].join("\n\n");
 
 const NAMING = [
@@ -371,30 +371,28 @@ function evaluatorFaults(draft: Draft): string[] {
       return [`the check program did not compile: ${errorMessage(error)}`];
     }
   }
+  const [verb, checksName, objName, scoresName, objExport] = py
+    ? [
+        "define",
+        "`CHECKS`/`def check(...)`",
+        "`def objective(...)`",
+        "`SCORES`/`def score(...)`",
+        "`def objective`",
+      ]
+    : ["export", "`checks`", "`objective`", "`scores`", "an `objective` export"];
   const scored = codeObjective(draft.objective);
   const hasItems = scored?.items !== undefined && scored.items.length > 0;
-  const [program, noChecks, noObj, noScores, bothObj] = py
-    ? [
-        "the Python check program",
-        "defines neither `CHECKS` nor `def check(...)`",
-        "define `def objective(...)`",
-        "defines neither `SCORES` nor `def score(...)`",
-        "`SCORES`/`def score` rather than `def objective`",
-      ]
-    : [
-        "the check program",
-        "does not export `checks`",
-        "export `objective`",
-        "does not export `scores`",
-        "`scores` rather than an `objective` export",
-      ];
   return [
-    ...(hasChecks ? [] : [`${program} ${noChecks}`]),
+    ...(hasChecks ? [] : [`the check program does not ${verb} ${checksName}`]),
     ...(scored !== undefined && !hasItems && !hasObjective
-      ? [`the draft declares an objective, and ${program} does not ${noObj}`]
+      ? [`the draft declares an objective, and the check program does not ${verb} ${objName}`]
       : []),
-    ...(hasItems && !hasScores ? [`the draft declares objective.items, and ${program} ${noScores}`] : []),
-    ...(hasItems && hasObjective ? [`the draft declares objective.items, which uses ${bothObj}`] : []),
+    ...(hasItems && !hasScores
+      ? [`the draft declares objective.items, and the check program does not ${verb} ${scoresName}`]
+      : []),
+    ...(hasItems && hasObjective
+      ? [`the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`]
+      : []),
   ];
 }
 
@@ -422,12 +420,11 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
         ]
       : []),
     ...(again === undefined ? [] : [`${again} is named twice: an id names one rule or one check`]),
-    ...draft.rules.flatMap(({ id }) => {
-      const checked = draft.checks.filter((check) => checkRuleIds(check).includes(id)).length;
-      return checked >= 1
+    ...draft.rules.flatMap(({ id }) =>
+      draft.checks.some((check) => checkRuleIds(check).includes(id))
         ? []
-        : [`rule ${id} has ${String(checked)} checks, and each rule needs at least one`];
-    }),
+        : [`rule ${id} has 0 checks, and each rule needs at least one`],
+    ),
     ...draft.checks.flatMap((check) =>
       checkRuleIds(check).flatMap((rule) =>
         ruleIds.includes(rule)
@@ -489,11 +486,15 @@ function draftedFrom(args: DraftArgs): Draft {
           ...keyIfDefined("items", rubric),
         }
       : undefined;
-  const controlAnswer = (answer: unknown, files: readonly ControlFile[] | undefined): JsonValue =>
-    answer === undefined
-      ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-      : // SAFETY: a tool's arguments are JSON the provider parsed.
-        (answer as JsonValue);
+  const controlOf = ({ task, answer, files }: DraftArgs["accept_controls"][number]): DraftControl => ({
+    task,
+    answer:
+      answer === undefined
+        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
+        : // SAFETY: a tool's arguments are JSON the provider parsed.
+          (answer as JsonValue),
+    ...keyIfDefined("files", files),
+  });
   return {
     domain: args.domain,
     scope: args.scope,
@@ -528,29 +529,13 @@ function draftedFrom(args: DraftArgs): Draft {
       // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
       hidden: decodedJsonText((hidden ?? null) as JsonValue),
     })),
-    accept: args.accept_controls.map(({ task, answer, files }) => ({
-      task,
-      answer: controlAnswer(answer, files),
-      ...keyIfDefined("files", files),
-    })),
-    ...keyIfDefined(
-      "baseline",
-      args.baseline_controls?.map(({ task, answer, files }) => ({
-        task,
-        answer: controlAnswer(answer, files),
-        ...keyIfDefined("files", files),
-      })),
-    ),
-    reject: args.reject_controls.map(({ task, answer, files, check }) => ({
-      task,
-      answer: controlAnswer(answer, files),
-      ...keyIfDefined("files", files),
-      check,
-    })),
+    accept: args.accept_controls.map(controlOf),
+    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
+    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
   };
 }
 
-const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b/u;
+const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
 
 export function draftDeliverableInfo(events: readonly LogEvent[]): {
   readonly evaluatorUsesFiles: boolean;
@@ -558,13 +543,20 @@ export function draftDeliverableInfo(events: readonly LogEvent[]): {
   readonly rejectWithFiles: number;
 } {
   const draft = asRecord(events.findLast(({ kind }) => kind === "exam.drafted")?.data.draft);
-  const itemsOf = (value: unknown) => (Array.isArray(value) ? value : []);
-  const countFiles = (list: readonly ReturnType<typeof asRecord>[]) =>
-    list.filter((entry) => itemsOf(entry?.files).length > 0).length;
+  const countFiles = (list: unknown) =>
+    Array.isArray(list)
+      ? list.filter((entry) => {
+          const files = asRecord(entry)?.files;
+          return Array.isArray(files) && files.length > 0;
+        }).length
+      : 0;
   return {
-    evaluatorUsesFiles: DELIVERABLE_CODE_RE.test(isString(draft?.evaluator) ? draft.evaluator : ""),
-    acceptWithFiles: countFiles(itemsOf(draft?.accept).map(asRecord)),
-    rejectWithFiles: countFiles(itemsOf(draft?.reject).map(asRecord)),
+    evaluatorUsesFiles:
+      draft !== null &&
+      ((isString(draft.domain) && draft.answerFormat === undefined) ||
+        (isString(draft.evaluator) && DELIVERABLE_CODE_RE.test(draft.evaluator))),
+    acceptWithFiles: countFiles(draft?.accept),
+    rejectWithFiles: countFiles(draft?.reject),
   };
 }
 
@@ -587,13 +579,12 @@ export function drafting(
 ) {
   const { limits } = terms;
   const lane: RubricLane = terms.lane ?? "judged";
-  const kind = "draft";
   const desk = { tries: 0, stands: false };
-  const none = `This session can put no further ${kind}. Call finish.`;
+  const none = "This session can put no further draft. Call finish.";
   const put = tool(
     fromHome(home, {
       name: "draft_exam",
-      description: `Put a whole draft of the exam to the host's reading, as the system prompt says.`,
+      description: "Put a whole draft of the exam to the host's reading, as the system prompt says.",
       parameters: DRAFT_PARAMETERS[lane],
       execute: async (args: DraftArgs, _api, context) => {
         if (desk.tries >= limits.puts) throw new Error(none);
@@ -614,17 +605,17 @@ export function drafting(
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
         if (unformed.length === 0) desk.tries += 1;
         const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
-        const notes = [
-          ...readNotes,
-          ...(foreign.length === 0
-            ? []
-            : [
-                `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${foreign
-                  .slice(0, 4)
-                  .map(({ path, why }) => `${path}: ${why}`)
-                  .join(", ")}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`,
-              ]),
-        ];
+        const notes = [...readNotes];
+        if (foreign.length > 0) {
+          const shown = foreign
+            .slice(0, 4)
+            .map(({ path, why }) => `${path}: ${why}`)
+            .join(", ");
+          const extra = foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : "";
+          notes.push(
+            `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${shown}${extra}).`,
+          );
+        }
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", {
             session: terms.id,
@@ -636,11 +627,11 @@ export function drafting(
         const left = limits.puts - desk.tries;
         return text(
           [
-            `The ${kind} does not stand. ${plural(faults.length, "fault")}:`,
+            `The draft does not stand. ${plural(faults.length, "fault")}:`,
             ...faults.map((fault) => `- ${fault}`),
             ...(notes.length > 0 ? [DRAFT_NOTES_HEADING, ...notes.map((note) => `- ${note}`)] : []),
             left > 0
-              ? `Mend them and put the whole ${kind} again. This session can put ${plural(left, `more ${kind}`)}.`
+              ? `Mend them and put the whole draft again. This session can put ${plural(left, "more draft")}.`
               : none,
           ].join("\n"),
         );
@@ -648,16 +639,16 @@ export function drafting(
     }),
   );
   return {
-    kind,
+    kind: "draft" as const,
     system: systemPromptOf(lane),
-    opening: `The operator's prompt:\n\n${terms.prompt}\n\n${budgetLine(terms.budget)}\n\nThis session has ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, kind)}.`,
+    opening: `The operator's prompt:\n\n${terms.prompt}\n\n${budgetLine(terms.budget)}\n\nThis session has ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, "draft")}.`,
     started: {
       limits: { wallSeconds: limits.wallSeconds, turns: limits.turns, tries: limits.puts },
       prompt: terms.prompt,
     },
     tools: [put],
-    enters: `A ${kind} enters the exam through ${put.name}, and .toolchain/ in your home is frozen beside it for declared verifier tools; nothing else in your home enters the exam`,
-    nudge: `Put a ${kind} with ${put.name}`,
+    enters: `A draft enters the exam through ${put.name}, and .toolchain/ in your home is frozen beside it for declared verifier tools; nothing else in your home enters the exam`,
+    nudge: `Put a draft with ${put.name}`,
     finish:
       "End the session without an exam, only where none can be drafted for the prompt. Say in one or two sentences why.",
     done: (): "stands" | null => (desk.stands ? "stands" : null),

@@ -13,7 +13,7 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { instance, seat, sweep, toolOf } from "./helpers/examiner-seat.ts";
+import { instance, invoke, seat, sweep, toolOf } from "./helpers/examiner-seat.ts";
 
 const ANSWER = { answer: "49", unit: "N" };
 
@@ -151,5 +151,43 @@ describe("a value given from a file in the Examiner's home", () => {
     expect(() => prepared({ ...large, answer: { from_file: "task.json" } }, null)).toThrow("no home");
     expect(trying().description).toContain("from_file");
     expect(trying(null).description).not.toContain("from_file");
+  });
+
+  it("blocks planted plain-workspace deliverables >= 64 bytes (text or binary) while allowing short files", async () => {
+    const s = seat("write", []);
+    const { answerFormat: _ws, ...wsContract } = s.request.contract;
+    const mode = writing(
+      {
+        ...s.request,
+        contract: wsContract,
+        verify: async () => ({ kind: "pass" as const }),
+      },
+      undefined,
+    );
+    const tryTool = toolOf(mode, "try_answer");
+    const proposeTool = toolOf(mode, "propose_tasks");
+    const shortText = "short-ok";
+    const longText = "planted-solution-payload-".repeat(4);
+    const longBin = Buffer.alloc(72, 0xab).toString("base64");
+    await invoke(tryTool, "t1", {
+      ...spelled(11),
+      files: [
+        { path: "small.txt", text: shortText },
+        { path: "full.txt", text: longText },
+        { path: "blob.bin", base64: longBin },
+      ],
+    });
+    const reply = JSON.stringify(
+      await invoke(proposeTool, "p1", {
+        tasks: [
+          { ...spelled(12), public_input: { base: 12, hint: shortText } },
+          { ...spelled(13), public_input: { base: 13, leak: longText } },
+          { ...spelled(14), hidden: { leak: longBin } },
+        ],
+      }),
+    );
+    expect(reply).toContain("-001: held out.");
+    expect(reply).toContain("-002: refused: it carries, whole, an answer that passed try_answer");
+    expect(reply).toContain("-003: refused: it carries, whole, an answer that passed try_answer");
   });
 });

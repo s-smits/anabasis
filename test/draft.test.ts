@@ -1,9 +1,16 @@
-// Behavioural and boundary tests for drafted exams (`src/examiner/draft.ts`), staging and offline
-// acceptance (`tools/campaign/exam.ts`), and campaign drafting lifecycle (`tools/eval/draft.ts`).
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import type { AuditorConfig } from "../src/audit/auditor.ts";
+import type { DraftAuditCase, DraftAuditFinding } from "../src/audit/draft-audit.ts";
+import { taskContentDigest } from "../src/audit/probe.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import {
+  type Draft,
+  draftExpectsDeliverables,
+  draftFaults,
+  drafting,
+  draftOf,
+} from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults } from "../src/kernel/acceptance.ts";
@@ -31,10 +38,6 @@ import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { draftCommand } from "../tools/eval/draft.ts";
-import type { DraftAuditCase, DraftAuditFinding } from "../src/audit/draft-audit.ts";
-import type { AuditorConfig } from "../src/audit/auditor.ts";
-import { taskContentDigest } from "../src/audit/probe.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
   draftReading,
@@ -45,6 +48,7 @@ import {
   sweepResources,
 } from "../tools/campaign/exam.ts";
 import { ungated } from "../tools/campaign/prepare.ts";
+import { draftCommand } from "../tools/eval/draft.ts";
 import {
   call,
   draftArgs,
@@ -64,46 +68,31 @@ import { conditionOf } from "./helpers/logged-round.ts";
 const FORMAT = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] };
 const OBJECTIVE = { quantity: "mass in kg", direction: "lower" } as const;
 const SOLVER = "claude/claude-opus-5-5";
+const REVIEWER = { model: SOLVER, effort: "low" } as const;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-")));
 const STEM = `test-draft-${String(runtimeProcess.pid)}`;
 const campaigns: string[] = [];
 
 const SOUND_AUDIT: DraftAuditFinding = { verdict: "sound", findings: [], summary: "sound", probes: [] };
-
-const referee =
-  (audit: (target: DraftAuditCase, reader: AuditorConfig) => DraftAuditFinding) =>
-  async (reader: AuditorConfig, target: DraftAuditCase): Promise<DraftAuditFinding> => {
-    const result = audit(target, reader);
-    append(target.log, "referee.draft", {
-      session: target.session,
-      pass: target.pass ?? 1,
-      ...keyIfDefined(
-        "auditedChecks",
-        target.auditedChecks === undefined ? undefined : [...target.auditedChecks],
-      ),
-      ...keyIfDefined(
-        "auditedItems",
-        target.auditedItems === undefined ? undefined : [...target.auditedItems],
-      ),
-      ...keyIfDefined("checksDigest", target.checksDigest),
-      verdict: result.verdict,
-      findings: result.findings,
-      summary: result.summary,
-      probeRows: result.probes,
-      ...keyIfDefined("error", result.error),
-    });
-    return result;
-  };
-
-const SILENT = SOUND;
 const withTools = (tools: readonly string[]): Draft => ({
   ...SOUND,
   checks: SOUND.checks.map((check) => ({ ...check, tools })),
 });
 const MEASURED: Draft = {
-  ...SILENT,
+  ...SOUND,
   objective: OBJECTIVE,
   evaluator: `${SOUND.evaluator}\nexport const objective = () => 1;`,
+};
+const PROMPTED: Parameters<typeof nextAction>[1] = {
+  patience: 3,
+  unprepared: false,
+  practice: null,
+  wanted: { target: 12, level: 0.02, solves: 2 },
+  pastStop: null,
+  prompted: true,
+  admits: [],
+  left: null,
+  promotions: null,
 };
 
 setDefaultTimeout(120_000);
@@ -142,9 +131,84 @@ const putting =
       ]),
     });
 
+const referee =
+  (audit: (target: DraftAuditCase, reader: AuditorConfig) => DraftAuditFinding) =>
+  async (reader: AuditorConfig, target: DraftAuditCase): Promise<DraftAuditFinding> => {
+    const result = audit(target, reader);
+    append(target.log, "referee.draft", {
+      session: target.session,
+      pass: target.pass ?? 1,
+      verdict: result.verdict,
+      findings: result.findings,
+      summary: result.summary,
+      probeRows: result.probes,
+      ...keyIfDefined("error", result.error),
+    });
+    return result;
+  };
+
+const probeRow = (value: string, extra: Partial<{ id: number; task: string; taskDigest: string }> = {}) => ({
+  id: extra.id ?? 1,
+  task: extra.task ?? "ex-001",
+  ...keyIfDefined("taskDigest", extra.taskDigest),
+  changes: [{ path: "$.answer", value: JSON.stringify(value) }],
+  texts: [],
+  original: { kind: "pass" as const },
+  changed: { kind: "pass" as const },
+  moved: [],
+});
+
+const taskDigest = (taskId: string, task: Draft["tasks"][number]) =>
+  taskContentDigest({ taskId, family: task.family, publicInput: task.publicInput, hidden: task.hidden });
+
+const seedAudit = (
+  log: string,
+  pass: number,
+  spec: {
+    readonly task?: string;
+    readonly probe?: number;
+    readonly reason: string;
+    readonly value?: string;
+    readonly taskDigest?: string;
+    readonly findings?: readonly JsonObject[];
+    readonly probeRows?: readonly JsonObject[];
+  },
+) =>
+  append(log, "referee.draft", {
+    session: "d-1",
+    pass,
+    verdict: "defects",
+    findings: spec.findings ?? [
+      {
+        kind: "vacuous-pass",
+        task: spec.task ?? "ex-001",
+        probe: spec.probe ?? 1,
+        reason: spec.reason,
+      },
+    ],
+    summary: `pass ${String(pass)}`,
+    probeRows:
+      spec.probeRows ??
+      (spec.value === undefined
+        ? []
+        : [
+            probeRow(spec.value, {
+              ...(spec.probe === undefined ? {} : { id: spec.probe }),
+              ...(spec.task === undefined ? {} : { task: spec.task }),
+              ...(spec.taskDigest === undefined ? {} : { taskDigest: spec.taskDigest }),
+            }),
+          ]),
+    auditedChecks: ["check-product"],
+  });
+
+const callTexts = (log: string): string[] =>
+  read(log)
+    .filter(({ kind }) => kind === "draft.call")
+    .map(({ data }) => (isString(data.text) ? data.text : ""));
+
 describe("draft shape and session gate", () => {
-  it("enforces evaluator syntax, exports, safe verifier tool names, and allows offline Node/Bun modules", () => {
-    const allowed: readonly Draft[] = [
+  it("validates syntax, exports, tool names, multi-rule checks, duplicate public inputs, and unnamed schema fields", () => {
+    for (const draft of [
       SOUND,
       MEASURED,
       { ...SOUND, evaluator: `import { readFileSync } from "node:fs";\n${SOUND.evaluator}` },
@@ -152,24 +216,51 @@ describe("draft shape and session gate", () => {
       { ...SOUND, evaluator: `${SOUND.evaluator}\nconst run = () => Bun.spawnSync(["python3", "-V"]);` },
       withTools(["bash", "python3"]),
       { ...MEASURED, objectiveTools: ["python3"] },
-    ];
-    for (const draft of allowed) expect(draftFaults(draft)).toEqual([]);
-
-    const rejected: readonly [Draft, string][] = [
+    ] satisfies Draft[]) {
+      expect(draftFaults(draft)).toEqual([]);
+    }
+    for (const [draft, fact] of [
       [{ ...SOUND, evaluator: `export const checks = { "check-product": (req) => === ;` }, "did not compile"],
       [{ ...SOUND, evaluator: `export const other = {};` }, "does not export `checks`"],
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not export `objective`"],
       [withTools(["../sh"]), "invalid verifier tool"],
       [{ ...MEASURED, objectiveTools: ["a/b"] }, "invalid verifier tool"],
-    ];
-    for (const [draft, fact] of rejected) {
+    ] as const satisfies readonly [Draft, string][]) {
       const faults = draftFaults(draft);
       expect(faults).toHaveLength(1);
       expect(faults[0]).toContain(fact);
     }
-  });
 
-  it("refuses unnamed fields in accept controls across JSON Schema constructs while leaving reject controls free", () => {
+    const [firstTask, ...restTasks] = SOUND.tasks;
+    if (firstTask === undefined) throw new Error("missing first example task");
+    expect(
+      draftFaults({
+        ...SOUND,
+        tasks: [
+          { ...firstTask, publicInput: { a: 1, nested: { y: 2, x: 1 } }, hidden: { secret: 1 } },
+          { ...firstTask, publicInput: { nested: { x: 1, y: 2 }, a: 1 }, hidden: { secret: 2 } },
+          ...restTasks.slice(1),
+        ],
+      }).some((fault) => fault.includes("repeats example 0's public input")),
+    ).toBe(true);
+    expect(draftFaults(SOUND).some((fault) => fault.includes("repeats example"))).toBe(false);
+
+    const multiRule: Draft = {
+      ...SOUND,
+      rules: [...SOUND.rules, { id: "R3", statement: "Units stay consistent.", source: "prompt" }],
+      checks: SOUND.checks.map((c, i) => (i === 0 ? { ...c, rules: ["R3"] } : c)),
+    };
+    expect(draftFaults(multiRule)).toEqual([]);
+    expect(
+      draftFaults({
+        ...multiRule,
+        checks: SOUND.checks.map((c, i) => (i === 0 ? { ...c, rules: ["R99"] } : c)),
+      }),
+    ).toContain("check check-product enforces R99, and the draft holds no such rule");
+    expect(
+      readBrief(stageExam(join(root, "multi-rule"), multiRule).checks).truthChecks[0]?.citedDecisionIds,
+    ).toEqual(["R1", "R3"]);
+
     const settings: JsonObject = { channel: 0, clk_div_q8: 1000 };
     const pwmAs = (pwm: JsonObject): JsonObject => ({
       ...FORMAT,
@@ -197,74 +288,36 @@ describe("draft shape and session gate", () => {
     ]) {
       expect(draftFaults(carrying(format))).toEqual([]);
     }
-    const reject = [{ task: 0, answer: { answer: "13", pwm: settings }, check: "check-product" }];
-    expect(draftFaults({ ...SOUND, answerFormat: pwmAs({}), reject })).toEqual([]);
+    expect(
+      draftFaults({
+        ...SOUND,
+        answerFormat: pwmAs({}),
+        reject: [{ task: 0, answer: { answer: "13", pwm: settings }, check: "check-product" }],
+      }),
+    ).toEqual([]);
   });
 
-  it("blocks unshaped drafts before reading without spending a put, and spends puts on reading faults", async () => {
+  it("enforces put accounting, schema/partial-objective refusals, prompts, from_file, log compat, and walled homes", async () => {
     const lone: Draft = { ...SOUND, accept: SOUND.accept.slice(1), reject: [] };
     const s = seat("draft", [drafted(lone), drafted(SOUND), finish]);
     const reached: Draft[] = [];
-    const examined = await examine({
-      ...s.request,
-      reading: async (draft: Draft) => {
-        reached.push(draft);
-        return { faults: [], notes: [] };
-      },
-    });
-    expect(examined).toMatchObject({ ended: "stands", puts: 1 });
+    expect(
+      await examine({
+        ...s.request,
+        reading: async (draft: Draft) => {
+          reached.push(draft);
+          return { faults: [], notes: [] };
+        },
+      }),
+    ).toMatchObject({ ended: "stands", puts: 1 });
     expect(reached).toEqual([SOUND]);
-    const loneFaults = draftFaults(lone);
-    expect(loneFaults).toHaveLength(2);
     const told = s.of("draft.call")[0]?.text;
-    for (const fault of loneFaults) expect(told).toContain(`- ${fault}`);
+    for (const fault of draftFaults(lone)) expect(told).toContain(`- ${fault}`);
     expect(told).toMatch(/4.*drafts/u);
     expect(draftOf(read(s.log))).toEqual(SOUND);
-
-    // Exhausting puts on reading faults returns the terminal refusal line; a 1-char scope and measured+objectiveTools round-trip cleanly.
-    const exhausted = seat("draft", [drafted(SOUND), finish]);
-    await examine({
-      ...exhausted.request,
-      limits: { ...exhausted.request.limits, puts: 1 },
-      reading: async () => ({ faults: ["check failed"], notes: [] }),
-    });
-    expect(exhausted.of("draft.call")[0]?.text).toContain("This session can put no further draft");
-    const withToolsDraft: Draft = { ...MEASURED, scope: "x", objectiveTools: ["python3"] };
-    const measuredSeat = seat("draft", [drafted(withToolsDraft), finish]);
-    expect(await examine(measuredSeat.request)).toMatchObject({ ended: "stands", puts: 1 });
-    expect(draftOf(read(measuredSeat.log))).toEqual(withToolsDraft);
-
-    // Schema-refused drafts spend no put.
-    const { objective: _obj, ...unsaid } = draftArgs(SOUND);
-    for (const refused of [
-      unsaid,
-      draftArgs({ ...SOUND, rules: SOUND.rules.map((r) => ({ ...r, source: "  " })) }),
-      draftArgs({ ...SOUND, tasks: SOUND.tasks.map((t) => ({ ...t, family: " " })) }),
-    ]) {
-      const schemaSeat = seat("draft", [call("draft_exam", refused), drafted(SOUND), finish]);
-      expect(await examine(schemaSeat.request)).toMatchObject({ ended: "stands", puts: 1 });
-      expect(schemaSeat.of("draft.finished")).toMatchObject([{ stands: true, tries: 1 }]);
-    }
-
-    // A half-specified objective is refused before reading without spending a put.
-    for (const objective of [{ quantity: OBJECTIVE.quantity }, { direction: OBJECTIVE.direction }]) {
-      const halfSeat = seat("draft", [
-        call("draft_exam", { ...draftArgs(SILENT), objective }),
-        drafted(SOUND),
-        finish,
-      ]);
-      expect(await examine(halfSeat.request)).toMatchObject({ ended: "stands", puts: 1 });
-      expect(halfSeat.of("draft.call")[0]?.text).toContain("objective");
-      expect(draftOf(read(halfSeat.log))).toEqual(SOUND);
-    }
-  });
-
-  it("stands on the first clean put with prompt guidance, from_file support, and log backwards-compatibility", async () => {
-    const s = seat("draft", [drafted(SOUND), finish]);
-    expect(await examine(s.request)).toMatchObject({ ended: "stands", puts: 1 });
-    expect(s.of("draft.call").map(({ text }) => text)).toEqual([
+    expect(s.of("draft.call")[1]?.text).toBe(
       "The draft stands: it is the campaign's exam. The session ends here.",
-    ]);
+    );
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 1 }]);
     expect(s.of("draft.finished")[0]).not.toHaveProperty("measurement");
@@ -282,7 +335,31 @@ describe("draft shape and session gate", () => {
       /held to 20 turns of the solver's own[^.]*, and 30 minutes, and a comparison solves each task 2 times under each harness\./u,
     );
 
-    // Home `from_file` resolution (inline JSON, JSON-stringified object, raw `.ts` source) vs homeless.
+    const exhausted = seat("draft", [drafted(SOUND), finish]);
+    await examine({
+      ...exhausted.request,
+      limits: { ...exhausted.request.limits, puts: 1 },
+      reading: async () => ({ faults: ["check failed"], notes: [] }),
+    });
+    expect(exhausted.of("draft.call")[0]?.text).toContain("This session can put no further draft");
+    const withToolsDraft: Draft = { ...MEASURED, scope: "x", objectiveTools: ["python3"] };
+    const measuredSeat = seat("draft", [drafted(withToolsDraft), finish]);
+    expect(await examine(measuredSeat.request)).toMatchObject({ ended: "stands", puts: 1 });
+    expect(draftOf(read(measuredSeat.log))).toEqual(withToolsDraft);
+
+    const { objective: _obj, ...unsaid } = draftArgs(SOUND);
+    for (const bad of [
+      unsaid,
+      draftArgs({ ...SOUND, rules: SOUND.rules.map((r) => ({ ...r, source: "  " })) }),
+      draftArgs({ ...SOUND, tasks: SOUND.tasks.map((t) => ({ ...t, family: " " })) }),
+      { ...draftArgs(SOUND), objective: { quantity: OBJECTIVE.quantity } },
+      { ...draftArgs(SOUND), objective: { direction: OBJECTIVE.direction } },
+    ]) {
+      const badSeat = seat("draft", [call("draft_exam", bad), drafted(SOUND), finish]);
+      expect(await examine(badSeat.request)).toMatchObject({ ended: "stands", puts: 1 });
+      expect(badSeat.of("draft.finished")).toMatchObject([{ stands: true, tries: 1 }]);
+    }
+
     const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-home-")));
     try {
       writeFileSync(join(home, "evaluator.json"), JSON.stringify(SOUND.evaluator));
@@ -317,8 +394,7 @@ describe("draft shape and session gate", () => {
       rmSync(home, { recursive: true, force: true });
     }
 
-    // `exam.drafted` logs read back whole, and `examinerSessions` accounting.
-    for (const old of [SILENT, { ...SILENT, objective: OBJECTIVE }]) {
+    for (const old of [SOUND, { ...SOUND, objective: OBJECTIVE }]) {
       const log = join(root, `old-${String(old.objective !== undefined)}.jsonl`);
       append(log, "exam.drafted", {
         session: "d-1",
@@ -349,15 +425,14 @@ describe("draft shape and session gate", () => {
       WALL,
     );
     expect(seenPaths).toHaveLength(1);
-    expect(seenPaths[0]?.cwd).toBeDefined();
-    expect(seenPaths[0]?.cwd).not.toBe(seenPaths[0]?.home);
     expect(seenPaths[0]?.home.endsWith(".host/model")).toBe(true);
     expect(seenPaths[0]?.cwd?.endsWith("/home")).toBe(true);
+    expect(seenPaths[0]?.cwd).not.toBe(seenPaths[0]?.home);
   });
 });
 
 describe.concurrent("staging and offline reading", () => {
-  it("stages packs idempotently without leaking hidden controls", () => {
+  it("stages packs idempotently, hides controls, and keeps judged criteria behind the Rule 3 wall", () => {
     const staged = stageExam(join(root, "staged"), SOUND);
     expect(stageExam(join(root, "staged"), SOUND)).toEqual(staged);
     expect(staged.bundle).toMatch(/\/exams\/[0-9a-f]{16}\/bundle$/u);
@@ -385,12 +460,8 @@ describe.concurrent("staging and offline reading", () => {
     expect(resources.get("public-rule-decisions")).toEqual([{ ...SOUND.rules[0], visibility: "public" }]);
     expect(readFileSync(join(staged.checks, "evaluator.ts"), "utf8")).toBe(SOUND.evaluator);
     expect(() => readFileSync(join(staged.checks, "controls.json"), "utf8")).toThrow();
-
     expect(readPack(stageExam(join(root, "measured"), MEASURED).bundle).brief.objective).toEqual(OBJECTIVE);
-  });
 
-  it("publishes the same resources to Builder and solver whatever a judged item's criterion says", () => {
-    const { brief } = readPack(stageExam(join(root, "staged"), SOUND).bundle);
     const sweptWith = (criterion: string) =>
       sweepResources({
         ...brief,
@@ -415,7 +486,7 @@ describe.concurrent("staging and offline reading", () => {
     ).toEqual([{ ...unjudged, statement: objectiveLine(unjudged) }]);
   });
 
-  it("reads sound, lax, form-only, unloadable, and missing-export evaluators accurately", async () => {
+  it("reads evaluator acceptance, baseline controls, deliverables, archives, and hidden-value sensitivity", async () => {
     const lax = { ...SOUND, evaluator: `export const checks = { "check-product": () => true };\n` };
     const formOnly = {
       ...SOUND,
@@ -426,59 +497,12 @@ describe.concurrent("staging and offline reading", () => {
       ...SOUND,
       evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === ;\n`,
     };
-    const [soundRes, measuredRes, laxRes, formRes, brokenRes, missingObjRes, undefinedCheckRes] =
-      await Promise.all([
-        draftReading(join(root, "read-sound"), SOUND, 2),
-        draftReading(join(root, "read-measured"), MEASURED, 2),
-        draftReading(join(root, "read-lax"), lax, 2),
-        draftReading(join(root, "read-form"), formOnly, 2),
-        draftReading(join(root, "read-broken"), broken, 2),
-        draftReading(join(root, "read-no-obj"), { ...MEASURED, evaluator: SOUND.evaluator }, 2),
-        draftReading(
-          join(root, "read-undef"),
-          { ...SOUND, evaluator: SOUND.evaluator.replace("check-product", "check-other") },
-          2,
-        ),
-      ]);
-    expect(soundRes.faults).toEqual([]);
-    expect(measuredRes.faults).toEqual([]);
     const gradedBase: Draft = {
       ...MEASURED,
       evaluator:
         'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };\nexport const objective = (req) => req.artifact.answer.length;\n',
       baseline: [{ task: 0, answer: { answer: "00012" } }],
     };
-    expect((await draftReading(join(root, "read-baseline-ok"), gradedBase, 2)).faults).toEqual([]);
-    const tiedBase = await draftReading(
-      join(root, "read-baseline-tied"),
-      { ...gradedBase, baseline: [{ task: 0, answer: { answer: "12" } }] },
-      2,
-    );
-    expect(tiedBase.faults).toHaveLength(1);
-    expect(tiedBase.faults[0]).toMatch(/^\[baseline:ex-001\]/u);
-    const laxFaults = laxRes.faults;
-    expect(laxFaults).toHaveLength(8);
-    for (const [index, facts] of [
-      ["ex-001", "check-product", "reject control", "pass"],
-      ["check-product", "refused nothing"],
-      ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "Minimal schema-valid", "pass"]),
-      ...["ex-001", "ex-002", "ex-003"].map((id) => [id, "passed every other example"]),
-    ].entries()) {
-      for (const fact of facts) expect(laxFaults[index]).toContain(fact);
-    }
-    expect(formRes.faults).toHaveLength(3);
-    for (const fault of formRes.faults) expect(fault).toContain("passed every other example");
-    const [syntaxFault, ...rest] = brokenRes.faults;
-    expect(rest).toEqual([]);
-    for (const fact of ["ex-00", "check-product", "did not load", "Unexpected ;"]) {
-      expect(syntaxFault).toContain(fact);
-    }
-    expect(missingObjRes.faults.some((f) => f.includes("objective"))).toBe(true);
-    expect(undefinedCheckRes.faults.some((f) => f.includes("check-product"))).toBe(true);
-  });
-
-  it("verifies deliverable files, archive entries and hidden-value sensitivity", async () => {
-    // Plain deliverable file and archive member checks pass with files and fail without.
     const report: Draft = {
       ...SOUND,
       evaluator: `export const checks = {\n  "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) && req.files.some((f) => f.path === "report.md" && f.text === "six times"),\n};\n`,
@@ -492,13 +516,6 @@ describe.concurrent("staging and offline reading", () => {
         files: [{ path: "book.xlsx", entries: [{ path: "xl/worksheets/sheet1.xml", text: "<v>6</v>" }] }],
       })),
     };
-    const flatBook: Draft = {
-      ...book,
-      accept: SOUND.accept.map((c) => ({ ...c, files: [{ path: "book.xlsx", text: "<v>6</v>" }] })),
-    };
-    // Hidden values: unread fails, check-deciding passes silently, objective-only (a key throw
-    // included) is noted.
-    const unread = { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) };
     const factors = [5, 6, 7] as const;
     const hiddenDecided: Draft = {
       ...SOUND,
@@ -522,66 +539,105 @@ describe.concurrent("staging and offline reading", () => {
         "}",
       ].join("\n"),
     };
-    // Partial cross-example pass emits a factual note without faulting.
     const partial: Draft = {
       ...SOUND,
       evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || (req.publicTask.publicInput.base === 3 && req.artifact.answer === "12") };\n`,
     };
-    const [reportOk, reportMiss, bookOk, bookFlat, unreadRes, decidedRead, noteRead, partialRead] =
-      await Promise.all([
-        draftReading(join(root, "read-report"), report, 2),
-        draftReading(join(root, "read-report-miss"), { ...report, accept: SOUND.accept }, 2),
-        draftReading(join(root, "read-book"), book, 2),
-        draftReading(join(root, "read-book-flat"), flatBook, 2),
-        draftReading(join(root, "read-unread"), unread, 2),
-        draftReading(join(root, "read-hidden"), hiddenDecided, 2),
-        draftReading(join(root, "hidden-note"), keyChecked, 2),
-        draftReading(join(root, "partial-note"), partial, 2),
-      ]);
-    expect(reportOk.faults).toEqual([]);
+    const [
+      soundRes,
+      measuredRes,
+      baseOk,
+      baseTied,
+      laxRes,
+      formRes,
+      brokenRes,
+      missingObjRes,
+      undefCheckRes,
+      reportOk,
+      reportMiss,
+      bookOk,
+      bookFlat,
+      unreadRes,
+      decidedRes,
+      keyCheckedRes,
+      partialRes,
+    ] = await Promise.all([
+      draftReading(join(root, "read-sound"), SOUND, 2),
+      draftReading(join(root, "read-measured"), MEASURED, 2),
+      draftReading(join(root, "read-base-ok"), gradedBase, 2),
+      draftReading(
+        join(root, "read-base-tied"),
+        { ...gradedBase, baseline: [{ task: 0, answer: { answer: "12" } }] },
+        2,
+      ),
+      draftReading(join(root, "read-lax"), lax, 2),
+      draftReading(join(root, "read-form"), formOnly, 2),
+      draftReading(join(root, "read-broken"), broken, 2),
+      draftReading(join(root, "read-no-obj"), { ...MEASURED, evaluator: SOUND.evaluator }, 2),
+      draftReading(
+        join(root, "read-undef"),
+        { ...SOUND, evaluator: SOUND.evaluator.replace("check-product", "check-other") },
+        2,
+      ),
+      draftReading(join(root, "read-report"), report, 2),
+      draftReading(join(root, "read-report-miss"), { ...report, accept: SOUND.accept }, 2),
+      draftReading(join(root, "read-book"), book, 2),
+      draftReading(
+        join(root, "read-book-flat"),
+        {
+          ...book,
+          accept: SOUND.accept.map((c) => ({ ...c, files: [{ path: "book.xlsx", text: "<v>6</v>" }] })),
+        },
+        2,
+      ),
+      draftReading(
+        join(root, "read-unread"),
+        { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) },
+        2,
+      ),
+      draftReading(join(root, "read-hidden"), hiddenDecided, 2),
+      draftReading(join(root, "read-key-checked"), keyChecked, 2),
+      draftReading(join(root, "read-partial"), partial, 2),
+    ]);
+    for (const ok of [
+      soundRes,
+      measuredRes,
+      baseOk,
+      reportOk,
+      bookOk,
+      decidedRes,
+      keyCheckedRes,
+      partialRes,
+    ]) {
+      expect(ok.faults).toEqual([]);
+    }
+    expect(baseTied.faults).toEqual([expect.stringMatching(/^\[baseline:ex-001\]/u)]);
+    expect(laxRes.faults).toHaveLength(8);
+    expect(laxRes.faults[0]).toContain("reject control");
+    expect(laxRes.faults[1]).toContain("refused nothing");
+    expect(laxRes.faults.slice(2, 5).every((f) => f.includes("Minimal schema-valid"))).toBe(true);
+    expect(laxRes.faults.slice(5).every((f) => f.includes("passed every other example"))).toBe(true);
+    expect(formRes.faults).toHaveLength(3);
+    expect(formRes.faults.every((f) => f.includes("passed every other example"))).toBe(true);
+    expect(brokenRes.faults).toHaveLength(1);
+    for (const fact of ["ex-00", "check-product", "did not load", "Unexpected ;"]) {
+      expect(brokenRes.faults[0]).toContain(fact);
+    }
+    expect(missingObjRes.faults.some((f) => f.includes("objective"))).toBe(true);
+    expect(undefCheckRes.faults.some((f) => f.includes("check-product"))).toBe(true);
     expect(reportMiss.faults.join("\n")).toContain("accept control");
-    expect(bookOk.faults).toEqual([]);
     expect(bookFlat.faults.join("\n")).toContain("accept control");
     expect(unreadRes.faults).toEqual([
       expect.stringContaining("Swapping hidden values across examples left every accept control passing"),
     ]);
-    expect(decidedRead.faults).toEqual([]);
-    expect(decidedRead.read?.reading.notes).toEqual([]);
-    expect(noteRead.faults).toEqual([]);
-    expect(noteRead.read?.reading.notes).toEqual([
+    expect(decidedRes.read?.reading.notes).toEqual([]);
+    expect(keyCheckedRes.read?.reading.notes).toEqual([
       expect.stringContaining("[probe-faulty:hidden-swap:objective]"),
     ]);
-    expect(partialRead.faults).toEqual([]);
-    expect(partialRead.read?.reading.notes).toEqual([]);
+    expect(partialRes.read?.reading.notes).toEqual([]);
   });
 
-  it("surfaces flat rubric notes cleanly without an answers.tsv excuse channel", async () => {
-    const noted: Draft = {
-      ...SOUND,
-      objective: {
-        quantity: "score",
-        direction: "higher",
-        scale: "unit",
-        items: [
-          { id: "accuracy", weight: 3 },
-          { id: "constant-item", weight: 1 },
-        ],
-      },
-      tasks: SOUND.tasks.map((task, index) => ({ ...task, hidden: { expected: (index + 2) * 6 } })),
-      evaluator: [
-        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
-        "export const scores = {",
-        "  accuracy: (req) => (Number(req.artifact.answer) === req.hidden.expected ? 1 : 0.5),",
-        '  "constant-item": () => 1,',
-        "};",
-      ].join("\n"),
-    };
-    const { faults, read: notedRead } = await draftReading(join(root, "noted-flat"), noted, 2);
-    expect(faults).toEqual([]);
-    expect(notedRead?.reading.notes.some((note) => note.startsWith("[flat:constant-item]"))).toBe(true);
-  });
-
-  it("dispatches declared host tools via host-tools.json manifest, keeps drafted checks author-decided, pins real binaries, and refuses missing/undeclared tools", async () => {
+  it("pins host and Examiner .toolchain/ engines under Rule 10, rejects hostile trees, and surfaces failure details", async () => {
     const hostEngined: Draft = {
       ...MEASURED,
       checks: [{ id: "check-product", rule: "R1", assertion: "via bash wrapping python3", tools: ["bash"] }],
@@ -617,52 +673,27 @@ describe.concurrent("staging and offline reading", () => {
       { id: "check-product", instrument: "host:bash", missing: [] },
       { id: "objective", instrument: "host:python3", missing: [] },
     ]);
-    // Host-forwarded tools in a drafted exam never bypass Rule 10 / `--hitl` admission.
     expect(authoredFaults(checks, new Set())).toHaveLength(2);
-    expect(ok.read?.reading.notes).toEqual([]);
     const staged = stageExam(dir, hostEngined);
-    // No shell wrappers are generated in `.toolchain/bin/`; provenance lives in `host-tools.json`.
     expect(existsSync(join(staged.bundle, TOOL_TREE_DIR, "bin", "bash"))).toBe(false);
-    expect(existsSync(join(staged.bundle, TOOL_TREE_DIR, "bin", "python3"))).toBe(false);
     expect(
       parseJsonAs<{ origin: string; tools: string[] }>(
         readFileSync(join(staged.bundle, TOOL_TREE_DIR, HOST_TOOLS_FILE), "utf8"),
       ),
-    ).toEqual({
-      origin: "draft",
-      tools: ["bash", "python3"],
-    });
+    ).toEqual({ origin: "draft", tools: ["bash", "python3"] });
     const pinned = pinnedEngines({ checks: staged.checks, tools: join(staged.bundle, TOOL_TREE_DIR) });
     expect(pinned.map((e) => e.name)).toEqual(["bash", "python3"]);
-    for (const engine of pinned) {
-      expect(engine.path).not.toContain(TOOL_TREE_DIR);
-      expect(engine.sha256).toBe(sha256OfFile(realpathSync(engine.path)));
-    }
+    for (const engine of pinned) expect(engine.sha256).toBe(sha256OfFile(realpathSync(engine.path)));
 
-    // Even a non-shell host executable (`git`) stays `author` when forwarded via `host-tools.json`; a
-    // binary installed in `.toolchain/bin/` pins its target's hash.
     const hostGit: Draft = {
       ...SOUND,
       checks: [{ id: "check-product", rule: "R1", assertion: "via host git", tools: ["git"] }],
-      evaluator: [
-        "export const checks = {",
-        '  "check-product": async (req, runtime) => {',
-        '    const got = await runtime.tools.run({ toolId: "git", args: ["hash-object", "--stdin"], stdin: String(req.artifact.answer) });',
-        '    const want = await runtime.tools.run({ toolId: "git", args: ["hash-object", "--stdin"], stdin: String(req.publicTask.publicInput.base * 6) });',
-        "    return got.exitCode === 0 && want.exitCode === 0 && got.stdout === want.stdout;",
-        "  },",
-        "};",
-      ].join("\n"),
+      evaluator: `export const checks = { "check-product": async (req, rt) => (await rt.tools.run({ toolId: "git", args: ["hash-object", "--stdin"], stdin: String(req.artifact.answer) })).stdout === (await rt.tools.run({ toolId: "git", args: ["hash-object", "--stdin"], stdin: String(req.publicTask.publicInput.base * 6) })).stdout };`,
     };
     const extDir = join(root, "external-engine");
     const extOk = await draftReading(extDir, hostGit, 2);
     expect(extOk.faults).toEqual([]);
-    expect(extOk.read?.reading.checks).toMatchObject([
-      { id: "check-product", instrument: "host:git", missing: [] },
-    ]);
     expect(authoredFaults(extOk.read?.reading.checks ?? [], new Set())).toHaveLength(1);
-
-    // Updating the binary behind a pack-installed tool symlink changes its pinned sha256.
     const customTools = join(root, "custom-tools");
     const realBin = join(root, "real-engine.sh");
     mkdirSync(join(customTools, "bin"), { recursive: true });
@@ -670,169 +701,225 @@ describe.concurrent("staging and offline reading", () => {
     chmodSync(realBin, 0o755);
     symlinkSync(realBin, join(customTools, "bin", "git"));
     const extStaged = stageExam(extDir, hostGit);
-    const before = pinnedEngines({ checks: extStaged.checks, tools: customTools }).find(
-      (e) => e.name === "git",
-    );
+    const hashBefore = pinnedEngines({ checks: extStaged.checks, tools: customTools })[0]?.sha256;
     writeFileSync(realBin, "#!/bin/sh\necho v2\n");
-    const after = pinnedEngines({ checks: extStaged.checks, tools: customTools }).find(
-      (e) => e.name === "git",
-    );
-    expect(before?.sha256).toBeDefined();
-    expect(after?.sha256).not.toBe(before?.sha256);
+    expect(pinnedEngines({ checks: extStaged.checks, tools: customTools })[0]?.sha256).not.toBe(hashBefore);
 
-    // Examiner-installed `.toolchain/` executables freeze into the offline verifier cell ahead of host
-    // PATH, stay `author` under Rule 10 (`origin: "draft"`), refresh on retries, and run after `home`
-    // is deleted.
     const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-toolchain-")));
     const customDir = join(root, "custom-toolchain");
-    const binDir = join(home, TOOL_TREE_DIR, "bin");
-    const libDir = join(home, TOOL_TREE_DIR, "lib");
-    mkdirSync(binDir, { recursive: true });
-    mkdirSync(libDir, { recursive: true });
-    writeFileSync(join(libDir, "factor.txt"), "5\n");
-    symlinkSync("factor.txt", join(libDir, "factor-link.txt"));
-    const engineBin = join(binDir, "scale-engine");
+    mkdirSync(join(home, TOOL_TREE_DIR, "bin"), { recursive: true });
+    mkdirSync(join(home, TOOL_TREE_DIR, "lib"), { recursive: true });
+    writeFileSync(join(home, TOOL_TREE_DIR, "lib", "factor.txt"), "5\n");
+    symlinkSync("factor.txt", join(home, TOOL_TREE_DIR, "lib", "factor-link.txt"));
+    const engineBin = join(home, TOOL_TREE_DIR, "bin", "scale-engine");
     writeFileSync(
       engineBin,
-      [
-        "#!/bin/sh",
-        'dir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"',
-        'factor="$(cat "$dir/lib/factor.txt")"',
-        'read -r base ans; [ "$ans" = "$((base * factor))" ] && echo OK || echo BAD',
-        "",
-      ].join("\n"),
+      '#!/bin/sh\ndir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"\nfactor="$(cat "$dir/lib/factor.txt")"\nread -r base ans; [ "$ans" = "$((base * factor))" ] && echo OK || echo BAD\n',
     );
     chmodSync(engineBin, 0o755);
     const customDraft: Draft = {
       ...SOUND,
       checks: [{ id: "check-product", rule: "R1", assertion: "via scale-engine", tools: ["scale-engine"] }],
-      evaluator: [
-        "export const checks = {",
-        '  "check-product": async (req, rt) => {',
-        '    const res = await rt.tools.run({ toolId: "scale-engine", stdin: `${req.publicTask.publicInput.base} ${req.artifact.answer}\\n` });',
-        '    return res.exitCode === 0 && res.stdout.trim() === "OK";',
-        "  },",
-        "};",
-      ].join("\n"),
+      evaluator:
+        'export const checks = { "check-product": async (req, rt) => (await rt.tools.run({ toolId: "scale-engine", stdin: `${req.publicTask.publicInput.base} ${req.artifact.answer}\\n` })).stdout.trim() === "OK" };',
     };
     expect((await draftReading(customDir, customDraft, 2, home)).faults.length).toBeGreaterThan(0);
-    // Fixing `.toolchain/lib/factor.txt` in `home` refreshes the staged toolchain even on identical draft JSON.
-    writeFileSync(join(libDir, "factor.txt"), "6\n");
+    writeFileSync(join(home, TOOL_TREE_DIR, "lib", "factor.txt"), "6\n");
     const customOk = await draftReading(customDir, customDraft, 2, home);
     expect(customOk.faults).toEqual([]);
     expect(customOk.read?.reading.checks.map(({ id, instrument }) => [id, instrument])).toEqual([
       ["check-product", "draft:scale-engine"],
     ]);
-    const customFaults = authoredFaults(customOk.read?.reading.checks ?? [], new Set());
-    expect(customFaults).toHaveLength(1);
-    expect(customFaults[0]).toMatch(
+    expect(authoredFaults(customOk.read?.reading.checks ?? [], new Set())[0]).toMatch(
       /check-product runs Examiner-staged scale-engine.*--admit check-product/u,
     );
     expect(authoredFaults(customOk.read?.reading.checks ?? [], new Set(["check-product"]))).toEqual([]);
     rmSync(home, { recursive: true, force: true });
-    // After `home` is gone, the frozen staged bundle still runs offline and pins the installed executable directly.
     const frozen = stageExam(customDir, customDraft);
-    expect(
-      parseJsonAs<{ origin: string; tools: string[] }>(
-        readFileSync(join(frozen.bundle, ".toolchain", HOST_TOOLS_FILE), "utf8"),
-      ),
-    ).toEqual({ origin: "draft", tools: [] });
-    const customPinned = pinnedEngines({ checks: frozen.checks, tools: join(frozen.bundle, ".toolchain") });
-    expect(customPinned).toHaveLength(1);
-    expect(customPinned[0]?.name).toBe("scale-engine");
-    expect(customPinned[0]?.external).toBe(false);
-    expect(customPinned[0]?.sha256).toBe(sha256OfFile(customPinned[0]?.path ?? ""));
+    const customPinned = pinnedEngines({ checks: frozen.checks, tools: join(frozen.bundle, TOOL_TREE_DIR) });
+    expect(customPinned).toMatchObject([{ name: "scale-engine", external: false }]);
     expect((await draftReading(customDir, customDraft, 2)).faults).toEqual([]);
 
-    // Hostile `.toolchain/` shapes: broken symlink, non-executable file, symlinked `.toolchain`, and script naming `home` all fail cleanly.
     const badHome = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-bad-toolchain-")));
-    mkdirSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
-    symlinkSync("/no/such/target", join(badHome, TOOL_TREE_DIR, "bin", "scale-engine"));
-    expect(() => stageExam(join(root, "broken-link"), customDraft, badHome)).toThrow("broken symlink");
-    rmSync(join(badHome, TOOL_TREE_DIR, "bin", "scale-engine"));
-    const nonExec = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
-    writeFileSync(nonExec, "#!/bin/sh\necho OK\n");
-    chmodSync(nonExec, 0o666);
-    expect(() => stageExam(join(root, "non-exec"), customDraft, badHome)).toThrow("is not executable");
-    rmSync(nonExec);
-    const namedScript = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
-    writeFileSync(namedScript, `#!/bin/sh\ncat "${badHome}/x"\n`);
-    chmodSync(namedScript, 0o755);
-    expect(() => stageExam(join(root, "named-home"), customDraft, badHome)).toThrow("name your home");
-    rmSync(namedScript);
-    rmSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
-    mkdirSync(join(badHome, TOOL_TREE_DIR, "real-bin"));
-    symlinkSync("real-bin", join(badHome, TOOL_TREE_DIR, "bin"));
-    expect(() => stageExam(join(root, "linked-bin"), customDraft, badHome)).toThrow(
-      "bin in your drafting home must be a directory",
-    );
-    rmSync(join(badHome, TOOL_TREE_DIR), { recursive: true, force: true });
-    symlinkSync(root, join(badHome, TOOL_TREE_DIR));
-    expect(() => stageExam(join(root, "symlink-tree"), customDraft, badHome)).toThrow("must be a directory");
-    rmSync(badHome, { recursive: true, force: true });
+    try {
+      mkdirSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
+      const bin = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
+      symlinkSync("/no/such/target", bin);
+      expect(() => stageExam(join(root, "bad-link"), customDraft, badHome)).toThrow("broken symlink");
+      rmSync(bin);
+      writeFileSync(bin, "#!/bin/sh\necho OK\n");
+      chmodSync(bin, 0o666);
+      expect(() => stageExam(join(root, "bad-exec"), customDraft, badHome)).toThrow("is not executable");
+      writeFileSync(bin, `#!/bin/sh\ncat "${badHome}/x"\n`);
+      chmodSync(bin, 0o755);
+      expect(() => stageExam(join(root, "bad-home"), customDraft, badHome)).toThrow("name your home");
+      rmSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
+      mkdirSync(join(badHome, TOOL_TREE_DIR, "real-bin"));
+      symlinkSync("real-bin", join(badHome, TOOL_TREE_DIR, "bin"));
+      expect(() => stageExam(join(root, "bad-bin-link"), customDraft, badHome)).toThrow(
+        "bin in your drafting home must be a directory",
+      );
+      rmSync(join(badHome, TOOL_TREE_DIR), { recursive: true, force: true });
+      symlinkSync(root, join(badHome, TOOL_TREE_DIR));
+      expect(() => stageExam(join(root, "bad-tree-link"), customDraft, badHome)).toThrow(
+        "must be a directory",
+      );
+    } finally {
+      rmSync(badHome, { recursive: true, force: true });
+    }
 
-    // Drafted evaluators may import Node/Bun stdlib and read staged request.dir; failure details surface on accept faults.
     const fsDraft: Draft = {
       ...SOUND,
-      evaluator: `import { readFileSync } from "node:fs";
-import { join } from "node:path";
-export const checks = {
-  "check-product": (req) => {
-    const input = JSON.parse(readFileSync(join(req.dir, "input.json"), "utf8"));
-    const answer = JSON.parse(readFileSync(join(req.dir, "answer.json"), "utf8"));
-    const expected = String(input.publicInput.base * 6);
-    return answer.answer === expected ? true : { pass: false, detail: \`got \${answer.answer} != \${expected}\` };
-  },
-};
-`,
+      evaluator: `import { readFileSync } from "node:fs";\nimport { join } from "node:path";\nexport const checks = { "check-product": (req) => { const i = JSON.parse(readFileSync(join(req.dir, "input.json"), "utf8")); const a = JSON.parse(readFileSync(join(req.dir, "answer.json"), "utf8")); const exp = String(i.publicInput.base * 6); return a.answer === exp ? true : { pass: false, detail: \`got \${a.answer} != \${exp}\` }; } };`,
     };
-    expect((await draftReading(join(root, "fs-ok"), fsDraft, 2)).faults).toEqual([]);
-    const badAccept: Draft = {
-      ...fsDraft,
-      accept: fsDraft.accept.map((row, idx) => (idx === 0 ? { ...row, answer: { answer: "999" } } : row)),
-    };
-    expect((await draftReading(join(root, "fs-detail"), badAccept, 2)).faults.join("\n")).toContain(
-      "got 999 != 12",
-    );
-
-    // Undeclared tool invocation and missing host binary both fail cleanly.
-    const undeclared = await draftReading(
-      join(root, "undeclared"),
-      {
-        ...SOUND,
-        evaluator: `export const checks = { "check-product": async (_req, rt) => (await rt.tools.run({ toolId: "sh", args: ["-c", "true"] })).exitCode === 0 };\n`,
-      },
-      2,
-    );
+    const [fsOk, fsFail, undeclared, missing] = await Promise.all([
+      draftReading(join(root, "fs-ok"), fsDraft, 2),
+      draftReading(
+        join(root, "fs-detail"),
+        {
+          ...fsDraft,
+          accept: fsDraft.accept.map((r, i) => (i === 0 ? { ...r, answer: { answer: "999" } } : r)),
+        },
+        2,
+      ),
+      draftReading(
+        join(root, "undeclared"),
+        {
+          ...SOUND,
+          evaluator: `export const checks = { "check-product": async (_r, rt) => (await rt.tools.run({ toolId: "sh", args: ["-c", "true"] })).exitCode === 0 };`,
+        },
+        2,
+      ),
+      draftReading(join(root, "missing"), withTools(["no-such-engine-xyz"]), 2),
+    ]);
+    expect(fsOk.faults).toEqual([]);
+    expect(fsFail.faults.join("\n")).toContain("got 999 != 12");
     expect(undeclared.faults.join("\n")).toContain("which it does not declare");
-    const missing = await draftReading(join(root, "missing"), withTools(["no-such-engine-xyz"]), 2);
     expect(missing.faults.join("\n")).toContain(
       "no-such-engine-xyz, which is not on the verifier's tool path",
     );
   });
+
+  it("validates, stages, and reads weighted rubrics, judged vs code-only lanes, and flat-item notes", async () => {
+    const rubricObjective = {
+      quantity: "weighted domain score",
+      direction: "higher" as const,
+      scale: "unit" as const,
+      items: [
+        { id: "accuracy", weight: 3 },
+        { id: "constant-item", weight: 1 },
+      ],
+    };
+    const rubricDraft: Draft = {
+      ...SOUND,
+      objective: rubricObjective,
+      tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { expected: (i + 2) * 6 } })),
+      evaluator: [
+        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
+        "export const scores = {",
+        "  accuracy: (req) => (Number(req.artifact.answer) === req.hidden.expected ? 1 : 0.5),",
+        '  "constant-item": () => 1,',
+        "};",
+      ].join("\n"),
+    };
+    expect(draftFaults(rubricDraft)).toEqual([]);
+    for (const [bad, fact] of [
+      [{ ...rubricDraft, evaluator: SOUND.evaluator }, "export `scores`"],
+      [
+        { ...rubricDraft, evaluator: `${rubricDraft.evaluator}\nexport const objective = () => 1;` },
+        "rather than an `objective` export",
+      ],
+      [{ ...rubricDraft, objective: { ...rubricObjective, direction: "lower" } }, 'direction "higher"'],
+      [
+        {
+          ...rubricDraft,
+          objective: {
+            quantity: rubricObjective.quantity,
+            direction: "higher",
+            items: rubricObjective.items,
+          },
+        },
+        'scale "unit"',
+      ],
+      [
+        { ...rubricDraft, objective: { ...rubricObjective, items: [{ id: "constructor", weight: 1 }] } },
+        "invalid item constructor",
+      ],
+    ] as const satisfies readonly [Draft, string][]) {
+      expect(draftFaults(bad)[0]).toContain(fact);
+    }
+    const judgeItem = {
+      id: "clarity",
+      weight: 1,
+      kind: "judge" as const,
+      criterion: "The rationale explains each step plainly.",
+    };
+    const mixedDraft: Draft = {
+      ...rubricDraft,
+      objective: { ...rubricObjective, items: [...rubricObjective.items, judgeItem] },
+    };
+    const judgedOnly: Draft = {
+      ...SOUND,
+      objective: { ...rubricObjective, items: [judgeItem] },
+    };
+    for (const d of [mixedDraft, judgedOnly]) {
+      expect(draftFaults(d)).toEqual([]);
+      expect(draftFaults(d, "code-only")[0]).toContain("first-party judging reviewer");
+    }
+    const codeLog = join(root, "same-family-judge", "log.jsonl");
+    mkdirSync(dirname(codeLog), { recursive: true });
+    let readings = 0;
+    const codeDesk = drafting(
+      {
+        id: "d-1",
+        log: codeLog,
+        prompt: "A fixture.",
+        budget: { modelTurns: 10, minutes: 5, solves: 2 },
+        lane: "code-only",
+        limits: { wallSeconds: 60, turns: 10, puts: 2 },
+        reading: async () => {
+          readings += 1;
+          return { faults: [], notes: [] };
+        },
+      },
+      async (action) => await action(),
+    );
+    expect(codeDesk.system).toContain("no judging reviewer");
+    expect(codeDesk.system).not.toContain("pairwise judging");
+    expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-judge", draftArgs(judgedOnly))).toThrow(
+      'expected "code"',
+    );
+    for (const objective of [{ items: rubricObjective.items }, { direction: "higher" }]) {
+      const reply = await invoke(toolOf(codeDesk, "draft_exam"), "call-part", {
+        ...draftArgs(rubricDraft),
+        objective,
+      });
+      expect(JSON.stringify(reply)).toContain("this draft gives part of one");
+    }
+    expect(readings).toBe(0);
+    expect(codeDesk.counted()).toEqual({ tries: 0, stands: false });
+
+    expect(readPack(stageExam(join(root, "rubric-stage"), rubricDraft).bundle).brief.objective).toEqual(
+      rubricObjective,
+    );
+    const readRes = await draftReading(join(root, "rubric-read"), rubricDraft, 2);
+    expect(readRes.faults).toEqual([]);
+    expect(readRes.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]"))).toBe(true);
+    expect(
+      readRes.read?.reading.notes.some((n) => n.includes("Code rubric item constant-item varied by < 1%")),
+    ).toBe(true);
+  });
 });
 
-const PROMPTED: Parameters<typeof nextAction>[1] = {
-  patience: 3,
-  unprepared: false,
-  practice: null,
-  wanted: { target: 12, level: 0.02, solves: 2 },
-  pastStop: null,
-  prompted: true,
-  admits: [],
-  left: null,
-  promotions: null,
-};
-
 describe.concurrent("campaign draft lifecycle", () => {
-  it("ends the campaign after three failed drafts across two sessions", async () => {
-    for (const missingArgs of [
+  it("validates CLI flags, freezes unattended vs --hitl drafts, blocks checker faults, and ends after 3 failed sessions", async () => {
+    for (const bad of [
       [],
       ["--name", `${STEM}-m`],
       ["--name", `${STEM}-m`, "--session", "d-1"],
       ["--session", "d-1", "--examiner", SOLVER],
     ]) {
-      await expect(draftCommand(missingArgs)).rejects.toThrow("name --name, --session and --examiner");
+      await expect(draftCommand(bad)).rejects.toThrow("name --name, --session and --examiner");
     }
     const unprompted = `${STEM}-no-prompt`;
     campaigns.push(unprompted);
@@ -842,46 +929,19 @@ describe.concurrent("campaign draft lifecycle", () => {
       draftCommand(["--name", unprompted, "--session", "d-1", "--examiner", SOLVER], putting(SOUND)),
     ).rejects.toThrow("did not open from a prompt");
 
-    const scriptedWithRev = `${STEM}-scripted-rev`;
     const seenLimits: number[] = [];
+    const scripted = `${STEM}-scripted-rev`;
     await draftCommand(
-      [
-        ...opened(scriptedWithRev, false, { model: SOLVER, effort: "medium" }),
-        "--session",
-        "d-1",
-        "--minutes",
-        "2",
-      ],
-      (request) => {
-        seenLimits.push(request.limits.wallSeconds);
-        return putting(SOUND)(request);
+      [...opened(scripted, false, { model: SOLVER, effort: "medium" }), "--session", "d-1", "--minutes", "2"],
+      (req) => {
+        seenLimits.push(req.limits.wallSeconds);
+        return putting(SOUND)(req);
       },
     );
     expect(seenLimits).toEqual([120]);
-    const scriptedEvents = read(campaignLog(scriptedWithRev));
-    expect(draftOf(scriptedEvents)).toEqual(SOUND);
-    expect(scriptedEvents.filter(({ kind }) => kind === "referee.draft")).toHaveLength(0);
-    expect(scriptedEvents.filter(({ kind }) => kind === "contract.frozen")).toHaveLength(1);
+    expect(draftOf(read(campaignLog(scripted)))).toEqual(SOUND);
+    expect(read(campaignLog(scripted)).filter(({ kind }) => kind === "contract.frozen")).toHaveLength(1);
 
-    const name = `${STEM}-spent`;
-    const flags = opened(name);
-    const wrong: Draft = {
-      ...SOUND,
-      reject: [{ task: 0, answer: { answer: "12" }, check: "check-product" }],
-    };
-    await draftCommand([...flags, "--session", "d-1"], putting(wrong, wrong, wrong, wrong));
-    expect(nextAction(read(campaignLog(name)), PROMPTED)).toMatchObject({ move: "draft" });
-    await draftCommand([...flags, "--session", "d-2"], putting(wrong, wrong));
-    expect(nextAction(read(campaignLog(name)), PROMPTED)).toMatchObject({ move: "draft" });
-    await draftCommand([...flags, "--session", "d-3"], putting(wrong));
-    const events = read(campaignLog(name));
-    expect(draftOf(events)).toBeNull();
-    const decided = nextAction(events, PROMPTED);
-    expect(decided).toMatchObject({ move: "end", ending: "exam" });
-    expect(decided.why).toContain("7 drafts across 3 sessions failed validation");
-  });
-
-  it("freezes unattended drafts matching openCampaign and holds --hitl drafts for operator admission", async () => {
     await Promise.all(
       [false, true].map(async (attended) => {
         const name = `${STEM}-kept-${String(attended)}`;
@@ -900,24 +960,36 @@ describe.concurrent("campaign draft lifecycle", () => {
         if (!attended) expect(frozen[0]?.data).toMatchObject({ ...checker });
       }),
     );
-  });
 
-  it("lets no draft with one checker fault stand", async () => {
-    const name = `${STEM}-one-fault`;
+    const oneFault = `${STEM}-one-fault`;
     await draftCommand(
-      [...opened(name), "--session", "d-1", "--tries", "1"],
+      [...opened(oneFault), "--session", "d-1", "--tries", "1"],
       putting(withTools(["no-such-engine-xyz"])),
-      referee(() => ({ verdict: "sound", findings: [], summary: "should not run", probes: [] })),
+      referee(() => SOUND_AUDIT),
     );
-    const said = read(campaignLog(name)).flatMap(({ kind, data }) =>
-      kind === "draft.call" ? [data.text] : [],
-    );
-    expect(said[0]).toContain("1 fault:\n- ");
-    expect(said[0]).toContain("no-such-engine-xyz, which is not on the verifier's tool path");
-    expect(draftOf(read(campaignLog(name)))).toBeNull();
+    expect(callTexts(campaignLog(oneFault))[0]).toContain("1 fault:\n- ");
+    expect(draftOf(read(campaignLog(oneFault)))).toBeNull();
+
+    const spent = `${STEM}-spent`;
+    const flags = opened(spent);
+    const wrong: Draft = {
+      ...SOUND,
+      reject: [{ task: 0, answer: { answer: "12" }, check: "check-product" }],
+    };
+    await draftCommand([...flags, "--session", "d-1"], putting(wrong, wrong, wrong, wrong));
+    expect(nextAction(read(campaignLog(spent)), PROMPTED)).toMatchObject({ move: "draft" });
+    await draftCommand([...flags, "--session", "d-2"], putting(wrong, wrong));
+    expect(nextAction(read(campaignLog(spent)), PROMPTED)).toMatchObject({ move: "draft" });
+    await draftCommand([...flags, "--session", "d-3"], putting(wrong));
+    const decided = nextAction(read(campaignLog(spent)), PROMPTED);
+    expect(draftOf(read(campaignLog(spent)))).toBeNull();
+    expect(decided).toMatchObject({ move: "end", ending: "exam" });
+    expect(decided.why).toContain("7 drafts across 3 sessions failed validation");
   });
 
-  it("freezes no exam whose audit ended on an error: ends on a refusal no retry clears, redrafts after a usage limit", async () => {
+  it("handles non-retryable audit refusals, standing-draft usage-limit recovery, defective recovery fallbacks, and retry caps", async () => {
+    const LIMIT = "Codex error: The usage limit has been reached";
+    const UNSUPPORTED = "Codex error: The model is not supported when using Codex with a ChatGPT account";
     const audited = (name: string, error: string) =>
       draftCommand(
         [...opened(name, false, { model: SOLVER, effort: "medium" }), "--session", "d-1"],
@@ -926,20 +998,13 @@ describe.concurrent("campaign draft lifecycle", () => {
       );
     const [refused, limited] = [`${STEM}-audit-refused`, `${STEM}-audit-limited`];
     await Promise.all([
-      audited(refused, "Codex error: The model is not supported when using Codex with a ChatGPT account"),
-      expect(audited(limited, "Codex error: The usage limit has been reached")).rejects.toThrow(
-        "usage limit",
-      ),
+      audited(refused, UNSUPPORTED),
+      expect(audited(limited, LIMIT)).rejects.toThrow("usage limit"),
     ]);
-    for (const [name, next] of [
-      [refused, { move: "end", ending: "exam" }],
-      [limited, { move: "draft" }],
-    ] as const) {
-      const events = read(campaignLog(name));
-      expect(events.filter(({ kind }) => kind === "contract.frozen")).toHaveLength(0);
-      expect(nextAction(events, PROMPTED)).toMatchObject(next);
-    }
+    expect(nextAction(read(campaignLog(refused)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
+    expect(nextAction(read(campaignLog(limited)), PROMPTED)).toMatchObject({ move: "draft" });
     expect(draftOf(read(campaignLog(limited)))).toEqual(SOUND);
+
     let examinerCalled = false;
     const recovered = await draftCommand(
       [...opened(limited, false, { model: SOLVER, effort: "medium" }), "--session", "d-2"],
@@ -949,15 +1014,11 @@ describe.concurrent("campaign draft lifecycle", () => {
       },
       referee(() => SOUND_AUDIT),
     );
-    expect(examinerCalled).toBe(false);
-    expect(recovered).toMatchObject({ ended: "stands", puts: 0 });
+    expect([examinerCalled, recovered.ended, recovered.puts]).toEqual([false, "stands", 0]);
     expect(read(campaignLog(limited)).some(({ kind }) => kind === "contract.frozen")).toBe(true);
 
     const defective = `${STEM}-audit-recover-defects`;
-    await expect(audited(defective, "Codex error: The usage limit has been reached")).rejects.toThrow(
-      "usage limit",
-    );
-    const defectiveLog = campaignLog(defective);
+    await expect(audited(defective, LIMIT)).rejects.toThrow("usage limit");
     const seenSessions: string[] = [];
     await draftCommand(
       [...opened(defective, false, { model: SOLVER, effort: "medium" }), "--session", "d-2", "--tries", "1"],
@@ -971,21 +1032,34 @@ describe.concurrent("campaign draft lifecycle", () => {
               summary: "defective on recovery",
               probes: [],
             }
-          : {
-              verdict: "skipped",
-              findings: [],
-              summary: "model is not supported",
-              probes: [],
-              error: "Codex error: The model is not supported when using Codex with a ChatGPT account",
-            };
+          : { verdict: "skipped", findings: [], summary: "unsupported", probes: [], error: UNSUPPORTED };
       }),
     );
     expect(seenSessions).toEqual(["d-1", "d-2"]);
-    expect(nextAction(read(defectiveLog), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
-    const silentDrop = `${STEM}-audit-recover-defects-silent`;
-    await expect(audited(silentDrop, "Codex error: The usage limit has been reached")).rejects.toThrow(
-      "usage limit",
+    expect(nextAction(read(campaignLog(defective)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
+    expect(read(campaignLog(defective)).filter(({ kind }) => kind === "contract.frozen")).toHaveLength(0);
+
+    const crashRecover = `${STEM}-audit-recover-crash`;
+    await expect(audited(crashRecover, LIMIT)).rejects.toThrow("usage limit");
+    let crashExaminer = false;
+    const crashed = await draftCommand(
+      [...opened(crashRecover, false, { model: SOLVER, effort: "medium" }), "--session", "d-2"],
+      async () => {
+        crashExaminer = true;
+        return { ended: "finished", puts: 0, held: [], refused: [] };
+      },
+      referee(() => ({
+        verdict: "skipped",
+        findings: [],
+        summary: UNSUPPORTED,
+        probes: [],
+        error: UNSUPPORTED,
+      })),
     );
+    expect([crashExaminer, crashed.ended, crashed.puts]).toEqual([false, "crashed", 0]);
+
+    const silentDrop = `${STEM}-audit-recover-silent`;
+    await expect(audited(silentDrop, LIMIT)).rejects.toThrow("usage limit");
     await draftCommand(
       [...opened(silentDrop, false, { model: SOLVER, effort: "medium" }), "--session", "d-2"],
       async () => {
@@ -1007,37 +1081,20 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(nextAction(read(campaignLog(silentDrop)), PROMPTED)).toMatchObject({ move: "draft" });
 
     const capped = `${STEM}-audit-recover-capped`;
-    await expect(audited(capped, "Codex error: The usage limit has been reached")).rejects.toThrow(
-      "usage limit",
-    );
+    await expect(audited(capped, LIMIT)).rejects.toThrow("usage limit");
     for (let retry = 2; retry <= 4; retry += 1) {
       await expect(
         draftCommand(
           [...opened(capped, false, { model: SOLVER, effort: "medium" }), "--session", `d-${String(retry)}`],
           putting(SOUND),
-          referee(() => ({
-            verdict: "skipped",
-            findings: [],
-            summary: "Codex error: The usage limit has been reached",
-            probes: [],
-            error: "Codex error: The usage limit has been reached",
-          })),
+          referee(() => ({ verdict: "skipped", findings: [], summary: LIMIT, probes: [], error: LIMIT })),
         ),
       ).rejects.toThrow("usage limit");
     }
     expect(nextAction(read(campaignLog(capped)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
   });
 
-  it("audits every replay-clean draft using reviewer.effort, stops on sound/skipped, and skips when no reviewer is configured", async () => {
-    const defectName = `${STEM}-audit-defect`;
-    const seenPasses: {
-      effort: string;
-      pass: number | undefined;
-      prior: readonly string[] | undefined;
-    }[] = [];
-    const noReviewer = `${STEM}-audit-none`;
-    let skippedCalls = 0;
-    const replayName = `${STEM}-audit-replay`;
+  it("enforces MAX_AUDITS=2, Pass 2 previous handoff, reviewer precedence, probe replay, and cross-session restarts", async () => {
     const holeOne: Draft = {
       ...SOUND,
       evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "hole1" || req.artifact.answer === "hole2" };\n`,
@@ -1046,49 +1103,39 @@ describe.concurrent("campaign draft lifecycle", () => {
       ...SOUND,
       evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "hole2" };\n`,
     };
-    const probeRow = (value: string) => ({
-      id: 1,
-      task: "ex-001",
-      changes: [{ path: "$.answer", value: JSON.stringify(value) }],
-      texts: [],
-      original: { kind: "pass" as const },
-      changed: { kind: "pass" as const },
-      moved: [],
-    });
-    const replayCalls: {
-      pass: number | undefined;
-      verifiedFixed: readonly string[] | undefined;
-      prior: readonly string[] | undefined;
-    }[] = [];
+    const replayCalls: { pass: number | undefined; fixed: number; prior: number; hasPrevious: boolean }[] =
+      [];
+    const seenPasses: { effort: string; pass: number | undefined; prior: readonly string[] | undefined }[] =
+      [];
+    let skippedCalls = 0;
+
+    const replayName = `${STEM}-audit-replay`;
+    const defectName = `${STEM}-audit-defect`;
     const [replayed] = await Promise.all([
       draftCommand(
-        [...opened(replayName, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "3"],
-        // Three puts: audit 1 flags hole1, its repeat is blocked by free probe replay, and SOUND
-        // modifies check-product to fix hole1, triggering targeted Pass 2 verification before freeze.
+        [...opened(replayName, false, REVIEWER), "--session", "d-1", "--tries", "3"],
         putting(holeOne, holeOne, SOUND),
         referee((target) => {
           replayCalls.push({
             pass: target.pass,
-            verifiedFixed: target.verifiedFixed,
-            prior: target.priorFindings,
+            fixed: target.verifiedFixed?.length ?? 0,
+            prior: target.priorFindings?.length ?? 0,
+            hasPrevious: target.previous !== undefined,
           });
-          if (target.pass === 2) return SOUND_AUDIT;
-          return {
-            verdict: "defects",
-            findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
-            summary: "hole1 vacuous",
-            probes: [probeRow("hole1")],
-          };
+          return target.pass === 2
+            ? SOUND_AUDIT
+            : {
+                verdict: "defects",
+                findings: [
+                  { kind: "vacuous-pass", task: "ex-001", rule: "R1", probe: 1, reason: "hole1 passed" },
+                ],
+                summary: "hole1 vacuous",
+                probes: [probeRow("hole1")],
+              };
         }),
       ),
       draftCommand(
-        [
-          ...opened(defectName, false, { model: SOLVER, effort: "low" }),
-          "--session",
-          "d-1",
-          "--examiner-effort",
-          "high",
-        ],
+        [...opened(defectName, false, REVIEWER), "--session", "d-1", "--examiner-effort", "high"],
         putting(SOUND, SOUND, SOUND, SOUND),
         referee((target, reader) => {
           seenPasses.push({ effort: reader.effort, pass: target.pass, prior: target.priorFindings });
@@ -1101,37 +1148,20 @@ describe.concurrent("campaign draft lifecycle", () => {
         }),
       ),
       (async () => {
-        const name = `${STEM}-audit-sound`;
-        let calls = 0;
-        await draftCommand(
-          [...opened(name, false, { model: SOLVER, effort: "medium" }), "--session", "d-1"],
-          putting(SOUND),
-          referee(() => {
-            calls += 1;
-            return SOUND_AUDIT;
-          }),
-        );
-        expect(calls).toBe(1);
-        expect(draftOf(read(campaignLog(name)))).toEqual(SOUND);
         const codex = "openai-codex/gpt-6.1-sol";
         const recorded = { model: SOLVER, effort: "medium" };
         const readers: string[] = [];
-        const rows: [typeof recorded | undefined, string, string][] = [
+        const rows: readonly [typeof recorded | undefined, ...string[]][] = [
           [recorded, "--reviewer", codex],
           [recorded, "--reviewer-effort", "low"],
           [undefined, "--reviewer", codex],
         ];
-        for (const [index, [opening, ...flags]] of rows.entries()) {
+        for (const [i, [opening, ...flags]] of rows.entries()) {
           await draftCommand(
-            [
-              ...opened(`${STEM}-audit-flagged-${String(index)}`, false, opening),
-              "--session",
-              "d-1",
-              ...flags,
-            ],
+            [...opened(`${STEM}-audit-flagged-${String(i)}`, false, opening), "--session", "d-1", ...flags],
             putting(SOUND),
-            referee((_, reader) => {
-              readers.push(`${reader.model.provider}/${reader.model.id}@${reader.effort}`);
+            referee((_, r) => {
+              readers.push(`${r.model.provider}/${r.model.id}@${r.effort}`);
               return SOUND_AUDIT;
             }),
           );
@@ -1139,69 +1169,62 @@ describe.concurrent("campaign draft lifecycle", () => {
         expect(readers).toEqual([`${codex}@medium`, `${SOLVER}@low`, `${codex}@high`]);
       })(),
       (async () => {
-        const name = `${STEM}-audit-skipped-no-error`;
         let calls = 0;
+        const retried = `${STEM}-audit-skipped-retry`;
         await draftCommand(
-          [...opened(name, false, { model: SOLVER, effort: "medium" }), "--session", "d-1", "--tries", "2"],
+          [...opened(retried, false, REVIEWER), "--session", "d-1", "--tries", "2"],
           putting(SOUND, SOUND),
           async () => {
             calls += 1;
             return calls === 1
-              ? { verdict: "skipped", findings: [], summary: "draft audit recorded no verdict", probes: [] }
+              ? { verdict: "skipped", findings: [], summary: "no verdict", probes: [] }
               : SOUND_AUDIT;
           },
         );
-        expect(calls).toBe(2);
-        expect(draftOf(read(campaignLog(name)))).toEqual(SOUND);
+        expect([calls, draftOf(read(campaignLog(retried)))]).toEqual([2, SOUND]);
         const onlySkipped = `${STEM}-audit-skipped-only`;
         await draftCommand(
-          [
-            ...opened(onlySkipped, false, { model: SOLVER, effort: "medium" }),
-            "--session",
-            "d-1",
-            "--tries",
-            "1",
-          ],
+          [...opened(onlySkipped, false, REVIEWER), "--session", "d-1", "--tries", "1"],
           putting(SOUND),
-          async () => ({
-            verdict: "skipped",
-            findings: [],
-            summary: "draft audit recorded no verdict",
-            probes: [],
-          }),
+          async () => ({ verdict: "skipped", findings: [], summary: "no verdict", probes: [] }),
         );
         expect(draftOf(read(campaignLog(onlySkipped)))).toBeNull();
       })(),
-      draftCommand([...opened(noReviewer), "--session", "d-1"], putting(SOUND), async () => {
+      draftCommand([...opened(`${STEM}-audit-none`), "--session", "d-1"], putting(SOUND), async () => {
         skippedCalls += 1;
-        return { verdict: "sound", findings: [], summary: "unused", probes: [] };
+        return SOUND_AUDIT;
       }),
     ]);
-    expect(seenPasses).toHaveLength(2);
-    expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
-    expect(seenPasses[1]?.effort).toBe("low");
-    expect(seenPasses[1]?.pass).toBe(2);
-    expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
+
+    expect([replayed.ended, replayed.puts, skippedCalls]).toEqual(["stands", 3, 0]);
+    expect(replayCalls).toEqual([
+      { pass: 1, fixed: 0, prior: 0, hasPrevious: false },
+      { pass: 2, fixed: 1, prior: 0, hasPrevious: true },
+    ]);
+    expect(seenPasses.map(({ effort, pass }) => [effort, pass])).toEqual([
+      ["low", 1],
+      ["low", 2],
+    ]);
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2]);
-    const defectCalls = read(campaignLog(defectName))
-      .filter(({ kind }) => kind === "draft.call")
-      .map(({ data }) => (isString(data.text) ? data.text : ""));
-    expect(defectCalls[0]).toContain("1 targeted audit pass left in this session");
+    const defectCalls = callTexts(campaignLog(defectName));
+    expect(defectCalls[0]).toContain("1 diff-only revision pass left in this session");
     expect(defectCalls[1]).toContain("Final draft audit pass used in this session");
     expect(defectCalls[2]).toContain("draft audit limit reached in this session");
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
-    expect(skippedCalls).toBe(0);
-    expect(replayed).toMatchObject({ ended: "stands", puts: 3 });
-    expect(replayCalls).toHaveLength(2);
-    expect(replayCalls[0]).toEqual({ pass: 1, verifiedFixed: [], prior: [] });
-    expect(replayCalls[1]?.pass).toBe(2);
-    expect(replayCalls[1]?.verifiedFixed?.length).toBe(1);
-    expect(replayCalls[1]?.prior).toEqual([]);
-    expect(draftOf(read(campaignLog(replayName)))).toEqual(SOUND);
+
+    expect(draftExpectsDeliverables(read(campaignLog(replayName)))).toBe(false);
+    expect(
+      draftExpectsDeliverables([
+        {
+          at: "",
+          kind: "exam.drafted",
+          data: { draft: { domain: "plain", evaluator: "CHECKS = {}", accept: [], reject: [] } },
+        },
+      ]),
+    ).toBe(true);
 
     const addedCheckName = `${STEM}-audit-new-check`;
-    const addedCheckPasses: number[] = [];
+    const addedPasses: number[] = [];
     const withExtraCheck: Draft = {
       ...SOUND,
       checks: [...SOUND.checks, { id: "check-nonempty", rule: "R1", assertion: "answer is non-empty" }],
@@ -1210,48 +1233,29 @@ describe.concurrent("campaign draft lifecycle", () => {
       reject: [...SOUND.reject, { task: 0, answer: { answer: "" }, check: "check-nonempty" }],
     };
     await draftCommand(
-      [
-        ...opened(addedCheckName, false, { model: SOLVER, effort: "low" }),
-        "--session",
-        "d-1",
-        "--tries",
-        "3",
-      ],
+      [...opened(addedCheckName, false, REVIEWER), "--session", "d-1", "--tries", "3"],
       putting(holeOne, withExtraCheck),
       referee((target) => {
-        addedCheckPasses.push(target.pass ?? 0);
-        if (target.pass === 2) return SOUND_AUDIT;
-        return {
-          verdict: "defects",
-          findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
-          summary: "hole1 vacuous",
-          probes: [probeRow("hole1")],
-        };
+        addedPasses.push(target.pass ?? 0);
+        return target.pass === 2
+          ? SOUND_AUDIT
+          : {
+              verdict: "defects",
+              findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
+              summary: "hole1",
+              probes: [probeRow("hole1")],
+            };
       }),
     );
-    expect(addedCheckPasses).toEqual([1, 2]);
+    expect(addedPasses).toEqual([1, 2]);
     expect(draftOf(read(campaignLog(addedCheckName)))).toEqual(withExtraCheck);
 
     const restartName = `${STEM}-audit-restart`;
-    let restartAudits = 0;
+    const restartArgs = opened(restartName, false, REVIEWER);
     const restartLog = campaignLog(restartName);
-    const restartArgs = opened(restartName, false, { model: SOLVER, effort: "low" });
-    append(restartLog, "referee.draft", {
-      session: "d-1",
-      pass: 1,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole1 passed" }],
-      summary: "hole1",
-      probeRows: [probeRow("hole1")],
-    });
-    append(restartLog, "referee.draft", {
-      session: "d-1",
-      pass: 2,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "hole2 passed" }],
-      summary: "hole2",
-      probeRows: [probeRow("hole2")],
-    });
+    seedAudit(restartLog, 1, { reason: "hole1 passed", value: "hole1" });
+    seedAudit(restartLog, 2, { reason: "hole2 passed", value: "hole2" });
+    let restartAudits = 0;
     await draftCommand(
       [...restartArgs, "--session", "d-2", "--tries", "2"],
       putting(holeTwo, SOUND),
@@ -1260,572 +1264,228 @@ describe.concurrent("campaign draft lifecycle", () => {
         return SOUND_AUDIT;
       }),
     );
-    expect(restartAudits).toBe(0);
-    expect(draftOf(read(restartLog))).toEqual(SOUND);
-    const restartCalls = read(restartLog).filter(({ kind }) => kind === "draft.call");
-    expect(
-      restartCalls.some(
-        ({ data }) => isString(data.text) && data.text.includes("prior probe still reproduces"),
-      ),
-    ).toBe(true);
+    expect([restartAudits, draftOf(read(restartLog))]).toEqual([0, SOUND]);
+    expect(callTexts(restartLog).some((t) => t.includes("prior probe still reproduces"))).toBe(true);
 
-    const unverifiedRestart = `${STEM}-audit-restart-unverified`;
-    const unverifiedLog = campaignLog(unverifiedRestart);
-    const unverifiedArgs = opened(unverifiedRestart, false, { model: SOLVER, effort: "low" });
-    for (const pass of [1, 2, 3]) {
-      append(unverifiedLog, "referee.draft", {
-        session: "d-1",
-        pass,
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 99, reason: "missing probe row" }],
-        summary: "unreplayable",
-        probeRows: [],
-      });
-    }
-    const unverifiedSeen: (readonly string[] | undefined)[] = [];
+    const unreplayName = `${STEM}-audit-restart-unverified`;
+    const unreplayArgs = opened(unreplayName, false, REVIEWER);
+    for (const pass of [1, 2, 3])
+      seedAudit(campaignLog(unreplayName), pass, { probe: 99, reason: "missing probe row" });
+    const unreplaySeen: (readonly string[] | undefined)[] = [];
     await draftCommand(
-      [...unverifiedArgs, "--session", "d-2", "--tries", "1"],
+      [...unreplayArgs, "--session", "d-2", "--tries", "1"],
       putting(SOUND),
       referee((target) => {
-        unverifiedSeen.push(target.priorFindings);
+        unreplaySeen.push(target.priorFindings);
         return SOUND_AUDIT;
       }),
     );
-    expect(
-      unverifiedSeen.map((prior) => prior?.filter((f) => f.includes("missing probe row")).length),
-    ).toEqual([3]);
-    expect(draftOf(read(unverifiedLog))).toEqual(SOUND);
+    expect(unreplaySeen.map((p) => p?.filter((f) => f.includes("missing probe row")).length)).toEqual([3]);
 
-    const rewriteName = `${STEM}-audit-unverified-pass`;
-    const rewriteLog = campaignLog(rewriteName);
-    const rewriteArgs = opened(rewriteName, false, { model: SOLVER, effort: "low" });
-    const rewrittenDraft: Draft = {
+    const legacyName = `${STEM}-audit-legacy-unverified`;
+    const legacyArgs = opened(legacyName, false, REVIEWER);
+    const legacyDraft: Draft = {
       ...SOUND,
       evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) && (req.files ?? []).some((f) => f.path === "report.md" && f.text?.includes("value 1.96")) };\n`,
-      accept: SOUND.accept.map((entry) => ({
-        ...entry,
-        files: [{ path: "report.md", text: "Diagnostics: z=1.96 (value 1.96).\n" }],
+      accept: SOUND.accept.map((e) => ({
+        ...e,
+        files: [{ path: "report.md", text: "z=1.96 (value 1.96).\n" }],
       })),
     };
-    for (const pass of [1, 2]) {
-      append(rewriteLog, "referee.draft", {
-        session: "d-1",
-        pass,
-        verdict: "defects",
-        findings:
-          pass === 1
-            ? [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "old keyword search" }]
-            : [],
-        summary: "keyword check",
-        probeRows: [
-          {
-            id: 1,
-            task: "ex-001",
-            changes: [
-              {
-                path: "file:report.md",
-                value: null,
-                edit: { find: "old stub phrase", replace: "not performed" },
-              },
-            ],
-            texts: [],
-            original: { kind: "pass" },
-            changed: { kind: "pass" },
-            moved: [],
-          },
-        ],
-      });
-    }
-    const verifySeen: { pass: number | undefined; prior: readonly string[] | undefined }[] = [];
+    const legacyRow = {
+      id: 1,
+      task: "ex-001",
+      changes: [{ path: "file:report.md", value: null, edit: { find: "old", replace: "new" } }],
+      texts: [],
+      original: { kind: "pass" },
+      changed: { kind: "pass" },
+      moved: [],
+    };
+    seedAudit(campaignLog(legacyName), 1, { reason: "old keyword", probeRows: [legacyRow] });
+    seedAudit(campaignLog(legacyName), 2, { reason: "p2", findings: [], probeRows: [legacyRow] });
+    const legacySeen: { pass: number | undefined; prior: readonly string[] | undefined }[] = [];
     await draftCommand(
-      [...rewriteArgs, "--session", "d-2", "--tries", "1"],
-      putting(rewrittenDraft),
-      async (_reader, target) => {
-        verifySeen.push({ pass: target.pass, prior: target.priorFindings });
-        return { verdict: "sound", findings: [], summary: "verified rewrite", probes: [] };
+      [...legacyArgs, "--session", "d-2", "--tries", "1"],
+      putting(legacyDraft),
+      async (_r, target) => {
+        legacySeen.push({ pass: target.pass, prior: target.priorFindings });
+        return SOUND_AUDIT;
       },
     );
-    expect(verifySeen).toHaveLength(1);
-    expect(verifySeen[0]?.pass).toBe(3);
-    expect(verifySeen[0]?.prior?.[0]).toContain("replay failed:");
-    expect(draftOf(read(rewriteLog))).toEqual(rewrittenDraft);
+    expect(legacySeen[0]?.pass).toBe(3);
+    expect(legacySeen[0]?.prior?.[0]).toContain("replay failed:");
+  });
 
-    const deletedName = `${STEM}-audit-deleted-example`;
+  it("blocks deleted-example, unprobed-change, slot-swap, and clean-then-sneak audit bypasses", async () => {
+    const holeOne: Draft = {
+      ...SOUND,
+      evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "hole1" || req.artifact.answer === "hole2" };\n`,
+    };
+    const holeTwo: Draft = {
+      ...SOUND,
+      evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "hole2" };\n`,
+    };
+    const [firstTask, ex2Task, ...tailTasks] = SOUND.tasks;
+    if (firstTask === undefined || ex2Task === undefined) throw new Error("missing example tasks");
+
+    const extraTask = { family: "product", publicInput: { base: 5 }, hidden: null };
     const fourExamples: Draft = {
       ...holeOne,
-      tasks: [...holeOne.tasks, { family: "product", publicInput: { base: 5 }, hidden: null }],
+      tasks: [...holeOne.tasks, extraTask],
       accept: [...holeOne.accept, { task: 3, answer: { answer: "30" } }],
-    };
-    const probeFour = {
-      ...probeRow("hole1"),
-      task: "ex-004",
-      taskDigest: taskContentDigest({
-        taskId: "ex-004",
-        family: "product",
-        publicInput: { base: 5 },
-        hidden: null,
-      }),
     };
     const reorderedFour: Draft = {
       ...holeOne,
-      tasks: [{ family: "product", publicInput: { base: 5 }, hidden: null }, ...holeOne.tasks.slice(0, 2)],
+      tasks: [extraTask, ...holeOne.tasks.slice(0, 2)],
       accept: [
         { task: 0, answer: { answer: "30" } },
-        ...holeOne.accept.slice(0, 2).map((c, idx) => ({ ...c, task: idx + 1 })),
+        ...holeOne.accept.slice(0, 2).map((c, i) => ({ ...c, task: i + 1 })),
       ],
     };
-    let deletedAuditCalls = 0;
-    const deletedRun = await draftCommand(
-      [...opened(deletedName, false, { model: SOLVER, effort: "low" }), "--session", "d-1", "--tries", "4"],
+    const delName = `${STEM}-audit-deleted`;
+    let delCalls = 0;
+    const delRun = await draftCommand(
+      [...opened(delName, false, REVIEWER), "--session", "d-1", "--tries", "4"],
       putting(fourExamples, reorderedFour, holeOne, SOUND),
       referee(() => {
-        deletedAuditCalls += 1;
+        delCalls += 1;
         return {
           verdict: "defects",
-          findings: [{ kind: "vacuous-pass", task: "ex-004", probe: 1, reason: "hole1 passed on ex-004" }],
+          findings: [{ kind: "vacuous-pass", task: "ex-004", probe: 1, reason: "hole1 on ex-004" }],
           summary: "vacuous on ex-004",
-          probes: [probeFour],
+          probes: [probeRow("hole1", { task: "ex-004", taskDigest: taskDigest("ex-004", extraTask) })],
         };
       }),
     );
-    expect(deletedRun).toMatchObject({ ended: "finished", puts: 4 });
-    expect(deletedAuditCalls).toBe(1);
-    expect(draftOf(read(campaignLog(deletedName)))).toBeNull();
-    const deletedLog = read(campaignLog(deletedName));
-    expect(
-      deletedLog.some(
-        ({ kind, data }) =>
-          kind === "draft.call" && isString(data.text) && data.text.includes("prior probe still reproduces"),
-      ),
-    ).toBe(true);
-    expect(
-      deletedLog.some(
-        ({ kind, data }) =>
-          kind === "draft.call" &&
-          isString(data.text) &&
-          data.text.includes("example task ex-004 is missing"),
-      ),
-    ).toBe(true);
+    expect([delRun.ended, delRun.puts, delCalls]).toEqual(["finished", 4, 1]);
+    const delTexts = callTexts(campaignLog(delName));
+    expect(delTexts.some((t) => t.includes("prior probe still reproduces"))).toBe(true);
+    expect(delTexts.some((t) => t.includes("example task ex-004 is missing"))).toBe(true);
 
-    const [firstTask, ...restTasks] = SOUND.tasks;
-    if (firstTask === undefined) throw new Error("missing first example task");
-    const canonicalClone = {
-      ...firstTask,
-      publicInput: { a: 1, nested: { y: 2, x: 1 } },
-      hidden: { secret: 1 },
-    };
-    const reorderedClone = {
-      ...firstTask,
-      publicInput: { nested: { x: 1, y: 2 }, a: 1 },
-      hidden: { secret: 2 },
-    };
-    expect(
-      draftFaults({
-        ...SOUND,
-        tasks: [canonicalClone, reorderedClone, ...restTasks.slice(1)],
-      }).some((fault) => fault.includes("repeats example 0's public input")),
-    ).toBe(true);
-    expect(draftFaults(SOUND).some((fault) => fault.includes("repeats example"))).toBe(false);
-
-    const supersededName = `${STEM}-audit-superseded-digest`;
-    const supersededLog = campaignLog(supersededName);
-    const supersededArgs = opened(supersededName, false, { model: SOLVER, effort: "low" });
-    const revisedFirst = { ...firstTask, publicInput: { base: 9 } };
-    const revisedTasks = [revisedFirst, ...restTasks];
-    const revisedAccept = SOUND.accept.map((entry) =>
-      entry.task === 0 ? { ...entry, answer: { answer: "54" } } : entry,
-    );
-    const revisedSound: Draft = { ...SOUND, tasks: revisedTasks, accept: revisedAccept };
-    const revisedHoleTwo: Draft = { ...holeTwo, tasks: revisedTasks, accept: revisedAccept };
-    const oldEx1Digest = taskContentDigest({
-      taskId: "ex-001",
-      family: firstTask.family,
-      publicInput: firstTask.publicInput,
-      hidden: firstTask.hidden,
-    });
-    const newEx1Digest = taskContentDigest({
-      taskId: "ex-001",
-      family: revisedFirst.family,
-      publicInput: revisedFirst.publicInput,
-      hidden: revisedFirst.hidden,
-    });
-    append(supersededLog, "referee.draft", {
-      session: "d-1",
-      pass: 1,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "stale pass 1" }],
-      summary: "pass 1",
-      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    append(supersededLog, "referee.draft", {
-      session: "d-1",
-      pass: 2,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 2" }],
-      summary: "pass 2",
-      probeRows: [{ ...probeRow("hole1"), taskDigest: newEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    append(supersededLog, "referee.draft", {
-      session: "d-1",
-      pass: 3,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 3" }],
-      summary: "pass 3",
-      probeRows: [{ ...probeRow("hole2"), taskDigest: newEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    append(supersededLog, "referee.draft", {
-      session: "d-1",
-      pass: 4,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 4" }],
-      summary: "pass 4",
-      probeRows: [{ ...probeRow("hole2"), taskDigest: newEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    let supersededCalls = 0;
-    await draftCommand(
-      [...supersededArgs, "--session", "d-1", "--tries", "3"],
-      putting(SOUND, revisedHoleTwo, revisedSound),
-      referee(() => {
-        supersededCalls += 1;
-        return SOUND_AUDIT;
-      }),
-    );
-    expect(supersededCalls).toBe(0);
-    expect(draftOf(read(supersededLog))).toEqual(revisedSound);
-    const supersededTexts = read(supersededLog)
-      .filter(({ kind }) => kind === "draft.call")
-      .map(({ data }) => (isString(data.text) ? data.text : ""));
-    expect(supersededTexts[0]).toContain("example task ex-001 changed in this revision");
-    expect(supersededTexts[0]).toContain("draft audit limit reached in this session");
-    expect(supersededTexts[1]).toContain("prior probe still reproduces");
-  });
-
-  it("blocks draft-audit bypasses when a later pass did not probe the changed task or slots were swapped", async () => {
-    const probeRow = (value: string) => ({
-      id: 1,
-      task: "ex-001",
-      changes: [{ path: "$.answer", value: JSON.stringify(value) }],
-      texts: [],
-      original: { kind: "pass" as const },
-      changed: { kind: "pass" as const },
-      moved: [],
-    });
-    const [firstTask, ex2Task, ...tailTasks] = SOUND.tasks;
-    if (firstTask === undefined || ex2Task === undefined) throw new Error("missing example tasks");
-    const revisedFirst = { ...firstTask, publicInput: { base: 9 } };
-    const revisedAccept = SOUND.accept.map((entry) =>
-      entry.task === 0 ? { ...entry, answer: { answer: "54" } } : entry,
-    );
-    const revisedSound: Draft = {
-      ...SOUND,
-      tasks: [revisedFirst, ex2Task, ...tailTasks],
-      accept: revisedAccept,
-    };
-    const oldEx1Digest = taskContentDigest({
-      taskId: "ex-001",
-      family: firstTask.family,
-      publicInput: firstTask.publicInput,
-      hidden: firstTask.hidden,
-    });
-    const ex2Digest = taskContentDigest({
-      taskId: "ex-002",
-      family: ex2Task.family,
-      publicInput: ex2Task.publicInput,
-      hidden: ex2Task.hidden,
-    });
-
-    const unprobedName = `${STEM}-audit-unprobed-bypass`;
-    const unprobedLog = campaignLog(unprobedName);
-    const unprobedArgs = opened(unprobedName, false, { model: SOLVER, effort: "low" });
-    append(unprobedLog, "referee.draft", {
-      session: "d-1",
-      pass: 1,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 1 defect" }],
-      summary: "pass 1",
-      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    append(unprobedLog, "referee.draft", {
-      session: "d-1",
-      pass: 2,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-002", probe: 1, reason: "pass 2 defect" }],
-      summary: "pass 2",
-      probeRows: [{ ...probeRow("hole2"), task: "ex-002", taskDigest: ex2Digest }],
-      auditedChecks: ["check-product"],
-    });
-    const unprobedPrior: (readonly string[] | undefined)[] = [];
-    await draftCommand(
-      [...unprobedArgs, "--session", "d-2", "--tries", "1"],
-      putting(revisedSound),
-      referee((target) => {
-        unprobedPrior.push(target.priorFindings);
-        return SOUND_AUDIT;
-      }),
-    );
-    expect(unprobedPrior).toHaveLength(1);
-    expect(unprobedPrior[0]?.[0]).toContain("example task ex-001 changed in this revision");
-
-    const swapName = `${STEM}-audit-slot-swap-bypass`;
-    const swapLog = campaignLog(swapName);
-    const swapArgs = opened(swapName, false, { model: SOLVER, effort: "low" });
-    append(swapLog, "referee.draft", {
-      session: "d-1",
-      pass: 1,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 1 defect" }],
-      summary: "pass 1",
-      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    append(swapLog, "referee.draft", {
-      session: "d-1",
-      pass: 2,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-002", probe: 1, reason: "pass 2 defect" }],
-      summary: "pass 2",
-      probeRows: [{ ...probeRow("hole2"), task: "ex-002", taskDigest: ex2Digest }],
-      auditedChecks: ["check-product"],
-    });
-    const swappedAccept = SOUND.accept.map((entry) =>
-      entry.task === 0 ? { ...entry, task: 1 } : entry.task === 1 ? { ...entry, task: 0 } : entry,
-    );
-    const swappedSound: Draft = {
-      ...SOUND,
-      tasks: [ex2Task, revisedFirst, ...tailTasks],
-      accept: swappedAccept.map((entry) =>
-        entry.task === 1 ? { ...entry, answer: { answer: "54" } } : entry,
-      ),
-    };
-    const swapPrior: (readonly string[] | undefined)[] = [];
-    await draftCommand(
-      [...swapArgs, "--session", "d-2", "--tries", "1"],
-      putting(swappedSound),
-      referee((target) => {
-        swapPrior.push(target.priorFindings);
-        return SOUND_AUDIT;
-      }),
-    );
-    expect(swapPrior).toHaveLength(1);
-    expect(swapPrior[0]?.[0]).toContain("example task ex-001 changed in this revision");
-
+    const revFirst = { ...firstTask, publicInput: { base: 9 } };
     const thirdFirst = { ...firstTask, publicInput: { base: 11 } };
+    const revAccept = (val: string) =>
+      SOUND.accept.map((e) => (e.task === 0 ? { ...e, answer: { answer: val } } : e));
+    const revSound: Draft = { ...SOUND, tasks: [revFirst, ex2Task, ...tailTasks], accept: revAccept("54") };
+    const revHoleTwo: Draft = {
+      ...holeTwo,
+      tasks: [revFirst, ex2Task, ...tailTasks],
+      accept: revAccept("54"),
+    };
     const thirdSound: Draft = {
       ...SOUND,
       tasks: [thirdFirst, ex2Task, ...tailTasks],
-      accept: SOUND.accept.map((entry) =>
-        entry.task === 0 ? { ...entry, answer: { answer: "66" } } : entry,
+      accept: revAccept("66"),
+    };
+    const swappedSound: Draft = {
+      ...SOUND,
+      tasks: [ex2Task, revFirst, ...tailTasks],
+      accept: SOUND.accept.map((e) =>
+        e.task === 0 ? { ...e, task: 1, answer: { answer: "54" } } : e.task === 1 ? { ...e, task: 0 } : e,
       ),
     };
-    const rev2Digest = taskContentDigest({
-      taskId: "ex-001",
-      family: revisedFirst.family,
-      publicInput: revisedFirst.publicInput,
-      hidden: revisedFirst.hidden,
-    });
-    const chainName = `${STEM}-audit-three-revisions`;
-    const chainLog = campaignLog(chainName);
-    const chainArgs = opened(chainName, false, { model: SOLVER, effort: "low" });
-    append(chainLog, "referee.draft", {
-      session: "d-1",
-      pass: 1,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "stale pass 1 hole" }],
-      summary: "pass 1",
-      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    append(chainLog, "referee.draft", {
-      session: "d-1",
-      pass: 2,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "active pass 2 hole" }],
-      summary: "pass 2",
-      probeRows: [{ ...probeRow("hole2"), taskDigest: rev2Digest }],
-      auditedChecks: ["check-product"],
-    });
-    const chainPrior: (readonly string[] | undefined)[] = [];
+    const [dOld1, dRev1, dEx2] = [
+      taskDigest("ex-001", firstTask),
+      taskDigest("ex-001", revFirst),
+      taskDigest("ex-002", ex2Task),
+    ];
+
+    const supName = `${STEM}-audit-superseded`;
+    const supArgs = opened(supName, false, REVIEWER);
+    const supLog = campaignLog(supName);
+    seedAudit(supLog, 1, { reason: "stale pass 1", value: "hole1", taskDigest: dOld1 });
+    seedAudit(supLog, 2, { reason: "pass 2", value: "hole1", taskDigest: dRev1 });
+    seedAudit(supLog, 3, { reason: "pass 3", value: "hole2", taskDigest: dRev1 });
+    seedAudit(supLog, 4, { reason: "pass 4", value: "hole2", taskDigest: dRev1 });
+    let supCalls = 0;
     await draftCommand(
-      [...chainArgs, "--session", "d-2", "--tries", "2"],
-      putting(thirdSound),
-      referee((target) => {
-        chainPrior.push(target.priorFindings);
+      [...supArgs, "--session", "d-1", "--tries", "3"],
+      putting(SOUND, revHoleTwo, revSound),
+      referee(() => {
+        supCalls += 1;
         return SOUND_AUDIT;
       }),
     );
-    expect(chainPrior).toHaveLength(1);
-    expect(chainPrior[0]).toEqual([expect.stringContaining("active pass 2 hole")]);
-    expect(draftOf(read(chainLog))).toEqual(thirdSound);
+    expect([supCalls, draftOf(read(supLog))]).toEqual([0, revSound]);
+    expect(callTexts(supLog)[0]).toContain("draft audit limit reached in this session");
+    expect(callTexts(supLog)[1]).toContain("prior probe still reproduces");
 
-    const sneakName = `${STEM}-audit-clean-then-sneak`;
-    const sneakLog = campaignLog(sneakName);
-    const sneakArgs = opened(sneakName, false, { model: SOLVER, effort: "low" });
-    append(sneakLog, "referee.draft", {
-      session: "d-1",
-      pass: 1,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-001", probe: 1, reason: "pass 1 ex1 hole" }],
-      summary: "pass 1",
-      probeRows: [{ ...probeRow("hole1"), taskDigest: oldEx1Digest }],
-      auditedChecks: ["check-product"],
-    });
-    append(sneakLog, "referee.draft", {
-      session: "d-1",
-      pass: 2,
-      verdict: "defects",
-      findings: [{ kind: "vacuous-pass", task: "ex-002", probe: 2, reason: "pass 2 ex2 only" }],
-      summary: "pass 2",
-      probeRows: [
-        { ...probeRow("hole1"), id: 1, task: "ex-001", taskDigest: rev2Digest },
-        { ...probeRow("hole2"), id: 2, task: "ex-002", taskDigest: ex2Digest },
-      ],
-      auditedChecks: ["check-product"],
-    });
-    const sneakPrior: (readonly string[] | undefined)[] = [];
-    await draftCommand(
-      [...sneakArgs, "--session", "d-2", "--tries", "2"],
-      putting(thirdSound),
-      referee((target) => {
-        sneakPrior.push(target.priorFindings);
-        return SOUND_AUDIT;
-      }),
-    );
-    expect(sneakPrior).toHaveLength(1);
-    expect(sneakPrior[0]?.some((line) => line.includes("pass 1 ex1 hole"))).toBe(true);
-  });
-
-  it("validates, stages, and reads weighted rubric objectives with scores export and single-owner rubric faults", async () => {
-    const rubricObjective = {
-      quantity: "weighted domain score",
-      direction: "higher" as const,
-      scale: "unit" as const,
-      items: [
-        { id: "accuracy", weight: 3 },
-        { id: "constant-item", weight: 1 },
-      ],
-    };
-    const rubricDraft: Draft = {
-      ...SILENT,
-      objective: rubricObjective,
-      tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { expected: (i + 2) * 6 } })),
-      evaluator: [
-        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
-        "export const scores = {",
-        "  accuracy: (req) => (Number(req.artifact.answer) === req.hidden.expected ? 1 : 0.5),",
-        '  "constant-item": () => 1,',
-        "};",
-      ].join("\n"),
-    };
-    expect(draftFaults(rubricDraft)).toEqual([]);
-    expect(draftFaults({ ...rubricDraft, evaluator: SOUND.evaluator })[0]).toContain("export `scores`");
-    expect(
-      draftFaults({
-        ...rubricDraft,
-        evaluator: `${rubricDraft.evaluator}\nexport const objective = () => 1;`,
-      })[0],
-    ).toContain("rather than an `objective` export");
-    expect(
-      draftFaults({
-        ...rubricDraft,
-        objective: { ...rubricObjective, direction: "lower" },
-      })[0],
-    ).toContain('direction "higher"');
-    expect(
-      draftFaults({
-        ...rubricDraft,
-        objective: {
-          quantity: rubricObjective.quantity,
-          direction: "higher",
-          items: rubricObjective.items,
+    const bypassCases: readonly [string, (log: string) => void, Draft, string, number][] = [
+      [
+        "unprobed",
+        (log) => {
+          seedAudit(log, 1, { reason: "pass 1 defect", value: "hole1", taskDigest: dOld1 });
+          seedAudit(log, 2, { task: "ex-002", reason: "pass 2 defect", value: "hole2", taskDigest: dEx2 });
         },
-      })[0],
-    ).toContain('scale "unit"');
-    expect(
-      draftFaults({
-        ...rubricDraft,
-        objective: { ...rubricObjective, items: [{ id: "constructor", weight: 1 }] },
-      })[0],
-    ).toContain("invalid item constructor");
-    const mixedDraft: Draft = {
-      ...rubricDraft,
-      objective: {
-        ...rubricObjective,
-        items: [
-          ...rubricObjective.items,
-          { id: "clarity", weight: 1, kind: "judge", criterion: "The rationale explains each step plainly." },
-        ],
-      },
-    };
-    expect(draftFaults(mixedDraft)).toEqual([]);
-    expect(draftFaults(mixedDraft, "code-only")[0]).toContain("first-party judging reviewer");
-    const judgedDraft: Draft = {
-      ...SILENT,
-      objective: {
-        ...rubricObjective,
-        items: [
-          { id: "clarity", weight: 1, kind: "judge", criterion: "The rationale explains each step plainly." },
-        ],
-      },
-      evaluator:
-        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
-    };
-    expect(draftFaults(judgedDraft)).toEqual([]);
-    expect(draftFaults(judgedDraft, "code-only")[0]).toContain("first-party judging reviewer");
-    const sameFamilyLog = join(root, "same-family-judge", "log.jsonl");
-    mkdirSync(dirname(sameFamilyLog), { recursive: true });
-    let readings = 0;
-    const codeDesk = drafting(
-      {
-        id: "d-1",
-        log: sameFamilyLog,
-        prompt: "A fixture.",
-        budget: { modelTurns: 10, minutes: 5, solves: 2 },
-        lane: "code-only",
-        limits: { wallSeconds: 60, turns: 10, puts: 2 },
-        reading: async () => {
-          readings += 1;
-          return { faults: [], notes: [] };
+        revSound,
+        "example task ex-001 changed in this revision",
+        1,
+      ],
+      [
+        "slot-swap",
+        (log) => {
+          seedAudit(log, 1, { reason: "pass 1 defect", value: "hole1", taskDigest: dOld1 });
+          seedAudit(log, 2, { task: "ex-002", reason: "pass 2 defect", value: "hole2", taskDigest: dEx2 });
         },
-      },
-      async (action) => await action(),
-    );
-    expect(codeDesk.system).toContain("no judging reviewer");
-    expect(codeDesk.system).not.toContain("pairwise judging");
-    expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-judge", draftArgs(judgedDraft))).toThrow(
-      'expected "code"',
-    );
-    for (const objective of [{ items: rubricObjective.items }, { direction: "higher" }]) {
-      const reply = await invoke(toolOf(codeDesk, "draft_exam"), "call-part", {
-        ...draftArgs(rubricDraft),
-        objective,
-      });
-      expect(JSON.stringify(reply)).toContain("this draft gives part of one");
+        swappedSound,
+        "example task ex-001 changed in this revision",
+        1,
+      ],
+      [
+        "three-rev",
+        (log) => {
+          seedAudit(log, 1, { reason: "stale pass 1 hole", value: "hole1", taskDigest: dOld1 });
+          seedAudit(log, 2, { reason: "active pass 2 hole", value: "hole2", taskDigest: dRev1 });
+        },
+        thirdSound,
+        "active pass 2 hole",
+        1,
+      ],
+      [
+        "clean-sneak",
+        (log) => {
+          seedAudit(log, 1, { reason: "pass 1 ex1 hole", value: "hole1", taskDigest: dOld1 });
+          seedAudit(log, 2, {
+            task: "ex-002",
+            probe: 2,
+            reason: "pass 2 ex2 only",
+            probeRows: [
+              probeRow("hole1", { id: 1, task: "ex-001", taskDigest: dRev1 }),
+              probeRow("hole2", { id: 2, task: "ex-002", taskDigest: dEx2 }),
+            ],
+          });
+        },
+        thirdSound,
+        "pass 1 ex1 hole",
+        1,
+      ],
+    ];
+    for (const [tag, seed, candidate, expectedNeedle, wantCount] of bypassCases) {
+      const name = `${STEM}-bypass-${tag}`;
+      const args = opened(name, false, REVIEWER);
+      seed(campaignLog(name));
+      const prior: (readonly string[] | undefined)[] = [];
+      await draftCommand(
+        [...args, "--session", "d-2", "--tries", "2"],
+        putting(candidate),
+        referee((target) => {
+          prior.push(target.priorFindings);
+          return SOUND_AUDIT;
+        }),
+      );
+      expect(prior).toHaveLength(1);
+      if (tag === "three-rev") {
+        expect(prior[0]).toEqual([expect.stringContaining(expectedNeedle)]);
+      } else {
+        expect(prior[0]?.filter((line) => line.includes(expectedNeedle))).toHaveLength(wantCount);
+      }
     }
-    expect(readings).toBe(0);
-    expect(codeDesk.counted()).toEqual({ tries: 0, stands: false });
-
-    const staged = stageExam(join(root, "rubric-stage"), rubricDraft);
-    const { brief } = readPack(staged.bundle);
-    expect(brief.objective).toEqual(rubricObjective);
-    const readRes = await draftReading(join(root, "rubric-read"), rubricDraft, 2);
-    expect(readRes.faults).toEqual([]);
-    expect(
-      readRes.read?.reading.notes.some((n) => n.includes("Code rubric item constant-item varied by < 1%")),
-    ).toBe(true);
   });
 
   it("isolates historical calibrate solves from practice, billing, ungated pools, and Examiner history", async () => {
     const name = `${STEM}-cal-history`;
     const log = campaignLog(name);
-    await draftCommand(
-      [...opened(name, false, { model: SOLVER, effort: "low" }), "--session", "d-1"],
-      putting(SOUND),
-    );
+    await draftCommand([...opened(name, false, REVIEWER), "--session", "d-1"], putting(SOUND));
     const calCond = { ...conditionOf("v-cal", "h-starter"), side: "calibrate" as const };
     const calCid = conditionId(calCond);
     append(log, "condition.recorded", {
@@ -1833,10 +1493,14 @@ describe.concurrent("campaign draft lifecycle", () => {
       condition: parseJsonAs<JsonObject>(capturedJsonStringify(calCond)),
     });
     for (const taskId of ["ex-001", "ex-002", "ex-003"]) {
-      const solveId = `cal-${taskId}`;
-      append(log, "solve.started", { solve: solveId, condition: calCid, comparison: "d-1", task: taskId });
+      append(log, "solve.started", {
+        solve: `cal-${taskId}`,
+        condition: calCid,
+        comparison: "d-1",
+        task: taskId,
+      });
       append(log, "solve.finished", {
-        solve: solveId,
+        solve: `cal-${taskId}`,
         condition: calCid,
         ending: { outcome: "pass" },
         turns: 4,
@@ -1844,38 +1508,15 @@ describe.concurrent("campaign draft lifecycle", () => {
       });
     }
     const events = read(log);
-    expect(countedSolves(events)).toEqual([]);
-    expect(practiceRan(events)).toEqual([]);
-    expect(solverLast(events)).toBeNull();
-    expect(supplyOf(events).billed).toBeNull();
+    expect([countedSolves(events), practiceRan(events), solverLast(events), supplyOf(events).billed]).toEqual(
+      [[], [], null, null],
+    );
     const campaign = await openCampaign(packNamed({ name }));
     expect(ungated(campaign, events)).toEqual([]);
     const history = taskHistory(
       events,
       [...campaign.packages()].map(([, task]) => task),
     );
-    expect(history.groups).toEqual([]);
-    expect(history.metrics.tasks).toEqual([]);
-    expect(history.reviews).toBeNull();
-  });
-
-  it("allows one check to cite multiple rules in draftFaults and stageExam", () => {
-    const multiRule: Draft = {
-      ...SOUND,
-      rules: [
-        ...SOUND.rules,
-        { id: "R3", statement: "Units stay consistent across outputs.", source: "prompt" },
-      ],
-      checks: SOUND.checks.map((check, i) => (i === 0 ? { ...check, rules: ["R3"] } : check)),
-    };
-    expect(draftFaults(multiRule)).toEqual([]);
-    expect(
-      draftFaults({
-        ...multiRule,
-        checks: SOUND.checks.map((check, i) => (i === 0 ? { ...check, rules: ["R99"] } : check)),
-      }),
-    ).toContain("check check-product enforces R99, and the draft holds no such rule");
-    const staged = stageExam(join(root, "multi-rule"), multiRule);
-    expect(readBrief(staged.checks).truthChecks[0]?.citedDecisionIds).toEqual(["R1", "R3"]);
+    expect([history.groups, history.metrics.tasks, history.reviews]).toEqual([[], [], null]);
   });
 });

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { knobbed, knobsOf, type Mechanism, STANDARD, TODAY } from "#skills/promotion-tuner/scripts/panel.ts";
+import {
+  isScreenedOut,
+  knobbed,
+  knobsOf,
+  type Mechanism,
+  STANDARD,
+  TODAY,
+} from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, type Solve, type Task } from "#skills/promotion-tuner/scripts/record.ts";
 import { differenceOf, wilcoxonP } from "../src/kernel/compare.ts";
 
@@ -108,5 +115,47 @@ describe("knobs at today's values", () => {
     const noRetained = knobbed(knobsOf("retained=out", fail), "no-retained");
     expect(noRetained.score({ ...validOnlyNew(1), retained: true })).toBe(0);
     expect(noRetained.score({ ...validOnlyNew(1), retained: false })).toBe(1000);
+  });
+
+  it("applies stage-1 screening and hierarchical tiebreak vs off judge knobs accurately", () => {
+    const fail = (why: string): never => {
+      throw new Error(why);
+    };
+    const screened = knobbed(knobsOf("screen=8", fail), "screen8");
+    const loss = task([solve(1), solve(1)], [solve(1, null, false), solve(1, null, false)]);
+    const win = validOnlyNew(1);
+    const tie = task([solve(1), solve(1)], [solve(1), solve(1)]);
+    const losingStage1 = [loss, loss, ...Array.from({ length: 6 }, () => tie), win, win, win, win];
+    expect(isScreenedOut(screened, losingStage1)).toBe(true);
+    expect(isScreenedOut(screened, losingStage1.slice(0, 11))).toBe(false);
+    expect(
+      isScreenedOut(screened, [win, win, ...Array.from({ length: 6 }, () => tie), loss, loss, loss, loss]),
+    ).toBe(false);
+
+    const scaleAttack: Task = {
+      task: "attack",
+      family: null,
+      direction: "higher",
+      scale: "unit",
+      retained: false,
+      old: [solve(1, 0.5), solve(1, 0.5)],
+      fresh: [solve(1, 0.4), solve(1, 0.4)],
+      judged: {
+        weights: { code: 1, judge: 1, step: 0.5 },
+        votes: [
+          { fresh: 0, old: 0, judge: 1, holistic: 1 },
+          { fresh: 1, old: 1, judge: 1, holistic: 1 },
+        ],
+      },
+    };
+    const codeTied: Task = { ...scaleAttack, fresh: [solve(1, 0.5), solve(1, 0.5)] };
+    const [off, tiebreak, weighted] = [
+      knobbed(knobsOf("judge=off", fail), "off"),
+      knobbed(knobsOf("judge=tiebreak", fail), "tb"),
+      knobbed(knobsOf("judge=weighted", fail), "w"),
+    ];
+    expect([off.score(scaleAttack), tiebreak.score(scaleAttack)]).toEqual([-100, -100]);
+    expect(weighted.score(scaleAttack)).toBeGreaterThan(-100);
+    expect([off.score(codeTied), tiebreak.score(codeTied), weighted.score(codeTied)]).toEqual([0, 10, 75]);
   });
 });

@@ -10,6 +10,7 @@ import {
   minDetectableWinRate,
   minUnanimousTasks,
   power,
+  type StepTest,
   testOf,
 } from "#src/kernel/compare.ts";
 import { familySizes } from "#src/kernel/history.ts";
@@ -24,11 +25,12 @@ import { planOn } from "#tools/runs/view.ts";
 import { testedOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
-  bun .claude/skills/comparison-reading/scripts/size.ts [--level <n>] [--untied <n>] [--scores <s,...> [--unbilled <s,...>]]
+  bun .claude/skills/comparison-reading/scripts/size.ts [--level <n>] [--untied <n>] [--test wilcoxon|sign] [--scores <s,...> [--unbilled <s,...>]]
   bun .claude/skills/comparison-reading/scripts/size.ts --draw <log.jsonl | campaign name> [--target <n>] [--level <n>]`;
 const OPTIONS = {
   level: "number",
   untied: "int",
+  test: "text",
   scores: "text",
   unbilled: "text",
   draw: "text",
@@ -126,21 +128,25 @@ if (import.meta.main) {
         `--unbilled holds ${String(unbilled.length)} scores and --scores ${String(scores.length)}`,
       );
     }
+    const rawTest = args.value("test") ?? "wilcoxon";
+    if (rawTest !== "wilcoxon" && rawTest !== "sign")
+      args.die(`--test takes wilcoxon or sign; got ${rawTest}`);
+    const method: StepTest = rawTest;
     const read = {
-      ...testOf(scores),
-      falseRate: power(scores, 0.5, lv),
-      detectable: minDetectableWinRate(scores, lv),
+      ...testOf(scores, method),
+      falseRate: power(scores, 0.5, lv, method),
+      detectable: minDetectableWinRate(scores, lv, method),
     };
     const u = read.wins + read.losses;
     console.log(
       [
-        `${String(read.wins)}-${String(read.losses)}-${String(read.ties)} on ${String(scores.length)} tasks, ${String(u)} untied: p ${read.p.toFixed(4)}, ${read.p <= lv ? "clears" : "does not clear"} ${String(lv)} on the full score`,
+        `${String(read.wins)}-${String(read.losses)}-${String(read.ties)} on ${String(scores.length)} tasks, ${String(u)} untied (${method}): p ${read.p.toFixed(4)}, ${read.p <= lv ? "clears" : "does not clear"} ${String(lv)} on the full score`,
         `false rate between equal harnesses at these margins: ${pct(read.falseRate)}`,
         `detected four times in five at these margins: ${read.detectable === null ? "none: even every task won reads no step" : `${pct(read.detectable)} of the untied tasks won`}`,
         ...(unbilled === null
           ? []
           : [
-              `with the unbilled scores: ${isSignificant(unbilled, lv) ? "step" : "no-step"} (isSignificant: a step is read on these alone)`,
+              `with the unbilled scores: ${isSignificant(unbilled, lv, method) ? "step" : "no-step"} (isSignificant: a step is read on these alone)`,
             ]),
       ].join("\n"),
     );

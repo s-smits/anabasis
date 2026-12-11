@@ -192,12 +192,20 @@ export function isSignificant(
   return (method === "sign" ? signTestP(scores) : wilcoxonP(scores)) <= level;
 }
 
-export function isSignificantTwoSided(scores: readonly number[], level: number): boolean {
+export const stepTestIn = (data: JsonObject | undefined): StepTest =>
+  data?.test === "sign" ? "sign" : "wilcoxon";
+
+export function isSignificantTwoSided(
+  scores: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+): boolean {
   return (
-    isSignificant(scores, level) ||
+    isSignificant(scores, level, method) ||
     isSignificant(
       scores.map((one) => -one),
       level,
+      method,
     )
   );
 }

@@ -3,8 +3,9 @@ import { type CommandArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
 import { campaignLogs, type Found, rehearsed } from "#skills/main/logs.ts";
 import { falseSteps } from "#skills/main/stats.ts";
 import { type Span, spansOf, unionMs } from "#skills/main/time.ts";
+import { startOf } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
-import { type Paired, wholePoints } from "#src/kernel/compare.ts";
+import { type Paired, type StepTest, stepTestIn, wholePoints } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
@@ -45,6 +46,8 @@ interface Reading {
   readonly differences: readonly number[];
   readonly unbilled: readonly number[] | null;
   readonly level: number;
+  readonly test: StepTest;
+  readonly screened: boolean;
   readonly step: boolean;
   readonly starter: boolean;
   readonly noise: boolean;
@@ -149,18 +152,19 @@ function aaOf(
   events: readonly LogEvent[],
   report: ComparisonReport,
   level: number,
+  method: StepTest,
 ): Reading["aa"] {
   const terms = selfTerms(events, report);
   if (terms === null) return null;
   const tasks = Array.isArray(report.data.versions) ? report.data.versions.filter(isString) : [];
   const scores = tree
-    .pairsOf(events.slice(0, report.index + 1), tasks, terms.sides, terms.solves)
+    .pairsOf(events, tasks, terms.sides, terms.solves)
     .map((pair) => scoresOf(tree.points(pair)));
   const [differences, unbilled] = [scores.map((o) => o.scored), scores.map((o) => o.unbilled)];
   return {
     differences,
-    powered: tree.isSignificant(differences.map(Math.abs), unbilled.map(Math.abs), level),
-    step: tree.isSignificant(differences, unbilled, level),
+    powered: tree.isSignificant(differences.map(Math.abs), unbilled.map(Math.abs), level, method),
+    step: tree.isSignificant(differences, unbilled, level, method),
   };
 }
 
@@ -172,13 +176,15 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
     const sets = [scoredSet(tree, frontier, pairs, totals), scoredSet(tree, retained, pairs, totals)];
     const differences = sets.flatMap((set) => set.differences);
     const level = isNumber(recorded) ? recorded : 0;
+    const method = stepTestIn(startOf(events, report.session));
+    const screened = report.data.screened === true;
     const unbilled = sets.every((set) => set.unbilled !== null)
       ? sets.flatMap((set) => set.unbilled ?? [])
       : null;
-    const step = tree.isSignificant(differences, unbilled, level);
+    const step = tree.isSignificant(differences, unbilled, level, method);
     const pts = asRecord(points);
     const weighted = isNumber(pts?.validity) && isNumber(pts?.objective);
-    const aa = aaOf(tree, events, report, level);
+    const aa = aaOf(tree, events, report, level, method);
     const starter = readsStarter(events, report);
     const noiseOnly = !starter && old === fresh;
     totals.readings += 1;
@@ -196,6 +202,7 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
           sets.flatMap((set) => set.stored),
           null,
           level,
+          method,
         ) === step
           ? 1
           : 0;
@@ -212,6 +219,8 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
         differences,
         unbilled,
         level,
+        test: method,
+        screened,
         step,
         starter,
         noise: noiseOnly,
@@ -250,10 +259,10 @@ export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: 
       isString(data.reader) && isString(data.session) ? [[data.reader, data.session] as const] : [],
     ),
   ]);
-  const partOf = (event: LogEvent) => {
+  const eventParts = events.map((event) => {
     const owner = ownerOf(event.data, owners);
     return (owner === undefined ? undefined : ids.get(owner)) ?? unownedRefereePart(event) ?? "builder";
-  };
+  });
   const hours = (ms: number) => (ms / HOUR_MS).toFixed(1);
   const block = ([from, to]: readonly [number, number], title: string) => {
     const [start, end] = [Date.parse(events[from]?.at ?? ""), Date.parse(events[to]?.at ?? "")];
@@ -264,14 +273,16 @@ export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: 
           : [],
       );
     const [examiner, comparisons, builder] = [cut("examiner"), cut("comparisons"), cut("builder")];
-    const upto = events.slice(0, to + 1);
     const billed = (part: string) => {
-      const own = upto.filter((e) => partOf(e) === part);
-      return tree.billedBetween(
-        own,
-        upto.slice(0, from).filter((e) => partOf(e) === part).length,
-        own.length,
-      );
+      const own: LogEvent[] = [];
+      let startAt = 0;
+      for (let i = 0; i <= to; i += 1) {
+        if (eventParts[i] !== part) continue;
+        const event = events[i];
+        if (event !== undefined) own.push(event);
+        if (i < from) startAt += 1;
+      }
+      return tree.billedBetween(own, startAt, own.length);
     };
     const parts = {
       examiner: billed("examiner"),
@@ -317,8 +328,11 @@ export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: 
   };
 }
 
-const toldReading = (tree: Tree, reading: Reading) =>
-  `${reading.session} ${formatTally(reading.differences)} p ${tree.wilcoxonP(reading.differences).toFixed(4)}; without the bill ${reading.unbilled === null ? "unread" : `${formatTally(reading.unbilled)} p ${tree.wilcoxonP(reading.unbilled).toFixed(4)}`}`;
+const toldReading = (tree: Tree, reading: Reading) => {
+  const flags = [...(reading.test === "sign" ? ["sign"] : []), ...(reading.screened ? ["screened"] : [])];
+  const note = flags.length === 0 ? "" : ` [${flags.join(", ")}]`;
+  return `${reading.session}${note} ${formatTally(reading.differences)} p ${tree.testP(reading.differences, reading.test).toFixed(4)}; without the bill ${reading.unbilled === null ? "unread" : `${formatTally(reading.unbilled)} p ${tree.testP(reading.unbilled, reading.test).toFixed(4)}`}`;
+};
 const aaLine = (reading: Reading) =>
   reading.aa === null
     ? "A/A unread"

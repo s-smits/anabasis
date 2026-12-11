@@ -5,11 +5,12 @@ import {
   judgeIn,
   pointsOf,
   scoresIn,
+  stepTestIn,
   testedSet,
   testOf,
   wholePoints,
 } from "../kernel/compare.ts";
-import type { Paired, Tally } from "../kernel/compare.ts";
+import type { Paired, StepTest, Tally } from "../kernel/compare.ts";
 import { OPENING, writersOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { type ComparisonReport, lastReports, pairsReported } from "../kernel/reports.ts";
@@ -78,6 +79,7 @@ export interface StarterRead {
   readonly stored: Tally;
   readonly confirmed: boolean;
   readonly level: number;
+  readonly test: StepTest;
   readonly cohorts: Readonly<Record<TaskCohort, Split>>;
   readonly authors: readonly { readonly session: string; readonly tally: Tally }[];
   readonly after: PostPromotionOutcome;
@@ -88,6 +90,14 @@ export interface StarterRead {
 }
 
 const levelOf = ({ data }: ComparisonReport) => (isNumber(data.level) ? data.level : 0);
+
+function testsBySession(events: readonly LogEvent[]): Map<string, StepTest> {
+  return new Map(
+    eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
+      isString(data.session) ? [[data.session, stepTestIn(data)] as const] : [],
+    ),
+  );
+}
 
 const makeSlice = (index: number, harness: string, reverted = false) => {
   const [tasks, sessions, reports]: [string[], Set<string>, ComparisonReport[]] = [[], new Set(), []];
@@ -146,7 +156,8 @@ export function needsRevert(events: readonly LogEvent[]): boolean {
 function epochsWithReports(
   events: readonly LogEvent[],
   reports: readonly ComparisonReport[],
-  controls = controlsIn(reports, starterSplits(events, reports).bySession),
+  tests = testsBySession(events),
+  controls = controlsIn(reports, starterSplits(events, reports, tests).bySession, tests),
 ) {
   const starter = starterIn(events);
   const slices = epochSlices(events, reports);
@@ -163,7 +174,7 @@ function epochsWithReports(
     const { starter: starterHit, ...starterCheck } =
       reverted && !isStarter && confirmedDigests.has(reference)
         ? { starter_tally: null, starter_read: null, confirmed: true, starter: null }
-        : againstStarter(own, isStarter ? null : referenceDigest, starter);
+        : againstStarter(own, isStarter ? null : referenceDigest, starter, tests);
     if (starterCheck.confirmed === true && !isStarter) confirmedDigests.add(reference);
     const epoch: Epoch = {
       nth: nth + 1,
@@ -186,6 +197,7 @@ function againstStarter(
   reports: readonly ComparisonReport[],
   reference: string | null,
   starter: string | null,
+  tests: ReadonlyMap<string, StepTest>,
 ) {
   if (reference === null) {
     return { starter_tally: null, starter_read: null, confirmed: null, starter: null };
@@ -201,15 +213,16 @@ function againstStarter(
   if (first === undefined) {
     return { starter_tally: null, starter_read: null, confirmed: false, starter: null };
   }
+  const method = tests.get(first.session) ?? "wilcoxon";
   const ahead = scoresIn(first.data.scored).map((one) => -one);
-  const { wins, losses, ties } = testOf(ahead);
+  const { wins, losses, ties } = testOf(ahead, method);
   const tally = { wins, losses, ties };
   const level = levelOf(first);
   return {
     starter_tally: tally,
     starter_read: first.session,
-    confirmed: isSignificant(ahead, level),
-    starter: { report: first, tally },
+    confirmed: isSignificant(ahead, level, method),
+    starter: { report: first, tally, test: method },
   };
 }
 
@@ -221,8 +234,14 @@ function measureSliceOf(data: JsonObject, aaControl?: JsonObject): "validity" | 
     : "objective";
 }
 
-function controlOf(index: number, level: number, scores: readonly number[], slice: "validity" | "objective") {
-  const able = isSignificant(scores.map(Math.abs), level);
+function controlOf(
+  index: number,
+  level: number,
+  scores: readonly number[],
+  slice: "validity" | "objective",
+  method: StepTest = "wilcoxon",
+) {
+  const able = isSignificant(scores.map(Math.abs), level, method);
   const tied = scores.length > 0 && scores.every((one) => one === 0);
   return {
     index,
@@ -231,12 +250,16 @@ function controlOf(index: number, level: number, scores: readonly number[], slic
     slice,
     able,
     tied,
-    step: isSignificant(scores, level),
-    either: isSignificantTwoSided(scores, level),
+    step: isSignificant(scores, level, method),
+    either: isSignificantTwoSided(scores, level, method),
   };
 }
 
-function starterSplits(events: readonly LogEvent[], reports: readonly ComparisonReport[]) {
+function starterSplits(
+  events: readonly LogEvent[],
+  reports: readonly ComparisonReport[],
+  tests: ReadonlyMap<string, StepTest>,
+) {
   const starter = starterIn(events);
   const judged = new Set(
     eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
@@ -251,7 +274,13 @@ function starterSplits(events: readonly LogEvent[], reports: readonly Comparison
       const pairs = judged.has(report.session) ? [] : pairsReported(events, report, "fresh");
       const flips = pairs.some(({ old, fresh }) => new Set([...old, ...fresh]).size > 1);
       const slice = flips ? "validity" : "objective";
-      const control = controlOf(report.index, levelOf(report), pairs.map(differenceOf), slice);
+      const control = controlOf(
+        report.index,
+        levelOf(report),
+        pairs.map(differenceOf),
+        slice,
+        tests.get(report.session) ?? "wilcoxon",
+      );
       return pairs.length === 0 ? [] : [[report.session, control] as const];
     }),
   );
@@ -261,6 +290,7 @@ function starterSplits(events: readonly LogEvent[], reports: readonly Comparison
 function controlsIn(
   reports: readonly ComparisonReport[],
   splits: ReadonlyMap<string, ReturnType<typeof controlOf>>,
+  tests: ReadonlyMap<string, StepTest>,
 ) {
   return reports.flatMap((each) => {
     const aaControl = asRecord(each.data.noise);
@@ -270,6 +300,7 @@ function controlsIn(
       levelOf(each),
       scoresIn(aaControl),
       measureSliceOf(each.data, aaControl),
+      tests.get(each.session) ?? "wilcoxon",
     );
     const fallback = own.able ? undefined : splits.get(each.session);
     return [fallback?.able === true ? fallback : own];
@@ -333,11 +364,15 @@ function selectionTasksOf(
   return new Set(chose.flatMap((report) => pairsReported(events, report).map(({ task }) => task)));
 }
 
-export function postPromotionOutcome(ahead: readonly number[], level: number): PostPromotionOutcome {
+export function postPromotionOutcome(
+  ahead: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+): PostPromotionOutcome {
   const behind = ahead.map((one) => -one);
-  if (isSignificant(ahead, level)) return "gain";
-  if (isSignificant(behind, level)) return "regression";
-  return isSignificant(ahead.map(Math.abs), level) ? "inconclusive" : "underpowered";
+  if (isSignificant(ahead, level, method)) return "gain";
+  if (isSignificant(behind, level, method)) return "regression";
+  return isSignificant(ahead.map(Math.abs), level, method) ? "inconclusive" : "underpowered";
 }
 
 export function cohortSplitSummary(read: Pick<StarterRead, "cohorts">): string {
@@ -358,7 +393,7 @@ function starterReadsFrom(
   const writerOrder = [...new Set(writers.values())];
   return entries.flatMap(({ epoch, starter }, nth) => {
     if (starter === null) return [];
-    const { report, tally } = starter;
+    const { report, tally, test } = starter;
     const fresh = asString(report.data.fresh) ?? "";
     const at = levelOf(report);
     const prior = entries.slice(0, nth);
@@ -407,14 +442,19 @@ function starterReadsFrom(
         stored: tally,
         confirmed: epoch.confirmed === true,
         level: at,
+        test,
         cohorts: {
           selection: splitOf("selection"),
           "prior-unseen": splitOf("prior-unseen"),
           "post-promotion": splitOf("post-promotion"),
         },
         authors,
-        after: postPromotionOutcome(margins(scored.filter(({ row }) => row.cohort === "post-promotion")), at),
-        unseenTasks: { tally: tallyOf(unseen), outcome: postPromotionOutcome(unseen, at) },
+        after: postPromotionOutcome(
+          margins(scored.filter(({ row }) => row.cohort === "post-promotion")),
+          at,
+          test,
+        ),
+        unseenTasks: { tally: tallyOf(unseen), outcome: postPromotionOutcome(unseen, at, test) },
         levelled: isNumber(report.data.level),
         rows: scored.map(({ row }) => row),
         key: `${epoch.reference}|${fresh}|${scored
@@ -430,9 +470,10 @@ export type ControlReading = ReturnType<typeof controlOf>;
 
 export function climbReportData(events: readonly LogEvent[]) {
   const reports = lastReports(events);
-  const splits = starterSplits(events, reports);
-  const controls = controlsIn(reports, splits.bySession);
-  const entries = epochsWithReports(events, reports, controls);
+  const tests = testsBySession(events);
+  const splits = starterSplits(events, reports, tests);
+  const controls = controlsIn(reports, splits.bySession, tests);
+  const entries = epochsWithReports(events, reports, tests, controls);
   const epochs = entries.map(({ epoch }) => epoch);
   const reads = starterReadsFrom(events, entries);
   return { reports, splits, controls, epochs, reads };

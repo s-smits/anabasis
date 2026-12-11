@@ -1,5 +1,7 @@
 import type { ESTree, Fix, Fixer } from "@oxlint/plugins";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
+import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { dirname, join, relative, sep } from "#src/meta/path.ts";
 import config from "../../../.oxlintrc.json" with { type: "json" };
 
@@ -12,7 +14,7 @@ interface CallSite {
   within: readonly Callable[];
 }
 
-const ROOTS = ["/src/", "/tools/", "/vendor/", "/test/", "/starters/", "/packages/", "/.claude/"];
+const ROOTS = ["/src/", "/tools/", "/vendor/", "/test/", "/packages/", "/studies/", "/.claude/"];
 
 const RELATIVE_ONLY = config.rules["anti-slop/prefer-subpath-import"].flatMap((entry) =>
   entry instanceof Object ? entry.relativeOnly : [],
@@ -30,7 +32,7 @@ function repoRelative(filename: string): string {
 
 export function isTestFile(filename: string): boolean {
   const path = repoRelative(filename);
-  return path.startsWith("test/") || path.includes(".test.");
+  return path.startsWith("test/") || /^packages\/[^/]+\/test\//u.test(path) || path.includes(".test.");
 }
 
 export function isOneOf(filename: string, owners: readonly string[]): boolean {
@@ -51,20 +53,18 @@ interface PackageScope {
   readonly aliases: readonly Alias[];
 }
 
-const KEY = /^(#[^*]*)\*$/u;
-const TARGET = /^\.\/([^*]*)\*$/u;
+const KEY = /^(?<part>#[^*]*)\*$/u;
+const TARGET = /^\.\/(?<part>[^*]*)\*$/u;
 const CLIMB = /^(?:\.\.\/){3,}/u;
 const scopes = new Map<string, PackageScope | null>();
 
 function aliasesOf(manifestText: string): Alias[] {
-  const manifest: unknown = JSON.parse(manifestText);
-  if (!(manifest instanceof Object) || !("imports" in manifest) || !(manifest.imports instanceof Object)) {
-    return [];
-  }
-  return Object.entries(manifest.imports)
+  const imports = asRecord(asRecord(capturedJsonParse(manifestText))?.imports);
+  if (imports === null) return [];
+  return Object.entries(imports)
     .flatMap(([key, target]) => {
       const prefix = KEY.exec(key)?.[1];
-      const tree = target instanceof Object ? undefined : TARGET.exec(String(target))?.[1];
+      const tree = isString(target) ? TARGET.exec(target)?.[1] : undefined;
       return prefix === undefined || tree === undefined ? [] : [{ prefix, tree }];
     })
     .toSorted((a, b) => b.tree.length - a.tree.length);
@@ -118,29 +118,37 @@ export function importSpecifier(filename: string, target: string): string {
 }
 
 export function importTracker(module: string, target: string) {
-  let existing: ESTree.ImportDeclaration | null = null;
+  let lastNamed: ESTree.ImportSpecifier | null = null;
   let bound = new Set<string>();
   let first: ESTree.Node | null = null;
 
   return {
     read(program: ESTree.Program): void {
-      existing = null;
+      lastNamed = null;
       bound = new Set();
       first = program.body[0] ?? null;
       for (const statement of program.body) {
-        if (statement.type !== "ImportDeclaration" || !statement.source.value.endsWith(module)) continue;
-        existing = statement;
+        if (
+          statement.type !== "ImportDeclaration" ||
+          statement.importKind === "type" ||
+          (statement.source.value !== module && !statement.source.value.endsWith(`/${module}`))
+        ) {
+          continue;
+        }
         for (const spec of statement.specifiers) {
-          if (spec.type === "ImportSpecifier") bound.add(spec.local.name);
+          if (spec.type === "ImportSpecifier") {
+            lastNamed = spec;
+            if (spec.importKind !== "type") bound.add(spec.local.name);
+          }
         }
       }
     },
     fix(fixer: Fixer, names: string | readonly string[], filename: string): Fix | null {
       const missing = [names].flat().filter((name) => !bound.has(name));
       if (missing.length === 0) return null;
+      for (const name of missing) bound.add(name);
       const list = missing.join(", ");
-      const last = existing?.specifiers.at(-1);
-      if (last !== undefined) return fixer.insertTextAfter(last, `, ${list}`);
+      if (lastNamed !== null) return fixer.insertTextAfter(lastNamed, `, ${list}`);
       if (first === null) return null;
       return fixer.insertTextBefore(
         first,
@@ -214,7 +222,7 @@ export function calleeName(call: ESTree.CallExpression): string | null {
 
 export function argumentOf(value: ESTree.Node): { call: ESTree.CallExpression; index: number } | null {
   let at: ESTree.Node = value;
-  for (let parent = at.parent; parent !== null; parent = at.parent) {
+  for (let { parent } = at; parent !== null; parent = at.parent) {
     const through =
       (parent.type === "ConditionalExpression" && parent.test !== at) || parent.type === "LogicalExpression";
     if (!through) break;
@@ -284,7 +292,7 @@ export function forwardingTracker() {
 
 const wordsOf = (name: string): string[] =>
   name
-    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replaceAll(/(?<part>[a-z0-9])(?<part2>[A-Z])/gu, "$1 $2")
     .replaceAll("_", " ")
     .toLowerCase()
     .split(" ")

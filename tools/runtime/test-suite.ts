@@ -40,7 +40,7 @@ const OPERAND_FLAGS = new Set([
 const IDLE_WALL_SECONDS = 180;
 const AGENT_MARKERS = new Set(["CLAUDECODE", "AGENT", "REPL_ID", "GITHUB_ACTIONS"]);
 const GRACE_MS = 15_000;
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
 export const PER_TEST_WALL_MS = 60_000;
 
@@ -71,13 +71,13 @@ const fileIdentity = (path: string): string => (existsSync(path) ? realpathSync(
 function hostLoad(): number {
   const pinned = Bun.env.ANA_TEST_HOST_LOAD;
   if (pinned === undefined) return loadavg()[0] ?? 0;
-  if (!/^\d+(?:\.\d+)?$/.test(pinned)) throw new Error("ANA_TEST_HOST_LOAD must be a non-negative number");
+  if (!/^\d+(?:\.\d+)?$/u.test(pinned)) throw new Error("ANA_TEST_HOST_LOAD must be a non-negative number");
   return Number(pinned);
 }
 
 function workerCount(override: string | undefined): number {
   if (override !== undefined) {
-    if (!/^[1-9]\d*$/.test(override)) throw new Error("ANA_TEST_WORKERS must be a positive integer");
+    if (!/^[1-9]\d*$/u.test(override)) throw new Error("ANA_TEST_WORKERS must be a positive integer");
     return Number(override);
   }
   const cores = availableParallelism();
@@ -110,7 +110,7 @@ function scanRequest(requested: readonly string[]) {
       operand = true;
       continue;
     }
-    if (argument.startsWith("-") || !argument.includes("/") || /[*?[\]{}()|\\^$+]/.test(argument)) continue;
+    if (argument.startsWith("-") || !argument.includes("/") || /[*?[\]{}()|\\^$+]/u.test(argument)) continue;
     if (
       TEST_FILE.test(argument) ||
       statSync(resolve(cwd, argument), { throwIfNoEntry: false })?.isDirectory() === true
@@ -150,7 +150,7 @@ async function describeTree(pid: number): Promise<number[]> {
   const rows = (await new Response(ps.stdout).text())
     .trim()
     .split("\n")
-    .map((line) => line.trim().split(/\s+/));
+    .map((line) => line.trim().split(/\s+/u));
   const parentOf = new Map(rows.map(([child, parent]) => [Number(child), Number(parent)]));
   const descendants = new Set<number>();
   for (let grew = true; grew; ) {
@@ -190,7 +190,7 @@ async function killStrays(pids: number[]): Promise<void> {
 
 function endNaming(roots: readonly string[]): void {
   for (const row of decodeOutput(runSync(["ps", "-axo", "pid=,args="]).stdout).split("\n")) {
-    const [, pid = "", args = ""] = /^\s*(\d+)\s+(.*)$/.exec(row) ?? [];
+    const [, pid = "", args = ""] = /^\s*(?<pid>\d+)\s+(?<args>.*)$/u.exec(row) ?? [];
     if (Number(pid) === runtimeProcess.pid || !roots.some((root) => args.includes(root))) continue;
     try {
       runtimeProcess.kill(Number(pid), "SIGKILL");
@@ -242,8 +242,8 @@ function outputReader(cwd: string) {
         cwd,
         p
           .trim()
-          .replace(/:$/, "")
-          .replace(/ \(\d+s\)$/, "")
+          .replace(/:$/u, "")
+          .replace(/ \(\d+s\)$/u, "")
           .replaceAll("\\", "/"),
       ),
     );
@@ -253,26 +253,26 @@ function outputReader(cwd: string) {
       list = "running";
       return;
     }
-    if (/^\d+ file\(s\) had not started:$/.test(line)) {
+    if (/^\d+ file\(s\) had not started:$/u.test(line)) {
       list = "not-started";
       return;
     }
-    if (list !== null && /^ {2}\S/.test(line)) {
+    if (list !== null && /^ {2}\S/u.test(line)) {
       (list === "running" ? run.interrupted : run.incomplete).add(norm(line));
       return;
     }
     list = null;
-    const ended = /^✗ (.+?) \((worker crashed|aborted:|no live workers)/.exec(line);
+    const ended = /^✗ (?<rest>.+?) \((?<kind>worker crashed|aborted:|no live workers)/u.exec(line);
     if (ended !== null) {
       (ended[2] === "worker crashed" ? run.interrupted : run.incomplete).add(norm(ended[1] ?? ""));
       return;
     }
-    if (/^\S+\.(?:test|spec)\.[cm]?[jt]sx?:$/.test(line)) {
+    if (/^\S+\.(?:test|spec)\.[cm]?[jt]sx?:$/u.test(line)) {
       run.inFlight = fileIdentity(resolve(cwd, line.slice(0, -1)));
       return;
     }
-    if (run.inFlight === null || !/^\((?:pass|fail|skip|todo)\) /.test(line)) {
-      if (line.startsWith("# Unhandled error")) run.errors++;
+    if (run.inFlight === null || !/^\((?:pass|fail|skip|todo)\) /u.test(line)) {
+      if (line.startsWith("# Unhandled error")) run.errors += 1;
       return;
     }
     run.reported.add(run.inFlight);
@@ -358,13 +358,14 @@ async function main(): Promise<number> {
   claim(temporaryRoot);
   const roots = [temporaryRoot, realpathSync(temporaryRoot)];
   const requested = Bun.argv.slice(2);
+  const onSignal = (signal: NodeJS.Signals) => () => {
+    if (active !== null) killProcessGroup(active, signal);
+    endNaming(roots);
+    const exit = () => runtimeProcess.exit(130);
+    releaseRoot(temporaryRoot).then(exit, exit);
+  };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    runtimeProcess.once(signal, () => {
-      if (active !== null) killProcessGroup(active, signal);
-      endNaming(roots);
-      const exit = () => runtimeProcess.exit(130);
-      releaseRoot(temporaryRoot).then(exit, exit);
-    });
+    runtimeProcess.once(signal, onSignal(signal));
   }
   const relative = (files: Iterable<string>) =>
     [...files]

@@ -1,24 +1,28 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
+import type { ReactNode } from "react";
 import { plural, tallyText } from "../../../../src/meta/text.ts";
 import { ExamSide } from "../components/exam-side.tsx";
 import { Section } from "../components/layout.tsx";
 import { Badge, Button, Card, Disclosure, HashValue } from "../components/primitives.tsx";
-import { type Column, Table } from "../components/table.tsx";
+import { Table } from "../components/table.tsx";
+import type { Column } from "../components/table.tsx";
 import { Trace } from "../components/trace.tsx";
-import { detailsOf, type Live, useMove, useSolve } from "../live.ts";
-import {
-  type CampaignReading,
-  type ComparisonBar,
-  type ComparisonDetail,
-  type MoveDetail,
-  type Outcome,
-  type ScoredTask,
-  type Sensitivity,
-  type SessionDetail,
-  shortHash,
-  type SolveRow,
+import { detailsOf, useMove, useSolve } from "../live.ts";
+import type { Live } from "../live.ts";
+import { shortHash } from "../models.ts";
+import type {
+  CampaignReading,
+  ComparisonBar,
+  ComparisonDetail,
+  MoveDetail,
+  Outcome,
+  ScoredTask,
+  Sensitivity,
+  SessionDetail,
+  SolveRow,
 } from "../models.ts";
-import { type Navigation, type PaneProps, useKept } from "../route.ts";
+import { useKept } from "../route.ts";
+import type { Navigation, PaneProps } from "../route.ts";
 import { useWaited } from "../waited.ts";
 import { carriedText, leftOutText, pText } from "./campaign-data.ts";
 import { AnswerIssues, DetailHead, endingOf, enter, harnessLabel, Pending, useDrill } from "./drill.tsx";
@@ -26,7 +30,7 @@ import { duration, money, percent, time } from "./format.ts";
 import { HarnessFiles } from "./inspector.tsx";
 import { kindOf, MovesList, standingOf } from "./moves-list.tsx";
 import { OUTCOMES } from "./outcome.ts";
-import { RulingsCell, rulingLabel, SolveTable } from "./solve-rows.tsx";
+import { rulingLabel, RulingsCell, SolveTable } from "./solve-rows.tsx";
 import { SolveAnswerView } from "./solve.tsx";
 
 type Level = 0 | 1 | 2;
@@ -565,7 +569,7 @@ function MoveView({
   return <ComparisonDetailView detail={live.data} reading={reading} navigation={navigation} />;
 }
 
-export function MovesPane({ reading, navigation }: PaneProps) {
+export function MovesPane({ reading, navigation }: PaneProps): React.JSX.Element {
   const { move, solve } = navigation.route;
   const of = detailsOf(reading);
   const moveLive = useMove(of, move);

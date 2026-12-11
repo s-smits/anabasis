@@ -84,7 +84,7 @@ describe("the command", () => {
       expect(blind.stdout).not.toContain(result);
     }
     // SAFETY: `--json` prints `{ log, states, versions }`, each version a `Version` (`main`).
-    const versions = (JSON.parse(json.stdout) as { versions: Version[] }).versions;
+    const { versions } = JSON.parse(json.stdout) as { versions: Version[] };
     expect(
       versions.flatMap(({ roles, sessions, compared, promoted }) => [
         ...roles,

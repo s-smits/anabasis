@@ -211,11 +211,11 @@ describe("the pairs a comparison reads from its log", () => {
     ];
     const sides = { old: "old", fresh: "new", setting: SETTING, comparison: COMPARISON };
     for (const [events, version, against, reason] of [
-      [[...held, event("task.state", { version: "v1", state: "released" })], "v1", sides, /v1 is released/],
-      [[...held, event("task.state", { version: "v1", state: "refused" })], "v1", sides, /v1 is refused/],
-      [[event("task.proposed", { version: "v2" })], "v2", sides, /v2 has not passed its gate/],
-      [held, "v9", sides, /v9 is not proposed/],
-      [held, "v1", { ...sides, fresh: "old" }, /both sides are old/],
+      [[...held, event("task.state", { version: "v1", state: "released" })], "v1", sides, /v1 is released/u],
+      [[...held, event("task.state", { version: "v1", state: "refused" })], "v1", sides, /v1 is refused/u],
+      [[event("task.proposed", { version: "v2" })], "v2", sides, /v2 has not passed its gate/u],
+      [held, "v9", sides, /v9 is not proposed/u],
+      [held, "v1", { ...sides, fresh: "old" }, /both sides are old/u],
     ] as const) {
       expect(() => pairsOf(events, [version], against, 1)).toThrow(reason);
     }
@@ -375,7 +375,8 @@ describe("report folds over ladder reports, checkpoints, references and release 
     const run = (session: string, task: string, harness: string, outcome: "pass" | "fail") => {
       const condition = conditionOf(task, harness);
       const cid = conditionId(condition);
-      const solve = `rs-${String(++seq)}`;
+      seq += 1;
+      const solve = `rs-${String(seq)}`;
       return [
         event("condition.recorded", { id: cid, condition: requireJsonValue(condition) }),
         event("solve.started", { solve, condition: cid, comparison: session }),

@@ -1,15 +1,9 @@
 import { withheldWords } from "../components/exam-side.tsx";
 import { Badge } from "../components/primitives.tsx";
-import { type Column as TableColumn, Table } from "../components/table.tsx";
-import {
-  type CampaignReading,
-  type SolveRow,
-  isRejection,
-  shortHash,
-  type Tier,
-  type Tone,
-  type Withheld,
-} from "../models.ts";
+import { Table } from "../components/table.tsx";
+import type { Column as TableColumn } from "../components/table.tsx";
+import { isRejection, shortHash } from "../models.ts";
+import type { CampaignReading, SolveRow, Tier, Tone, Withheld } from "../models.ts";
 import { EndingBadge, endingOf, harnessLabel, sideLabel } from "./drill.tsx";
 import { money, seconds } from "./format.ts";
 import type { Ruling } from "../../../../src/audit/auditor.ts";
@@ -27,7 +21,7 @@ const RULINGS = {
   unclear: { label: "unclear", tone: "neutral" },
 } as const satisfies Record<Ruling, { readonly label: string; readonly tone: Tone }>;
 
-export function RulingBadge({ ruling }: { ruling: Ruling }) {
+export function RulingBadge({ ruling }: { ruling: Ruling }): React.JSX.Element {
   return <Badge tone={RULINGS[ruling].tone}>{RULINGS[ruling].label}</Badge>;
 }
 
@@ -60,7 +54,7 @@ export function RulingsCell({
   rows: readonly SolveRow[];
   tier: Tier;
   withheld: Withheld;
-}) {
+}): React.JSX.Element {
   const rejected = rows.filter(isRejection);
   if (rejected.length === 0) return <span className="ana-faint">no rejection</span>;
   if (tier === "default" || withheld !== null) {
@@ -88,7 +82,7 @@ export function SolveTable({
   tier: Tier;
   show: readonly Column[];
   onOpen: (id: string) => void;
-}) {
+}): React.JSX.Element {
   const task = (row: SolveRow) => row.taskId ?? shortHash(row.task, 8);
   const comparison = (row: SolveRow) => row.comparison ?? "practice";
   const columns: readonly (TableColumn<SolveRow> & { readonly part?: Column })[] = [

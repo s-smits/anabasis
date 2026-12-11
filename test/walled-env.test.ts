@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import type { ExecutionEnv, Result, FileError } from "@earendil-works/pi-durable/env";
+import type { ExecutionEnv, FileError, Result } from "@earendil-works/pi-durable/env";
 import {
   existsSync,
   mkdirSync,
@@ -13,7 +13,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
+import { sandboxBase, solveDirs } from "../src/tools/command.ts";
+import type { CommandSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
@@ -132,7 +133,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(output.stdout).toContain(join(wall.dirs.home, "work"));
       expect(output.stdout).toContain("literal $(touch escaped)");
       expect(output.stderr).toBe("error");
-      const spillPath = shell.value.spillPath;
+      const { spillPath } = shell.value;
       expect(spillPath).toBeDefined();
       if (spillPath === undefined) throw new Error("Missing spill file");
       expect(value(await env.readTextFile(spillPath, context))).toContain("literal $(touch escaped)");
@@ -153,7 +154,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(shell.ok).toBe(false);
       if (shell.ok) return;
       expect(shell.error.code).toBe("timeout");
-      const spillPath = shell.error.spillPath;
+      const { spillPath } = shell.error;
       if (spillPath === undefined) throw new Error("The timeout lost its spill file");
       expect(value(await env.readTextFile(spillPath, context))).toContain("before the end");
     });

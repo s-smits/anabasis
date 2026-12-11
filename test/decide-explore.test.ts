@@ -2,11 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
-import { campaignState, type Plan } from "../src/campaign/state.ts";
+import { campaignState } from "../src/campaign/state.ts";
+import type { Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import { minSweep } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
-import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
+import { isReferenceChange } from "../src/kernel/log.ts";
+import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
   activePromotionAt,
   comparedAs,
@@ -18,7 +20,8 @@ import {
   releaseOrder,
 } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tallied } from "./helpers/tally.ts";
 
@@ -126,12 +129,14 @@ function compared(
   ]);
 }
 
+const READ = event("checker.read", { contract: "c", checks: "k", faults: [] });
+
 function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan): LogEvent[][] {
   const id = `s${String(events.length)}`;
   switch (move.move) {
-    case "accept": {
+    case "accept":
       return [[READ], [event("checker.read", { contract: "c", checks: "k", faults: ["check-a: authored"] })]];
-    }
+
     case "examine": {
       const fresh = Array.from({ length: 6 }, (_, at) => `${id}t${String(at)}`);
       const finished = (more: JsonObject) => event("exam.finished", { session: id, refused: [], ...more });
@@ -171,10 +176,10 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
         move.fresh === "starter" ? [CONFIRMED_STARTER, LOW_ROOM_STARTER, ...READINGS] : READINGS;
       return compared(events, move, readings, plan.wanted.level);
     }
-    case "promote": {
+    case "promote":
       return [[event(PROMOTED_EVENT, { harness: move.harness })]];
-    }
-    case "revert": {
+
+    case "revert":
       return [
         [
           event("harness.reverted", {
@@ -183,16 +188,21 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
           }),
         ],
       ];
-    }
-    case "prepare": {
+
+    case "prepare":
       return [[event("task.state", { version: heldVersions(events)[0] ?? "none", state: "released" })]];
-    }
+
     case "draft":
-    case "end": {
+    case "end":
       return [];
-    }
   }
 }
+
+const roomFor = (data: JsonObject) => {
+  const informative = asRecord(asRecord(data.valid)?.informative)?.old;
+  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? minSweep(data.level) : 1;
+  return !isNumber(informative) || informative >= floor;
+};
 
 const reportsOf = (events: readonly LogEvent[]) =>
   events.flatMap(({ kind, data }, at) =>
@@ -200,11 +210,6 @@ const reportsOf = (events: readonly LogEvent[]) =>
       ? [{ at, old: data.old, fresh: data.fresh, reading: data.reading, room: roomFor(data) }]
       : [],
   );
-const roomFor = (data: JsonObject) => {
-  const informative = asRecord(asRecord(data.valid)?.informative)?.old;
-  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? minSweep(data.level) : 1;
-  return !isNumber(informative) || informative >= floor;
-};
 
 function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledAction): string | null {
   const reference = referenceOf(events) ?? STARTER;
@@ -302,7 +307,6 @@ function explore(start: readonly LogEvent[], plan: Plan, depth: number): State[]
   return seen;
 }
 
-const READ = event("checker.read", { contract: "c", checks: "k", faults: [] });
 const OPENED = [READ, ...Array.from({ length: 8 }, (_, at) => `v${String(at)}`).flatMap(heldOut)];
 const built = (harness: string) =>
   event("build.finished", { session: `b-${harness}`, harness, changed: true, ended: "finished" });
@@ -497,7 +501,7 @@ describe("the decision table, searched", () => {
 
   it("wakes Examiner after a promotion until an exam since it ran, and while too few tasks were written for the owed re-test", () => {
     const tasks = Array.from({ length: 12 }, (_, index) => `w-${String(index + 1)}`);
-    const setting = cond("w-1", STARTER).setting;
+    const { setting } = cond("w-1", STARTER);
     const promoted: LogEvent[] = [
       READ,
       ...tasks.flatMap(heldOut),
@@ -718,7 +722,7 @@ describe("the decision table, searched", () => {
     expect(stopRule(sticky)).toMatchObject({ sinceStep: 1 });
   });
 
-  const cond = (task: string, harness: string) => {
+  function cond(task: string, harness: string) {
     const condition = {
       contract: "c",
       harness,
@@ -737,7 +741,7 @@ describe("the decision table, searched", () => {
     };
     const id = conditionId(condition);
     return { id, setting: settingId(condition), recorded: event("condition.recorded", { id, condition }) };
-  };
+  }
 
   it("keeps prior-epoch tasks out of the frontier and releaseOrder's failed half, and caps small batches at half", () => {
     const solve = (id: string, condition: string, comparison: string, outcome: "pass" | "fail") => [
@@ -770,7 +774,7 @@ describe("the decision table, searched", () => {
         ...solve(`g2-f-${String(index)}`, cFresh.id, "g-2", "fail"),
       ];
     });
-    const setting = cond("old-1", "h1").setting;
+    const { setting } = cond("old-1", "h1");
     const crossEpoch: LogEvent[] = [
       ...priorTasks.flatMap(heldOut),
       ...g1Solves,
@@ -915,7 +919,7 @@ describe("the decision table, searched", () => {
       event("task.proposed", { version, taskId: version, ...keyIfDefined("family", family) }),
       event("task.gate", { version, gate: 1, outcome: "passed" }),
     ];
-    const setting = cond("f-1", STARTER).setting;
+    const { setting } = cond("f-1", STARTER);
     const failing = (tasks: readonly string[]): LogEvent[] => [
       ...tasks.flatMap((task) => {
         const cOld = cond(task, STARTER);

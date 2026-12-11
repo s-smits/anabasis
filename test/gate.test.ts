@@ -17,7 +17,8 @@ import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
-import { append, type LogEvent } from "../src/kernel/log.ts";
+import { append } from "../src/kernel/log.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 
@@ -405,7 +406,7 @@ describe.concurrent("proveCommits", () => {
         ANA_GATE_PULSE_SECONDS: "1",
       });
       expect(result.status).toBe(0);
-      const named = /Log: (\/\S+\.log)/u.exec(result.stderr)?.[1] ?? "";
+      const named = /Log: (?<part>\/\S+\.log)/u.exec(result.stderr)?.[1] ?? "";
       expect(readFileSync(named, "utf8")).toContain("(pass) two");
       expect(result.stderr).toContain(
         `prove: ${short(source)} still running after 0 min: 2 tests passed, 1 failed`,
@@ -429,7 +430,13 @@ describe.concurrent("one landing of a clone at a time", () => {
     const mine = String(runtimeProcess.pid);
     symlinkSync(recordOf(runtimeProcess.pid), lock);
     const said: string[] = [];
-    const held = holdAlone(clone, (line) => said.push(line), 20);
+    const held = holdAlone(
+      clone,
+      (line) => {
+        said.push(line);
+      },
+      20,
+    );
     const early = await Promise.race([held.then(() => "held"), Bun.sleep(200).then(() => "waiting")]);
     expect(early).toBe("waiting");
     expect(said).toEqual([`another land (pid ${mine}) is running in this clone; waiting for it to end`]);
@@ -466,10 +473,17 @@ describe.concurrent("one landing of a clone at a time", () => {
 
     const { clone, lock, holder } = held();
     const said: string[] = [];
-    const release = await holdAlone(clone, (line) => said.push(line), 20, {
-      note: "#6 sanitizing",
-      over,
-    });
+    const release = await holdAlone(
+      clone,
+      (line) => {
+        said.push(line);
+      },
+      20,
+      {
+        note: "#6 sanitizing",
+        over,
+      },
+    );
     await holder.exited;
     expect(holder.signalCode).toBe("SIGTERM");
     expect(said.join("\n")).toContain(`pid ${String(holder.pid)}, #5 sanitizing`);
@@ -528,7 +542,9 @@ describe.concurrent("one landing of a clone at a time", () => {
     const said: string[] = [];
     const proofs = ["a", "b", "c", "d"].map((letter) => ({ commit: letter.repeat(40), pass: null }));
     const pulls = [1, 2, 3].map((number) => ({ number, headRefOid: (number === 3 ? "d" : "b").repeat(40) }));
-    const say = sayingPulls(proofs, pulls, (line) => said.push(line));
+    const say = sayingPulls(proofs, pulls, (line) => {
+      said.push(line);
+    });
     say(`1 of 4, ${"a".repeat(9)}: documentation only.`);
     say(`${"c".repeat(9)} still running after 1 min`);
     say(`4 of 4, ${"d".repeat(9)}: passed.`);
@@ -779,13 +795,13 @@ describe("dual-family release proof gate", () => {
       });
 
       const hostile: readonly [string, Parameters<typeof writeProofRun>[1], RegExp][] = [
-        ["seeded", { family: "claude", seeded: true }, /seeded run/],
-        ["dirty", { family: "claude", dirty: true }, /uncommitted changes/],
-        ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/],
-        ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/],
-        ["aa", { family: "claude", aaFalse: true }, /A\/A false step/],
-        ["reverted", { family: "claude", reverted: true }, /revert/],
-        ["unadmitted", { family: "claude", unadmittedCheck: true }, /unadmitted instrument/],
+        ["seeded", { family: "claude", seeded: true }, /seeded run/u],
+        ["dirty", { family: "claude", dirty: true }, /uncommitted changes/u],
+        ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/u],
+        ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/u],
+        ["aa", { family: "claude", aaFalse: true }, /A\/A false step/u],
+        ["reverted", { family: "claude", reverted: true }, /revert/u],
+        ["unadmitted", { family: "claude", unadmittedCheck: true }, /unadmitted instrument/u],
       ];
       for (const [name, opts, pattern] of hostile) {
         const bad = writeProofRun(join(root, name), opts);

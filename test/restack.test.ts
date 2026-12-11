@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import type { Pull } from "#tools/runtime/pulls.ts";
-import { type FormerHead, restacked, Unreplayable } from "#tools/runtime/restack.ts";
+import { restacked, Unreplayable } from "#tools/runtime/restack.ts";
+import type { FormerHead } from "#tools/runtime/restack.ts";
 
 const co = mkdtempSync(join(tmpdir(), "ana-restack-"));
 afterAll(() => rmSync(co, { recursive: true, force: true }));

@@ -75,11 +75,11 @@ describe("the notes a campaign keeps", () => {
     const block = builderMemoryBlock(root, ["b-1"]);
     expect(block.length).toBeLessThanOrEqual(MEMORY_LIMIT);
     expect(block).toEndWith(`--- b-1 ---\n${readFileSync(join(root, "b-1", MEMORY_FILE), "utf8").trim()}`);
-    const counts = [...block.matchAll(/\n\[(\d+) characters cut here\]\n/g)].map(([, count]) =>
+    const counts = [...block.matchAll(/\n\[(?<num>\d+) characters cut here\]\n/gu)].map(([, count]) =>
       Number(count),
     );
     const shown = block.slice(block.indexOf("--- b-1 ---\n") + "--- b-1 ---\n".length);
-    expect(counts).toEqual([note.length - shown.replace(/\n\[\d+ characters cut here\]\n/, "").length]);
+    expect(counts).toEqual([note.length - shown.replace(/\n\[\d+ characters cut here\]\n/u, "").length]);
   });
 
   it("reads MEMORY.md alone, from a kept folder or a home holding other notes", () => {

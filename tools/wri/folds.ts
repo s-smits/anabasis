@@ -1,24 +1,23 @@
 import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
-import { type Condition, conditionsOf } from "#src/kernel/condition.ts";
-import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { type Paired, testOf, unsolved as noneAnswered } from "#src/kernel/compare.ts";
-import { lastReports, poolOf, pairsReported, referenceOf } from "#src/kernel/reports.ts";
-import { type Traced, tracesIn } from "#src/kernel/trace.ts";
+import { conditionsOf } from "#src/kernel/condition.ts";
+import type { Condition } from "#src/kernel/condition.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { unsolved as noneAnswered, testOf } from "#src/kernel/compare.ts";
+import type { Paired } from "#src/kernel/compare.ts";
+import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
+import { tracesIn } from "#src/kernel/trace.ts";
+import type { Traced } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import {
-  examinerSessions,
-  type Judged,
-  practiceRan,
-  solvesIn,
-  effectiveRulings,
-  verdictsOf,
-} from "#src/kernel/solves.ts";
+import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import type { Judged } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
-import { CHECK_DEFECT, REPORTED, STARTED as COMPARISON_STARTED } from "#src/campaign/comparison.ts";
+import { CHECK_DEFECT, STARTED as COMPARISON_STARTED, REPORTED } from "#src/campaign/comparison.ts";
 import type { CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
@@ -317,7 +316,7 @@ function solvesOf(
       const cond = conditions.get(named);
       const [minute] = items(start.load);
       const limits = asRecord(start.limits);
-      const modelTurns = isNumber(limits?.modelTurns) ? limits.modelTurns : null;
+      const modelTurns = asNumber(limits?.modelTurns);
       return [
         id,
         {
@@ -327,14 +326,14 @@ function solvesOf(
           harness: cond?.harness ?? "",
           condition: named,
           side: cond?.side ?? "",
-          comparison: isString(start.comparison) ? start.comparison : null,
+          comparison: asString(start.comparison),
           wallSeconds: count(limits?.wallSeconds),
           modelTurns,
-          load: isNumber(minute) ? minute : null,
-          cores: isNumber(start.cores) ? start.cores : null,
+          load: asNumber(minute),
+          cores: asNumber(start.cores),
           outcome: end === null ? null : text(ending?.outcome),
-          kind: isString(ending?.kind) ? ending.kind : null,
-          cancelledBy: isString(ending?.cancelledBy) ? ending.cancelledBy : null,
+          kind: asString(ending?.kind),
+          cancelledBy: asString(ending?.cancelledBy),
           seconds: count(end?.seconds),
           calls: [],
           programs: [],
@@ -343,9 +342,9 @@ function solvesOf(
           model: cond?.model ?? "",
           served: strings(end?.responseModels),
           task: text(start.task),
-          turns: isNumber(end?.turns) ? end.turns : null,
-          prompts: isNumber(end?.prompts) ? end.prompts : null,
-          billed: isNumber(end?.billed) ? end.billed : null,
+          turns: asNumber(end?.turns),
+          prompts: asNumber(end?.prompts),
+          billed: asNumber(end?.billed),
           role:
             placeIn(begun.get(start.comparison), cond?.harness) ??
             (tries.has(start.comparison) ? "try" : null),

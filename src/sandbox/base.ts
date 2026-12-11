@@ -1,18 +1,10 @@
 import { hashJsonBytes } from "../meta/json-runtime.ts";
 import { tmpdir } from "../meta/os.ts";
 import { runtimeProcess } from "../meta/process.ts";
-import {
-  LINUX_BWRAP_ID,
-  type LinuxBwrapRuntime,
-  linuxBwrapSupport,
-  nodeRuntimeReadRoots,
-} from "./linux-bwrap.ts";
-import {
-  covers,
-  DARWIN_SEATBELT_ID,
-  type DarwinSeatbeltRuntime,
-  darwinSeatbeltSupport,
-} from "./darwin-seatbelt.ts";
+import { LINUX_BWRAP_ID, linuxBwrapSupport, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
+import type { LinuxBwrapRuntime } from "./linux-bwrap.ts";
+import { covers, DARWIN_SEATBELT_ID, darwinSeatbeltSupport } from "./darwin-seatbelt.ts";
+import type { DarwinSeatbeltRuntime } from "./darwin-seatbelt.ts";
 import { canonicalRoots, closedHome, userTempRules } from "./policy.ts";
 
 export type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;

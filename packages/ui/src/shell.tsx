@@ -1,11 +1,13 @@
-import { type ComponentType, memo, useState } from "react";
+import { memo, useState } from "react";
+import type { ComponentType } from "react";
 import { AnabasisMark } from "./components/brand.tsx";
 import { Callout, IssueCallout } from "./components/layout.tsx";
 import { Badge, NoSignal } from "./components/primitives.tsx";
 import { ProjectSidebar } from "./components/project-sidebar.tsx";
 import type { Live } from "./live.ts";
 import type { CampaignList, CampaignReading, Issue } from "./models.ts";
-import { kept, type Navigation, type Pane, type PaneProps, type Route, useKept } from "./route.ts";
+import { kept, useKept } from "./route.ts";
+import type { Navigation, Pane, PaneProps, Route } from "./route.ts";
 import { respelled, SpelledAddress } from "./spelling.ts";
 import { CampaignPane } from "./views/campaign.tsx";
 import { Inspector } from "./views/inspector.tsx";
@@ -147,7 +149,7 @@ export function Shell({
   navigation: Navigation;
   campaigns: Live<CampaignList>;
   reading: Live<CampaignReading>;
-}) {
+}): React.JSX.Element {
   const [collapsed, setCollapsed] = useKept("sidebar.collapsed", false, "every-view");
   const { route, push } = navigation;
   const selection = selectionOf(campaigns.data, route);

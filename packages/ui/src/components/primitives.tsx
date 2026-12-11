@@ -1,5 +1,7 @@
-import { type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, useRef, useState } from "react";
-import { shortHash, type Tone } from "../models.ts";
+import { useRef, useState } from "react";
+import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
+import { shortHash } from "../models.ts";
+import type { Tone } from "../models.ts";
 import { hasText } from "../../../../src/meta/text.ts";
 
 const COPIED_MS = 1400;
@@ -9,7 +11,7 @@ export function Badge({
   children,
   className = "",
   ...props
-}: HTMLAttributes<HTMLSpanElement> & { tone?: Tone }) {
+}: HTMLAttributes<HTMLSpanElement> & { tone?: Tone }): React.JSX.Element {
   return (
     <span className={`ana-badge ana-badge--${tone} ${className}`} {...props}>
       {children}
@@ -17,11 +19,21 @@ export function Badge({
   );
 }
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function Card({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}): React.JSX.Element {
   return <div className={`ana-card ${className}`}>{children}</div>;
 }
 
-export function Button({ children, className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function Button({
+  children,
+  className = "",
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement>): React.JSX.Element {
   return (
     <button type="button" className={`ana-button ${className}`} {...props}>
       {children}
@@ -29,7 +41,7 @@ export function Button({ children, className = "", ...props }: ButtonHTMLAttribu
   );
 }
 
-export function Code({ children }: { children: ReactNode }) {
+export function Code({ children }: { children: ReactNode }): React.JSX.Element {
   return <code className="ana-code">{children}</code>;
 }
 
@@ -41,7 +53,7 @@ export function HashValue({
   value: string | null | undefined;
   length?: number;
   absent?: string;
-}) {
+}): React.JSX.Element {
   const [state, setState] = useState<"idle" | "copied" | "revealed">("idle");
   // A second copy within the "copied" time restarts it.
   const shown = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -85,7 +97,7 @@ export function NoSignal({
   title: string;
   children: ReactNode;
   tone?: Tone;
-}) {
+}): React.JSX.Element {
   return (
     <div className={`ana-nosignal ana-nosignal--${tone}`}>
       <span aria-hidden className="ana-nosignal-rule" />
@@ -103,7 +115,7 @@ export function Disclosure({
   title: string;
   children: ReactNode;
   defaultOpen?: boolean;
-}) {
+}): React.JSX.Element {
   return (
     <details className="ana-disclosure" {...(defaultOpen ? { open: true } : {})}>
       <summary>

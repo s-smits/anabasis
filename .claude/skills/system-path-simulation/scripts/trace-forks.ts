@@ -1,21 +1,12 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
-import {
-  CLAUDE_SESSIONS_DIR,
-  type ParsedTranscript,
-  transcriptTurns,
-} from "#src/agent/backends/claude-transcript.ts";
+import { CLAUDE_SESSIONS_DIR, transcriptTurns } from "#src/agent/backends/claude-transcript.ts";
+import type { ParsedTranscript } from "#src/agent/backends/claude-transcript.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { LOG_FILE, read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
-import {
-  type Call,
-  callsOf,
-  TRACE_ROLES,
-  type TraceRole,
-  traceOf,
-  tracesIn,
-  type Turn,
-} from "#src/kernel/trace.ts";
+import { callsOf, TRACE_ROLES, traceOf, tracesIn } from "#src/kernel/trace.ts";
+import type { Call, TraceRole, Turn } from "#src/kernel/trace.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
@@ -152,7 +143,7 @@ export function forkCatalog(
   for (const seat of seatFilter === "all" ? FORK_SEATS : [seatFilter]) {
     for (const event of events) {
       if (event.kind !== `${seat}.started` || !isString(event.data.session)) continue;
-      const session = event.data.session;
+      const { session } = event.data;
       const root = asString(event.data.conversation) ?? session;
       const trace = traceOf(events, seat, session);
       const errors = trace.calls.filter(({ isError }) => isError).length;

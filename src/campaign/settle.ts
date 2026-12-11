@@ -1,17 +1,16 @@
-import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { append, eventsOf, read } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { ranUnder } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { asRecord } from "../meta/json-shape.ts";
 import type { PassLabel } from "../audit/agreement.ts";
 import type { Ruling } from "../audit/auditor.ts";
 import {
+  CHECK_DEFECT,
   compared,
   coverageOf,
-  CHECK_DEFECT,
-  type Fixed,
   fixedIn,
   passesIn,
-  type Report,
   REPORTED,
   reported,
   startOf,
@@ -19,6 +18,7 @@ import {
   UNSETTLED,
   wrongAsFailed,
 } from "./comparison.ts";
+import type { Fixed, Report } from "./comparison.ts";
 import { dispute } from "./round.ts";
 
 function restopped(

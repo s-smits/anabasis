@@ -16,24 +16,15 @@ import { homedir, tmpdir } from "../src/meta/os.ts";
 import { containsPath } from "../src/meta/path-containment.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import {
-  type CommandSandbox,
-  makeSolveDirs,
-  probeSandbox,
-  runSandboxed,
-  solveDirs,
-  sandboxBase,
-} from "../src/tools/command.ts";
+import { makeSolveDirs, probeSandbox, runSandboxed, sandboxBase, solveDirs } from "../src/tools/command.ts";
+import type { CommandSandbox } from "../src/tools/command.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 import { LINUX_BWRAP_ID } from "../src/sandbox/linux-bwrap.ts";
 import { commandIsolationPolicy, isolatedArgv } from "../src/sandbox/isolation.ts";
 import { userTempRules } from "../src/sandbox/policy.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
-import {
-  HOST_SOLVE_ISOLATION_PROFILE_ID,
-  type SolveIsolationPolicy,
-  solveIsolationPolicy,
-} from "../src/sandbox/base.ts";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID, solveIsolationPolicy } from "../src/sandbox/base.ts";
+import type { SolveIsolationPolicy } from "../src/sandbox/base.ts";
 import { CLOSED } from "./helpers/wall.ts";
 
 const onDarwin = runtimeProcess.platform === "darwin";
@@ -60,7 +51,8 @@ async function inSeat(
   ) => Promise<void>,
   readAllowRoots: readonly string[] = [],
 ) {
-  const dirs = solveDirs(`sandbox-${String(runtimeProcess.pid)}-${String(Date.now())}-${String(seats++)}`);
+  const dirs = solveDirs(`sandbox-${String(runtimeProcess.pid)}-${String(Date.now())}-${String(seats)}`);
+  seats += 1;
   const release = await claimRoot(dirs.root);
   try {
     makeSolveDirs(dirs);
@@ -318,7 +310,7 @@ describe("the rename guard", () => {
       expect(output).toStartWith("started\n");
       if (onDarwin) {
         expect(output.split("\n")).toContain("parent");
-        expect(output).toMatch(/^mv: .*Operation not permitted$/m);
+        expect(output).toMatch(/^mv: .*Operation not permitted$/mu);
       }
       expect(output).not.toContain("RENAMED-CANARY");
       expect(existsSync(join(repoRoot, "canary.txt"))).toBe(true);
@@ -478,7 +470,7 @@ describe.skipIf(runtimeProcess.platform !== "linux")("the Linux wall's edges", (
 
   it("caps the writable /tmp and /var/tmp in memory", async () => {
     await inSeat(workRepo(), [], async (_wall, run) => {
-      const sizes = (await run("df -B1 --output=size /tmp /var/tmp | tail -n 2")).trim().split(/\s+/);
+      const sizes = (await run("df -B1 --output=size /tmp /var/tmp | tail -n 2")).trim().split(/\s+/u);
       expect(sizes).toEqual([String(4 * 1024 ** 3), String(4 * 1024 ** 3)]);
     });
   }, 60_000);
@@ -500,7 +492,12 @@ describe("explicit readAllowRoots inside tmpdir", () => {
       const res = await runSandboxed(
         { base, dirs, toolTree: null, limits: { shellDefaultSeconds: 30, shellMaxSeconds: 30 } },
         `cat ${join(allowed, "ok.txt")}; cat ${join(sibling, "secret.txt")} 2>/dev/null || echo sibling-denied`,
-        { timeout: 15, onData: (b) => chunks.push(b.toString()) },
+        {
+          timeout: 15,
+          onData: (b) => {
+            chunks.push(b.toString());
+          },
+        },
       );
       expect(res.exitCode).toBe(0);
       expect(chunks.join("").trim().split("\n")).toEqual(["ALLOWED_OK", "sibling-denied"]);

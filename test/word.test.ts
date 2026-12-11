@@ -11,10 +11,10 @@ import {
   isAblationPaused,
   PAUSE,
   PAUSE_STOP_WINDOW_MS,
+  paused,
   pausePointReached,
   pauseSince,
   pauseWaitMs,
-  paused,
   pendingSignals,
   unpromotedStep,
 } from "../src/campaign/signal.ts";

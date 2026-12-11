@@ -1,5 +1,7 @@
-import { GAP_FLOOR, gapBasis, type ObjectiveRule } from "../kernel/compare.ts";
-import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
+import { GAP_FLOOR, gapBasis } from "../kernel/compare.ts";
+import type { ObjectiveRule } from "../kernel/compare.ts";
+import { hasJudge, objectiveLine } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { plural } from "../meta/text.ts";
@@ -7,7 +9,8 @@ import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import type { Campaign, CampaignStep, PracticeFail } from "../campaign/summary.ts";
-import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
+import { INSTALLER_NOTE } from "../tools/command.ts";
+import type { NetworkReach } from "../tools/command.ts";
 import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
 import type { Built } from "./session.ts";
 
@@ -296,7 +299,10 @@ export function formatSessionStart({ steps, reference }: Campaign, digest: strin
         ", which no Builder session of this campaign left: the Starter Built Harness unless the operator named another"
       : `, which session ${left.id} left${named}`;
   const last = builders.at(-1);
-  const ended = last?.ended == null ? "has no ending on record" : (ENDINGS.get(last.ended) ?? last.ended);
+  const ended =
+    last?.ended === null || last?.ended === undefined
+      ? "has no ending on record"
+      : (ENDINGS.get(last.ended) ?? last.ended);
   return [
     `You start from harness ${short(digest)}${origin}.`,
     reference !== null && reference !== digest && `The reference harness is harness ${short(reference)}.`,

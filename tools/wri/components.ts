@@ -2,31 +2,22 @@ import { starterIn } from "#src/campaign/climb.ts";
 import { PAUSE, pauseKindsOf, pausePointReached } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
-import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import { type Traced, type TraceRole, tracesIn } from "#src/kernel/trace.ts";
+import { tracesIn } from "#src/kernel/trace.ts";
+import type { Traced, TraceRole } from "#src/kernel/trace.ts";
 import { HOST_TOOLS_FILE } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken, plural } from "#src/meta/text.ts";
-import {
-  emit,
-  EXAM_END,
-  FILE_WRITERS,
-  type Index,
-  items,
-  percent,
-  share,
-  strings,
-  tally,
-  text,
-  type Trigger,
-} from "./folds.ts";
+import { emit, EXAM_END, FILE_WRITERS, items, percent, share, strings, tally, text } from "./folds.ts";
+import type { Index, Trigger } from "./folds.ts";
 
 interface DraftAuditPass {
   readonly index: number;
@@ -44,12 +35,12 @@ const EXAM_HASH_PREFIX = 16;
 const CHECK_ID_RE = /^check-[a-z0-9-]+$/u;
 const INTERNAL_KIND_RE = /\b(?:referee\.finding|referee\.draft(?:\.refused)?|campaign\.word)\b/u;
 const WRITE_REFUSAL_RE = /\b(?:EPERM|EACCES)\b|operation not permitted|permission denied/iu;
-const BUILDER_PROGRAM_FILE_RE = /(?:^|\/)\.toolchain\/(?:bin|host)\/([a-z0-9][a-z0-9._-]*)$/u;
+const BUILDER_PROGRAM_FILE_RE = /(?:^|\/)\.toolchain\/(?:bin|host)\/(?<part>[a-z0-9][a-z0-9._-]*)$/u;
 const HARNESS_PATH_RE = /(?:^|\/)harness\//u;
 const BASH_HARNESS_TARGET_RE =
   /(?:^|[\s"'=/])(?:harness\/|agent\/BUILT_AGENTS\.md|\.toolchain\/(?:bin|host)\/)/u;
 const BASH_WRITE_PROGRAM_RE =
-  /(?:>>?|\b(?:tee|install|cp|mv|touch|ln|chmod)\b)[^\n;|&]*\.toolchain\/(?:bin|host)\/([a-z0-9][a-z0-9._-]*)(?![a-z0-9._-])/gu;
+  /(?:>>?|\b(?:tee|install|cp|mv|touch|ln|chmod)\b)[^\n;|&]*\.toolchain\/(?:bin|host)\/(?<part>[a-z0-9][a-z0-9._-]*)(?![a-z0-9._-])/gu;
 const PRACTICE_PROGRAMS_RUN_RE = /Harness programs run: [^.\n]+\./gu;
 const TRACE_BASH_PREVIEW_RE = /^\d+ bash \([^)]+\): /u;
 const NON_SOLVER_SKEW = 0.4;
@@ -98,7 +89,7 @@ export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] 
     const rawFindings = items(data.findings).flatMap((e) => {
       const r = asRecord(e);
       const kind = text(r?.kind);
-      return kind === "" ? [] : [{ kind, probe: isNumber(r?.probe) ? r.probe : null }];
+      return kind === "" ? [] : [{ kind, probe: asNumber(r?.probe) }];
     });
     return {
       index,

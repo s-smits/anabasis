@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { conditionOf, criteriaOfDetails, formatCriteria, solverTierOf } from "#tools/runs/bench.ts";
 
@@ -13,8 +14,11 @@ export const tasksOf = (named: string | undefined, otherwise: readonly string[])
         .split(",")
         .map((task) => task.trim())
         .filter((task) => task !== "");
-export const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined =>
-  keys.reduce<JsonValue | undefined>((at, key) => (isRecord(at) ? at[key] : undefined), value);
+export const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined => {
+  let at = value;
+  for (const key of keys) at = isRecord(at) ? at[key] : undefined;
+  return at;
+};
 export const readJson = (path: string): JsonValue =>
   existsSync(path) ? capturedJsonParse(readFileSync(path, "utf8")) : null;
 export const text = (value: JsonValue | undefined): string =>
@@ -47,7 +51,7 @@ const indexRecords = (records: readonly JsonObject[]) =>
 const armTag = (arm: string, held: readonly JsonObject[]): string => {
   const runtimes = [...new Set(held.map(conditionOf))].toSorted();
   const buildOfValue = field(held[0]?.build, "of");
-  const tier = solverTierOf({ arm, buildOf: isString(buildOfValue) ? buildOfValue : null });
+  const tier = solverTierOf({ arm, buildOf: asString(buildOfValue) });
   const cutTasks = held.filter(
     (row) => row.delivered !== false && (row.cut === null || cuts(row) > 0),
   ).length;
@@ -102,18 +106,19 @@ function summarizeArmRow(
   criteria: (rows: readonly JsonObject[]) => string,
 ): string {
   const money = (value: number | null): string => (value === null ? "?" : value.toFixed(2));
-  const sum = (key: string): number | null =>
-    held.reduce<number | null>(
-      (all, row) => (all === null || !isNumber(row[key]) ? null : all + row[key]),
-      0,
-    );
+  const sumNumbers = (values: Iterable<JsonValue | undefined>): number | null => {
+    let all = 0;
+    for (const value of values) {
+      if (!isNumber(value)) return null;
+      all += value;
+    }
+    return all;
+  };
+  const sum = (key: string): number | null => sumNumbers(held.map((row) => row[key]));
   const builds = new Map(
     held.map((row) => [text(field(row.build, "of") ?? row.task), field(row.build, "usd")] as const),
   );
-  const build = [...builds.values()].reduce<number | null>(
-    (all, usd) => (all === null || !isNumber(usd) ? null : all + usd),
-    0,
-  );
+  const build = sumNumbers(builds.values());
   const [points, total, solve] = [sum("points"), sum("total"), sum("solveUsd")];
   const [judgeUsd, seconds] = [sum("judgeUsd"), sum("seconds")];
   const system = build === null || solve === null ? null : build + solve;

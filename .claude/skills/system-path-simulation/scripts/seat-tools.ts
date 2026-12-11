@@ -1,10 +1,12 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
-import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import type { CodexAuthState } from "#src/agent/backends/codex-auth.ts";
 import { CODEX } from "#src/agent/backends/models.ts";
 import type { BuildRequest } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import { read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";

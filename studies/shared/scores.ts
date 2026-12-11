@@ -1,8 +1,9 @@
-import { wilcoxonP, isSignificant, isSignificantTwoSided } from "#src/kernel/compare.ts";
+import { isSignificant, isSignificantTwoSided, wilcoxonP } from "#src/kernel/compare.ts";
 import { CALL_KINDS, read } from "#src/kernel/log.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { mean } from "#src/meta/tally.ts";
 import { RESULT_FILE, TRACE_FILE } from "./pi-solve.ts";
@@ -61,7 +62,7 @@ function trialOf(line: JsonObject): Trial {
     throw new Error(`trials.py printed a line without its task, trial and path: ${JSON.stringify(line)}`);
   }
   const result = jsonAt(join(path, "agent", RESULT_FILE));
-  const ending = isString(result?.ending) ? result.ending : null;
+  const ending = asString(result?.ending);
   const harbor = jsonAt(join(path, "result.json"));
   const trace = join(path, "agent", TRACE_FILE);
   let calls: number | null = null;
@@ -82,7 +83,7 @@ function trialOf(line: JsonObject): Trial {
     turns: counted(result?.turns),
     calls,
     seconds: counted(result?.seconds),
-    started: isString(harbor?.started_at) ? harbor.started_at : null,
+    started: asString(harbor?.started_at),
   };
 }
 

@@ -1,8 +1,10 @@
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { proposalsOf } from "./history.ts";
-import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
+import { eventsOf } from "./log.ts";
+import type { EventKind, LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
 
 export const TRACE_ROLES = ["build", "exam", "draft", "referee", "solve"] as const;
@@ -96,7 +98,7 @@ const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
   referee: [REFEREE_FINDING, "referee.draft", "referee.brief", "referee.pair"],
   solve: ["solve.finished"],
 };
-export const sessionIdField = (role: TraceRole) => SESSION_ID_FIELD[role];
+export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" => SESSION_ID_FIELD[role];
 
 export const traceKind = (role: TraceRole, part: Traced["part"]) => `${role}.${part}` as const;
 
@@ -119,7 +121,7 @@ const TURN_KINDS: readonly EventKind[] = TRACE_ROLES.map((role) => traceKind(rol
 
 function costOf(usage: JsonValue | undefined): number | null {
   const total = asRecord(asRecord(usage)?.cost)?.total;
-  return isNumber(total) ? total : null;
+  return asNumber(total);
 }
 
 const textOf = (value: JsonValue | undefined) => (isString(value) ? value : "");
@@ -229,7 +231,11 @@ export function tracesIn(events: readonly LogEvent[]): Traced[] {
 export const callsOf = (traces: readonly Traced[], role: TraceRole): Call[] =>
   traces.filter((each): each is Call => each.part === "call" && each.seat === role);
 
-export function traceOf(events: readonly LogEvent[], role: TraceRole, id: string) {
+export function traceOf(
+  events: readonly LogEvent[],
+  role: TraceRole,
+  id: string,
+): { turns: Turn[]; calls: Call[] } {
   const turns: Turn[] = [];
   const calls: Call[] = [];
   const field = sessionIdField(role);
@@ -406,8 +412,8 @@ export function comparisonToolErrors(events: readonly LogEvent[], session: strin
   const started = eventsOf(events, "comparison.started").findLast(
     ({ event: { data } }) => data.session === session,
   )?.event.data;
-  const oldHarness = isString(started?.old) ? started.old : null;
-  const freshHarness = isString(started?.fresh) ? started.fresh : null;
+  const oldHarness = asString(started?.old);
+  const freshHarness = asString(started?.fresh);
   const conditionHarness = new Map<string, string>();
   for (const {
     event: { data },
@@ -437,7 +443,11 @@ export function comparisonToolErrors(events: readonly LogEvent[], session: strin
   return { reference, candidate };
 }
 
-export function ownedBy(events: readonly LogEvent[], id: string, owners = ownersOf(events)) {
+export function ownedBy(
+  events: readonly LogEvent[],
+  id: string,
+  owners = ownersOf(events),
+): ({ data }: LogEvent) => boolean {
   return ({ data }: LogEvent) => {
     const of = isString(data.solve) ? data.solve : data.reader;
     const solve = isString(of) ? owners.get(of) : undefined;

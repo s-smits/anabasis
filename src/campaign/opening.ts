@@ -1,9 +1,12 @@
-import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
-import { type Cap, patienceOf } from "../kernel/reports.ts";
+import { CALL_KINDS, eventsOf, read } from "../kernel/log.ts";
+import type { EventKind, LogEvent } from "../kernel/log.ts";
+import { patienceOf } from "../kernel/reports.ts";
+import type { Cap } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
 import type { Plan } from "./state.ts";
 
 export interface AgentConfig {
@@ -47,7 +50,9 @@ export function inFlight(log: string): number {
 
 export function budgetLeft(events: readonly LogEvent[], opening = openingOf(events)): Cap | null {
   const budget = opening?.budget;
-  return budget == null ? null : { dollars: budget.dollars - billedAll(events), reserve: budget.reserve };
+  return budget === null || budget === undefined
+    ? null
+    : { dollars: budget.dollars - billedAll(events), reserve: budget.reserve };
 }
 
 export function affords(log: string, count: number): boolean {
@@ -74,7 +79,7 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
     agentConfig(asRecord(asRecord(data.seats)?.[name]));
   const terms = asRecord(data.terms);
   return {
-    project: isString(data.project) ? data.project : null,
+    project: asString(data.project),
     budget:
       isNumber(budget?.dollars) && isNumber(budget.reserve)
         ? { dollars: budget.dollars, reserve: budget.reserve }
@@ -87,7 +92,7 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
     },
     attended: data.attended === true,
     judged: data.judged === true,
-    prompt: isString(data.prompt) ? data.prompt : null,
+    prompt: asString(data.prompt),
     solver: agentConfig(asRecord(data.solver)),
     terms: Object.fromEntries(
       TERMS.flatMap((term) => {
@@ -124,7 +129,7 @@ export function planOf(
       solves: isNumber(recorded?.solves) ? recorded.solves : SIZE.solves,
     },
     left: budgetLeft(events, opening),
-    prompted: opening?.prompt != null,
+    prompted: opening?.prompt !== null && opening?.prompt !== undefined,
     pastStop: beside.pastStop ?? null,
     admits: [...new Set([...(beside.admits ?? []), ...autoAuthor, ...autoJudge])],
     practice: beside.practice ?? null,

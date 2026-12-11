@@ -13,12 +13,12 @@ import { runSync } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
 import { hostOf, snapshotCampaign } from "../runs/manage.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
-import { isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
+import { isCampaign, processes, readable, treeAt } from "../runs/registry.ts";
+import type { Running } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
 import {
-  type Derived,
   derive,
   derivedLine,
   derivedMap,
@@ -26,16 +26,16 @@ import {
   derivedText,
   folderOf,
   overviewText,
-  READERS,
   readerOutput,
+  READERS,
   readersFor,
   sourceOf,
 } from "./derive.ts";
+import type { Derived } from "./derive.ts";
 import { grade } from "./drafted.ts";
 import {
   catalogueText,
   findingsLedger,
-  type Lane,
   lanesOf,
   ownersOf,
   RECORD,
@@ -45,10 +45,10 @@ import {
   section,
   standingLines,
 } from "./findings.ts";
+import type { Lane } from "./findings.ts";
 import { INVESTIGATION, investigationIndex, LAUNCH, OVERVIEW, REPORTS, SHARED } from "./index.ts";
 import {
   blankSections,
-  type Campaign,
   filled,
   lanePrompt,
   movedTo,
@@ -62,6 +62,7 @@ import {
   stem,
   weightOf,
 } from "./investigation.ts";
+import type { Campaign } from "./investigation.ts";
 import { overview } from "./read.ts";
 import { analyzeRegressions, formatRegressionReport } from "./regressions.ts";
 import { domainReadinessOf, formatDomainCheck } from "./trajectory.ts";
@@ -210,10 +211,8 @@ function opened() {
     }
     return { name: nameOf(stored, logs), log, overview: overview(read(log), receipts(log)) };
   });
-  const shared = campaigns.reduce(
-    (t, { log }, i) => t.replaceAll(logs[i] ?? log, log),
-    readFileSync(join(out, SHARED), "utf8"),
-  );
+  let shared = readFileSync(join(out, SHARED), "utf8");
+  for (const [i, { log }] of campaigns.entries()) shared = shared.replaceAll(logs[i] ?? log, log);
   return { out, shared, campaigns };
 }
 
@@ -497,7 +496,7 @@ async function synthesis(): Promise<number> {
           ? readFileSync(regFile, "utf8").trim()
           : "No external benchmark store configured for these campaigns."),
       reports: reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared, unframed),
-      sharedInstructions: inv.shared.replaceAll(/<!--[\s\S]*?-->\n?/g, "").trim(),
+      sharedInstructions: inv.shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim(),
       register: standingLines(),
     }),
   );

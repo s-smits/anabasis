@@ -23,4 +23,4 @@ export const TOOL_HOST_DIR = "host";
 
 export const TOOL_TREE_ENV = "env.sh";
 
-export const BYTECODE = /(^|\/)__pycache__(\/|$)/;
+export const BYTECODE = /(?<kind>^|\/)__pycache__(?<kind2>\/|$)/u;

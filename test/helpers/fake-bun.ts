@@ -50,7 +50,10 @@ if [ "$commit $2" = "$ANA_FAKE_FAIL" ]; then
 fi
 `;
 
-export function fakeBun(bin: string, log: string) {
+export function fakeBun(
+  bin: string,
+  log: string,
+): { PATH: string; ANA_REAL_BUN: string; ANA_FAKE_LOG: string } {
   writeFileSync(join(bin, "bun"), SCRIPT);
   chmodSync(join(bin, "bun"), 0o755);
   return { PATH: `${bin}:${Bun.env.PATH ?? ""}`, ANA_REAL_BUN: capturedExecPath, ANA_FAKE_LOG: log };

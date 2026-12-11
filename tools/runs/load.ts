@@ -1,6 +1,7 @@
 import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup } from "#src/meta/subprocess.ts";
-import { type Host, hostsOf, ownName, shellOn } from "./host-config.ts";
+import { hostsOf, ownName, shellOn } from "./host-config.ts";
+import type { Host } from "./host-config.ts";
 import { Misused } from "./registry.ts";
 
 interface Sample {

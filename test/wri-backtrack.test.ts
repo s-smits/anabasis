@@ -8,14 +8,12 @@ import {
   attentionOf,
   backtrackForDomain,
   backtrackForLogs,
-  type BacktrackRun,
   buildBacktrack,
   formatBacktrack,
-  type OutsideRef,
   parseReleaseTag,
-  type Semver,
   versionGap,
 } from "#tools/wri/backtrack.ts";
+import type { BacktrackRun, OutsideRef, Semver } from "#tools/wri/backtrack.ts";
 import type { SynthesisRef } from "#tools/wri/index.ts";
 
 const SETTING_A = "claude-opus-5-5/medium 30m 20t 24x2";

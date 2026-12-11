@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { campaignName, lastAt } from "#skills/main/logs.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import {
@@ -25,22 +26,21 @@ import {
   logEvents,
   processes,
   promptOpeningOf,
-  type Run,
-  type Running,
   readable,
   readNamed,
   waiters,
   wholeLines,
 } from "#tools/runs/registry.ts";
+import type { Run, Running } from "#tools/runs/registry.ts";
 import {
   clockTurns,
   DRIVER,
   openingCommand,
-  type Progress,
   progressOf,
   TRIGGER_AT,
   triggerOf,
 } from "#tools/runs/summary.ts";
+import type { Progress } from "#tools/runs/summary.ts";
 import {
   carriedIn,
   carryOf,
@@ -119,7 +119,7 @@ const runsOf = (dir: string): string[] => {
   const { logs, log } = parseJsonAs<{ logs?: string[]; log?: string }>(read(join(dir, INVESTIGATION)));
   return (logs ?? (log === undefined ? [] : [log])).map(campaignName);
 };
-const manifests = (dir: string) => readdirSync(dir).filter((f) => /^launch(-\d+)*\.json$/u.test(f));
+const manifests = (dir: string) => readdirSync(dir).filter((f) => /^launch(?:-\d+)*\.json$/u.test(f));
 const sessionsIn = (dir: string) =>
   manifests(dir).flatMap(
     (f) =>
@@ -736,7 +736,7 @@ function ledgerViews(
   const runs = own
     ? runsOf(dir)
     : readdirSync(dir).flatMap((file) => {
-        const legacy = /^predictions-(.+)\.md$/u.exec(file)?.[1];
+        const legacy = /^predictions-(?<rest>.+)\.md$/u.exec(file)?.[1];
         if (legacy !== undefined) return [legacy];
         return shared && file.endsWith(".md") && !file.startsWith("outcomes-") ? [file.slice(0, -3)] : [];
       });

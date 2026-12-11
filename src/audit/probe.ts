@@ -4,14 +4,15 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentTool } from "../agent/session.ts";
 import {
-  type AnswerFile,
   capturedFiles,
   DELIVERABLES,
   fileRowBytes,
   keepAnswerFiles,
   readAnswerFiles,
 } from "../kernel/answer-files.ts";
-import { answerFormatFault, type Contract } from "../kernel/contract.ts";
+import type { AnswerFile } from "../kernel/answer-files.ts";
+import { answerFormatFault } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
 import {
   blockingOf,
@@ -20,10 +21,8 @@ import {
   faultyOf,
   formatFailureDetails,
   formatScores,
-  type Task,
-  type Verdict,
-  type Verifier,
 } from "../kernel/verify.ts";
+import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
 import {
   copyFileSync,
   existsSync,
@@ -36,7 +35,8 @@ import {
 } from "../meta/filesystem.ts";
 import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
@@ -44,22 +44,15 @@ import { installedPrograms } from "../harness/programs.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
 import { text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, codingTools, directCodingTools } from "../tools/coding.ts";
-import {
-  type ExaminerSandboxPolicy,
-  inExamSandbox,
-  networkReach,
-  networkSentence,
-  solveDirs,
-} from "../tools/command.ts";
+import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
+import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 
-// oxlint-disable-next-line typescript/consistent-type-definitions -- type alias stays assignable to `JsonObject`
 export type ProbeSnapshot = {
   readonly answer: JsonValue;
   readonly files: readonly { readonly path: string; readonly bytes: number; readonly sha256: string }[];
 };
 
-// oxlint-disable-next-line typescript/consistent-type-definitions -- type alias stays assignable to `JsonObject`
 export type ProbeRow = {
   readonly id: number;
   readonly changes: readonly { readonly path: string; readonly value: string | null }[];

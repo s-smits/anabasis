@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ComparisonBar, Promotion } from "../../models.ts";
-import { outcomeTotals, type Slot } from "../../views/campaign-data.ts";
+import { outcomeTotals } from "../../views/campaign-data.ts";
+import type { Slot } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/outcome.ts";
 
 /*
@@ -29,7 +30,7 @@ export function ChartKey({
   bars: readonly ComparisonBar[];
   slots: readonly Slot[];
   promotions: readonly Promotion[];
-}) {
+}): React.JSX.Element {
   const totals = outcomeTotals(bars);
   const flag = (fill: string, dash?: string) => (
     <Glyph>
@@ -130,7 +131,13 @@ export function ChartKey({
   );
 }
 
-export function CountsTable({ slots, onOpen }: { slots: readonly Slot[]; onOpen: (move: number) => void }) {
+export function CountsTable({
+  slots,
+  onOpen,
+}: {
+  slots: readonly Slot[];
+  onOpen: (move: number) => void;
+}): React.JSX.Element {
   return (
     // Tables ignore a 1px width, so the visually hidden container wraps the table in a block.
     <div className="ana-sr-only ana-shown-on-focus">

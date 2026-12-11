@@ -8,11 +8,12 @@ import {
   promptDriftWarnings,
 } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
-import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
+import { promptOpeningOf } from "#tools/runs/registry.ts";
+import type { Run } from "#tools/runs/registry.ts";
 import { clockTurns, progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
 import {
-  carryOf,
   carriedIn,
+  carryOf,
   checkedStepsOf,
   madeBy,
   noPullOf,

@@ -4,21 +4,14 @@ import { UNAME_PLACES } from "#src/harness/place.ts";
 import { promoted } from "#src/kernel/reports.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
-import {
-  type Bench,
-  benchesOf,
-  type Host,
-  hostNamed,
-  quoted,
-  shellOn,
-  shellPath,
-  treeBun,
-} from "./host-config.ts";
+import { benchesOf, hostNamed, quoted, shellOn, shellPath, treeBun } from "./host-config.ts";
+import type { Bench, Host } from "./host-config.ts";
 import type { Env } from "./logins.ts";
 import { logEvents, Misused, namedIn, packOf, readControllers, recordsHere, runs } from "./registry.ts";
 
@@ -107,7 +100,7 @@ function readJsonRecord(file: string): JsonObject | null {
 
 function scoredCovers(file: string, tasks: number): boolean {
   if (!existsSync(file)) return false;
-  const head = /^all (\d+)\b/u.exec(readFileSync(file, "utf8"));
+  const head = /^all (?<num>\d+)\b/u.exec(readFileSync(file, "utf8"));
   return head === null || Number(head[1]) >= tasks;
 }
 
@@ -600,7 +593,7 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
   const arm = isString(raw.arm) ? raw.arm : armDir;
   const label = isString(raw.label) ? raw.label : "";
   const buildOfValue = asRecord(raw.build)?.of;
-  const buildOf = isString(buildOfValue) ? buildOfValue : null;
+  const buildOf = asString(buildOfValue);
   const [criteriaPassed, criteriaTotal] =
     isNumber(raw.criteriaPassed) && isNumber(raw.criteriaTotal)
       ? [raw.criteriaPassed, raw.criteriaTotal]
@@ -616,8 +609,8 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
     total: raw.total,
     criteriaPassed,
     criteriaTotal,
-    rubricsPassed: isNumber(raw.passed) ? raw.passed : null,
-    rubricsTotal: isNumber(raw.rubrics) ? raw.rubrics : null,
+    rubricsPassed: asNumber(raw.passed),
+    rubricsTotal: asNumber(raw.rubrics),
     solveUsd: isNumber(raw.solveUsd) ? raw.solveUsd : 0,
     judgeUsd: isNumber(raw.judgeUsd) ? raw.judgeUsd : 0,
     seconds: isNumber(raw.seconds) ? raw.seconds : 0,

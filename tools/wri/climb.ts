@@ -1,26 +1,21 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import {
-  epochsOf as epochsRead,
-  ORIGINS,
-  type Origin,
-  starterIn,
-  starterReads,
-} from "#src/campaign/climb.ts";
+import { epochsOf as epochsRead, ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
+import type { Origin } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
   isSignificant,
-  type Paired,
   pointsOf,
-  type Tally,
   testOf,
   wholePoints,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
+import type { Paired, Tally } from "#src/kernel/compare.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/history.ts";
-import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import {
   activeClockOf,
   billedAll,
@@ -33,27 +28,17 @@ import {
   waitedMs,
   waitsOf,
 } from "#src/kernel/meter.ts";
-import { AT_A_LIMIT } from "#src/kernel/reports.ts";
+import { activePromotionAt, AT_A_LIMIT } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
+import { callsOf, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
+import type { Call, Traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { percent, plural, printed } from "#src/meta/text.ts";
 import { validityOf } from "#tools/campaign/close.ts";
-import {
-  count,
-  emitIf,
-  type Index,
-  indexOf,
-  items,
-  measured,
-  practiceOf,
-  type Solve,
-  TEST,
-  text,
-  type Trigger,
-} from "./folds.ts";
+import { count, emitIf, indexOf, items, measured, practiceOf, TEST, text } from "./folds.ts";
+import type { Index, Solve, Trigger } from "./folds.ts";
 import {
   epochsOf,
   formatPValue,
@@ -270,17 +255,16 @@ export function climbText(campaigns: readonly Campaign[]): string {
 
 export function inheritedPracticeReleases(events: readonly LogEvent[]): string[] {
   const proposedAt = new Map<string, number>();
-  let lastPromo = -1;
   const inherited: string[] = [];
   for (const [i, { kind, data }] of events.entries()) {
     if (kind === "task.proposed" && isString(data.version) && !proposedAt.has(data.version)) {
       proposedAt.set(data.version, i);
-    } else if (kind === "harness.promoted") {
-      lastPromo = i;
-    } else if (kind === "task.state" && data.state === "released" && lastPromo >= 0) {
+    } else if (kind === "task.state" && data.state === "released") {
+      const activeAt = activePromotionAt(events.slice(0, i));
+      if (activeAt === null) continue;
       const v = text(data.version);
       const p = proposedAt.get(v);
-      if (p !== undefined && p < lastPromo) {
+      if (p !== undefined && p < activeAt) {
         inherited.push(v);
       }
     }

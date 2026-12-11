@@ -1,4 +1,5 @@
-import { type Static, type TSchema, Type } from "typebox";
+import { Type } from "typebox";
+import type { Static, TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
@@ -7,7 +8,8 @@ import { LOG_FILE, read as readLog, truncatePartial } from "#src/kernel/log.ts";
 import { cloneFile, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isNumber, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
@@ -20,7 +22,6 @@ import {
   benchesOf,
   CARRIED,
   configuredRuntime,
-  type Host,
   hostNamed,
   hostsOf,
   quoted,
@@ -31,6 +32,7 @@ import {
   sshScript,
   treeBun,
 } from "./host-config.ts";
+import type { Host } from "./host-config.ts";
 import PACKAGE_PATHS from "./package-paths.py" with { type: "text" };
 import { keepObservation, observationAt, stderrTail } from "./receipt.ts";
 import {
@@ -48,11 +50,11 @@ import {
   readable,
   readNamed,
   recordsHere,
-  type Run,
   runs,
   SEED_FILE,
   writers,
 } from "./registry.ts";
+import type { Run } from "./registry.ts";
 
 interface RemoteRun {
   readonly name: string;
@@ -150,7 +152,8 @@ export async function catalogue(): Promise<void> {
   console.log(capturedJsonStringify(records));
 }
 
-export const localCatalogue = () => originals().map(entryOf);
+export const localCatalogue = (): { name: string; path: string; project: string | null }[] =>
+  originals().map(entryOf);
 
 export function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
   if (lines === null) throw new Error(`${host.name}: no campaign catalogue; copies were not refreshed`);
@@ -172,7 +175,7 @@ export function remoteRuns(lines: readonly string[] | null, host: Host): RemoteR
       open,
       kept: kept === true,
       stderr,
-      bytes: isNumber(bytes) ? bytes : null,
+      bytes: asNumber(bytes),
     };
   });
 }
@@ -509,7 +512,10 @@ function scriptCommand(
   args: readonly string[],
   mode: "prepared" | "configured" = "prepared",
 ): string[] {
-  if (!/^(tools|\.claude\/skills)\//.test(script) || script.split("/").some((p) => p === ".." || p === "")) {
+  if (
+    !/^(?:tools|\.claude\/skills)\//u.test(script) ||
+    script.split("/").some((p) => p === ".." || p === "")
+  ) {
     throw new Error("a host script must be a repository-relative tools or skill path");
   }
   const runtime = host.prepared === true ? host : configuredRuntime(host);
@@ -525,12 +531,13 @@ function scriptCommand(
 
 export const verbOn = (host: Host, args: readonly string[]): Promise<number> => scriptOn(host, CLI, args);
 
-export const scriptOn = (host: Host, script: string, args: readonly string[]): Promise<number> =>
-  capturedSpawn(scriptCommand(host, script, args, "prepared"), {
+export function scriptOn(host: Host, script: string, args: readonly string[]): Promise<number> {
+  return capturedSpawn(scriptCommand(host, script, args, "prepared"), {
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
   }).exited;
+}
 
 export async function on(args: readonly string[]): Promise<void> {
   const [name, ...verb] = args;
@@ -561,11 +568,13 @@ export function holds(names: readonly string[]): void {
   for (const name of names.filter((one) => here.has(one))) console.log(name);
 }
 
-export const asked = (
+export function asked(
   args: readonly string[],
   targets = hostsOf(),
   mode: "prepared" | "configured" = "prepared",
-) => askedScript(CLI, args, targets, mode);
+) {
+  return askedScript(CLI, args, targets, mode);
+}
 
 export function answerOf<S extends TSchema>(schema: S, lines: readonly string[] | null): Static<S> | null;
 export function answerOf(schema: TSchema, lines: readonly string[] | null): JsonValue | null {

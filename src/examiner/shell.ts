@@ -24,22 +24,16 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { isRecord, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { runtimeProcess, warn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import {
-  type CommandSandbox,
-  type ExaminerSandboxPolicy,
-  inExamSandbox,
-  networkReach,
-  networkSentence,
-  type SolveDirs,
-  solveDirs,
-} from "../tools/command.ts";
+import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
+import type { CommandSandbox, ExaminerSandboxPolicy, SolveDirs } from "../tools/command.ts";
 import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
 
@@ -69,6 +63,8 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
 }
+
+export const EXAMINER_HOMES = "examiner-homes";
 
 export async function inExaminerSandbox<T>(
   { log, id }: { readonly log: string; readonly id: string },
@@ -186,8 +182,6 @@ function homeFile(home: string | undefined, path: string, encoding: "raw" | "jso
     });
   }
 }
-
-export const EXAMINER_HOMES = "examiner-homes";
 
 const OBJECTS = "objects";
 const SKIP_DIRS: ReadonlySet<string> = new Set([

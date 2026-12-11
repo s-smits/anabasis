@@ -452,10 +452,12 @@ describe.concurrent("the mutation oracle over check hosts", () => {
     const log = join(root, `${name}.log`);
     if (!existsSync(log)) writeFileSync(log, "");
     const given = { ...Bun.env, PATH: `${bin}:${Bun.env.PATH ?? ""}`, ANA_REAL_BUN: capturedExecPath };
-    const merged: Record<string, string | undefined> = { ...given, ANA_FAKE_LOG: log, ...env };
-    for (const key of ["ANA_CHECK_HOST", "ANA_RUNNER_ACTIVE", "ANA_RUNNER_SPARE_HELD", "ANA_HOP"]) {
-      if (!(key in env)) delete merged[key];
-    }
+    const strip = new Set(["ANA_CHECK_HOST", "ANA_RUNNER_ACTIVE", "ANA_RUNNER_SPARE_HELD", "ANA_HOP"]);
+    const merged: Record<string, string | undefined> = Object.fromEntries(
+      Object.entries({ ...given, ANA_FAKE_LOG: log, ...env }).filter(
+        ([key]) => !strip.has(key) || key in env,
+      ),
+    );
     const run = Bun.spawnSync(
       [
         capturedExecPath,

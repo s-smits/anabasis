@@ -1,16 +1,17 @@
 // A rejection's standing has one reader, `rulingsOf`, so a comparison's `rejections` and practice's
 // `isExcludedRejection` cannot disagree over a finding with no ruling behind an earned one.
 import { describe, expect, it } from "bun:test";
-import { rejections, type Fixed } from "../src/campaign/comparison.ts";
+import { rejections } from "../src/campaign/comparison.ts";
+import type { Fixed } from "../src/campaign/comparison.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import {
   calibratedTasks,
   deliverablesSummary,
-  labelsIn,
-  isExcludedRejection,
   effectiveRulings,
+  isExcludedRejection,
+  labelsIn,
 } from "../src/kernel/solves.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";

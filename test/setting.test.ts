@@ -1,18 +1,19 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { type LogEvent, read } from "../src/kernel/log.ts";
+import { read } from "../src/kernel/log.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import {
-  LIMITS,
   firstRecord,
   keepSetting,
-  type Recorded,
+  LIMITS,
   recordedSetting,
   SETTING_OPTIONS,
   settingAsked,
   settingNamed,
 } from "../tools/campaign/campaign.ts";
+import type { Recorded } from "../tools/campaign/campaign.ts";
 
 const UNNAMED: Recorded = {
   solver: null,

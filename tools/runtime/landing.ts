@@ -2,9 +2,12 @@ import { hold, holderOf, release } from "../../src/meta/holder.ts";
 import { join } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { errorMessage } from "../../src/meta/runtime-values.ts";
-import { benchesForRoot, checkPlaces, namedPlaces, type Place } from "../runs/host-config.ts";
-import { git, lines, type Proof, short } from "./gate.ts";
-import { beneath, chainAbove, openPulls, type Pull } from "./pulls.ts";
+import { benchesForRoot, checkPlaces, namedPlaces } from "../runs/host-config.ts";
+import type { Place } from "../runs/host-config.ts";
+import { git, lines, short } from "./gate.ts";
+import type { Proof } from "./gate.ts";
+import { beneath, chainAbove, openPulls } from "./pulls.ts";
+import type { Pull } from "./pulls.ts";
 
 interface Claim {
   readonly note: string;
@@ -61,10 +64,13 @@ export function sayingPulls(
   }
   return (line) =>
     say(
-      line.replace(/^((?:\d+ of \d+, )?)([0-9a-f]{9})\b/u, (named, at: string, sha: string) => {
-        const number = pullOf.get(sha);
-        return number === undefined ? named : `${at}pr${String(number)} ${sha}`;
-      }),
+      line.replace(
+        /^(?<part>(?:\d+ of \d+, )?)(?<part2>[0-9a-f]{9})\b/u,
+        (named, at: string, sha: string) => {
+          const number = pullOf.get(sha);
+          return number === undefined ? named : `${at}pr${String(number)} ${sha}`;
+        },
+      ),
     );
 }
 
@@ -94,7 +100,7 @@ export function claimOf(
   };
 }
 
-export function watching(moved: () => Error | null) {
+export function watching(moved: () => Error | null): { signal: AbortSignal; end: () => void } {
   const stop = new AbortController();
   const watch = setInterval(() => {
     try {

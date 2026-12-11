@@ -1,7 +1,8 @@
 import type { Report } from "#src/campaign/comparison.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { PACK_OPTIONS, packNamed, SETTING_OPTIONS } from "./campaign.ts";
-import { campaignFor, COMPARISON_OPTIONS, runCheckpoint, type Seated, solved } from "./round.ts";
+import { campaignFor, COMPARISON_OPTIONS, runCheckpoint, solved } from "./round.ts";
+import type { Seated } from "./round.ts";
 
 const STANDALONE_OPTIONS = {
   ...PACK_OPTIONS,

@@ -2,14 +2,17 @@
 // prints it whole, and the Builder's opening message is the same rows through the Builder's filter.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
-import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
+import { campaignOf, openSteps } from "../src/campaign/summary.ts";
+import type { CampaignStep } from "../src/campaign/summary.ts";
 import {
   formatComparisonHistory,
   formatPracticeFailures,
   formatSessionStart,
 } from "../src/builder/prompt.ts";
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
-import { append, type EventKind, read } from "../src/kernel/log.ts";
+import { recordCondition, settingId } from "../src/kernel/condition.ts";
+import type { Condition } from "../src/kernel/condition.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { EventKind } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
 import { latestBuilt } from "../src/kernel/reports.ts";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -54,7 +57,8 @@ const conditionOf = (task: string, harness: string): Condition => ({
 });
 
 function campaign() {
-  const log = join(scratch, `log-${String(logs++)}.jsonl`);
+  const log = join(scratch, `log-${String(logs)}.jsonl`);
+  logs += 1;
   if (seed !== "") writeFileSync(log, seed);
   const record = (kind: EventKind, data: JsonObject) => append(log, kind, data);
   let solves = 0;

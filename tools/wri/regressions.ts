@@ -8,16 +8,8 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
-import {
-  type BenchRecord,
-  formatCriteria,
-  hasOneBefore,
-  isCut,
-  type PairedBenchArm,
-  pairedArmsOf,
-  readJudgedStore,
-  type SolverTier,
-} from "../runs/bench.ts";
+import { formatCriteria, hasOneBefore, isCut, pairedArmsOf, readJudgedStore } from "../runs/bench.ts";
+import type { BenchRecord, PairedBenchArm, SolverTier } from "../runs/bench.ts";
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
 
@@ -176,10 +168,9 @@ function buildRuntimeCohort(
 ): RuntimeCohort {
   const fullTaskCount = Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
   const full = pairs.filter((p) => p.sharedTasks.length === fullTaskCount);
-  const common = full.reduce<string[]>(
-    (acc, p, i) => (i === 0 ? [...p.sharedTasks] : acc.filter((t) => p.sharedTasks.includes(t))),
-    [],
-  );
+  const [firstFull, ...restFull] = full;
+  let common = firstFull === undefined ? [] : [...firstFull.sharedTasks];
+  for (const p of restFull) common = common.filter((t) => p.sharedTasks.includes(t));
   const fair = new Set(
     common.filter(
       (t) =>

@@ -4,7 +4,8 @@ import { testOf } from "#src/kernel/compare.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
 
@@ -146,7 +147,7 @@ function shellIn(folder: string, programs: ReadonlySet<string> | null): Shell | 
 
 function gradedIn(file: string, trajectories: string, programs: ReadonlySet<string> | null): Graded {
   const record = asRecord(capturedJsonParse(readFileSync(file, "utf8"))) ?? {};
-  const rubrics = record.rubrics;
+  const { rubrics } = record;
   return {
     points: numberAt(record, "total_score"),
     most: numberAt(record, "max_score"),
@@ -201,7 +202,8 @@ export function sealOf(tasks: readonly string[], salt: string) {
   return { open: sorted.filter((task) => !sealed(task)), sealed: sorted.filter(sealed) };
 }
 
-export const passedAll = (graded: Graded) => graded.rubrics.reduce((sum, rubric) => sum + rubric.passed, 0);
+export const passedAll = (graded: Graded): number =>
+  graded.rubrics.reduce((sum, rubric) => sum + rubric.passed, 0);
 const criteriaAll = (graded: Graded) => graded.rubrics.reduce((sum, rubric) => sum + rubric.criteria, 0);
 const oneShort = (graded: Graded) =>
   graded.rubrics.filter((rubric) => rubric.score === 0 && rubric.criteria - rubric.passed === 1).length;

@@ -25,7 +25,8 @@ import { pathsUnder } from "./open.ts";
 const HEAD_BYTES = 4096;
 const NUL = String.fromCodePoint(0);
 const SHEBANG = /^#!.*\n?/u;
-const OPENING = /^\s*(?:((?:[ \t]*(?:#|\/\/).*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|\/\*([\s\S]*?)\*\/)/u;
+const OPENING =
+  /^\s*(?:(?<part>(?:[ \t]*(?:#|\/\/).*\n?)+)|"""(?<part2>[\s\S]*?)"""|'''(?<part3>[\s\S]*?)'''|\/\*(?<part4>[\s\S]*?)\*\/)/u;
 const MARK = /^[ \t]*(?:#|\/\/|\*) ?/u;
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const MAX_NAMED_PROGRAMS = 8;
@@ -250,7 +251,7 @@ export function latestHarnessInventory(
   exclude: string | null = null,
 ): { readonly digest: string; readonly inventory: HarnessInventory } | null {
   for (const digest of preferred) {
-    if (digest == null || digest === "" || digest === exclude) continue;
+    if (digest === null || digest === undefined || digest === "" || digest === exclude) continue;
     const inv = harnessInventory(join(statesDir, digest));
     if (inv !== null) return { digest, inventory: inv };
   }

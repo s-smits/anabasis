@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { BUILDER, campaignsIn, processes, readLog, type Run, writers } from "../tools/runs/registry.ts";
+import { BUILDER, campaignsIn, processes, readLog, writers } from "../tools/runs/registry.ts";
+import type { Run } from "../tools/runs/registry.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-runs-registry-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

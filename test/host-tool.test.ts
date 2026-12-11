@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -12,9 +12,8 @@ afterEach(() => {
 
 describe("hostTool", () => {
   it("keeps a custom git that PATH names first, instead of moving selection to Apple's", async () => {
-    const fakeDir = join(tmpdir(), `ana-hosttool-fake-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    const fakeDir = mkdtempSync(join(tmpdir(), "ana-hosttool-fake-"));
     scratch.push(fakeDir);
-    mkdirSync(fakeDir, { recursive: true });
     const fake = join(fakeDir, "git");
     writeFileSync(fake, "#!/bin/sh\nexit 0\n");
     const child = Bun.spawn({
@@ -40,10 +39,7 @@ describe("hostTool", () => {
   it.skipIf(runtimeProcess.platform !== "darwin")(
     "takes a tool from wherever the developer directory holds it, and keeps the shim where it holds none",
     () => {
-      const developer = join(
-        tmpdir(),
-        `ana-hosttool-xcode-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      );
+      const developer = mkdtempSync(join(tmpdir(), "ana-hosttool-xcode-"));
       scratch.push(developer);
       const usrBin = join(developer, "usr", "bin");
       const toolchain = join(developer, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin");

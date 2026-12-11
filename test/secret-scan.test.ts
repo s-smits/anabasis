@@ -24,6 +24,9 @@ const MUST_FIRE: readonly (readonly [string, string])[] = [
   ["aws-access-key-id", `aws: "${join("AKIA", "5J3KLMNOPQRSTUVW")}"`],
   ["private-key-block", join("-----BEGIN RSA PRIVATE ", "KEY-----")],
   ["secret-assignment", `const apiKey = ${JSON.stringify(join("9f8c2b1e4d7a", "6f3c0b5e8d1a", "2c4f6b9e"))}`],
+  ["local-home-path", `const cwd = "${join("/", "Users", "/", "jdoe99", "/Developer/proj")}";`],
+  ["local-home-path", `const cwd = "${join("/", "home", "/", "jdoe99", "/work/proj")}";`],
+  ["local-home-path", `HOME="${join("/", "Users", "/", "bart99")}"`],
 ];
 
 const MUST_NOT_FIRE: readonly string[] = [
@@ -34,6 +37,10 @@ const MUST_NOT_FIRE: readonly string[] = [
   'OPENROUTER_API_KEY: "sk-or-fake000000000000",',
   "const token = process.env.ANTHROPIC_API_KEY;",
   'url: "https://api.example.com/v1"',
+  `const demo = "${join("/", "Users", "/", "example", "/project")}";`,
+  `const demo2 = "${join("/", "home", "/", "user", "/project")}";`,
+  `const shared = "${join("/", "Users", "/", "Shared", "/data")}";`,
+  `const nested = "/tmp/solve-\${seat}${join("/", "home", "/", "jdoe99", "/private")}";`,
 ];
 
 describe("secret scan rules", () => {
@@ -51,6 +58,12 @@ describe("secret scan rules", () => {
     for (const line of MUST_NOT_FIRE) {
       expect(scanText("fixture.ts", line), line).toEqual([]);
     }
+    const shortName = scanText(
+      "test/example.test.ts",
+      `const edited = "${join("/", "Users", "/", "ed", "/work")}";`,
+    );
+    expect(shortName.map((h) => h.rule)).toEqual(["local-home-path"]);
+    expect(shortName[0]?.masked).toContain('const edited = "/Users/[redacted 2 chars]/work"');
   });
 
   it("redacts before it bounds, so a credential across the display bound leaves no part behind", () => {

@@ -1,7 +1,9 @@
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
-import { firstWord, type Lane, plain, section, tablesOf, VERDICTS as VETTED } from "./findings.ts";
-import { TRIGGERS, type Trigger } from "./folds.ts";
+import { firstWord, plain, section, tablesOf, VERDICTS as VETTED } from "./findings.ts";
+import type { Lane } from "./findings.ts";
+import { TRIGGERS } from "./folds.ts";
+import type { Trigger } from "./folds.ts";
 import type { Overview } from "./read.ts";
 
 export interface Campaign {
@@ -69,7 +71,7 @@ const QUESTION = "Question";
 const QUESTIONS_HEADING = "Operator questions";
 const QUESTION_VERDICTS = ["yes", "partial", "no", "unmeasured"] as const;
 type QuestionVerdict = (typeof QUESTION_VERDICTS)[number];
-const QUESTION_VERDICT_LEAD = /^(yes|partial|no|unmeasured)\s*[,:;.]\s*(.+)$/iu;
+const QUESTION_VERDICT_LEAD = /^(?<kind>yes|partial|no|unmeasured)\s*[,:;.]\s*(?<rest>.+)$/iu;
 const ASSIGNED_LINE = new RegExp(`^(${PREDICTION}|${QUESTION}) ([^:]+): *(.*?)\r?$`, "u");
 const DETAIL = 300;
 const FIELDS = ["Observation:", "Cause:", "Owner:", "Reverses if:", "Decision:"] as const;
@@ -132,8 +134,9 @@ export const ROWS: Partial<Record<keyof typeof TRIGGERS, string>> = Object.fromE
 );
 
 export const stem = (lane: number): string => String(lane).padStart(2, "0");
-export const reportPath = (out: string, lane: number) => join(out, "lanes", `${stem(lane)}-report.md`);
-export const weightOf = (lanes: readonly Lane[]) => lanes.reduce((sum, l) => sum + l.importance, 0);
+export const reportPath = (out: string, lane: number): string =>
+  join(out, "lanes", `${stem(lane)}-report.md`);
+export const weightOf = (lanes: readonly Lane[]): number => lanes.reduce((sum, l) => sum + l.importance, 0);
 
 export function numbersOf(spec: string): number[] {
   return spec.split(",").flatMap((part) => {
@@ -158,7 +161,7 @@ export function selected(
   lanes: readonly Lane[],
   triggers: readonly Trigger[],
   named: readonly number[] | null,
-) {
+): { open: Lane[]; isolated: Lane[]; waiting: Lane[] } {
   const started = new Set(triggers.map((t) => t.lane));
   const unknown = (named ?? []).filter((n) => !lanes.some((l) => l.number === n));
   if (unknown.length > 0) {
@@ -184,7 +187,11 @@ function packed(groups: readonly Lane[][], count: number): Lane[][] {
   const heavier = (a: readonly Lane[], b: readonly Lane[]) => weightOf(b) - weightOf(a);
   const sessions = Array.from({ length: Math.min(count, groups.length) }, (): Lane[] => []);
   for (const g of groups.toSorted(heavier)) {
-    sessions.reduce((a, b) => (weightOf(b) < weightOf(a) ? b : a)).push(...g);
+    let lightest = sessions[0];
+    for (const session of sessions.slice(1)) {
+      if (lightest === undefined || weightOf(session) < weightOf(lightest)) lightest = session;
+    }
+    lightest?.push(...g);
   }
   const weights = sessions.map(weightOf);
   const [heavy] = groups.filter((g) => g.length > 1).toSorted(heavier);
@@ -218,12 +225,14 @@ export function sessionsOf(lanes: readonly Lane[], count: number): Lane[][] {
 }
 
 export function blankSections(shared: string): string[] {
-  const text = shared.replaceAll(/<!--[\s\S]*?-->/g, "");
-  return [...text.matchAll(/^## (.+)$/gm)].flatMap(([, h = ""]) => (section(text, h) === "" ? [h] : []));
+  const text = shared.replaceAll(/<!--[\s\S]*?-->/gu, "");
+  return [...text.matchAll(/^## (?<rest>.+)$/gmu)].flatMap(([, h = ""]) =>
+    section(text, h) === "" ? [h] : [],
+  );
 }
 
 function assignedOf(shared: string): Assigned[] {
-  const clean = shared.replaceAll(/<!--[\s\S]*?-->/g, "");
+  const clean = shared.replaceAll(/<!--[\s\S]*?-->/gu, "");
   const lines = clean.split("\n");
   const from = lines.indexOf(`## ${QUESTIONS_HEADING}`);
   const end = from === -1 ? -1 : lines.slice(from + 1).findIndex((l) => l.startsWith("## "));
@@ -287,7 +296,7 @@ function asking(kind: Assigned["kind"], assigned: readonly Assigned[]): string[]
         ];
   return [
     ...intro,
-    [first.head, first.head.replaceAll(/[^|]+/g, " --- "), ...assigned.map(({ row }) => row)].join("\n"),
+    [first.head, first.head.replaceAll(/[^|]+/gu, " --- "), ...assigned.map(({ row }) => row)].join("\n"),
   ];
 }
 
@@ -416,7 +425,7 @@ export function sharedPrompt({ shared, campaigns, catalogue, owners, derived = "
   return [
     "# What every open lane of this investigation shares",
     `${sessionOf(campaigns)} Read this file whole once before your first open lane.`,
-    shared.replaceAll(/<!--[\s\S]*?-->\n?/g, "").trim(),
+    shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim(),
     "## What the logs hold",
     holds(campaigns, () => true, { cut: true }),
     "## What is already counted, and what is not",
@@ -450,7 +459,7 @@ export function lanePrompt({
   derived = "",
 }: PromptParts): string {
   const alone = lane.isolated || lane.blind;
-  const clean = shared.replaceAll(/<!--[\s\S]*?-->\n?/g, "").trim();
+  const clean = shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim();
   const mine = (t: Trigger) => t.lane === lane.number;
   const fired = alone ? "" : holds(campaigns, mine, { rows: false });
   return [
@@ -516,7 +525,7 @@ function writtenIn(lines: readonly string[], lane: number) {
     const val = (f: string) => own.find((l) => l.startsWith(f))?.slice(f.length) ?? "";
     const heading = lines.slice((starts[i - 1] ?? -1) + 1, at).findLast((l) => l.startsWith(TITLE)) ?? "";
     const [, named = "finding", title = heading.slice(TITLE.length)] =
-      /^### ([a-z]+): (.*)$/iu.exec(heading) ?? [];
+      /^### (?<named>[a-z]+): (?<title>.*)$/iu.exec(heading) ?? [];
     const kind = named.toLowerCase();
     kinds.push(kind);
     return {
@@ -732,11 +741,13 @@ export function reportIndex(
 }
 
 export function filled(template: string, values: Readonly<Record<string, string>>): string {
-  return template.replaceAll(/<!--[\s\S]*?-->\n?/g, "").replaceAll(/\{(\w+)\}/g, (slot, name: string) => {
-    const value = values[name];
-    if (value === undefined) {
-      throw new Error(`the template names ${slot}, which nothing fills`);
-    }
-    return value;
-  });
+  return template
+    .replaceAll(/<!--[\s\S]*?-->\n?/gu, "")
+    .replaceAll(/\{(?<word>\w+)\}/gu, (slot, name: string) => {
+      const value = values[name];
+      if (value === undefined) {
+        throw new Error(`the template names ${slot}, which nothing fills`);
+      }
+      return value;
+    });
 }

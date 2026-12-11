@@ -8,7 +8,8 @@ import {
   TOOLS_SPEC_FILE,
 } from "../../../../src/meta/bundle-layout.ts";
 import { plural } from "../../../../src/meta/text.ts";
-import { type Of, useHarness } from "../live.ts";
+import { useHarness } from "../live.ts";
+import type { Of } from "../live.ts";
 import { useHeld } from "./held.ts";
 
 const PARTS: readonly (readonly [string, (path: string) => boolean])[] = [
@@ -30,7 +31,9 @@ function inPartOrder<File extends { readonly path: string }>(files: readonly Fil
   return files.toSorted((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
 }
 
-export function useBuildFiles<File extends { readonly path: string }>(files: readonly File[]) {
+export function useBuildFiles<File extends { readonly path: string }>(
+  files: readonly File[],
+): { listed: File[]; toggle: React.JSX.Element | null } {
   const [shown, setShown] = useState(false);
   const built = files.filter(({ path }) => BYTECODE.test(path)).length;
   const listed = inPartOrder(shown ? files : files.filter(({ path }) => !BYTECODE.test(path)));

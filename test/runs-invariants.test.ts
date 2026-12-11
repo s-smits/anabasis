@@ -6,13 +6,15 @@ import { tmpdir } from "#src/meta/os.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join } from "#src/meta/path.ts";
 import { append } from "#src/kernel/log.ts";
-import { GOES_ON, type Live, liveHere, liveOf, payerOf, seatsIn } from "../tools/runs/receipt.ts";
+import { GOES_ON, liveHere, liveOf, payerOf, seatsIn } from "../tools/runs/receipt.ts";
+import type { Live } from "../tools/runs/receipt.ts";
 import { allowedLogins, asGathered, capOf, startRefusal } from "../tools/runs/logins.ts";
 import type { Host } from "../tools/runs/host-config.ts";
 import { leastOccupied } from "../tools/runs/fresh.ts";
-import { packOf, type Run, runNamed } from "../tools/runs/registry.ts";
+import { packOf, runNamed } from "../tools/runs/registry.ts";
+import type { Run } from "../tools/runs/registry.ts";
 import { seed } from "../tools/runs/manage.ts";
-import { decidedOn, planOn } from "../tools/runs/view.ts";
+import { decidedOn, firstComparisonDelay, planOn } from "../tools/runs/view.ts";
 import { EVENT_FORMATTERS } from "../tools/runs/summary.ts";
 
 describe("each login's live runs, on every host", () => {
@@ -379,5 +381,112 @@ describe("runs seed --points", () => {
       console.log = originalLog;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("firstComparisonDelay", () => {
+  it("measures delay from the powered floor rather than comparisonFloor across targets and pool sizes", () => {
+    const at = (minutes: number) =>
+      new Date(Date.parse("2026-12-10T00:00:00.000Z") + minutes * 60_000).toISOString();
+    const build = (target: number | undefined, gatesAt: readonly number[], comparedAt: number) => [
+      {
+        at: at(0),
+        kind: "campaign.opened" as const,
+        data: { terms: { level: "0.02" } },
+      },
+      ...(target === undefined ? [] : [{ at: at(0), kind: "campaign.setting" as const, data: { target } }]),
+      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(2), kind: "contract.frozen" as const, data: {} },
+      ...gatesAt.flatMap((minute, index) => {
+        const version = `v-${String(index)}`;
+        return [
+          { at: at(minute), kind: "task.proposed" as const, data: { version } },
+          { at: at(minute), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+        ];
+      }),
+      { at: at(comparedAt), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+
+    const subPowered = build(
+      undefined,
+      Array.from({ length: 12 }, (_, i) => 5 + i),
+      150,
+    );
+    expect(firstComparisonDelay(subPowered)).toBeNull();
+
+    const latePowered = build(
+      undefined,
+      [...Array.from({ length: 10 }, (_, i) => 5 + i), ...Array.from({ length: 5 }, (_, i) => 120 + i)],
+      150,
+    );
+    const late = firstComparisonDelay(latePowered);
+    expect(late?.long).toBe(false);
+    expect(late?.hours).toBeCloseTo(26 / 60, 2);
+
+    const trueHoldOff = build(
+      undefined,
+      Array.from({ length: 15 }, (_, i) => 5 + i),
+      150,
+    );
+    const heldOff = firstComparisonDelay(trueHoldOff);
+    expect(heldOff?.long).toBe(true);
+    expect(heldOff?.hours).toBeCloseTo(131 / 60, 2);
+
+    const smallerTarget = build(
+      10,
+      Array.from({ length: 10 }, (_, i) => 5 + i),
+      150,
+    );
+    const small = firstComparisonDelay(smallerTarget);
+    expect(small?.long).toBe(true);
+    expect(small?.hours).toBeCloseTo(136 / 60, 2);
+
+    const releasedBelowFloor = [
+      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
+      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(2), kind: "contract.frozen" as const, data: {} },
+      ...Array.from({ length: 15 }, (_, index) => {
+        const version = `r-${String(index)}`;
+        return [
+          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
+          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+          ...(index < 2
+            ? [{ at: at(5 + index), kind: "task.state" as const, data: { version, state: "released" } }]
+            : []),
+        ];
+      }).flat(),
+      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    expect(firstComparisonDelay(releasedBelowFloor)).toBeNull();
+
+    const lateSetting = [
+      ...build(
+        undefined,
+        Array.from({ length: 10 }, (_, i) => 5 + i),
+        150,
+      ).slice(0, -1),
+      { at: at(100), kind: "campaign.setting" as const, data: { target: 10 } },
+      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const fromSetting = firstComparisonDelay(lateSetting);
+    expect(fromSetting?.long).toBe(false);
+    expect(fromSetting?.hours).toBeCloseTo(50 / 60, 2);
+
+    const lateChecker = [
+      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "-0.02" } } },
+      ...Array.from({ length: 15 }, (_, index) => {
+        const version = `c-${String(index)}`;
+        return [
+          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
+          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+        ];
+      }).flat(),
+      { at: at(90), kind: "contract.frozen" as const, data: {} },
+      { at: at(90), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const fromChecker = firstComparisonDelay(lateChecker);
+    expect(fromChecker?.long).toBe(false);
+    expect(fromChecker?.hours).toBeCloseTo(60 / 60, 2);
   });
 });

@@ -1,10 +1,12 @@
 import { RecordView } from "../components/record.tsx";
-import { type KeyboardEvent, type ReactNode, useCallback, useRef } from "react";
+import { useCallback, useRef } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { Callout } from "../components/layout.tsx";
 import { Badge, Button } from "../components/primitives.tsx";
 import type { FileContent } from "../models.ts";
 import { bytes } from "./format.ts";
-import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
+import { isString } from "../../../../src/meta/json-shape.ts";
+import type { JsonValue } from "../../../../src/meta/json-shape.ts";
 import { hasText } from "../../../../src/meta/text.ts";
 
 interface InspectorPayload {
@@ -36,7 +38,7 @@ export function FileInspector({
   /** What the inspector shows above the payload, or in its place: a harness's file list, a diff, an
    *  event, or the line that says the exam side holds it. */
   children?: ReactNode;
-}) {
+}): React.JSX.Element {
   const origin = useRef<Element | null>(null);
   // Stable, so the pane attaches once while it stays open, not on each render; at its detach the pane
   // is still in the page, focused or holding focus.

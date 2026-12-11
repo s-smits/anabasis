@@ -1,7 +1,9 @@
 import { Badge, NoSignal } from "../components/primitives.tsx";
-import { type Column, Table } from "../components/table.tsx";
+import { Table } from "../components/table.tsx";
+import type { Column } from "../components/table.tsx";
 import type { CampaignReading, Move, Promotion } from "../models.ts";
-import { harnessLabel, type Toned } from "./drill.tsx";
+import { harnessLabel } from "./drill.tsx";
+import type { Toned } from "./drill.tsx";
 import { duration, money, time } from "./format.ts";
 import { plural } from "../../../../src/meta/text.ts";
 
@@ -134,7 +136,7 @@ export function MovesList({
 }: {
   reading: CampaignReading;
   onOpen: (index: number) => void;
-}) {
+}): React.JSX.Element {
   const { moves, promotions } = reading;
   if (moves.length === 0) {
     return <NoSignal title="No moves yet">No sessions or comparisons recorded yet</NoSignal>;

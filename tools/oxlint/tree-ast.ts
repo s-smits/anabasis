@@ -46,7 +46,8 @@ const WRAPPER_KINDS = new Set([
   K.NonNullExpression,
   K.TypeAssertionExpression,
 ]);
-const INLINE_FROM = /\bfrom\s*["'][^"'\n]*?((?:src|tools|packages|studies)\/[\w./-]+\.(?:ts|tsx|mts))["']/gu;
+const INLINE_FROM =
+  /\bfrom\s*["'][^"'\n]*?(?<part>(?:src|tools|packages|studies)\/[\w./-]+\.(?:ts|tsx|mts))["']/gu;
 
 export const isTestPath = (path: string): boolean => TEST_PATH.test(path);
 
@@ -299,7 +300,7 @@ function selfUses(file: ts.SourceFile, name: string, declNode: ts.Identifier): n
   const walk = (node: ts.Node): void => {
     if (node === declNode) return;
     if (ts.isIdentifier(node) && node.text === name) {
-      const parent = node.parent;
+      const { parent } = node;
       const ignored =
         ts.isExportSpecifier(parent) ||
         (ts.isPropertyAccessExpression(parent) && parent.name === node) ||

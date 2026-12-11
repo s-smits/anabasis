@@ -1,15 +1,9 @@
 import { useState } from "react";
-import {
-  asRecord,
-  isBoolean,
-  isNumber,
-  isRecord,
-  isString,
-  type JsonObject,
-} from "../../../../src/meta/json-shape.ts";
+import { asRecord, isBoolean, isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
+import type { JsonObject } from "../../../../src/meta/json-shape.ts";
 
 function label(key: string) {
-  const words = key.replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll(/[_-]/g, " ");
+  const words = key.replaceAll(/(?<part>[a-z0-9])(?<part2>[A-Z])/gu, "$1 $2").replaceAll(/[_-]/gu, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -53,7 +47,7 @@ export function RecordView({
 }: {
   value: unknown;
   defaultExpanded?: boolean | "all";
-}) {
+}): React.JSX.Element {
   const [page, setPage] = useState(0);
   if (value === null || value === undefined) return <span className="ana-note">Not recorded</span>;
   const group = Array.isArray(value) ? value : asRecord(value);

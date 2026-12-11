@@ -1,11 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import {
-  createModels,
-  fauxAssistantMessage,
-  type FauxResponseStep,
-  fauxProvider,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   fixedIn,
@@ -17,29 +12,18 @@ import {
   toLabel,
 } from "../src/campaign/comparison.ts";
 import type { PassLabel } from "../src/audit/agreement.ts";
-import {
-  type CheckpointRequest,
-  checkpoint,
-  type Judging,
-  frontierOverlap,
-  OVERLAP_LIMIT,
-  refuseTerms,
-  scoredSet,
-} from "../src/campaign/round.ts";
+import { checkpoint, frontierOverlap, OVERLAP_LIMIT, refuseTerms, scoredSet } from "../src/campaign/round.ts";
+import type { CheckpointRequest, Judging } from "../src/campaign/round.ts";
 import { settleReading } from "../src/campaign/settle.ts";
-import {
-  type BuildRequest,
-  type Built,
-  type Practised,
-  session,
-  sessionOnce,
-  spent,
-} from "../src/builder/session.ts";
+import { session, sessionOnce, spent } from "../src/builder/session.ts";
+import type { BuildRequest, Built, Practised } from "../src/builder/session.ts";
 import type { Bench } from "../src/builder/tools.ts";
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
+import { recordCondition, settingId } from "../src/kernel/condition.ts";
+import type { Condition } from "../src/kernel/condition.ts";
 import { draw, informative, pairsOf } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import { Refused, stopRule } from "../src/campaign/admission.ts";
 import { lastReports, latestBuilt, pairsReported, poolOf } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
@@ -54,7 +38,8 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -76,7 +61,7 @@ interface Used {
 }
 type Table = (version: string, side: Side, nth: number, digest: string) => Ending | Used;
 
-const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;
+const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CONTRACT: Contract = {
   answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
   conventions: "",
@@ -314,7 +299,9 @@ async function compared(table: Table, more: Partial<CheckpointRequest> = {}) {
   return { s, report: await checkpoint(s.paired("g0", more)) };
 }
 
-const passedPackageCheck = (version: string) => ({ version, gate: 1, outcome: "passed" });
+function passedPackageCheck(version: string) {
+  return { version, gate: 1, outcome: "passed" };
+}
 
 const stoppedAtFirst = (asked: readonly { readonly version: string }[]) => {
   const last = asked.at(-1)?.version;
@@ -1540,7 +1527,7 @@ describe("a session with no comparison after it", () => {
     const s = await setup([edit, practise, finish, again, finish], step);
     const { session: build, builder } = s.request;
     const first = await sessionOnce(build, builder);
-    const kept = first.kept;
+    const { kept } = first;
     if (kept === null) throw new Error("the first session left no harness");
     const second = await sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder);
     expect(second.kept?.digest).not.toBe(kept.digest);

@@ -1,15 +1,16 @@
 // no fix
-import { defineRule, type ESTree } from "@oxlint/plugins";
+import { defineRule } from "@oxlint/plugins";
+import type { ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 import { isRepresentationOwner } from "../shared.ts";
 import {
   classifyUnsafeDictionary,
   classifyUnsafeDictionaryValue,
   createTypeEnvironment,
-  type TypeEnvironment,
   typeReferenceName,
   visibleTypeAlias,
 } from "../types.ts";
+import type { TypeEnvironment } from "../types.ts";
 
 const DICTIONARY_TYPE_KINDS = new Set([
   "TSTypeReference",
@@ -31,7 +32,7 @@ function isInsideTypeAliasDeclaration(node: ESTree.Node): boolean {
 
 function isInsideTypeParameterConstraint(node: ESTree.TSType): boolean {
   let child: ESTree.Node = node;
-  for (let parent = child.parent; parent.type !== "Program"; child = parent, parent = child.parent) {
+  for (let { parent } = child; parent.type !== "Program"; child = parent, parent = child.parent) {
     if (parent.type === "TSTypeParameter" && parent.constraint === child) return true;
   }
   return false;

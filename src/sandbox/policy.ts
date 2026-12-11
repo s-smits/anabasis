@@ -95,9 +95,9 @@ function darwinAnswer(...command: string[]): string | undefined {
   return darwinAnswers.get(asked);
 }
 
-export function userTempRules() {
+export function userTempRules(): { roots: string[]; shared: string[]; rules: string[] } {
   const confRoots = (name: string) => {
-    const confstr = darwinAnswer("/usr/bin/getconf", name)?.replace(/\/$/, "");
+    const confstr = darwinAnswer("/usr/bin/getconf", name)?.replace(/\/$/u, "");
     return confstr === undefined ? [] : canonicalForms(confstr);
   };
   const [roots, cache] = [confRoots("DARWIN_USER_TEMP_DIR"), confRoots("DARWIN_USER_CACHE_DIR")];
@@ -136,7 +136,7 @@ export function pinnedPythonDir(home: string): string {
   return join(home, ".local", "share", "ana-python", "bin");
 }
 
-export function hostToolchainEnv() {
+export function hostToolchainEnv(): { RUSTUP_HOME?: string; SDKROOT?: string } {
   const [sdk, home] = [darwinAnswer("/usr/bin/xcrun", "--show-sdk-path"), closedHome()];
   const rustup = home === undefined ? undefined : join(home, ".rustup");
   return {

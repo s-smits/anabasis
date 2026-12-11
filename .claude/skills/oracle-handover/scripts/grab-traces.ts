@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
+import { CommandFailure, runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
-import { type Call, type TraceRole, type Turn, tracesIn } from "#src/kernel/trace.ts";
+import { LOG_FILE, read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { tracesIn } from "#src/kernel/trace.ts";
+import type { Call, TraceRole, Turn } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull } from "#src/meta/optional-key.ts";
@@ -94,8 +97,8 @@ export function pick(items: string, count: number): number[] {
   const out = new Set<number>();
   for (const raw of items.split(",")) {
     const item = raw.trim();
-    const last = /^~(\d+)$/u.exec(item);
-    const span = /^(\d+)(?:-(\d*))?$/u.exec(item);
+    const last = /^~(?<num>\d+)$/u.exec(item);
+    const span = /^(?<num>\d+)(?:-(?<part>\d*))?$/u.exec(item);
     let from: number;
     let to: number;
     if (last !== null) {
@@ -282,7 +285,9 @@ function eventsMarkdown(events: readonly LogEvent[], selector: Selector, shown: 
     .join("\n\n");
 }
 
-const occurrences = (text: string, phrase: string): number => text.split(phrase).length - 1;
+function occurrences(text: string, phrase: string): number {
+  return text.split(phrase).length - 1;
+}
 
 function countRows(groups: readonly Group[], phrase: string): string {
   const calls = groups.flatMap(({ calls: each }) => each);

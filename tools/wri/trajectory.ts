@@ -1,20 +1,25 @@
 import { epochsOf } from "#src/campaign/climb.ts";
 import { DIGEST } from "#src/campaign/names.ts";
 import { ownFiles } from "#src/harness/files.ts";
-import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { pairedArmsOf, readJudgedStore, type SolverTier } from "../runs/bench.ts";
-import { type Bench, benchesForRoot } from "../runs/host-config.ts";
+import { pairedArmsOf, readJudgedStore } from "../runs/bench.ts";
+import type { SolverTier } from "../runs/bench.ts";
+import { benchesForRoot } from "../runs/host-config.ts";
+import type { Bench } from "../runs/host-config.ts";
 import { domainOf, packOf, recordsHere } from "../runs/registry.ts";
-import { type Lane, LANES_FILE, lanesOf } from "./findings.ts";
+import { LANES_FILE, lanesOf } from "./findings.ts";
+import type { Lane } from "./findings.ts";
 
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const DOMAIN_EXTENSIONS_DIR = ".wri/domains";
@@ -81,7 +86,7 @@ export function madeOf(events: readonly LogEvent[], digest: string, starter: str
   const version = eventsOf(events, "harness.version").find(({ event: { data } }) => data.version === digest)
     ?.event.data;
   if (isString(version?.parent)) {
-    const note = isString(version.note) ? `${version.note.split(/\s+/).length}-word note` : "no note";
+    const note = isString(version.note) ? `${version.note.split(/\s+/u).length}-word note` : "no note";
     return {
       made: `session ${unrecorded(version.session)} from ${version.parent.slice(0, 8)}, ${note}`,
       parent: version.parent,
@@ -96,7 +101,7 @@ export function madeOf(events: readonly LogEvent[], digest: string, starter: str
     ({ event: { data } }) => data.harness === digest,
   );
   if (checkpoint !== undefined) {
-    const session = checkpoint.event.data.session;
+    const { session } = checkpoint.event.data;
     const before = eventsOf(events, ["build.checkpoint", "build.started"]).filter(
       ({ index, event: { data } }) => index < checkpoint.index && data.session === session,
     );

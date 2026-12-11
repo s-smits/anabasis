@@ -13,7 +13,8 @@ import {
   uiTestsNear,
 } from "./gate.ts";
 import { Refusal } from "./landing.ts";
-import { gh, ghOrThrow, postStatus, type Pull, type StatusState } from "./pulls.ts";
+import { gh, ghOrThrow, postStatus } from "./pulls.ts";
+import type { Pull, StatusState } from "./pulls.ts";
 import { onCheckout } from "./restack.ts";
 
 interface Fixes {
@@ -46,7 +47,7 @@ const FULL = [
   TEST_SUITE,
   "src/sandbox/",
 ];
-const HEADER = /^((?:test|packages\/ui\/test)\/[^\s:]+\.test\.tsx?):$/u;
+const HEADER = /^(?<part>(?:test|packages\/ui\/test)\/[^\s:]+\.test\.tsx?):$/u;
 const STAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/u;
 const SUMMARY = /^\d+ tests? failed:$/u;
 

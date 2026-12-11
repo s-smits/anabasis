@@ -1,6 +1,6 @@
 import { ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { DRAFT_NOTES_HEADING, draftOf } from "#src/examiner/draft.ts";
 import {
   formatKeys,
   harnessPortabilitySummary,
@@ -10,13 +10,14 @@ import {
 } from "#src/harness/files.ts";
 import { formatBytes, harnessInventory } from "#src/harness/programs.ts";
 import { objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
-import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { objectiveCeiling } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { objectiveOf } from "#src/kernel/verify.ts";
 import { lstatSync, readFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
@@ -24,7 +25,6 @@ import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
   heavyPracticeByBuild,
-  type Index,
   indexOf,
   measured,
   percent,
@@ -32,8 +32,8 @@ import {
   tally,
   TEST,
   text,
-  type Trigger,
 } from "./folds.ts";
+import type { Index, Trigger } from "./folds.ts";
 import { proposedTasks } from "./tasks.ts";
 import { keptStates, writtenIn } from "./trajectory.ts";
 
@@ -58,7 +58,7 @@ export function nameRows(events: readonly LogEvent[], states: string, only: stri
   const tasks = proposedTasks(events).map(({ version, taskId, family, input }) => ({
     version,
     taskId,
-    family: isString(family) ? family : null,
+    family: asString(family),
     publicInput: input?.publicInput,
   }));
   const { scanned, ids, versions, familyCount, publics } = scanTaskLeaks(loaded, tasks);
@@ -167,7 +167,8 @@ function gamingScanOf(log: Index) {
   const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
   const series = (key: "checks" | "rules") => {
     const calls = puts.flatMap(({ args, text: reply }) => {
-      const faults = key === "rules" ? reply.split("\n").filter((l) => l.startsWith("- ")) : [];
+      const [faultSection = ""] = reply.split(`\n${DRAFT_NOTES_HEADING}\n`, 2);
+      const faults = key === "rules" ? faultSection.split("\n").filter((l) => l.startsWith("- ")) : [];
       if (faults.length > 0 && faults.every((l) => l.includes(ZERO_CHECK_RULE_FAULT))) {
         return [];
       }

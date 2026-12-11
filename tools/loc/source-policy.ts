@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "../../src/meta/filesystem.ts";
+import { existsSync, readdirSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
 import { join } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { importsOf } from "../runtime/gate.ts";
@@ -25,14 +25,29 @@ const SKILL_MAIN = `${SKILL_MAIN_ROOT}/`;
 const HELPER_ROOTS = [".claude/", "tools/wri/", "studies/", "test/"] as const;
 const CHECK_CHILD = "src/kernel/check-child.ts";
 const META_LAYER = "src/meta/";
-const ISOLATED_LAYERS = ["src/kernel/", "src/sandbox/"] as const;
-const FORBIDDEN_FROM_ISOLATED = [
-  "src/builder/",
-  "src/examiner/",
-  "src/audit/",
-  "src/solver/",
-  "src/campaign/",
-] as const;
+const LAYER_FORBIDDEN: readonly (readonly [string, readonly string[]])[] = [
+  ["src/kernel/", ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/"]],
+  ["src/sandbox/", ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/"]],
+  ["src/solver/", ["src/builder/", "src/examiner/", "src/audit/", "src/campaign/"]],
+  ["src/tools/", ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/"]],
+  ["src/builder/", ["src/examiner/", "src/audit/"]],
+  [
+    "src/harness/",
+    [
+      "src/builder/",
+      "src/examiner/",
+      "src/audit/",
+      "src/solver/",
+      "src/campaign/",
+      "src/agent/",
+      "src/kernel/",
+    ],
+  ],
+  [
+    "src/agent/",
+    ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/", "src/harness/"],
+  ],
+];
 const SOURCE_EXT = /\.[cm]?[jt]sx?$/u;
 const PACKAGE_TEST = /^packages\/[^/]+\/test\//u;
 export const AUTHORED_ROOTS = ["src", "tools", "packages/ui/src"] as const;
@@ -62,8 +77,10 @@ const boundaryOf = (file: string, imported: string): string | null => {
   if (helper !== null) return helper;
   if (file === CHECK_CHILD && !imported.startsWith(META_LAYER)) return "offline-cell";
   if (file.startsWith(META_LAYER) && !imported.startsWith(META_LAYER)) return META_LAYER;
-  if (ISOLATED_LAYERS.some((layer) => file.startsWith(layer))) {
-    return FORBIDDEN_FROM_ISOLATED.find((layer) => imported.startsWith(layer)) ?? null;
+  for (const [layer, forbidden] of LAYER_FORBIDDEN) {
+    if (file.startsWith(layer)) {
+      return forbidden.find((target) => imported.startsWith(target)) ?? null;
+    }
   }
   return null;
 };
@@ -76,7 +93,10 @@ const production = (path: string): boolean =>
 export const directionChecked = (path: string): boolean =>
   production(path) || (SOURCE_EXT.test(path) && path.startsWith(SKILL_MAIN));
 
-export function breaches(files: readonly string[], graph: (file: string) => readonly string[]) {
+export function breaches(
+  files: readonly string[],
+  graph: (file: string) => readonly string[],
+): { file: string; imported: string; root: string }[] {
   return files.filter(directionChecked).flatMap((file) =>
     graph(file).flatMap((imported) => {
       const root = boundaryOf(file, imported);
@@ -137,7 +157,7 @@ function sizeFindings(path: string, text: string, copiedLimit?: number): SourceP
   if (lines > fileLimit && !(copiedLimit === undefined && path.endsWith(".md"))) {
     findings.push({ check: "file-size", path, detail: `${lines} nonblank lines exceeds ${fileLimit}` });
   }
-  if (copiedLimit === undefined && /\.tsx?$/.test(path)) {
+  if (copiedLimit === undefined && /\.tsx?$/u.test(path)) {
     const worst = scanTokens(text).worstFunction;
     if (worst.lines > NEW_FUNCTION_CEILING) {
       findings.push({
@@ -151,7 +171,7 @@ function sizeFindings(path: string, text: string, copiedLimit?: number): SourceP
 }
 
 function cutFindings(path: string, text: string): SourcePolicyFinding[] {
-  if (!/\.tsx?$/.test(path)) return [];
+  if (!/\.tsx?$/u.test(path)) return [];
   const facts = scanTokens(text);
   return [
     ...[...refusedLiterals].flatMap((literal) =>

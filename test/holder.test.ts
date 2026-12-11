@@ -17,7 +17,7 @@ import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/pro
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { dropCutWrites, held, hold, release } from "../src/meta/holder.ts";
 
-const CUT_PART = /\.tmp\.(\d+)\.[^.]+$/u;
+const CUT_PART = /\.tmp\.(?<num>\d+)\.[^.]+$/u;
 
 const scratches: string[] = [];
 const scratch = (): string => {

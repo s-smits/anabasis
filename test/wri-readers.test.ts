@@ -33,18 +33,18 @@ import {
   cycleViewOf,
   droppedOf,
   findingsLedger,
-  type Lane,
   lanesOf,
   ledgerOf,
   ownersOf,
   recordWith,
   REFERENCES,
+  rowsOf,
   section,
   standingLines,
   stillMissingOf,
   vettingFaults,
-  rowsOf,
 } from "../tools/wri/findings.ts";
+import type { Lane } from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/signals.ts";
 import { deliverableRows } from "../tools/wri/rejections.ts";
@@ -54,14 +54,19 @@ import {
   derivedMap,
   derivedText,
   folderOf,
-  READERS,
   readerOutput,
+  READERS,
   readersFor,
   sourceOf,
 } from "../tools/wri/derive.ts";
 import { draftRows, grade } from "../tools/wri/drafted.ts";
 import { investigationIndex, synthesesByCampaign } from "../tools/wri/index.ts";
-import { epochSpendLines, executionRows, transferRows } from "../tools/wri/climb.ts";
+import {
+  epochSpendLines,
+  executionRows,
+  inheritedPracticeReleases,
+  transferRows,
+} from "../tools/wri/climb.ts";
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { gamingRows, nameRows, portabilityRows } from "../tools/wri/names.ts";
 import {
@@ -73,7 +78,7 @@ import {
   ROWS,
   sessionsOf,
 } from "../tools/wri/investigation.ts";
-import { pairRows, sideGap, scoreRows } from "../tools/wri/pairs.ts";
+import { pairRows, scoreRows, sideGap } from "../tools/wri/pairs.ts";
 import { equalMost, equalNeed, shortOf, spareOf, spentTo, untied } from "../tools/wri/promotion.ts";
 import { madeOf } from "../tools/wri/trajectory.ts";
 import { overview } from "../tools/wri/read.ts";
@@ -397,7 +402,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const sharedQuestion = "| Q99 | 4, 5 | synthetic shared check | none |";
     const incompleteQuestion = "| Q98 | 4, 6 | synthetic incomplete check | none |";
     const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n${sharedQuestion}\n${incompleteQuestion}\n\n## The moved variable\n\n${prediction}`;
-    const ids = [...questions.matchAll(/^\| (Q\d+) \|/gmu)].map(([, id = ""]) => id);
+    const ids = [...questions.matchAll(/^\| (?<part>Q\d+) \|/gmu)].map(([, id = ""]) => id);
     expect(ids).toHaveLength(8);
     const owedBy = new Map(
       lanes.map((each) => {
@@ -459,7 +464,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     expect(scorecardLine).toContain("1 conflict");
     expect(scorecardLine).toContain("1 incomplete");
     const bucketSum = [
-      ...scorecardLine.matchAll(/(\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
+      ...scorecardLine.matchAll(/(?<num>\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
     ].reduce((sum, [, n]) => sum + Number(n), 0);
     expect(bucketSum).toBe(10);
     expect(index).toMatch(/- Q99: [^\n]*\(conflict: lane 4 yes vs lane 5 no\)/u);
@@ -2503,6 +2508,179 @@ describe("the hours between two events", () => {
     ];
     expect(nearnessRows(sampleEvents).join("\n")).not.toContain("x-1-001");
     expect(practiceRows(sampleEvents).join("\n")).toContain("b-1\t3\tp-1\tx-1-003");
+    const refCond = { ...pracCond, harness: hOld };
+    const candCond = { ...pracCond, harness: hFresh };
+    const [refCondId, candCondId] = [conditionId(refCond), conditionId(candCond)];
+    const queuedPractice: LogEvent[] = [
+      {
+        at: t0,
+        kind: "task.proposed",
+        data: { taskId: "x-1-003", version: vPrac, task: { publicInput: {} } },
+      },
+      { at: t0, kind: "build.started", data: { session: "b-1", parent: hOld } },
+      {
+        at: t0,
+        kind: CONDITION_RECORDED,
+        data: { id: refCondId, condition: requireJsonValue(refCond) },
+      },
+      {
+        at: t0,
+        kind: CONDITION_RECORDED,
+        data: { id: candCondId, condition: requireJsonValue(candCond) },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-ref-1", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 30,
+          tool: "practice",
+          args: { tasks: ["x-1-003", "x-1-003"], under: "reference" },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 39,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-ref-2", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-cand-1", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      { at: t1, kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+    ];
+    const queuedOut = practiceRows(queuedPractice).join("\n");
+    expect(queuedOut).toContain("b-1\t30\tp-ref-1\tx-1-003");
+    expect(queuedOut).toContain("b-1\t30\tp-ref-2\tx-1-003");
+    expect(queuedOut).toContain("b-1\t39\tp-cand-1\tx-1-003");
+    expect(queuedOut).toContain("practice calls that started no solve: 0");
+
+    const edgePractice: LogEvent[] = [
+      {
+        at: t0,
+        kind: "task.proposed",
+        data: { taskId: "x-1-003", version: vPrac, task: { publicInput: {} } },
+      },
+      { at: t0, kind: "build.started", data: { session: "b-1", parent: hOld } },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: refCondId, condition: requireJsonValue(refCond) } },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: candCondId, condition: requireJsonValue(candCond) } },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 1,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          isError: true,
+          text: "Practice refused: broken harness.",
+        },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 2,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-1", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 3,
+          tool: "practice",
+          args: { tasks: ["x-1-003"], under: "reference" },
+          text: "Solve p-10 finished.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-10", condition: refCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 4,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-retry-1", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "solve.finished",
+        data: {
+          solve: "p-retry-1",
+          ending: { outcome: "non-result", kind: "provider" },
+          seconds: 5,
+          turns: 1,
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-retry-2", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      {
+        at: t0,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 5,
+          tool: "practice",
+          args: { tasks: ["x-1-003"] },
+          text: "Practice is still running after 290 s.",
+        },
+      },
+      {
+        at: t0,
+        kind: "solve.started",
+        data: { solve: "p-next-1", condition: candCondId, task: "x-1-003", limits: { wallSeconds: 60 } },
+      },
+      { at: t1, kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+    ];
+    const edgeOut = practiceRows(edgePractice).join("\n");
+    expect(edgeOut).toContain("b-1\t2\tp-1\tx-1-003");
+    expect(edgeOut).toContain("b-1\t3\tp-10\tx-1-003");
+    expect(edgeOut).toContain("b-1\t4\tp-retry-1\tx-1-003");
+    expect(edgeOut).toContain("b-1\t4\tp-retry-2\tx-1-003");
+    expect(edgeOut).toContain("b-1\t5\tp-next-1\tx-1-003");
     expect(overview(sampleEvents).triggers.filter(({ name }) => name === "FLIPS")).toEqual([]);
     expect(gamingRows(sampleEvents).join("\n")).toContain("untried compares 2");
 
@@ -2634,6 +2812,29 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         },
       ];
       expect(draftRows(withDraft).join("\n")).toContain("standing draft (d-1):");
+      const draftAt = "2026-11-01T00:00:00Z";
+      const draftWithNotes: LogEvent[] = [
+        { at: draftAt, kind: "draft.started", data: { session: "d-1", prompt: "test exam" } },
+        {
+          at: draftAt,
+          kind: "draft.call",
+          data: {
+            session: "d-1",
+            turn: 5,
+            tool: "draft_exam",
+            args: {},
+            text: "The draft does not stand. 2 faults:\n- fault A\n- fault B\nNotes, which refuse nothing alone:\n- [unprobed:acc] note 1\n- [hidden] note 2\n",
+          },
+        },
+        {
+          at: draftAt,
+          kind: "draft.finished",
+          data: { session: "d-1", ended: "stands", tries: 2, turns: 6, seconds: 30, billed: 0.5 },
+        },
+      ];
+      const noteOut = draftRows(draftWithNotes).join("\n");
+      expect(noteOut).toContain("turn 5: does not stand, 2 faults, 2 notes");
+      expect(noteOut).toContain("    note: [unprobed:acc] note 1");
 
       const wriRoot = join(work, "wri");
       const invA = join(wriRoot, "2026-11-01-alpha");
@@ -2904,5 +3105,49 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
+  });
+
+  it("tracks active promotion epochs in inheritedPracticeReleases across promotions and reverts", () => {
+    const at = "2026-12-10T00:00:00.000Z";
+    const base: LogEvent[] = [
+      { at, kind: "task.proposed", data: { version: "t-pre1" } },
+      { at, kind: "harness.promoted", data: { harness: "h1", from: "starter" } },
+      { at, kind: "task.proposed", data: { version: "t-mid" } },
+    ];
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+        { at, kind: "task.state", data: { version: "t-mid", state: "released" } },
+      ]),
+    ).toEqual(["t-pre1"]);
+
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "harness.reverted", data: { harness: "starter", from: "h1" } },
+        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+      ]),
+    ).toEqual([]);
+
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "harness.promoted", data: { harness: "h2", from: "h1" } },
+        { at, kind: "harness.reverted", data: { harness: "h1", from: "h2" } },
+        { at, kind: "task.state", data: { version: "t-mid", state: "released" } },
+        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+      ]),
+    ).toEqual(["t-pre1"]);
+
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "harness.reverted", data: { harness: "starter", from: "h1" } },
+        { at, kind: "task.proposed", data: { version: "t-after-revert" } },
+        { at, kind: "harness.promoted", data: { harness: "h1", from: "starter" } },
+        { at, kind: "task.state", data: { version: "t-after-revert", state: "released" } },
+      ]),
+    ).toEqual(["t-after-revert"]);
   });
 });

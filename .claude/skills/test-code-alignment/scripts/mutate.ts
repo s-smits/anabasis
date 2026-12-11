@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import {
   appendFileSync,
   cpSync,
@@ -14,6 +15,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join, relative, resolve } from "#src/meta/path.ts";
@@ -23,12 +25,12 @@ import {
   checkHost,
   checkPlaces,
   fleetPlaces,
-  NO_VERDICT,
   namedPlaces,
-  type Place,
+  NO_VERDICT,
   placeEnv,
   spread,
 } from "#tools/runs/host-config.ts";
+import type { Place } from "#tools/runs/host-config.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
 import * as ts from "typescript5";
@@ -87,7 +89,7 @@ const SWAPS = new Map(
     "??": "&&",
   }),
 );
-const VERDICT = /\n *\d+ (pass|fail)|\nBailed out after \d+ failures?/u;
+const VERDICT = /\n *\d+ (?<kind>pass|fail)|\nBailed out after \d+ failures?/u;
 const SPAWNS =
   /\b(?:Bun\.spawn|Bun\.spawnSync|spawnSync|spawnTextSync|execTextSync|execFileSync|capturedSpawn|runSync|runCaptured|runTextSync|capturedExecPath|child_process)\b/u;
 export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";
@@ -198,8 +200,7 @@ export function mutantsOf(root: string, file: string): Mutant[] {
 
 const linesOf = (path: string) =>
   existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
-// SAFETY: every line of a results file is one `runMutants` appended, a `Result`.
-export const resultsOf = (path: string) => linesOf(path).map((line) => JSON.parse(line) as Result);
+export const resultsOf = (path: string): Result[] => linesOf(path).map((line) => parseJsonAs<Result>(line));
 
 export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" {
   const verdicts = Object.values(killed);
@@ -544,7 +545,11 @@ async function runSuiteList(
   return "done";
 }
 
-export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
+export async function runMutants(
+  root: string,
+  jobs: readonly Job[],
+  settings: Settings,
+): Promise<{ read: number; held: number; unrun: number }> {
   const done = new Map(jobs.map(({ out }) => [out, new Set(resultsOf(out).map(({ id }) => id))]));
   const held = [...done.values()].reduce((sum, ids) => sum + ids.size, 0);
   const tasks = jobs.flatMap((job) => {
@@ -670,7 +675,8 @@ function report(args: CommandArgs, results: readonly string[]): number {
             Object.entries(killed).flatMap(([name, kill]) => (name === old ? [] : [kill])),
           );
           const kept = others.has(true);
-          if (!kept && (killed[old] == null || others.has(null))) return "unread";
+          if (!kept && (killed[old] === null || killed[old] === undefined || others.has(null)))
+            return "unread";
           return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
         };
   const unanswered = rows.filter((row) =>
@@ -762,8 +768,7 @@ if (import.meta.main) {
       }
       if (sub !== "run") return args.die(usage);
       const out = args.required("out");
-      // SAFETY: the suites file is the caller's own map of a suite's name to its test paths.
-      const suites = JSON.parse(readFileSync(args.required("suites"), "utf8")) as Record<string, string[]>;
+      const suites = parseJsonAs<Record<string, string[]>>(readFileSync(args.required("suites"), "utf8"));
       const only = args.value("only");
       const ids = only === null ? undefined : new Set(linesOf(only));
       const deadline = args.time("until") ?? Number.POSITIVE_INFINITY;

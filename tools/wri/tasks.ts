@@ -1,24 +1,30 @@
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { gainOver, GAP_FLOOR, type Paired } from "#src/kernel/compare.ts";
+import { gainOver, GAP_FLOOR } from "#src/kernel/compare.ts";
+import type { Paired } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
-import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { eventsOf, read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { firstComparisonDoa, isSaturatedOnReference, poolOf } from "#src/kernel/reports.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
+import { hasWholeToken } from "#src/meta/text.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { type Build, FILE_WRITERS, type Index, indexOf, practiceOf, type Solve, tally } from "./folds.ts";
+import { FILE_WRITERS, indexOf, practiceOf, tally } from "./folds.ts";
+import type { Build, Index, Solve } from "./folds.ts";
 
 export const VALUE_BYTES = 1500;
 const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
-const NAMES_HARNESS = /(^|[\s"'=/])(harness\/|\.toolchain|agent\/)/;
+const NAMES_HARNESS = /(?:^|[\s"'=/])(?:harness\/|\.toolchain|agent\/)/u;
 const REFERENCE_HOME = "reference-harness";
 const NOT_RECORDED = "not recorded";
 const SHINGLE = 3;
@@ -133,6 +139,70 @@ export function tasksLines(events: readonly LogEvent[], form: "shape" | "blocks"
   return lines.length === 0 ? ["no comparison has scored a task"] : lines;
 }
 
+type BuildCall = ReturnType<typeof callsOf>[number];
+
+function practiceCallMatcher(
+  calls: readonly BuildCall[],
+  starter: string | null,
+  refAt: (index: number) => string | null,
+) {
+  const okCalls = calls.filter(({ isError }) => !isError);
+  const pool = okCalls.length > 0 ? okCalls : calls;
+  const remaining = new Map(
+    pool.map((c) => {
+      const tasks = asRecord(c.args)?.tasks;
+      return [c.index, Array.isArray(tasks) ? tasks.filter(isString) : []] as const;
+    }),
+  );
+  const byRequest = new Map<string, BuildCall>();
+  const baseOf = (id: string) => id.replace(/-\d+$/u, "");
+  const sideExact = (c: BuildCall, s: Solve) => {
+    const under = asRecord(c.args)?.under;
+    const ref = refAt(s.index);
+    if (under === "reference") return s.harness === ref;
+    if (under === "starter") return s.harness === starter;
+    return s.harness !== ref || ref === null;
+  };
+  const sideCompatible = (c: BuildCall, s: Solve) => {
+    const under = asRecord(c.args)?.under;
+    if (under === "reference") return s.harness === refAt(s.index);
+    if (under === "starter") return s.harness === starter;
+    return true;
+  };
+  const hasSlot = (c: BuildCall, taskId: string, version: string) =>
+    remaining.get(c.index)?.some((item) => item === taskId || item === version) === true;
+  const take = (c: BuildCall | undefined, taskId: string, version: string) => {
+    if (c === undefined) return;
+    const slots = remaining.get(c.index);
+    const at = slots?.findIndex((item) => item === taskId || item === version) ?? -1;
+    if (at !== -1) slots?.splice(at, 1);
+    return c;
+  };
+  return (s: Solve, taskId: string): BuildCall | undefined => {
+    const base = baseOf(s.id);
+    const prior = byRequest.get(base);
+    if (prior !== undefined) {
+      if (s.outcome !== "non-result") byRequest.delete(base);
+      return prior;
+    }
+    const picked =
+      take(
+        pool.find((c) => hasWholeToken(c.text, s.id)) ??
+          pool.find((c) => c.index < s.index && hasSlot(c, taskId, s.version) && sideExact(c, s)) ??
+          pool.find((c) => c.index < s.index && hasSlot(c, taskId, s.version) && sideCompatible(c, s)) ??
+          pool.find((c) => hasSlot(c, taskId, s.version) && sideExact(c, s)) ??
+          pool.find((c) => hasSlot(c, taskId, s.version) && sideCompatible(c, s)) ??
+          pool.find((c) => hasSlot(c, taskId, s.version)),
+        taskId,
+        s.version,
+      ) ??
+      pool.find(({ index }) => index > s.index) ??
+      pool.findLast(({ index }) => index < s.index);
+    if (picked !== undefined && s.outcome === "non-result") byRequest.set(base, picked);
+    return picked;
+  };
+}
+
 export function practiceRows(events: readonly LogEvent[], only: string | null = null): string[] {
   const log = indexOf(events);
   const starter = starterIn(events) ?? log.builds.map(({ parent }) => parent).find(Boolean) ?? null;
@@ -147,11 +217,12 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
       ? [{ harness: data.fresh, session: data.session, reading: readings.get(data.session) ?? "no report" }]
       : [],
   );
+  const refAt = (index: number) => promotions.findLast(({ at }) => at < index)?.harness ?? starter;
   const roleOf = (s: Solve): string => {
     if (s.harness === "") {
       return "not recorded";
     }
-    const ref = promotions.findLast(({ at }) => at < s.index)?.harness ?? starter;
+    const ref = refAt(s.index);
     if (s.harness === starter && ref === starter) {
       return "starter";
     }
@@ -185,19 +256,11 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
         ({ id, tool }) => id === build.session && tool === "practice",
       );
       const answered = new Set<number>();
+      const matchCall = practiceCallMatcher(calls, starter, refAt);
       let prev = { index: build.from, harness: build.parent };
       const rows = solves.map((s) => {
         const taskId = ids.get(s.version) ?? s.version.slice(0, 8);
-        const namesTask = (c: (typeof calls)[number]) => {
-          const tasks = asRecord(c.args)?.tasks;
-          return Array.isArray(tasks) && tasks.some((item) => item === taskId || item === s.version);
-        };
-        const call =
-          calls.find((c) => c.text.includes(s.id)) ??
-          calls.findLast((c) => c.index < s.index && namesTask(c)) ??
-          calls.find((c) => c.index > s.index && namesTask(c)) ??
-          calls.find(({ index }) => index > s.index) ??
-          calls.findLast(({ index }) => index < s.index);
+        const call = matchCall(s, taskId);
         if (call !== undefined) {
           answered.add(call.index);
         }
@@ -241,7 +304,6 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
   ];
 }
 
-const str = (v: unknown): string | null => (isString(v) ? v : null);
 const labelOf = (digest: string, starter: string | null) =>
   `${digest === "starter" ? digest : digest.slice(0, 8)}${digest === starter ? " starter" : ""}`;
 
@@ -298,14 +360,14 @@ function aimMeasuredAndSaturation(
   const [writers, bests] = [writersOf(log.events), poolOf(log.events).bests];
   const rows = new Map<string, MeasuredRow>();
   for (const { session, data, pairs } of reported) {
-    const starter = str(data.starter);
+    const starter = asString(data.starter);
     for (const pair of pairs) {
       if (pair.objective === undefined) {
         continue;
       }
       const [writer, best] = [writers.get(pair.task) ?? OPENING, bests.get(pair.task) ?? null];
       for (const side of ["old", "fresh"] as const) {
-        const digest = str(data[side]);
+        const digest = asString(data[side]);
         if (digest === null) {
           continue;
         }
@@ -361,7 +423,7 @@ function aimMeasuredAndSaturation(
   const prevSat = new Set<string>();
   let [totalDraws, satRedraws, solveBilled, judgeBilled] = [0, 0, 0, 0];
   for (const { session, data, pairs } of reported) {
-    const ref = str(data.old) ?? "";
+    const ref = asString(data.old) ?? "";
     for (const pair of pairs) {
       totalDraws += 1;
       const key = `${ref}:${pair.task}`;
@@ -450,12 +512,12 @@ export function aimRows(events: readonly LogEvent[]): string[] {
       const n = pairs.filter(({ task }) => admSet.has(task)).length;
       return n === 0 ? [] : [`${comp}${starterReads.has(comp) ? " (starter read)" : ""} ${String(n)}`];
     });
-    const billed = isNumber(endRow?.data.billed) ? endRow.data.billed : null;
+    const billed = asNumber(endRow?.data.billed);
     const naming = shells.filter(
-      ({ args }) => (str(args) ?? str(asRecord(args)?.command))?.includes(REFERENCE_HOME) === true,
+      ({ args }) => (asString(args) ?? asString(asRecord(args)?.command))?.includes(REFERENCE_HOME) === true,
     ).length;
     return [
-      `${session}: ${str(data.conversation) === null ? "opens a conversation" : `continues ${str(data.conversation) ?? ""}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${str(endRow.data.ended) ?? NOT_RECORDED})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
+      `${session}: ${asString(data.conversation) === null ? "opens a conversation" : `continues ${asString(data.conversation) ?? ""}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${asString(endRow.data.ended) ?? NOT_RECORDED})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
       `  reference copy in its home: ${String(data.referenceHome === true)}; tries solved: ${
         Object.entries(tries)
           .map(([h, n]) => `${String(n)} under ${labelOf(h, starter)}`)

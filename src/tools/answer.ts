@@ -1,21 +1,14 @@
 import type { Context } from "@earendil-works/chord/context";
 import { copyJson } from "@earendil-works/chord/json";
-import {
-  defineTool,
-  type ToolExecutionApi,
-  type ToolExecutionResult,
-  type ToolRegistration,
-} from "@earendil-works/pi-durable";
+import { defineTool } from "@earendil-works/pi-durable";
+import type { ToolExecutionApi, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { type TSchema, Type } from "typebox";
-import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import {
-  ANSWER_FILE,
-  type AnswerFile,
-  capturedFiles,
-  DELIVERABLES,
-  isReservedWorkspacePath,
-} from "../kernel/answer-files.ts";
+import { Type } from "typebox";
+import type { TSchema } from "typebox";
+import { answerFormatFault } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
+import { ANSWER_FILE, capturedFiles, DELIVERABLES, isReservedWorkspacePath } from "../kernel/answer-files.ts";
+import type { AnswerFile } from "../kernel/answer-files.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
@@ -24,7 +17,8 @@ import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { canonicalJson, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
-import { type AgentTool, textsOf } from "../agent/session.ts";
+import { textsOf } from "../agent/session.ts";
+import type { AgentTool } from "../agent/session.ts";
 
 export interface PublicResource {
   readonly name: string;
@@ -304,11 +298,11 @@ async function spill(value: string, name: string, api: ToolExecutionApi, context
     { prefix: isSafePathSegment(name) ? `${name}-` : "", suffix: ".log" },
     context,
   );
-  if (created?.ok !== true) return undefined;
+  if (created?.ok !== true) return;
   const info = await api.env?.fileInfo(created.value, context);
   if (info?.ok === true && info.value.kind === "symlink") {
     const removed = await api.env?.remove(created.value, { force: true }, context);
-    if (removed?.ok !== true) return undefined;
+    if (removed?.ok !== true) return;
   }
   const written = await api.env?.writeFile(created.value, value, context);
   return written?.ok === true ? created.value : undefined;

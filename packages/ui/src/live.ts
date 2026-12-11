@@ -11,17 +11,8 @@
  * is never kept.
  */
 import { useMemo, useState, useSyncExternalStore } from "react";
-import {
-  API_PREFIX,
-  type AnswerOf,
-  type ApiError,
-  type CampaignReading,
-  type Endpoint,
-  PARAMETERS,
-  type Query,
-  type Refusal,
-  TOKEN_HEADER,
-} from "./models.ts";
+import { API_PREFIX, PARAMETERS, TOKEN_HEADER } from "./models.ts";
+import type { AnswerOf, ApiError, CampaignReading, Endpoint, Query, Refusal } from "./models.ts";
 import { useRoute } from "./route.ts";
 import { asRecord, isRecord, isString } from "../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
@@ -175,7 +166,7 @@ const keptKey = (path: string): string => `ana.answer.${path.slice(API_PREFIX.le
 
 function keptText(path: string): string | null {
   try {
-    const held = window.sessionStorage.getItem(keptKey(path));
+    const held = globalThis.sessionStorage.getItem(keptKey(path));
     const at = held?.indexOf("\n") ?? -1;
     return held !== null && at >= 0 && held.slice(0, at) === path ? held.slice(at + 1) : null;
   } catch {
@@ -186,7 +177,7 @@ function keptText(path: string): string | null {
 function keep(path: string, text: string, answer: unknown): void {
   if (!isRecord(answer) || answer.tier !== "default") return;
   try {
-    window.sessionStorage.setItem(keptKey(path), `${path}\n${text}`);
+    globalThis.sessionStorage.setItem(keptKey(path), `${path}\n${text}`);
   } catch {
     // Full or closed storage keeps nothing, and the next load reads the server as before.
   }

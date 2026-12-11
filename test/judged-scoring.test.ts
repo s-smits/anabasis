@@ -5,13 +5,11 @@ import {
   judgedGain,
   judgedPairs,
   judgeIn,
-  type JudgeWeights,
   needsTieBreak,
-  type Paired,
   pointsOf,
   TIE_BREAK_STEP,
-  type Vote,
 } from "../src/kernel/compare.ts";
+import type { JudgeWeights, Paired, Vote } from "../src/kernel/compare.ts";
 import { isSaturatedOnReference } from "../src/kernel/reports.ts";
 
 const MIRRORED = [-1, -0.5, 0, 0.5, 1];

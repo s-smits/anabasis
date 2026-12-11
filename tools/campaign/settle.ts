@@ -2,7 +2,8 @@ import { passesIn, reported, swapped, toLabel, UNSETTLED } from "#src/campaign/c
 import { settleReading } from "#src/campaign/settle.ts";
 import { draw } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { shownFiles } from "#src/kernel/answer-files.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { lastReports } from "#src/kernel/reports.ts";
@@ -11,7 +12,8 @@ import { verdictsOf } from "#src/kernel/solves.ts";
 import { blockingOf } from "#src/kernel/verify.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
@@ -28,7 +30,8 @@ import {
   VERDICT_BAR,
 } from "#src/audit/agreement.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "./campaign.ts";
-import { type Campaign, reportLines } from "./round.ts";
+import { reportLines } from "./round.ts";
+import type { Campaign } from "./round.ts";
 
 const OPTIONS = {
   ...PACK_OPTIONS,
@@ -40,7 +43,7 @@ export function packetOf(
   { aside, others }: ReturnType<typeof toLabel>,
   passed: readonly string[],
   session: string,
-) {
+): { rejections: string[]; passes: string[] } {
   const of = (pool: readonly string[], kind: string) =>
     draw(pool, Math.min(SAMPLED, pool.length), `${kind}:${session}`);
   return { rejections: [...aside, ...of(others, "solver-fail")], passes: of(passed, "passes") };

@@ -488,8 +488,8 @@ describe.concurrent("a take-over of a campaign that installed packages", () => {
   });
 });
 
-const benchOn = (host: string | undefined) =>
-  JSON.stringify([
+function benchOn(host: string | undefined) {
+  return JSON.stringify([
     {
       name: "outside",
       store: "bench/store",
@@ -498,3 +498,4 @@ const benchOn = (host: string | undefined) =>
       ...keyIfDefined("host", host),
     },
   ]);
+}

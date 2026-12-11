@@ -1,4 +1,4 @@
-export function countBy<T>(values: readonly T[], key: (value: T) => string) {
+export function countBy<T>(values: readonly T[], key: (value: T) => string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const value of values) {
     const name = key(value);

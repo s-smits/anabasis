@@ -1,6 +1,7 @@
 import { differenceOf } from "#src/kernel/compare.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import { read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { blockingOf } from "#src/kernel/verify.ts";
@@ -52,12 +53,12 @@ const [MODEL, REVISION, DTYPE] = [
 const [BATCH, TASK_CLONE_FLOOR, RULING_CLUSTER_FLOOR, ERROR_CLUSTER_FLOOR, HARNESS_ONLY_MIN, NAMED_CHECKS] = [
   16, 0.7, 0.85, 0.55, 4, 2,
 ];
-const CUT_PART = /\.tmp\.(\d+)\.[^/]*$/;
+const CUT_PART = /\.tmp\.(?<num>\d+)\.[^/]*$/u;
 const CACHE_TAG = sha256(`${MODEL}@${REVISION}:${DTYPE}:cls`).slice(0, 8);
 
 export const folderOf = (store: string, log: string): string => join(store, sha256(log).slice(0, 16));
 const keyOf = (w: string) => sha256(w).slice(0, 32);
-const oneLine = (v: string, max = 160) => v.replaceAll(/\s+/g, " ").trim().slice(0, max);
+const oneLine = (v: string, max = 160) => v.replaceAll(/\s+/gu, " ").trim().slice(0, max);
 const sidecarHome = () => runtimeProcess.env.ANA_EMBED_HOME ?? join(homedir(), ".cache", "anabasis", "embed");
 const sidecarEntry = (dir: string) =>
   join(dir, "node_modules", "@huggingface", "transformers", "dist", "transformers.node.mjs");
@@ -130,29 +131,29 @@ export function medoidClusters(vectors: readonly Float32Array[], threshold: numb
 
 export const cleanTaskInput = (input: unknown): string =>
   (isString(input) ? input : capturedJsonStringify(input ?? null))
-    .replaceAll(/[{}[\]":,]+/g, " ")
-    .replaceAll(/\b\d+(?:\.\d+)?\b/g, "<N>")
-    .replaceAll(/\s+/g, " ")
+    .replaceAll(/[{}[\]":,]+/gu, " ")
+    .replaceAll(/\b\d+(?:\.\d+)?\b/gu, "<N>")
+    .replaceAll(/\s+/gu, " ")
     .trim()
     .slice(0, 600);
 
 export function cleanErrorText(raw: string): string {
   const lines = raw
-    .replaceAll(/\[Solve time used:[^\]]*\]/g, "")
-    .replaceAll(/Command exited with (?:status|code) \d+\.?/gi, "")
+    .replaceAll(/\[Solve time used:[^\]]*\]/gu, "")
+    .replaceAll(/Command exited with (?:status|code) \d+\.?/giu, "")
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
   const picked =
     [...lines]
       .toReversed()
-      .find((l) => /[A-Za-z]*Error:|Exception:|FAILED|not found|denied|refused/i.test(l)) ??
+      .find((l) => /[A-Za-z]*Error:|Exception:|FAILED|not found|denied|refused/iu.test(l)) ??
     lines.at(-1) ??
     "";
   return picked
-    .replaceAll(/\/[^\s:"')]+/g, "<PATH>")
-    .replaceAll(/\b\d+(?:\.\d+)?\b/g, "<N>")
-    .replaceAll(/\s+/g, " ")
+    .replaceAll(/\/[^\s:"')]+/gu, "<PATH>")
+    .replaceAll(/\b\d+(?:\.\d+)?\b/gu, "<N>")
+    .replaceAll(/\s+/gu, " ")
     .trim()
     .slice(0, 260);
 }
@@ -437,7 +438,8 @@ function rulingAndErrorSections(
         solve,
         harness: harnessBySolve.get(solve) ?? "unknown",
         kind:
-          /\b([A-Za-z][A-Za-z0-9_.]*(?:Error|Exception))\b/.exec(words)?.[1] ?? `tool:${tool || "unknown"}`,
+          /\b(?<part>[A-Za-z][A-Za-z0-9_.]*(?:Error|Exception))\b/u.exec(words)?.[1] ??
+          `tool:${tool || "unknown"}`,
       },
     ];
   });

@@ -23,14 +23,14 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import { errorMessage } from "../src/meta/runtime-values.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { JUDGED_TASK_DOLLARS, Refused, refusals, stopRule } from "../src/campaign/admission.ts";
+import { JUDGED_TASK_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,
   FOLLOWED,
   LIMITS,
-  starter,
-  resolveCheckpoint,
   openCampaign,
+  resolveCheckpoint,
+  starter,
   treeFault,
 } from "../tools/campaign/campaign.ts";
 import { gitText } from "../src/meta/git.ts";
@@ -39,8 +39,8 @@ import { importCommand } from "../tools/campaign/import.ts";
 import { prepareCommand, ungated } from "../tools/campaign/prepare.ts";
 import { promoteCommand } from "../tools/campaign/promote.ts";
 import {
-  COMPARISON_OPTIONS,
   capNamed,
+  COMPARISON_OPTIONS,
   packaged,
   refereeNamed,
   SESSION_OPTIONS,
@@ -48,7 +48,7 @@ import {
 import { sessionCommand } from "../tools/campaign/session.ts";
 
 const REPO = resolve(import.meta.dir, "..");
-const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;
+const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const NAME = `test-${String(runtimeProcess.pid)}`;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-campaign-")));
 const ARGS = { name: NAME };
@@ -146,7 +146,7 @@ describe("the code a solve's condition records", () => {
       mkdirSync(join(tree, part), { recursive: true });
       const file = join(tree, part, "command.ts");
       writeFileSync(file, "export const a = 1;\n");
-      const host = codeOf(tree).host;
+      const { host } = codeOf(tree);
       writeFileSync(file, "export const a = 2;\n");
       expect(codeOf(tree).host !== host).toBe(moves);
     }

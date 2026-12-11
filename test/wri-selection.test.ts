@@ -3,9 +3,10 @@ import { stepCount } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { epochsOf, starterReads } from "../src/campaign/climb.ts";
 import { OPENING } from "../src/kernel/history.ts";
 import { scoredSet } from "../src/campaign/round.ts";
-import { wilcoxonP, isSignificant } from "../src/kernel/compare.ts";
+import { isSignificant, wilcoxonP } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 
@@ -81,12 +82,14 @@ const gate = (version: string, session?: string): LogEvent[] => [
   { at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
 ];
 
+const DEFAULT_MORE: JsonObject = { level: 0.02 };
+
 function comparison(
   session: string,
   sides: readonly [string, string],
   outcomes: Readonly<Record<string, string>>,
   reading: string,
-  more: JsonObject = { level: 0.02 },
+  more: JsonObject = DEFAULT_MORE,
 ): LogEvent[] {
   const { events, terms } = roundSolves(session, sides, outcomes);
   const [old, fresh] = sides;
@@ -241,11 +244,13 @@ describe("a starter read on the tasks no step chose", () => {
   });
 });
 
-const eventBuild = (session: string): LogEvent => ({
-  at: AT,
-  kind: "build.started",
-  data: { session },
-});
+function eventBuild(session: string): LogEvent {
+  return {
+    at: AT,
+    kind: "build.started",
+    data: { session },
+  };
+}
 
 function comparisonWithObjectives(
   session: string,

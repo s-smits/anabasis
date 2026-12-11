@@ -1,7 +1,10 @@
-import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf } from "../kernel/log.ts";
+import type { EventKind, LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
-import { isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
-import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
+import { isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
+import { refusals, supplyOf } from "./admission.ts";
+import type { CompareRequest } from "./admission.ts";
 
 export interface Plan {
   readonly patience: number;
@@ -48,12 +51,12 @@ export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
   return [...begun.values()].toSorted((one, other) => one.at - other.at);
 }
 
-export const sessionEnded = ({ kind, data }: LogEvent) =>
+export const sessionEnded = ({ kind, data }: LogEvent): boolean =>
   kind.endsWith(".finished") && isString(data.session);
 
-export const heldOut = (data: JsonObject) => Array.isArray(data.held) && data.held.length > 0;
+export const heldOut = (data: JsonObject): boolean => Array.isArray(data.held) && data.held.length > 0;
 
-export const sessionInterrupted = (event: LogEvent) =>
+export const sessionInterrupted = (event: LogEvent): boolean =>
   sessionEnded(event) && INTERRUPTED.has(event.data.ended) && !heldOut(event.data);
 
 export function crashedRun(events: readonly LogEvent[]) {

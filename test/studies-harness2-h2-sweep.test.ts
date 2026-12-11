@@ -11,7 +11,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
-import { isRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { isRecord, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, join } from "../src/meta/path.ts";
 import { pooled } from "../src/meta/pool.ts";
@@ -141,8 +142,11 @@ const rowsOf = (path: string): JsonValue[] =>
         .map((line) => capturedJsonParse(line))
     : [];
 const text = (value: JsonValue | undefined): string => (isString(value) ? value : "");
-const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined =>
-  keys.reduce<JsonValue | undefined>((at, key) => (isRecord(at) ? at[key] : undefined), value);
+const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined => {
+  let at = value;
+  for (const key of keys) at = isRecord(at) ? at[key] : undefined;
+  return at;
+};
 const summaryOf = (task: string): JsonObject => {
   const summary = readJson(join(out, "adapt", "jb-cc-agg1", task.replaceAll("/", "__"), "summary.json"));
   return isRecord(summary) ? summary : {};

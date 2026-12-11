@@ -1,5 +1,6 @@
 import { ArrowLeft } from "lucide-react";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { IssueCallout } from "../components/layout.tsx";
 import { Badge, Button, NoSignal } from "../components/primitives.tsx";
 import type { Live } from "../live.ts";
@@ -32,12 +33,12 @@ const SIDE_LABELS = {
 
 export function enter(navigation: Navigation, change: RouteChange): void {
   navigation.push(change);
-  entered.add(window.location.search);
+  entered.add(globalThis.location.search);
 }
 
 function leave(navigation: Navigation, change: RouteChange): void {
-  if (entered.delete(window.location.search)) {
-    window.history.back();
+  if (entered.delete(globalThis.location.search)) {
+    globalThis.history.back();
     return;
   }
   navigation.push(change);
@@ -97,7 +98,7 @@ export function DetailHead({
   kind: string;
   badges?: ReactNode;
   children?: ReactNode;
-}) {
+}): React.JSX.Element {
   return (
     <header className="ana-detail-head">
       <Button onClick={() => leave(navigation, back)} aria-label={backLabel} title={backLabel}>
@@ -115,13 +116,13 @@ export function DetailHead({
   );
 }
 
-export function AnswerIssues({ answer }: { answer: Answer }) {
+export function AnswerIssues({ answer }: { answer: Answer }): React.JSX.Element[] {
   return answer.issues.map((issue) => (
     <IssueCallout key={`${issue.source}:${issue.message}`} issue={issue} />
   ));
 }
 
-export function Pending<Value>({ live, what }: { live: Live<Value>; what: string }) {
+export function Pending<Value>({ live, what }: { live: Live<Value>; what: string }): React.JSX.Element {
   if (live.error !== null) {
     return (
       <NoSignal title={`${what} could not be read`} tone="bad">
@@ -140,7 +141,7 @@ export function endingOf(ending: SolveEnding | null): Toned {
   return { label: ending.kind, tone: ending.outcome === "fail" ? "bad" : "warn" };
 }
 
-export function EndingBadge({ ending }: { ending: SolveEnding | null }) {
+export function EndingBadge({ ending }: { ending: SolveEnding | null }): React.JSX.Element {
   const { label, tone } = endingOf(ending);
   return <Badge tone={tone}>{label}</Badge>;
 }

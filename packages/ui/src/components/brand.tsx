@@ -1,4 +1,4 @@
-export function AnabasisMark({ className }: { className?: string }) {
+export function AnabasisMark({ className }: { className?: string }): React.JSX.Element {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -13,7 +13,7 @@ export function AnabasisMark({ className }: { className?: string }) {
   );
 }
 
-export function AnabasisWordmark({ className }: { className?: string }) {
+export function AnabasisWordmark({ className }: { className?: string }): React.JSX.Element {
   return (
     <svg
       viewBox="0 0 114 18"

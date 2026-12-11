@@ -13,10 +13,10 @@ Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Docs: `docs/{plan,model
 
 **Approach.** Carry authorised work through WRI, structural repairs, checks, unanchored review and draft PR:
 1. **Commit to a hypothesis and falsifier first.** Reason from primary sources (`.ana/wri/`, raw logs, folds, §9) before summaries; name the overturning count, brief reviews unanchored, verify findings at source, and drop refuted priors.
-2. **Fix owners structurally from small primitives.** Rewrite brittle owners upstream using verbatim upstream/OS primitives (`@earendil-works/chord`, `pi`, Bun, Seatbelt/Bubblewrap) and small, unfused `src/meta/` primitives (`recordOf`, `asString`, `replaceFile`)—never shims, leaf glue, regex cages or fused meta blobs; weigh rebase cost before touching low-stack files.
+2. **Fix owners structurally from small primitives.** Rewrite brittle owners upstream using verbatim upstream/OS primitives (`@earendil-works/chord`, `pi`, Bun, Seatbelt/Bubblewrap) and unfused `src/meta/` primitives (§12)—never shims, leaf glue, regex cages or fused meta blobs; weigh rebase cost before touching low-stack files.
 3. **Subtract, reuse and check the whole.** Add no new seat or narrow read tool; exhaust existing owners (rule 12) and plain home files first. Take ~80–90% of the gain at ~20–30% of the code, hold stack prod lines net-zero or falling (`git complexity`), and judge edits by unseen transfer over proxies.
-4. **Sweep archives, simulate and predict before spending.** Replay rule edits over `data/runs/` (`promotion-tuner`) proving real triggers (never `0/N`) and near-zero false positives; prove slices model-free (`system-path-simulation`) against the strongest objection; pre-register count predictions before solve 1 and backtrack honestly.
-5. **Finish active work, then close the loop.** Checkpoint before switching; new requests queue unless dropped. When a campaign pauses or ends (not scrubbed), run WRI (`wri2p2.ts`), vet findings, fix proved non-§3 defects, gate, review and open a stacked draft PR (`land --sanitize`), escalating only §3 decisions with a recommendation. Keep operator infra (hosts, logins, accounts, jobs, full run names) out of tracked files, commits and PRs.
+4. **Sweep archives, simulate and ship reversible tuning.** Replay rule edits over `data/runs/` (`promotion-tuner`) proving real triggers (never `0/N`) and near-zero false positives; prove slices model-free (`system-path-simulation`); ship reversible WRI-backed defaults/readers with a revert read instead of stalling on another full run.
+5. **Finish active work, then close the loop.** Checkpoint before switching; new requests queue unless dropped. When a campaign pauses or ends (not scrubbed), run WRI (`wri2p2.ts`), vet findings, fix proved non-§3 defects, gate, review and open a stacked draft PR (`land --sanitize`), escalating only §3 decisions with a recommendation. Keep operator infra (hosts, accounts, jobs, home paths, full run names) out of tracked files, commits and PRs.
 
 ## 1. What Anabasis does
 
@@ -162,12 +162,12 @@ Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR o
 
 ## 12. Code that passes the first time
 
-Zero strict-lint findings, never disable rules (`bun run not-slop` for single-site false positives; fix systematic ones in rule source), import `node:` only via `src/meta`, files ≤800 nonblank lines, functions ≤115 lines, export only imported symbols.
+Zero strict-lint findings; never disable plugin rules (`bun run not-slop` for report-only sites; core `oxlint-disable` needs `-- <≥3-word reason>`). Import `node:` via `src/meta`, parse JSON via `capturedJsonParse`/`parseJsonAs` in src/vendor/tools/skills, ≤800 nonblank lines/file, ≤115 lines/fn, export only imported symbols.
 
-- **Small unfused primitives & upstream reuse:** Keep `src/meta/` small, orthogonal and clear in two months (never fuse meta modules for micro-perf); reuse verbatim upstream primitives (`@earendil-works/chord`, `pi`, Bun) and `recordOf`/`asString`/`asNumber`/`replaceFile` over leaf glue; rewrite brittle owners from scratch.
-- **Comments** (`ana/no-comments`, `simplify`): delete tautologies/stale notes, make surprises unrepresentable, move decisions to `docs/adr/`, keep only provable `SAFETY:` or external invariants.
-- **Tests** (`HABITS.md` §12.12): state outcomes over an input space—prefer bounded exhaustive checks (`compare-exhaustive`), reachable-log / seeded-LCG generators (`decide-explore`, `pairs-property`), shared perturbation walls (`wri-walls`, `wall-practice`) and view-model tables; use named examples only at process/OS/provider boundaries, refusals or regressions. Pin each §6 default once; avoid mocks, sleeps and test-only exports; kill mutant survivors by deleting/simplifying code first (`commit-r`). Check full unmasked exit codes.
-- **Readers/helpers** (one-way via `source-policy.ts`, call folds): production (`src/`, `vendor/`, `packages/`, `tools/` not `wri/`) · single-run (`tools/wri/`) · ≥2 skills (`.claude/skills/main/`) · 1 skill (`scripts/`).
+- **Primitives & reuse:** Keep `src/meta/` small and unfused; reuse upstream (`@earendil-works/chord`, `pi`, Bun) and `asString`/`asNumber`/`asRecord`/`recordOf`/`errorMessage`/`replaceFile`/`gitText` over glue; rewrite brittle owners from scratch.
+- **Types & comments** (`ana/no-comments`, `anti-slop`): no `unknown` leaks or prod double casts (`as unknown as T`); each `as T` needs a standalone `// SAFETY: <≥3-word invariant>` (no orphan `SAFETY:` or `as above`). Delete prose comments; move decisions to `docs/adr/`.
+- **Tests** (`HABITS.md` §12.11): prefer bounded exhaustive, seeded-LCG/reachable-log, shared wall (`wri-walls`, `wall-practice`) and table tests; examples only at boundaries/regressions. Pin §6 defaults once; no mocks, `.only`/`.skip`, bare `expect()`, `Math.random()`, sleeps or test-only exports; simplify code before adding tests (`commit-r`). Check unmasked exit codes.
+- **Layer & helper walls** (`source-policy.ts`, `tools/secrets`): prod (`src/`, `vendor/`, `packages/`, `tools/` not `wri/`) ← `tools/wri/` / `.claude/skills/main/` / skill `scripts/`. `src/meta/` leaf-only; `check-child.ts` imports runtime `src/meta/*`; `kernel`/`sandbox`/`solver`/`tools`/`harness`/`agent`/`builder` stay isolated from upper/exam layers; no secrets or local home paths.
 
 ## 13. Writing
 

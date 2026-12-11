@@ -1,9 +1,11 @@
 import { sha256 } from "../meta/digest.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asNumber, asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { settingId } from "./condition.ts";
-import { eventsOf, type LogEvent } from "./log.ts";
+import { eventsOf } from "./log.ts";
+import type { LogEvent } from "./log.ts";
 import { checkerVerdict, countedSolves, ended, passed, ranUnder } from "./solves.ts";
 import { taskSets } from "./task.ts";
 import { objectiveOf } from "./verify.ts";
@@ -97,14 +99,15 @@ const BOUND_TAIL = 0.05;
 
 function plusTotalChances(sizes: readonly number[], share: number): number[] {
   const keep = 1 - share;
-  return sizes.reduce(
-    (prev, size) =>
-      Array.from(
-        { length: prev.length + size },
-        (_, at) => (prev[at] ?? 0) * keep + (prev[at - size] ?? 0) * share,
-      ),
-    [1],
-  );
+  let prev = [1];
+  for (const size of sizes) {
+    const current = prev;
+    prev = Array.from(
+      { length: current.length + size },
+      (_, at) => (current[at] ?? 0) * keep + (current[at - size] ?? 0) * share,
+    );
+  }
+  return prev;
 }
 
 const sumOf = (values: readonly number[]) => values.reduce((sum, one) => sum + one, 0);
@@ -308,7 +311,9 @@ export function gainOver(
   return Math.max(-1, Math.min(1, delta / larger));
 }
 
-const floored = (gain: number) => (Math.abs(gain) < GAP_FLOOR ? 0 : gain);
+function floored(gain: number) {
+  return Math.abs(gain) < GAP_FLOOR ? 0 : gain;
+}
 
 function codeGain(pair: Paired, f: number, o: number): number {
   const rule = pair.objective;
@@ -326,7 +331,9 @@ function validCodeGains(pair: Paired): number[] {
 }
 
 const TIE_EPSILON = 1e-12;
-const isZeroGain = (total: number): boolean => Math.abs(total) <= TIE_EPSILON;
+function isZeroGain(total: number): boolean {
+  return Math.abs(total) <= TIE_EPSILON;
+}
 
 export function needsTieBreak(pair: Paired): boolean {
   if (pair.judged?.weights.tieBreak !== true) return false;
@@ -465,7 +472,7 @@ export function pairsOf(
   versions: readonly string[],
   sides: Sides,
   solves: number,
-) {
+): { pairs: Paired[]; short: string[]; disputed: string[] } {
   const { old, fresh, setting, comparison, halves, objective, judge, upTo = events.length - 1 } = sides;
   if (old === fresh && halves === undefined) {
     throw new Error(`a comparison sets two harnesses against each other, and both sides are ${old}`);
@@ -533,7 +540,7 @@ export function pairsOf(
         ...valid,
         solves: ids,
         ...keyIfDefined("judged", judge === undefined ? undefined : { weights: judge, votes }),
-        used: side(({ end }): SolveCost => ({ billed: isNumber(end.billed) ? end.billed : null })),
+        used: side(({ end }): SolveCost => ({ billed: asNumber(end.billed) })),
         ...keyIfDefined("objective", objective === undefined ? undefined : { ...objective, ...measured }),
       },
     ];

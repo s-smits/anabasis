@@ -18,8 +18,8 @@ import {
   NOTHING_SPENT,
   overloadOf,
   reportedShare,
-  sessionMeter,
   sessionLedger,
+  sessionMeter,
   solveEconomyOf,
   spansOf,
   spendOf,
@@ -104,11 +104,11 @@ describe("prices", () => {
   });
 
   it("refuses to freeze a model with no input or no output price", () => {
-    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/);
-    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/);
+    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/u);
+    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/u);
     expect(() =>
       freezePrices([{ ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: -1 } }]),
-    ).toThrow(/no list price/);
+    ).toThrow(/no list price/u);
     const localZero = freezePrices([
       { ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: 0, tiers: [] } },
     ]);
@@ -372,7 +372,7 @@ describe("what a log holds billed", () => {
       event("exam.finished", { session: "x-1", billed: 5 }),
       event("solve.started", { solve: "s-2", billed: 7, reportedCost: 7 }),
     ]);
-    expect(line).toMatch(/\$3\.30\D+2\D+3\D+\$3\.00\D+\+10\.0%/);
+    expect(line).toMatch(/\$3\.30\D+2\D+3\D+\$3\.00\D+\+10\.0%/u);
   });
 
   it("gives each ask of one conversation its own share of the backend's total, and none where a read gave no total", () => {
@@ -383,8 +383,8 @@ describe("what a log holds billed", () => {
       event("exam.finished", { session: "x-1", billed: 4, reportedCost: reportedShare(5, 0) }),
       event("exam.finished", { session: "x-2", billed: 2, reportedCost: second }),
     ];
-    expect(costLine(asks(reportedShare(7, 5)))).toMatch(/\$7\.00\D+2\D+2\D+\$6\.00\D+\+16\.7%/);
-    expect(costLine(asks(null))).toMatch(/\$5\.00\D+1\D+2\D+\$4\.00\D+\+25\.0%/);
+    expect(costLine(asks(reportedShare(7, 5)))).toMatch(/\$7\.00\D+2\D+2\D+\$6\.00\D+\+16\.7%/u);
+    expect(costLine(asks(null))).toMatch(/\$5\.00\D+1\D+2\D+\$4\.00\D+\+25\.0%/u);
   });
 
   it("bills each role its own, the Examiner the solves its sessions asked for, and leaves out a role with no event", () => {

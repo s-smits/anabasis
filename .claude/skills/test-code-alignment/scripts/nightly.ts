@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import {
   appendFileSync,
@@ -21,7 +22,8 @@ import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { answeredBy, type Job, LEDGER, mutantsOf, resultsOf, runMutants, verdictOf } from "./mutate.ts";
+import { answeredBy, LEDGER, mutantsOf, resultsOf, runMutants, verdictOf } from "./mutate.ts";
+import type { Job } from "./mutate.ts";
 import { survivorClusters } from "./shared.ts";
 
 const CAMPAIGN_SUITES = ["test/harness-builder.test.ts", "test/campaign-kill.test.ts", "test/climb.test.ts"];

@@ -1,43 +1,40 @@
 import {
-  type DecidingFactor,
   decidedBy,
   detectable,
   differenceOf,
-  power,
-  type ObjectiveRule,
-  objectiveRuleIn,
-  type Measures,
-  pointsOf,
-  type Paired,
-  pairsOf,
-  scored,
-  isSignificant,
-  type Tally,
-  UNMEASURED,
-  unsolved,
   informative,
+  isSignificant,
   judgedPairs,
   judgeIn,
-  type JudgeWeights,
   needsTieBreak,
+  objectiveRuleIn,
+  pairsOf,
+  pointsOf,
+  power,
+  scored,
+  UNMEASURED,
+  unsolved,
   wholePoints,
+} from "../kernel/compare.ts";
+import type {
+  DecidingFactor,
+  JudgeWeights,
+  Measures,
+  ObjectiveRule,
+  Paired,
+  Tally,
 } from "../kernel/compare.ts";
 import { settingId } from "../kernel/condition.ts";
 import { failWrongPasses, familiesOf, wrongPasses } from "../kernel/history.ts";
-import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { poolOf } from "../kernel/reports.ts";
-import {
-  countedSolves,
-  passed,
-  ranUnder,
-  rejected,
-  rulingsOf,
-  type Solve,
-  solvesIn,
-} from "../kernel/solves.ts";
+import { countedSolves, passed, ranUnder, rejected, rulingsOf, solvesIn } from "../kernel/solves.ts";
+import type { Solve } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { median } from "../meta/tally.ts";
 import type { PassLabel } from "../audit/agreement.ts";
 import type { Ruling } from "../audit/auditor.ts";
@@ -126,7 +123,7 @@ export const REPORTED = "comparison.reported";
 export const UNSETTLED = "unsettled";
 const NOTHING_TO_LABEL: ToLabel = { aside: [], others: [] };
 export const CHECK_DEFECT = "check-defect";
-export const SOLVER_FAIL = "solver-fail";
+const SOLVER_FAIL = "solver-fail";
 type Labels = ReadonlyMap<string, Ruling>;
 export const NO_LABELS: Labels = new Map();
 export const NOTHING = {
@@ -171,7 +168,11 @@ function asReported(events: readonly LogEvent[], id: string): readonly LogEvent[
 }
 
 export function validTotals(histogram: readonly number[]) {
-  const [tasks, valid] = histogram.reduce(([t, v], c, k) => [t + c, v + c * k], [0, 0]);
+  let [tasks, valid] = [0, 0];
+  for (const [k, c] of histogram.entries()) {
+    tasks += c;
+    valid += c * k;
+  }
   const total = Math.max(0, histogram.length - 1) * tasks;
   return { none: histogram[0] ?? 0, tasks, passed: valid, total, share: total > 0 ? valid / total : null };
 }
@@ -231,7 +232,12 @@ export function solvesUnder(events: readonly LogEvent[], fixed: Fixed, upTo = ev
   );
 }
 
-export function rejections(events: readonly LogEvent[], fixed: Fixed, labels: Labels, upTo?: number) {
+export function rejections(
+  events: readonly LogEvent[],
+  fixed: Fixed,
+  labels: Labels,
+  upTo?: number,
+): { solve: string; task: string; ruling: string | null }[] {
   const end = upTo ?? events.length - 1;
   const ruled = rulingsOf(events, end);
   return solvesUnder(events, fixed, end).flatMap(({ id, ending, under }) =>
@@ -305,7 +311,10 @@ function mirroredPairs(events: readonly LogEvent[], fixed: Fixed, tasks: readonl
   return fixed.solves % 2 === 0 ? pairsOf(events, tasks, sides, fixed.solves / 2).pairs : [];
 }
 
-export function judgingLeft(all: readonly LogEvent[], fixed: Fixed) {
+export function judgingLeft(
+  all: readonly LogEvent[],
+  fixed: Fixed,
+): { task: string; first: string; second: string }[] {
   if (fixed.judge === undefined) return [];
   const events = asReported(all, fixed.id);
   const { pairs } = coverageOf(events, fixed, NO_LABELS);
@@ -461,7 +470,15 @@ export function swapped(
   const settled = reported(events, id)?.settled;
   const fixed = fixedIn(events, id);
   const original = reported(own, id);
-  if (fixed === null || original?.scored == null || settled == null || settled === UNSETTLED) return null;
+  if (
+    fixed === null ||
+    original?.scored === null ||
+    original?.scored === undefined ||
+    settled === null ||
+    settled === undefined ||
+    settled === UNSETTLED
+  )
+    return null;
   const defects = new Set(
     Object.keys(settled.labels).filter((solve) => settled.labels[solve] === CHECK_DEFECT),
   );
@@ -482,7 +499,7 @@ export function swapped(
 
 export function predicted(events: readonly LogEvent[], id: string): string | null {
   const hypothesis = startOf(events, id)?.prediction;
-  return isString(hypothesis) ? hypothesis : null;
+  return asString(hypothesis);
 }
 
 export function startOf(events: readonly LogEvent[], id: string): JsonObject | undefined {

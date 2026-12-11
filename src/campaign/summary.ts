@@ -1,13 +1,8 @@
-import {
-  type DecidingFactor,
-  type Measures,
-  pointsOf,
-  scoresIn,
-  type Tally,
-  testOf,
-} from "../kernel/compare.ts";
+import { pointsOf, scoresIn, testOf } from "../kernel/compare.ts";
+import type { DecidingFactor, Measures, Tally } from "../kernel/compare.ts";
 import { proposalsOf } from "../kernel/history.ts";
-import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf } from "../kernel/log.ts";
+import type { EventKind, LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
 import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
 import { billedAll, billedParts } from "../kernel/meter.ts";
@@ -17,15 +12,16 @@ import {
   isExcludedRejection,
   passed,
   practiceRan,
-  type Ran,
   ranUnder,
   rulingsOf,
   solvesIn,
 } from "../kernel/solves.ts";
+import type { Ran } from "../kernel/solves.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
-import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
 import { countBy } from "../meta/tally.ts";
-import { type Supply, supplyOf } from "./admission.ts";
+import { supplyOf } from "./admission.ts";
+import type { Supply } from "./admission.ts";
 import type { Ruling } from "../audit/auditor.ts";
 import { fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
 
@@ -155,7 +151,6 @@ function sharedOf(events: readonly LogEvent[]) {
 
 const count = (value: unknown): number => (isNumber(value) ? value : 0);
 const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
-const text = (value: unknown): string | null => (isString(value) ? value : null);
 
 function standing(
   fail: Ran & { finished: number },
@@ -177,7 +172,7 @@ export function nextBound(events: readonly LogEvent[], index: number): number {
 }
 
 function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build", shared: Shared) {
-  const id = text(events[index]?.data.session) ?? "";
+  const id = asString(events[index]?.data.session) ?? "";
   const closed = shared.finished[seat].get(id)?.find(({ index: at }) => at > index);
   const nextAfter = (list: readonly { readonly index: number }[]) =>
     list.find(({ index: at }) => at > index)?.index ?? events.length;
@@ -188,7 +183,12 @@ function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build
     ({ index: at }) => at >= index && at < endAt,
   ).length;
   if (closed !== undefined) {
-    const read: SoFar = { ended: text(closed.event.data.ended), cut: false, turns, last: closed.event.at };
+    const read: SoFar = {
+      ended: asString(closed.event.data.ended),
+      cut: false,
+      turns,
+      last: closed.event.at,
+    };
     const window: readonly LogEvent[] = [];
     return { read, end: closed.event.data, until, endAt, window, billed: 0 };
   }
@@ -221,7 +221,7 @@ function practiceFails(
       solve: solve.id,
       task: solve.under.task,
       harness: solve.under.harness,
-      kind: text(solve.ending?.kind),
+      kind: asString(solve.ending?.kind),
       ...standing(solve, byTask.get(solve.under.task) ?? []),
       started: solve.started,
     }));
@@ -260,7 +260,7 @@ function rulingCounts(
 function candidateFailKinds(solves: readonly Ran[], fresh: string): Readonly<Record<string, number>> {
   return countBy(
     solves.filter(({ under, ending }) => under.harness === fresh && ending?.outcome === "fail"),
-    ({ ending }) => text(ending?.kind) ?? "fail",
+    ({ ending }) => asString(ending?.kind) ?? "fail",
   );
 }
 
@@ -291,8 +291,8 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   const pairs = last === undefined ? [] : pairsReported(events, last);
   const fixed = fixedIn(events, id);
   const repeat = fixed === null ? null : overlapOf(events, fixed);
-  const old = text(start.old) ?? "";
-  const fresh = text(start.fresh) ?? "";
+  const old = asString(start.old) ?? "";
+  const fresh = asString(start.fresh) ?? "";
   const ran = ranUnder(events, solves);
   const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
   return {
@@ -303,8 +303,8 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
     tasks: Array.isArray(start.tasks) ? start.tasks.length : count(start.tasks),
     solves: count(start.solves),
     level: count(start.level),
-    cap: isNumber(dollars) ? dollars : null,
-    modelTurns: isNumber(told) ? told : null,
+    cap: asNumber(dollars),
+    modelTurns: asNumber(told),
     ...reportFields(report),
     candidateFails: candidateFailKinds(ran, fresh),
     means: oldMean !== null && freshMean !== null ? { old: oldMean, fresh: freshMean } : null,
@@ -346,15 +346,15 @@ function buildStep(events: readonly LogEvent[], index: number, id: string, share
   const within = ({ started }: { readonly started: number }) => started > index && started < until;
   const frozen = shared.checkpoints.get(id)?.findLast(({ index: at }) => at >= index && at < endAt)?.event;
   const interrupted = INTERRUPTED.has(end?.ended);
-  const named = interrupted ? null : text(end?.harness);
-  const [harness, parent] = [named ?? text(frozen?.data.harness), text(events[index]?.data.parent)];
+  const named = interrupted ? null : asString(end?.harness);
+  const [harness, parent] = [named ?? asString(frozen?.data.harness), asString(events[index]?.data.parent)];
   return {
     step: "builder",
     id,
     ...read,
     parent,
     harness,
-    unfinished: interrupted && end?.changed === true ? text(end?.harness) : null,
+    unfinished: interrupted && end?.changed === true ? asString(end?.harness) : null,
     changed: named === null ? harness !== null && harness !== parent : end?.changed === true,
     practiceSolves: isNumber(end?.practiceSolves)
       ? end.practiceSolves

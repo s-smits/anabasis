@@ -129,7 +129,8 @@ export function fakeHosts() {
   };
   let nextDriver = 0;
   const run = (code: string, extra: Record<string, string> = {}) => {
-    const driver = join(root, `driver-${String(nextDriver++)}.ts`);
+    const driver = join(root, `driver-${String(nextDriver)}.ts`);
+    nextDriver += 1;
     writeFileSync(driver, code.replaceAll("REPOSITORY/", `${REPO}/`));
     const result = runSync([capturedExecPath, driver], { cwd: main, env: { ...env, ...extra } });
     return { code: result.exitCode, out: decodeOutput(result.stdout), err: decodeOutput(result.stderr) };
@@ -149,7 +150,8 @@ export function fakeHosts() {
     return { code, out, err };
   };
   const runAsync = (code: string, extra: Record<string, string> = {}) => {
-    const driver = join(root, `driver-${String(nextDriver++)}.ts`);
+    const driver = join(root, `driver-${String(nextDriver)}.ts`);
+    nextDriver += 1;
     writeFileSync(driver, code.replaceAll("REPOSITORY/", `${REPO}/`));
     return spawnAsync([capturedExecPath, driver], extra);
   };
@@ -189,7 +191,7 @@ export const startsOf = (recorded: readonly { tool: string; args: string[] }[]):
   recorded.filter(({ tool, args }) => tool === "nice" && args[1] === "19").length;
 
 export function reapKeepers(out: string): number {
-  const pids = [...out.matchAll(/kept by pid (\d+)/gu)].map(([, pid]) => Number(pid));
+  const pids = [...out.matchAll(/kept by pid (?<num>\d+)/gu)].map(([, pid]) => Number(pid));
   for (const pid of pids) if (processAnswers(pid)) runtimeProcess.kill(pid, "SIGKILL");
   return pids.length;
 }

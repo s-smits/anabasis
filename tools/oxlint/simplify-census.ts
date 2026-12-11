@@ -1,6 +1,7 @@
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { ledgerOnDisk, staleLedgerProblems, TREE_RULE_PREFIX } from "./not-slop-ledger.ts";
-import { TREE_FINDING_ARGUMENTS, type TreeSite, treeSites } from "./tree-findings.ts";
+import { TREE_FINDING_ARGUMENTS, treeSites } from "./tree-findings.ts";
+import type { TreeSite } from "./tree-findings.ts";
 
 const DEFAULT_SITES = 8;
 const WRAP = 96;

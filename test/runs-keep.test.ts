@@ -5,9 +5,11 @@ import type { JsonObject } from "../src/meta/json-shape.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { seats } from "../tools/runs/fresh.ts";
-import { keeperOf, nextLogin, roomFor, type Turn, turnOf } from "../tools/runs/keep.ts";
+import { keeperOf, nextLogin, roomFor, turnOf } from "../tools/runs/keep.ts";
+import type { Turn } from "../tools/runs/keep.ts";
 import { stateOf } from "../tools/runs/receipt.ts";
-import { billsLogin, fiveHourWith, type Reading } from "../tools/runs/logins.ts";
+import { billsLogin, fiveHourWith } from "../tools/runs/logins.ts";
+import type { Reading } from "../tools/runs/logins.ts";
 import { WAIT_HOURS } from "../tools/runs/manage.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
@@ -185,7 +187,9 @@ describe("a keeper's looks, scripted", () => {
         state.acted.push(`start ${to ?? "none"}`);
         return Promise.resolve("running" as const);
       },
-      say: (line) => state.said.push(line),
+      say: (line) => {
+        state.said.push(line);
+      },
       env: { ANA_LOGIN_RUNS: "2" },
     });
     return { state, look };

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { knobbed, knobsOf, type Mechanism, STANDARD, TODAY } from "#skills/promotion-tuner/scripts/panel.ts";
-import { paired, type Solve, type Task } from "#skills/promotion-tuner/scripts/record.ts";
+import { knobbed, knobsOf, STANDARD, TODAY } from "#skills/promotion-tuner/scripts/panel.ts";
+import type { Mechanism } from "#skills/promotion-tuner/scripts/panel.ts";
+import { paired } from "#skills/promotion-tuner/scripts/record.ts";
+import type { Solve, Task } from "#skills/promotion-tuner/scripts/record.ts";
 import { differenceOf, wilcoxonP } from "../src/kernel/compare.ts";
 
 const LEVEL = 0.02;

@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from "#src/meta/filesystem.ts";
-import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 
 type Tag = "equal" | "replace" | "delete" | "insert";

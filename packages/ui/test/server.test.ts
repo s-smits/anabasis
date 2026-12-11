@@ -5,9 +5,12 @@ import { dirname, join } from "../../../src/meta/path.ts";
 import { parseJsonAs } from "../../../src/meta/json-runtime.ts";
 import { capturedExecPath, capturedSpawn } from "../../../src/meta/process.ts";
 import { decodeOutput, killProcessGroupId, runSync } from "../../../src/meta/subprocess.ts";
-import { type AnswerOf, type ApiError, type Endpoint, type Query, TOKEN_HEADER } from "../src/models.ts";
-import { handleApiRequest, type ServerOptions } from "../src/server/api.ts";
-import { answersOver, type Fixture, writeFixtureCampaign } from "./fixture-campaign.ts";
+import { TOKEN_HEADER } from "../src/models.ts";
+import type { AnswerOf, ApiError, Endpoint, Query } from "../src/models.ts";
+import { handleApiRequest } from "../src/server/api.ts";
+import type { ServerOptions } from "../src/server/api.ts";
+import { answersOver, writeFixtureCampaign } from "./fixture-campaign.ts";
+import type { Fixture } from "./fixture-campaign.ts";
 
 const TOKEN = "fake-token-of-this-test";
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ana-ui-server-")));
@@ -20,10 +23,15 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
+const DEFAULT_HEADERS: Readonly<Record<string, string>> = {
+  host: "127.0.0.1:5173",
+  [TOKEN_HEADER]: TOKEN,
+};
+
 function get(
   path: string,
   served: ServerOptions = options,
-  headers: Readonly<Record<string, string>> = { host: "127.0.0.1:5173", [TOKEN_HEADER]: TOKEN },
+  headers: Readonly<Record<string, string>> = DEFAULT_HEADERS,
 ): Promise<Response> {
   return handleApiRequest(served, new Request(`http://127.0.0.1:5173${path}`, { headers }));
 }
@@ -82,7 +90,7 @@ describe("the router", () => {
     }
     const refused = await get(pathOf("move", { key: fixture.key, move: "b-1" }));
     expect(refused.status).toBe(400);
-    const error = parseJsonAs<ApiError>(await refused.text()).error;
+    const { error } = parseJsonAs<ApiError>(await refused.text());
     for (const fact of [
       "b-1",
       "2 moves",

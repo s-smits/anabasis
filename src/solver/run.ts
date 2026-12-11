@@ -3,40 +3,35 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { resetOf } from "../agent/backends/claude.ts";
 import type { Limits } from "../kernel/condition.ts";
-import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
+import { answerFormatFault } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
+import { keepAnswerFiles } from "../kernel/answer-files.ts";
+import type { AnswerFile } from "../kernel/answer-files.ts";
 import { append, read } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
-import {
-  Cancellation,
-  checkCouldNotRun,
-  type Ending,
-  nonRetryableProvider,
-  unanswered,
-} from "../kernel/solve.ts";
+import { Cancellation, checkCouldNotRun, nonRetryableProvider, unanswered } from "../kernel/solve.ts";
+import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, isNumber, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
-import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
-import { type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
+import { runAgent } from "../agent/session.ts";
+import type { AgentRun, AgentTool } from "../agent/session.ts";
+import { claimRoot } from "../sandbox/sandbox-root.ts";
+import type { ReleaseRoot } from "../sandbox/sandbox-root.ts";
+import { openDesk, submitTool } from "../tools/answer.ts";
+import type { Desk, PublicResource } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools } from "../tools/coding.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import {
-  type CommandSandbox,
-  type NetworkReach,
-  networkReach,
-  type SolveClock,
-  solveDirs,
-  usedSeconds,
-  sandboxBase,
-} from "../tools/command.ts";
-import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
+import { networkReach, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
+import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
+import { openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
+import type { Harness } from "../harness/open.ts";
 import { installedDocs, installedPrograms } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
@@ -97,7 +92,11 @@ export interface SolveRun {
 }
 
 const RERUNS = 3;
-export async function waiting(ms: number, kill?: AbortSignal, wait?: (ms: number) => Promise<void>) {
+export async function waiting(
+  ms: number,
+  kill?: AbortSignal,
+  wait?: (ms: number) => Promise<void>,
+): Promise<void> {
   if (kill?.aborted === true) return;
   const stopped = Promise.withResolvers<void>();
   const abort = () => stopped.resolve();
@@ -112,7 +111,7 @@ export async function waiting(ms: number, kill?: AbortSignal, wait?: (ms: number
 }
 
 const BARE_LIMIT =
-  /\b(?:usage limit has been reached|rate[\s_-]+limit(?:ed|[\s_-]+(?:exceeded|reached|error))|too many requests)\b/i;
+  /\b(?:usage limit has been reached|rate[\s_-]+limit(?:ed|[\s_-]+(?:exceeded|reached|error))|too many requests)\b/iu;
 const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
 function consecutiveBareWaits(log: string): number {
@@ -187,7 +186,9 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
     if (reruns === RERUNS || (ending.kind === "provider" && nonRetryableProvider(ending.reason))) {
       return ending;
     }
-    await waiting(30_000 * 2 ** reruns++, request.kill, wait);
+    const delay = 30_000 * 2 ** reruns;
+    reruns += 1;
+    await waiting(delay, request.kill, wait);
     if (request.kill?.aborted === true) return ending;
   }
 }
@@ -362,6 +363,7 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
   let lastActivity = startedAt;
   let running = 0;
   let silentSeconds = 0;
+  let cancel: () => void = () => {};
   const arm = (ms: number): (() => void) =>
     clock.after(ms, () => {
       const left = seconds * 1000 - (clock.now() - startedAt);
@@ -372,7 +374,7 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
       if (running === 0) silentSeconds = (clock.now() - lastActivity) / 1000;
       controller.abort();
     });
-  let cancel = arm(seconds * 1000);
+  cancel = arm(seconds * 1000);
   return {
     signal: controller.signal,
     onTurn: () => {

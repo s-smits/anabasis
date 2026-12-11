@@ -1,29 +1,26 @@
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { draftDeliverableInfo } from "#src/examiner/draft.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import {
   checkerVerdict,
   examinerSessions,
+  isExcludedRejection,
   labelsIn,
   rejected,
-  isExcludedRejection,
   solvesIn,
 } from "#src/kernel/solves.ts";
-import {
-  blockingOf,
-  type Brief,
-  checkProgramVersion,
-  OBJECTIVE,
-  readBrief,
-  spelled,
-} from "#src/kernel/verify.ts";
+import { blockingOf, checkProgramVersion, OBJECTIVE, readBrief, spelled } from "#src/kernel/verify.ts";
+import type { Brief } from "#src/kernel/verify.ts";
 import { CHECK_BRIEF } from "#src/meta/bundle-layout.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -33,17 +30,16 @@ import { stagedExamOf } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import {
   count,
-  type Index,
   indexOf,
   items,
   refusals,
   refusalsByCheck,
-  type Solve,
   strings,
   tally,
   text,
   unprobedEarned,
 } from "./folds.ts";
+import type { Index, Solve } from "./folds.ts";
 
 type Asked = "scored" | "examiner" | "practice";
 interface OnDisk {
@@ -219,7 +215,7 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
   const frozen = frozenChecker(events)?.checks ?? null;
   const readings = log.of("checker.read");
   const reading = readings.findLast((d) => d.checks === frozen) ?? readings.at(-1);
-  const program = isString(reading?.checks) ? reading.checks : null;
+  const program = asString(reading?.checks);
   const indexedReadings = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>
     isString(data.checks) ? [{ index, checks: data.checks }] : [],
   );

@@ -7,7 +7,8 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asRecord, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
+import { asRecord, asString, isRecord, isString } from "../../meta/json-shape.ts";
+import type { JsonObject } from "../../meta/json-shape.ts";
 import { join } from "../../meta/path.ts";
 import { isSafePathSegment } from "../../meta/path-segment.ts";
 import { runtimeProcess } from "../../meta/process.ts";
@@ -104,7 +105,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
     const message = asRecord(entry.message);
     const blocks = Array.isArray(message?.content) ? message.content.filter(isRecord) : [];
     if (entry.type === "assistant" && message !== null && message.model !== "<synthetic>") {
-      const id = isString(message.id) ? message.id : null;
+      const id = asString(message.id);
       if (current === null || id === null || id !== messageId) {
         current = {
           end: entry.uuid,
@@ -184,7 +185,7 @@ function unpinned(line: string): string {
   return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;
 }
 
-export function stageFork(configDir: string, fork: ClaudeFork) {
+export function stageFork(configDir: string, fork: ClaudeFork): { resume: string; resumeSessionAt: string } {
   const parsed = transcriptTurns(readFileSync(fork.transcript, "utf8"));
   const { resume, at, endLine } = forkPoint(parsed, fork.atTurn);
   const staged = `${parsed.lines

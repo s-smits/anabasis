@@ -1,13 +1,15 @@
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
 import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
-import { type LocalCluster, localClusterForRoot } from "./host-config.ts";
+import { localClusterForRoot } from "./host-config.ts";
+import type { LocalCluster } from "./host-config.ts";
 import PROMPTS from "./local-prompts.json" with { type: "json" };
 import { Misused } from "./registry.ts";
 
@@ -78,7 +80,7 @@ const nums = (r: JsonObject, k: string): number[] => (Array.isArray(r[k]) ? r[k]
 const dumpJson = (value: JsonValue) => console.log(capturedJsonStringify(value, null, 2));
 
 function bound(raw: string | undefined, name: string, min: number, max?: number, int = false) {
-  if (raw === undefined) return undefined;
+  if (raw === undefined) return;
   const v = Number(raw);
   const ok = int ? Number.isSafeInteger(v) : Number.isFinite(v);
   if (!ok || v < min || (max !== undefined && v > max)) {

@@ -1,10 +1,38 @@
 // no fix
 import { defineRule } from "@oxlint/plugins";
+import type { ESTree } from "@oxlint/plugins";
+import { walkVisitorChildren } from "../../anti-slop/shared.ts";
+import type { VisitorKeys } from "../../anti-slop/shared.ts";
 import type { RuleExample } from "../../rule-examples.ts";
-import { identifierName, inlineFunctionArgument, isNamedMember } from "../shared.ts";
+import { identifierName, inlineFunctionArgument, isCallable, isNamedMember } from "../shared.ts";
 
-const PREDICATE_METHODS = new Set(["filter", "find", "findLast", "findIndex", "some", "every"]);
-const MUTATIONS = ["add", "set", "delete", "push", "unshift", "clear"];
+const PREDICATE_METHODS = new Set([
+  "filter",
+  "find",
+  "findLast",
+  "findIndex",
+  "findLastIndex",
+  "some",
+  "every",
+]);
+const MUTATIONS = new Set(["add", "set", "delete", "push", "pop", "shift", "unshift", "splice", "clear"]);
+
+function firstMutation(root: ESTree.Node, visitorKeys: VisitorKeys): string | null {
+  let found: string | null = null;
+  const walk = (node: ESTree.Node): void => {
+    if (found !== null || isCallable(node)) return;
+    if (node.type === "CallExpression" && isNamedMember(node.callee)) {
+      const name = identifierName(node.callee.property);
+      if (name !== null && MUTATIONS.has(name)) {
+        found = name;
+        return;
+      }
+    }
+    walkVisitorChildren(node, visitorKeys, walk);
+  };
+  walk(root);
+  return found;
+}
 
 export const noSideEffectInPredicateRule = defineRule({
   meta: {
@@ -35,9 +63,8 @@ export const noSideEffectInPredicateRule = defineRule({
         if (!isNamedMember(callee) || !PREDICATE_METHODS.has(identifierName(callee.property) ?? "")) return;
         const predicate = inlineFunctionArgument(node);
         if (predicate === null) return;
-        const body = context.sourceCode.getText(predicate.body);
-        const found = MUTATIONS.find((name) => new RegExp(String.raw`\.${name}\s*\(`, "u").test(body));
-        if (found !== undefined) {
+        const found = firstMutation(predicate.body, context.sourceCode.visitorKeys);
+        if (found !== null) {
           context.report({
             node: callee.property,
             messageId: "mutates",

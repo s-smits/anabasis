@@ -4,38 +4,38 @@ import {
   detectable,
   differenceOf,
   draw,
-  wilcoxonP,
-  GAP_FLOOR,
   gainOver,
+  GAP_FLOOR,
   gapAgainst,
-  spreadApart,
   informative,
-  judgedOpen,
-  objectiveRuleIn,
-  objectiveRuleOf,
-  type Paired,
-  pointsOf,
-  power,
-  signFlipP,
   isSignificant,
   isSignificantTwoSided,
+  judgedOpen,
+  minSweep,
+  objectiveRuleIn,
+  objectiveRuleOf,
+  pointsOf,
+  power,
   scored,
   scoresIn,
-  upperBound,
-  minSweep,
+  signFlipP,
+  spreadApart,
   testOf,
+  upperBound,
   wholePoints,
+  wilcoxonP,
 } from "../src/kernel/compare.ts";
+import type { Paired } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import {
+  codeHeadroom,
+  evalHeadroom,
   PATIENCE,
   patienceOf,
-  evalHeadroom,
-  codeHeadroom,
   poolOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
@@ -111,7 +111,8 @@ function talliedP(scores: readonly number[]): number {
     sums = reached;
   }
   const observed = sum(ranked);
-  const atLeast = [...sums].reduce((total, [at, ways]) => (at >= observed ? total + ways : total), 0n);
+  let atLeast = 0n;
+  for (const [at, ways] of sums) if (at >= observed) atLeast += ways;
   return Number(atLeast) / 2 ** margins.length;
 }
 
@@ -315,11 +316,13 @@ describe("a task's score", () => {
     ),
   });
   function pairsAt(solves: number): Paired[] {
-    const measuresOf = (valid: readonly boolean[]) =>
-      valid.reduce<(number | null)[][]>(
-        (sets, one) => sets.flatMap((set) => (one ? MEASURES : [null]).map((measure) => [...set, measure])),
-        [[]],
-      );
+    const measuresOf = (valid: readonly boolean[]) => {
+      let sets: (number | null)[][] = [[]];
+      for (const one of valid) {
+        sets = sets.flatMap((set) => (one ? MEASURES : [null]).map((measure) => [...set, measure]));
+      }
+      return sets;
+    };
     const objectivesOf = (old: readonly boolean[], fresh: readonly boolean[]) =>
       (["lower", "higher"] as const).flatMap((direction) =>
         measuresOf(old).flatMap((oldMeasures) =>
@@ -390,8 +393,10 @@ describe("a task's score", () => {
           return (
             freshValid &&
             oldValid &&
-            mine != null &&
-            theirs != null &&
+            mine !== null &&
+            mine !== undefined &&
+            theirs !== null &&
+            theirs !== undefined &&
             Math.abs(mine - theirs) / Math.max(mine, theirs) >= 0.01
           );
         }),
@@ -446,14 +451,13 @@ function sidesOf(solves: number, measures: readonly (number | null)[]) {
   const valid = Array.from({ length: 2 ** solves }, (_, bits) =>
     Array.from({ length: solves }, (__, at) => ((bits >> at) & 1) === 1),
   );
-  return valid.flatMap((side) =>
-    side
-      .reduce<(number | null)[][]>(
-        (lists, ok) => lists.flatMap((list) => (ok ? measures : [null]).map((one) => [...list, one])),
-        [[]],
-      )
-      .map((measured) => ({ valid: side, measured })),
-  );
+  return valid.flatMap((side) => {
+    let measuredLists: (number | null)[][] = [[]];
+    for (const ok of side) {
+      measuredLists = measuredLists.flatMap((list) => (ok ? measures : [null]).map((one) => [...list, one]));
+    }
+    return measuredLists.map((measured) => ({ valid: side, measured }));
+  });
 }
 
 describe("how much better one measure is than another", () => {

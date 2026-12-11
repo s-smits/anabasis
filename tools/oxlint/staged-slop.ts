@@ -4,12 +4,8 @@ import { resolve } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
 import { renderedExamples } from "./rule-examples.ts";
-import {
-  TREE_FINDING_ARGUMENTS,
-  TREE_FINDING_EXAMPLES,
-  type TreeSite,
-  treeFindings,
-} from "./tree-findings.ts";
+import { TREE_FINDING_ARGUMENTS, TREE_FINDING_EXAMPLES, treeFindings } from "./tree-findings.ts";
+import type { TreeSite } from "./tree-findings.ts";
 
 const PRINTED = 8;
 const git = (args: readonly string[]): string => runTextSyncOrThrow(["git", ...args]);

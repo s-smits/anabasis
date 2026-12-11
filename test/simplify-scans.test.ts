@@ -116,7 +116,9 @@ function stagedSlop({ staged = [], unstaged = [], added }: Change) {
   const report = join(gitAt(root, "rev-parse", "--absolute-git-dir"), "ana", "slop-report.md");
   return {
     status,
-    sites: [...stderr.matchAll(/^ {2}\d+\. (\S+) (\S+) \[/gmu)].map(([, kind, where]) => `${kind} ${where}`),
+    sites: [...stderr.matchAll(/^ {2}\d+\. (?<part>\S+) (?<part2>\S+) \[/gmu)].map(
+      ([, kind, where]) => `${kind} ${where}`,
+    ),
     tally: existsSync(report) ? readFileSync(report, "utf8").split("\n")[2] : null,
   };
 }

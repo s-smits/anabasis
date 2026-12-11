@@ -1,13 +1,8 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
-import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
-import {
-  activePromotionAt,
-  type Cap,
-  evalHeadroom,
-  lastReports,
-  patienceOf,
-  poolOf,
-} from "../kernel/reports.ts";
+import { append, eventsOf, read } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
+import { activePromotionAt, evalHeadroom, lastReports, patienceOf, poolOf } from "../kernel/reports.ts";
+import type { Cap } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
 import { comparisonFloor, sizeLines } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -80,7 +75,7 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
   };
 }
 
-export function stopRule(events: readonly LogEvent[]) {
+export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop: boolean } {
   const activeAt = activePromotionAt(events);
   const reportAt = new Map(lastReports(events).map((report) => [report.index, report.data]));
   const timeline = eventsOf(events, ["harness.promoted", "harness.reverted", "comparison.reported"]);
@@ -221,6 +216,8 @@ function sessionAdmission(supply: Supply, wanted: SessionRequest): Admission {
 const alreadyStarted = (events: readonly LogEvent[], id: string, kind: typeof STARTED | "build.started") =>
   eventsOf(events, kind).some(({ event }) => event.data.session === id);
 
+export class Refused extends Error {}
+
 function admitStart(
   log: string,
   start: {
@@ -243,8 +240,6 @@ function admitStart(
   }
   return [...notes];
 }
-
-export class Refused extends Error {}
 
 export function admitComparison(log: string, starting: Starting): string[] {
   const { id, wanted, seats, own } = starting;

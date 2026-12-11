@@ -13,7 +13,8 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedSpawn } from "#src/meta/process.ts";
@@ -168,7 +169,7 @@ function systemLine(event: JsonObject): string | null {
 
 function blockLines(event: JsonObject, sub: string): string[] {
   const message = isRecord(event.message) ? event.message : {};
-  const content = message.content;
+  const { content } = message;
   if (event.type === "user" && isString(content)) {
     return pyStrip(content) === "" ? [] : [`${sub}[USER] ${clip(content, OBS_TRUNC)}`];
   }

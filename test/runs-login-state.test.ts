@@ -2,15 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import {
-  closedOf,
-  closures,
-  notClosed,
-  noted,
-  noteReadings,
-  stateWords,
-  type Reading,
-} from "../tools/runs/logins.ts";
+import { closedOf, closures, notClosed, noted, noteReadings, stateWords } from "../tools/runs/logins.ts";
+import type { Reading } from "../tools/runs/logins.ts";
 
 const NOW = Date.parse("2026-11-05T21:00:00Z");
 const HOUR = 3_600_000;
@@ -18,10 +11,12 @@ const WEEK_RESET = NOW + 34 * HOUR;
 const FIVE_RESET = NOW + 3 * HOUR;
 const iso = (at: number) => new Date(at).toISOString();
 
+const DEFAULT_WINDOW = { pct: 10 };
+
 function reading(
   login: string,
-  five: { pct: number | null; status?: string; reset?: number | null } = { pct: 10 },
-  week: { pct: number | null; status?: string; reset?: number | null } = { pct: 10 },
+  five: { pct: number | null; status?: string; reset?: number | null } = DEFAULT_WINDOW,
+  week: { pct: number | null; status?: string; reset?: number | null } = DEFAULT_WINDOW,
 ): Reading {
   const window = ({ pct, status, reset }: typeof five, fallback: number) => ({
     pct,

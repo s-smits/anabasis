@@ -1,4 +1,5 @@
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 
 const SHELL_WORDS: ReadonlySet<string> = new Set([
   "if",
@@ -38,17 +39,18 @@ const PREFIXES: ReadonlySet<string> = new Set([
   "sudo",
 ]);
 const SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh", "dash"]);
-const INTERPRETER = /^(python[\d.]*|bun|node|deno|ruby|perl|Rscript|php|tsx)$/;
-const PROGRAM_WORD = /^[\w./+@:-]+$/;
-const NAME = /^(?!-)(?:[\w.@:-]*[A-Za-z_][\w.@:-]*|[\w.-]*[A-Za-z][\w.-]*\+\+)$/;
-const ASSIGNMENT = /^\w+=/;
-const HEREDOC = /(?<!<)<<-?\s*(['"]?)(\w+)\1([^\n]*)(?:\n(?:[^\n]*\n)*?[ \t]*\2[ \t]*(?=\n|$)|[\s\S]*$)/g;
-const REDIRECTION = /^\d*(?:[<>]+|&>>?)&?/;
-const FD_DUP = /&\d$/;
-const INLINE_FLAG = /^-\w*c\w*$/;
+const INTERPRETER = /^(?:python[\d.]*|bun|node|deno|ruby|perl|Rscript|php|tsx)$/u;
+const PROGRAM_WORD = /^[\w./+@:-]+$/u;
+const NAME = /^(?!-)(?:[\w.@:-]*[A-Za-z_][\w.@:-]*|[\w.-]*[A-Za-z][\w.-]*\+\+)$/u;
+const ASSIGNMENT = /^\w+=/u;
+const HEREDOC =
+  /(?<!<)<<-?\s*(?<part>['"]?)(?<word>\w+)\1(?<part2>[^\n]*)(?:\n(?:[^\n]*\n)*?[ \t]*\2[ \t]*(?=\n|$)|[\s\S]*$)/gu;
+const REDIRECTION = /^\d*(?:[<>]+|&>>?)&?/u;
+const FD_DUP = /&\d$/u;
+const INLINE_FLAG = /^-\w*c\w*$/u;
 const TIMEOUT_VALUE_FLAGS: ReadonlySet<string> = new Set(["-k", "-s", "--kill-after", "--signal"]);
-const VAR_PATH = /^(?:\$\{\w+\}|[$\w./+@:-])+\/[\w.@:+-]+$/;
-const DIGIT_START = /^\d/;
+const VAR_PATH = /^(?:\$\{\w+\}|[$\w./+@:-])+\/[\w.@:+-]+$/u;
+const DIGIT_START = /^\d/u;
 const SPACE_CHARS: ReadonlySet<string> = new Set([" ", "\t", "\r", "\f", "\v"]);
 const BREAK_CHARS: ReadonlySet<string> = new Set(["\n", ";", "|", "&", "(", ")", "`"]);
 
@@ -62,7 +64,7 @@ interface Word {
   readonly quoted: boolean;
 }
 
-const REDIR_END = /[<>]$/;
+const REDIR_END = /[<>]$/u;
 
 function segmentsOf(command: string): Word[][] {
   const segments: Word[][] = [];
@@ -136,7 +138,7 @@ function afterPrefixes(words: readonly Word[]): number {
     const prefix = words[at]?.text;
     if (prefix === undefined || !PREFIXES.has(prefix)) return at;
     at += 1;
-    while (at < words.length && /^[-]|^\w+=/.test(words[at]?.text ?? "")) {
+    while (at < words.length && /^[-]|^\w+=/u.test(words[at]?.text ?? "")) {
       const flag = words[at]?.text ?? "";
       at += prefix === "timeout" && TIMEOUT_VALUE_FLAGS.has(flag) ? 2 : 1;
     }

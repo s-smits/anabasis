@@ -1,7 +1,8 @@
 import { keyIfDefined } from "./optional-key.ts";
 import { basename } from "./path.ts";
 import { capturedSpawn, runtimeProcess } from "./process.ts";
-import { errorCode, errorMessage, type RuntimeSignal } from "./runtime-values.ts";
+import { errorCode, errorMessage } from "./runtime-values.ts";
+import type { RuntimeSignal } from "./runtime-values.ts";
 
 const processKill = runtimeProcess.kill.bind(runtimeProcess);
 
@@ -114,8 +115,8 @@ export function runSync(cmd: readonly string[], options: RunSyncOptions = {}): R
     const cappedAt = maxBuffer !== undefined && result.stdout.length >= maxBuffer ? maxBuffer : null;
     return {
       cappedAt,
-      exitCode: result.signalCode == null ? result.exitCode : null,
-      signal: result.signalCode == null ? null : String(result.signalCode),
+      exitCode: result.signalCode === undefined ? result.exitCode : null,
+      signal: result.signalCode === undefined ? null : String(result.signalCode),
       stdout: result.stdout,
       stderr: result.stderr,
     };
@@ -233,7 +234,7 @@ export async function runCaptured(
       drainBounded(child.stderr, exited),
       exited,
     ]);
-    const signal = child.signalCode == null ? null : String(child.signalCode);
+    const signal = child.signalCode === null ? null : String(child.signalCode);
     return { exitCode: signal === null ? code : null, signal, stdout, stderr };
   } catch (error) {
     return { exitCode: null, signal: null, stdout: "", stderr: errorMessage(error) };

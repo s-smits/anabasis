@@ -1,30 +1,20 @@
 import { memo, useMemo, useState } from "react";
-import {
-  Bar,
-  BarChart,
-  type BarShapeProps,
-  CartesianGrid,
-  Rectangle,
-  ReferenceLine,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Bar, BarChart, CartesianGrid, Rectangle, ReferenceLine, XAxis, YAxis } from "recharts";
+import type { BarShapeProps } from "recharts";
 import type { ComparisonBar } from "../../models.ts";
 import {
-  CARRIERS,
   carriedText,
+  CARRIERS,
   digestText,
-  type EfficiencyRow,
   efficiencyRows,
-  type HeadroomRow,
   headroomRows,
   pText,
-  type SignalRow,
   signalRows,
   signedPercentText,
   symmetricTicks,
   tallyText,
 } from "../../views/campaign-data.ts";
+import type { EfficiencyRow, HeadroomRow, SignalRow } from "../../views/campaign-data.ts";
 import { money } from "../../views/format.ts";
 import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
 
@@ -44,7 +34,7 @@ function openRow(
   index: number | string | null | undefined,
   onOpen: (move: number) => void,
 ): void {
-  if (index == null || index === "") return;
+  if (index === null || index === undefined || index === "") return;
   const row = rows[Number(index)];
   if (row !== undefined) onOpen(row.move);
 }
@@ -367,7 +357,7 @@ export const HeadroomChart = memo(function HeadroomChart({
         </div>
         {latest?.saturated === true ? (
           <span className="ana-diag-callout is-warn ana-num">Latest 0% headroom</span>
-        ) : latest?.headroomPct == null ? null : (
+        ) : latest?.headroomPct === null || latest?.headroomPct === undefined ? null : (
           <span className="ana-diag-callout ana-num">Latest {latest.headroomPct}% room</span>
         )}
       </div>

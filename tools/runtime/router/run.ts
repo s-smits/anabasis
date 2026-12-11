@@ -13,7 +13,8 @@ import {
 import { gitMaybe, gitText } from "#src/meta/git.ts";
 import { hostTool } from "#src/meta/host-tool.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedSpawn, processAnswers, runtimeProcess } from "#src/meta/process.ts";
@@ -21,11 +22,9 @@ import { errorCode, errorMessage } from "#src/meta/runtime-values.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
 import { killProcessGroup, runCaptured, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import {
-  type Bench,
   benchesOf,
   checkHost,
   checkSlots,
-  type Host,
   hostsOf,
   NO_VERDICT,
   ownName,
@@ -35,6 +34,7 @@ import {
   spread,
   sshCommand,
 } from "../../runs/host-config.ts";
+import type { Bench, Host } from "../../runs/host-config.ts";
 import { minuteLoads } from "../../runs/load.ts";
 
 const TASKS = ["test", "typecheck", "lint", "secrets", "gate"];
@@ -108,7 +108,7 @@ const CALLER_ENV = (() => {
   const read = file !== undefined && existsSync(file) ? readFileSync(file, "utf8") : "";
   const added = new Set([
     "ANA_RUNNER_HOST_FILE",
-    ...[...read.matchAll(/^([A-Z_][A-Z0-9_]*)=/gmu)].map(([, name]) => name),
+    ...[...read.matchAll(/^(?<part>[A-Z_][A-Z0-9_]*)=/gmu)].map(([, name]) => name),
   ]);
   return Object.fromEntries(Object.entries(runtimeProcess.env).filter(([name]) => !added.has(name)));
 })();
@@ -588,7 +588,11 @@ function shardChunks(
     weight: 0,
   }));
   for (const file of files.toSorted((a, b) => weight(b) - weight(a))) {
-    const lightest = chunks.reduce((least, chunk) => (chunk.weight < least.weight ? chunk : least));
+    let lightest = chunks[0];
+    for (const chunk of chunks.slice(1)) {
+      if (lightest === undefined || chunk.weight < lightest.weight) lightest = chunk;
+    }
+    if (lightest === undefined) continue;
     lightest.files.push(file);
     lightest.weight += weight(file);
   }

@@ -1,6 +1,7 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { minSweep } from "../kernel/compare.ts";
-import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
+import { isReferenceChange } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { evalHeadroom, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
@@ -9,11 +10,18 @@ import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, tasksByEpoch } from "./climb.ts";
-import { crashedRun, sessionInterrupted, campaignState, heldOut, type Plan, sessionEnded } from "./state.ts";
-import { type ScheduledAction, type Ending, short } from "./move.ts";
+import { campaignState, crashedRun, heldOut, sessionEnded, sessionInterrupted } from "./state.ts";
+import type { Plan } from "./state.ts";
+import { short } from "./move.ts";
+import type { Ending, ScheduledAction } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
 
 const PROMOTED = "harness.promoted";
+const SHORT_OF_TASKS = ["no-held", "held-short"] as const;
+const WANTS_TASKS = "need more evaluation tasks before comparing";
+const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
+export const DEFECTS_AFTER_FREEZE = "draft audit found defects after standing";
+const wantsTasks = ({ refused }: CampaignState): boolean => SHORT_OF_TASKS.some((code) => refused.has(code));
 
 type CampaignState = ReturnType<typeof campaignState>;
 type Move<Each = ScheduledAction> = Each extends unknown ? Omit<Each, "code"> : never;
@@ -66,10 +74,6 @@ const ROWS: readonly {
 const DRAFTS = 3;
 export const CRASHES_IN_A_ROW = DRAFTS;
 const MAX_REPAIR_ATTEMPTS = 2;
-const SHORT_OF_TASKS = ["no-held", "held-short"] as const;
-const WANTS_TASKS = "need more evaluation tasks before comparing";
-const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
-const wantsTasks = ({ refused }: CampaignState): boolean => SHORT_OF_TASKS.some((code) => refused.has(code));
 
 const end = (ending: Ending, why: string) => ({ move: "end" as const, ending, why });
 const compare = (why: string, fresh = "latest"): Move => ({
@@ -138,7 +142,7 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
 }
 
 function attemptsIn(run: ReturnType<typeof stalledRounds>): number {
-  return run.length - (run[0]?.id == null ? 0 : 1);
+  return run.length - (run[0]?.id === null || run[0]?.id === undefined ? 0 : 1);
 }
 
 export function supplyRun(events: readonly LogEvent[], plan: Plan): number {
@@ -224,8 +228,6 @@ function exam(ground: CampaignState): Move | null {
     `checker audit found ${plural(supply.faults, "fault")} and the exam is not frozen: fix the checker or admit each check by name and freeze (tools/eval/accept.ts)${undecided.length === 0 ? "" : `. No installed engine checks ${undecided.join(", ")}, so operator approval is required: --admit ${undecided.join(",")}`}`,
   );
 }
-
-export const DEFECTS_AFTER_FREEZE = "draft audit found defects after standing";
 
 export function unaudited(events: readonly LogEvent[]): string | null {
   const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
@@ -407,7 +409,8 @@ function unconfirmedRevert({ events, reference, starter }: CampaignState): Move 
   const epochs = epochsOf(events);
   const current = epochs.at(-1);
   if (
-    current?.starter_tally == null ||
+    current?.starter_tally === null ||
+    current?.starter_tally === undefined ||
     current.confirmed !== false ||
     reference === null ||
     starter === null
@@ -587,7 +590,7 @@ export function practiceDue(
       (version) => heldAtSince.has(version) && !frontierAtSince.has(version),
     ).length;
   }
-  const frontier = poolOf(events).frontier;
+  const { frontier } = poolOf(events);
   const reserve = target === undefined ? comparisonFloor(level) : poweredFloor(level, target);
   const allowance =
     released === 0 && promotedAt === -1 && frontier.length < reserve

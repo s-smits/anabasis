@@ -11,7 +11,8 @@ import {
 } from "#src/meta/filesystem.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { fnmatch, pyLen, pyRepr, pySlice, pyStrip, splitLines, unifiedDiff, walkFiles } from "./py.ts";
-import { readTree, type Tree } from "./tree.ts";
+import { readTree } from "./tree.ts";
+import type { Tree } from "./tree.ts";
 
 export interface RunView {
   readonly label: string;
@@ -204,7 +205,7 @@ function writeRollout(dest: string, run: RunView, evidence: Evidence): string {
   }
   const lines = [...perFile].map(
     ([name, body]) =>
-      `- \`${name}\`  (${String(pyLen(body)).replaceAll(/\B(?=(\d{3})+(?!\d))/gu, ",")} chars extracted)`,
+      `- \`${name}\`  (${String(pyLen(body)).replaceAll(/\B(?=(?:\d{3})+(?!\d))/gu, ",")} chars extracted)`,
   );
   write(
     join(dir, "INDEX.md"),

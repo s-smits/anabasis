@@ -84,8 +84,8 @@ interface Port {
 
 const SHELL_COULD_NOT_RUN = new Set<number>([126, 127]);
 const SHELL_LAUNCH_FAILURE =
-  /^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)/;
-const PYTHON_START_FAILURE = /^Fatal Python error: init/m;
+  /^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)/u;
+const PYTHON_START_FAILURE = /^Fatal Python error: init/mu;
 const DETAIL_WIRE_MAX_CHARS = 2000;
 const emitStdout = writeSync;
 const exitProcess = runtimeProcess.exit.bind(runtimeProcess);
@@ -96,7 +96,9 @@ let seq = 0;
 let slots = 0;
 
 const markRunning = (port: Port): void => {
-  if (!port.aborted) writeFileSync(port.marker, `${String(++seq)}\n${port.check.checkId}`);
+  if (port.aborted) return;
+  seq += 1;
+  writeFileSync(port.marker, `${String(seq)}\n${port.check.checkId}`);
 };
 
 function deepFreeze(root: unknown): void {
@@ -220,7 +222,8 @@ async function runTarget(
           : `the check program has no ${kind === "objective" ? "objective" : `check ${check.checkId}`}`,
     };
   }
-  const marker = join(cell.running, `${String(++slots)}.run`);
+  slots += 1;
+  const marker = join(cell.running, `${String(slots)}.run`);
   const port: Port = { check, marker, lapses: [], live: new Set(), aborted: false };
   const late = Promise.withResolvers<Undecided>();
   const timer = setTimeout(
@@ -282,7 +285,7 @@ let measured: Measure | null = null;
 if (valid && cell.objective !== null) {
   const items = cell.rubricItems;
   if (items !== undefined && items.length > 0) {
-    const objective = cell.objective;
+    const { objective } = cell;
     // SAFETY: `invoke` returns `Measure` when `kind` is `"score"`.
     const ran = (await pooled(items, cell.width, (item) =>
       invoke({ ...objective, checkId: item.id }, "score"),

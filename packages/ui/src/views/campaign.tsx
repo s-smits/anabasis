@@ -1,5 +1,7 @@
-import { type KeyboardEvent, useCallback } from "react";
-import { type ScheduledAction, short } from "../../../../src/campaign/move.ts";
+import { useCallback } from "react";
+import type { KeyboardEvent } from "react";
+import { short } from "../../../../src/campaign/move.ts";
+import type { ScheduledAction } from "../../../../src/campaign/move.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
 import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/charts/diagnostics.tsx";
@@ -7,9 +9,11 @@ import { SpendChart } from "../components/charts/small.tsx";
 import { MetricCard, MetricGrid, Section } from "../components/layout.tsx";
 import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
 import { matchesTerms } from "../components/tool-call.tsx";
-import { detailsOf, type Of } from "../live.ts";
+import { detailsOf } from "../live.ts";
+import type { Of } from "../live.ts";
 import type { CampaignReading, HarnessCard, Tone } from "../models.ts";
-import { type Navigation, type PaneProps, useKept } from "../route.ts";
+import { useKept } from "../route.ts";
+import type { Navigation, PaneProps } from "../route.ts";
 import {
   carriedText,
   digestText,
@@ -69,7 +73,7 @@ const routeName = (card: HarnessCard): string => (card.by === "starter" ? STARTE
 function revealInStrip(button: HTMLButtonElement | null): void {
   const item = button?.parentElement;
   const strip = item?.parentElement;
-  if (item == null || strip == null) return;
+  if (item === null || item === undefined || strip === null || strip === undefined) return;
   const end = item.offsetLeft + item.offsetWidth - strip.clientWidth;
   if (item.offsetLeft < strip.scrollLeft) strip.scrollLeft = item.offsetLeft;
   else if (end > strip.scrollLeft) strip.scrollLeft = end;
@@ -350,9 +354,12 @@ function Readouts({ reading }: { reading: CampaignReading }) {
     last === undefined
       ? "no promotion yet"
       : `${plural(promotions.length, "promotion")}, ${String(promotions.filter((each) => each.confirmed).length)} confirmed against the starter${last.despite === null && !last.toStarter ? "" : lastWay}`;
-  const lastReading = row.lastReading;
+  const { lastReading } = row;
   const lastBar = reading.comparisons.find((bar) => bar.id === lastReading?.id);
-  const beside = lastBar?.carried == null ? "" : `; won on ${carriedText(lastBar.carried.won)}`;
+  const beside =
+    lastBar?.carried === null || lastBar?.carried === undefined
+      ? ""
+      : `; won on ${carriedText(lastBar.carried.won)}`;
   const ended = row.ending;
   const advised = nextMove !== null && !HOSTS_OWN.has(nextMove.move);
   const open =
@@ -579,7 +586,7 @@ function Diagnostics({ reading, onOpen }: { reading: CampaignReading; onOpen: (i
   );
 }
 
-export function CampaignPane({ reading, navigation }: PaneProps) {
+export function CampaignPane({ reading, navigation }: PaneProps): React.JSX.Element {
   const { push } = navigation;
   const open = useCallback((index: number) => push({ pane: "moves", move: index }), [push]);
   const { comparisons } = reading;

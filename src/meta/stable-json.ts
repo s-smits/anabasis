@@ -1,7 +1,8 @@
 import { copyJson, isJsonValue } from "@earendil-works/chord/json";
 import { sha256 } from "./digest.ts";
 import { capturedJsonStringify as stringify } from "./json-runtime.ts";
-import { isObject, type JsonValue } from "./json-shape.ts";
+import { isObject } from "./json-shape.ts";
+import type { JsonValue } from "./json-shape.ts";
 
 const { isArray } = Array;
 const objectKeys = Object.keys;

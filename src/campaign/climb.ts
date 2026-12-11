@@ -1,28 +1,23 @@
 import {
   differenceOf,
-  judgeIn,
-  type Paired,
-  pointsOf,
   isSignificant,
   isSignificantTwoSided,
+  judgeIn,
+  pointsOf,
   scoresIn,
-  type Tally,
   testedSet,
   testOf,
   wholePoints,
 } from "../kernel/compare.ts";
+import type { Paired, Tally } from "../kernel/compare.ts";
 import { OPENING, writersOf } from "../kernel/history.ts";
-import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
-import { lastReports, pairsReported, type Reported } from "../kernel/reports.ts";
+import { eventsOf, isReferenceChange } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
+import { lastReports, pairsReported } from "../kernel/reports.ts";
+import type { Reported } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
-import {
-  asRecord,
-  asString,
-  isNumber,
-  isString,
-  type JsonObject,
-  type JsonValue,
-} from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
 
 interface ControlSlice {
@@ -124,7 +119,7 @@ export const tasksByEpoch = (events: readonly LogEvent[]): string[][] =>
 
 export function starterIn(events: readonly LogEvent[]): string | null {
   const named = events.find(({ kind }) => kind === "comparison.started")?.data.starter;
-  return isString(named) ? named : null;
+  return asString(named);
 }
 
 export const epochsOf = (events: readonly LogEvent[]): Epoch[] =>
@@ -316,7 +311,7 @@ function falsePromotionOf(
   };
 }
 
-export const aloneOf = (reads: readonly Pick<StarterRead, "after">[]) =>
+export const aloneOf = (reads: readonly Pick<StarterRead, "after">[]): string =>
   `fresh post-promotion tasks alone: ${UNSELECTED.map((one) => `${one} ${String(reads.filter(({ after }) => after === one).length)}`).join(", ")}`;
 
 const tallyOf = (margins: readonly number[]): Tally => {

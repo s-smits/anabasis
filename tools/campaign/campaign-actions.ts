@@ -1,28 +1,34 @@
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
-import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
+import { layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
+import type { BuildRequest } from "#src/builder/session.ts";
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
-import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
+import { endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
+import type { Bench } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
-import { originSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
-import { type ScheduledAction, short } from "#src/campaign/move.ts";
+import { needsStarterCheck, originSplitSummary, starterReads } from "#src/campaign/climb.ts";
+import { short } from "#src/campaign/move.ts";
+import type { ScheduledAction } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
-import { conversing, type Examined, examine } from "#src/examiner/session.ts";
+import { conversing, examine } from "#src/examiner/session.ts";
+import type { Examined } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { contractHash } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
-import { patienceOf, poolOf, promoted as lastPromoted } from "#src/kernel/reports.ts";
+import { promoted as lastPromoted, patienceOf, poolOf } from "#src/kernel/reports.ts";
 import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -30,7 +36,8 @@ import { publicView } from "#src/solver/prompt.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
-import { type AskedSetting, PROMOTED, recordedSetting, resolveCheckpoint, settingAsked } from "./campaign.ts";
+import { PROMOTED, recordedSetting, resolveCheckpoint, settingAsked } from "./campaign.ts";
+import type { AskedSetting } from "./campaign.ts";
 import {
   awaitsOperator,
   checkAblationPause,
@@ -48,15 +55,14 @@ import {
   promoteMade,
   readAgainst,
   revertMade,
-  type Seats,
   selectComparison,
-  type Turn,
   turnOf,
-  type Values,
   waitCrashed,
   waitPaused,
 } from "./campaign-terms.ts";
-import { type Campaign, runCheckpoint, type Seated, solved } from "./round.ts";
+import type { Seats, Turn, Values } from "./campaign-terms.ts";
+import { runCheckpoint, solved } from "./round.ts";
+import type { Campaign, Seated } from "./round.ts";
 
 type Compare = Extract<ScheduledAction, { move: "compare" }>;
 
@@ -126,7 +132,7 @@ function halted(context: CampaignContext, bench: Bench) {
   const { decided } = reading;
   const waits = decided.move === "promote" && context.opening.attended;
   if (
-    (context.used >= context.maxMoves && context.examining == null) ||
+    (context.used >= context.maxMoves && (context.examining === null || context.examining === undefined)) ||
     decided.move === "end" ||
     decided.code === "bound" ||
     waits
@@ -161,7 +167,7 @@ async function startBackgroundExaminer(
 ): Promise<string | null> {
   if (
     !hasExaminerSeat(context) ||
-    context.examining != null ||
+    (context.examining !== null && context.examining !== undefined) ||
     context.failed !== null ||
     bench.halt.signal.aborted ||
     signal?.aborted === true ||
@@ -225,8 +231,9 @@ async function startBackgroundExaminer(
     bench.halt.abort();
     return "The host could not complete Examiner. The campaign has been stopped.";
   }
-  const done = first.work
-    .then(async () => {
+  const done = (async () => {
+    try {
+      await first.work;
       let lastSession = first.session;
       for (;;) {
         halted(context, bench);
@@ -234,7 +241,8 @@ async function startBackgroundExaminer(
         if (context.failed !== null || bench.halt.signal.aborted || context.used >= context.maxMoves) break;
         const current = actionTurn(context);
         const nowHeld = taskSets(current.turn.events).held;
-        const added = nowHeld.some((version) => !heldBefore.has(version));
+        const previousHeld = heldBefore;
+        const added = nowHeld.some((version) => !previousHeld.has(version));
         if (
           !added ||
           boundedPause(current.turn.events, context.began) ||
@@ -253,18 +261,17 @@ async function startBackgroundExaminer(
         `Examiner session ${lastSession} beside the conversation ended`,
         bench,
       );
-    })
-    .catch(async (error: unknown) => {
+    } catch (error) {
       if (await waitOut(context.log, error, context.seats.host?.sleep)) return;
       context.failed = { move: "examine", why: errorMessage(error) };
       bench.halt.abort();
-    })
-    .then(async () => {
+    } finally {
       context.examining = null;
       if ((context.awaitingExam ?? 0) === 0 && context.failed === null && !bench.halt.signal.aborted) {
         await bench.steer(`Background Examiner finished:\n${statusOf(context, bench)}`);
       }
-    });
+    }
+  })();
   context.examining = { session: first.session, done };
   return `Examiner session ${first.session} is writing tasks beside this conversation${first.run.tasks === undefined ? "" : `, stopping once it holds ${plural(first.run.tasks, "task")}`}.`;
 }
@@ -276,8 +283,8 @@ export function releasePendingPractice(
 ): Promise<boolean> {
   const release = Promise.resolve(context.releasing).then(() => releaseOnce(context, cause, bench));
   context.releasing = release.then(
-    () => {},
-    () => {},
+    () => undefined,
+    () => undefined,
   );
   return release;
 }
@@ -362,10 +369,12 @@ async function topUpForCompare(
   if (checked === null) return;
   const writing = context.examining;
   if (
-    writing != null &&
+    writing !== null &&
+    writing !== undefined &&
     ("needsTasks" in checked.named ||
       needsStarterCheck(checked.turn.events) ||
-      (!("refused" in checked.named) && comparisonsOf(checked.turn.events).length === 0) ||
+      checked.decided.move === "examine" ||
+      !("refused" in checked.named) ||
       poolOf(checked.turn.events).frontier.length <
         poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
   ) {
@@ -377,7 +386,7 @@ async function topUpForCompare(
   for (let pass = 0; pass < 2; pass += 1) {
     if (
       !hasExaminerSeat(context) ||
-      context.examining != null ||
+      (context.examining !== null && context.examining !== undefined) ||
       context.used + 1 >= context.maxMoves ||
       boundedPause(checked.turn.events, context.began)
     ) {
@@ -413,14 +422,10 @@ async function topUpForCompare(
   }
 }
 
-function practiceWaitNotice(
-  before: readonly LogEvent[],
-  after: readonly LogEvent[],
-  hadComparisonBefore: boolean,
-): string | null {
+function practiceWaitNotice(before: readonly LogEvent[], after: readonly LogEvent[]): string | null {
   const drained = practiceRan(after).length - practiceRan(before).length;
   const releasedAfter = taskSets(after).released.length;
-  const newTasks = hadComparisonBefore ? 0 : releasedAfter - taskSets(before).released.length;
+  const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
   if (drained <= 0 && newTasks <= 0) return null;
   if (drained > 0 && newTasks > 0) {
     return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited. Review them or call compare again to measure harness/ as it stands.`;
@@ -428,7 +433,7 @@ function practiceWaitNotice(
   if (drained > 0) {
     return "In-flight practice solves finished while compare waited. Review their results or call compare again to measure harness/ as it stands.";
   }
-  return `Examiner finished its opening batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
+  return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
@@ -440,7 +445,8 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
     console.log(awaitsOperator(context.values.name ?? "", decided.harness));
     return [];
   }
-  if (context.examining != null) await awaitExam(context, bench, context.examining);
+  if (context.examining !== null && context.examining !== undefined)
+    await awaitExam(context, bench, context.examining);
   const owed = actionTurn(context).decided;
   if (!canSettle(owed)) return [];
   context.used += 1;
@@ -479,14 +485,15 @@ async function settleCompare(
     actionTurn(context).decided.move !== "end" && checkAblationPause(context.log, context.values) !== null;
   let examNote: string | null = null;
   if (ablated) {
-    if (context.examining != null) await awaitExam(context, bench, context.examining);
+    if (context.examining !== null && context.examining !== undefined)
+      await awaitExam(context, bench, context.examining);
     bench.halt.abort();
   } else {
     await releasePendingPractice(context, `comparison ${session} reported`, bench);
     await refreshCampaign(context, bench);
     if (
       !bench.halt.signal.aborted &&
-      context.examining == null &&
+      (context.examining === null || context.examining === undefined) &&
       actionTurn(context).decided.move === "examine"
     ) {
       examNote = await startBackgroundExaminer(context, bench, signal);
@@ -519,7 +526,6 @@ async function runCompare(
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text("The campaign has been stopped by the host.");
   const beforeCompare = read(context.log, TRACE_KINDS);
-  const hadComparisonBefore = comparisonsOf(beforeCompare).length > 0;
   await bench.within(async () => {
     await topUpForCompare(context, bench, signal);
     await bench.practising;
@@ -552,7 +558,7 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    const waitingNotice = practiceWaitNotice(beforeCompare, turn.events, hadComparisonBefore);
+    const waitingNotice = practiceWaitNotice(beforeCompare, turn.events);
     if (waitingNotice !== null) return text(waitingNotice);
     if (pendingSignals(turn.events).some(({ word }) => word === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");
@@ -636,7 +642,8 @@ export function campaignTools(
         halted(context, bench);
       },
       closing: async () => {
-        if (context.examining != null) await awaitExam(context, bench, context.examining);
+        if (context.examining !== null && context.examining !== undefined)
+          await awaitExam(context, bench, context.examining);
         await context.examiner?.close();
       },
       unmeasured: async (digest) => {
@@ -763,7 +770,7 @@ export function formatCampaignStatus(
     ...(thinPool === null ? [] : [thinPool]),
     ...(lowHeadroom === null ? [] : [lowHeadroom]),
     ...(missingFiles === null ? [] : [missingFiles]),
-    ...(turn.plan.left == null
+    ...(turn.plan.left === null
       ? []
       : [
           `Campaign budget: ${turn.plan.left.dollars.toFixed(2)} dollars left; ${String(turn.plan.left.reserve)} reserved for a solve.`,

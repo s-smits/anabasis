@@ -3,25 +3,23 @@ import { Type } from "typebox";
 import { fixedIn } from "../campaign/comparison.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { comparisonsOf } from "../campaign/state.ts";
-import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
-import { answerFormatFault, type Contract } from "../kernel/contract.ts";
+import { keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
+import type { AnswerFile } from "../kernel/answer-files.ts";
+import { answerFormatFault } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { activePromotionAt, lastReports, poolOf } from "../kernel/reports.ts";
 import { EXAMINE_BATCH } from "../kernel/size.ts";
-import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
-import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
-import {
-  formatFailureDetails,
-  formatScores,
-  objectiveOf,
-  scoresOf,
-  type Task,
-  type Verdict,
-  type Verifier,
-} from "../kernel/verify.ts";
+import { append, CALL_KINDS, eventsOf, read } from "../kernel/log.ts";
+import type { EventKind, LogEvent } from "../kernel/log.ts";
+import { packageGate as checkPackage, taskSets, taskVersion } from "../kernel/task.ts";
+import type { TaskPackage } from "../kernel/task.ts";
+import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
+import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
 import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { isNumber, isRecord, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
@@ -31,10 +29,12 @@ import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES } from "./draft.ts";
-import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
-import { taskHistory, measured } from "./record.ts";
+import { firstMessage, systemPrompt, wakeMessage } from "./prompt.ts";
+import type { CheckRow, SolveBudget } from "./prompt.ts";
+import { measured, taskHistory } from "./record.ts";
 import { reviewsOf } from "./reviews.ts";
-import { fromHome, type ExaminerRuntime } from "./shell.ts";
+import { fromHome } from "./shell.ts";
+import type { ExaminerRuntime } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
@@ -111,9 +111,9 @@ function instanceOf(
   return {
     taskId,
     family: given.family,
-    // SAFETY: a tool's arguments are JSON the provider parsed.
+    // SAFETY: propose_tasks arguments are JSON values parsed by the provider runtime.
     publicInput: given.public_input as JsonValue,
-    // SAFETY: as above.
+    // SAFETY: propose_tasks hidden field is a JSON value parsed by the provider runtime.
     hidden: decodedJsonText((given.hidden ?? null) as JsonValue),
   };
 }
@@ -504,7 +504,7 @@ export function writing(
   return {
     kind: "exam" as const,
     system: systemPrompt(request.contract.objective),
-    get opening() {
+    get opening(): string {
       return told;
     },
     get started() {

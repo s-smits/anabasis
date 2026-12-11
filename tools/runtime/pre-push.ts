@@ -17,7 +17,8 @@ import {
   proveCommits,
   short,
 } from "./gate.ts";
-import { api, gh, MERGEABLE_CONTEXT, openPulls, postStatus, type Pull } from "./pulls.ts";
+import { api, gh, MERGEABLE_CONTEXT, openPulls, postStatus } from "./pulls.ts";
+import type { Pull } from "./pulls.ts";
 
 const ABSENT = /^0+$/u;
 const MARK_WAIT_MS = 120_000;

@@ -10,11 +10,11 @@ import {
   chainAbove,
   ghOrThrow,
   openPulls,
-  type Pull,
   STACK_MEMBERS,
   stackHolding,
   trunkOf,
 } from "./pulls.ts";
+import type { Pull } from "./pulls.ts";
 import { leasedPush } from "./restack.ts";
 
 const USAGE = "usage: bun run split -- <pull request> [--yes]";
@@ -34,7 +34,10 @@ function copies(root: string, commits: readonly string[], from: string, onto: st
     const end = raw.indexOf("\n\n");
     const parents = raw
       .slice(0, end)
-      .replaceAll(/^parent (\S+)$/gmu, (_, parent: string) => `parent ${copied.get(parent) ?? parent}`);
+      .replaceAll(
+        /^parent (?<part>\S+)$/gmu,
+        (_, parent: string) => `parent ${copied.get(parent) ?? parent}`,
+      );
     const made = runTextSyncOrThrow(["git", "hash-object", "-t", "commit", "-w", "--stdin"], {
       cwd: root,
       input: Buffer.from(parents + raw.slice(end), "latin1"),

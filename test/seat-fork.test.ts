@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
-import { append, type EventKind, read } from "../src/kernel/log.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { EventKind } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";

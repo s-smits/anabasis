@@ -1,4 +1,5 @@
-import { memo, type MouseEvent, type ReactNode, useMemo } from "react";
+import { memo, useMemo } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import {
   Bar,
   BarChart,
@@ -7,9 +8,9 @@ import {
   useXAxisScale,
   useYAxisScale,
   XAxis,
-  type XAxisTickContentProps,
   YAxis,
 } from "recharts";
+import type { XAxisTickContentProps } from "recharts";
 import { keyIfDefined } from "../../../../../src/meta/optional-key.ts";
 import type { ComparisonBar, Outcome, Promotion } from "../../models.ts";
 import {
@@ -19,9 +20,9 @@ import {
   digestText,
   leftOutText,
   pText,
-  type Slot,
   tallyText,
 } from "../../views/campaign-data.ts";
+import type { Slot } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/outcome.ts";
 import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
 import { ChartKey, CountsTable } from "./comparisons-key.tsx";
@@ -307,7 +308,7 @@ function SlotTooltip({
   const slot = key === undefined ? undefined : slots.get(key);
   if (active !== true || slot?.kind !== "bar") return null;
   const { bar } = slot;
-  const tally = bar.tally;
+  const { tally } = bar;
   const left = leftOutText(bar);
   return (
     <div className="ana-chart-tooltip ana-comparisons-tooltip">

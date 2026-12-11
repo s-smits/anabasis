@@ -16,9 +16,9 @@ import {
   launchBrowser,
   openPage,
   PHONE,
-  type Served,
   serveFixture,
 } from "./browser.ts";
+import type { Served } from "./browser.ts";
 import { answersOver, MARKERS } from "./fixture-campaign.ts";
 
 let served: Served;
@@ -41,7 +41,7 @@ async function shown(page: Page, query: string): Promise<string> {
 
 test("in the default tier shows and receives nothing of the exam side on any pane, move, solve or task", async () => {
   const { fixture } = served;
-  const moves = answersOver(fixture.root, "default").campaign(fixture.key).moves;
+  const { moves } = answersOver(fixture.root, "default").campaign(fixture.key);
   const opened = await openPage(browser, "about:blank");
   const { page } = opened;
   const read = await keepAnswers(page);

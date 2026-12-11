@@ -1,12 +1,14 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
-import { type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
+import { runAgent, sessionClock } from "../agent/session.ts";
+import type { AgentTool } from "../agent/session.ts";
 import { COMPACTED_OPENING_CUE, endingWith } from "../builder/tools.ts";
 import { replaceFile } from "../meta/filesystem.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
-import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
+import { priceKey, reportedShare } from "../kernel/meter.ts";
+import type { Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
 import { sameServedModel } from "../kernel/trace.ts";
@@ -18,7 +20,8 @@ import { hasText, plural } from "../meta/text.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
-import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
+import { examinerShell, inExaminerSandbox } from "./shell.ts";
+import type { ExaminerRuntime, ExaminerSandbox } from "./shell.ts";
 import { writing } from "./write.ts";
 
 type Clock = ReturnType<typeof sessionClock>;
@@ -169,6 +172,8 @@ async function examining(
     const stops = [timed.signal, spent.signal, caller.signal];
     const finish: FinishReport = { note: null };
     const turns: AssistantMessage[] = [];
+    const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action));
+    let compacted = false;
     const closeAsk = (ended: Examined["ended"], spend: JsonObject): Examined => {
       append(log, `${mode.kind}.finished`, {
         session: current.id,
@@ -229,14 +234,12 @@ async function examining(
       next.opened?.();
       return woken;
     };
-    const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action));
     if (runtime !== undefined && mode.kind === "draft") {
       replaceFile(join(runtime.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
     }
     start();
     request.opened?.();
     let lastCall: string | undefined;
-    let compacted = false;
     const used = (call: string) => {
       if (call !== lastCall) return "";
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
@@ -369,31 +372,39 @@ export async function examine(request: ExamRequest, sandbox?: ExaminerSandbox): 
   return await inExaminerSandbox(request, scoped, runSession);
 }
 
-export function conversing(start: Session<"write">) {
+export function conversing(start: Session<"write">): {
+  session: Session<"write">;
+  close: () => Promise<void>;
+} {
   let live: {
-    settle: (examined: Examined) => void;
-    wake: ((ask: Ask | null) => void) | null;
+    readonly slot: {
+      settle: (examined: Examined) => void;
+      wake: ((ask: Ask | null) => void) | null;
+    };
     readonly conversed: Promise<Examined>;
   } | null = null;
   const session: Session<"write"> = async (request, sandbox) => {
     const answered = Promise.withResolvers<Examined>();
-    if (live?.wake != null) {
-      const { wake } = live;
-      [live.settle, live.wake] = [answered.resolve, null];
+    if (live?.slot.wake !== null && live?.slot.wake !== undefined) {
+      const { wake } = live.slot;
+      [live.slot.settle, live.slot.wake] = [answered.resolve, null];
       wake(request);
       return await Promise.race([answered.promise, live.conversed]);
     }
+    const slot: {
+      settle: (examined: Examined) => void;
+      wake: ((ask: Ask | null) => void) | null;
+    } = { settle: answered.resolve, wake: null };
     const rest = async (examined: Examined) => {
-      own.settle(examined);
+      slot.settle(examined);
       return await new Promise<Ask | null>((resolve) => {
-        own.wake = resolve;
+        slot.wake = resolve;
       });
     };
     const own: NonNullable<typeof live> = {
-      settle: answered.resolve,
-      wake: null,
+      slot,
       conversed: start({ ...request, rest }, sandbox).finally(() => {
-        own.wake = null;
+        slot.wake = null;
         if (live === own) live = null;
       }),
     };
@@ -401,7 +412,7 @@ export function conversing(start: Session<"write">) {
     return await Promise.race([answered.promise, own.conversed]);
   };
   const close = async () => {
-    live?.wake?.(null);
+    live?.slot.wake?.(null);
     await live?.conversed.catch(() => undefined);
   };
   return { session, close };

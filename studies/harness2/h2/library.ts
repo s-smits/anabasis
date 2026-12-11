@@ -1,16 +1,17 @@
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
-  mkdirSync,
 } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { pyLen, pyStrip, splitLines, walkFiles } from "./py.ts";
 import { treeHasNoGraderVerdicts } from "./context.ts";
-import { alwaysOn, readTree, writeTree, type Tree } from "./tree.ts";
+import { alwaysOn, readTree, writeTree } from "./tree.ts";
+import type { Tree } from "./tree.ts";
 
 const LESSON_FILE = "EXPERIENCE.md";
 
@@ -33,7 +34,7 @@ function inventory(tree: Tree): string {
     else if (rel === ".claude/hooks.json") counts.hooks += 1;
   }
   const bits = Object.entries(counts).flatMap(([kind, n]) => (n > 0 ? [`${n} ${kind}`] : []));
-  const chars = String(pyLen(alwaysOn(tree))).replaceAll(/\B(?=(\d{3})+(?!\d))/gu, ",");
+  const chars = String(pyLen(alwaysOn(tree))).replaceAll(/\B(?=(?:\d{3})+(?!\d))/gu, ",");
   return `${(bits.length > 0 ? bits : ["always-on edits only"]).join(", ")}; ${chars} always-on chars`;
 }
 

@@ -1,12 +1,13 @@
-import { isRecord, type JsonValue } from "./json-shape.ts";
+import { isRecord } from "./json-shape.ts";
+import type { JsonValue } from "./json-shape.ts";
 
 interface ResolveJsonPathResult {
   found: boolean;
   value: JsonValue | undefined;
 }
 
-const JSON_PATH_TOKEN = /^\$|\.[A-Za-z_][A-Za-z0-9_-]*|\[(?:0|[1-9]\d*)\]|\[(?:'[^'\\]+'|"[^"\\]+")\]/g;
-const QUOTED_STEP = /^\[['"]/;
+const JSON_PATH_TOKEN = /^\$|\.[A-Za-z_][A-Za-z0-9_-]*|\[(?:0|[1-9]\d*)\]|\[(?:'[^'\\]+'|"[^"\\]+")\]/gu;
+const QUOTED_STEP = /^\[['"]/u;
 
 export function jsonPathTokens(path: string): string[] | null {
   const tokens = path.match(JSON_PATH_TOKEN);

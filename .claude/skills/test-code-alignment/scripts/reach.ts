@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import {
   existsSync,
   mkdirSync,
@@ -21,7 +22,8 @@ import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
-import { cleanLocalTestEnv, functionsOf, type NamedFunction } from "./shared.ts";
+import { cleanLocalTestEnv, functionsOf } from "./shared.ts";
+import type { NamedFunction } from "./shared.ts";
 
 interface FileCoverage {
   readonly lines: Map<number, number>;

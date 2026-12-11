@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Search as SearchIcon } from "lucide-react";
 
-export function Filters({ children }: { children: ReactNode }) {
+export function Filters({ children }: { children: ReactNode }): React.JSX.Element {
   return <div className="ana-filters">{children}</div>;
 }
 
@@ -16,7 +16,7 @@ export function Search({
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
-} & Omit<ComponentProps<"input">, "type" | "value" | "onChange" | "placeholder">) {
+} & Omit<ComponentProps<"input">, "type" | "value" | "onChange" | "placeholder">): React.JSX.Element {
   return (
     <div className="ana-search">
       <SearchIcon aria-hidden="true" />

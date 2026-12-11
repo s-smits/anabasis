@@ -9,15 +9,18 @@
 import { eventsOf } from "../../../../src/kernel/log.ts";
 import type { Ending } from "../../../../src/kernel/solve.ts";
 import type { Solve } from "../../../../src/kernel/solves.ts";
-import { traceOf, type TraceRole } from "../../../../src/kernel/trace.ts";
-import { isNumber, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
+import { traceOf } from "../../../../src/kernel/trace.ts";
+import type { TraceRole } from "../../../../src/kernel/trace.ts";
+import { asNumber, asString, isString } from "../../../../src/meta/json-shape.ts";
+import type { JsonObject } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
 import { settledLabels } from "../../../../src/audit/agreement.ts";
 import { normalizeRuling } from "../../../../src/kernel/solves.ts";
 import type { Ruling } from "../../../../src/audit/auditor.ts";
 import type { SolveRow, Tier, ToolCall, Turn } from "../models.ts";
-import { conditionsIn, type Log, once, practiceIn, rulingWithheld } from "./folds.ts";
+import { conditionsIn, once, practiceIn, rulingWithheld } from "./folds.ts";
+import type { Log } from "./folds.ts";
 import { movesIn } from "./moves.ts";
 
 /** How much of a call's result an answer carries; the raw event is the exam tier's. */
@@ -102,7 +105,7 @@ export function solveRow(log: Log, solve: Solve, tier: Tier): SolveRow {
   const under = conditionsIn(log).get(solve.condition);
   const task = under?.task ?? "";
   const harness = under?.harness ?? "";
-  const comparison = isString(solve.start.comparison) ? solve.start.comparison : null;
+  const comparison = asString(solve.start.comparison);
   const ruling =
     examTier(tier) && rulingWithheld(log, solve.id) === null
       ? (rulingOf(log, solve.id)?.ruling ?? null)
@@ -111,15 +114,15 @@ export function solveRow(log: Log, solve: Solve, tier: Tier): SolveRow {
   return {
     id: solve.id,
     task,
-    taskId: isString(solve.start.task) ? solve.start.task : null,
+    taskId: asString(solve.start.task),
     harness,
     side: sideOf(log, solve.id, { comparison, harness }),
     comparison,
     ending: endingOf(solve.ending, tier),
-    turns: isNumber(end?.turns) ? end.turns : null,
+    turns: asNumber(end?.turns),
     calls: callsIn(log)[solve.id] ?? 0,
-    seconds: isNumber(end?.seconds) ? end.seconds : null,
-    billed: isNumber(end?.billed) ? end.billed : null,
+    seconds: asNumber(end?.seconds),
+    billed: asNumber(end?.billed),
     ...keyIfDefined("ruling", ruling),
   };
 }
@@ -150,6 +153,11 @@ function traced(log: Log, role: TraceRole, id: string): { turns: Turn[]; calls: 
   };
 }
 
-export const solveTrace = (log: Log, solve: string) => traced(log, "solve", solve);
+export const solveTrace = (log: Log, solve: string): { turns: Turn[]; calls: ToolCall[] } =>
+  traced(log, "solve", solve);
 
-export const sessionTrace = (log: Log, session: string, seat: "build" | "exam") => traced(log, seat, session);
+export const sessionTrace = (
+  log: Log,
+  session: string,
+  seat: "build" | "exam",
+): { turns: Turn[]; calls: ToolCall[] } => traced(log, seat, session);

@@ -8,7 +8,8 @@ import {
   traceReadingOf,
 } from "#skills/system-path-simulation/scripts/trace-forks.ts";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
-import { append, read, type LogEvent } from "../src/kernel/log.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import {
   cpSync,
@@ -264,7 +265,7 @@ describe("live-seat draft visibility", () => {
       "--examiner",
       "openai-codex/gpt-6.2-sol",
       "--examiner-effort",
-      "xhigh",
+      "high",
     ]);
     expect(
       resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"], die),

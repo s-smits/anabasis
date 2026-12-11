@@ -1,5 +1,6 @@
 import { useMountEffect } from "./mount.ts";
-import { changedRoute, type Navigation, searchOf } from "./route.ts";
+import { changedRoute, searchOf } from "./route.ts";
+import type { Navigation } from "./route.ts";
 
 /*
  * The address written back in its one spelling once the campaigns are read: where it leaves the
@@ -17,7 +18,7 @@ interface Shown {
 
 export function respelled({ project, campaign, navigation }: Shown): string | null {
   const spelled = searchOf(changedRoute(navigation.route, { project, campaign }));
-  const now = typeof window === "undefined" ? spelled : window.location.search;
+  const now = "location" in globalThis ? globalThis.location.search : spelled;
   return spelled === now ? null : `${now} ${spelled}`;
 }
 

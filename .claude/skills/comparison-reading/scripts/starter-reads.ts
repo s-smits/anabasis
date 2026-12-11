@@ -1,21 +1,16 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { campaignLogs, namedLogs, rehearsed } from "#skills/main/logs.ts";
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import {
-  aloneOf,
-  ORIGINS,
-  type Origin,
-  type Split,
-  type StarterRead,
-  starterReads,
-  UNSELECTED,
-  unselectedOf,
-} from "#src/campaign/climb.ts";
+import { aloneOf, ORIGINS, starterReads, UNSELECTED, unselectedOf } from "#src/campaign/climb.ts";
+import type { Origin, Split, StarterRead } from "#src/campaign/climb.ts";
 import { calledBy, namesOf } from "#src/campaign/names.ts";
-import { isSignificant, signedRanks, type Tally, testOf } from "#src/kernel/compare.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { isSignificant, signedRanks, testOf } from "#src/kernel/compare.ts";
+import type { Tally } from "#src/kernel/compare.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { isString } from "#src/meta/json-shape.ts";

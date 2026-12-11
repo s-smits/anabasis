@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { countsLine } from "#skills/main/print.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { LOG_FILE, read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { callsOf, tracesIn } from "#src/kernel/trace.ts";
@@ -17,7 +19,8 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { type JsonObject, asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
@@ -25,7 +28,7 @@ import { processGroupExists } from "#src/meta/subprocess.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { codeLine, loginEnv, release, seedCut, stopProcessTree } from "#tools/runs/manage.ts";
-import { CAMPAIGNS, SEED_FILE, processes } from "#tools/runs/registry.ts";
+import { CAMPAIGNS, processes, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { compareSeats, composePrompt, pairSeats, requireCodexReady, resolveSeatArgs } from "./seat-tools.ts";
 import { runTraceVerb } from "./trace-forks.ts";
@@ -351,7 +354,7 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
     for (let slept = 0; slept < POLL_MS && processGroupExists(child.pid); slept += 1000) {
       await Bun.sleep(1000);
     }
-    const size = statSync(log).size;
+    const { size } = statSync(log);
     let news: string[] = [];
     if (size !== lastSize) {
       lastSize = size;

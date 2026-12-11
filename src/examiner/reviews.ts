@@ -1,8 +1,10 @@
-import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { lastReports } from "../kernel/reports.ts";
-import { ranUnder, solvesIn, effectiveRulings } from "../kernel/solves.ts";
+import { effectiveRulings, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { asNumber, asRecord, isNumber, isString, type JsonObject, recordOf } from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString, recordOf } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 
 type Source = "pair" | "finding" | "draft";
@@ -18,10 +20,9 @@ const [PAIR, FINDING, DRAFT] = ["referee.pair", "referee.finding", "referee.draf
 const REASON_BYTES = 600;
 const HOLISTIC = "holistic";
 
-const str = (value: unknown): string | null => (isString(value) ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isString) : []);
 const fmt = (value: number): string => String(Number(Math.abs(value).toPrecision(4)));
-const clip = (value: unknown): string => boundText(str(value) ?? "", REASON_BYTES).shown;
+const clip = (value: unknown): string => boundText(asString(value) ?? "", REASON_BYTES).shown;
 const named = (row: JsonObject, keys: readonly string[], join: string): string[] =>
   keys.flatMap((key) => (isString(row[key]) ? [`${key}${join}${row[key]}`] : []));
 
@@ -32,7 +33,7 @@ function relation(score: unknown, holistic: unknown): "aligned" | "opposed" | "t
 }
 
 function mirrored(harnessOf: ReadonlyMap<string, string>, data: JsonObject): boolean {
-  const [solve, old] = [str(data.solve), str(data.old)];
+  const [solve, old] = [asString(data.solve), asString(data.old)];
   if (solve === null || old === null) return false;
   const left = harnessOf.get(solve);
   return solve === old || (left !== undefined && left === harnessOf.get(old));
@@ -42,7 +43,10 @@ function probeOf(raw: unknown): { readonly id: unknown; readonly text: string } 
   const row = asRecord(raw);
   if (row === null) return null;
   const moved = strings(row.moved);
-  const [before, after] = [str(asRecord(row.original)?.kind) ?? "?", str(asRecord(row.changed)?.kind) ?? "?"];
+  const [before, after] = [
+    asString(asRecord(row.original)?.kind) ?? "?",
+    asString(asRecord(row.changed)?.kind) ?? "?",
+  ];
   const id = isNumber(row.id) ? String(row.id) : "?";
   return {
     id: row.id,
@@ -86,14 +90,14 @@ function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {
       ...(opposed.length > 0 ? ["holistic-oppose"] : []),
     ],
     text: [
-      `[pair] ${str(data.comparison) ?? "unknown"} | task=${str(data.task) ?? "unknown"} | ${kind} | ${status}${extractNote(data)}`,
+      `[pair] ${asString(data.comparison) ?? "unknown"} | task=${asString(data.task) ?? "unknown"} | ${kind} | ${status}${extractNote(data)}`,
       ...lines,
     ].join("\n"),
   };
 }
 
 function findingReview(data: JsonObject, comparison: string, standing: string, reusedBy: number): Review {
-  const ruling = str(data.ruling) ?? "unruled";
+  const ruling = asString(data.ruling) ?? "unruled";
   const reused = isString(data.reusedFrom);
   const evidence = `${reused ? "reused" : "replayed"}${reusedBy > 0 ? ` (+${String(reusedBy)} reused)` : ""}`;
   const meta = [
@@ -103,7 +107,7 @@ function findingReview(data: JsonObject, comparison: string, standing: string, r
     `evidence=${evidence}`,
   ];
   const reason =
-    reused || /^reused\b/u.test(str(data.reason) ?? "")
+    reused || /^reused\b/u.test(asString(data.reason) ?? "")
       ? `reused ${ruling}${isString(data.check) ? ` on ${data.check}` : ""} in ${comparison}`
       : clip(data.reason);
   const probes = (Array.isArray(data.probeRows) ? data.probeRows : []).flatMap((row) => {
@@ -118,7 +122,7 @@ function findingReview(data: JsonObject, comparison: string, standing: string, r
       reused ? "reused" : "replayed",
     ],
     text: [
-      `[finding] ${comparison} | task=${str(data.task) ?? "unknown"} | ${meta.join(" | ")}`,
+      `[finding] ${comparison} | task=${asString(data.task) ?? "unknown"} | ${meta.join(" | ")}`,
       ...(reason === "" ? [] : [`  reason: ${reason}`]),
       ...probes,
     ].join("\n"),
@@ -126,7 +130,7 @@ function findingReview(data: JsonObject, comparison: string, standing: string, r
 }
 
 function draftReview(data: JsonObject): Review {
-  const verdict = str(data.verdict) ?? "unknown";
+  const verdict = asString(data.verdict) ?? "unknown";
   const rows = Array.isArray(data.probeRows) ? data.probeRows : [];
   const probes = new Map(
     rows.flatMap((row) => {
@@ -138,7 +142,7 @@ function draftReview(data: JsonObject): Review {
     const one = asRecord(value);
     if (one === null) return [];
     const probe = isNumber(one.probe) ? probes.get(one.probe) : undefined;
-    const head = [str(one.kind) ?? "defect", ...named(one, ["task", "check", "item"], "=")].join(" ");
+    const head = [asString(one.kind) ?? "defect", ...named(one, ["task", "check", "item"], "=")].join(" ");
     return [`  - ${head}: ${clip(one.reason)}${probe === undefined ? "" : ` (${probe})`}`];
   });
   const summary = verdict === "skipped" ? "draft audit skipped" : clip(data.summary);
@@ -148,7 +152,7 @@ function draftReview(data: JsonObject): Review {
     source: "draft",
     outcomes: [verdict],
     text: [
-      `[draft] ${str(data.session) ?? "draft"}${pass} | verdict=${verdict}${probed}`,
+      `[draft] ${asString(data.session) ?? "draft"}${pass} | verdict=${verdict}${probed}`,
       ...(summary === "" ? [] : [`  summary: ${summary}`]),
       ...findings,
     ].join("\n"),
@@ -158,33 +162,33 @@ function draftReview(data: JsonObject): Review {
 export function reviewsOf(events: readonly LogEvent[]): Review[] {
   const reported = new Set(lastReports(events, "all").map(({ session }) => session));
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
-  const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, str(start.comparison)]));
+  const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, asString(start.comparison)]));
   const stands = effectiveRulings(events);
   const findings = eventsOf(events, FINDING).flatMap(({ event: { data } }) => {
-    const comparison = comparisonOf.get(str(data.solve) ?? "");
+    const comparison = comparisonOf.get(asString(data.solve) ?? "");
     return comparison === undefined || (comparison !== null && !reported.has(comparison)) ? [] : [data];
   });
   const reuses = Map.groupBy(
     findings.filter((data) => isString(data.reusedFrom)),
-    (data) => str(data.reusedFrom),
+    (data) => asString(data.reusedFrom),
   );
   const [primaries, shown] = [new Set<string>(), new Set<JsonObject>()];
   for (const data of findings) {
-    const from = str(data.reusedFrom);
-    if (from === null) primaries.add(str(data.solve) ?? "");
+    const from = asString(data.reusedFrom);
+    if (from === null) primaries.add(asString(data.solve) ?? "");
     if (from === null || !primaries.has(from)) shown.add(data);
   }
   return eventsOf(events, [PAIR, FINDING, DRAFT])
     .flatMap(({ event: { kind, data } }): Review[] => {
       if (kind === DRAFT) return [draftReview(data)];
       if (kind === PAIR) {
-        return reported.has(str(data.comparison) ?? "")
+        return reported.has(asString(data.comparison) ?? "")
           ? [pairReview(data, mirrored(harnessOf, data) ? "mirror" : "cross")]
           : [];
       }
       if (!shown.has(data)) return [];
-      const solve = str(data.solve) ?? "";
-      const standing = stands.get(solve) ?? str(data.ruling) ?? "unruled";
+      const solve = asString(data.solve) ?? "";
+      const standing = stands.get(solve) ?? asString(data.ruling) ?? "unruled";
       const comparison = comparisonOf.get(solve) ?? "practice";
       return [findingReview(data, comparison, standing, reuses.get(solve)?.length ?? 0)];
     })

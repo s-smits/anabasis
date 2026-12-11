@@ -25,7 +25,8 @@ import {
 import { TOOL_TREE_DIR } from "../../../../src/meta/bundle-layout.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../../../src/meta/json-runtime.ts";
-import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
+import { isString } from "../../../../src/meta/json-shape.ts";
+import type { JsonValue } from "../../../../src/meta/json-shape.ts";
 import { containsPath } from "../../../../src/meta/path-containment.ts";
 import { isSafePathSegment } from "../../../../src/meta/path-segment.ts";
 import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
@@ -35,7 +36,8 @@ import type { FileContent, HarnessDiff, HarnessFile, HarnessFiles, Issue, Query 
 import type { Reading } from "./context.ts";
 import type { Log } from "./folds.ts";
 import { harnessesIn } from "./lineage.ts";
-import { campaignAt, type Found } from "./logs.ts";
+import { campaignAt } from "./logs.ts";
+import type { Found } from "./logs.ts";
 
 interface HarnessPart {
   readonly path: string;
@@ -233,7 +235,7 @@ export function harnessFileAnswer(reading: Reading, query: Query<"harness-file">
   const { kept, issues } = rooted(reading, query.key, query.digest);
   const file = kept === null ? null : fileAt(kept, query.path);
   const base = { tier: reading.tier, issues };
-  if (file?.at == null) {
+  if (file?.at === null || file?.at === undefined) {
     if (file !== null) issues.push({ level: "error", source: query.path, message: file.why });
     return { ...base, content: "other", value: null, truncated: false, bytes: 0 };
   }

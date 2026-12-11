@@ -3,11 +3,12 @@ import { hostTool } from "../../src/meta/host-tool.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
-import { type SecretHit, WAIVER, scanText } from "./rules.ts";
+import { scanText, WAIVER } from "./rules.ts";
+import type { SecretHit } from "./rules.ts";
 
-const ENV_FILE = /(^|\/)\.env(\.|$)/;
-const ENV_TEMPLATE = /(^|\/)\.env\.([\w-]+\.)?(example|sample|template|dist)$/;
-const SKIP_CONTENT = [/\.lock$/, /\.min\.js$/, /\.map$/];
+const ENV_FILE = /(?:^|\/)\.env(?:\.|$)/u;
+const ENV_TEMPLATE = /(?:^|\/)\.env\.(?:[\w-]+\.)?(?:example|sample|template|dist)$/u;
+const SKIP_CONTENT = [/\.lock$/u, /\.min\.js$/u, /\.map$/u];
 
 interface ScanResult {
   hits: SecretHit[];
@@ -34,10 +35,10 @@ export function scanAdded(range: readonly string[], cwd?: string): ScanResult {
   for (const row of diff.split("\n")) {
     if (row.startsWith("+++ ")) {
       const named = row.slice(4).trim();
-      path = named === "/dev/null" ? "" : named.replace(/^b\//, "");
+      path = named === "/dev/null" ? "" : named.replace(/^b\//u, "");
       continue;
     }
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row);
+    const hunk = /^@@ -\d+(?:,\d+)? \+(?<num>\d+)/u.exec(row);
     if (hunk) {
       line = Number(hunk[1]);
       continue;

@@ -14,7 +14,7 @@ import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
-import { LINUX_BWRAP_ID, bwrapCommandArgs, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
+import { bwrapCommandArgs, LINUX_BWRAP_ID, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
 import { covers, moveBlockingRules, sbRule, seatbeltBaseRules } from "./darwin-seatbelt.ts";
 import type { SolveIsolationPolicy } from "./base.ts";
 import {
@@ -22,13 +22,13 @@ import {
   canonicalForms,
   canonicalRoots,
   darwinToolchainInstallRoots,
-  type EnvValues,
+  hostRoots,
   hostToolchainEnv,
   toolchainPathDirs,
   traversalMetadataRules,
-  hostRoots,
   userTempRules,
 } from "./policy.ts";
+import type { EnvValues } from "./policy.ts";
 
 interface CommandIsolationEnvironment extends EnvValues {
   PATH: string;
@@ -134,7 +134,10 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
     ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
-    ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree == null ? undefined : join(dirs.toolTree, "docs")),
+    ...keyIfDefined(
+      "ANA_HARNESS_DOCS",
+      dirs.toolTree === null || dirs.toolTree === undefined ? undefined : join(dirs.toolTree, "docs"),
+    ),
   };
 }
 

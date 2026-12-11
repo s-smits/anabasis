@@ -14,7 +14,8 @@
  * so the check stage proves the path for free. A harness that declares tools of its own is not
  * refused, so a learned harness that writes any can be scored.
  */
-import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
+import { createModels } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ThinkingLevel } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { openrouter } from "#src/agent/backends/models.ts";
@@ -35,8 +36,10 @@ import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
-import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
-import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
+import { startDeadline, timed } from "#src/solver/run.ts";
+import type { Deadline } from "#src/solver/run.ts";
+import { runAgent } from "#src/agent/session.ts";
+import type { AgentSpec, AgentTool } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";

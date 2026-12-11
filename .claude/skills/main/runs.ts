@@ -6,23 +6,27 @@ import { draftOf } from "#src/examiner/draft.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
-import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, lastReports } from "#src/kernel/reports.ts";
-import { requestedModels, type TraceRole, traced } from "#src/kernel/trace.ts";
+import { requestedModels, traced } from "#src/kernel/trace.ts";
+import type { TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { gitMaybe } from "#src/meta/git.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { median } from "#src/meta/tally.ts";
 import { validityOf } from "#tools/campaign/close.ts";
-import { recordedSetting, modelNamed, sweepOptions } from "#tools/campaign/campaign.ts";
+import { modelNamed, recordedSetting, sweepOptions } from "#tools/campaign/campaign.ts";
 import { ranWith, receipts } from "#tools/runs/receipt.ts";
 import { packOf } from "#tools/runs/registry.ts";
 import { firstComparisonDelay } from "#tools/runs/view.ts";
-import { campaignLogs, type Found, rehearsed } from "./logs.ts";
+import { campaignLogs, rehearsed } from "./logs.ts";
+import type { Found } from "./logs.ts";
 import { MISSING } from "./print.ts";
 import { summed } from "./stats.ts";
 import { overloadOf } from "./time.ts";
@@ -99,7 +103,7 @@ export interface Run {
   readonly promotedHarness: string | null;
 }
 
-export interface Asked {
+interface Asked {
   readonly home: string | null;
   readonly since: string;
   readonly names?: readonly string[];
@@ -116,7 +120,7 @@ interface Cut {
 
 const hours = (ms: number) => ms / HOUR_MS;
 const numeral = (value: JsonValue | undefined) => (isNumber(value) ? String(value) : "?");
-export const rungsOf = (run: Run) => run.promotions.slice(1);
+export const rungsOf = (run: Run): Promotion[] => run.promotions.slice(1);
 
 function releasesOf(repo: string): { name: string; at: number }[] {
   const lines = gitMaybe(
@@ -206,7 +210,7 @@ function validitySteps(events: readonly LogEvent[], comparisons: ReturnType<type
     const fresh = freshBy.get(session) ?? (isString(data.fresh) ? data.fresh : "");
     return {
       fresh,
-      reading: isString(data.reading) ? data.reading : null,
+      reading: asString(data.reading),
       valid: Array.isArray(valid?.old) ? { old: valid.old.map((each) => (isNumber(each) ? each : 0)) } : null,
       points: isNumber(points?.validity) ? { validity: points.validity } : null,
     };

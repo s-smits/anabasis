@@ -6,21 +6,11 @@
  * writes; a log is refolded only where its size or time changed (`logs.ts`), so a step that lands
  * is on the next poll.
  */
-import {
-  API_PREFIX,
-  type AnswerOf,
-  type ApiError,
-  type Endpoint,
-  type Endpoints,
-  EXAM_ONLY,
-  PARAMETERS,
-  type Query,
-  type Refusal,
-  type Tier,
-  TOKEN_HEADER,
-} from "../models.ts";
+import { API_PREFIX, EXAM_ONLY, PARAMETERS, TOKEN_HEADER } from "../models.ts";
+import type { AnswerOf, ApiError, Endpoint, Endpoints, Query, Refusal, Tier } from "../models.ts";
 import { campaignAnswer, campaignsAnswer, readAll } from "./campaigns.ts";
-import { type Handler, type Reading, type Trees, Unanswerable } from "./context.ts";
+import { Unanswerable } from "./context.ts";
+import type { Handler, Reading, Trees } from "./context.ts";
 import { harnessAnswer, harnessDiffAnswer, harnessFileAnswer } from "./harness.ts";
 import { eventAnswer, logAnswer } from "./log.ts";
 import { moveAnswer, solveAnswer } from "./move.ts";
@@ -77,7 +67,6 @@ function sameToken(offered: string | null, token: string): boolean {
   if (offered === null || offered.length !== token.length) return false;
   let differs = 0;
   for (let index = 0; index < token.length; index += 1) {
-    // oxlint-disable-next-line unicorn/prefer-code-point -- compares UTF-16 code units one by one, in constant time
     differs |= offered.charCodeAt(index) ^ token.charCodeAt(index);
   }
   return differs === 0;

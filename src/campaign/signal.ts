@@ -1,7 +1,8 @@
-import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { CALL_KINDS, eventsOf } from "../kernel/log.ts";
+import type { EventKind, LogEvent } from "../kernel/log.ts";
 import { lastReports, referenceOf } from "../kernel/reports.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
-import { isNumber, isString } from "../meta/json-shape.ts";
+import { asNumber, isNumber, isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsRevert, needsStarterCheck, starterIn } from "./climb.ts";
 
@@ -178,7 +179,7 @@ export function pendingSignals(events: readonly LogEvent[]): ControlSignal[] {
             at,
             word,
             why: isString(data.why) ? data.why : "",
-            dollars: isNumber(data.dollars) ? data.dollars : null,
+            dollars: asNumber(data.dollars),
           },
         ];
   });

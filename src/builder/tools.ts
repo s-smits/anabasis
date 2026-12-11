@@ -554,6 +554,7 @@ function formatPracticeResults(
 
 export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
+  let inFlight = 0;
   return tool({
     name: "practice",
     description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference on tasks with at least 2 solves per arm (pairs with under 2 solves per arm are labeled weak evidence). Broken harnesses spend nothing.`,
@@ -568,39 +569,60 @@ export function practiceTool(bench: Bench): AgentTool {
     execute: async (args) => {
       choosePracticeTasks(bench, args.tasks);
       const under = args.under ?? "harness";
-      const ran = under === "reference" ? bench.reference : await snapshot(bench);
-      const candidateDigest =
-        under === "reference" ? (bench.opened?.harness.digest ?? null) : ran.harness.digest;
-      const run = bench.practising.then(async () => {
-        if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
-        if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
-        const chosen = choosePracticeTasks(bench, args.tasks);
-        const failed = new AbortController();
-        const kill = AbortSignal.any([bench.kill, failed.signal]);
-        bench.spent += chosen.length;
-        let unstarted = 0;
-        const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
-          if (bench.fatal !== null) return [];
-          try {
-            return [await practise(bench, task, ran, kill)];
-          } catch (error) {
-            if (error === kill.reason) {
-              unstarted += 1;
+      const queued = inFlight > 0;
+      inFlight += 1;
+      let immediate: HarnessSnapshot | null = null;
+      if (!queued && under !== "reference") {
+        try {
+          immediate = await snapshot(bench);
+        } catch (error) {
+          inFlight -= 1;
+          throw error;
+        }
+      }
+      let steerOnFinish = false;
+      const run = bench.practising
+        .then(async () => {
+          if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
+          if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
+          const chosen = choosePracticeTasks(bench, args.tasks);
+          const ran = under === "reference" ? bench.reference : (immediate ?? (await snapshot(bench)));
+          const candidateDigest =
+            under === "reference" ? (bench.opened?.harness.digest ?? null) : ran.harness.digest;
+          const failed = new AbortController();
+          const kill = AbortSignal.any([bench.kill, failed.signal]);
+          bench.spent += chosen.length;
+          let unstarted = 0;
+          const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
+            if (bench.fatal !== null) return [];
+            try {
+              return [await practise(bench, task, ran, kill)];
+            } catch (error) {
+              if (error === kill.reason) {
+                unstarted += 1;
+                return [];
+              }
+              bench.fatal ??= asError(error);
+              failed.abort();
               return [];
             }
-            bench.fatal ??= asError(error);
-            failed.abort();
-            return [];
+          });
+          if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
+          if (unstarted > 0) {
+            bench.spent -= unstarted;
+            throw new Error("The session has ended.");
           }
+          return formatPracticeResults(bench, ran, under, candidateDigest, solved.flat());
+        })
+        .finally(() => {
+          inFlight -= 1;
         });
-        if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
-        if (unstarted > 0) {
-          bench.spent -= unstarted;
-          throw new Error("The session has ended.");
-        }
-        return formatPracticeResults(bench, ran, under, candidateDigest, solved.flat());
-      });
-      bench.practising = run.then(
+      const tail = run.then(
+        (late) => (steerOnFinish ? bench.steer(`Practice begun earlier has finished:\n${late}`) : undefined),
+        (error: unknown) =>
+          steerOnFinish ? bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`) : undefined,
+      );
+      bench.practising = tail.then(
         () => undefined,
         () => undefined,
       );
@@ -609,12 +631,9 @@ export function practiceTool(bench: Bench): AgentTool {
       const timer = setTimeout(() => cutoff.resolve(null), seconds * SECOND_MS);
       const done = await Promise.race([run, cutoff.promise]).finally(() => clearTimeout(timer));
       if (done !== null) return text(done);
-      bench.practising = run.then(
-        (late) => bench.steer(`Practice begun earlier has finished:\n${late}`),
-        (error: unknown) => bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`),
-      );
+      steerOnFinish = true;
       return text(
-        `Practice is still running after ${String(seconds)} s. Its results will arrive once it finishes, and a turn that calls no tool waits for them.`,
+        `Practice is still running after ${String(seconds)} s.${queued ? " Queued behind an in-flight batch." : ""} Its results will arrive once it finishes, and a turn that calls no tool waits for them.`,
       );
     },
   });

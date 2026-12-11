@@ -2472,7 +2472,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("bad-interp", String.raw`#!/no/such/interpreter-xyz\necho hi\n`),
         install(
           "offline-fetch",
-          String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nexit 0\n`,
+          String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nuv run --with pandas python3 -c "print(1)"\n`,
         ),
         install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
         call("bash", {
@@ -2512,6 +2512,26 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
             text: body,
           });
         }
+        const cond = read(s.request.log).findLast(
+          ({ kind, data }) => kind === "solve.started" && data.solve === ran.solve,
+        )?.data.condition;
+        if (isString(cond)) {
+          append(s.request.log, "solve.started", {
+            solve: "s-unfinished",
+            condition: cond,
+            task: task.version,
+          });
+          append(s.request.log, "solve.started", {
+            solve: "s-nonresult",
+            condition: cond,
+            task: task.version,
+          });
+          append(s.request.log, "solve.finished", {
+            solve: "s-nonresult",
+            harness: digest,
+            ending: { outcome: "non-result", kind: "provider", reason: "timeout" },
+          });
+        }
         return ran;
       },
       contract: {
@@ -2542,6 +2562,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).toContain(
       "Programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
     );
+    expect(checked?.text).toContain("Unvendored package fetchers (bin/offline-fetch):");
     expect(checked?.text).not.toContain("bin/run");
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).toContain(
@@ -2562,10 +2583,14 @@ describe("harness file checks and practice task mentions", () => {
       mkdirSync(join(clean, TOOL_TREE_DIR, "bin"), { recursive: true });
       writeFileSync(
         join(clean, "agent", "BUILT_AGENTS.md"),
-        "# Guide\nUse tool.\n\n## Validity and score\nWrite answer.json.\n",
+        "# Guide\nUse tool and submit.\n\n## Validity and score\nWrite answer.json.\n",
       );
-      writeFileSync(join(clean, TOOL_TREE_DIR, "bin", "run-tool"), "#!/usr/bin/env sh\necho ok\n");
+      writeFileSync(
+        join(clean, TOOL_TREE_DIR, "bin", "run-tool"),
+        "#!/usr/bin/env sh\n# uv run --with ignored-comment\nuv run --offline python3 tool.py --with-header\npip install --no-index --find-links wheels foo\necho ok\n",
+      );
       chmodSync(join(clean, TOOL_TREE_DIR, "bin", "run-tool"), 0o755);
+      writeFileSync(join(clean, TOOL_TREE_DIR, "README.md"), "Do not run pip install here.\n");
       mkdirSync(join(clean, TOOL_TREE_DIR, "host"), { recursive: true });
       writeFileSync(
         join(clean, TOOL_TREE_DIR, "host", "check-campaign"),
@@ -2603,6 +2628,7 @@ describe("harness file checks and practice task mentions", () => {
         brokenLinks: 0,
         campaignRefFiles: [],
         coupledBins: [],
+        unvendoredFetchers: [],
       });
 
       const dirty = join(dir, "dirty");
@@ -2629,8 +2655,13 @@ describe("harness file checks and practice task mentions", () => {
       );
       chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "legacy-adapter"), 0o755);
       mkdirSync(join(dirty, TOOL_TREE_DIR, "lib"), { recursive: true });
+      mkdirSync(join(dirty, TOOL_TREE_DIR, "python"), { recursive: true });
       writeFileSync(
         join(dirty, TOOL_TREE_DIR, "lib", "domain.py"),
+        "import json\n# json.loads estimateValue MISSING_COHORT\n",
+      );
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "python", "extra_schema.py"),
         "import json\n# json.loads estimateValue MISSING_COHORT\n",
       );
       writeFileSync(
@@ -2663,13 +2694,14 @@ describe("harness file checks and practice task mentions", () => {
         plainBins: 1,
         brokenLinks: 1,
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
-        coupledBins: ["bin/json-wrap", "bin/schema-check", "lib/domain.py"],
+        coupledBins: ["bin/json-wrap", "bin/schema-check", "lib/domain.py", "python/extra_schema.py"],
       });
       expect(readHarnessFiles(dirty, ["estimateValue"], []).coupledBins).toEqual([
         "bin/json-wrap",
         "bin/one-key",
         "bin/schema-check",
         "lib/domain.py",
+        "python/extra_schema.py",
       ]);
       writeFileSync(
         join(dirty, TOOL_TREE_DIR, "lib", "scan.py"),
@@ -2878,6 +2910,8 @@ describe("harness file checks and practice task mentions", () => {
       ["finish", false],
     ]);
     expect(said[0]?.[1]).toContain("t-1: pass.");
+    expect(said[1]?.[1]).not.toContain("Queued behind an in-flight batch.");
+    expect(said[2]?.[1]).toContain("Queued behind an in-flight batch.");
     expect(s.sent[3]).toMatch(
       /Practice begun earlier has finished:\\nt-1: pass\.[^]*Practice begun earlier has finished:\\nt-2: pass\./u,
     );

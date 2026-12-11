@@ -171,6 +171,18 @@ function groundingStats(events: readonly LogEvent[]) {
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
   const frozen = eventsOf(events, "contract.frozen").at(-1)?.event.data;
   const rows = items(reading?.rows);
+  const hostNames = [
+    ...new Set(
+      rows.flatMap((row) =>
+        text(asRecord(row)?.instrument)
+          .split(",")
+          .map((part) => part.trim())
+          .filter((part) => part.startsWith(HOST_TOOL))
+          .map((part) => part.slice(HOST_TOOL.length))
+          .filter((name) => name !== ""),
+      ),
+    ),
+  ].toSorted();
   return {
     hasDraft: draft !== null,
     totalChecks: checks.length,
@@ -179,6 +191,7 @@ function groundingStats(events: readonly LogEvent[]) {
     readRows: rows.length,
     draftStaged: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(DRAFT_TOOL)).length,
     hostTools: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(HOST_TOOL)).length,
+    hostNames,
     authored: unadmitted(events, []).length,
     admitted: strings(frozen?.admitted).length,
     faultyVerdicts: eventsOf(events, "verdict").filter(({ event }) => event.data.kind === "faulty").length,
@@ -217,8 +230,9 @@ export function groundingRows(events: readonly LogEvent[], examsDir?: string): s
       stagedText = `staged toolchain: host-tools origin=${origin}, host-tools=${String(hostTools)}, staged-bins=${String(stagedNames.length)}${suffix}`;
     }
   }
+  const hostLabel = s.hostNames.length === 0 ? "" : ` (${s.hostNames.join(", ")})`;
   return [
-    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftStaged)} draft-staged, ${String(s.hostTools)} host-tool, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,
+    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftStaged)} draft-staged, ${String(s.hostTools)} host-tool${hostLabel}, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,
     `  ${stagedText}`,
     `  verifier faults: ${plural(s.faultyVerdicts, "faulty verdict")}, ${plural(s.nonResults.length, "verifier non-result")} (${tallyStrings(s.nonResults)})`,
   ];

@@ -5,6 +5,7 @@ import { short } from "../src/campaign/move.ts";
 import { pendingSignals } from "../src/campaign/signal.ts";
 import { examine } from "../src/examiner/session.ts";
 import { openHarness } from "../src/harness/open.ts";
+import { recordCondition } from "../src/kernel/condition.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
@@ -1371,7 +1372,15 @@ describe.concurrent("a campaign's endings", () => {
 
   it("waits for background practice before compare, refuses on a background host fault, and enforces campaign-actions guards", async () => {
     const runCompareCase = async (
-      mode: "ok" | "fault" | "guards" | "below-target" | "starter-ready" | "after-g1-exam" | "starter-exam",
+      mode:
+        | "ok"
+        | "edited-in-flight"
+        | "fault"
+        | "guards"
+        | "below-target"
+        | "starter-ready"
+        | "after-g1-exam"
+        | "starter-exam",
     ) => {
       const name = `${STEM}-bg-compare-${mode}`;
       const extraFlags =
@@ -1534,6 +1543,12 @@ describe.concurrent("a campaign's endings", () => {
                     ["practice", { tasks: [firstId] }],
                     {
                       wait: async () => {
+                        if (mode === "edited-in-flight") {
+                          writeFileSync(
+                            join(dir, "home", "harness", "agent", "BUILT_AGENTS.md"),
+                            "Edited while practice was running.\n",
+                          );
+                        }
                         setTimeout(() => gate.resolve(), 40);
                         return ["compare", {}];
                       },
@@ -1548,7 +1563,7 @@ describe.concurrent("a campaign's endings", () => {
             reference: base.dir,
             states: campaign.states,
             memory: campaign.memory,
-            tasks: mode === "ok" || mode === "fault" ? tasks : [],
+            tasks: mode === "ok" || mode === "edited-in-flight" || mode === "fault" ? tasks : [],
             contract: campaign.contract,
             resources: campaign.resources,
             ...scripted(steps),
@@ -1560,6 +1575,33 @@ describe.concurrent("a campaign's endings", () => {
             repoRoot: REPO,
             practiceWaitSeconds: 0.02,
             practise: async (task, harnessDir, digest, kill) => {
+              if (mode === "edited-in-flight") {
+                const cond = recordCondition(log, {
+                  side: "test",
+                  harness: digest,
+                  task: task.version,
+                  contract: "c",
+                  model: "faux/faux-solver",
+                  effort: "medium",
+                  prices: { "faux/faux-solver": { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+                  runtime: { bun: "1" },
+                  compaction: "off",
+                  solverTools: "none",
+                  verifierTools: "none",
+                  sandbox: "none",
+                  limits: campaign.limits,
+                  host: "test",
+                });
+                append(log, "solve.started", { solve: "s-in-flight", condition: cond, task: task.version });
+                await gate.promise;
+                append(log, "solve.finished", {
+                  solve: "s-in-flight",
+                  harness: digest,
+                  ending: { outcome: "pass" },
+                });
+                practiceDone = true;
+                return { solve: "s-in-flight", ending: { outcome: "pass" } };
+              }
               await gate.promise;
               if (mode === "fault") throw new Error("host sandbox broke");
               const pkg = packages.get(task.version);
@@ -1611,10 +1653,16 @@ describe.concurrent("a campaign's endings", () => {
         expect(said(name, "compare")[0]).toContain(
           "In-flight practice solves finished while compare waited.",
         );
+        if (mode === "edited-in-flight") {
+          expect(said(name, "compare")[0]).toContain("Current harness/ bytes have 0 practice solves");
+        } else {
+          expect(said(name, "compare")[0]).not.toContain("Current harness/ bytes have 0 practice solves");
+        }
         expect(of(name, COMPARED)).toHaveLength(0);
       }
     };
     await runCompareCase("ok");
+    await runCompareCase("edited-in-flight");
     await runCompareCase("fault");
     await runCompareCase("guards");
     await runCompareCase("below-target");

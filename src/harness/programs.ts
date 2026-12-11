@@ -19,7 +19,7 @@ import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { nonblankLines, ownFiles } from "./files.ts";
+import { isBinPath, isLibraryPath, nonblankLines, ownFiles } from "./files.ts";
 import { pathsUnder } from "./open.ts";
 
 const HEAD_BYTES = 4096;
@@ -48,6 +48,7 @@ export interface HarnessInventory {
   readonly binLines: number;
   readonly libFiles: number;
   readonly libLines: number;
+  readonly hook: boolean;
   readonly docs: readonly string[];
   readonly docBytes: number;
   readonly guideLines: number | null;
@@ -147,25 +148,58 @@ function accountAt(at: string, tree: string): string | null {
   }
 }
 
+const SKIP_LIB_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
+
 export function programsOf(toolTree: string | null): Program[] {
   const found = programsAt(toolTree);
   const tree = toolTree === null || found.length === 0 ? "" : realpathSync(toolTree);
   const libFiles = new Map<string, readonly string[]>();
+  const parentDirs = new Map<string, readonly string[]>();
+  const dirsIn = (parent: string) => {
+    let dirs = parentDirs.get(parent);
+    if (dirs === undefined) {
+      try {
+        const listed =
+          statSync(parent, { throwIfNoEntry: false })?.isDirectory() === true
+            ? readdirSync(parent)
+                .filter(
+                  (entry) =>
+                    !entry.startsWith(".") && !SKIP_LIB_DIR.test(entry) && isLibraryPath(`${entry}/x`),
+                )
+                .toSorted((a, b) => (a === "lib" ? -1 : b === "lib" ? 1 : compareCodeUnits(a, b)))
+            : ["lib"];
+        dirs = listed;
+      } catch {
+        dirs = ["lib"];
+      }
+      parentDirs.set(parent, dirs);
+    }
+    return dirs;
+  };
   const filesIn = (lib: string) => {
     let entries = libFiles.get(lib);
     if (entries === undefined) {
-      entries =
-        statSync(lib, { throwIfNoEntry: false })?.isDirectory() === true
-          ? readdirSync(lib).toSorted(compareCodeUnits)
-          : [];
+      try {
+        entries =
+          statSync(lib, { throwIfNoEntry: false })?.isDirectory() === true
+            ? readdirSync(lib).toSorted(compareCodeUnits)
+            : [];
+      } catch {
+        entries = [];
+      }
       libFiles.set(lib, entries);
     }
     return entries;
   };
   return found.map(({ name, at }) => {
-    const lib = join(dirname(dirname(at)), "lib");
-    const beside = filesIn(lib).find((file) => file.replaceAll("_", "-").startsWith(`${name}.`));
-    const account = accountAt(at, tree) ?? (beside === undefined ? null : accountAt(join(lib, beside), tree));
+    const parent = dirname(dirname(at));
+    let account = accountAt(at, tree);
+    for (const dir of dirsIn(parent)) {
+      if (account !== null) break;
+      const lib = join(parent, dir);
+      const beside = filesIn(lib).find((file) => file.replaceAll("_", "-").startsWith(`${name}.`));
+      if (beside !== undefined) account = accountAt(join(lib, beside), tree);
+    }
     return { name, at, account };
   });
 }
@@ -208,6 +242,7 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
       binLines: 0,
       libFiles: 0,
       libLines: 0,
+      hook: false,
       docs: [],
       docBytes: 0,
       guideLines,
@@ -218,6 +253,7 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     };
   }
   const programs = installedPrograms(tree);
+  const hook = beforeSubmitHook(realTree) !== null;
   const docEntries = installedDocs(tree);
   const { root: ownRoot, paths: ownPaths } = ownFiles(stateDir);
   let [binLines, libFiles, libLines] = [0, 0, 0];
@@ -225,9 +261,9 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     const full = join(ownRoot, rel);
     const stat = lstatSync(full, { throwIfNoEntry: false });
     if (stat === undefined || stat.isSymbolicLink() || !stat.isFile()) continue;
-    if (rel.startsWith("bin/")) {
+    if (isBinPath(rel)) {
       binLines += textLines(full);
-    } else if (rel.startsWith("lib/")) {
+    } else if (isLibraryPath(rel)) {
       libFiles += 1;
       libLines += textLines(full);
     }
@@ -246,6 +282,7 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     binLines,
     libFiles,
     libLines,
+    hook,
     docs: docEntries.map(({ name }) => name),
     docBytes: docEntries.reduce((sum, { bytes }) => sum + bytes, 0),
     guideLines,
@@ -294,6 +331,7 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
   const parts = [
     `${plural(inv.programs.length, "program")}${inv.binLines > 0 || names !== "" ? ` (${String(inv.binLines)}L${names})` : ""}`,
     ...(inv.libFiles > 0 ? [`${String(inv.libFiles)} lib (${String(inv.libLines)}L)`] : []),
+    ...(inv.hook ? ["hook"] : []),
     ...(inv.docs.length > 0 ? [`${plural(inv.docs.length, "doc")} (${formatBytes(inv.docBytes)})`] : []),
     inv.guideLines === null
       ? "guide none"

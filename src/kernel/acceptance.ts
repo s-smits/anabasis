@@ -11,7 +11,7 @@
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { Pointer } from "typebox/value";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue, typeName } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
@@ -98,6 +98,16 @@ interface Probe {
   readonly run: ControlAnswerRun;
   readonly task: Task;
   readonly files: readonly AnswerFile[] | undefined;
+  readonly sameSchema?: boolean;
+}
+
+function sameHiddenSchema(left: JsonValue | undefined, right: JsonValue | undefined): boolean {
+  const [a, b] = [asRecord(left), asRecord(right)];
+  if (a !== null && b !== null) {
+    const [ka, kb] = [Object.keys(a).toSorted(), Object.keys(b).toSorted()];
+    return ka.length === kb.length && ka.every((key, at) => key === kb[at]);
+  }
+  return typeName(left) === typeName(right);
 }
 
 type SchemaHandler = (
@@ -194,6 +204,7 @@ function flatRubricNotes(
 interface Probed {
   readonly run: ControlAnswerRun;
   readonly verdict: VerifyResult;
+  readonly sameSchema?: boolean;
 }
 
 // Acceptance Rule 7: each passing baseline control must score strictly below its paired specialist
@@ -254,9 +265,10 @@ async function probeReading(
   });
   const probed = async (probes: readonly Probe[]): Promise<Probed[]> =>
     (
-      await pooled(probes, width, async ({ run, task, files }) => ({
+      await pooled(probes, width, async ({ run, task, files, sameSchema }) => ({
         run,
         verdict: await given.verify(task, run.answer, undefined, files),
+        ...(sameSchema === undefined ? {} : { sameSchema }),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
   const others = (run: ControlAnswerRun, as: (other: Task) => Task | null): Probe[] =>
@@ -274,8 +286,15 @@ async function probeReading(
     probed(
       tasks.every(({ hidden: one }) => one !== null)
         ? accepted.flatMap((run) =>
-            others(run, (other) =>
-              hiddenOf(other) === hiddenOf(run.task) ? null : { ...run.task, hidden: other.hidden },
+            tasks.flatMap((other) =>
+              other.taskId === run.taskId || hiddenOf(other) === hiddenOf(run.task)
+                ? []
+                : [
+                    probe(run, {
+                      task: { ...run.task, hidden: other.hidden },
+                      sameSchema: sameHiddenSchema(other.hidden, run.task.hidden),
+                    }),
+                  ],
             ),
           )
         : [],
@@ -303,13 +322,19 @@ async function probeReading(
         ];
       });
     });
+  const sameSchemaHidden = hidden.filter(({ sameSchema }) => sameSchema === true);
+  const diffSchemaHidden = hidden.filter(({ sameSchema }) => sameSchema !== true);
   const probeFaults = faultyFindings([
     ["task-swap", swaps],
     ["stripped-files", stripped],
+    ["hidden-swap", sameSchemaHidden],
   ]);
   const probePassed = verdicts.some(({ kind }) => kind === "pass");
-  // Cross-family hidden swaps can legitimately carry a different hidden schema, so keep throws advisory.
-  const hiddenFaultNotes = faultyFindings([["hidden-swap", hidden]]);
+  const faultKeys = new Set(probeFaults.map(({ key }) => key));
+  // Cross-schema hidden swaps can legitimately carry different hidden keys, so keep throws advisory.
+  const hiddenFaultNotes = faultyFindings([["hidden-swap", diffSchemaHidden]]).filter(
+    ({ key }) => !faultKeys.has(key),
+  );
   const hiddenBlind = blind(hidden);
   return {
     faults: [

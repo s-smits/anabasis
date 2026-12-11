@@ -232,14 +232,36 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
 
 export function firstComparisonDelay(events: readonly LogEvent[]) {
   const first = eventsOf(events, "comparison.started")[0]?.index ?? -1;
-  const index = firstAdmissibleIndex(events, first === -1 ? events.length : first);
+  const limit = first === -1 ? events.length : first;
+  let index = firstAdmissibleIndex(events, limit);
   if (index === -1) return null;
+  const openExamIndex = events.slice(0, index + 1).findLastIndex(({ kind }) => kind === "exam.started");
+  const examId = openExamIndex === -1 ? undefined : events[openExamIndex]?.data.session;
+  if (isString(examId)) {
+    const finishedBefore = events
+      .slice(0, index + 1)
+      .some(({ kind, data }) => kind === "exam.finished" && data.session === examId);
+    if (!finishedBefore) {
+      const doneAt = events.findIndex(
+        ({ kind, data }, at) =>
+          at > index && at < limit && kind === "exam.finished" && data.session === examId,
+      );
+      if (doneAt !== -1) {
+        index = doneAt;
+      } else if (first === -1) {
+        const reopened = events
+          .slice(openExamIndex + 1, limit)
+          .some(({ kind }) => kind === "campaign.opened");
+        if (!reopened) return null;
+      }
+    }
+  }
   const from = events[index]?.at ?? "";
   const to = events[first === -1 ? events.length - 1 : first]?.at ?? from;
   const [start, end] = [Date.parse(from), Date.parse(to)];
   let waitedMs = 0;
   for (const { index: at, event } of eventsOf(events, "build.call")) {
-    if (event.data.tool !== "wait") continue;
+    if (event.data.tool !== "wait" && event.data.tool !== "compare") continue;
     const call = traced(event, at);
     if (call?.part !== "call") continue;
     waitedMs += Math.max(
@@ -249,8 +271,9 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
   }
   const waited = waitedMs / HOUR_MS;
   const hours = (end - start) / HOUR_MS;
+  const activeMs = Math.max(0, end - start - waitedMs);
   const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waited.toFixed(2)} h inside Builder waits`;
-  return { index, summary, hours, long: hours * HOUR_MS >= DELAY_FLAG_MS };
+  return { index, summary, hours, long: activeMs >= DELAY_FLAG_MS };
 }
 
 function replayed(path: string): string {

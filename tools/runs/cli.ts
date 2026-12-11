@@ -116,7 +116,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     usage: v(
       (a) => loginsMod().then((m) => m.logins(a)),
       "each login's five-hour and weekly use, and its live runs",
-      "bun --env-file=<file> run runs usage [N ...] [--json] [--open] [--closed]",
+      "bun --env-file=<file> run runs usage [N ...] [--all] [--json] [--open] [--closed]",
     ),
     active: v(
       (a) => loginsMod().then((m) => m.active(a)),

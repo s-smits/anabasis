@@ -290,6 +290,33 @@ describe("the machines a kept harness's programs run on", () => {
     expect(allowedLogins({ ...env, ANA_LOGINS: "3" })).toEqual(["3"]);
   });
 
+  it("parses structured active/inactive ANA_LOGINS JSON, excludes inactive logins from the pool, and rejects malformed configs", () => {
+    const structured = JSON.stringify({
+      inactive: {
+        claude1: { sub: "ultra", runs: 2, account: "a@example.com" },
+        claude3: { sub: "ultra", account: "c@example.com" },
+        claude4: { account: "d@example.com" },
+      },
+      active: {
+        claude2: { sub: "ultra", runs: 2, account: "b@example.com" },
+        codex: { runs: 1 },
+      },
+    });
+    const env = { ANA_LOGINS: structured, CLAUDE_CODE_OAUTH_TOKEN1: "t1", CLAUDE_CODE_OAUTH_TOKEN2: "t2" };
+    expect(allowedLogins(env)).toEqual(["2"]);
+    expect(["1", "2", "3", "4", "codex"].map((id) => capOf(env, id))).toEqual(["2", "2", "2", null, "1"]);
+    for (const bad of [
+      "{broken",
+      JSON.stringify({ inactive: { claude1: {} } }),
+      JSON.stringify({ active: { unknown: {} } }),
+      JSON.stringify({ active: { claude2: {} }, inactive: { "2": {} } }),
+      JSON.stringify({ active: { claude2: { runs: -1 } } }),
+      JSON.stringify({ active: {}, extra: {} }),
+    ]) {
+      expect(() => allowedLogins({ ANA_LOGINS: bad })).toThrow();
+    }
+  });
+
   it("reads a prompt-opened campaign with a frozen exam and zero tasks as examine, not prepare", () => {
     const at = "2026-11-22T00:00:00.000Z";
     const events = [

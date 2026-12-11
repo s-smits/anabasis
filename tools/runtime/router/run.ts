@@ -6,13 +6,13 @@ import {
   readFileSync,
   readlinkSync,
   renameSync,
+  replaceFile,
   rmSync,
   statSync,
-  writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "#src/meta/git.ts";
 import { hostTool } from "#src/meta/host-tool.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, type JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
@@ -133,35 +133,6 @@ function listed(choice: string): { hosts: readonly Host[]; benches: readonly Ben
   }
 }
 
-async function sshProbe(
-  ssh: string,
-  command: string,
-  timeoutMs: number,
-  capture: "pipe" | "ignore",
-): Promise<{ readonly ok: boolean; readonly stdout: string }> {
-  const child = capturedSpawn(["ssh", ...sshOptions(ssh), ssh, command], {
-    detached: true,
-    stdin: "ignore",
-    stdout: capture,
-    stderr: "ignore",
-  });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killProcessGroup(child, "SIGKILL");
-  }, timeoutMs);
-  timer.unref();
-  try {
-    const [stdout, exitCode] = await Promise.all([
-      capture === "pipe" ? new Response(child.stdout).text() : Promise.resolve(""),
-      child.exited,
-    ]);
-    return { ok: !timedOut && exitCode === 0, stdout };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function armHolds(
   { name, ssh }: Host,
   benches: readonly Bench[],
@@ -171,8 +142,11 @@ async function armHolds(
   const asked = benches
     .filter((bench) => bench.host?.name === name)
     .map(async ({ sitting }) => {
-      const { ok, stdout } = await sshProbe(ssh, `${shellPath(sitting)} status`, timeoutMs, "pipe");
-      return !ok || stdout.split("\n")[0]?.trim() !== "idle";
+      const { exitCode, stdout } = await runCaptured(
+        ["ssh", ...sshOptions(ssh), ssh, `${shellPath(sitting)} status`],
+        { timeout: timeoutMs },
+      );
+      return exitCode !== 0 || stdout.split("\n")[0]?.trim() !== "idle";
     });
   const holds = (await Promise.all(asked)).some(Boolean);
   if (holds) say(`a benchmark's arm holds ${name}: ${then}`);
@@ -559,9 +533,7 @@ function learn(store: string, place: string, files: readonly string[], text: str
     }
   }
   times[place] = mine;
-  const next = `${store}.${String(runtimeProcess.pid)}`;
-  writeFileSync(next, `${JSON.stringify(times)}\n`);
-  renameSync(next, store);
+  replaceFile(store, `${capturedJsonStringify(times)}\n`);
 }
 
 function shardChunks(
@@ -703,7 +675,10 @@ async function hasChrome(place: Place, timeoutMs: number): Promise<boolean> {
     if (configured !== "") return existsSync(configured);
     return existsSync(CHROME_MAC) || (await runCaptured(["/bin/sh", "-c", CHROME_PROBE])).exitCode === 0;
   }
-  return (await sshProbe(place.ssh, CHROME_PROBE, timeoutMs, "ignore")).ok;
+  return (
+    (await runCaptured(["ssh", ...sshOptions(place.ssh), place.ssh, CHROME_PROBE], { timeout: timeoutMs }))
+      .exitCode === 0
+  );
 }
 
 async function filterChromePlaces(places: readonly Place[]): Promise<readonly Place[]> {

@@ -359,7 +359,6 @@ function localClusterOf(raw: string): LocalCluster {
   };
 }
 
-export const hasLocalCluster = (root: string): boolean => rawLocalForRoot(root) !== undefined;
 export const localClusterForRoot = (root: string): LocalCluster | undefined => {
   const raw = rawLocalForRoot(root);
   return raw === undefined ? undefined : localClusterOf(raw);

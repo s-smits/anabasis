@@ -21,7 +21,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `stop <name>... [--yes]` | Kill campaign process group + keeper and release scratch roots | `manage.ts` |
 | `status [--all]`, `hosts [--all] [--health]`, `on <host> <verb...>` | Fleet summary, host health/load, and remote verb execution | `pulse.ts`, `snapshots.ts` |
 | `usage [N...] [--json]`, `active` | 5h/weekly utilisation and active runs per login | `logins.ts` |
-| `loadwatch [<sec>] [--once \| -s [-w 1m\|5m\|15m] \| -w 1h\|24h\|7d \| --history [--json] \| --json]` | Live CPU/GPU load and local 1h/24h/7d/hourly/daily history | `load.ts`, `loadstream.ts` |
+| `loadwatch [<sec>] [--once \| -s [-w 1m\|5m\|15m] \| -w 1h\|24h\|7d \| --history [--json] \| --json]` | Live CPU/GPU load and local 1h/24h/7d/hourly/daily history | `load.ts` |
 | `pulse [<part>...] [--every 290] [--state <f>] [--no-readers]`, `alerts [--state <f>]` | Incremental event/reader deltas; one-line cron alerts | `pulse.ts`, `alerts.ts` |
 | `view <name>`, `source <name> [--holds <c>]...` | State + `decide` recommendation; launch commits & ancestry | `view.ts`, `receipt.ts` |
 | `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |

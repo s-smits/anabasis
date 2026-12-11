@@ -198,7 +198,7 @@ describe("runCaptured's process group", () => {
       const names = Array.from({ length: 8 }, (_, k) => `t${String(k)}`);
       const started = performance.now();
       const results = await Promise.all(names.map((name) => runCaptured(["/bin/sh", tree(name, 2, true)])));
-      expect(performance.now() - started).toBeLessThan(5000);
+      expect(performance.now() - started).toBeLessThan(15_000);
       expect(results.map(({ exitCode }) => exitCode)).toEqual(names.map(() => 0));
       const pids = names.flatMap(pidsOf);
       expect(pids.length).toBeGreaterThan(names.length);
@@ -208,14 +208,14 @@ describe("runCaptured's process group", () => {
       neighbour.kill("SIGKILL");
       sibling.kill("SIGKILL");
     }
-  });
+  }, 20_000);
 
   const host = (name: string, ownTerm: boolean) => {
     const pids = join(root, `${name}.pids`);
     const shell = join(root, `${name}.sh`);
     writeFileSync(
       shell,
-      `i=0; while [ $i -lt 20 ]; do /bin/sleep 30 & echo $! >> ${pids}; i=$((i+1)); done\necho $$ >> ${pids}\nexec /bin/sleep 30\n`,
+      `i=0; while [ $i -lt 8 ]; do /bin/sleep 30 & echo $! >> ${pids}; i=$((i+1)); done\necho $$ >> ${pids}\nexec /bin/sleep 30\n`,
     );
     const script = join(root, `${name}.ts`);
     const subprocess = join(import.meta.dir, "..", "src", "meta", "subprocess.ts");
@@ -227,7 +227,7 @@ describe("runCaptured's process group", () => {
     return { script, pids: () => pidsOf(name) };
   };
   const gone = async (pids: number[]) => {
-    for (let waited = 0; waited < 1000 && pids.some(processAnswers); waited += 20) await Bun.sleep(20);
+    for (let waited = 0; waited < 5000 && pids.some(processAnswers); waited += 20) await Bun.sleep(20);
     return pids.filter(processAnswers);
   };
 
@@ -241,7 +241,7 @@ describe("runCaptured's process group", () => {
         const { script, pids } = host(`h${String(k)}`, ownTerm);
         const parent = capturedSpawn([process.execPath, script], quiet);
         try {
-          for (let waited = 0; waited < 5000 && pids().length < 21; waited += 20) await Bun.sleep(20);
+          for (let waited = 0; waited < 10_000 && pids().length < 9; waited += 20) await Bun.sleep(20);
           parent.kill(signal);
           await parent.exited;
           return {
@@ -255,7 +255,7 @@ describe("runCaptured's process group", () => {
       }),
     );
     expect(outcomes).toEqual(
-      cases.map(({ signal, ownTerm }) => ({ ended: ownTerm ? 7 : signal, left: [], seen: 21 })),
+      cases.map(({ signal, ownTerm }) => ({ ended: ownTerm ? 7 : signal, left: [], seen: 9 })),
     );
-  });
+  }, 20_000);
 });

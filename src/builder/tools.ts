@@ -747,19 +747,19 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
 
 export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
 
-export function endingWith(each: AgentTool, line: (id: string) => string): AgentTool {
+export function endingWith(each: AgentTool, line: (id: string) => string | Promise<string>): AgentTool {
   return {
     ...each,
     execute: async (args, api, context) => {
       try {
         const result = await each.execute(args, api, context);
         if (result.kind !== undefined || result.control?.terminate === true) return result;
-        const said = line(api.callId);
+        const said = await line(api.callId);
         if (said === "") return result;
         const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
         return { ...result, output: [...output, { type: "text", text: said }] };
       } catch (error) {
-        const said = line(api.callId);
+        const said = await line(api.callId);
         throw new Error(said === "" ? errorMessage(error) : `${errorMessage(error)}\n\n${said}`, {
           cause: error,
         });

@@ -12,6 +12,7 @@ import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { capturedExecPath } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import { LINUX_BWRAP_ID, bwrapCommandArgs, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
 import { covers, moveBlockingRules, sbRule, seatbeltBaseRules } from "./darwin-seatbelt.ts";
@@ -133,6 +134,7 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
     ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
+    ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree == null ? undefined : join(dirs.toolTree, "docs")),
   };
 }
 

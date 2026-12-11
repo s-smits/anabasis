@@ -153,27 +153,6 @@ function afterCheckerRead(events: readonly LogEvent[]) {
   return { since, scoped: events.slice(since + 1) };
 }
 
-function priorReuseMatch(
-  data: LogEvent["data"],
-  ruled: string | null | undefined,
-  priorChecker: Verdict | null,
-  blocking: readonly string[],
-  blockingKey: string,
-): { readonly ruling: "check-defect" | "unclear"; readonly check: string | null } | null {
-  if (!isDirectFinding(data)) return null;
-  if (ruled === "check-defect" && isString(data.check) && blocking.includes(data.check)) {
-    return { ruling: "check-defect", check: data.check };
-  }
-  if (
-    ruled === "unclear" &&
-    priorChecker?.kind === "fail" &&
-    priorChecker.blocking.join("\n") === blockingKey
-  ) {
-    return { ruling: "unclear", check: null };
-  }
-  return null;
-}
-
 function reusedRuling(
   events: readonly LogEvent[],
   solve: string,
@@ -227,6 +206,8 @@ function reusedRuling(
     latest.delete(data.solve);
     latest.set(data.solve, data);
   }
+  const defective = new Set<string>();
+  let unclearHit: { readonly prior: string; readonly comp: string } | null = null;
   for (const [prior, data] of [...latest].toReversed()) {
     if (data.task !== taskId) continue;
     const match = sameScope(prior);
@@ -237,21 +218,53 @@ function reusedRuling(
       clearVerdict(prior);
       continue;
     }
-    const found = priorReuseMatch(data, ruled, verdicts.get(prior)?.checker ?? null, blocking, blockingKey);
-    if (found === null) continue;
-    if (found.check === null ? clearedExact : clearedChecks.has(found.check)) continue;
-    return {
-      from: prior,
-      finding: {
-        ...found,
-        rule: null,
-        field: null,
-        reason: `reused ${found.check === null ? "unclear ruling" : `check-defect on ${found.check}`} from earlier solve ${prior} in comparison ${priorComp}`,
-        probes: [],
-      },
-    };
+    if (!isDirectFinding(data)) continue;
+    if (
+      ruled === "check-defect" &&
+      isString(data.check) &&
+      blocking.includes(data.check) &&
+      !clearedChecks.has(data.check)
+    ) {
+      defective.add(data.check);
+      if (blocking.every((check) => defective.has(check))) {
+        return {
+          from: prior,
+          finding: {
+            ruling: "check-defect",
+            check: data.check,
+            rule: null,
+            field: null,
+            reason: `reused check-defect on ${blocking.join(", ")} from earlier solve ${prior} in comparison ${priorComp}`,
+            probes: [],
+          },
+        };
+      }
+      continue;
+    }
+    const priorChecker = verdicts.get(prior)?.checker ?? null;
+    if (
+      unclearHit === null &&
+      ruled === "unclear" &&
+      !clearedExact &&
+      priorChecker?.kind === "fail" &&
+      priorChecker.blocking.join("\n") === blockingKey
+    ) {
+      unclearHit = { prior, comp: priorComp };
+    }
   }
-  return null;
+  return unclearHit === null
+    ? null
+    : {
+        from: unclearHit.prior,
+        finding: {
+          ruling: "unclear",
+          check: null,
+          rule: null,
+          field: null,
+          reason: `reused unclear ruling from earlier solve ${unclearHit.prior} in comparison ${unclearHit.comp}`,
+          probes: [],
+        },
+      };
 }
 
 function priorCheckDefects(

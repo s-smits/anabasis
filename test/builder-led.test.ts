@@ -583,6 +583,79 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(of(shortFrontier, MOVED, true).filter(({ code }) => code === "practice")).toEqual([]);
   });
 
+  it("returns control once when opening Examiner releases practice during compare, and retries a crashed top-up wake", async () => {
+    const bounceName = `${STEM}-opening-bounce`;
+    const compareStarted = Promise.withResolvers<void>();
+    const won = winning();
+    const tied = scriptedSeats({ held: { old: "none", fresh: "none" }, starter: "none" }, GRADED, []);
+    const split: Seated = (campaign, given) => {
+      const [winSeat, tieSeat] = [won(campaign, given), tied(campaign, given)];
+      const seen = new Map<string, string[]>();
+      return {
+        ...winSeat,
+        solve: (task, harness, kill, comparison) => {
+          const list = seen.get(comparison ?? "") ?? [];
+          if (!list.includes(task.taskId)) list.push(task.taskId);
+          seen.set(comparison ?? "", list);
+          return (list.indexOf(task.taskId) < 2 ? winSeat : tieSeat).solve(task, harness, kill, comparison);
+        },
+      };
+    };
+    let examCalls = 0;
+    await harnessBuilder(
+      [...seeded(bounceName), "--practice", "4", "--target", "5", ...LEVEL, "--moves", "9"],
+      {
+        seated: builderScript(split, [
+          CHANGE_GUIDE,
+          {
+            wait: async () => {
+              compareStarted.resolve();
+              return ["compare", {}];
+            },
+          },
+          ["compare", {}],
+          CHANGE_AGAIN,
+          ["compare", {}],
+          FINISH_IDLE,
+          FINISH_IDLE,
+        ]),
+        examine: (request, wall) => {
+          examCalls += 1;
+          if (examCalls === 1) {
+            return examine(
+              {
+                ...request,
+                ...scripted([
+                  {
+                    wait: async () => {
+                      await compareStarted.promise;
+                      await Bun.sleep(40);
+                      return proposing(2, 0);
+                    },
+                  },
+                  FINISH_IDLE,
+                ]),
+              },
+              wall,
+            );
+          }
+          if (examCalls === 2) return examine({ ...request, ...scripted([]) }, wall);
+          return examine({ ...request, ...scripted([proposing(6, 20), FINISH_IDLE]) }, wall);
+        },
+      },
+    );
+    const [bounced, firstCompared, retriedCompared] = said(bounceName, "compare");
+    expect(bounced).toContain("Examiner finished its opening batch and released");
+    expect(firstCompared).not.toContain("Examiner finished its opening batch");
+    expect(retriedCompared).not.toContain("already scored in comparison");
+    expect(of(bounceName, COMPARED)).toHaveLength(2);
+    expect(of(bounceName, EXAMINED).map(({ session, ended }) => [session, ended])).toEqual([
+      ["x-1", "finished"],
+      ["x-2", "crashed"],
+      ["x-3", "finished"],
+    ]);
+  });
+
   it("handles dry-run, filtered Examiner refusal, provider limit wait, interrupted compare resume, and blind rejection packets", async () => {
     const dryName = `${STEM}-dry`;
     const drySeats: Seats = { seated: builderScript(winning(), [FINISH_IDLE]) };
@@ -1456,6 +1529,10 @@ describe.concurrent("a campaign's endings", () => {
         const ev = logOf(name);
         expect(ev.findLastIndex(({ kind }) => kind === "solve.finished")).toBeGreaterThan(-1);
         expect(said(name, "practice")[0]).toStartWith("Practice is still running after 0.02 s.");
+        expect(said(name, "compare")[0]).toContain(
+          "In-flight practice solves finished while compare waited.",
+        );
+        expect(of(name, COMPARED)).toHaveLength(0);
       }
     };
     await runCompareCase("ok");

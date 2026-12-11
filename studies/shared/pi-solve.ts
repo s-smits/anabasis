@@ -180,7 +180,15 @@ async function solve(ask: Asked) {
   const env = new NodeExecutionEnv({
     cwd,
     shellPath: "/bin/bash",
-    shellEnv: { ...baseEnv, MPLBACKEND: "Agg", ...keyIfDefined("BASH_ENV", envScript) },
+    shellEnv: {
+      ...baseEnv,
+      MPLBACKEND: "Agg",
+      ...keyIfDefined("BASH_ENV", envScript),
+      ...keyIfDefined(
+        "ANA_HARNESS_DOCS",
+        harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+      ),
+    },
   });
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };

@@ -619,6 +619,31 @@ describe("report folds over ladder reports, checkpoints, references and release 
       concentrated: true,
     });
     expect(
+      familyConcentration([
+        ...Array.from({ length: 6 }, () => "a"),
+        ...Array.from({ length: 6 }, () => "b"),
+        ...Array.from({ length: 6 }, () => "c"),
+      ]),
+    ).toMatchObject({ total: 18, distinct: 3, top: 6, concentrated: true });
+    expect(familyConcentration(["a", "a", "a", "a", "b", "c", "d", "e", "f", "g"])).toMatchObject({
+      total: 10,
+      distinct: 7,
+      top: 4,
+      concentrated: true,
+    });
+    expect(familyConcentration(["a", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"])).toMatchObject({
+      total: 12,
+      distinct: 11,
+      top: 2,
+      concentrated: false,
+    });
+    expect(familyConcentration(Array.from({ length: 10 }, () => null))).toMatchObject({
+      total: 10,
+      distinct: 0,
+      top: 0,
+      concentrated: false,
+    });
+    expect(
       firstComparisonDoa(
         [],
         [{ pairs: [unitPair("higher", [0.995])] }, { pairs: [unitPair("higher", [0.1])] }],

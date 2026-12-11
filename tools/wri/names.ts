@@ -192,7 +192,20 @@ function gamingScanOf(log: Index) {
   });
   let [maxTaskRepeats, heavyTasks, untriedCompares] = [0, 0, 0];
   const heavySessions: string[] = [];
-  const byBuild = Map.groupBy(log.compared, ({ build }) => build);
+  const reportedIds = new Set(log.compared.map(({ session }) => session));
+  const openCompares = eventsOf(log.events, "comparison.started").flatMap(({ index, event: { data } }) => {
+    const session = text(data.session);
+    if (session === "" || reportedIds.has(session)) return [];
+    const build = log.builds.findLast(({ from }) => from < index) ?? null;
+    return [{ build, began: index, fresh: text(data.fresh) }];
+  });
+  const byBuild = Map.groupBy(
+    [
+      ...log.compared.map((c) => ({ build: c.build, began: c.began, fresh: text(c.own.fresh) })),
+      ...openCompares,
+    ],
+    ({ build }) => build,
+  );
   for (const { build, practice, peak, heavy } of heavyPracticeByBuild(log, HILL_CLIMB_REPEATS)) {
     maxTaskRepeats = Math.max(maxTaskRepeats, peak);
     heavyTasks += heavy.length;
@@ -202,7 +215,7 @@ function gamingScanOf(log: Index) {
       );
     }
     for (const comp of byBuild.get(build) ?? []) {
-      const fresh = text(comp.own.fresh);
+      const { fresh } = comp;
       if (fresh !== "" && !practice.some((s) => s.harness === fresh && s.index < comp.began)) {
         untriedCompares += 1;
       }

@@ -214,11 +214,12 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         `echo x >> "${countFile}"\necho "noisy env stderr" >&2\nexport ANA_ONCE_MARKER=ok\n`,
         context,
       );
+      await _env.writeFile("harness/.toolchain/docs/guide.md", "DOC-SEAM-OK\n", context);
       const env = walledEnv({ ...wall, toolTree });
       try {
         let output = "";
         const result = await env.exec(
-          `echo "noisy cmd stderr" >&2; printf '%s' "$ANA_ONCE_MARKER"`,
+          `echo "noisy cmd stderr" >&2; printf '%s:%s' "$ANA_ONCE_MARKER" "$(cat "$ANA_HARNESS_DOCS/guide.md")"`,
           {
             onOutput: (text) => {
               output += text;
@@ -229,7 +230,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         expect(result.ok).toBe(true);
         if (!result.ok) return;
         expect(result.value.exitCode).toBe(0);
-        expect(output).toContain("ok");
+        expect(output).toContain("ok:DOC-SEAM-OK");
         expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
       } finally {
         await env.cleanup(context);

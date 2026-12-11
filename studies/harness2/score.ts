@@ -9,7 +9,7 @@
  * and workspace escape needles (`peeked`).
  */
 import { stripHostOnly } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness, treeContent } from "#src/harness/open.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { read } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
@@ -21,6 +21,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -33,6 +34,7 @@ import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import { criteriaFromRubrics, JUDGE_DETAILS_FILE } from "#tools/runs/bench.ts";
@@ -327,6 +329,28 @@ function piDry(claude: Claude, tree: string, solve?: Pick<PiSolve, "solver" | "e
     const found = text(field(result, "found")).trim().split("\n").filter(Boolean);
     const missing = found.filter((line) => line.startsWith("missing: "));
     if (missing.length > 0) throw new Error(`pi-solve missing programs in ${tree}: ${missing.join(", ")}`);
+    const real = (path: string) => {
+      try {
+        return realpathSync(path);
+      } catch {
+        return path;
+      }
+    };
+    const allowedBins = [
+      join(piLogs(traj), HARNESS_DIR, TOOL_TREE_DIR, "bin"),
+      join(tree, HARNESS_DIR, TOOL_TREE_DIR, "bin"),
+    ]
+      .filter(existsSync)
+      .map(real);
+    if (allowedBins.length > 0) {
+      const escaped = found.filter((line) => {
+        const target = real(line);
+        return !allowedBins.some((bin) => target === bin || target.startsWith(`${bin}/`));
+      });
+      if (escaped.length > 0) {
+        throw new Error(`pi-solve resolved outside staged .toolchain/bin in ${tree}: ${escaped.join(", ")}`);
+      }
+    }
     return `  pi-solve: tools ${text(field(result, "tools"))}; ${String(found.length)} installed programs${found.length === 0 ? "" : `: ${found.join(", ")}`}`;
   } finally {
     rmSync(piLogs(traj), { recursive: true, force: true });
@@ -369,6 +393,7 @@ async function exportPiTree(
   const toolTree = join(part, HARNESS_DIR, TOOL_TREE_DIR);
   const hasTools = existsSync(toolTree);
   const rebuilt = hasTools ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;
+  const toolchainDigest = hasTools ? hashJsonValue(treeContent(toolTree)) : null;
   writeFileSync(
     join(part, "export.json"),
     `${capturedJsonStringify(
@@ -377,6 +402,7 @@ async function exportPiTree(
         mode: "pi",
         ...origin,
         toolchain: hasTools ? join(HARNESS_DIR, TOOL_TREE_DIR) : null,
+        ...keyIfNotNull("toolchainDigest", toolchainDigest),
         ...keyIfDefined("stripped", removed.length > 0 ? removed : undefined),
         ...keyIfNotNull("rebuilt", rebuilt === null ? null : { for: place.name, ...rebuilt }),
       },

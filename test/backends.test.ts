@@ -1,8 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
 import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
-import { type BackendOptions, backends, compactionMode, retryPolicy } from "../src/agent/backends/models.ts";
+import {
+  type BackendOptions,
+  backends,
+  CODEX_STREAM_TIMEOUT_MS,
+  compactionMode,
+  retryPolicy,
+} from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
@@ -287,6 +294,60 @@ describe("the three backends", () => {
       const result = await models.stream(model, { messages: [] }, { transport: "sse", fetch }).result();
       expect(result.stopReason).toBe("error");
       entry.check(result.errorMessage ?? "");
+    }
+  });
+
+  it("applies default Codex stream timeout and aborts silent WebSocket hangs as retryable errors", async () => {
+    expect(CODEX_STREAM_TIMEOUT_MS).toBe(360_000);
+    const models = backends(options);
+    const model = models.getModel("openai-codex", "gpt-6.2-sol");
+    if (model === undefined) throw new Error("gpt-6.2-sol is missing");
+    let sawSignal = false;
+    const fetch: typeof globalThis.fetch = Object.assign(
+      async (
+        _input: Parameters<typeof globalThis.fetch>[0],
+        init?: Parameters<typeof globalThis.fetch>[1],
+      ) => {
+        sawSignal = init?.signal !== undefined;
+        return new Response(
+          `data: ${JSON.stringify({
+            type: "response.completed",
+            response: { id: "resp-to", status: "completed", output: [], usage: {} },
+          })}\n\n`,
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    const ok = await models.streamSimple(model, { messages: [] }, { transport: "sse", fetch }).result();
+    expect(ok.stopReason).toBe("stop");
+    expect(sawSignal).toBe(true);
+
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req, srv) {
+        return srv.upgrade(req) ? undefined : new Response("upgrade", { status: 426 });
+      },
+      websocket: {
+        message(ws) {
+          ws.send(JSON.stringify({ type: "response.created", response: { id: "resp-1" } }));
+        },
+      },
+    });
+    try {
+      const hung = await models
+        .streamSimple(
+          { ...model, baseUrl: `http://127.0.0.1:${String(server.port)}/backend-api` },
+          { messages: [] },
+          { transport: "websocket", timeoutMs: 80 },
+        )
+        .result();
+      expect(hung.stopReason).toBe("error");
+      expect(hung.errorMessage).toContain("idle timeout");
+      expect(isRetryableAssistantError(hung)).toBe(true);
+    } finally {
+      await server.stop(true);
     }
   });
 });

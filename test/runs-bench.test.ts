@@ -121,6 +121,14 @@ describe("runs bench", () => {
     expect(low.map((step) => (step.match(/--judge-effort low/gu) ?? []).length)).toEqual([
       0, 0, 0, 0, 1, 1, 2,
     ]);
+    const codex = text(planOf({ solveFlags: " --solver 'openai-codex/gpt-6.2-sol' --effort 'xhigh'" }));
+    expect(
+      codex.map(
+        (step) =>
+          (step.match(/--solver [^ ]*openai-codex\/gpt-6\.2-sol[^ ]* --effort [^ ]*xhigh/gu) ?? []).length,
+      ),
+    ).toEqual([0, 0, 0, 0, 1, 1, 2]);
+    expect(steps.every((step) => !step.includes("--solver"))).toBe(true);
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {

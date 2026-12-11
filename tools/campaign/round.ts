@@ -21,6 +21,7 @@ import {
   scoresIn,
   testedSet,
   testOf,
+  TIE_BREAK_STEP,
 } from "#src/kernel/compare.ts";
 import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -531,7 +532,7 @@ function judgingOf(
   const weights: JudgeWeights =
     codeObjective(contract.objective) === undefined
       ? { code: 0, judge: 1, step: JUDGE_STEP }
-      : { code: 1, judge: 1, step: JUDGE_STEP, tieBreak: true };
+      : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
   return {
     weights,
     reviewer: reviewers.reviewer,

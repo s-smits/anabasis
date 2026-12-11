@@ -101,6 +101,7 @@ function draftAuditGate(given: {
       prior: priorReviews,
       auditedChecks,
       auditedItems,
+      checksDigest,
     } = persistedDraftDefects(read(given.log, TRACE_KINDS), given.session);
     const verifiedFixed: string[] = [];
     const unverified: string[] = [];
@@ -143,7 +144,9 @@ function draftAuditGate(given: {
     if (sessionAudits >= MAX_TOTAL_AUDITS) {
       return { faults: auditLimitFaults(unverified, newChecks, newItems), notes: [] };
     }
-    const needsTargeted = newChecks.length > 0 || newItems.length > 0 || unverified.length > 0;
+    const checksChanged = checksDigest !== null && seen.checker.checks !== checksDigest;
+    const needsTargeted =
+      newChecks.length > 0 || newItems.length > 0 || unverified.length > 0 || checksChanged;
     if (audits >= MAX_FRESH_AUDITS && !needsTargeted) return { faults: [], notes: [] };
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
@@ -162,6 +165,7 @@ function draftAuditGate(given: {
         auditedChecks: seen.checkIds,
         auditedItems: itemIds,
         auditedRules: seen.contract.rules.map(({ id }) => id),
+        checksDigest: seen.checker.checks,
         log: given.log,
         wall: {
           repoRoot: REPO,

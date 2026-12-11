@@ -8,6 +8,7 @@ import {
   type Control,
   departure,
   doNothingFaults,
+  HOST_TOOL,
   JUDGE,
   type Read,
   readChecker,
@@ -334,9 +335,13 @@ describe("control tallies, faults, and instruments", () => {
       verify: weighed,
       found: (t) => (t === "python3" ? "host" : "pack"),
     });
-    expect(pyHost.checks.at(-1)).toMatchObject({ id: "objective", instrument: AUTHOR, missing: [] });
+    expect(pyHost.checks.at(-1)).toMatchObject({
+      id: "objective",
+      instrument: `${HOST_TOOL}python3`,
+      missing: [],
+    });
     expect(authoredFaults(pyHost.checks, new Set(["span"]))).toEqual([
-      matching(/objective.*--admit objective/u),
+      matching(/objective runs host tool python3.*--admit objective/u),
     ]);
     const pyMiss = await reading({
       ...sound,
@@ -687,6 +692,86 @@ describe("flat and binary rubric items", () => {
     expect(kindsOf(await rubricRead([null, null, null], [0.2, 0.9]))).toEqual([
       "note unprobed accuracy",
       "note unprobed flat-item",
+    ]);
+
+    const jitterRead = await readChecker({
+      brief: { correctnessContract: "check-program/v1", objective, truthChecks: [OK_CHECK] },
+      contract: {
+        answerFormat: {
+          type: "object",
+          required: ["tag", "est"],
+          properties: { tag: { type: "string" }, est: { type: "number" } },
+        },
+        conventions: "",
+        rules: [],
+        scope: "",
+        objective,
+      },
+      verify: async (task, answer) => {
+        const rec = asRecord(answer);
+        if (rec?.tag !== task.taskId || !isNumber(rec.est) || rec.est <= 0) {
+          return { kind: "fail", blocking: ["ok"] };
+        }
+        const target = idOf(task) * 10.5;
+        const accuracy = 1 / (1 + Math.abs(rec.est - target) / 0.5);
+        const flat = 0.996;
+        return {
+          kind: "pass",
+          objective: (3 * accuracy + flat) / 4,
+          scores: { accuracy, "flat-item": flat },
+        };
+      },
+      tasks: IDS.map((id) => ({
+        taskId: `ex-00${String(id)}`,
+        family: "f",
+        publicInput: { id },
+        hidden: null,
+      })),
+      controls: [
+        ...IDS.map((id) => ({
+          taskId: `ex-00${String(id)}`,
+          answer: { tag: `ex-00${String(id)}`, est: id * 10.5 },
+          refusedBy: null,
+        })),
+        { taskId: "ex-001", answer: { tag: "ex-001", est: -1 }, refusedBy: "ok" },
+      ],
+      found: () => true,
+      width: 2,
+    });
+    expect(jitterRead.faults).toEqual([]);
+    expect(jitterRead.notes).toEqual([matching(/^\[flat:flat-item\]/u)]);
+
+    const hiddenThrow = await readChecker({
+      brief: { correctnessContract: "check-program/v1", truthChecks: [OK_CHECK] },
+      contract: {
+        answerFormat: { type: "object", required: ["v"], properties: { v: { type: "number" } } },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: async (task, answer) => {
+        if (asRecord(answer)?.v !== idOf(task)) return { kind: "fail", blocking: ["ok"] };
+        if (asRecord(task.hidden)?.k !== idOf(task)) {
+          return { kind: "faulty", check: "ok", reason: "missing hidden.calibration" };
+        }
+        return { kind: "pass" };
+      },
+      tasks: IDS.map((id) => ({
+        taskId: `ex-00${String(id)}`,
+        family: "f",
+        publicInput: { id },
+        hidden: { k: id },
+      })),
+      controls: [
+        ...IDS.map((id) => ({ taskId: `ex-00${String(id)}`, answer: { v: id }, refusedBy: null })),
+        { taskId: "ex-001", answer: { v: 0 }, refusedBy: "ok" },
+      ],
+      found: () => true,
+      width: 2,
+    });
+    expect(hiddenThrow.faults).toEqual([]);
+    expect(hiddenThrow.notes).toEqual([
+      matching(/^\[probe-faulty:hidden-swap:ok\] .*hidden-swap probe \(missing hidden\.calibration\)/u),
     ]);
   });
 });

@@ -9,6 +9,7 @@ import {
   type Carrier,
   judgeIn,
   judgedOpen,
+  knownBest,
   objectiveCeiling,
   objectiveRuleIn,
   type Paired,
@@ -481,14 +482,11 @@ export function isSaturatedOnReference(
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
   const other = mean(rule[side === "old" ? "fresh" : "old"].filter(isNumber));
-  const observed = [...rule.old, ...rule.fresh].filter(isNumber);
-  const bestOf = rule.direction === "lower" ? Math.min : Math.max;
-  const known = best === null ? null : observed.length === 0 ? best : bestOf(best, ...observed);
-  const ceiling = objectiveCeiling(rule, known ?? undefined);
+  const ceiling = objectiveCeiling(rule, knownBest(rule, best));
   return ceiling !== null && !gapAgainst(pair, side, [other, ceiling]);
 }
 
-export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 8) {
+export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 6) {
   const valid = families.filter((family): family is string => isString(family) && family !== "");
   const ranked = Object.entries(countBy(valid, (family) => family)).toSorted(([, a], [, b]) => b - a);
   const [topFamily = null, top = 0] = ranked[0] ?? [];
@@ -497,7 +495,8 @@ export function familyConcentration(families: readonly (string | null | undefine
     distinct: ranked.length,
     top,
     topFamily,
-    concentrated: families.length >= minPool && top * 2 > families.length,
+    concentrated:
+      valid.length >= minPool && (top * 20 >= valid.length * 7 || ranked.length * 2 < valid.length),
   };
 }
 

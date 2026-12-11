@@ -20,6 +20,7 @@ import {
   needsTieBreak,
   type Paired,
   pointsOf,
+  TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
@@ -230,7 +231,7 @@ describe("referee.pair extract telemetry", () => {
   });
 
   it("scores hierarchical code-then-judge with exact antisymmetry: code wins never overridden, judge breaks code ties only", () => {
-    const weights = { code: 1, judge: 1, step: JUDGE_STEP, tieBreak: true as const };
+    const weights = { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true as const };
     expect(judgeIn({ judge: { weights } })).toEqual(weights);
     const measures = [0.5, 0.95, 0.955];
     const votes = [-1, -0.5, 0, 0.5, 1];
@@ -260,10 +261,10 @@ describe("referee.pair extract telemetry", () => {
         expect(carriedBy(forward)).toBe("code");
       } else {
         expect(needsTieBreak(forward)).toBe(true);
-        const expected = Math.abs(v) >= 1 ? Math.sign(v) * JUDGE_STEP * 1000 : 0;
+        const expected = Math.abs(v) >= 1 ? Math.sign(v) * TIE_BREAK_STEP * 1000 : 0;
         expect(pf).toBeCloseTo(expected, 9);
         expect(carriedBy(forward)).toBe(expected === 0 ? null : "judge");
-        expect(informative(forward, "old", new Set(["t-1"]))).toBe(expected !== 0);
+        expect(informative(forward, "old", new Set(["t-1"]))).toBe(false);
       }
     }
     const multiCodeWin: Paired = {
@@ -285,7 +286,7 @@ describe("referee.pair extract telemetry", () => {
       judged: { weights, votes: [{ fresh: 0, old: 1, judge: 1, holistic: 1 }] },
     };
     expect(needsTieBreak(multiCodeTie)).toBe(true);
-    expect(pointsOf(multiCodeTie).objective).toBeCloseTo(JUDGE_STEP * 1000, 9);
+    expect(pointsOf(multiCodeTie).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
     expect(carriedBy(multiCodeTie)).toBe("judge");
 
     const floatResidueTie: Paired = {
@@ -302,7 +303,16 @@ describe("referee.pair extract telemetry", () => {
     };
     expect(needsTieBreak(floatResidueTie)).toBe(true);
     expect(needsTieBreak(floatResidueFlipped)).toBe(true);
-    expect(pointsOf(floatResidueTie).objective).toBeCloseTo(JUDGE_STEP * 1000, 9);
+    expect(pointsOf(floatResidueTie).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
     expect(pointsOf(floatResidueTie).objective + pointsOf(floatResidueFlipped).objective).toBeCloseTo(0, 12);
+
+    const legacyStep = {
+      ...multiCodeTie,
+      judged: {
+        weights: { code: 1, judge: 1, step: JUDGE_STEP, tieBreak: true as const },
+        votes: [{ fresh: 0, old: 1, judge: 1, holistic: 1 }],
+      },
+    };
+    expect(pointsOf(legacyStep).objective).toBeCloseTo(JUDGE_STEP * 1000, 9);
   });
 });

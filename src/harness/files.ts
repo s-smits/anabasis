@@ -219,6 +219,7 @@ export function readHarnessFiles(
   let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const campaignRefFiles: string[] = [];
   const coupledBins: string[] = [];
+  const minKeys = Math.min(2, examKeys.length);
   for (const { path, text, executable } of written) {
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
@@ -227,9 +228,10 @@ export function readHarnessFiles(
     if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (
       !hostOnly &&
-      path.startsWith("bin/") &&
+      minKeys > 0 &&
+      (path.startsWith("bin/") || path.startsWith("lib/")) &&
       JSON_CLI_RE.test(text) &&
-      examKeys.filter((key) => hasWholeToken(text, key)).length >= 2
+      examKeys.filter((key) => hasWholeToken(text, key)).length >= minKeys
     ) {
       coupledBins.push(path);
     }

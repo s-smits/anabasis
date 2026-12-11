@@ -1730,6 +1730,12 @@ describe.concurrent("a Builder session", () => {
       expect(s.of("build.checkpoint")).toEqual(
         practice ? [{ session: "b-1", harness: s.ran.at(-1)?.digest ?? null }] : [],
       );
+      if (practice) {
+        const calls = s.of(BUILD_CALL).map(({ text: body }) => (isString(body) ? body : ""));
+        expect(calls[0]).toContain("no practice solve has run harness/");
+        expect(calls[1]).not.toContain("no practice solve has run harness/");
+        expect(calls[2]).toContain("no practice solve has run harness/");
+      }
     },
   );
 
@@ -2464,6 +2470,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }),
         call("practice", { tasks: ["t-1"] }),
         install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
+        install("bad-import", String.raw`#!/usr/bin/env python3\nimport no_such_dep_xyz\n`),
         call("bash", {
           command:
             'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py"',
@@ -2514,14 +2521,16 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
     expect(checked?.text).toContain(
-      "Practice use: run 1/1 (2 failed calls). Unused in practice: hello 0/1, late (unpractised).\n",
+      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), hello 0/1, late (unpractised).\n",
+    );
+    expect(checked?.text).toContain(
+      "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'.",
     );
     expect(checked?.text).not.toContain("Unused Python modules");
     expect(checked?.text).not.toContain("Unused docs");
     expect(checked?.text).toContain(
-      "Programs parsing campaign answer keys (bin/late): exported harnesses run without this exam's schema.",
+      "Programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
     );
-    expect(checked?.text).not.toContain("lib/helper.py");
     expect(checked?.text).not.toContain("bin/run");
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).not.toContain("Practice use");
@@ -2640,8 +2649,14 @@ describe("harness file checks and practice task mentions", () => {
         plainBins: 1,
         brokenLinks: 1,
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
-        coupledBins: ["bin/json-wrap", "bin/schema-check"],
+        coupledBins: ["bin/json-wrap", "bin/schema-check", "lib/domain.py"],
       });
+      expect(readHarnessFiles(dirty, ["estimateValue"], []).coupledBins).toEqual([
+        "bin/json-wrap",
+        "bin/one-key",
+        "bin/schema-check",
+        "lib/domain.py",
+      ]);
 
       const envHome = join(dir, "env-home");
       const envStates = join(dir, "env-states");

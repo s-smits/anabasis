@@ -27,7 +27,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import {
   bash,
@@ -1077,11 +1077,28 @@ describe("one Examiner conversation across the host's asks", () => {
     ]);
     expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
     expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([false, true, false, false]);
+    expect(s.of(CALLED).map(({ session, tool }) => [session, tool])).toEqual([
+      ["x-1", PROPOSE],
+      ["x-1", "finish"],
+      ["x-2", "steer"],
+      ["x-2", PROPOSE],
+      ["x-2", "finish"],
+    ]);
+    expect(
+      s
+        .of(CALLED)
+        .filter(({ tool }) => tool !== "steer")
+        .every(({ ms }) => isNumber(ms) && ms >= 0),
+    ).toBe(true);
+    const events = read(s.log);
+    for (const id of ["x-1", "x-2"]) {
+      const finishedAt = events.findIndex((e) => e.kind === EXAM_FINISHED && e.data.session === id);
+      const lastCallAt = events.findLastIndex((e) => e.kind === CALLED && e.data.session === id);
+      expect(lastCallAt).toBeLessThan(finishedAt);
+    }
     expect(s.of("task.proposed").map(({ taskId }) => taskId)).toEqual(["x-1-001", "x-2-001"]);
     const [opening = "", , woken = ""] = s.sent;
-    const called = s.of(CALLED)[1]?.text;
+    const called = s.of(CALLED).find(({ tool }) => tool === "steer")?.text;
     const told = isString(called) ? called : "";
     expect(told).toContain("The host asks for more tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
@@ -1244,7 +1261,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(texts[0]).toContain("- x-1-001 (fixture)");
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
-    expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");
+    expect(texts[4]).toContain("The previous ask ended; any further work waits for the next ask.");
   });
 
   it("skips trailing calls in a multi-tool turn when rest closes the conversation", async () => {
@@ -1256,12 +1273,21 @@ describe("one Examiner conversation across the host's asks", () => {
     const examined = await examine({
       ...s.request,
       wanted: 1,
-      rest: async () => null,
+      rest: async () => {
+        await Bun.sleep(80);
+        return null;
+      },
     });
     expect(examined.ended).toBe("supplied");
     expect(examined.held).toHaveLength(1);
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
-    expect(texts[2]).toContain("The previous ask ended and the session is closing.");
+    expect(texts[2]).toContain("The previous ask ended; any further work waits for the next ask.");
+    const events = read(s.log);
+    const finishedAt = events.findIndex((e) => e.kind === EXAM_FINISHED && e.data.session === "x-1");
+    const lastCallAt = events.findLastIndex((e) => e.kind === CALLED && e.data.session === "x-1");
+    expect(lastCallAt).toBeLessThan(finishedAt);
+    const finishCall = s.of(CALLED).find(({ tool }) => tool === "finish");
+    expect(isNumber(finishCall?.ms) && finishCall.ms < 60).toBe(true);
   });
 
   it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {

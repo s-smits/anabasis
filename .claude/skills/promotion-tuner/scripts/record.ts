@@ -1,7 +1,7 @@
 import { campaignLogs, rehearsed } from "#skills/main/logs.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { startOf } from "#src/campaign/comparison.ts";
-import { judgeIn, objectiveRuleIn, type Paired } from "#src/kernel/compare.ts";
+import { judgeIn, objectiveRuleIn, type Paired, type StepTest, stepTestIn } from "#src/kernel/compare.ts";
 import { familiesOf } from "#src/kernel/history.ts";
 import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type ComparisonReport, lastReports, pairsReported } from "#src/kernel/reports.ts";
@@ -43,6 +43,8 @@ export interface Comparison {
   readonly old: string;
   readonly fresh: string;
   readonly level: number;
+  readonly test?: StepTest;
+  readonly screened?: true;
   readonly reading: string;
   readonly tasks: readonly Task[];
   readonly aa: readonly Task[];
@@ -106,7 +108,7 @@ function taskOf(
   };
 }
 
-export function selfTerms(events: readonly LogEvent[], { session, data }: ComparisonReport) {
+export function selfTerms(events: readonly LogEvent[], { index, session, data }: ComparisonReport) {
   const { old, setting, solves } = data;
   const start = startOf(events, session);
   const noise = start?.noise === true;
@@ -120,6 +122,7 @@ export function selfTerms(events: readonly LogEvent[], { session, data }: Compar
       objective: objectiveRuleIn(data),
       judge: start === undefined ? undefined : judgeIn(start),
       halves: "mirrored" as const,
+      upTo: index,
     },
     solves: noise ? solves : solves / 2,
   };
@@ -161,6 +164,7 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
     const pairs = pairsReported(events, report);
     if (pairs.length === 0 || !isString(old) || !isString(fresh)) return [];
     const start = startOf(events, report.session) ?? {};
+    const test = stepTestIn(start);
     const retained = new Set(Array.isArray(start.retained) ? start.retained.filter(isString) : []);
     const of = (pair: Paired) => taskOf(pair, retained, finished, families);
     const next = epochs.find(({ from }) => from > report.index);
@@ -174,6 +178,8 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
         old,
         fresh,
         level: asNumber(level) ?? 0,
+        ...keyIfDefined("test", test === "sign" ? ("sign" as const) : undefined),
+        ...keyIfDefined("screened", report.data.screened === true ? (true as const) : undefined),
         reading: isString(reading) ? reading : "",
         tasks: pairs.map(of),
         aa: pairsReported(events, report, "old").map(of),

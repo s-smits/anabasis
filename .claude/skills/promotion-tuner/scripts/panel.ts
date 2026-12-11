@@ -1,16 +1,20 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
+import { SCREEN_MIN_TASKS } from "#src/campaign/round.ts";
 import {
   isSignificant,
+  JUDGE_STEP,
   objectiveScoreDelta,
   pointsOf,
   signFlipP,
+  signTestP,
+  TIE_BREAK_STEP,
   TIE_TOLERANCE,
   UNMEASURED,
   upperBound,
   wholePoints,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { JudgeWeights, ObjectiveRule, Paired } from "#src/kernel/compare.ts";
+import type { JudgeWeights, ObjectiveRule, Paired, StepTest } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { gitText } from "#src/meta/git.ts";
@@ -32,6 +36,7 @@ interface Sides {
   readonly halves: "mirrored";
   readonly objective?: ObjectiveRule | undefined;
   readonly judge?: JudgeWeights | undefined;
+  readonly upTo?: number | undefined;
 }
 
 export interface Tree {
@@ -48,11 +53,12 @@ export interface Tree {
     solves: number,
   ) => Paired[];
   points: (pair: Paired) => Points;
-  wilcoxonP: (differences: readonly number[]) => number;
+  testP: (differences: readonly number[], method?: StepTest) => number;
   isSignificant: (
     differences: readonly number[],
     unbilled: readonly number[] | null,
     level: number,
+    method?: StepTest,
   ) => boolean;
   billedBetween: (events: readonly LogEvent[], from: number, to: number) => number;
 }
@@ -85,6 +91,7 @@ export async function loadTree(path: string): Promise<Tree> {
   }
   const legacyPairs: unknown = Reflect.get(compare, "pairsOf");
   const splitMirrored: unknown = Reflect.get(compare, "splitMirroredAA");
+  const signP: unknown = Reflect.get(compare, "signTestP");
   if (!isFunction(legacyPairs) && !isFunction(splitMirrored)) {
     throw new Error(`${path} exports neither pairsOf nor splitMirroredAA in src/kernel/compare.ts`);
   }
@@ -98,6 +105,7 @@ export async function loadTree(path: string): Promise<Tree> {
     pairsReported: (events, report) => reports.pairsReported(events, report),
     pairsOf: (events, versions, sides, solves) => {
       if (isFunction(legacyPairs)) {
+        const capped = sides.upTo === undefined ? events : events.slice(0, sides.upTo + 1);
         // SAFETY: historical worktrees export `pairsOf(events, versions, sides, solves): { pairs: Paired[] }`.
         const readLegacy = legacyPairs as (
           e: readonly LogEvent[],
@@ -105,7 +113,7 @@ export async function loadTree(path: string): Promise<Tree> {
           s: Sides,
           n: number,
         ) => { readonly pairs: Paired[] };
-        return readLegacy(events, versions, sides, solves).pairs;
+        return readLegacy(capped, versions, sides, solves).pairs;
       }
       return compare.splitMirroredAA(
         events,
@@ -116,17 +124,20 @@ export async function loadTree(path: string): Promise<Tree> {
           comparison: sides.comparison,
           objective: sides.objective,
           judge: sides.judge,
+          upTo: sides.upTo,
         },
         solves,
       ).pairs;
     },
     points: (pair) => ({ bill: 0, ...compare.pointsOf(pair) }),
-    wilcoxonP: (differences) => compare.wilcoxonP(differences),
-    isSignificant: (differences, unbilled, level) => {
+    testP: (differences, method = "wilcoxon") =>
+      method === "sign" && isFunction(signP)
+        ? Number(Reflect.apply(signP, undefined, [differences]))
+        : compare.wilcoxonP(differences),
+    isSignificant: (differences, unbilled, level, method = "wilcoxon") => {
       if (!isFunction(stepOf)) {
-        return (
-          isFunction(significant) && Reflect.apply(significant, undefined, [differences, level]) === true
-        );
+        const args = method === "sign" ? [differences, level, "sign"] : [differences, level];
+        return isFunction(significant) && Reflect.apply(significant, undefined, args) === true;
       }
       try {
         const frontier = unbilled === null ? { differences } : { differences, unbilled };
@@ -147,8 +158,9 @@ const NEAR = 1e-9;
 export interface Mechanism {
   readonly name: string;
   score: (task: Task) => number;
-  test?: (scores: readonly number[], level: number, tasks: readonly Task[]) => boolean;
+  test?: (scores: readonly number[], level: number, tasks: readonly Task[], method?: StepTest) => boolean;
   guard?: (tasks: readonly Task[]) => boolean;
+  readonly screen?: number | null | undefined;
 }
 
 const RESOURCES = {
@@ -164,12 +176,13 @@ const CHOICES = {
   side: ["both", "cheaper", "dearer"],
   lead: ["any", "answers"],
   test: ["flip", "sign", "rank"],
+  judge: ["tree", "off", "tiebreak", "weighted"],
   retained: ["in", "out"],
   unit: ["task", "family", "first", "cap2", "cap3"],
 } as const;
 type Choice = keyof typeof CHOICES;
 const NUMBERS = ["validity", "objective", "bill", "turns", "seconds", "room", "floor", "untied"] as const;
-const OPTIONAL = ["level", "mostBill", "mostTurns", "mostSeconds"] as const;
+const OPTIONAL = ["level", "screen", "mostBill", "mostTurns", "mostSeconds"] as const;
 type Knobs = Readonly<
   Record<(typeof NUMBERS)[number], number> &
     Record<(typeof OPTIONAL)[number], number | null> & { [Key in Choice]: (typeof CHOICES)[Key][number] }
@@ -185,6 +198,7 @@ export const TODAY: Knobs = {
   floor: 1.25,
   untied: 0,
   level: null,
+  screen: null,
   mostBill: null,
   mostTurns: null,
   mostSeconds: null,
@@ -193,44 +207,28 @@ export const TODAY: Knobs = {
   side: "both",
   lead: "any",
   test: "rank",
+  judge: "tree",
   retained: "in",
   unit: "task",
 };
 
 export const STANDARD = [
-  "bill=0.1",
-  "bill=0.05",
-  "bill=0.01",
-  "bill=0.05,when=tied",
-  "bill=0.05,when=no-objective",
-  "bill=0.1,lead=answers",
-  "bill=0.1,side=cheaper,lead=answers",
-  "bill=0.1,side=dearer",
-  "bill=0.1,floor=1.5,lead=answers",
-  "seconds=0.05",
-  "seconds=0.05,when=tied",
-  "seconds=0.05,when=no-objective",
-  "mostBill=1.1",
-  "mostBill=1.25",
-  "mostBill=1.5",
-  "mostBill=2",
-  "mostSeconds=1.25",
-  "mostSeconds=1.5",
-  "mostSeconds=2",
-  "mostSeconds=4",
-  "mostTurns=1.25",
-  "room=0",
-  "room=0.05",
-  "validity=0.45,objective=0.45",
   "test=sign",
   "test=flip",
+  "screen=6",
+  "screen=8",
+  "screen=10",
+  "judge=off",
+  "judge=tiebreak",
+  "judge=weighted",
+  "room=0",
+  "room=0.05",
   "level=0.01",
   "untied=8",
   "retained=out",
   "unit=family",
-  "unit=first",
   "unit=cap2",
-  "unit=cap3",
+  "mostBill=1.5",
 ] as const;
 
 interface Panel {
@@ -246,6 +244,9 @@ interface Panel {
   readonly later: Readonly<Record<"same" | "other" | "none" | "unread", number>>;
   readonly ratios: Readonly<Record<Resource, number | null>>;
   readonly untied: number | null;
+  readonly dollars: number;
+  readonly hours: number;
+  readonly screened: number;
 }
 
 export const won = (diffs: readonly number[]): number => diffs.filter((d) => d > 0).length;
@@ -276,6 +277,28 @@ function resourceGain(knobs: Knobs, fresh: number | null, old: number | null): n
   return Math.max(-1, Math.min(1, ratio));
 }
 
+function sumOf(values: readonly number[]): number {
+  let total = 0;
+  for (const one of values) total += one;
+  return total;
+}
+
+function pairedForJudge(task: Task, mode: Knobs["judge"]): Paired {
+  const base = paired(task);
+  if (mode === "tree" || base.judged === undefined) return base;
+  if (mode === "off") {
+    const { judged: _dropped, ...plain } = base;
+    return plain;
+  }
+  const { weights, votes } = base.judged;
+  if (weights.code === 0) return base;
+  const next: JudgeWeights =
+    mode === "tiebreak"
+      ? { code: weights.code, judge: weights.judge, step: TIE_BREAK_STEP, tieBreak: true }
+      : { code: weights.code, judge: weights.judge, step: JUDGE_STEP };
+  return { ...base, judged: { weights: next, votes } };
+}
+
 function partsOf(task: Task, knobs: Knobs) {
   const sums = { objective: 0, bill: 0, turns: 0, seconds: 0 };
   for (const fresh of task.fresh) {
@@ -289,8 +312,9 @@ function partsOf(task: Task, knobs: Knobs) {
     }
   }
   const each = POINTS / Math.max(1, task.fresh.length * task.old.length);
-  const { validity, objective } = pointsOf(paired(task));
-  const curved = task.judged === undefined && (knobs.room !== TIE_TOLERANCE || knobs.gain !== "share");
+  const pair = pairedForJudge(task, knobs.judge);
+  const { validity, objective } = pointsOf(pair);
+  const curved = pair.judged === undefined && (knobs.room !== TIE_TOLERANCE || knobs.gain !== "share");
   return {
     answers:
       validity * knobs.validity +
@@ -335,11 +359,7 @@ function unitsOf(scores: readonly number[], tasks: readonly Task[], unit: Knobs[
 
 export function knobbed(knobs: Knobs, name: string): Mechanism {
   const pOf = (scores: readonly number[]) =>
-    knobs.test === "sign"
-      ? wilcoxonP(scores.map(Math.sign))
-      : knobs.test === "flip"
-        ? signFlipP(scores)
-        : wilcoxonP(scores);
+    knobs.test === "sign" ? signTestP(scores) : knobs.test === "flip" ? signFlipP(scores) : wilcoxonP(scores);
   const ceilings = [
     ["bill", knobs.mostBill],
     ["turns", knobs.mostTurns],
@@ -359,6 +379,7 @@ export function knobbed(knobs: Knobs, name: string): Mechanism {
     },
     guard: (tasks) =>
       ceilings.every(([resource, most]) => most === null || (ratioOf(tasks, resource) ?? 0) <= most),
+    screen: knobs.screen,
   };
 }
 
@@ -396,29 +417,47 @@ export function treeMechanism(tree: Tree, name: string): Mechanism {
       const { validity, objective, bill } = tree.points(paired(task));
       return wholePoints(validity + objective + bill);
     },
-    test: (scores, level, tasks) => tree.isSignificant(scores, tasks.map(answers), level),
+    test: (scores, level, tasks, method) => tree.isSignificant(scores, tasks.map(answers), level, method),
   };
 }
 
-function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number) {
-  const test = mechanism.test ?? isSignificant;
+export function isScreenedOut(
+  mechanism: Mechanism,
+  tasks: readonly Task[],
+  scores: readonly number[] = tasks.map(mechanism.score),
+): boolean {
+  const screen = mechanism.screen;
+  if (screen === undefined || screen === null || screen <= 0) return false;
+  if (tasks.length <= screen || tasks.length < SCREEN_MIN_TASKS) return false;
+  const stage1 = scores.slice(0, screen);
+  return stage1.filter((one) => one !== 0).length >= 2 && sumOf(stage1) < 0;
+}
+
+function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number, method?: StepTest) {
+  const test =
+    mechanism.test ??
+    ((scores: readonly number[], at: number, _tasks: readonly Task[], how?: StepTest) =>
+      isSignificant(scores, at, how));
   const scores = tasks.map(mechanism.score);
   return {
     scores,
-    up: test(scores, level, tasks),
+    screened: isScreenedOut(mechanism, tasks, scores),
+    up: test(scores, level, tasks, method),
     down: test(
       scores.map((o) => -o),
       level,
       tasks.map(swapped),
+      method,
     ),
   };
 }
 
 const stepsUnder = (mechanism: Mechanism, candidates: readonly Comparison[]) =>
   new Set(
-    candidates.filter(
-      ({ tasks, level }) => readOf(mechanism, tasks, level).up && (mechanism.guard?.(tasks) ?? true),
-    ),
+    candidates.filter(({ tasks, level, test }) => {
+      const read = readOf(mechanism, tasks, level, test);
+      return !read.screened && read.up && (mechanism.guard?.(tasks) ?? true);
+    }),
   );
 
 function repeatOf(mechanism: Mechanism, candidates: readonly Comparison[]) {
@@ -450,15 +489,37 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
   const controls = comparisons.filter(({ aa }) => aa.length > 0);
   const [steps, baseSteps] = [stepsUnder(mechanism, candidates), stepsUnder(base, candidates)];
   const added = candidates.filter((o) => steps.has(o) && !baseSteps.has(o));
-  const reads = controls.map(({ aa, level }) => ({ read: readOf(mechanism, aa, level), aa, level }));
-  const powered = ({ read, aa, level }: (typeof reads)[number]) =>
-    (mechanism.test ?? isSignificant)(
+  const reads = controls.map(({ aa, level, test }) => ({
+    read: readOf(mechanism, aa, level, test),
+    aa,
+    level,
+    test,
+  }));
+  const testOf =
+    mechanism.test ??
+    ((scores: readonly number[], at: number, _tasks: readonly Task[], how?: StepTest) =>
+      isSignificant(scores, at, how));
+  const powered = ({ read, aa, level, test }: (typeof reads)[number]) =>
+    testOf(
       read.scores.map(Math.abs),
       level,
       aa.map((task, at) => ((read.scores[at] ?? 0) < 0 ? swapped(task) : task)),
+      test,
     );
   const ratio = (resource: Resource) =>
     median([...steps].flatMap(({ tasks }) => ratioOf(tasks, resource) ?? [])) ?? null;
+  let [dollars, seconds, screened] = [0, 0, 0];
+  for (const { tasks } of candidates) {
+    const cut = isScreenedOut(mechanism, tasks);
+    if (cut) screened += 1;
+    const ran = cut && mechanism.screen != null ? tasks.slice(0, mechanism.screen) : tasks;
+    for (const { old, fresh } of ran) {
+      for (const solve of [...old, ...fresh]) {
+        dollars += solve.billed ?? 0;
+        seconds += solve.seconds ?? 0;
+      }
+    }
+  }
   const moved = { tasks: 0, lossToWin: 0, winToLoss: 0, tieToWin: 0, tieToLoss: 0 };
   for (const task of comparisons.flatMap(({ tasks }) => tasks)) {
     const [was, now] = [base.score(task), mechanism.score(task)];
@@ -490,7 +551,7 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
     classes,
     starter: {
       of: starters.length,
-      reads: starters.filter(({ tasks, level }) => readOf(mechanism, tasks, level).down).length,
+      reads: starters.filter(({ tasks, level, test }) => readOf(mechanism, tasks, level, test).down).length,
     },
     aa: {
       of: controls.length,
@@ -502,6 +563,9 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
     later,
     ratios: { bill: ratio("bill"), turns: ratio("turns"), seconds: ratio("seconds") },
     untied: median([...steps].map(({ tasks }) => tasks.map(mechanism.score).filter((o) => o !== 0).length)),
+    dollars,
+    hours: seconds / HOUR,
+    screened,
   };
 }
 
@@ -510,27 +574,24 @@ const two = (v: number | null) => (v === null ? "-" : v.toFixed(2));
 const share = (some: number, of: number) => (of === 0 ? "-" : (some / of).toFixed(2));
 
 function panelLines(panels: readonly Panel[], comparisons: readonly Comparison[]): string[] {
-  const solves = comparisons
-    .filter(({ kind }) => kind === "candidate")
-    .flatMap(({ tasks }) => tasks.flatMap(({ old, fresh }) => [...old, ...fresh]));
-  const dollars = solves.reduce((all, { billed }) => all + (billed ?? 0), 0);
-  const hours = solves.reduce((all, { seconds }) => all + (seconds ?? 0), 0) / HOUR;
   const width = Math.max(10, ...panels.map(({ name }) => name.length));
   const candidates = comparisons.filter(({ kind }) => kind === "candidate").length;
   return [
     `steps of ${String(candidates)} candidate comparisons; + and - against the first row; A/A is one-sided false steps of powered A/As (of all), with the 95% exact bound; bill, turns and secs are the new side over the reference in the comparisons it steps on`,
     `${"mechanism".padEnd(width)} steps   +   - | ahead lvl 0-0 bhd | starter  A/A (powered) | repeat | bill turns  secs | $/step h/step untied`,
-    ...panels.map(({ name, steps, added, dropped, classes, starter, aa, repeat, ratios, untied }) => {
-      const per = (total: number) => (steps.size === 0 ? "-" : (total / steps.size).toFixed(1));
-      return [
-        `${name.padEnd(width)} ${pad(String(steps.size), 5)} ${pad(`+${String(added.length)}`, 3)} ${pad(`-${String(dropped.length)}`, 3)}`,
-        `${pad(String(classes.ahead), 5)} ${pad(String(classes.level), 3)} ${pad(String(classes.zero), 3)} ${pad(String(classes.behind), 3)}`,
-        `${pad(`${String(starter.reads)}/${String(starter.of)}`, 7)} ${pad(`${String(aa.steps)}/${String(aa.powered)}`, 5)} ${pad(`(${String(aa.of)})`, 5)} ${pad(`${(100 * upperBound(aa.steps, aa.powered)).toFixed(1)}%`, 6)}`,
-        pad(share(repeat.same, repeat.signed), 6),
-        `${pad(two(ratios.bill), 4)} ${pad(two(ratios.turns), 5)} ${pad(two(ratios.seconds), 5)}`,
-        `${pad(per(dollars), 6)} ${pad(per(hours), 6)} ${pad(untied === null ? "-" : String(untied), 6)}`,
-      ].join(" | ");
-    }),
+    ...panels.map(
+      ({ name, steps, added, dropped, classes, starter, aa, repeat, ratios, untied, dollars, hours }) => {
+        const per = (total: number) => (steps.size === 0 ? "-" : (total / steps.size).toFixed(1));
+        return [
+          `${name.padEnd(width)} ${pad(String(steps.size), 5)} ${pad(`+${String(added.length)}`, 3)} ${pad(`-${String(dropped.length)}`, 3)}`,
+          `${pad(String(classes.ahead), 5)} ${pad(String(classes.level), 3)} ${pad(String(classes.zero), 3)} ${pad(String(classes.behind), 3)}`,
+          `${pad(`${String(starter.reads)}/${String(starter.of)}`, 7)} ${pad(`${String(aa.steps)}/${String(aa.powered)}`, 5)} ${pad(`(${String(aa.of)})`, 5)} ${pad(`${(100 * upperBound(aa.steps, aa.powered)).toFixed(1)}%`, 6)}`,
+          pad(share(repeat.same, repeat.signed), 6),
+          `${pad(two(ratios.bill), 4)} ${pad(two(ratios.turns), 5)} ${pad(two(ratios.seconds), 5)}`,
+          `${pad(per(dollars), 6)} ${pad(per(hours), 6)} ${pad(untied === null ? "-" : String(untied), 6)}`,
+        ].join(" | ");
+      },
+    ),
   ];
 }
 
@@ -577,6 +638,22 @@ function detailLines(panels: readonly Panel[], comparisons: readonly Comparison[
         `${String(added.filter((o) => above.includes(o)).length)} of ${String(added.length)} (above ${String(above.length)})`,
       ].join(" | ");
     }),
+    ...(panels.some(({ screened }) => screened > 0)
+      ? [
+          "",
+          "stage-1 futility screening against the first row's spend and solve hours",
+          ...panels
+            .filter(({ screened }) => screened > 0)
+            .map(({ name, screened, dollars, hours, dropped }) => {
+              const baseDollars = panels[0]?.dollars ?? 0;
+              const baseHours = panels[0]?.hours ?? 0;
+              const savedDollars = Math.max(0, baseDollars - dollars);
+              const savedHours = Math.max(0, baseHours - hours);
+              const pct = baseDollars > 0 ? `${((100 * savedDollars) / baseDollars).toFixed(1)}%` : "-";
+              return `  ${name.padEnd(width)} screened ${String(screened)}/${String(candidates.length)}, dropped ${String(dropped.length)} steps, saved $${savedDollars.toFixed(1)} (${pct}) and ${savedHours.toFixed(1)} h`;
+            }),
+        ]
+      : []),
   ];
 }
 
@@ -658,8 +735,8 @@ export async function panelMain(args: CommandArgs, tree: Tree, base: Mechanism):
   const allTasks = comparisons.flatMap(({ tasks, aa }) => [...tasks, ...aa]);
   const differ = allTasks.filter((t) => knobs.score(t) !== base.score(t)).length;
   const otherwise = comparisons.filter(
-    ({ kind, tasks, level, reading }) =>
-      kind === "candidate" && readOf(base, tasks, level).up !== (reading === "step"),
+    ({ kind, tasks, level, test, reading }) =>
+      kind === "candidate" && readOf(base, tasks, level, test).up !== (reading === "step"),
   ).length;
   const split = args.value("split");
   const named = args.flag("named")

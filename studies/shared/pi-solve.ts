@@ -30,12 +30,11 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { directCodingTools, selectedCodingTools } from "#src/tools/coding.ts";
-import { ending, text, tool } from "#src/tools/answer.ts";
+import { BEFORE_SUBMIT, ending, text, tool } from "#src/tools/answer.ts";
 import type { SolveClock } from "#src/tools/command.ts";
 import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
 import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
 import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
@@ -138,30 +137,18 @@ function duty(ask: Asked, guide: string | null): string {
   ].join(" ");
 }
 
-const MAX_HOOK_NUDGES = 2;
-const BEFORE_SUBMIT_SECONDS = 30;
-const BEFORE_SUBMIT_BYTES = 4096;
-
 function submitTool(
   said: { submitted: boolean },
   beforeSubmit?: (context: Context) => Promise<string | null>,
 ): AgentTool {
-  let nudges = 0;
+  const pause = BEFORE_SUBMIT.gate(beforeSubmit);
   return tool({
     name: "submit",
     description: "End the task: the working directory and the files the task names are graded as they stand.",
     parameters: Type.Object({}),
     execute: async (_args, _api, context) => {
-      if (beforeSubmit !== undefined && nudges < MAX_HOOK_NUDGES) {
-        const notice = await beforeSubmit(context);
-        if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-        if (notice !== null) {
-          nudges += 1;
-          return text(
-            `Submit paused by harness before_submit hook (check ${String(nudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
-          );
-        }
-      }
+      const paused = await pause(context);
+      if (paused !== null) return paused;
       said.submitted = true;
       return ending(text("Submitted."));
     },
@@ -219,11 +206,11 @@ async function solve(ask: Asked) {
       : async (context: Context): Promise<string | null> => {
           const left =
             clock.started === null
-              ? BEFORE_SUBMIT_SECONDS
+              ? BEFORE_SUBMIT.seconds
               : Math.max(
                   1,
                   Math.min(
-                    BEFORE_SUBMIT_SECONDS,
+                    BEFORE_SUBMIT.seconds,
                     Math.floor(clock.seconds - (performance.now() - clock.started) / 1000),
                   ),
                 );
@@ -237,7 +224,7 @@ async function solve(ask: Asked) {
                 cwd,
                 timeout: left,
                 onOutput: (chunk) => {
-                  if (out.length < BEFORE_SUBMIT_BYTES * 2) out += chunk;
+                  if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
                 },
               },
               context,
@@ -246,9 +233,7 @@ async function solve(ask: Asked) {
             if (context.abortSignal?.aborted === true) throw error;
           }
           if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-          if (res === null || !res.ok || res.value.exitCode === 0) return null;
-          const { shown } = boundText(out.trim(), BEFORE_SUBMIT_BYTES);
-          return shown === "" ? `hook exited with status ${String(res.value.exitCode ?? "unknown")}` : shown;
+          return res === null || !res.ok ? null : BEFORE_SUBMIT.format(res.value.exitCode, out);
         };
   // In the order a campaign's solver is given them (`solverTools`, `src/solver/run.ts`).
   const defined = [

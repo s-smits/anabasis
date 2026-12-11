@@ -173,7 +173,7 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     },
     "comparison.reported": (data) => ({
       group: "session",
-      what: `Comparison read ${asString(data.reading) ?? "nothing"}`,
+      what: `Comparison read ${asString(data.reading) ?? "nothing"}${data.screened === true ? " (screened)" : ""}`,
     }),
   } satisfies Record<string, LineFormatter>),
 );

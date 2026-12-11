@@ -12,7 +12,7 @@ import {
 } from "#src/campaign/climb.ts";
 import type { Split, StarterRead, TaskCohort } from "#src/campaign/climb.ts";
 import { calledBy, namesOf } from "#src/campaign/names.ts";
-import { isSignificant, signedRanks, type Tally, testOf } from "#src/kernel/compare.ts";
+import { isSignificant, signedRanks, type StepTest, type Tally, testOf } from "#src/kernel/compare.ts";
 import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
@@ -81,18 +81,27 @@ function signsFor(sizes: readonly number[], goal: number): number[] {
   return signs;
 }
 
-export function stepCount(fixed: readonly number[], free: readonly number[], level: number): StepCount {
+export function stepCount(
+  fixed: readonly number[],
+  free: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+): StepCount {
   const fixedCount = fixed.filter((one) => one !== 0).length;
   const sizes = free.filter((one) => one !== 0).map(Math.abs);
-  const freeRanks = signedRanks([...fixed, ...sizes])
-    .slice(fixedCount)
-    .map(Math.abs);
+  const freeRanks =
+    method === "sign"
+      ? sizes.map(() => 1)
+      : signedRanks([...fixed, ...sizes])
+          .slice(fixedCount)
+          .map(Math.abs);
   const ways = waysTo(freeRanks);
   const totals = ways.flatMap((count, total) => (count > 0n ? [total] : []));
   const steps = (total: number) =>
     isSignificant(
       [...fixed, ...signsFor(freeRanks, total).map((rank, at) => Math.sign(rank) * (sizes[at] ?? 0))],
       level,
+      method,
     );
   let [low, high] = [0, totals.length];
   while (low < high) {
@@ -108,8 +117,12 @@ function compositionOf(each: StarterRead): Composition {
   const after = each.rows.filter(({ cohort }) => cohort === "post-promotion");
   const slices = [...Map.groupBy(after, ({ writer }) => writer)].map(([writer, rows]) => {
     const margins = rows.map(({ margin }) => margin);
-    const { wins, losses, ties } = testOf(margins);
-    return { writer, tally: { wins, losses, ties }, alone: postPromotionOutcome(margins, each.level) };
+    const { wins, losses, ties } = testOf(margins, each.test);
+    return {
+      writer,
+      tally: { wins, losses, ties },
+      alone: postPromotionOutcome(margins, each.level, each.test),
+    };
   });
   const fixed = each.rows.filter(({ cohort }) => cohort !== "post-promotion").map(({ margin }) => margin);
   const draws = each.levelled
@@ -117,6 +130,7 @@ function compositionOf(each: StarterRead): Composition {
         fixed,
         after.map(({ margin }) => margin),
         each.level,
+        each.test,
       )
     : null;
   return { slices, draws, after: after.length, fixed };
@@ -147,7 +161,7 @@ function drawLine(each: StarterRead, { draws, after, fixed }: Composition): stri
   if (draws.free === 0) {
     return `  all ${String(after)} tasks written after tied, so no sign draw; the other tasks alone ${others}`;
   }
-  const tied = stepCount(fixed, [], each.level).confirm > 0n ? "confirm" : "do not confirm";
+  const tied = stepCount(fixed, [], each.level, each.test).confirm > 0n ? "confirm" : "do not confirm";
   return `  sign draws of the ${String(draws.free)} untied tasks written after: ${String(draws.confirm)} of ${String(draws.draws)} confirm at ${String(each.level)}; with every one tied, the other tasks alone ${tied}`;
 }
 

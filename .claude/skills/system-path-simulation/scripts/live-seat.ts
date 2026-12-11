@@ -27,7 +27,13 @@ import { plural } from "#src/meta/text.ts";
 import { codeLine, loginEnv, release, seedCut, stopProcessTree } from "#tools/runs/manage.ts";
 import { CAMPAIGNS, processes, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { compareSeats, composePrompt, pairSeats, requireCodexReady, resolveSeatArgs } from "./seat-tools.ts";
+import {
+  compareSeats,
+  composePrompt,
+  pairSeats,
+  prepareSeatCommand,
+  requireCodexReady,
+} from "./seat-tools.ts";
 import { runTraceVerb } from "./trace-forks.ts";
 
 const USAGE = `usage:
@@ -219,6 +225,7 @@ const NEWS: Readonly<Record<string, (data: JsonObject) => string>> = {
   "referee.draft.refused": () => "draft audit refused",
   "contract.frozen": () => "contract frozen",
   "build.checkpoint": (data) => `checkpoint ${shortDigest(data.harness)}`,
+  "harness.version": (data) => `harness ${shortDigest(data.version)}`,
   "harness.promoted": (data) => `promoted ${shortDigest(data.harness)}`,
   "harness.reverted": (data) => `reverted to ${shortDigest(data.harness)}`,
   "referee.finding": (data) => `ruling ${textOf(data.ruling)} on ${textOf(data.solve)}`,
@@ -315,19 +322,24 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   if (command.length === 0) args.die("name the command after --");
   const closed = existsSync(`${out}.stopped`) ? readFileSync(`${out}.stopped`, "utf8") : "";
   if (closed !== "") args.die(`${out} was stopped (${closed}): its round is read; seat under another --out`);
-  const fullCommand = [
-    ...command,
-    ...resolveSeatArgs(args.value("model"), args.value("effort"), command, args.die),
-  ];
-  requireCodexReady(fullCommand, args.die);
   const log = seedLog(tree, name, args.die);
+  const initialEvents = read(log);
+  const fullCommand = prepareSeatCommand({
+    model: args.value("model"),
+    effort: args.value("effort"),
+    cap,
+    command,
+    events: initialEvents,
+    die: args.die,
+  });
+  requireCodexReady(fullCommand, args.die);
   console.log(codeLine(tree, dirname(log)));
   const [load1 = 0] = loadavg();
   const cores = availableParallelism();
   if (load1 > cores) {
     console.log(`⚠ host 1m load ${load1.toFixed(1)} on ${String(cores)} cores: wall times may stretch`);
   }
-  const from = read(log).length;
+  const from = initialEvents.length;
   const child = capturedSpawn(["nice", "-n", "10", capturedExecPath, ...fullCommand, "--name", name], {
     cwd: tree,
     env: { ...loginEnv(runtimeProcess.env, args.value("login") ?? undefined), ANA_CHECK_HOST: "here" },
@@ -428,11 +440,18 @@ async function main(args: CommandArgs): Promise<number> {
   }
   if (verb === "prompt") {
     const [tree, name] = [args.required("tree"), args.required("name")];
+    const log = seedLog(tree, name, args.die);
     return composePrompt({
       tree,
       name,
-      log: seedLog(tree, name, args.die),
-      command: [...rest, ...resolveSeatArgs(args.value("model"), args.value("effort"), rest, args.die)],
+      log,
+      command: prepareSeatCommand({
+        model: args.value("model"),
+        effort: args.value("effort"),
+        command: rest,
+        events: read(log),
+        die: args.die,
+      }),
       die: args.die,
     });
   }

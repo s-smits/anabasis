@@ -4,12 +4,12 @@ import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-
 import { CODEX } from "#src/agent/backends/models.ts";
 import type { BuildRequest } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -31,7 +31,8 @@ const SESSION = "tools/campaign/session.ts";
 const CHECKPOINT = "tools/campaign/checkpoint.ts";
 const SEATED = ["--examiner", "--examiner-effort", "--reviewer", "--reviewer-effort"] as const;
 const SEAT_FLAG_RE = /^--(?:builder|examiner|reviewer|solver)(?:-effort)?(?:=|$)/u;
-const EFFORT_WORDS: Readonly<Record<string, string>> = { low: "l", medium: "m", high: "h", xhigh: "x" };
+const CAP_FLAG_RE = /^--cap(?:=|$)/u;
+const EFFORT_LETTER: Readonly<Record<string, string>> = { low: "l", medium: "m", high: "h", xhigh: "x" };
 const COMMAND_SEATS: readonly (readonly [string, readonly string[]])[] = [
   [BUILDER, ["builder", "examiner", "reviewer", "solver"]],
   [DRAFT, ["examiner", "reviewer"]],
@@ -39,20 +40,20 @@ const COMMAND_SEATS: readonly (readonly [string, readonly string[]])[] = [
   [SESSION, ["builder", "reviewer"]],
   [CHECKPOINT, ["reviewer"]],
 ];
+const NEEDS_CAP = [SESSION, CHECKPOINT] as const;
+const USES_SOLVER = [BUILDER, SESSION, CHECKPOINT] as const;
 const MEASURES: readonly (readonly [string, (r: Reading) => number])[] = [
   ["held", ({ held }) => held],
   ["proposed", ({ proposed }) => proposed],
 ];
 const THIN = 6;
 
-export function resolveSeatArgs(
-  model: string | null,
+const expandedSeats = (
+  model: string,
   effort: string | null,
   command: readonly string[],
   die: CommandArgs["die"],
-): readonly string[] {
-  if (model === null && effort === null) return [];
-  if (model === null) return die("name --model alongside --effort (e.g. --model gpt-6.2-sol --effort high)");
+) => {
   const allowed = COMMAND_SEATS.find(([path]) => (command[0] ?? "").endsWith(path))?.[1];
   if (allowed === undefined) {
     return die(
@@ -69,19 +70,67 @@ export function resolveSeatArgs(
   const normEffort =
     effort === null
       ? undefined
-      : ((EFFORT_WORDS[effort] ?? (/^[lmhx]$/u.test(effort) ? effort : null))?.repeat(4) ?? effort);
-  let resolved: readonly string[];
+      : ((EFFORT_LETTER[effort] ?? (/^[lmhx]$/u.test(effort) ? effort : null))?.repeat(4) ?? effort);
   try {
-    resolved = seatFlags(normModel, normEffort).seated;
+    return { allowed: new Set(allowed), full: seatFlags(normModel, normEffort).seated };
   } catch (error) {
     return die(errorMessage(error));
   }
-  const wanted = new Set(allowed);
-  return resolved.flatMap((part, i) =>
-    i % 2 === 0 && wanted.has(part.replace(/^--/u, "").replace(/-effort$/u, ""))
-      ? [part, resolved[i + 1] ?? ""]
-      : [],
-  );
+};
+
+export function lockedSolverOf(events: readonly LogEvent[]) {
+  const solver = asRecord(eventsOf(events, "campaign.setting").at(-1)?.event.data.solver);
+  const [model, effort] = [asString(solver?.model), asString(solver?.effort)];
+  return model !== null && effort !== null ? { model, effort } : null;
+}
+
+export function prepareSeatCommand(input: {
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly cap?: number | undefined;
+  readonly command: readonly string[];
+  readonly events?: readonly LogEvent[] | undefined;
+  readonly die: CommandArgs["die"];
+}): readonly string[] {
+  const { model, effort, cap, command, events, die } = input;
+  const script = command[0] ?? "";
+  let seatArgs: readonly string[] = [];
+  if (model !== null || effort !== null) {
+    if (model === null)
+      return die("name --model alongside --effort (e.g. --model gpt-6.2-sol --effort high)");
+    const { allowed, full } = expandedSeats(model, effort, command, die);
+    seatArgs = full.flatMap((part, i) =>
+      i % 2 === 0 && allowed.has(part.replace(/^--/u, "").replace(/-effort$/u, ""))
+        ? [part, full[i + 1] ?? ""]
+        : [],
+    );
+    const locked =
+      events !== undefined && USES_SOLVER.some((p) => script.endsWith(p)) ? lockedSolverOf(events) : null;
+    if (locked !== null) {
+      const flags = new Map(
+        full.flatMap((part, i) => (i % 2 === 0 ? [[part, full[i + 1] ?? ""] as const] : [])),
+      );
+      const [askedModel, askedEffort] = [flags.get("--solver"), flags.get("--solver-effort")];
+      if (askedModel !== undefined && askedModel !== locked.model) {
+        die(
+          `seed locks solver ${locked.model} (${locked.effort}), conflicting with --model ${model}: cut from a ${askedModel} run`,
+        );
+      }
+      if (askedEffort !== undefined && askedEffort !== locked.effort) {
+        const prefix = ["--builder-effort", "--examiner-effort", "--reviewer-effort"]
+          .map((flag) => EFFORT_LETTER[flags.get(flag) ?? ""] ?? "h")
+          .join("");
+        die(
+          `seed locks solver ${locked.model} (${locked.effort}), not ${askedEffort}: pass --effort ${prefix}${EFFORT_LETTER[locked.effort] ?? "m"} to match the seed, or cut from a run whose solver ran at ${askedEffort}`,
+        );
+      }
+    }
+  }
+  const addCap =
+    cap !== undefined &&
+    NEEDS_CAP.some((p) => script.endsWith(p)) &&
+    !command.some((one) => CAP_FLAG_RE.test(one));
+  return [...command, ...(addCap ? ["--cap", String(cap)] : []), ...seatArgs];
 }
 
 export function requireCodexReady(

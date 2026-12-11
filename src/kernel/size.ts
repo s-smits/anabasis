@@ -33,7 +33,7 @@ export function minSignificantTallies(tasks: number, level: number): Result[] {
   const results: Result[] = [];
   let [wins, losses] = [1, 0];
   for (let total = 1; total <= tasks; total += 1) {
-    if (isSignificant(equalMargins(wins, losses), level)) {
+    if (isSignificant(equalMargins(wins, losses), level, "sign")) {
       results.push({ wins, losses });
       losses += 1;
     } else wins += 1;

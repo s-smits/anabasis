@@ -85,9 +85,9 @@ const PROGRAMS_ONLY = [
   "--include=/trees/*/harness/.toolchain/*/bin/***",
   "--exclude=/trees/**",
 ];
-export const PRIVATE_NAMES = [".env", ".env.*", "*.env", CODEX_AUTH];
+const PRIVATE_NAMES = [".env", ".env.*", "*.env", CODEX_AUTH];
 const EXCLUDED = PRIVATE_NAMES.map((name) => `--exclude=${name}`);
-export const DERIVED: ReadonlySet<string> = new Set([
+const DERIVED: ReadonlySet<string> = new Set([
   "node_modules",
   ".bundle-snapshots",
   "__pycache__",
@@ -99,7 +99,7 @@ export const DERIVED: ReadonlySet<string> = new Set([
   "Library",
 ]);
 const DERIVED_LIST = [...DERIVED];
-export const PACKAGED = `python3 -I -c ${quoted(PACKAGE_PATHS)} ${DERIVED_LIST.map(quoted).join(" ")}`;
+const PACKAGED = `python3 -I -c ${quoted(PACKAGE_PATHS)} ${DERIVED_LIST.map(quoted).join(" ")}`;
 const FIND_FILES = `find . \\( -type d \\( ${DERIVED_LIST.map((name) => `-name ${quoted(name)}`).join(" -o ")} \\) -prune -exec printf '%s/\\0' {} + \\) -o ! -type d -print0`;
 const DELIVERED = join("states", DELIVERABLES.folder);
 const RECORD = [
@@ -127,7 +127,7 @@ const WAIT_MS = 200;
 const HOST_MS = 30_000;
 const PREPARED_HOST_MS = 180_000;
 
-export const packagedOf = (printed: string): Set<string> =>
+const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
 const entryOf = ({ name, path }: Run) => ({
@@ -566,14 +566,6 @@ export function holds(names: readonly string[]): void {
   for (const name of names.filter((one) => here.has(one))) console.log(name);
 }
 
-export function asked(
-  args: readonly string[],
-  targets = hostsOf(),
-  mode: "prepared" | "configured" = "prepared",
-) {
-  return askedScript(CLI, args, targets, mode);
-}
-
 export function answerOf<S extends TSchema>(schema: S, lines: readonly string[] | null): Static<S> | null;
 export function answerOf(schema: TSchema, lines: readonly string[] | null): JsonValue | null {
   if (lines === null) return null;
@@ -585,8 +577,7 @@ export function answerOf(schema: TSchema, lines: readonly string[] | null): Json
   }
 }
 
-export async function askedScript(
-  script: string,
+export async function asked(
   args: readonly string[],
   all = hostsOf(),
   mode: "prepared" | "configured" = "prepared",
@@ -594,7 +585,7 @@ export async function askedScript(
   const started = performance.now();
   return await Promise.all(
     all.map(async (host) => {
-      const { stdout, exitCode, signal } = await runCaptured(scriptCommand(host, script, args, mode), {
+      const { stdout, exitCode, signal } = await runCaptured(scriptCommand(host, CLI, args, mode), {
         timeout: mode === "prepared" && host.prepared !== true ? PREPARED_HOST_MS : HOST_MS,
       });
       const elapsedMs = Math.round(performance.now() - started);

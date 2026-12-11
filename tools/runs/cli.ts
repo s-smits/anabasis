@@ -1,7 +1,7 @@
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hasText } from "#src/meta/text.ts";
-import { hasLocalCluster, type Host } from "./host-config.ts";
+import { type Host, rawLocalForRoot } from "./host-config.ts";
 import { HERE, KEEPING, Misused, NAMING, ownArgs } from "./registry.ts";
 
 interface Verb {
@@ -154,12 +154,9 @@ const GROUPS: Record<string, Record<string, Verb>> = {
       "bun --env-file=.env.runs run runs fetch [<name>] [--from <host>] [--whole]",
     ),
     loadwatch: v(
-      (a) =>
-        a.includes("--json")
-          ? import("./loadstream.ts").then((m) => m.stream(a))
-          : import("./load.ts").then((m) => m.loadwatch(a)),
-      "each machine's CPU and load, live (--json: CPU and GPU in detail as JSON lines, loadstream.ts)",
-      "bun run runs loadwatch [<seconds>] [--once | -s|--short [-w|--window 1m|5m|15m] | --json]",
+      (a) => import("./load.ts").then((m) => m.loadwatch(a)),
+      "each machine's CPU, load and history (--history; --json streams CPU and GPU)",
+      "bun run runs loadwatch [<seconds>] [--once | -s|--short [-w 1m|5m|15m] | -w 1h|24h|7d | --history [--json] | --json]",
     ),
   },
   "handover and simulation": {
@@ -196,7 +193,7 @@ const LOCAL_VERB = v(
 
 const BASE_VERBS: Record<string, Verb> = Object.fromEntries(Object.values(GROUPS).flatMap(Object.entries));
 let localChecked: boolean | undefined;
-const includeLocal = (): boolean => (localChecked ??= hasLocalCluster(runtimeProcess.cwd()));
+const includeLocal = (): boolean => (localChecked ??= rawLocalForRoot(runtimeProcess.cwd()) !== undefined);
 const groupsOf = () =>
   includeLocal()
     ? { ...GROUPS, "logins and hosts": { ...GROUPS["logins and hosts"], local: LOCAL_VERB } }

@@ -1,14 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { informative, pairArms, splitMirroredAA } from "../src/kernel/compare.ts";
+import {
+  informative,
+  isReferenceSaturated,
+  objectiveCeiling,
+  pairArms,
+  splitMirroredAA,
+} from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
   familyConcentration,
   firstComparisonSaturation,
-  isReferenceSaturated,
   lastReports,
   latestBuilt,
-  objectiveCeiling,
   pairsReported,
   poolOf,
   referenceOf,

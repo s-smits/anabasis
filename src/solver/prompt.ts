@@ -211,7 +211,7 @@ export const seededDigests = (
   ...Object.fromEntries(
     [...taskFiles(publicInput)]
       .filter(([path]) => workspace || !isReservedWorkspacePath(path))
-      .map(([path, bytes]) => [path, sha256(bytes)] as const),
+      .map(([path, bytes]) => [seededPath(path), sha256(bytes)] as const),
   ),
   ...(workspace
     ? { [INSTRUCTION_FILE]: sha256(Buffer.from(workspaceInstruction(publicInput, resources), "utf8")) }

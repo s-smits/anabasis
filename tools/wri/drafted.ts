@@ -157,7 +157,7 @@ export function siblingRows(prompt: string, archive: string, own: string): strin
 
 function publicExam(events: readonly LogEvent[], bundle: string): string[] {
   const format = draftOf(events)?.answerFormat;
-  const contract = contractOf(readPack(bundle).brief, format ?? null);
+  const contract = contractOf(readPack(bundle).brief, format);
   const { held, released } = taskSets(events);
   const packed = new Map(readPack(bundle).tasks.map((t) => [t.taskId, t.publicInput] as const));
   const proposals = new Map(proposedTasks(events).map((p) => [p.version, p] as const));

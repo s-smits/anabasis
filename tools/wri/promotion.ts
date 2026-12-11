@@ -9,9 +9,10 @@ import {
   objectiveScoreDelta,
   pointsOf,
   scoresIn,
+  type StepTest,
+  stepTestIn,
   testOf,
   TIE_TOLERANCE,
-  wilcoxonP,
 } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
@@ -49,18 +50,22 @@ const MOST_PATHS = 6;
 const largestOf = (scores: readonly number[], sign: 1 | -1) =>
   scores.filter((one) => Math.sign(one) === sign).toSorted((a, b) => Math.abs(b) - Math.abs(a));
 
-export function spareOf(scores: readonly number[], level: number): number {
+export function spareOf(scores: readonly number[], level: number, method: StepTest = "wilcoxon"): number {
   const wins = largestOf(scores, 1);
   const rest = scores.filter((one) => one <= 0);
-  const lost = wins.findIndex((_, i) => !isSignificant([...rest, ...wins.slice(i + 1)], level));
+  const lost = wins.findIndex((_, i) => !isSignificant([...rest, ...wins.slice(i + 1)], level, method));
   return lost === -1 ? wins.length : lost;
 }
 
-export function shortOf(scores: readonly number[], level: number): number | null {
+export function shortOf(
+  scores: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+): number | null {
   const losses = largestOf(scores, -1);
   const rest = scores.filter((one) => one >= 0);
   for (let turned = 0; turned <= losses.length; turned += 1) {
-    if (isSignificant([...rest, ...losses.map((one, i) => (i < turned ? -one : one))], level)) {
+    if (isSignificant([...rest, ...losses.map((one, i) => (i < turned ? -one : one))], level, method)) {
       return turned;
     }
   }
@@ -207,10 +212,12 @@ function restTriggers(
   });
   const joined = joinedTest(rests.map(({ last }) => last));
   const [wins, losses] = [joined.filter((o) => o > 0).length, joined.filter((o) => o < 0).length];
+  const joinedMethod: StepTest =
+    rests.length > 0 && rests.every(({ own }) => stepTestIn(own) === "sign") ? "sign" : "wilcoxon";
   const together =
     rests.length < 2 || joined.length === 0
       ? ""
-      : `; joined ${String(wins)}-${String(losses)}-${String(joined.length - wins - losses)} p ${formatPValue(wilcoxonP(joined))}`;
+      : `; joined ${String(wins)}-${String(losses)}-${String(joined.length - wins - losses)} p ${formatPValue(testOf(joined, joinedMethod).p)}`;
   const bare = rests.flatMap(({ session, last }) => {
     const [old, fresh] = [validOf(asRecord(last.valid)?.old), validOf(asRecord(last.valid)?.fresh)];
     return old.tasks > 0 && old.none / old.tasks > BARE
@@ -381,13 +388,14 @@ export function promotionTriggers(log: Index): Trigger[] {
   const reads = starterReads(log.events);
   const sumCohort = (c: TaskCohort) => summed(reads.map(({ cohorts }) => cohorts[c].whole));
   const afterSum = reads.length >= 2 ? sumCohort("post-promotion") : null;
-  const carriers = log.compared.flatMap(({ session, last }) => {
+  const carriers = log.compared.flatMap(({ session, own, last }) => {
     const unbilled = scoresIn(last.scored);
     if (text(last.reading) !== "step" || unbilled.length === 0) {
       return [];
     }
-    const spare = spareOf(unbilled, count(last.level));
-    const ret = testOf(scoresIn(last.retained));
+    const method = stepTestIn(own);
+    const spare = spareOf(unbilled, count(last.level), method);
+    const ret = testOf(scoresIn(last.retained), method);
     const won = Object.values(asRecord(last.families) ?? {})
       .map((f) => asRecord(asRecord(f)?.frontier))
       .filter((h) => count(h?.wins) + count(h?.losses) + count(h?.ties) > 0)

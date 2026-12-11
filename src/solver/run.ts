@@ -10,7 +10,6 @@ import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import { Cancellation, checkCouldNotRun, nonRetryableProvider, unanswered } from "../kernel/solve.ts";
 import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
 import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
 import { asRecord, isNumber, type JsonValue } from "../meta/json-shape.ts";
@@ -20,7 +19,7 @@ import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
-import { type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
+import { BEFORE_SUBMIT, type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools } from "../tools/coding.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { networkReach, runSandboxed, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
@@ -410,9 +409,6 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
   };
 }
 
-const BEFORE_SUBMIT_SECONDS = 30;
-const BEFORE_SUBMIT_BYTES = 4096;
-
 function beforeSubmitRunner(
   hookPath: string | null,
   sandbox: CommandSandbox,
@@ -422,15 +418,13 @@ function beforeSubmitRunner(
     let out = "";
     try {
       const { exitCode } = await runSandboxed(sandbox, shellQuote(hookPath), {
-        timeout: BEFORE_SUBMIT_SECONDS,
+        timeout: BEFORE_SUBMIT.seconds,
         signal: context.abortSignal,
         onData: (data) => {
-          if (out.length < BEFORE_SUBMIT_BYTES * 2) out += data.toString("utf8");
+          if (out.length < BEFORE_SUBMIT.bytes * 2) out += data.toString("utf8");
         },
       });
-      if (exitCode === 0) return null;
-      const { shown } = boundText(out.trim(), BEFORE_SUBMIT_BYTES);
-      return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
+      return BEFORE_SUBMIT.format(exitCode, out);
     } catch (error) {
       if (context.abortSignal?.aborted === true) throw error;
       return null;

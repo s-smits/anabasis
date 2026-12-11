@@ -477,6 +477,27 @@ describe("the starter comparison in an epoch's row", () => {
     expect(epochLine(present(second))).toContain("waiting for Starter Pack check");
     expect(epochLine(present(first))).not.toContain("Starter Pack");
   });
+
+  it("honours comparison.started test=sign on both starter confirmations and A/A controls", () => {
+    const wilcoxonOnly = [-1000, -1000, -1000, -1000, -1000, -1000, 100, 100];
+    const noiseOnly = wilcoxonOnly.map((one) => -one);
+    const run = (test?: "sign") =>
+      epochsOf([
+        opened,
+        promoted,
+        event("comparison.started", {
+          session: "g-2",
+          old: "h2",
+          fresh: "S",
+          starter: "S",
+          ...(test === undefined ? {} : { test }),
+        }),
+        starterRead({ differences: wilcoxonOnly }, { noise: { differences: noiseOnly } }),
+      ])[1];
+    const [wilcoxon, sign] = [run(), run("sign")];
+    expect([wilcoxon?.confirmed, wilcoxon?.falsePromotion.errors]).toEqual([true, 1]);
+    expect([sign?.confirmed, sign?.falsePromotion.errors]).toEqual([false, 0]);
+  });
 });
 
 describe("a campaign against its bars", () => {

@@ -4,7 +4,7 @@ Frame every empirical claim strictly from the campaign log: owning mechanism fir
 
 ## 1. What a `step` does not establish
 
-A `step` (`isSignificant`, `wilcoxonP` in `src/kernel/compare.ts`) is one statistical draw under one fixed condition. It does not establish:
+A `step` (`isSignificant`, `wilcoxonP`/`signTestP` in `src/kernel/compare.ts`) is one statistical draw under one fixed condition. It does not establish:
 - generalisation to a different deadline, budget, solver, reasoning effort, or host codebase;
 - which harness component drove the gain (only an ablation against `programs-of:<digest>`, via `resolveCheckpoint` in `tools/campaign/campaign.ts`, separates installed programs from guide and tools);
 - improved solver reasoning (pre-installed engines save setup time under a wall-clock cap);
@@ -15,7 +15,7 @@ A `step` (`isSignificant`, `wilcoxonP` in `src/kernel/compare.ts`) is one statis
 Before claiming gain in any PR, report, or message, state these three reads in order (naming any that are missing):
 1. **Post-promotion tasks (`starter-reads.ts <run> --tasks`):** tally on tasks written after the promotion alone. Across 49 starter reads, confirmations dropped from 23 to 10 once selection tasks (`chosen`) were removed.
 2. **External transfer against `bareSolver`:** native `pi` outside benchmark (`bun run runs bench --store <dir>` scores finished reads at `$0`; rolling a new read via `runs bench <run>` is paid and needs the operator's word).
-3. **Deciding factor (`decidedBy`, `src/kernel/compare.ts`):** validity, code objective, or judge (`JUDGE_STEP` count and failed judge reads). A step decided by judge steps alone proves judge preference until external transfer moves.
+3. **Deciding factor (`decidedBy`, `src/kernel/compare.ts`):** validity, code objective, or judge (`TIE_BREAK_STEP` / `JUDGE_STEP` count and failed judge reads). A step decided by judge steps alone proves judge preference until external transfer moves.
 
 Also state the **worst-case tally** counting every quarantined or unruled task against the candidate, and whether the step survives.
 

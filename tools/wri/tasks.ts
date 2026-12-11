@@ -2,10 +2,15 @@ import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { objectiveScoreDelta, type Paired, TIE_TOLERANCE } from "#src/kernel/compare.ts";
+import {
+  isReferenceSaturated,
+  objectiveScoreDelta,
+  type Paired,
+  TIE_TOLERANCE,
+} from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
-import { firstComparisonSaturation, isReferenceSaturated, poolOf } from "#src/kernel/reports.ts";
+import { firstComparisonSaturation, poolOf } from "#src/kernel/reports.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";

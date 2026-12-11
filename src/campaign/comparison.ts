@@ -1,9 +1,7 @@
 import {
   decidedBy,
   type DecidingFactor,
-  differenceOf,
   informative,
-  isSignificantBy,
   judgedPairs,
   judgeIn,
   type JudgeWeights,
@@ -20,6 +18,7 @@ import {
   splitMirroredAA,
   type StepTest,
   type Tally,
+  testOf,
   UNMEASURED,
   unsolved,
   wholePoints,
@@ -223,7 +222,7 @@ export function reported(events: readonly LogEvent[], id: string): Report | null
 
 export function solvesUnder(events: readonly LogEvent[], fixed: ComparisonSpec, upTo = events.length - 1) {
   const harnesses = new Set([fixed.old, fixed.fresh, fixed.starter]);
-  const own = countedSolves(events, upTo).filter(({ start }) => start.comparison === fixed.id);
+  const own = countedSolves(events, upTo, fixed.id);
   return ranUnder(events, own, upTo).flatMap((solve) =>
     solve.under.side === "test" &&
     harnesses.has(solve.under.harness) &&
@@ -253,19 +252,20 @@ function setsOf(
   fixed: ComparisonSpec,
   pairs: readonly Paired[],
   aside: readonly string[],
+  tested: Tested,
 ) {
   const named = familiesOf(events);
   const familyOf = (task: string) => named.get(task) ?? "unnamed";
   const frontier: Entered = {
     tasks: fixed.tasks,
     aside,
-    ...scored(pairs, fixed.test),
+    ...tested,
     of: pairs.map(({ task }) => task),
   };
-  const byFamily = Map.groupBy(pairs, ({ task }) => familyOf(task));
   const families = Object.fromEntries(
     [...new Set(fixed.tasks.map(familyOf))].map((family) => {
-      const { wins, losses, ties } = scored(byFamily.get(family) ?? [], fixed.test);
+      const diffs = tested.differences.filter((_, at) => familyOf(pairs[at]?.task ?? "") === family);
+      const { wins, losses, ties } = testOf(diffs, "sign");
       return [family, { frontier: { wins, losses, ties } }] as const;
     }),
   );
@@ -345,7 +345,8 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
   const kept = (pairs: readonly Paired[]) => pairs.filter(({ task }) => !open.has(task));
   const pairs = kept(first);
   const aside = coverage.aside.filter(scorable);
-  const sets = setsOf(all, fixed, pairs, aside);
+  const tested = scored(pairs, fixed.test);
+  const sets = setsOf(all, fixed, pairs, aside, tested);
   const againstItself = () =>
     kept(
       mirroredPairs(
@@ -363,8 +364,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     };
   };
   const mirrored = fixed.solves % 2 === 0 ? mirroredOf(againstItself()) : null;
-  const tested = scored(pairs, fixed.test);
-  const stepped = isSignificantBy(tested.differences, fixed.level, fixed.test);
+  const stepped = tested.p <= fixed.level;
   const reading: Reading = pairs.length === 0 ? "not-scored" : stepped ? "step" : "no-step";
   const solves = pairs.length === 0 ? [] : solvesIn(events);
   return {
@@ -391,17 +391,18 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     turns: turnsOf(solves, pairs),
     objective: fixed.objective ?? null,
     points: pairs.length === 0 ? null : pointsIn(pairs),
-    carried: pairs.length === 0 ? null : decidingFactors(pairs),
+    carried: pairs.length === 0 ? null : decidingFactors(pairs, tested.differences),
   };
 }
 
 function decidingFactors(
   pairs: readonly Paired[],
+  differences: readonly number[],
 ): Readonly<Record<DecidingFactor, readonly [number, number]>> {
   const tally: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
-  for (const pair of pairs) {
+  for (const [at, pair] of pairs.entries()) {
     const by = decidedBy(pair);
-    if (by !== null) tally[by][Math.sign(differenceOf(pair)) === 1 ? 0 : 1] += 1;
+    if (by !== null) tally[by][(differences[at] ?? 0) > 0 ? 0 : 1] += 1;
   }
   return tally;
 }

@@ -1,7 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { newsOf, readingOf, told } from "#skills/system-path-simulation/scripts/live-seat.ts";
-import { requireCodexReady, resolveSeatArgs } from "#skills/system-path-simulation/scripts/seat-tools.ts";
 import {
+  lockedSolverOf,
+  prepareSeatCommand,
+  requireCodexReady,
+} from "#skills/system-path-simulation/scripts/seat-tools.ts";
+import {
+  artifactSummary,
   forkCatalog,
   formatTraceDiff,
   resolveCutEvent,
@@ -250,7 +255,9 @@ describe("live-seat draft visibility", () => {
     const die = (msg: string): never => {
       throw new Error(msg);
     };
-    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"], die)).toEqual([
+    const seats = (model: string | null, effort: string | null, command: readonly string[]) =>
+      prepareSeatCommand({ model, effort, command, die }).slice(command.length);
+    expect(seats("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"])).toEqual([
       "--examiner",
       "openai-codex/gpt-6.2-sol",
       "--examiner-effort",
@@ -260,15 +267,13 @@ describe("live-seat draft visibility", () => {
       "--reviewer-effort",
       "high",
     ]);
-    expect(resolveSeatArgs("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"], die)).toEqual([
+    expect(seats("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
       "--examiner",
       "openai-codex/gpt-6.2-sol",
       "--examiner-effort",
       "high",
     ]);
-    expect(
-      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"], die),
-    ).toEqual([
+    expect(seats("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"])).toEqual([
       "--builder",
       "openai-codex/gpt-6.2-sol",
       "--builder-effort",
@@ -278,10 +283,13 @@ describe("live-seat draft visibility", () => {
       "--reviewer-effort",
       "high",
     ]);
-    expect(
-      resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"], die),
-    ).toEqual(["--reviewer", "openai-codex/gpt-6.2-sol", "--reviewer-effort", "high"]);
-    expect(resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"], die)).toEqual([
+    expect(seats("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"])).toEqual([
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+    ]);
+    expect(seats("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"])).toEqual([
       "--builder",
       "openai-codex/gpt-6.2-sol",
       "--builder-effort",
@@ -299,9 +307,7 @@ describe("live-seat draft visibility", () => {
       "--solver-effort",
       "high",
     ]);
-    expect(() => resolveSeatArgs("gpt-6.2-sol", "high", ["tools/other.ts"], die)).toThrow(
-      "seat harness-builder.ts",
-    );
+    expect(() => seats("gpt-6.2-sol", "high", ["tools/other.ts"])).toThrow("seat harness-builder.ts");
     expect(() =>
       requireCodexReady(
         ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-sol"],
@@ -455,5 +461,176 @@ describe("live-seat draft visibility", () => {
     );
     const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "b-1"));
     expect(diff.join("\n")).toContain("first divergence: post-cut turn +2");
+  });
+
+  it("auto-forwards --cap, guards locked solver mismatches, and extracts Codex fork metadata and trace artifact summaries", () => {
+    const die = (msg: string): never => {
+      throw new Error(msg);
+    };
+    const hhmmEvents: LogEvent[] = [
+      {
+        at: "2026-12-11T00:00:00Z",
+        kind: "campaign.setting",
+        data: { solver: { model: "openai-codex/gpt-6.2-sol", effort: "medium" } },
+      },
+      {
+        at: "2026-12-11T00:01:00Z",
+        kind: "draft.started",
+        data: { session: "d-1", model: "openai-codex/gpt-6.2-sol" },
+      },
+      { at: "2026-12-11T00:01:10Z", kind: "draft.turn", data: { session: "d-1", turn: 1 } },
+      {
+        at: "2026-12-11T00:01:20Z",
+        kind: "draft.call",
+        data: {
+          session: "d-1",
+          turn: 1,
+          tool: "draft_exam",
+          args: { evaluator_language: "python", checks: [{ id: "c1" }] },
+          isError: false,
+          text: "The draft does not stand. 1 fault:\n- rule R1 has 0 checks\n[Turn 1 of 80]",
+        },
+      },
+      {
+        at: "2026-12-11T00:02:00Z",
+        kind: "referee.call",
+        data: { reader: "draft-d-1-1", turn: 1, tool: "verify_dir", isError: false, text: "probe 1 ok" },
+      },
+      {
+        at: "2026-12-11T00:02:30Z",
+        kind: "referee.draft",
+        data: { session: "d-1", pass: 1, verdict: "sound" },
+      },
+      {
+        at: "2026-12-11T00:02:45Z",
+        kind: "exam.drafted",
+        data: { session: "d-1", draft: { evaluatorLanguage: "python", checks: [{ id: "c1" }] } },
+      },
+      { at: "2026-12-11T00:03:00Z", kind: "contract.frozen", data: { contract: "c-1" } },
+      {
+        at: "2026-12-11T00:04:00Z",
+        kind: "build.started",
+        data: { session: "b-1", model: "openai-codex/gpt-6.2-sol" },
+      },
+      { at: "2026-12-11T00:04:10Z", kind: "build.turn", data: { session: "b-1", turn: 1 } },
+      {
+        at: "2026-12-11T00:04:15Z",
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 1,
+          tool: "check_harness",
+          isError: false,
+          text: "The harness opens.\nHooks: before_submit.\n[Session: turn 1]",
+        },
+      },
+      { at: "2026-12-11T00:04:20Z", kind: "solve.started", data: { solve: "p-1" } },
+      {
+        at: "2026-12-11T00:04:30Z",
+        kind: "solve.finished",
+        data: { solve: "p-1", ending: { outcome: "pass" } },
+      },
+      {
+        at: "2026-12-11T00:04:40Z",
+        kind: "harness.version",
+        data: { session: "b-1", version: "deadbeef12345678" },
+      },
+      { at: "2026-12-11T00:04:50Z", kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+      { at: "2026-12-11T00:05:00Z", kind: "comparison.started", data: { session: "g-1" } },
+      { at: "2026-12-11T00:05:10Z", kind: "solve.started", data: { solve: "c-1", comparison: "g-1" } },
+      {
+        at: "2026-12-11T00:05:20Z",
+        kind: "solve.finished",
+        data: { solve: "c-1", ending: { outcome: "fail" } },
+      },
+    ];
+
+    expect(lockedSolverOf(hhmmEvents)).toEqual({ model: "openai-codex/gpt-6.2-sol", effort: "medium" });
+    expect(() =>
+      prepareSeatCommand({
+        model: "gpt-6.2-sol",
+        effort: "high",
+        cap: 10,
+        command: ["tools/campaign/session.ts", "--session", "b-1"],
+        events: hhmmEvents,
+        die,
+      }),
+    ).toThrow("pass --effort hhhm");
+    expect(() =>
+      prepareSeatCommand({
+        model: "opus",
+        effort: "medium",
+        cap: 10,
+        command: ["tools/campaign/checkpoint.ts", "--id", "g-1"],
+        events: hhmmEvents,
+        die,
+      }),
+    ).toThrow("conflicting with --model opus");
+    expect(
+      prepareSeatCommand({
+        model: "gpt-6.2-sol",
+        effort: "hhhm",
+        cap: 10,
+        command: ["tools/campaign/session.ts", "--session", "b-1"],
+        events: hhmmEvents,
+        die,
+      }),
+    ).toEqual([
+      "tools/campaign/session.ts",
+      "--session",
+      "b-1",
+      "--cap",
+      "10",
+      "--builder",
+      "openai-codex/gpt-6.2-sol",
+      "--builder-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-sol",
+      "--reviewer-effort",
+      "high",
+    ]);
+    expect(
+      prepareSeatCommand({
+        model: "gpt-6.2-sol",
+        effort: "hhhm",
+        cap: 10,
+        command: ["tools/campaign/session.ts", "--session", "b-1", "--cap", "6"],
+        events: hhmmEvents,
+        die,
+      }).filter((part) => part === "--cap"),
+    ).toHaveLength(1);
+    expect(
+      prepareSeatCommand({
+        model: "gpt-6.2-sol",
+        effort: "high",
+        cap: 10,
+        command: ["tools/eval/draft.ts", "--session", "d-1"],
+        events: hhmmEvents,
+        die,
+      }),
+    ).not.toContain("--cap");
+
+    const codexDir = join(tmp, "camp-codex-rich");
+    mkdirSync(codexDir, { recursive: true });
+    const cat = forkCatalog(codexDir, hhmmEvents, "all");
+    expect(cat.lockedSolver).toEqual({ model: "openai-codex/gpt-6.2-sol", effort: "medium" });
+    expect(cat.examShape).toBe("plain-workspace, python, 1 check");
+    expect(cat.comparisons).toEqual(["g-1"]);
+
+    const trace = traceReadingOf(codexDir, hhmmEvents, 0, null);
+    expect(trace.rows[0]?.tools[0]?.note).toBe("The draft does not stand. 1 fault: | - rule R1 has 0 checks");
+    expect(trace.rows[1]?.tools[0]?.note).toBe("The harness opens. | Hooks: before_submit.");
+    expect(artifactSummary(hhmmEvents, 0, null)).toEqual([
+      "artifacts (draft): plain-workspace, python, 1 check; verify_dir 1/1 ok; audits sound 1; frozen 1",
+      "artifacts (build): 1 harness version (latest deadbeef); solves pass 1, fail 1",
+    ]);
+    expect(artifactSummary(hhmmEvents, 0, "d-1")).toEqual([
+      "artifacts (draft): plain-workspace, python, 1 check; verify_dir 1/1 ok; audits sound 1",
+    ]);
+    expect(artifactSummary(hhmmEvents, 0, "b-1")).toEqual([
+      "artifacts (build): 1 harness version (latest deadbeef); solves pass 1",
+    ]);
+    expect(newsOf(hhmmEvents, 0)).toContain("harness deadbeef");
   });
 });

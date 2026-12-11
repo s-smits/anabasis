@@ -376,3 +376,59 @@ it("scores judged unit-scale tasks through treeMechanism and reconciles via repl
     rmSync(logsDir, { recursive: true, force: true });
   }
 });
+
+it("honours recorded test=sign and screened flags when replaying comparisons and A/A controls", async () => {
+  const tree = await loadTree(ROOT);
+  const splitPairs: Paired[] = [
+    ...Array.from({ length: 6 }, (_, at) => ({
+      task: `win-${String(at)}`,
+      old: [false, false],
+      fresh: [true, true],
+    })),
+    ...Array.from({ length: 2 }, (_, at) => ({
+      task: `loss-${String(at)}`,
+      old: [true, true],
+      fresh: [true, true],
+      objective: { direction: "higher" as const, scale: "unit" as const, old: [0.5, 0.5], fresh: [0.4, 0.4] },
+    })),
+  ];
+  const signStart: LogEvent = {
+    at: "2026-10-25T23:59:00.000Z",
+    kind: "comparison.started",
+    data: { session: "g-1", old: "reference", fresh: "candidate", test: "sign" },
+  };
+  const baseEvents: LogEvent[] = [
+    signStart,
+    {
+      at: "2026-10-26T00:00:00.000Z",
+      kind: "comparison.reported",
+      data: {
+        session: "g-1",
+        old: "reference",
+        fresh: "candidate",
+        setting: "s",
+        solves: 4,
+        versions: splitPairs.map(({ task }) => task),
+        frontier: { ...scored(splitPairs, "sign"), of: splitPairs.map(({ task }) => task) },
+        retained: "unmeasured",
+        scored: scored(splitPairs, "sign"),
+        level: 0.02,
+        reading: "no-step",
+        screened: true,
+        points: { validity: 6000, objective: -200 },
+      },
+    },
+  ];
+  const signTotals = emptyTotals();
+  const signLines = campaignLines(
+    { ...tree, read: () => baseEvents, pairsReported: () => [...splitPairs], pairsOf: () => [...splitPairs] },
+    { name: "sign-run", path: "unused" },
+    signTotals,
+  );
+  expect([signTotals.added, signTotals.toStep, signTotals.fromStep, signTotals.aaSteps]).toEqual([
+    0, 0, 0, 0,
+  ]);
+  expect(signLines.join("\n")).toContain("[sign, screened]");
+  const wilcoxonTotals = replay(tree, splitPairs, { promoted: false });
+  expect([wilcoxonTotals.added, wilcoxonTotals.aaSteps]).toEqual([1, 1]);
+});

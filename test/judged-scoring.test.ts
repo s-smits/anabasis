@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   informative,
+  isReferenceSaturated,
   JUDGE_STEP,
   judgedGain,
   judgedPairs,
@@ -9,8 +10,7 @@ import {
   pointsOf,
   TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
-import type { JudgeWeights, Paired, Vote } from "../src/kernel/compare.ts";
-import { isReferenceSaturated } from "../src/kernel/reports.ts";
+import type { JudgeWeights, Paired } from "../src/kernel/compare.ts";
 
 const MIRRORED = [-1, -0.5, 0, 0.5, 1];
 const CODE = [-1, -0.2, -0.05, 0, 0.05, 0.2, 1];
@@ -20,6 +20,7 @@ const WEIGHTS: JudgeWeights[] = [
   { code: 3, judge: 1 },
   { code: 1, judge: 4 },
 ];
+type Vote = NonNullable<Paired["judged"]>["votes"][number];
 const vote = (judge: number, holistic: number): Vote => ({ fresh: 0, old: 0, judge, holistic });
 
 describe("the judged composite gain", () => {

@@ -64,14 +64,21 @@ const HOST_DOTFILES = new Set([
   ".wget-hsts",
   ".python_history",
   ".lesshst",
+  ".bash_history",
+  ".sh_history",
+  ".node_repl_history",
+  ".sqlite_history",
 ]);
-const SUBMIT_PARAMETERS = Type.Object({
-  malformed: Type.Optional(
-    Type.String({
-      description: `Only for a malformed task: why no answer could meet it as posed. ${ANSWER_FILE} is then not read.`,
-    }),
-  ),
-});
+const submitParameters = (workspace: boolean) =>
+  Type.Object({
+    malformed: Type.Optional(
+      Type.String({
+        description: `Only for a malformed task: why no answer could meet it as posed. ${
+          workspace ? "Workspace files are then not submitted." : `${ANSWER_FILE} is then not read.`
+        }`,
+      }),
+    ),
+  });
 
 export const ENVIRONMENT_NOTES = Type.Optional(
   Type.Array(Type.String({ minLength: 1 }), {
@@ -258,6 +265,30 @@ async function captureDeliverables(
 
 const MAX_HOOK_NUDGES = 2;
 
+export const BEFORE_SUBMIT = {
+  seconds: 30,
+  bytes: 4096,
+  nudgePrefix: "Submit paused by harness before_submit hook",
+  format: (exitCode: number | null, output: string): string | null => {
+    if (exitCode === 0) return null;
+    const { shown } = boundText(output.trim(), BEFORE_SUBMIT.bytes);
+    return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
+  },
+  gate: (beforeSubmit: ((context: Context) => Promise<string | null>) | undefined) => {
+    let nudges = 0;
+    return async (context: Context): Promise<ToolExecutionResult | null> => {
+      if (beforeSubmit === undefined || nudges >= MAX_HOOK_NUDGES) return null;
+      const notice = await beforeSubmit(context);
+      if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
+      if (notice === null) return null;
+      nudges += 1;
+      return text(
+        `${BEFORE_SUBMIT.nudgePrefix} (check ${String(nudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
+      );
+    };
+  },
+} as const;
+
 async function deletedSeeded(
   env: ExecutionEnv,
   seeded: Readonly<Record<string, string>>,
@@ -313,13 +344,16 @@ export function submitTool(
   beforeSubmit?: (context: Context) => Promise<string | null>,
 ): AgentTool {
   const workspace = isWorkspaceContract(contract);
-  let hookNudges = 0;
+  const pause = BEFORE_SUBMIT.gate(beforeSubmit);
+  const tail = `at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing ${
+    workspace ? "" : `symlinks in ${DELIVERABLES.folder}/, `
+  }special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`;
   return tool({
     name: "submit",
     description: workspace
-      ? `Submit your completed workspace files. Submit captures regular files you created or modified in your working directory, at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`
-      : `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing symlinks in ${DELIVERABLES.folder}/, special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`,
-    parameters: SUBMIT_PARAMETERS,
+      ? `Submit your completed workspace files. Submit captures regular files you created or modified in your working directory, ${tail}`
+      : `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), ${tail}`,
+    parameters: submitParameters(workspace),
     execute: async ({ malformed }, api, context) => {
       if (desk.submitted !== undefined) return ending(text("Submitted."));
       const why = malformed?.trim() ?? "";
@@ -327,16 +361,8 @@ export function submitTool(
       if (desk.flagged !== undefined) return ending(text("Flagged."));
       const { env } = api;
       if (env === undefined) throw new Error("submit requires an execution environment");
-      if (beforeSubmit !== undefined && hookNudges < MAX_HOOK_NUDGES) {
-        const notice = await beforeSubmit(context);
-        if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-        if (notice !== null) {
-          hookNudges += 1;
-          return text(
-            `Submit paused by harness before_submit hook (check ${String(hookNudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
-          );
-        }
-      }
+      const paused = await pause(context);
+      if (paused !== null) return paused;
       const prepared = await readSubmittedAnswer(env, contract, seeded, context);
       if ("blocked" in prepared) return text(prepared.blocked);
       if (prepared.files.length > 0) desk.files = prepared.files;

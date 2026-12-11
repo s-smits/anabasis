@@ -9,9 +9,8 @@ import {
   scanTaskLeaks,
 } from "#src/harness/files.ts";
 import { formatBytes, harnessInventory } from "#src/harness/programs.ts";
-import { objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
+import { objectiveCeiling, objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { objectiveCeiling } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { objectiveOf } from "#src/kernel/verify.ts";

@@ -1,15 +1,20 @@
-import { decidedBy, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
+import {
+  decidedBy,
+  isReferenceSaturated,
+  type Paired,
+  remainingCodeHeadroom,
+  scoresIn,
+  unsolved,
+} from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
   familyConcentration,
   firstComparisonSaturation,
-  isReferenceSaturated,
   lastReports,
   pairsReported,
   poolOf,
   referenceOf,
-  remainingCodeHeadroom,
 } from "../kernel/reports.ts";
 import type { ComparisonReport, Outcome, TaskOutcome } from "../kernel/reports.ts";
 import { effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";

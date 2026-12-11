@@ -2,7 +2,16 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { closedOf, closures, notClosed, noted, noteReadings, stateWords } from "../tools/runs/logins.ts";
+import { runtimeProcess } from "../src/meta/process.ts";
+import {
+  closedOf,
+  closures,
+  logins,
+  notClosed,
+  noted,
+  noteReadings,
+  stateWords,
+} from "../tools/runs/logins.ts";
 import type { Reading } from "../tools/runs/logins.ts";
 
 const NOW = Date.parse("2026-11-05T21:00:00Z");
@@ -92,6 +101,46 @@ describe("what a picker takes from the closures kept", () => {
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips inactive logins during default runs usage and reads them under --all or explicit login name", async () => {
+    const { env } = runtimeProcess;
+    const saved = {
+      ANA_LOGINS: env.ANA_LOGINS,
+      CLAUDE_CODE_OAUTH_TOKEN1: env.CLAUDE_CODE_OAUTH_TOKEN1,
+      CLAUDE_CODE_OAUTH_TOKEN2: env.CLAUDE_CODE_OAUTH_TOKEN2,
+    };
+    const seen: string[][] = [];
+    const out: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => {
+      out.push(args.map(String).join(" "));
+    };
+    try {
+      env.ANA_LOGINS = JSON.stringify({
+        inactive: { claude1: { sub: "ultra", account: "one@example.com" } },
+        active: { claude2: { sub: "ultra", runs: 2, account: "two@example.com" }, codex: { runs: 1 } },
+      });
+      env.CLAUDE_CODE_OAUTH_TOKEN1 = "tok-1";
+      env.CLAUDE_CODE_OAUTH_TOKEN2 = "tok-2";
+      const stub = async (wanted: readonly string[]) => {
+        seen.push([...wanted]);
+        return wanted.map((id) => reading(id));
+      };
+      await logins(["--json"], stub);
+      await logins(["--json", "--all"], stub);
+      await logins(["--json", "claude1"], stub);
+      expect(seen).toEqual([["2"], ["2", "1"], ["1"]]);
+      expect(out).toHaveLength(3);
+    } finally {
+      console.log = origLog;
+      if (saved.ANA_LOGINS === undefined) delete env.ANA_LOGINS;
+      else env.ANA_LOGINS = saved.ANA_LOGINS;
+      if (saved.CLAUDE_CODE_OAUTH_TOKEN1 === undefined) delete env.CLAUDE_CODE_OAUTH_TOKEN1;
+      else env.CLAUDE_CODE_OAUTH_TOKEN1 = saved.CLAUDE_CODE_OAUTH_TOKEN1;
+      if (saved.CLAUDE_CODE_OAUTH_TOKEN2 === undefined) delete env.CLAUDE_CODE_OAUTH_TOKEN2;
+      else env.CLAUDE_CODE_OAUTH_TOKEN2 = saved.CLAUDE_CODE_OAUTH_TOKEN2;
     }
   });
 });

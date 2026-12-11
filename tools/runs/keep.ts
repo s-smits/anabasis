@@ -215,12 +215,14 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
 }
 
 function poolOf(file: string, env: Env): () => Promise<readonly string[]> {
-  const named = async () =>
-    /^ANA_LOGINS=["']?([^"'\s#]*)/mu.exec(
+  const named = async () => {
+    const match = /^ANA_LOGINS=(?:'([^']*)'|"([^"]*)"|([^\s#]*))/mu.exec(
       await Bun.file(file)
         .text()
         .catch(() => ""),
-    )?.[1];
+    );
+    return match?.[1] ?? match?.[2] ?? match?.[3];
+  };
   const follows = named().then((first) => first === env.ANA_LOGINS);
   let last = env.ANA_LOGINS;
   return async () => {

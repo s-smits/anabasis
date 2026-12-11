@@ -2464,7 +2464,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("run", String.raw`#!/bin/sh\n# json.loads answer\n# import usedmod\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" "$HOME/harness/.toolchain/hooks" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md" && printf "#!/bin/sh\\ntest -f result.txt || { echo missing result.txt; exit 1; }\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
         }),
         call("practice", { tasks: ["t-1"] }),
         install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
@@ -2482,7 +2482,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("check_harness", {}),
         call("bash", {
           command:
-            'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py "$HOME"/harness/.toolchain/docs/*.md',
+            'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py "$HOME"/harness/.toolchain/docs/*.md && printf "#!/usr/bin/env python3\\nimport no_such_hook_dep_xyz\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
         }),
         call("check_harness", {}),
         finish,
@@ -2496,11 +2496,12 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       id: `b-use-${s.scratch.slice(-6)}`,
       practise: async (task, dir, digest, kill) => {
         const ran = await s.request.practise(task, dir, digest, kill);
-        for (const [turn, toolName, args, isError] of [
-          [2, "bash", { command: "run" }, true],
-          [3, "read", { path: "docs/used-guide.md" }, false],
-          [4, "edit", { edits: [{ newText: "import editmod" }] }, false],
-          [5, "bash", { command: "run" }, true],
+        for (const [turn, toolName, args, isError, body] of [
+          [2, "bash", { command: "run" }, true, ""],
+          [3, "read", { path: "docs/used-guide.md" }, false, ""],
+          [4, "edit", { edits: [{ newText: "import editmod" }] }, false, ""],
+          [5, "bash", { command: "run" }, true, ""],
+          [6, "submit", {}, false, "Submit paused by harness before_submit hook (check 1 of 2):\nmissing"],
         ] as const) {
           append(s.request.log, "solve.call", {
             solve: ran.solve,
@@ -2508,7 +2509,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
             tool: toolName,
             args,
             isError,
-            text: "",
+            text: body,
           });
         }
         return ran;
@@ -2523,6 +2524,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       },
     });
     const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
+    expect(checked?.text).toContain("Hooks: before_submit (1/1 nudged in practice).\n");
     expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
     expect(checked?.text).toContain(
       "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), bad-interp (unpractised), hello 0/1, late (unpractised), offline-fetch (unpractised), silent-127 (unpractised).\n",
@@ -2533,6 +2535,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).toContain(
       "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-127: exit 127.",
     );
+    expect(checked?.text).not.toContain("hooks/before_submit:");
     expect(checked?.text).not.toContain("Names a practice task id");
     expect(checked?.text).not.toContain("Unused Python modules");
     expect(checked?.text).not.toContain("Unused docs");
@@ -2541,6 +2544,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     expect(checked?.text).not.toContain("bin/run");
     expect(emptied?.text).toContain("Programs: none.");
+    expect(emptied?.text).toContain(
+      "Startup check (clean PYTHONPATH): hooks/before_submit: ModuleNotFoundError: No module named 'no_such_hook_dep_xyz'.",
+    );
     expect(emptied?.text).not.toContain("Practice use");
     expect(emptied?.text).not.toContain("Unused Python modules");
     expect(emptied?.text).not.toContain("Unused docs");

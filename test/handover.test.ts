@@ -162,6 +162,7 @@ describe("a campaign's reading", () => {
       level: 0.1,
       cap: 100,
       modelTurns: null,
+      screened: false,
       points: null,
       carried: null,
       candidateFails: {},

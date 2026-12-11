@@ -268,6 +268,7 @@ const MAX_HOOK_NUDGES = 2;
 export const BEFORE_SUBMIT = {
   seconds: 30,
   bytes: 4096,
+  nudgePrefix: "Submit paused by harness before_submit hook",
   format: (exitCode: number | null, output: string): string | null => {
     if (exitCode === 0) return null;
     const { shown } = boundText(output.trim(), BEFORE_SUBMIT.bytes);
@@ -282,7 +283,7 @@ export const BEFORE_SUBMIT = {
       if (notice === null) return null;
       nudges += 1;
       return text(
-        `Submit paused by harness before_submit hook (check ${String(nudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
+        `${BEFORE_SUBMIT.nudgePrefix} (check ${String(nudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
       );
     };
   },

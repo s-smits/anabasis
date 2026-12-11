@@ -79,6 +79,7 @@ interface Compared {
   readonly cap: number | null;
   readonly modelTurns: number | null;
   readonly reading: string | null;
+  readonly screened: boolean;
   readonly tally: Tally | null;
   readonly validity: number | null;
   readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
@@ -304,6 +305,7 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
     cap: asNumber(dollars),
     modelTurns: asNumber(told),
     ...reportFields(report),
+    screened: last?.data.screened === true,
     candidateFails: candidateFailKinds(ran, fresh),
     means: oldMean !== null && freshMean !== null ? { old: oldMean, fresh: freshMean } : null,
     validity: pairs.length === 0 ? null : pairs.filter((pair) => pointsOf(pair).validity !== 0).length,

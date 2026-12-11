@@ -34,7 +34,7 @@ import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/ope
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
-import { text, tool } from "../tools/answer.ts";
+import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
@@ -333,6 +333,26 @@ function formatForeign(tree: string | null): string[] {
   ];
 }
 
+function hookLine(
+  events: readonly LogEvent[],
+  states: string,
+  reference: string,
+  hook: string | null,
+): string[] {
+  if (hook === null) return [];
+  const ran = practiceRan(events).filter(
+    ({ under }) =>
+      under.harness !== reference && beforeSubmitHook(join(states, under.harness, TOOL_TREE_DIR)) !== null,
+  );
+  if (ran.length === 0) return ["Hooks: before_submit."];
+  const nudged = ran.filter(({ id }) =>
+    traceOf(events, "solve", id).calls.some(
+      (call) => call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix),
+    ),
+  ).length;
+  return [`Hooks: before_submit (${String(nudged)}/${String(ran.length)} nudged in practice).`];
+}
+
 function checkSummary(
   bench: Checkable,
   harness: Harness,
@@ -355,7 +375,7 @@ function checkSummary(
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
-    ...(hook === null ? [] : ["Hooks: before_submit."]),
+    ...hookLine(events, bench.request.states, bench.reference.harness.digest, hook),
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
     ...programUsageLine(events, bench.request.states, bench.reference.harness.digest, programs),
     harness.guide === null
@@ -378,7 +398,7 @@ function checkSummary(
 }
 
 const BIN_SMOKE_ERR_RE =
-  /(?:ModuleNotFoundError|ImportError|SyntaxError|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
+  /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
 const BIN_SMOKE_CAP = 12;
 const BIN_SMOKE_TIMEOUT = 5;
 
@@ -391,32 +411,45 @@ async function checkBinSmoke(
   const aborted = () => signal?.aborted === true;
   if (toolTree === null || aborted()) return [];
   const binDir = join(home, HOME_TOOL_TREE, "bin");
-  if (!existsSync(binDir)) return [];
-  const names = readdirSync(binDir)
-    .filter((name) => {
-      const stat = lstatSync(join(binDir, name));
-      return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
-    })
-    .toSorted()
-    .slice(0, BIN_SMOKE_CAP);
+  const bins = existsSync(binDir)
+    ? readdirSync(binDir)
+        .filter((name) => {
+          const stat = lstatSync(join(binDir, name));
+          return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
+        })
+        .toSorted()
+        .slice(0, BIN_SMOKE_CAP)
+        .map((name) => ({
+          label: `bin/${name}`,
+          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
+          timeoutNote: "on --help",
+        }))
+    : [];
+  const targets = [
+    ...bins,
+    ...(beforeSubmitHook(toolTree) === null
+      ? []
+      : [
+          {
+            label: "hooks/before_submit",
+            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
+            timeoutNote: "on empty workspace",
+          },
+        ]),
+  ];
   const issues: string[] = [];
-  for (const name of names) {
+  for (const target of targets) {
     if (aborted()) break;
     const chunks: Buffer[] = [];
-    const rel = `./harness/.toolchain/bin/${name}`;
     try {
-      const { exitCode } = await runSandboxed(
-        sandbox,
-        `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" ${shellQuote(rel)} --help </dev/null >/dev/null`,
-        {
-          onData: (data) => {
-            chunks.push(data);
-          },
-          timeout: BIN_SMOKE_TIMEOUT,
-          envScript: false,
-          ...keyIfDefined("signal", signal),
+      const { exitCode } = await runSandboxed(sandbox, target.cmd, {
+        onData: (data) => {
+          chunks.push(data);
         },
-      );
+        timeout: BIN_SMOKE_TIMEOUT,
+        envScript: false,
+        ...keyIfDefined("signal", signal),
+      });
       if (exitCode === 0) continue;
       const out = Buffer.concat(chunks).toString("utf8");
       const line = out
@@ -424,24 +457,26 @@ async function checkBinSmoke(
         .map((each) => each.trim())
         .find((each) => BIN_SMOKE_ERR_RE.test(each));
       if (line !== undefined) {
-        issues.push(`bin/${name}: ${line.slice(0, 140)}`);
+        issues.push(`${target.label}: ${line.slice(0, 140)}`);
       } else if (exitCode === 126 || exitCode === 127) {
         const last =
           out
             .split("\n")
             .findLast((each) => each.trim() !== "")
             ?.trim() ?? `exit ${String(exitCode)}`;
-        issues.push(`bin/${name}: ${last.slice(0, 140)}`);
+        issues.push(`${target.label}: ${last.slice(0, 140)}`);
       }
     } catch (error) {
       if (aborted()) break;
       const msg = errorMessage(error);
       const timed = /^timeout:(\d+)$/u.exec(msg);
       if (timed === null) {
-        issues.push(`bin/${name}: ${msg.slice(0, 140)}`);
+        issues.push(`${target.label}: ${msg.slice(0, 140)}`);
       } else {
         const secs = Number(timed[1]);
-        if (secs >= BIN_SMOKE_TIMEOUT) issues.push(`bin/${name}: timed out after ${String(secs)}s on --help`);
+        if (secs >= BIN_SMOKE_TIMEOUT) {
+          issues.push(`${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`);
+        }
       }
     }
   }

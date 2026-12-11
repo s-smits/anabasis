@@ -6,8 +6,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
-import { replicateDivergence } from "../src/builder/prompt.ts";
+import { formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { checkpoint, SCREEN_TASKS } from "../src/campaign/round.ts";
+import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
@@ -553,6 +554,8 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       }
       expect(refereed).toContain("t-1");
       expect(read(log).at(-1)?.data.screened).toBe(true);
+      const history = formatComparisonHistory(campaignOf(screenLog).steps);
+      expect(history.join("\n")).toContain("screened early after stage 1");
 
       const seenArmCount = new Map<string, number>();
       const refereedSplit: string[] = [];

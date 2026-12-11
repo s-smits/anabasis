@@ -545,8 +545,21 @@ async function runCut(args: CommandArgs): Promise<number> {
   const resolved = resolveCutEvent(source, read(log), session, atTurn);
   const target = join(tree, CAMPAIGNS, name);
   seedCampaign(source, target, { events: String(resolved.cutEvents) });
+  const emptyHome =
+    (resolved.seat === "draft" || resolved.seat === "exam") && !existsSync(join(target, "examiner-home"));
   if (args.flag("json")) {
-    console.log(capturedJsonStringify({ ...resolved, target, basename: basename(target) }, null, 2));
+    console.log(
+      capturedJsonStringify(
+        {
+          ...resolved,
+          target,
+          basename: basename(target),
+          ...(emptyHome ? { examinerHome: "empty" } : {}),
+        },
+        null,
+        2,
+      ),
+    );
     return 0;
   }
   const common = `--fork-from ${resolved.session} --at-turn ${String(resolved.atTurn)}`;
@@ -554,8 +567,11 @@ async function runCut(args: CommandArgs): Promise<number> {
     resolved.seat === "build"
       ? `${BUILDER} --moves 1 ${common}`
       : `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
+  const homeWarning = emptyHome
+    ? `\n  ⚠ no examiner-home snapshot existed at ${resolved.session} T${String(resolved.atTurn)}; Examiner starts with an empty home (only opening.md)`
+    : "";
   console.log(
-    `seeded ${name} at event ${String(resolved.cutEvents)} (${resolved.session} T${String(resolved.atTurn)}${resolved.preCompaction ? ", pre-compaction" : ""})\n  run: bun .claude/skills/system-path-simulation/scripts/live-seat.ts start --tree <tree> --name ${name} --out <scratch>/${name} --cap 6 --minutes 20 --login <N> --model <model> -- ${runCmd}`,
+    `seeded ${name} at event ${String(resolved.cutEvents)} (${resolved.session} T${String(resolved.atTurn)}${resolved.preCompaction ? ", pre-compaction" : ""})${homeWarning}\n  run: bun .claude/skills/system-path-simulation/scripts/live-seat.ts start --tree <tree> --name ${name} --out <scratch>/${name} --cap 6 --minutes 20 --login <N> --model <model> -- ${runCmd}`,
   );
   return 0;
 }

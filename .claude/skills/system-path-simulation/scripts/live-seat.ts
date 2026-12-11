@@ -196,7 +196,9 @@ export function told(r: Reading): string[] {
   ];
   return [
     `events ${String(r.events[0])} to ${String(r.events[1])}, ${r.minutes.toFixed(0)} min, $${r.billed.toFixed(2)} billed`,
-    `sessions ${r.sessions.join(", ") || "none"}; ended ${r.ended.join(", ") || "none yet"}`,
+    ...(r.sessions.length > 0 || r.comparisons.length === 0
+      ? [`sessions ${r.sessions.join(", ") || "none"}; ended ${r.ended.join(", ") || "none yet"}`]
+      : []),
     ...(r.drafted > 0 || Object.keys(r.audits).length > 0 || r.frozen > 0
       ? [`exam drafted ${String(r.drafted)}, audits ${countsLine(r.audits)}, frozen ${String(r.frozen)}`]
       : []),

@@ -140,6 +140,7 @@ describe("live-seat draft visibility", () => {
     expect(compReading.rulings).toEqual({ "check-defect": 1 });
     expect(compReading.reported).toBe(1);
     expect(told(compReading)).toContain("comparisons g-5 (reported 1), solves 1/2, rulings check-defect 1");
+    expect(told(compReading).some((line) => line.startsWith("sessions "))).toBe(false);
     expect(told(compReading).some((line) => line.startsWith("drafts proposed"))).toBe(false);
     expect(newsOf(compEvents, 0)).toEqual(["ruling check-defect on s-1", "g-5 reported no-step"]);
 
@@ -910,6 +911,129 @@ describe("live-seat draft visibility", () => {
     expect(readFileSync(claudeOut, "utf8")).toContain("forked-session");
     expect(readFileSync(claudeOut, "utf8")).toContain("1. Avoided shallow tasks.");
     expect(read(claudeLog)).toHaveLength(claudeEvents.length);
+
+    const lagCamp = join(tmp, "debrief-trailing-turn");
+    mkdirSync(join(lagCamp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    writeFileSync(
+      join(lagCamp, CLAUDE_SESSIONS_DIR, "d-1.jsonl"),
+      `${[row("user", "u0", { message: { role: "user", content: "Open." } }), ...completeTurn(1)].join("\n")}\n`,
+    );
+    const lagLog = join(lagCamp, "log.jsonl");
+    append(lagLog, "draft.started", { session: "d-1", model: "claude/claude-opus-5-5" });
+    append(lagLog, "draft.turn", { session: "d-1", turn: 1, text: "Checked draft." });
+    append(lagLog, "draft.call", {
+      session: "d-1",
+      turn: 1,
+      tool: "bash",
+      isError: false,
+      text: "ok",
+      ms: 20,
+    });
+    append(lagLog, "draft.turn", { session: "d-1", turn: 2, text: "Submitting final draft." });
+    append(lagLog, "draft.call", {
+      session: "d-1",
+      turn: 2,
+      tool: "draft_exam",
+      isError: false,
+      text: "The draft stands: it is the campaign's exam.",
+      ms: 400,
+    });
+    append(lagLog, "draft.finished", { session: "d-1", ended: "stands" });
+    append(lagLog, "contract.frozen", { contract: {} });
+    const lagDry = await runDebrief({
+      log: lagLog,
+      from: 0,
+      target: "Verify trailing turn appears in forked-session debrief",
+      stopped: "ended by itself",
+      dryRun: true,
+    });
+    expect(lagDry.seat.mode).toBe("forked-session");
+    expect(lagDry.seat.fork?.atTurn).toBe(1);
+    expect(lagDry.prompt.opening).toContain("=== AFTER TRANSCRIPT CUT (from log.jsonl)");
+    expect(lagDry.prompt.opening).toContain("d-1 T2: draft_exam");
+    expect(lagDry.prompt.opening).toContain("The draft stands");
+    expect(lagDry.prompt.opening).toContain("ended: d-1:stands");
+    expect(lagDry.prompt.opening).toContain("contract: frozen");
+
+    const forkLagCamp = join(tmp, "debrief-fork-trailing-turn");
+    mkdirSync(join(forkLagCamp, CLAUDE_SESSIONS_DIR), { recursive: true });
+    writeFileSync(
+      join(forkLagCamp, CLAUDE_SESSIONS_DIR, "d-sim.jsonl"),
+      `${[
+        row("user", "u0", { message: { role: "user", content: "Open." } }),
+        ...completeTurn(1),
+        ...completeTurn(2),
+        ...completeTurn(3),
+      ].join("\n")}\n`,
+    );
+    const forkLagLog = join(forkLagCamp, "log.jsonl");
+    append(forkLagLog, "draft.started", { session: "d-sim", model: "claude/claude-opus-5-5" });
+    append(forkLagLog, "draft.turn", { session: "d-sim", turn: 1, text: "Inspecting." });
+    append(forkLagLog, "draft.call", {
+      session: "d-sim",
+      turn: 1,
+      tool: "bash",
+      isError: false,
+      text: "ok",
+      ms: 20,
+    });
+    append(forkLagLog, "draft.turn", { session: "d-sim", turn: 2, text: "Freezing." });
+    append(forkLagLog, "draft.call", {
+      session: "d-sim",
+      turn: 2,
+      tool: "draft_exam",
+      isError: false,
+      text: "The draft stands.",
+      ms: 200,
+    });
+    const forkLagDry = await runDebrief({
+      log: forkLagLog,
+      from: 0,
+      target: "Verify mid-session fork trailing turn detection",
+      stopped: "ended by itself",
+      dryRun: true,
+    });
+    expect(forkLagDry.seat.mode).toBe("forked-session");
+    expect(forkLagDry.prompt.opening).toContain("=== AFTER TRANSCRIPT CUT (from log.jsonl)");
+    expect(forkLagDry.prompt.opening).toContain("d-sim T2: draft_exam");
+    expect(forkLagDry.prompt.opening).not.toContain("d-sim T1: bash");
+
+    const cutOutTree = join(tmp, "cut-warn-tree");
+    mkdirSync(join(cutOutTree, ".ana", "d2"), { recursive: true });
+    expect(
+      JSON.parse(
+        execTextSync(process.execPath, [
+          join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+          "cut",
+          "--from",
+          lagCamp,
+          "--tree",
+          cutOutTree,
+          "--name",
+          "sim-cut-empty-home",
+          "--session",
+          "d-1",
+          "--at-turn",
+          "1",
+          "--json",
+        ]),
+      ),
+    ).toMatchObject({ examinerHome: "empty" });
+    const cutText = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "cut",
+      "--from",
+      lagCamp,
+      "--tree",
+      cutOutTree,
+      "--name",
+      "sim-cut-empty-home-text",
+      "--session",
+      "d-1",
+      "--at-turn",
+      "1",
+    ]);
+    expect(cutText).toContain("no examiner-home snapshot existed at d-1 T1");
 
     const midToolCamp = join(tmp, "debrief-midtool");
     mkdirSync(join(midToolCamp, CLAUDE_SESSIONS_DIR), { recursive: true });

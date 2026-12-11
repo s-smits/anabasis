@@ -294,6 +294,18 @@ export function resolveDebriefSeat(input: {
   };
 }
 
+const formatTraceRows = (rows: ReturnType<typeof traceReadingOf>["rows"]): string[] =>
+  rows.flatMap((row) => [
+    `  ${row.session} T${String(row.logTurn ?? row.index)}: ${toolLine(row)}`,
+    ...row.tools.flatMap((call) =>
+      call.isError && call.errorHead !== ""
+        ? [`    err(${call.tool}): ${call.errorHead}`]
+        : call.note !== ""
+          ? [`    -> ${call.tool}: ${call.note}`]
+          : [],
+    ),
+  ]);
+
 export function buildTracePacket(input: {
   readonly folder: string;
   readonly events: readonly LogEvent[];
@@ -305,16 +317,7 @@ export function buildTracePacket(input: {
   const trace = traceReadingOf(folder, events, from, session);
   const shownRows = trace.rows.slice(-MAX_TRACE_ROWS);
   const omitted = trace.rows.length - shownRows.length;
-  const turnLines = shownRows.flatMap((row) => [
-    `  ${row.session} T${String(row.logTurn ?? row.index)}: ${toolLine(row)}`,
-    ...row.tools.flatMap((call) =>
-      call.isError && call.errorHead !== ""
-        ? [`    err(${call.tool}): ${call.errorHead}`]
-        : call.note !== ""
-          ? [`    -> ${call.tool}: ${call.note}`]
-          : [],
-    ),
-  ]);
+  const turnLines = formatTraceRows(shownRows);
   const finalTexts = tracesIn(events.slice(from))
     .filter(
       (item): item is Turn =>
@@ -345,6 +348,71 @@ export function buildTracePacket(input: {
   ].join("\n");
 }
 
+function buildPostForkPacket(input: {
+  readonly folder: string;
+  readonly events: readonly LogEvent[];
+  readonly from: number;
+  readonly seat: DebriefSeat;
+  readonly summaryLines?: readonly string[];
+}): string | null {
+  const { folder, events, from, seat, summaryLines = [] } = input;
+  if (seat.fork === null) return null;
+  let savedTurns: ReturnType<typeof transcriptTurns>["turns"];
+  try {
+    savedTurns = transcriptTurns(readFileSync(seat.fork.transcript, "utf8")).turns.slice(0, seat.fork.atTurn);
+  } catch {
+    return null;
+  }
+  const trace = traceReadingOf(folder, events, from, seat.session);
+  const sameTools = (rowIdx: number, saved: (typeof savedTurns)[number]) => {
+    const tools = trace.rows[rowIdx]?.tools ?? [];
+    return tools.length === saved.tools.length && tools.every((call, i) => call.tool === saved.tools[i]);
+  };
+  let missing = Math.max(0, trace.rows.length - savedTurns.length);
+  const lastSaved = savedTurns.at(-1);
+  if (
+    missing === 0 &&
+    trace.rows.length > 0 &&
+    lastSaved !== undefined &&
+    !sameTools(trace.rows.length - 1, lastSaved)
+  ) {
+    const maxDrop = Math.min(4, trace.rows.length - 1);
+    missing =
+      Array.from({ length: maxDrop }, (_, i) => i + 1).find((drop) =>
+        sameTools(trace.rows.length - 1 - drop, lastSaved),
+      ) ?? 1;
+  }
+  const trailing = missing > 0 ? formatTraceRows(trace.rows.slice(-missing)) : [];
+  const artifacts = [
+    ...artifactSummary(events, from, seat.session),
+    ...(seat.seat === "draft" && events.slice(from).some(({ kind }) => kind === "contract.frozen")
+      ? ["contract: frozen"]
+      : []),
+  ];
+  const comparisons = summaryLines.filter(
+    (line) =>
+      line.startsWith("comparisons ") ||
+      line.startsWith("campaign ended ") ||
+      line.startsWith("exam drafted "),
+  );
+  if (
+    trailing.length === 0 &&
+    trace.endings.length === 0 &&
+    artifacts.length === 0 &&
+    comparisons.length === 0
+  ) {
+    return null;
+  }
+  const body = [
+    "Note: Claude Code saves transcripts before final tool completion, so the turns and outcomes below occurred in log.jsonl after the forked turn.",
+    ...trailing,
+    ...(trace.endings.length > 0 ? [`ended: ${trace.endings.join(", ")}`] : []),
+    ...artifacts,
+    ...comparisons,
+  ].join("\n");
+  return `=== AFTER TRANSCRIPT CUT (from log.jsonl)\n${boundText(body, READING_BYTES).shown}`;
+}
+
 export function debriefPrompt(input: {
   readonly seat: DebriefSeat;
   readonly target: string;
@@ -361,7 +429,7 @@ export function debriefPrompt(input: {
     `The simulation has ended (${stopped}). Step out of role and review this simulation candidly.`,
     `Seat: ${seatLabel}`,
     `Custom simulation target: ${target}`,
-    ...(seat.mode === "trace-replay" && tracePacket !== null ? ["", tracePacket] : []),
+    ...(tracePacket !== null && tracePacket !== "" ? ["", tracePacket] : []),
     "",
     "Answer concisely in plain markdown with concrete turn/tool citations (no tool calls):",
     "1. **Alignment with target:** How well did your behaviour match the custom simulation target, and what in the prompt, home files, or tool outputs steered you toward or away from it?",
@@ -539,7 +607,13 @@ export async function runDebrief(input: DebriefInput): Promise<DebriefResult> {
           session: packetSession,
           summaryLines: summaryLines?.(events, from),
         })
-      : null;
+      : buildPostForkPacket({
+          folder,
+          events,
+          from,
+          seat,
+          ...(summaryLines === undefined ? {} : { summaryLines: summaryLines(events, from) }),
+        });
   const prompt = debriefPrompt({ seat, target: cleanTarget, stopped, tracePacket });
   if (dryRun) {
     return { seat, prompt, markdown: null, billed: 0, outPath: null, crash: null };

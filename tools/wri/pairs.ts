@@ -3,13 +3,13 @@ import { manifestOf } from "#src/kernel/answer-files.ts";
 import {
   decidedBy,
   differenceOf,
-  gainOver,
-  GAP_FLOOR,
   isSignificant,
+  objectiveScoreDelta,
   pointsOf,
   scoresIn,
   spreadApart,
   testOf,
+  TIE_TOLERANCE,
   unsolved,
   wholePoints,
   wilcoxonP,
@@ -19,7 +19,7 @@ import { familiesOf, OPENING, proposalsOf } from "#src/kernel/history.ts";
 import { eventsOf } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { lastReports, pairsReported, poolOf, startedComparisons } from "#src/kernel/reports.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ended, passed, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import type { Judged, Ran } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -201,7 +201,7 @@ export function sideGap(
     const best = bests.get(task);
     let entry: number | null = null;
     if (best !== undefined && objective?.scale === "unit") {
-      entry = median(measures.map((m) => 1 + gainOver(objective, best, m)));
+      entry = median(measures.map((m) => 1 + objectiveScoreDelta(objective, best, m)));
     } else if (best !== undefined && best > 0) {
       entry = median(
         measures.filter((m) => m > 0).map((m) => (objective?.direction === "lower" ? m / best : best / m)),
@@ -215,7 +215,7 @@ export function sideGap(
   }
   return {
     ratio: median(ratios),
-    atBest: ratios.filter((r) => r <= 1 + GAP_FLOOR).length,
+    atBest: ratios.filter((r) => r <= 1 + TIE_TOLERANCE).length,
     read: ratios.length,
     unread,
   };
@@ -402,7 +402,7 @@ function pairSummaryLines(
 function comparisonRows(
   events: readonly LogEvent[],
   start: JsonObject,
-  report: Reported | undefined,
+  report: ComparisonReport | undefined,
   shared: Pick<PairCtx, "writers" | "ran" | "byTask" | "bests"> & {
     readonly bias: ReturnType<typeof judgeBiasIndex>;
   },
@@ -580,11 +580,11 @@ function repeatLine(pairs: readonly Paired[], verdicts: ReadonlyMap<string, Judg
 
 function reportedScoreLines(
   events: readonly LogEvent[],
-  report: Reported,
+  report: ComparisonReport,
   ctx: {
     readonly family: ReadonlyMap<string, string | null>;
     readonly verdicts: ReadonlyMap<string, Judged>;
-    readonly reports: readonly Reported[];
+    readonly reports: readonly ComparisonReport[];
     readonly starts: ReturnType<typeof eventsOf>;
     readonly taskEvents: ReturnType<typeof eventsOf>;
   },
@@ -620,7 +620,7 @@ function reportedScoreLines(
         fv === ov
           ? fv &&
             p.objective !== undefined &&
-            gainOver(p.objective, p.objective.fresh[f], p.objective.old[o]) >= GAP_FLOOR
+            objectiveScoreDelta(p.objective, p.objective.fresh[f], p.objective.old[o]) >= TIE_TOLERANCE
           : fv,
       ),
     );

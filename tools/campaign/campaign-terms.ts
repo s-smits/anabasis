@@ -16,7 +16,13 @@ import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { evalHeadroom, lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import {
+  lastReports,
+  latestBuilt,
+  MAX_STALLED_ROUNDS,
+  referenceOf,
+  headroomStatus as reportHeadroomStatus,
+} from "#src/kernel/reports.ts";
 import type { Cap } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -234,7 +240,7 @@ const FLAG_SPECS = {
   ],
   patience: [
     STR,
-    `improvement patience (moves without a gain) and supply patience (readings without room) (${String(PATIENCE)})`,
+    `improvement patience (moves without a gain) and supply patience (readings without room) (${String(MAX_STALLED_ROUNDS)})`,
   ],
   builder: [SESSION_OPTIONS.builder, "the Builder's model"],
   "builder-effort": [STR, "the Builder's effort"],
@@ -455,7 +461,7 @@ export function opened(
   const opening: Opening = {
     project: projectOf(log, values.project, was),
     budget,
-    patience: values.patience === undefined ? (was?.patience ?? PATIENCE) : Number(values.patience),
+    patience: values.patience === undefined ? (was?.patience ?? MAX_STALLED_ROUNDS) : Number(values.patience),
     seats: resolvedSeats,
     attended,
     judged,
@@ -557,10 +563,10 @@ export const readAgainst = (events: readonly LogEvent[], fresh: string, referenc
 export function headroomStatus(
   events: readonly LogEvent[],
   reference = referenceOf(events) ?? starterIn(events),
-): "none" | "too-hard" | "room" {
+): "saturated" | "unsolvable" | "open" {
   const last = lastReports(events).findLast(({ data }) => data.old === reference || data.fresh === reference);
-  if (last === undefined) return "room";
-  return evalHeadroom(last.data, last.data.old === reference ? "old" : "fresh");
+  if (last === undefined) return "open";
+  return reportHeadroomStatus(last.data, last.data.old === reference ? "old" : "fresh");
 }
 
 export function selectComparison(input: {
@@ -615,10 +621,10 @@ export function selectComparison(input: {
         ? "Fresh tasks are needed before comparing another candidate."
         : `Examiner session ${examiningSession} is still writing tasks.`;
     if (decided.move === "examine" && decided.code === "no-room") {
-      const room = headroomStatus(events, reference);
-      if (room !== "room") {
+      const status = headroomStatus(events, reference);
+      if (status !== "open") {
         const why =
-          room === "too-hard"
+          status === "unsolvable"
             ? "The last comparison produced no valid answer on either harness."
             : "The last comparison left too little scoring headroom for the reference harness.";
         return { refused: `${why} ${nextStep}`, needsTasks: true };

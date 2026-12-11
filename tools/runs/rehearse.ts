@@ -1,6 +1,6 @@
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
-import type { Reader } from "#src/audit/auditor.ts";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { examine } from "#src/examiner/session.ts";
 import type { Examined, Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
@@ -156,7 +156,7 @@ function scriptedBuilder() {
   );
 }
 
-function scriptedJudge(): Reader {
+function scriptedJudge(): AuditorConfig {
   const faux = fauxProvider({ models: [{ id: "script-judge", contextWindow: 200_000, cost: PRICE }] });
   const vote: FauxResponseFactory = (context) => {
     faux.appendResponses([vote]);

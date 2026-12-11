@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ComparisonBar, Promotion } from "../../models.ts";
-import { outcomeTotals } from "../../views/campaign-data.ts";
+import { outcomeLabel, outcomeTotals } from "../../views/campaign-data.ts";
 import type { Slot } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/outcome.ts";
 
@@ -142,7 +142,7 @@ export function CountsTable({
     // Tables ignore a 1px width, so the visually hidden container wraps the table in a block.
     <div className="ana-sr-only ana-shown-on-focus">
       <table className="ana-table">
-        <caption>Scored tasks by outcome, one row a comparison, each opening in Moves</caption>
+        <caption>Scored tasks by outcome, one row per comparison, each opening in Timeline</caption>
         <thead>
           <tr>
             <th scope="col">Comparison</th>
@@ -151,7 +151,7 @@ export function CountsTable({
                 {label}
               </th>
             ))}
-            <th scope="col">Reading</th>
+            <th scope="col">Outcome</th>
           </tr>
         </thead>
         <tbody>
@@ -171,7 +171,7 @@ export function CountsTable({
                 ) : (
                   OUTCOMES.map(({ outcome }) => <td key={outcome}>{outcomes[outcome]}</td>)
                 )}
-                <td>{bar.reading ?? "none"}</td>
+                <td>{bar.reading === null ? "none" : outcomeLabel(bar.reading)}</td>
               </tr>,
             ];
           })}

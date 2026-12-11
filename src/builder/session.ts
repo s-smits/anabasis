@@ -121,7 +121,7 @@ export interface BuildRequest {
     digest: string,
     kill: AbortSignal,
   ) => Promise<Practised>;
-  readonly referee?:
+  readonly auditor?:
     | ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>)
     | undefined;
   readonly cap?: Cap | undefined;

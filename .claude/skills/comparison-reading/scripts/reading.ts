@@ -18,7 +18,7 @@ import {
 import type { Paired, Tally } from "#src/kernel/compare.ts";
 import { read } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { evalHeadroom, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
+import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
 import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
@@ -78,7 +78,7 @@ interface Row {
     readonly cost: number | null;
     readonly capped: boolean | null;
   };
-  readonly room: "none" | "too-hard" | "room";
+  readonly room: "saturated" | "unsolvable" | "open";
   readonly tallied: number;
   readonly apart: Readonly<Record<(typeof APART)[number], number>>;
   readonly reread: "step" | "no-step" | null;
@@ -170,7 +170,7 @@ function rowOf(
       cost: solves === null || rate === null ? null : 2 * solves * rate,
       capped: isBoolean(data.capped) ? data.capped : null,
     },
-    room: evalHeadroom(data),
+    room: headroomStatus(data),
     tallied: count(data.versions),
     apart: {
       aside: count(data.aside),

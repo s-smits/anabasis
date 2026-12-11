@@ -1,6 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { CLAUDE_SESSIONS_DIR } from "#src/agent/backends/claude-transcript.ts";
-import type { Reader } from "#src/audit/auditor.ts";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import {
   formatDraftFinding,
   persistedDraftDefects,
@@ -41,7 +41,7 @@ import { draftReading } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
-export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;
+export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
 const MAX_FRESH_AUDITS = 1;
@@ -90,7 +90,7 @@ function draftAuditGate(given: {
   readonly prompt: string;
   readonly log: string;
   readonly auditor: DraftAuditor | null;
-  readonly reader: Reader | null;
+  readonly reader: AuditorConfig | null;
 }) {
   return async (
     seen: DraftSeen,
@@ -199,7 +199,7 @@ function draftAuditGate(given: {
 function draftAuditReader(
   reviewer: { readonly model?: string | undefined; readonly effort?: string | undefined } | undefined,
   recorded: AgentConfig | null,
-): { readonly model: string | undefined; readonly reader: Reader | null } {
+): { readonly model: string | undefined; readonly reader: AuditorConfig | null } {
   const model = reviewer?.model ?? recorded?.model;
   if (model === undefined) return { model: undefined, reader: null };
   return {
@@ -237,7 +237,7 @@ async function recoverStandingDraft(given: {
   readonly prompt: string;
   readonly jobs: number;
   readonly auditor: DraftAuditor | null;
-  readonly reader: Reader | null;
+  readonly reader: AuditorConfig | null;
 }): Promise<Examined | null> {
   const { log, events, prompt, jobs, auditor, reader } = given;
   const standing = draftOf(events);

@@ -27,7 +27,7 @@ interface Compared {
   readonly reported: number | null;
 }
 
-type Reported = Compared & { readonly report: JsonObject; readonly reported: number };
+type ReportedComparison = Compared & { readonly report: JsonObject; readonly reported: number };
 
 const SESSION_FINISHED_KINDS: readonly EventKind[] = ["build.finished", "exam.finished", "draft.finished"];
 const SESSION_TURN_KINDS: readonly EventKind[] = ["build.turn", "exam.turn", "draft.turn"];
@@ -114,7 +114,9 @@ export const compareRequestOf = (plan: Plan) => ({
 export function campaignState(events: readonly LogEvent[], plan: Plan) {
   const supply = supplyOf(events);
   const all = comparisonsOf(events);
-  const reports = all.filter((each): each is Reported => each.report !== null && each.reported !== null);
+  const reports = all.filter(
+    (each): each is ReportedComparison => each.report !== null && each.reported !== null,
+  );
   const reference = referenceOf(events);
   const starter = reports.map(({ report }) => report.starter).find(isString) ?? null;
   const latest = latestBuilt(events);

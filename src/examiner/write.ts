@@ -15,7 +15,7 @@ import type { EventKind, LogEvent } from "../kernel/log.ts";
 import { packageGate as checkPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import type { TaskPackage } from "../kernel/task.ts";
 import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
-import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
+import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString } from "../meta/json-shape.ts";
@@ -123,7 +123,7 @@ function heldAs(request: Terms, events: readonly LogEvent[], candidate: Task): T
   return [...writtenTasks(events), ...request.tasks].find((task) => contentOf(task) === content);
 }
 
-function measureOf(contract: Contract, verdict: Verdict): JsonObject {
+function measureOf(contract: Contract, verdict: VerifyResult): JsonObject {
   const declared = contract.objective;
   const measure = objectiveOf(verdict);
   if (declared === undefined || measure === null) return {};
@@ -143,7 +143,7 @@ function measureOf(contract: Contract, verdict: Verdict): JsonObject {
 export const feasibleOf = (
   log: string,
   contract: Contract,
-  verdict: Verdict,
+  verdict: VerifyResult,
   answer: JsonValue,
   files: readonly AnswerFile[] = [],
 ): JsonObject => ({
@@ -152,7 +152,7 @@ export const feasibleOf = (
   ...measureOf(contract, verdict),
 });
 
-function tried(verdict: Verdict): string {
+function tried(verdict: VerifyResult): string {
   if (verdict.kind === "pass") {
     return "Every applicable check passed this answer.";
   }
@@ -189,7 +189,7 @@ async function admitDraft(desk: Desk, instance: Task, signal: AbortSignal): Prom
   const held = `${taskId}: held out.`;
   if (verify === null || answer === undefined) return held;
   const verdict = await Promise.try(() => verify(instance, answer, signal, files)).catch(
-    (error: unknown): Verdict => ({ kind: "non-result", reason: errorMessage(error) }),
+    (error: unknown): VerifyResult => ({ kind: "non-result", reason: errorMessage(error) }),
   );
   if (verdict.kind !== "pass") {
     return `${held} Author proof was not retained under this task id: ${tried(verdict)}`;
@@ -347,7 +347,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
   const recordValidAnswer = (
     events: readonly LogEvent[],
     version: string,
-    verdict: Verdict,
+    verdict: VerifyResult,
     answer: JsonValue,
     files: readonly AnswerFile[] | undefined,
   ) => {

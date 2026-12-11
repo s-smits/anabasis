@@ -408,7 +408,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         setting,
         screen: SCREEN_TASKS,
         solve,
-        referee,
+        auditor: referee,
       });
       expect(report.reading).toBe("no-step");
       expect(calls).toHaveLength(SCREEN_TASKS * 4);
@@ -460,7 +460,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           append(log, "solve.finished", { solve: sid, ending, turns: 1, billed: 0.01 });
           return { solve: sid, ending };
         },
-        referee: async (sid, version) => {
+        auditor: async (sid, version) => {
           refereedSplit.push(version);
           append(log, "referee.finding", { solve: sid, task: version, ruling: "solver-fail" });
           return {

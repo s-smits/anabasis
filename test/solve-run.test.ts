@@ -9,7 +9,7 @@ import { read } from "../src/kernel/log.ts";
 import { Cancellation, SILENT_SECONDS } from "../src/kernel/solve.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { openVerifier } from "../src/kernel/verify.ts";
-import type { Verdict } from "../src/kernel/verify.ts";
+import type { VerifyResult } from "../src/kernel/verify.ts";
 import { manifestOf, readAnswerFiles } from "../src/kernel/answer-files.ts";
 import {
   cpSync,
@@ -118,7 +118,7 @@ function setup(responses: FauxResponseStep[], overrides: Partial<SolveRequest> =
     effort: "medium",
     limits: LIMITS,
     models: () => models,
-    verify: async (_task, answer): Promise<Verdict> =>
+    verify: async (_task, answer): Promise<VerifyResult> =>
       JSON.stringify(answer) === '{"answer":"42"}' ? { kind: "pass" } : { kind: "fail", blocking: ["value"] },
     log,
     repoRoot: scratch,

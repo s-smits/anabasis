@@ -20,7 +20,7 @@ import type { BuildRequest, Built, Practised } from "../src/builder/session.ts";
 import type { Bench } from "../src/builder/tools.ts";
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Condition } from "../src/kernel/condition.ts";
-import { draw, informative, pairsOf } from "../src/kernel/compare.ts";
+import { draw, informative, pairArms } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
@@ -331,7 +331,7 @@ function countedStarts(request: CheckpointRequest, task: string) {
 
 function expectMirrored(request: CheckpointRequest) {
   const events = read(request.log);
-  const { pairs, short } = pairsOf(
+  const { pairs, short } = pairArms(
     events,
     request.tasks,
     {
@@ -919,7 +919,7 @@ describe("a round", () => {
       }
       return await ruled(solve, version);
     };
-    const report = await checkpoint(s.paired("g0", { referee: reading }));
+    const report = await checkpoint(s.paired("g0", { auditor: reading }));
     expect(report).toMatchObject({
       scored: { wins: 2, losses: 0, p: 0.25 },
       counted: { wins: 3, losses: 0, p: 0.125 },
@@ -952,7 +952,7 @@ describe("a round", () => {
         ? { outcome: "non-result", kind: "check", reason: "check-9: threw" }
         : rejecting(version, side, nth, digest),
     );
-    const report = await checkpoint(s.paired("g0", { referee: referee(s.log, {}) }));
+    const report = await checkpoint(s.paired("g0", { auditor: referee(s.log, {}) }));
     expect(report).toMatchObject({ disputed: ["s2"], short: [] });
     expect(taskSets(read(s.log)).held).toEqual(["s1", "s3", "s4", "s5"]);
     expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toMatchObject([
@@ -975,18 +975,18 @@ describe("a round", () => {
       asked.add(solve);
       return await silent(s.log)(solve);
     };
-    expect(await checkpoint(s.paired("g0", { referee: once }))).toMatchObject({
+    expect(await checkpoint(s.paired("g0", { auditor: once }))).toMatchObject({
       scored: { wins: 4, losses: 0 },
       aside: [],
       versions: HELD,
     });
     expect(asked.size).toBe(8);
     const t = await setup([], rejecting);
-    await expect(checkpoint(t.paired("g0", { referee: silent(t.log) }))).rejects.toThrow(
+    await expect(checkpoint(t.paired("g0", { auditor: silent(t.log) }))).rejects.toThrow(
       "put to the Referee again (the session limit is reached)",
     );
     expect(t.of(COMPARISON_REPORTED)).toEqual([]);
-    expect(await checkpoint(t.paired("g0", { referee: referee(t.log) }))).toMatchObject({
+    expect(await checkpoint(t.paired("g0", { auditor: referee(t.log) }))).toMatchObject({
       scored: { wins: 4, losses: 0 },
       aside: [],
     });
@@ -998,7 +998,7 @@ describe("a round", () => {
     let asked: ReturnType<typeof toLabel>;
     beforeAll(async () => {
       first = await setup([edit, finish], rejecting);
-      report = await first.built("b-1", { referee: referee(first.log, { s1: "check-defect" }) });
+      report = await first.built("b-1", { auditor: referee(first.log, { s1: "check-defect" }) });
       asked = toLabel(read(first.log), "b-1");
     });
     const ruledOn = async () => setup([again, finish], rejecting, first.log);
@@ -1157,7 +1157,7 @@ describe("a round", () => {
 
   it("draws every rejection ruled a true fail into the packet, where a label stands over it", async () => {
     const s = await setup([], rejecting);
-    const report = await checkpoint(s.paired("g0", { referee: referee(s.log) }));
+    const report = await checkpoint(s.paired("g0", { auditor: referee(s.log) }));
     expect(report).toMatchObject({ aside: [], scored: { wins: 4 } });
     expect(toLabel(read(s.log), "g0").aside).toEqual([]);
     const [one = ""] = toLabel(read(s.log), "g0").others;
@@ -1336,7 +1336,7 @@ describe("a round", () => {
     const s = await setup([edit, finish], () => REJECTED);
     const ruled = { s1: "check-defect", s2: "check-defect", s3: "check-defect" } as const;
     const objective = { direction: "lower" } as const;
-    const report = await s.built("b-1", { referee: referee(s.log, ruled), defects: 1, objective });
+    const report = await s.built("b-1", { auditor: referee(s.log, ruled), defects: 1, objective });
     expect(report).toMatchObject({
       scored: null,
       aside: ["s1", "s2"],

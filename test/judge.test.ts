@@ -13,7 +13,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { storedZip } from "../src/meta/zip.ts";
 import { judgePair } from "../src/audit/judge.ts";
-import type { Reader } from "../src/audit/auditor.ts";
+import type { AuditorConfig } from "../src/audit/auditor.ts";
 
 const CANARY = "hidden-canary-j4";
 const TASK: Task = {
@@ -66,7 +66,7 @@ function seated(said: Said) {
   faux.setResponses(Array.from({ length: 16 }, () => reply));
   const models = createModels();
   models.setProvider(faux.provider);
-  const reader: Reader = { model: faux.getModel(), effort: "medium", models: () => models };
+  const reader: AuditorConfig = { model: faux.getModel(), effort: "medium", models: () => models };
   logs += 1;
   const log = join(scratch, `judged-${String(logs)}.jsonl`);
   append(log, "verdict", { solve: "s-strong", task: TASK.taskId, kind: "pass", answer: { memo: STRONG } });

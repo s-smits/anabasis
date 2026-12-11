@@ -30,7 +30,6 @@ packages/ui/src/server/moves.ts	10
 packages/ui/src/server/tasks.ts	2
 packages/ui/src/server/trace.ts	7
 packages/ui/src/shell.tsx	11
-packages/ui/src/spelling.ts	2
 packages/ui/src/views/campaign-data.ts	8
 packages/ui/src/views/controls.tsx	1
 packages/ui/src/views/drill.tsx	11

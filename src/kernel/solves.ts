@@ -8,7 +8,7 @@ import type { Condition, Limits } from "./condition.ts";
 import { eventsOf } from "./log.ts";
 import type { LogEvent } from "./log.ts";
 import { validScores } from "./verify.ts";
-import type { Verdict } from "./verify.ts";
+import type { VerifyResult } from "./verify.ts";
 
 export interface Solve {
   readonly id: string;
@@ -39,7 +39,7 @@ export interface Judged {
   readonly files?: readonly FileManifest[];
   readonly kind: string;
   readonly fault: string | null;
-  readonly checker: Verdict | null;
+  readonly checker: VerifyResult | null;
 }
 
 const EXAMINER_STARTS = ["exam.started", "draft.started"] as const;
@@ -85,19 +85,6 @@ export function examinerSessions(
 export function countedSolves(events: readonly LogEvent[], upTo = events.length - 1): Solve[] {
   const sessions = examinerSessions(events, upTo);
   return solvesIn(events, upTo).filter(({ start }) => !sessions.has(start.comparison));
-}
-
-export function calibratedTasks(events: readonly LogEvent[]): Set<string> {
-  const calibrated = new Set(
-    eventsOf(events, "condition.recorded").flatMap(({ event: { data } }) =>
-      isString(data.id) && asRecord(data.condition)?.side === "calibrate" ? [data.id] : [],
-    ),
-  );
-  return new Set(
-    eventsOf(events, "solve.started").flatMap(({ event: { data } }) =>
-      isString(data.condition) && calibrated.has(data.condition) && isString(data.task) ? [data.task] : [],
-    ),
-  );
 }
 
 export function ranUnder(
@@ -224,7 +211,7 @@ export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
   return found;
 }
 
-export function checkerVerdict(data: JsonObject): Verdict | null {
+export function checkerVerdict(data: JsonObject): VerifyResult | null {
   if (data.kind === "pass") {
     return {
       kind: "pass",

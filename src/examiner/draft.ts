@@ -4,7 +4,7 @@ import { answerFormatFault, codeObjective, hasJudge, rubricFaults } from "../ker
 import type { Objective, RubricItem } from "../kernel/contract.ts";
 import { DELIVERABLES } from "../kernel/answer-files.ts";
 import type { ControlFile } from "../kernel/answer-files.ts";
-import { GAP_FLOOR } from "../kernel/compare.ts";
+import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { REACH } from "./difficulty.ts";
 import { budgetLine, FAIR, ISOLATION_RULE, ORACLE_GROUNDING, TASK } from "./prompt.ts";
@@ -232,7 +232,7 @@ const DRAFT_PARAMETERS = {
 };
 type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
-const FLOOR = `${String(GAP_FLOOR * 100)}%`;
+const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 const LANE_CHOICE =
   'Scoring lane: follow any objective the operator\'s prompt specifies; otherwise express multi-dimensional measurable quality as bounded, smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), reserving a single scalar `objective` for domains with one natural measure. Stay `code`-only whenever measurable numerical or physical outcomes fully determine quality; add at most one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`) only for purely qualitative domains or mixed analytical domains where substantive narrative justification or source traceability genuinely matters beyond computed numbers (code decides on gaps `>= 1%`, and the judge breaks valid code ties).';

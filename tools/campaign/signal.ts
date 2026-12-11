@@ -1,6 +1,6 @@
 import { openingOf } from "#src/campaign/opening.ts";
-import { ANSWERED } from "#src/campaign/signal.ts";
-import type { Answered } from "#src/campaign/signal.ts";
+import { SIGNAL_KINDS } from "#src/campaign/signal.ts";
+import type { SignalKind } from "#src/campaign/signal.ts";
 import { append, read } from "#src/kernel/log.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -14,10 +14,10 @@ const OPTIONS = {
   budget: { type: "string" },
 } as const;
 
-export function wordCommand(args: readonly string[]): Answered {
+export function wordCommand(args: readonly string[]): SignalKind {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   const { name, stop, tasks, budget } = values;
-  const [word, ...more] = ANSWERED.filter((kind) => values[kind] !== undefined);
+  const [word, ...more] = SIGNAL_KINDS.filter((kind) => values[kind] !== undefined);
   if (name === undefined || word === undefined || more.length > 0) {
     throw new Error('name --name and one word: --stop "<why>", --tasks "<why>" or --budget <dollars>');
   }

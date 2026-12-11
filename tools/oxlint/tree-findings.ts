@@ -57,8 +57,8 @@ export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly Ru
   ],
   "no-unused-reexport": [
     {
-      before: 'export { evalHeadroom } from "./room.ts";',
-      after: 'import { evalHeadroom } from "./room.ts";',
+      before: 'export { headroomStatus } from "./room.ts";',
+      after: 'import { headroomStatus } from "./room.ts";',
     },
   ],
   "no-superseded-schema-tag": [

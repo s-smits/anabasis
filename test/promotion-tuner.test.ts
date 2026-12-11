@@ -163,7 +163,7 @@ it("uses a candidate tree's own stepOf without requiring a isSignificant export"
       writeFileSync(
         join(tree, "src", "kernel", "compare.ts"),
         `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-          "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
+          "export const { wilcoxonP, splitMirroredAA, pointsOf } = real;\n" +
           `export const stepOf = ${rule};\n`,
       );
       execTextSync("git", ["-C", tree, "init", "-q"]);
@@ -203,7 +203,8 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
     writeFileSync(
       join(tree, "src", "kernel", "compare.ts"),
       `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-        "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
+        "export const { wilcoxonP, pointsOf } = real;\n" +
+        "export const pairsOf = (events, versions, sides, solves) => real.splitMirroredAA(events, versions, { ...sides, harness: sides.old }, solves);\n" +
         "export const readsStep = real.isSignificant;\n",
     );
     execTextSync("git", ["-C", tree, "init", "-q"]);

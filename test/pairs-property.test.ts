@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { informative, pairsOf } from "../src/kernel/compare.ts";
+import { informative, pairArms, splitMirroredAA } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
   familyConcentration,
-  firstComparisonDoa,
-  isSaturatedOnReference,
+  firstComparisonSaturation,
+  isReferenceSaturated,
   lastReports,
   latestBuilt,
   objectiveCeiling,
@@ -52,8 +52,8 @@ const ENDINGS: Record<Exclude<Planned["outcome"], "open">, JsonObject> = {
 const READS: readonly Read[] = [
   { old: "old", fresh: "new" },
   { old: "starter", fresh: "new" },
-  { old: "old", fresh: "new", halves: "mirrored" },
   { old: "old", fresh: "old", halves: "mirrored" },
+  { old: "old", fresh: "old", halves: "mirrored", objective: { direction: "higher" } },
   { old: "old", fresh: "new", objective: { direction: "higher" } },
 ];
 
@@ -150,11 +150,13 @@ function expectedOf(planned: readonly Planned[], disputed: ReadonlySet<string>, 
     if (disputed.has(task)) return [];
     const of = (harness: string) =>
       counted.filter((solve) => solve.task === task && solve.harness === harness);
-    const offset = read.old === read.fresh ? place * 2 * solves : 0;
-    const outer = (at: number) => read.halves === undefined || [0, 3].includes((offset + at) % 4);
+    const offset = place * 2 * solves;
+    const outer = (at: number) => [0, 3].includes((offset + at) % 4);
     const reference = of(read.old);
-    const before = reference.filter((_, at) => outer(at));
-    const after = read.old === read.fresh ? reference.filter((_, at) => !outer(at)) : of(read.fresh);
+    const [before, after] =
+      read.halves === "mirrored"
+        ? [reference.filter((_, at) => outer(at)), reference.filter((_, at) => !outer(at))]
+        : [reference, of(read.fresh)];
     if (before.length < solves || after.length < solves) {
       short.push(task);
       return [];
@@ -189,8 +191,20 @@ describe("the pairs a comparison reads from its log", () => {
       const { events, planned, disputed } = logOf(seed);
       for (const read of READS) {
         for (const solves of [1, 2]) {
-          const sides = { ...read, setting: SETTING, comparison: COMPARISON };
-          const found = pairsOf(events, TASKS, sides, solves);
+          const found =
+            read.halves === "mirrored"
+              ? splitMirroredAA(
+                  events,
+                  TASKS,
+                  {
+                    ...read,
+                    harness: read.old,
+                    setting: SETTING,
+                    comparison: COMPARISON,
+                  },
+                  solves,
+                )
+              : pairArms(events, TASKS, { ...read, setting: SETTING, comparison: COMPARISON }, solves);
           expect(found).toEqual(expectedOf(planned, disputed, read, solves));
           seen.pairs += found.pairs.length;
           seen.short += found.short.length;
@@ -217,7 +231,7 @@ describe("the pairs a comparison reads from its log", () => {
       [held, "v9", sides, /v9 is not proposed/u],
       [held, "v1", { ...sides, fresh: "old" }, /both sides are old/u],
     ] as const) {
-      expect(() => pairsOf(events, [version], against, 1)).toThrow(reason);
+      expect(() => pairArms(events, [version], against, 1)).toThrow(reason);
     }
   });
 
@@ -250,12 +264,12 @@ describe("the pairs a comparison reads from its log", () => {
       comparison: COMPARISON,
       judge: { code: 1, judge: 1 },
     };
-    expect(pairsOf(events, ["v0"], sides, 1).pairs[0]?.judged?.votes).toEqual([]);
+    expect(pairArms(events, ["v0"], sides, 1).pairs[0]?.judged?.votes).toEqual([]);
     const withOwn = [
       ...events,
       event("referee.pair", { comparison: COMPARISON, solve: "1", old: "2", judge: 0.5, holistic: -0.5 }),
     ];
-    expect(pairsOf(withOwn, ["v0"], sides, 1).pairs[0]?.judged?.votes).toEqual([
+    expect(pairArms(withOwn, ["v0"], sides, 1).pairs[0]?.judged?.votes).toEqual([
       { fresh: 0, old: 0, judge: 0.5, holistic: -0.5 },
     ]);
   });
@@ -566,7 +580,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
       [nonUnit, 10, true],
       [nonUnit, 20, false],
     ] as const) {
-      expect(isSaturatedOnReference(pair, best)).toBe(expected);
+      expect(isReferenceSaturated(pair, best)).toBe(expected);
     }
     expect(informative(unitPair("higher", [1]), "old", new Set(), new Map([["u", 1.2]]))).toBe(false);
     expect(
@@ -634,11 +648,11 @@ describe("report folds over ladder reports, checkpoints, references and release 
       ]).frontier,
     ).toEqual(["t1"]);
     expect(
-      firstComparisonDoa(
+      firstComparisonSaturation(
         [],
         [{ pairs: [unitPair("higher", [0.995])] }, { pairs: [unitPair("higher", [0.1])] }],
         new Map(),
       ),
-    ).toMatchObject({ totalFirst: 1, totalDoa: 1 });
+    ).toMatchObject({ totalFirst: 1, totalSaturated: 1 });
   });
 });

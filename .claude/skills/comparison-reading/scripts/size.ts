@@ -6,11 +6,17 @@ import { tasksByEpoch } from "#src/campaign/climb.ts";
 import { scoredSet } from "#src/campaign/round.ts";
 import { compareRequestOf } from "#src/campaign/state.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
-import { detectable, isSignificant, minSweep, power, testOf } from "#src/kernel/compare.ts";
+import {
+  isSignificant,
+  minDetectableWinRate,
+  minUnanimousTasks,
+  power,
+  testOf,
+} from "#src/kernel/compare.ts";
 import { familySizes } from "#src/kernel/history.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { lastReports, poolOf } from "#src/kernel/reports.ts";
-import { comparisonFloor, SIZE, sizeLines, smallestSteps } from "#src/kernel/size.ts";
+import { comparisonFloor, minSignificantTallies, SIZE, sizeLines } from "#src/kernel/size.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
@@ -104,11 +110,11 @@ if (import.meta.main) {
     if (scores === null) {
       console.log(
         [
-          `level ${String(lv)}: the smallest scored set that can read a step is ${String(minSweep(lv))} tasks, all won (minSweep)`,
-          `comparison admission asks for ${String(comparisonFloor(lv))} frontier tasks (comparisonFloor: a sweep plus one set aside and one tie)`,
+          `level ${String(lv)}: the smallest scored set that can clear significance is ${String(minUnanimousTasks(lv))} tasks, all won (minUnanimousTasks)`,
+          `comparison admission asks for ${String(comparisonFloor(lv))} frontier tasks (comparisonFloor: unanimous sweep plus one excluded and one tie)`,
           ...sizeLines(untied, lv),
           `every tally that clears with equal margins on ${String(untied)} untied tasks: ${
-            smallestSteps(untied, lv)
+            minSignificantTallies(untied, lv)
               .map(({ wins, losses }) => `${String(wins)}-${String(losses)}`)
               .join(", ") || "none"
           }`,
@@ -121,7 +127,11 @@ if (import.meta.main) {
         `--unbilled holds ${String(unbilled.length)} scores and --scores ${String(scores.length)}`,
       );
     }
-    const read = { ...testOf(scores), falseRate: power(scores, 0.5, lv), detectable: detectable(scores, lv) };
+    const read = {
+      ...testOf(scores),
+      falseRate: power(scores, 0.5, lv),
+      detectable: minDetectableWinRate(scores, lv),
+    };
     const u = read.wins + read.losses;
     console.log(
       [

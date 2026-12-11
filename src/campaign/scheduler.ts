@@ -1,8 +1,8 @@
 import { unadmitted } from "../kernel/acceptance.ts";
-import { minSweep } from "../kernel/compare.ts";
+import { minUnanimousTasks } from "../kernel/compare.ts";
 import { isReferenceChange } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
-import { evalHeadroom, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
+import { headroomStatus, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -20,7 +20,7 @@ const PROMOTED = "harness.promoted";
 const SHORT_OF_TASKS = ["no-held", "held-short"] as const;
 const WANTS_TASKS = "need more evaluation tasks before comparing";
 const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
-export const DEFECTS_AFTER_FREEZE = "draft audit found defects after standing";
+export const DEFECTS_AFTER_FREEZE = "draft audit found defects after freeze";
 const wantsTasks = ({ refused }: CampaignState): boolean => SHORT_OF_TASKS.some((code) => refused.has(code));
 
 type CampaignState = ReturnType<typeof campaignState>;
@@ -29,18 +29,18 @@ type Reading = CampaignState["reports"][number];
 
 const ROWS: readonly {
   readonly code: string;
-  readonly move: (ground: CampaignState) => (Move & { readonly code?: string }) | null;
+  readonly move: (state: CampaignState) => (Move & { readonly code?: string }) | null;
 }[] = [
   { code: "stop", move: stop },
   { code: "exam", move: exam },
   {
     code: "bound",
-    move: (ground) => {
-      const ended = bound(ground);
+    move: (state) => {
+      const ended = bound(state);
       if (ended?.move === "end" && ended.ending === "budget") {
-        const pending = pendingPromotion(ground);
+        const pending = pendingPromotion(state);
         if (pending !== null) return { ...pending, code: "step" };
-        const reverted = unconfirmedRevert(ground);
+        const reverted = unconfirmedRevert(state);
         if (reverted !== null) return { ...reverted, code: "revert" };
       }
       return ended;
@@ -51,14 +51,14 @@ const ROWS: readonly {
   { code: "step", move: pendingPromotion },
   { code: "revert", move: unconfirmedRevert },
   { code: "no-room", move: noRoom },
-  { code: "unread", move: (ground) => (wantsTasks(ground) ? null : uncomparedTasks(ground)) },
+  { code: "unread", move: (state) => (wantsTasks(state) ? null : uncomparedTasks(state)) },
   {
     code: "build",
-    move: (ground) => {
-      const { read } = ground;
-      if (wantsTasks(ground)) {
+    move: (state) => {
+      const { read } = state;
+      if (wantsTasks(state)) {
         return (
-          outOfPatience(ground, "tasks", WANTS_TASKS) ?? {
+          outOfPatience(state, "tasks", WANTS_TASKS) ?? {
             move: "build",
             why: `${WANTS_TASKS}: ${BUILDS_AND_ASKS}`,
           }
@@ -66,7 +66,7 @@ const ROWS: readonly {
       }
       return read?.report.reading === "not-scored"
         ? { move: "build", why: `comparison ${read.id} scored no tasks: ${BUILDS_AND_ASKS}` }
-        : { move: "build", why: buildsOn(ground) };
+        : { move: "build", why: buildsOn(state) };
     },
   },
 ];
@@ -84,9 +84,9 @@ const compare = (why: string, fresh = "latest"): Move => ({
 });
 
 export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAction {
-  const ground = campaignState(events, plan);
+  const state = campaignState(events, plan);
   for (const row of ROWS) {
-    const named = row.move(ground);
+    const named = row.move(state);
     if (named === null) continue;
     return { ...named, code: named.code ?? row.code };
   }
@@ -107,14 +107,14 @@ function heldOutAfter(events: readonly LogEvent[], after: number): number {
 }
 
 function enoughWrittenSince(
-  ground: CampaignState,
+  state: CampaignState,
   reading: Reading,
-  floor = minSweep(ground.plan.wanted.level),
+  floor = minUnanimousTasks(state.plan.wanted.level),
 ): boolean {
-  const { events } = ground;
+  const { events } = state;
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   const since = heldOutAfter(events, Math.max(reading.at, promotedAt));
-  return since >= floor && !wantsTasks(ground);
+  return since >= floor && !wantsTasks(state);
 }
 
 function stalledRounds({ events, reports, reference }: CampaignState) {
@@ -122,7 +122,7 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
   const compared = reports.map(({ id, old, report, reported }) => ({
     at: reported,
     id,
-    gain: report.reading !== "not-scored" && (old !== reference || evalHeadroom(report) === "room"),
+    gain: report.reading !== "not-scored" && (old !== reference || headroomStatus(report) === "open"),
   }));
   const gatedAt = new Map(
     events.flatMap(({ kind, data }, at) => (kind === "task.gate" ? [[data.version, at] as const] : [])),
@@ -149,9 +149,9 @@ export function supplyRun(events: readonly LogEvent[], plan: Plan): number {
   return attemptsIn(stalledRounds(campaignState(events, plan)));
 }
 
-function outOfPatience(ground: CampaignState, wants: "tasks" | "room", why: string): Move | null {
-  const run = stalledRounds(ground);
-  if (attemptsIn(run) < ground.plan.patience) return null;
+function outOfPatience(state: CampaignState, wants: "tasks" | "room", why: string): Move | null {
+  const run = stalledRounds(state);
+  if (attemptsIn(run) < state.plan.patience) return null;
   const ids = run.flatMap(({ id }) => (id === null ? [] : [id]));
   const idle = plural(run.length - ids.length, "Examiner session");
   const summary =
@@ -163,28 +163,28 @@ function outOfPatience(ground: CampaignState, wants: "tasks" | "room", why: stri
     : end("no-room", `${summary} (${why}): Examiner could not create tasks with scoring headroom`);
 }
 
-function examine(ground: CampaignState, wants: "tasks" | "room", why: string): Move {
-  return outOfPatience(ground, wants, why) ?? { move: "examine", why };
+function examine(state: CampaignState, wants: "tasks" | "room", why: string): Move {
+  return outOfPatience(state, wants, why) ?? { move: "examine", why };
 }
 
 function stop({ events, plan }: CampaignState): Move | null {
-  const words = pendingSignals(events);
-  const stopped = words.find(({ word }) => word === "stop");
+  const signals = pendingSignals(events);
+  const stopped = signals.find(({ kind }) => kind === "stop");
   if (stopped === undefined) {
     const promoted = events.filter(({ kind }) => kind === PROMOTED).length;
     return plan.promotions === null || promoted < plan.promotions
       ? null
-      : end("operator", `the operator's cap of ${plural(plan.promotions, "promotion")}`);
+      : end("operator", `reached operator promotion cap (${plural(plan.promotions, "promotion")})`);
   }
   return {
-    ...end("operator", `the operator's word${stopped.why === "" ? "" : `: ${stopped.why}`}`),
-    answers: words.filter(({ at }) => at <= stopped.at).map(({ at }) => at),
+    ...end("operator", `stopped by operator signal${stopped.why === "" ? "" : `: ${stopped.why}`}`),
+    answers: signals.filter(({ at }) => at <= stopped.at).map(({ at }) => at),
   };
 }
 
-function exam(ground: CampaignState): Move | null {
-  const { events, plan, supply, refused } = ground;
-  if (plan.prompted && draftOf(events) === null) return bound(ground) ?? drafting(events);
+function exam(state: CampaignState): Move | null {
+  const { events, plan, supply, refused } = state;
+  if (plan.prompted && draftOf(events) === null) return bound(state) ?? drafting(events);
   if (refused.has("unread")) {
     const error = unaudited(events);
     if (error !== null) {
@@ -194,19 +194,19 @@ function exam(ground: CampaignState): Move | null {
           `the reviewer refused the drafted exam's audit in a way no retry clears (${error}): the exam is not frozen unaudited and no solve is paid for. Open the campaign again with a reviewer whose login answers`,
         );
       }
-      const bounded = bound(ground);
+      const bounded = bound(state);
       if (bounded !== null) return bounded;
       if (error === DEFECTS_AFTER_FREEZE) return drafting(events);
       const retries = recoveryAttempts(events);
       if (retries >= DRAFTS) {
         return end(
           "exam",
-          `the reviewer's audit of the standing draft failed ${plural(retries, "recovery attempt")} (${error}): the exam is not frozen unaudited`,
+          `the reviewer's audit of the frozen draft failed ${plural(retries, "recovery attempt")} (${error}): the exam is not frozen unaudited`,
         );
       }
       return {
         move: "draft",
-        why: "re-auditing the standing draft after a retryable reviewer error",
+        why: "re-auditing the frozen draft after a retryable reviewer error",
       };
     }
     return {
@@ -277,8 +277,8 @@ function drafting(events: readonly LogEvent[]): Move {
   );
 }
 
-function bound(ground: CampaignState): Move | null {
-  const { events, plan, refused, supply, read, all } = ground;
+function bound(state: CampaignState): Move | null {
+  const { events, plan, refused, supply, read, all } = state;
   const { left } = plan;
   if (left !== null && left.dollars < left.reserve) {
     return end(
@@ -316,8 +316,8 @@ function bound(ground: CampaignState): Move | null {
     : null;
 }
 
-function tasks(ground: CampaignState): Move | null {
-  const { events, plan, supply, all, waiting } = ground;
+function tasks(state: CampaignState): Move | null {
+  const { events, plan, supply, all, waiting } = state;
   if (plan.unprepared) {
     return {
       move: "prepare",
@@ -325,7 +325,7 @@ function tasks(ground: CampaignState): Move | null {
     };
   }
   if (taskSets(events).held.length + supply.released === 0) {
-    return examine(ground, "tasks", "no evaluation tasks exist yet");
+    return examine(state, "tasks", "no evaluation tasks exist yet");
   }
   if (
     supply.released === 0 &&
@@ -337,22 +337,22 @@ function tasks(ground: CampaignState): Move | null {
       why: "no practice tasks have been released yet: releasing initial practice tasks",
     };
   }
-  const asked = pendingSignals(events).find(({ word }) => word === "tasks");
-  if (asked !== undefined && pendingPromotion(ground) === null) {
+  const asked = pendingSignals(events).find(({ kind }) => kind === "tasks");
+  if (asked !== undefined && pendingPromotion(state) === null) {
     return {
       move: "examine",
       why: `operator requested new tasks${asked.why === "" ? "" : `: ${asked.why}`}`,
       answers: [asked.at],
     };
   }
-  const missing = all.length > 0 ? 0 : shortBy(ground);
+  const missing = all.length > 0 ? 0 : shortBy(state);
   if (missing === 0) return null;
   const notYetCompared =
     waiting === null
       ? "no comparison has run yet"
       : `harness ${short(waiting)} has not been compared under the current settings`;
   return examine(
-    ground,
+    state,
     "tasks",
     `need ${plural(missing, "more evaluation task")} before the first comparison and initial practice release (${notYetCompared}): waking Examiner to write more`,
   );
@@ -360,7 +360,7 @@ function tasks(ground: CampaignState): Move | null {
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
   const owed = shortBy(campaignState(events, plan));
-  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, minSweep(plan.wanted.level));
+  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, minUnanimousTasks(plan.wanted.level));
   return Math.min(batch, EXAMINE_BATCH);
 }
 
@@ -424,9 +424,9 @@ function unconfirmedRevert({ events, reference, starter }: CampaignState): Move 
   };
 }
 
-function pendingPromotion(ground: CampaignState): Move | null {
-  const { reports, reference, waiting } = ground;
-  if (waiting !== null && readStep(ground, waiting)) {
+function pendingPromotion(state: CampaignState): Move | null {
+  const { reports, reference, waiting } = state;
+  if (waiting !== null && readStep(state, waiting)) {
     return {
       move: "promote",
       harness: waiting,
@@ -434,7 +434,7 @@ function pendingPromotion(ground: CampaignState): Move | null {
     };
   }
   const earlier = reports.toReversed().flatMap(({ old, fresh }) => (old === reference ? [fresh] : []));
-  const pending = earlier.find((harness) => harness !== waiting && readStep(ground, harness));
+  const pending = earlier.find((harness) => harness !== waiting && readStep(state, harness));
   return pending === undefined
     ? null
     : {
@@ -483,31 +483,31 @@ function postPromotionSupply(
   return null;
 }
 
-function noRoom(ground: CampaignState): Move | null {
-  const { reports, reference, events } = ground;
+function noRoom(state: CampaignState): Move | null {
+  const { reports, reference, events } = state;
   const last = reports.findLast(({ old, fresh }) => old === reference || fresh === reference);
   const owed = needsStarterCheck(events);
-  const needed = poweredFloor(ground.plan.wanted.level, ground.plan.wanted.target);
+  const needed = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
   if (
     last === undefined ||
-    enoughWrittenSince(ground, last, owed ? needed : minSweep(ground.plan.wanted.level))
+    enoughWrittenSince(state, last, owed ? needed : minUnanimousTasks(state.plan.wanted.level))
   ) {
     return null;
   }
   const side = last.old === reference ? "old" : "fresh";
-  const room = evalHeadroom(last.report, side);
-  if (room === "room") return postPromotionSupply(events, reference, owed, needed);
+  const status = headroomStatus(last.report, side);
+  if (status === "open") return postPromotionSupply(events, reference, owed, needed);
   const why =
-    room === "too-hard"
+    status === "unsolvable"
       ? `comparison ${last.id} showed no improvement and neither harness produced a valid answer: waking Examiner to write replacement tasks`
       : side === "old"
         ? `comparison ${last.id} left too little scoring headroom for the reference harness: waking Examiner to write new tasks`
         : `harness ${short(reference ?? "")} is the current reference${owed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left too little scoring headroom for it: waking Examiner to write harder tasks`;
-  return examine(ground, "room", why);
+  return examine(state, "room", why);
 }
 
-function uncomparedTasks(ground: CampaignState): Move | null {
-  const { events, read, waiting, reference } = ground;
+function uncomparedTasks(state: CampaignState): Move | null {
+  const { events, read, waiting, reference } = state;
   if (needsStarterCheck(events)) {
     const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
     const since = heldOutAfter(events, promotedAt);
@@ -516,21 +516,21 @@ function uncomparedTasks(ground: CampaignState): Move | null {
       "starter",
     );
   }
-  if (waiting === null || read === null || !enoughWrittenSince(ground, read)) return null;
+  if (waiting === null || read === null || !enoughWrittenSince(state, read)) return null;
   const later = "and Examiner added new tasks since";
   if (read.report.reading === "not-scored") {
     return compare(`comparison ${read.id} scored no tasks, ${later}`);
   }
   const whatItLeft = {
-    none: "left too little scoring headroom",
-    "too-hard": "produced no valid answers on either arm",
-    room: null,
-  }[evalHeadroom(read.report)];
+    saturated: "left too little scoring headroom",
+    unsolvable: "produced no valid answers on either arm",
+    open: null,
+  }[headroomStatus(read.report)];
   return whatItLeft === null ? null : compare(`comparison ${read.id} ${whatItLeft}, ${later}`);
 }
 
-function buildsOn(ground: CampaignState): string {
-  const { read, waiting, reference } = ground;
+function buildsOn(state: CampaignState): string {
+  const { read, waiting, reference } = state;
   if (read?.starterComparison === true) {
     return `Starter Pack check ${read.id} confirmed harness ${short(reference ?? "")} still has scoring headroom on new tasks: Builder continues`;
   }

@@ -891,8 +891,8 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     expect(compares[2]?.why).toBe("the Builder's own move in its campaign conversation");
     const [promotedBy, starterRead, secondRead] = said(name, "compare");
     expect(promotedBy).toContain("and the host has made it the campaign's reference");
-    expect(promotedBy?.split(", which reads ")).toHaveLength(2);
-    expect(promotedBy).toContain("1 comparison with a tally; the last:\n- Harness ");
+    expect(promotedBy?.split(" (significant).")).toHaveLength(2);
+    expect(promotedBy).toContain("1 comparison with a tally; the last:\n- Candidate ");
     expect(promotedBy).not.toContain("The comparison has no tally yet.");
     expect(starterRead).toContain("The table's comparison of the starter ran first");
     expect(secondRead).not.toContain("The table's comparison of the starter ran first");

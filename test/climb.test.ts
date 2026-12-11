@@ -4,8 +4,8 @@ import {
   climbReportData,
   epochsOf,
   needsStarterCheck,
+  postPromotionOutcome,
   tasksByEpoch,
-  unselectedOf,
 } from "../src/campaign/climb.ts";
 import type { Epoch } from "../src/campaign/climb.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
@@ -398,11 +398,12 @@ describe("the starter comparison in an epoch's row", () => {
       }
     }
     const mirrored = (set: readonly number[]) => set.map((one) => -one);
-    const reads = sets.map((set) => [unselectedOf(set, 0.05), unselectedOf(mirrored(set), 0.05)]);
-    expect(
-      reads.filter(([own, mirror]) => (own === "a step") !== (mirror === "a step for the starter")),
-    ).toEqual([]);
-    expect(reads.some(([own]) => own === "a step")).toBe(true);
+    const reads = sets.map((set) => [
+      postPromotionOutcome(set, 0.05),
+      postPromotionOutcome(mirrored(set), 0.05),
+    ]);
+    expect(reads.filter(([own, mirror]) => (own === "gain") !== (mirror === "regression"))).toEqual([]);
+    expect(reads.some(([own]) => own === "gain")).toBe(true);
   });
 
   const opened = event("comparison.started", { session: "g-1", old: "S", fresh: "h2", starter: "S" });
@@ -520,7 +521,7 @@ describe("a campaign against its bars", () => {
     ];
     const [climb] = barLines(log);
     expect(climb).toBe(
-      "- Climb: 3 promotions, 1 confirmed (milestone: 6) (fresh post-promotion tasks alone: a step 0, a step for the starter 0, no step 0, too few 1); 1 failed Starter Pack check, 1 awaiting Starter Pack check.",
+      "- Climb: 3 promotions, 1 confirmed (milestone: 6) (post-promotion tasks alone: gain 0, regression 0, inconclusive 0, underpowered 1); 1 failed Starter Pack check, 1 awaiting Starter Pack check.",
     );
     const [e0, e1] = epochsOf(log);
     if (e0 && e1) {

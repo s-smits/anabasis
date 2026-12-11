@@ -1,6 +1,6 @@
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { short } from "#src/campaign/move.ts";
-import { ANSWERED, PAUSE, pendingSignals } from "#src/campaign/signal.ts";
+import { PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/signal.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
 import { COMPACTED_OPENING_CUE } from "#src/builder/tools.ts";
 import { eventsOf } from "#src/kernel/log.ts";
@@ -74,7 +74,7 @@ export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[]
   const words = log.events.filter(({ kind }) => kind === "campaign.word");
   const saidWord = ({ data }: LogEvent) =>
     data.word === PAUSE && isString(data.why) ? `${PAUSE} (${data.why})` : text(data.word);
-  const owed = words.filter(({ data }) => ANSWERED.some((w) => w === data.word)).length;
+  const owed = words.filter(({ data }) => SIGNAL_KINDS.some((w) => w === data.word)).length;
   const drafted = log.of("exam.drafted");
   const draftSessions = log.of("draft.finished").map((d) => {
     const status = asRecord(d.measurement)?.status;

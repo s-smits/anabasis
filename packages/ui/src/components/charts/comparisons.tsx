@@ -19,6 +19,7 @@ import {
   countTicks,
   digestText,
   leftOutText,
+  outcomeLabel,
   pText,
   tallyText,
 } from "../../views/campaign-data.ts";
@@ -344,11 +345,11 @@ function SlotTooltip({
         {tally === null
           ? "No tally"
           : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied`}
-        {` · ${bar.reading ?? "no reading"} · level ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
+        {` · ${outcomeLabel(bar.reading)} · alpha ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
       </span>
       {bar.valid === null ? null : (
         <small className="ana-num">
-          {`Valid: ref ${String(bar.valid.old.valid)}/${String(bar.valid.old.solves)}, new ${String(bar.valid.fresh.valid)}/${String(bar.valid.fresh.solves)}`}
+          {`Valid: ref ${String(bar.valid.old.valid)}/${String(bar.valid.old.solves)}, cand ${String(bar.valid.fresh.valid)}/${String(bar.valid.fresh.solves)}`}
           {bar.informative === null || tally === null
             ? ""
             : ` · ref headroom ${String(bar.informative.old)}/${String(tally.wins + tally.losses + tally.ties)}`}
@@ -385,7 +386,9 @@ export const ComparisonsChart = memo(function ComparisonsChart({ bars, promotion
     const slot = slots[index];
     if (slot?.kind !== "bar") return null;
     const step = slot.bar.reading === "step";
-    const word = [KIND_WORD[slot.bar.kind], step ? "step" : null].filter((part) => part !== null).join(", ");
+    const word = [KIND_WORD[slot.bar.kind], step ? "significant" : null]
+      .filter((part) => part !== null)
+      .join(", ");
     const openLabel = (event: MouseEvent) => {
       event.stopPropagation();
       onOpen(slot.bar.move);

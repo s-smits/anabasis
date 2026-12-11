@@ -18,13 +18,13 @@ import {
   UNSETTLED,
   wrongAsFailed,
 } from "./comparison.ts";
-import type { Fixed, Report } from "./comparison.ts";
+import type { ComparisonSpec, Report } from "./comparison.ts";
 import { dispute } from "./round.ts";
 
 function restopped(
   report: Report,
   events: readonly LogEvent[],
-  fixed: Fixed,
+  fixed: ComparisonSpec,
   labels: ReadonlyMap<string, Ruling>,
 ): Report {
   const { short, aside, withdrawn } = coverageOf(events, fixed, labels);

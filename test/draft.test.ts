@@ -12,14 +12,7 @@ import { authoredFaults } from "../src/kernel/acceptance.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
-import {
-  calibratedTasks,
-  countedSolves,
-  examinerSessions,
-  practiceRan,
-  solverLast,
-  solvesIn,
-} from "../src/kernel/solves.ts";
+import { countedSolves, examinerSessions, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
@@ -43,7 +36,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { draftCommand } from "../tools/eval/draft.ts";
 import type { DraftAuditCase, DraftAuditFinding } from "../src/audit/draft-audit.ts";
-import type { Reader } from "../src/audit/auditor.ts";
+import type { AuditorConfig } from "../src/audit/auditor.ts";
 import { taskContentDigest } from "../src/audit/probe.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
@@ -81,8 +74,8 @@ const campaigns: string[] = [];
 const SOUND_AUDIT: DraftAuditFinding = { verdict: "sound", findings: [], summary: "sound", probes: [] };
 
 const referee =
-  (audit: (target: DraftAuditCase, reader: Reader) => DraftAuditFinding) =>
-  async (reader: Reader, target: DraftAuditCase): Promise<DraftAuditFinding> => {
+  (audit: (target: DraftAuditCase, reader: AuditorConfig) => DraftAuditFinding) =>
+  async (reader: AuditorConfig, target: DraftAuditCase): Promise<DraftAuditFinding> => {
     const result = audit(target, reader);
     append(target.log, "referee.draft", {
       session: target.session,
@@ -1854,7 +1847,6 @@ describe.concurrent("campaign draft lifecycle", () => {
       });
     }
     const events = read(log);
-    expect(calibratedTasks(events)).toEqual(new Set(["ex-001", "ex-002", "ex-003"]));
     expect(countedSolves(events)).toEqual([]);
     expect(practiceRan(events)).toEqual([]);
     expect(solverLast(events)).toBeNull();

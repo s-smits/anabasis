@@ -11,7 +11,7 @@ import { wholePoints } from "#src/kernel/compare.ts";
 import type { Paired } from "#src/kernel/compare.ts";
 import { eventsOf } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
@@ -150,7 +150,12 @@ function scoredSet(
   };
 }
 
-function aaOf(tree: Tree, events: readonly LogEvent[], report: Reported, level: number): Reading["aa"] {
+function aaOf(
+  tree: Tree,
+  events: readonly LogEvent[],
+  report: ComparisonReport,
+  level: number,
+): Reading["aa"] {
   const terms = selfTerms(events, report);
   if (terms === null) return null;
   const tasks = Array.isArray(report.data.versions) ? report.data.versions.filter(isString) : [];

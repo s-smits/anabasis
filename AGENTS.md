@@ -40,7 +40,7 @@ Name target factor and empirical count (`docs/plan.md`):
 ### Trade-offs to keep in view
 
 - **Grounding & generality**: ground exams/harnesses in real OSS engines and multi-file datasets over toy checks. One Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains (`$0` offline checks; Examiner picks `code`, `judge` or mixed when admitted).
-- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with `judge` focus (§2.3). Keep display headroom (`codeHeadroom`) empirical (no phantom `1.0` default) without heuristic damping inside `informative` or saturation gates.
+- **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with `judge` focus (§2.3). Keep `remainingCodeHeadroom` empirical (no `1.0` default) without damping in `informative` or saturation.
 - **Confirmation & blind transfer**: promotions must beat predecessor and `baseStarter` on `written-after` tasks and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) without seeing benchmarks; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`needsStarterCheck`). Keep queries natural and verify cross-OS portability.
 
 ### Two sides and the isolation boundary
@@ -61,7 +61,7 @@ Code and OS kernels own protocol, walls, limits, verification, pairing, swaps, w
 
 Close gaming structurally in code and OS walls, never with bans or regex nannies:
 - **Practice memorisation & wall integrity**: blocked by held-out comparisons and whole-family practice separation (never tear a multi-task family across practice and held-out); `check_harness` (`store.ts`, `files.ts`) flags literal task IDs, coupled campaign files, broken symlinks and foreign OS binaries; WRI `names.ts` audits leaks.
-- **Oracle / hidden-value inversion**: closed by coarse bands (`bandOf`, `GAP_FLOOR`), keeping raw digits in logs.
+- **Oracle / hidden-value inversion**: closed by coarse bands (`bandOf`, `TIE_TOLERANCE`), keeping raw digits in logs.
 - **Measurement softening, forgery & fishing**: prevented by OS-sandboxed verification with read-only `request.dir` and pre-import-captured stdout sentinel transport (`check-child.ts`), mechanical probes (`referee.draft`, `doNothing`, hidden-swap), host-gated comparisons (`decide`, `written-after`) and WRI `gaming.ts`.
 - **Rubric & judge gaming**: reduced by blinding (shared solver) and unanimous swapped AB/BA `holistic` votes; length is prompted and capped (`fairCap`), unmeasured.
 
@@ -94,7 +94,7 @@ Logs hold hidden exam values—keep out of prompts, PRs and transcripts; copied 
 
 ## 6. A campaign's commands
 
-`bun tools/campaign/harness-builder.ts` runs unattended until `budget`, `stop`, `exam`, `no-room`, `environment`, `operator` or `finished` (3 no-move sessions); operators steer via `tools/campaign/signal.ts` (hidden from seats). Config locks solver, limits, `--target`, `--solves`. Practice releases whole families from reference solves only (≤ half held-out pool, keeping `comparisonFloor` via `practiceDue`). Moves pass `admission.ts`, session admission and stop rule (`--past-stop "<why>"` overrides); nothing appends before refusal except `build.checkpoint` frozen by `compare`. Defaults live in code: `SIZE` (`size.ts`), `PATIENCE` (`reports.ts`), `GAP_FLOOR`/`JUDGE_STEP` (`compare.ts`), `LIMITS` (`campaign.ts`), flags (`campaign-terms.ts`).
+`bun tools/campaign/harness-builder.ts` runs unattended until `budget`, `stop`, `exam`, `no-room`, `environment`, `operator` or `finished` (3 no-move sessions); operators steer via `tools/campaign/signal.ts` (hidden from seats). Config locks solver, limits, `--target`, `--solves`. Practice releases whole families from reference solves only (≤ half held-out pool, keeping `comparisonFloor` via `practiceDue`). Moves pass `admission.ts`, session admission and stop rule (`--past-stop "<why>"` overrides); nothing appends before refusal except `build.checkpoint` frozen by `compare`. Defaults live in code: `SIZE` (`size.ts`), `MAX_STALLED_ROUNDS` (`reports.ts`), `TIE_TOLERANCE`/`JUDGE_STEP` (`compare.ts`), `LIMITS` (`campaign.ts`), flags (`campaign-terms.ts`).
 
 ## 7. How a comparison is read
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { minSweep } from "#src/kernel/compare.ts";
+import { minUnanimousTasks } from "#src/kernel/compare.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -200,7 +200,7 @@ export function fixTerms(planned: Planned): string[] {
   if (minGain !== undefined && (!Number.isFinite(minGain) || minGain < 0)) {
     throw new Error("--min-gain takes a number of points per task from 0");
   }
-  const minTasks = minSweep(LEVEL);
+  const minTasks = minUnanimousTasks(LEVEL);
   let sealedProfessions: string[] | undefined;
   if (confirm === true) {
     if (arms.length < 2) throw new Error("confirmation compares at least two arms");

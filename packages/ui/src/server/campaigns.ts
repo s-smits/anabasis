@@ -5,7 +5,7 @@ import { reported } from "../../../../src/campaign/comparison.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
 import { budgetLeft } from "../../../../src/campaign/opening.ts";
 import { isSignificant } from "../../../../src/kernel/compare.ts";
-import { endedOf, patienceOf } from "../../../../src/kernel/reports.ts";
+import { endedOf, maxStalledRoundsOf } from "../../../../src/kernel/reports.ts";
 import { billedAll, billedParts } from "../../../../src/kernel/meter.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
@@ -177,7 +177,7 @@ const coreIn = once((log) => {
     spendByRole: spendByRoleIn(log),
     counters: {
       withoutGain: sinceStep,
-      patience: patienceOf(log.events),
+      patience: maxStalledRoundsOf(log.events),
       labels: { rejections: unsettledCount(log) },
       controls: bars.filter((bar) => bar.noise !== null).length,
       controlSteps: bars.filter(({ noise, level }) => noise !== null && isSignificant(noise.scores, level))

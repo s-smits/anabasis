@@ -22,7 +22,7 @@ import {
   formatFailureDetails,
   formatScores,
 } from "../kernel/verify.ts";
-import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
+import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import {
   copyFileSync,
   existsSync,
@@ -61,8 +61,8 @@ export type ProbeRow = {
     readonly was: { readonly lines: number; readonly bytes: number } | null;
     readonly now: { readonly lines: number; readonly bytes: number } | null;
   }[];
-  readonly original: Verdict;
-  readonly changed: Verdict;
+  readonly original: VerifyResult;
+  readonly changed: VerifyResult;
   readonly moved: readonly string[];
 };
 
@@ -146,7 +146,7 @@ export function formedOnly(contract: Contract, verify: Verifier): Verifier {
       : verify(task, answer, signal, files);
 }
 
-function movedChecks(original: Verdict, changed: Verdict): string[] {
+function movedChecks(original: VerifyResult, changed: VerifyResult): string[] {
   return [...new Set(blockingOf(original)).symmetricDifference(new Set(blockingOf(changed)))].toSorted();
 }
 
@@ -155,7 +155,7 @@ function sizeOf(content: string): TextSize {
   return { lines, bytes: Buffer.byteLength(content) };
 }
 
-function sideText(label: string, verdict: Verdict): string {
+function sideText(label: string, verdict: VerifyResult): string {
   if (verdict.kind === "pass") {
     const items = verdict.scores === undefined ? "" : `: ${formatScores(verdict.scores)}`;
     const measured =
@@ -379,7 +379,7 @@ export function verifyDirTool(given: {
     used,
   } = given;
   const bySlot = new Map(targets.map((target) => [target.slot, target]));
-  const originals = new Map<string, Promise<Verdict>>();
+  const originals = new Map<string, Promise<VerifyResult>>();
   const slotPath = singleSlot ? "work/" : "work/<task>/";
   const keepField = Type.Optional(
     Type.Boolean({
@@ -423,7 +423,7 @@ export function verifyDirTool(given: {
       const answerChanges = workspace ? [] : diffJson(target.answer, mutatedAnswer);
       const fileDiff = diffFiles(target.files, mutatedFiles);
       const changes = [...answerChanges, ...fileDiff.changes];
-      let before: Verdict;
+      let before: VerifyResult;
       try {
         const pending =
           originals.get(slot) ?? verify(target.task, target.answer, context.abortSignal, target.files);
@@ -515,7 +515,7 @@ export async function replayProbeRow(given: {
   readonly task: Task;
   readonly answer: JsonValue;
   readonly files: readonly AnswerFile[];
-  readonly original: () => Promise<Verdict>;
+  readonly original: () => Promise<VerifyResult>;
   readonly log?: string;
 }): Promise<ProbeRow> {
   const { row, verify, task, answer, files, original, log } = given;

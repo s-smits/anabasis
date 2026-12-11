@@ -410,7 +410,7 @@ describe("the Builder's filter over that reading", () => {
   it("tells where the starting harness came from, and how the last Builder session ended", () => {
     const c = campaign();
     const none = formatSessionStart(campaignOf(c.events()), STARTER, "b-1");
-    expect(none).toMatch(/\b00000000\b.*\bno Builder session\b/u);
+    expect(none).toMatch(/\b00000000\b.*\bStarter Built Harness\b/u);
     expect(none).not.toMatch(/\bb-\d/u);
     c.built("b-1", STARTER, HA, []);
     c.record("build.started", { session: "b-2", parent: HA, tasks: ["p1"] });
@@ -435,12 +435,12 @@ describe("the Builder's filter over that reading", () => {
     c.record("build.checkpoint", { session: "b-1", harness: HB });
     const told = formatSessionStart(campaignOf(c.events()), HB, "b-2");
     expect(told).toMatch(/\bbbbbbbbb\b.*\bb-1\b/u);
-    expect(told).not.toContain("no Builder session");
+    expect(told).not.toContain("Starter Built Harness");
     c.record("build.finished", { session: "b-1", ended: "killed", turns: 9, seconds: 60, billed: 1 });
     const killed = formatSessionStart(campaignOf(c.events()), HB, "b-2");
-    expect(killed).toMatch(/\bbbbbbbbb\b.*\bb-1\b.*\bcut\b/su);
-    expect(killed).toMatch(/\bonly its notes and the harness above remain\b/u);
-    expect(killed).not.toContain("no Builder session");
+    expect(killed).toMatch(/\bbbbbbbbb\b.*\bb-1\b.*\bstopped when the run ended\b/su);
+    expect(killed).toMatch(/\bonly its notes and harness above remain\b/u);
+    expect(killed).not.toContain("Starter Built Harness");
     // A crashed ending names the harness its tree held past its last checkpoint (`latestBuilt`), so b-2
     // is not told its checkpoint came from no session.
     const crash = campaign();
@@ -451,7 +451,7 @@ describe("the Builder's filter over that reading", () => {
     const opened = formatSessionStart(campaignOf(crash.events()), HA, "b-2");
     expect(opened).toMatch(/\baaaaaaaa\b.*\bb-1\b.*\bcrashed\b/su);
     expect(opened).toContain("Its unfinished tree is in kept/bbbbbbbb/.");
-    expect(opened).not.toContain("no Builder session");
+    expect(opened).not.toContain("Starter Built Harness");
     const cut = campaign();
     cut.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
     cut.record("build.checkpoint", { session: "b-1", harness: HA });
@@ -462,7 +462,7 @@ describe("the Builder's filter over that reading", () => {
     const same = campaign();
     same.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
     same.record("build.checkpoint", { session: "b-1", harness: STARTER });
-    expect(formatSessionStart(campaignOf(same.events()), STARTER, "b-2")).toContain("no Builder session");
+    expect(formatSessionStart(campaignOf(same.events()), STARTER, "b-2")).toContain("Starter Built Harness");
   });
 
   it("tells each comparison as its tally and its reading, with no task", () => {
@@ -474,11 +474,11 @@ describe("the Builder's filter over that reading", () => {
       { ...tallied("not-scored", 0, 0), scored: null, aside: HELD },
     );
     const readings = [
-      ["g-2", STARTER, "no-step", 1, 2, 1, /no step/u],
-      ["g-3", HA, "below-starter", 4, 0, 0, /no step.*starting harness/u],
-      ["g-4", HA, "starter-unread", 4, 0, 0, /a step.*not yet read.*starting harness/u],
-      ["g-7", HA, "regressed", 4, 0, 0, /no step.*lost more.*earlier comparisons/u],
-      ["g-8", HA, "narrow", 4, 0, 0, /no step yet.*one kind/u],
+      ["g-2", STARTER, "no-step", 1, 2, 1, /inconclusive/u],
+      ["g-3", HA, "below-starter", 4, 0, 0, /inconclusive.*Starter Pack/u],
+      ["g-4", HA, "starter-unread", 4, 0, 0, /significant.*not yet confirmed.*Starter Pack/u],
+      ["g-7", HA, "regressed", 4, 0, 0, /inconclusive.*regressed.*earlier comparisons/u],
+      ["g-8", HA, "narrow", 4, 0, 0, /inconclusive.*single family/u],
     ] as const;
     for (const [id, old, reading, wins, losses, ties] of readings) {
       c.compared(id, { old, fresh: HB }, tallied(reading, wins, ties, losses));
@@ -492,7 +492,7 @@ describe("the Builder's filter over that reading", () => {
     }
     const told = formatComparisonHistory(handoverSteps);
     expect(told).toHaveLength(6);
-    expect(told[0]).toMatch(/aaaaaaaa.*00000000.*4 tasks.*4 won.*0 lost.*0 tied.*a step/u);
+    expect(told[0]).toMatch(/aaaaaaaa.*00000000.*4 tasks.*4 won.*0 lost.*0 tied.*significant/u);
     for (const [index, [, old, , wins, losses, ties, meaning]] of readings.entries()) {
       const line = told[index + 1];
       for (const fact of [
@@ -517,7 +517,7 @@ describe("the Builder's filter over that reading", () => {
     });
     c.compared("g-6", { old: HA, fresh: HB }, tallied("no-step", 2, 2));
     expect(formatComparisonHistory(campaignOf(c.events()).steps).at(-1)).toMatch(
-      /bbbbbbbb.*aaaaaaaa.*4 tasks.*5 turns.*2 won.*0 lost.*2 tied.*no step/u,
+      /bbbbbbbb.*aaaaaaaa.*4 tasks.*5 turns.*2 won.*0 lost.*2 tied.*inconclusive/u,
     );
     expect(told.join("\n")).not.toMatch(/s[1-4]\b|0\.0625|valid|earned/u);
     expect(told[0]).toContain("Mean solve: $1.50 / 14.0 turns vs reference $1.50 / 14.0 turns.");
@@ -593,7 +593,7 @@ describe("the Builder's filter over that reading", () => {
     const scored = { wins: 4, losses: 0, ties: 0, p: 0.0625, unsolved: 0, differences: [700, 100, 100, 100] };
     c.compared("g-1", { old: HA, fresh: HB }, { ...billed, scored: { ...scored, unbilled: [600, 0, 0, 0] } });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
-    expect(told).toMatch(/1 won, 0 lost, 3 tied, which reads no step/u);
+    expect(told).toMatch(/1 won, 0 lost, 3 tied \(inconclusive\)/u);
     expect(told).not.toContain("bill");
   });
 

@@ -23,12 +23,12 @@ const ANSWER_KINDS: readonly EventKind[] = ["campaign.ended", "campaign.move", "
 
 export const PAUSE_STOP_WINDOW_MS = 180_000;
 
-export const ANSWERED = ["stop", "tasks", "budget"] as const;
-export type Answered = (typeof ANSWERED)[number];
+export const SIGNAL_KINDS = ["stop", "tasks", "budget"] as const;
+export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
 export interface ControlSignal {
   readonly at: number;
-  readonly word: Answered;
+  readonly kind: SignalKind;
   readonly why: string;
   readonly dollars: number | null;
 }
@@ -152,7 +152,7 @@ function latestReachedPause(events: readonly LogEvent[], since: number) {
 
 export const boundedPause = (events: readonly LogEvent[], since: number): boolean =>
   latestReachedPause(events, since)?.bounded === true &&
-  !pendingSignals(events).some(({ word }) => word === "stop");
+  !pendingSignals(events).some(({ kind }) => kind === "stop");
 
 export const pauseSince = (events: readonly LogEvent[], since: number): LogEvent | undefined =>
   latestReachedPause(events, since)?.event;
@@ -170,26 +170,26 @@ export function paused(
 }
 
 export function pendingSignals(events: readonly LogEvent[]): ControlSignal[] {
-  const words = eventsOf(events, "campaign.word").flatMap(({ index: at, event: { data } }) => {
-    const word = ANSWERED.find((each) => each === data.word);
-    return word === undefined
+  const signals = eventsOf(events, "campaign.word").flatMap(({ index: at, event: { data } }) => {
+    const kind = SIGNAL_KINDS.find((each) => each === data.word);
+    return kind === undefined
       ? []
       : [
           {
             at,
-            word,
+            kind,
             why: isString(data.why) ? data.why : "",
             dollars: asNumber(data.dollars),
           },
         ];
   });
-  if (words.length === 0) return [];
-  const heard = new Set(
+  if (signals.length === 0) return [];
+  const acknowledged = new Set(
     ANSWER_KINDS.flatMap((kind) =>
       eventsOf(events, kind).flatMap(({ event: { data } }) =>
         Array.isArray(data.answers) ? data.answers.filter(isNumber) : [],
       ),
     ),
   );
-  return words.filter(({ at }) => !heard.has(at));
+  return signals.filter(({ at }) => !acknowledged.has(at));
 }

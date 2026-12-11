@@ -13,11 +13,11 @@ import {
   unadmitted,
 } from "../src/kernel/acceptance.ts";
 import type { Control, Read } from "../src/kernel/acceptance.ts";
-import { GAP_FLOOR } from "../src/kernel/compare.ts";
+import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { applicableTruthChecks, decides } from "../src/kernel/verify.ts";
-import type { Brief, Task, Verdict, Verifier } from "../src/kernel/verify.ts";
+import type { Brief, Task, Verifier, VerifyResult } from "../src/kernel/verify.ts";
 import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { matching } from "./helpers/matchers.ts";
@@ -915,7 +915,7 @@ describe("the edges each probe turns on", () => {
       });
 
     const atFloor = await runProbe(mkTasks(2), async (task) => {
-      const value = asRecord(task.hidden)?.k === 1 ? 0 : GAP_FLOOR;
+      const value = asRecord(task.hidden)?.k === 1 ? 0 : TIE_TOLERANCE;
       return { kind: "pass", objective: value, items: { q: value } };
     });
     expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
@@ -991,7 +991,7 @@ describe("seeded property invariants", () => {
           failMap.set(key, blocking);
         }
       }
-      const detVerify: Verifier = async (task, answer): Promise<Verdict> => {
+      const detVerify: Verifier = async (task, answer): Promise<VerifyResult> => {
         const blocking = failMap.get(`${task.taskId}:${JSON.stringify(answer)}`) ?? ["c0"];
         return blocking.length === 0 ? { kind: "pass" } : { kind: "fail", blocking };
       };

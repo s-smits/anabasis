@@ -6,8 +6,9 @@ import { append, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
-import { calibratedTasks } from "#src/kernel/solves.ts";
+import { ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { openCampaign, PACK_OPTIONS, packNamed, recordedSetting, targetNamed } from "./campaign.ts";
@@ -28,7 +29,12 @@ const OPTIONS = {
 } as const;
 
 export function ungated(campaign: Pick<Campaign, "tasks" | "pack">, events: readonly LogEvent[]) {
-  const [gated, calibrated] = [admissionsOf(events), calibratedTasks(events)];
+  const gated = admissionsOf(events);
+  const calibrated = new Set(
+    ranUnder(events, solvesIn(events)).flatMap(({ under, start }) =>
+      under.side === "calibrate" && isString(start.task) ? [start.task] : [],
+    ),
+  );
   return campaign.tasks
     .map(campaign.pack)
     .filter((task) => !gated.has(taskVersion(task)) && !calibrated.has(task.taskId));

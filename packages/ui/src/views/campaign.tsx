@@ -19,6 +19,7 @@ import {
   digestText,
   efficiencyRows,
   headroomRows,
+  outcomeLabel,
   pText,
   signalRows,
   STARTER_NAME,
@@ -56,8 +57,8 @@ const HOSTS_OWN: ReadonlySet<ScheduledAction["move"]> = new Set([
 ]);
 
 const ATTENDED_WAITS = new Map<ScheduledAction["move"], string>([
-  ["accept", "; under --hitl the exam is read and its freeze waits for the operator's word"],
-  ["promote", "; under --hitl the promotion waits for the operator's word (promote.ts)"],
+  ["accept", "; under --hitl the exam is audited and freezing waits for operator approval"],
+  ["promote", "; under --hitl promotion waits for operator approval (promote.ts)"],
 ]);
 
 const READING_TONE = new Map<string, Tone>([
@@ -191,7 +192,7 @@ function Detail({
         )}
       </dl>
       {card.comparedIn.length === 0 ? null : (
-        <ul className="ana-harness-comparisons" aria-label="Comparisons it was the new harness of">
+        <ul className="ana-harness-comparisons" aria-label="Comparisons as candidate harness">
           {card.comparedIn.map((each) => (
             <li key={each.id}>
               <button
@@ -202,7 +203,7 @@ function Detail({
                 {each.id}
               </button>
               <span className="ana-num">{tallyText(each.tally)}</span>
-              <span>{each.reading ?? "no reading"}</span>
+              <span>{outcomeLabel(each.reading)}</span>
               <span className="ana-harness-against">against {digestText(each.against, names)}</span>
             </li>
           ))}
@@ -257,7 +258,9 @@ function Face({ card, names }: { card: HarnessCard; names: Names }) {
       </span>
       <span className="ana-harness-roles">{roles}</span>
       <span className="ana-harness-figure ana-num">
-        {last === undefined ? "not compared" : `${tallyText(last.tally)} ${last.reading ?? ""}`}
+        {last === undefined
+          ? "not compared"
+          : `${tallyText(last.tally)} ${last.reading === null ? "" : outcomeLabel(last.reading)}`}
       </span>
       <span className="ana-harness-caption">
         {last === undefined ? uncompared : `in ${last.id}, against ${digestText(last.against, names)}`}
@@ -329,7 +332,7 @@ function Head({ reading }: { reading: CampaignReading }) {
       <div className="ana-campaign-status">
         <Badge tone={tone}>{status}</Badge>
         {row.status === "running" ? null : (
-          <span className="ana-num">last wrote {time(row.lastEventAt)}</span>
+          <span className="ana-num">last activity {time(row.lastEventAt)}</span>
         )}
         <span className="ana-num">
           {money(row.billed)}
@@ -381,18 +384,18 @@ function Readouts({ reading }: { reading: CampaignReading }) {
         tone={promotions.length > 0 ? "info" : "neutral"}
       />
       <MetricCard
-        label="Last reading"
+        label="Last outcome"
         value={lastReading === null ? "None" : tallyText(lastReading.tally)}
         detail={
           lastReading === null
             ? "no comparison has reported"
-            : `${lastReading.reading} in ${lastReading.id}, won–lost–tied, ${pText(lastBar?.p ?? null)}${beside}`
+            : `${outcomeLabel(lastReading.reading)} in ${lastReading.id}, won–lost–tied, ${pText(lastBar?.p ?? null)}${beside}`
         }
         tone={lastReading === null ? "neutral" : (READING_TONE.get(lastReading.reading) ?? "neutral")}
       />
       {ended === null ? (
         <MetricCard
-          label={advised ? "Table advises" : "Next move"}
+          label={advised ? "Scheduler advises" : "Next move"}
           value={
             nextMove === null ? (
               "Not known"
@@ -465,7 +468,7 @@ function SetUp({ reading }: { reading: CampaignReading }) {
         {attended ? (
           <div>
             <dt>attended</dt>
-            <dd>the freeze and a promotion wait for the operator's word</dd>
+            <dd>contract freeze and promotions wait for operator approval</dd>
           </div>
         ) : null}
       </dl>
@@ -509,8 +512,8 @@ function Counters({ reading }: { reading: CampaignReading }) {
         </span>
       )}
       {promotions.length === 0 ? null : (
-        <span title="Everything billed so far over the promotions made: how fast the reference moves for its price">
-          Billed a promotion <b className="ana-num">{money(row.billed / promotions.length)}</b>
+        <span title="Total spend so far divided by promotions: average cost per promotion">
+          Cost per promotion <b className="ana-num">{money(row.billed / promotions.length)}</b>
         </span>
       )}
       {runway === null || affords === null ? null : (
@@ -598,7 +601,7 @@ export function CampaignPane({ reading, navigation }: PaneProps): React.JSX.Elem
       <Card className="ana-campaign-chart">
         <div className="ana-section-head">
           <h2>Comparisons</h2>
-          <span className="ana-campaign-qualifier">Scored tasks by outcome for the new harness</span>
+          <span className="ana-campaign-qualifier">Scored tasks by outcome for the candidate harness</span>
         </div>
         {comparisons.length === 0 ? (
           <NoComparison reading={reading} />

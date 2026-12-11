@@ -3,12 +3,12 @@ import type { CommandArgs } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { gainOver, GAP_FLOOR } from "#src/kernel/compare.ts";
+import { objectiveScoreDelta, TIE_TOLERANCE } from "#src/kernel/compare.ts";
 import type { Paired } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, read } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { firstComparisonDoa, isSaturatedOnReference, poolOf } from "#src/kernel/reports.ts";
+import { firstComparisonSaturation, isReferenceSaturated, poolOf } from "#src/kernel/reports.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
@@ -337,11 +337,11 @@ function tickMeasured(row: MeasuredRow, pair: Paired, side: "old" | "fresh", bes
       continue;
     }
     row.againstBest += 1;
-    if (gainOver(rule, best, m) < GAP_FLOOR) {
+    if (objectiveScoreDelta(rule, best, m) < TIE_TOLERANCE) {
       row.atBest += 1;
     }
     if (rule.scale === "unit") {
-      row.ratios.push(1 - gainOver(rule, best, m));
+      row.ratios.push(1 - objectiveScoreDelta(rule, best, m));
     } else if (best > 0 && m >= 0) {
       row.ratios.push(m / best);
     }
@@ -406,7 +406,7 @@ function aimMeasuredAndSaturation(
   if (reported.length === 0) {
     return table;
   }
-  const doa = firstComparisonDoa(log.events, reported, bests);
+  const saturation = firstComparisonSaturation(log.events, reported, bests);
   const solveById = new Map(log.solves.map((s) => [s.id, s]));
   const taskIdByVersion = new Map(
     log
@@ -438,18 +438,18 @@ function aimMeasuredAndSaturation(
           judgeBilled += judgeByCompTask.get(`${session}:${tid}`) ?? 0;
         }
       }
-      if (isSaturatedOnReference(pair, bests.get(pair.task) ?? null)) {
+      if (isReferenceSaturated(pair, bests.get(pair.task) ?? null)) {
         prevSat.add(key);
       }
     }
   }
   const pct = (n: number, d: number) => (d === 0 ? "0%" : `${((100 * n) / d).toFixed(1)}%`);
-  const byWriter = [...doa.byWriter]
+  const byWriter = [...saturation.byWriter]
     .toSorted(([a], [b]) => rank(a) - rank(b))
-    .map(([w, { doa: x, total }]) => `${w} ${String(x)}/${String(total)}`);
+    .map(([w, { saturated: x, total }]) => `${w} ${String(x)}/${String(total)}`);
   return [
     ...table,
-    `first-comparison DOA (reference valid on all solves, no code headroom): ${String(doa.totalDoa)}/${String(doa.totalFirst)} (${pct(doa.totalDoa, doa.totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
+    `first-comparison saturation (reference valid on all solves, no code headroom): ${String(saturation.totalSaturated)}/${String(saturation.totalFirst)} (${pct(saturation.totalSaturated, saturation.totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
     `saturated redraws: ${String(satRedraws)}/${String(totalDraws)} draws (${pct(satRedraws, totalDraws)}), billed $${(solveBilled + judgeBilled).toFixed(2)} (solves $${solveBilled.toFixed(2)}, judge $${judgeBilled.toFixed(2)})`,
   ];
 }

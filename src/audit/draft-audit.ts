@@ -1,13 +1,13 @@
 import { Type } from "typebox";
 import type { Static } from "typebox";
 import type { Control } from "../kernel/acceptance.ts";
-import { gainOver, GAP_FLOOR } from "../kernel/compare.ts";
+import { objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective } from "../kernel/contract.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { append } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { blockingOf, objectiveOf, scoresOf } from "../kernel/verify.ts";
-import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
+import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -17,7 +17,7 @@ import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { conclusive, formedOnly, replayProbeRow, taskContentDigest, throwsIn } from "./probe.ts";
 import type { DraftProbeRow } from "./probe.ts";
 import { REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
-import type { Reader } from "./auditor.ts";
+import type { AuditorConfig } from "./auditor.ts";
 
 export interface DraftAuditCase {
   readonly session: string;
@@ -107,7 +107,7 @@ const SYSTEM_PROMPT = [
   "Read-only `case/` holds `checks/`, `contract.json`, and `<taskId>/` (`task.json`, `input/`, `original/`); editable copies sit in `work/<taskId>/`. Inspect via `read`/`bash`, follow host notes (`[flat:*]`, `[unprobed:*]`, `[deliverable:*]`) with domain-valid edits before returning `sound`, and prove flaws with `verify_dir`:",
   "- `vacuous-pass`: corrupt or omit a required deliverable, structured field, denominator, or quantitative calculation so a genuinely broken or shortcut answer still passes. On exams with continuous `objective`/`scores`, a `vacuous-pass` must break a required deliverable or explicit computable validity rule rather than a numerical shortcut the smooth objective already penalises sharply. Never demand regex/prose/layout checks on narrative reports (`report.md`, HTML/DOCX styling, headings, or word counts); keep binary `checks` strictly on computable truth, domain invariants, and machine-readable outputs.",
   "- `check-defect`: substitute a valid rule-compliant alternative (varying valid layout, formatting, display rounding, or `deliverables/` paths) and verify check formulas independently against `case/contract.json`; defect if a check refuses, miscalculates, or throws.",
-  `- \`objective-defect\`: prove a scoring bug or gaming channel (flat/constant/unresponsive scoring, wrong formula, rewarding empty/hedged answers, or re-scoring error inside a tight validity cutoff) where a degraded answer passes within ${String(GAP_FLOOR)} of original.`,
+  `- \`objective-defect\`: prove a scoring bug or gaming channel (flat/constant/unresponsive scoring, wrong formula, rewarding empty/hedged answers, or re-scoring error inside a tight validity cutoff) where a degraded answer passes within ${String(TIE_TOLERANCE)} of original.`,
   "- `sound`: no probe-verified structural defect found.",
   "Cite a conclusive `verify_dir` probe for every finding. File a defect only when a real solver's valid work product would fail or a real shortcut would pass; leave qualitative dimensions in judged exams to `judge` and never demand checks execute solver scripts.",
   `Budget: ${String(TURN_LIMIT)} turns, ${String(PROBE_BUDGET)} probes, ${String(DEADLINE_SECONDS / 60)} min. End via \`record_draft_review\`.`,
@@ -141,7 +141,7 @@ const PARAMETERS = Type.Object({
   environment_notes: ENVIRONMENT_NOTES,
 });
 
-function ownScore(verdict: Verdict, item: string): number | undefined {
+function ownScore(verdict: VerifyResult, item: string): number | undefined {
   const scores = scoresOf(verdict);
   return scores !== null && Object.hasOwn(scores, item) ? scores[item] : undefined;
 }
@@ -278,7 +278,7 @@ function draftReviewTool(
   });
 }
 
-export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promise<DraftAuditFinding> {
+export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase): Promise<DraftAuditFinding> {
   const byId = new Map(target.tasks.map((task) => [task.taskId, task]));
   const examples = target.controls.flatMap((control) => {
     const task =
@@ -389,10 +389,10 @@ function reproduces(
   if (replayed.changed.kind !== "pass" || objective === undefined) return false;
   if (finding.item !== undefined) {
     const [was, now] = [ownScore(replayed.original, finding.item), ownScore(replayed.changed, finding.item)];
-    return was !== undefined && now !== undefined && now - was > -GAP_FLOOR;
+    return was !== undefined && now !== undefined && now - was > -TIE_TOLERANCE;
   }
   const [before, after] = [objectiveOf(replayed.original), objectiveOf(replayed.changed)];
-  return before !== null && after !== null && gainOver(objective, after, before) > -GAP_FLOOR;
+  return before !== null && after !== null && objectiveScoreDelta(objective, after, before) > -TIE_TOLERANCE;
 }
 
 export async function replayDraftProbes(

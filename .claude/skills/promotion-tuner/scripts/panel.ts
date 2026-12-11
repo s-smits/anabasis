@@ -1,10 +1,10 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
 import {
-  gainOver,
-  GAP_FLOOR,
   isSignificant,
+  objectiveScoreDelta,
   pointsOf,
   signFlipP,
+  TIE_TOLERANCE,
   UNMEASURED,
   upperBound,
   wholePoints,
@@ -12,7 +12,7 @@ import {
 } from "#src/kernel/compare.ts";
 import type { JudgeWeights, ObjectiveRule, Paired } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { gitText } from "#src/meta/git.ts";
 import { asRecord, isFunction, isNumber, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -40,8 +40,8 @@ export interface Tree {
   readonly commit: string;
   readonly weights: Points;
   read: (path: string) => LogEvent[];
-  lastReports: (events: readonly LogEvent[]) => Reported[];
-  pairsReported: (events: readonly LogEvent[], report: Reported) => Paired[];
+  lastReports: (events: readonly LogEvent[]) => ComparisonReport[];
+  pairsReported: (events: readonly LogEvent[], report: ComparisonReport) => Paired[];
   pairsOf: (
     events: readonly LogEvent[],
     versions: readonly string[],
@@ -84,6 +84,11 @@ export async function loadTree(path: string): Promise<Tree> {
   if (!isFunction(stepOf) && !isFunction(significant)) {
     throw new Error(`${path} exports neither stepOf, isSignificant, nor readsStep in src/kernel/compare.ts`);
   }
+  const legacyPairs: unknown = Reflect.get(compare, "pairsOf");
+  const splitMirrored: unknown = Reflect.get(compare, "splitMirroredAA");
+  if (!isFunction(legacyPairs) && !isFunction(splitMirrored)) {
+    throw new Error(`${path} exports neither pairsOf nor splitMirroredAA in src/kernel/compare.ts`);
+  }
   const changed = gitText(path, "status", "--porcelain", "--", "src") !== "";
   return {
     path,
@@ -92,7 +97,30 @@ export async function loadTree(path: string): Promise<Tree> {
     read: (file) => (log.CALL_KINDS === undefined ? log.read(file) : log.read(file, log.CALL_KINDS)),
     lastReports: (events) => reports.lastReports(events),
     pairsReported: (events, report) => reports.pairsReported(events, report),
-    pairsOf: (events, versions, sides, solves) => compare.pairsOf(events, versions, sides, solves).pairs,
+    pairsOf: (events, versions, sides, solves) => {
+      if (isFunction(legacyPairs)) {
+        // SAFETY: historical worktrees export `pairsOf(events, versions, sides, solves): { pairs: Paired[] }`.
+        const readLegacy = legacyPairs as (
+          e: readonly LogEvent[],
+          v: readonly string[],
+          s: Sides,
+          n: number,
+        ) => { readonly pairs: Paired[] };
+        return readLegacy(events, versions, sides, solves).pairs;
+      }
+      return compare.splitMirroredAA(
+        events,
+        versions,
+        {
+          harness: sides.old,
+          setting: sides.setting,
+          comparison: sides.comparison,
+          objective: sides.objective,
+          judge: sides.judge,
+        },
+        solves,
+      ).pairs;
+    },
     points: (pair) => ({ bill: 0, ...compare.pointsOf(pair) }),
     wilcoxonP: (differences) => compare.wilcoxonP(differences),
     isSignificant: (differences, unbilled, level) => {
@@ -154,7 +182,7 @@ export const TODAY: Knobs = {
   bill: 0,
   turns: 0,
   seconds: 0,
-  room: GAP_FLOOR,
+  room: TIE_TOLERANCE,
   floor: 1.25,
   untied: 0,
   level: null,
@@ -228,7 +256,11 @@ export const formatTally = (diffs: readonly number[]): string =>
 
 function objectiveGain(knobs: Knobs, task: Task, one: number | null, other: number | null): number {
   if (task.direction === null) return 0;
-  const gain = gainOver({ direction: task.direction, ...keyIfDefined("scale", task.scale) }, one, other);
+  const gain = objectiveScoreDelta(
+    { direction: task.direction, ...keyIfDefined("scale", task.scale) },
+    one,
+    other,
+  );
   if (Math.abs(gain) < knobs.room) return 0;
   if (knobs.gain === "sign") return Math.sign(gain);
   if (knobs.gain === "log") {
@@ -259,7 +291,7 @@ function partsOf(task: Task, knobs: Knobs) {
   }
   const each = POINTS / Math.max(1, task.fresh.length * task.old.length);
   const { validity, objective } = pointsOf(paired(task));
-  const curved = task.judged === undefined && (knobs.room !== GAP_FLOOR || knobs.gain !== "share");
+  const curved = task.judged === undefined && (knobs.room !== TIE_TOLERANCE || knobs.gain !== "share");
   return {
     answers:
       validity * knobs.validity +

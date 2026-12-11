@@ -6,7 +6,6 @@ import { describe, expect, it } from "bun:test";
 import {
   ABLATION_AFTER,
   ablationPause,
-  ANSWERED,
   boundedPause,
   isAblationPaused,
   PAUSE,
@@ -16,6 +15,7 @@ import {
   pauseSince,
   pauseWaitMs,
   pendingSignals,
+  SIGNAL_KINDS,
   unpromotedStep,
 } from "../src/campaign/signal.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -38,16 +38,16 @@ describe("an operator's word", () => {
       word({ word: "budget", dollars: 50 }),
     ];
     expect(pendingSignals(left)).toEqual([
-      { at: 1, word: "stop", why: "enough", dollars: null },
-      { at: 2, word: "tasks", why: "", dollars: null },
-      { at: 3, word: "budget", why: "", dollars: 50 },
+      { at: 1, kind: "stop", why: "enough", dollars: null },
+      { at: 2, kind: "tasks", why: "", dollars: null },
+      { at: 3, kind: "budget", why: "", dollars: 50 },
     ]);
     const answered = [
       ...left,
       event("campaign.move", { move: "examine", answers: [2] }),
       event("campaign.opened", { answers: [3] }),
     ];
-    expect(pendingSignals(answered).map(({ word: kind }) => kind)).toEqual(["stop"]);
+    expect(pendingSignals(answered).map(({ kind }) => kind)).toEqual(["stop"]);
     expect(pendingSignals([...answered, event("campaign.ended", { answers: [1] })])).toEqual([]);
   });
 
@@ -61,8 +61,8 @@ describe("an operator's word", () => {
       word({ word: 7 }),
       word({ word: "stop" }),
     ];
-    expect(pendingSignals(left).map(({ at, word: kind }) => [at, kind])).toEqual([[4, "stop"]]);
-    expect(ANSWERED).not.toContain(PAUSE);
+    expect(pendingSignals(left).map(({ at, kind }) => [at, kind])).toEqual([[4, "stop"]]);
+    expect(SIGNAL_KINDS).not.toContain(PAUSE);
   });
 
   it("holds the solves as a pause for its wait and a minute, from the process it was left for on", () => {

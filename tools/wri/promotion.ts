@@ -1,23 +1,23 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { epochsOf as epochsRead, ORIGINS, starterReads } from "#src/campaign/climb.ts";
-import type { Origin } from "#src/campaign/climb.ts";
+import { epochsOf as epochsRead, starterReads } from "#src/campaign/climb.ts";
+import type { TaskCohort } from "#src/campaign/climb.ts";
 import { validTotals } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
-  gainOver,
-  GAP_FLOOR,
   isSignificant,
+  objectiveScoreDelta,
   pointsOf,
   scoresIn,
   testOf,
+  TIE_TOLERANCE,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
 import { eventsOf } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
-import { smallestSteps } from "#src/kernel/size.ts";
+import { minSignificantTallies } from "#src/kernel/size.ts";
 import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
@@ -42,7 +42,6 @@ import {
 import type { Compared, Index, Trigger } from "./folds.ts";
 
 const MOST_TASKS = 4096;
-const [CHOSEN, BEFORE, AFTER] = ORIGINS;
 const UNITS = ["turns", "prompts", "cpu", "seconds"] as const;
 const WALL_DENIED_RE = /\b(?:Operation not permitted|EPERM|Read-only file system)\b/u;
 const BARE = 0.5;
@@ -73,7 +72,7 @@ export function shortOf(scores: readonly number[], level: number): number | null
 
 export function equalNeed(losses: number, level: number): number | null {
   for (let tasks = losses + 8; tasks <= MOST_TASKS; tasks *= 2) {
-    const found = smallestSteps(tasks, level).find((r) => r.losses === losses);
+    const found = minSignificantTallies(tasks, level).find((r) => r.losses === losses);
     if (found !== undefined) {
       return found.wins;
     }
@@ -82,7 +81,7 @@ export function equalNeed(losses: number, level: number): number | null {
 }
 
 export const equalMost = (countUntied: number, level: number) =>
-  smallestSteps(countUntied, level).at(-1) ?? null;
+  minSignificantTallies(countUntied, level).at(-1) ?? null;
 
 export function sharedPaths({ args }: Call): string[] {
   const raw = JSON.stringify(args);
@@ -383,8 +382,8 @@ export function promotionTriggers(log: Index): Trigger[] {
       : [],
   );
   const reads = starterReads(log.events);
-  const sumOrigin = (o: Origin) => summed(reads.map(({ origins }) => origins[o].whole));
-  const afterSum = reads.length >= 2 ? sumOrigin(AFTER) : null;
+  const sumCohort = (c: TaskCohort) => summed(reads.map(({ cohorts }) => cohorts[c].whole));
+  const afterSum = reads.length >= 2 ? sumCohort("post-promotion") : null;
   const carriers = log.compared.flatMap(({ session, last }) => {
     const unbilled = scoresIn(last.scored);
     if (text(last.reading) !== "step" || unbilled.length === 0) {
@@ -429,7 +428,7 @@ export function promotionTriggers(log: Index): Trigger[] {
     const steady = inside.filter(
       ({ task, objective: r }) =>
         cand.get(task) === 0 &&
-        r?.fresh.every((a) => r.old.every((b) => gainOver(r, a, b) > -GAP_FLOOR)) === true,
+        r?.fresh.every((a) => r.old.every((b) => objectiveScoreDelta(r, a, b) > -TIE_TOLERANCE)) === true,
     ).length;
     return [
       `${report.session} won ${share(inside.length, wins.length)} by no more than the wider of the two sides' own differences on the same task where validity tied${steady === 0 ? "" : `, ${String(steady)} of them where the new side repeated itself and lost no pairing`}`,
@@ -451,7 +450,7 @@ export function promotionTriggers(log: Index): Trigger[] {
         "CHAIN AGAINST THE STARTER",
         afterSum === null
           ? ""
-          : `the reference's wins, losses and ties against the starter on tasks written after its promotion, oldest read first: ${reads.map(({ session, origins }) => `${session} ${formatTally(origins[AFTER].whole)}`).join(", ")}; summed ${formatTally(afterSum)}, on tasks written before and not chosen on ${formatTally(sumOrigin(BEFORE))}, on the tasks that chose the harness ${formatTally(sumOrigin(CHOSEN))}; on the tasks written after alone, ${share(reads.filter((r) => r.after === "a step").length, reads.length)} reads a step and ${String(reads.filter((r) => r.after === "a step for the starter").length)} a step for the starter`,
+          : `the reference's wins, losses and ties against the starter on tasks written after its promotion, oldest read first: ${reads.map(({ session, cohorts }) => `${session} ${formatTally(cohorts["post-promotion"].whole)}`).join(", ")}; summed ${formatTally(afterSum)}, on prior unseen tasks ${formatTally(sumCohort("prior-unseen"))}, on selection tasks ${formatTally(sumCohort("selection"))}; on post-promotion tasks alone, ${share(reads.filter((r) => r.after === "gain").length, reads.length)} gain and ${String(reads.filter((r) => r.after === "regression").length)} regression`,
       ],
       [carriers.length > 0, "STEP CARRIERS", carriers.join("; ")],
       [margins.length > 0, "MARGINS INSIDE THE NOISE", margins.join("; ")],

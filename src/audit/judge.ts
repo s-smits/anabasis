@@ -17,7 +17,7 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { prepareImage } from "../tools/coding.ts";
 import { loggedVerdict, runAuditSession } from "./auditor.ts";
-import type { Reader } from "./auditor.ts";
+import type { AuditorConfig } from "./auditor.ts";
 
 const PAIRED = "referee.pair";
 const HOLISTIC = "holistic";
@@ -151,7 +151,12 @@ function fairCap(parts: readonly string[], budget: number): number {
   return budget;
 }
 
-async function answerOf(events: readonly LogEvent[], log: string, solve: string, model: Reader["model"]) {
+async function answerOf(
+  events: readonly LogEvent[],
+  log: string,
+  solve: string,
+  model: AuditorConfig["model"],
+) {
   const verdict = loggedVerdict(events, solve, log);
   if (verdict === null) throw new Error(`solve ${solve} has no answer on record to judge`);
   const extracted = verdict.files.map(extract);
@@ -193,7 +198,7 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
 }
 
 async function voted(
-  reader: Reader,
+  reader: AuditorConfig,
   given: PairCase & { readonly id: string; readonly lines: readonly string[]; readonly fence: string },
   focus: string,
   [a, b]: readonly [Awaited<ReturnType<typeof answerOf>>, Awaited<ReturnType<typeof answerOf>>],
@@ -248,7 +253,7 @@ async function voted(
   return { choice: kept.at(-1) ?? null, meter };
 }
 
-export async function judgePair(reader: Reader, given: PairCase): Promise<void> {
+export async function judgePair(reader: AuditorConfig, given: PairCase): Promise<void> {
   const events = read(given.log, TRACE_KINDS);
   const first = await answerOf(events, given.log, given.first, reader.model);
   const second = await answerOf(events, given.log, given.second, reader.model);

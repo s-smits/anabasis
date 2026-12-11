@@ -8,7 +8,7 @@ import type { ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
 import { backends, compactionMode } from "#src/agent/backends/models.ts";
 import type { BackendOptions } from "#src/agent/backends/models.ts";
 import { auditRejection } from "#src/audit/auditor.ts";
-import type { Reader } from "#src/audit/auditor.ts";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { judgePair } from "#src/audit/judge.ts";
 import type { PairRequest } from "#src/audit/judge.ts";
 import { practised } from "#src/builder/session.ts";
@@ -405,11 +405,11 @@ export async function openCampaign(args: CampaignArgs) {
       }),
     conditionOf,
     setting,
-    reviewers: (reader: Reader) => {
+    reviewers: (reader: AuditorConfig) => {
       const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
       return {
-        referee: (solve: string, task: TaskPackage, kill: AbortSignal) =>
+        auditor: (solve: string, task: TaskPackage, kill: AbortSignal) =>
           auditRejection(
             { ...reader, kill },
             { solve, task, contract, checks, verify, log: written, sandbox },
@@ -419,7 +419,7 @@ export async function openCampaign(args: CampaignArgs) {
           judgePair({ ...reader, kill }, { log: written, task, contract, prompt, ...asked }),
       };
     },
-    reader: (model: Model<Api>, effort: ThinkingLevel): Reader => ({
+    reader: (model: Model<Api>, effort: ThinkingLevel): AuditorConfig => ({
       model,
       effort,
       models: hostSession({ webSearch: false, cacheTtl: "5m" }),

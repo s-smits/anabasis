@@ -7,7 +7,7 @@ import { familiesOf } from "#src/kernel/history.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { lastReports, pairsReported } from "#src/kernel/reports.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
@@ -110,7 +110,7 @@ function taskOf(
   };
 }
 
-export function selfTerms(events: readonly LogEvent[], { session, data }: Reported) {
+export function selfTerms(events: readonly LogEvent[], { session, data }: ComparisonReport) {
   const { old, setting, solves } = data;
   const start = startOf(events, session);
   const noise = start?.noise === true;
@@ -129,7 +129,7 @@ export function selfTerms(events: readonly LogEvent[], { session, data }: Report
   };
 }
 
-export function readsStarter(events: readonly LogEvent[], { session, data }: Reported): boolean {
+export function readsStarter(events: readonly LogEvent[], { session, data }: ComparisonReport): boolean {
   return data.fresh === (startOf(events, session)?.starter ?? data.starter);
 }
 

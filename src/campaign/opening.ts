@@ -1,6 +1,6 @@
 import { CALL_KINDS, eventsOf, read } from "../kernel/log.ts";
 import type { EventKind, LogEvent } from "../kernel/log.ts";
-import { patienceOf } from "../kernel/reports.ts";
+import { maxStalledRoundsOf } from "../kernel/reports.ts";
 import type { Cap } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
@@ -85,7 +85,7 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
       isNumber(budget?.dollars) && isNumber(budget.reserve)
         ? { dollars: budget.dollars, reserve: budget.reserve }
         : null,
-    patience: patienceOf(events),
+    patience: maxStalledRoundsOf(events),
     seats: {
       builder: roleConfig("builder"),
       examiner: roleConfig("examiner"),
@@ -123,7 +123,7 @@ export function planOf(
   const autoAuthor = opening?.attended === true ? [] : unadmitted(events, undefined, "author");
   const autoJudge = opening?.judged === true ? unadmitted(events, undefined, "judge") : [];
   return {
-    patience: patienceOf(events),
+    patience: maxStalledRoundsOf(events),
     unprepared: beside.unprepared,
     wanted: {
       target: isNumber(named) ? named : (beside.target ?? SIZE.tasks),

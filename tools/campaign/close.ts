@@ -1,4 +1,4 @@
-import { aloneOf, climbReportData, epochsOf, ORIGINS, starterIn } from "#src/campaign/climb.ts";
+import { aloneOf, climbReportData, epochsOf, starterIn } from "#src/campaign/climb.ts";
 import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
 import { UNSETTLED } from "#src/campaign/comparison.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
@@ -16,7 +16,7 @@ import { LOG_FILE, read } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -64,14 +64,14 @@ function starterClause({ reference, starter_tally: tally, confirmed }: Epoch, st
   if (tally === null) return ", waiting for Starter Pack check";
   const step = confirmed === true ? "confirmed against Starter Pack" : "no step";
   const afterWriters = new Set(
-    starter?.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ writer }) => writer),
+    starter?.rows.filter(({ cohort }) => cohort === "post-promotion").map(({ writer }) => writer),
   ).size;
   const pooled = `, vs Starter Pack ${tallyText(tally)} (${step})`;
   if (starter === undefined) return pooled;
-  const unchosenClause = `, on unseen tasks ${tallyText(starter.unchosen.tally)} (${starter.unchosen.read})`;
-  if (afterWriters === 0) return `${pooled}${unchosenClause}`;
-  const { whole, validity, rest } = starter.origins[ORIGINS[2]];
-  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${starter.after})${unchosenClause}`;
+  const unseenClause = `, on unseen tasks ${tallyText(starter.unseenTasks.tally)} (${starter.unseenTasks.outcome})`;
+  if (afterWriters === 0) return `${pooled}${unseenClause}`;
+  const { whole, validity, rest } = starter.cohorts["post-promotion"];
+  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${starter.after})${unseenClause}`;
 }
 
 function controlsClause(risk: FalsePromotion): string {
@@ -136,7 +136,7 @@ function controlCounts(controls: readonly ControlReading[]): string {
   return `${plural(able, "powered A/A control")}: ${String(steps)} one-sided (95% bound ${percent(upperBound(steps, able))}), ${String(either)} two-sided false positives`;
 }
 
-function repeatLine(events: readonly LogEvent[], reports: readonly Reported[]): string {
+function repeatLine(events: readonly LogEvent[], reports: readonly ComparisonReport[]): string {
   const allSame = (values: readonly boolean[]) => new Set(values).size <= 1;
   const uniform = reports.flatMap((report) => {
     const pairs = pairsReported(events, report);

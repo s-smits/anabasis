@@ -85,9 +85,39 @@ export function tallyText(tally: Tally | null): string {
   return `${String(tally.wins)}–${String(tally.losses)}–${String(tally.ties)}`;
 }
 
-/** A sign test's p to three places, or "no test": at two places 0.016 prints as 0.02, the level itself. */
+/** Wilcoxon signed-rank test p-value to three decimal places, or "no test". */
 export function pText(p: number | null): string {
   return p === null ? "no test" : `p ${p.toFixed(3)}`;
+}
+
+const OUTCOME_LABELS: Readonly<Record<string, string>> = {
+  step: "significant",
+  "no-step": "inconclusive",
+  "not-scored": "unscorable",
+  "check-defects": "check defects",
+  "no-change": "no change",
+};
+
+export function outcomeLabel(reading: string | null): string {
+  if (reading === null) return "no outcome";
+  return OUTCOME_LABELS[reading] ?? reading;
+}
+
+const SESSION_PREFIX = /^(?<prefix>[a-z]+)-(?<num>\d+)$/u;
+
+export function moveTitle(id: string, step: "examiner" | "builder" | "comparison"): string {
+  const match = SESSION_PREFIX.exec(id);
+  if (match?.[1] === undefined || match[2] === undefined) return id;
+  const [, prefix, num] = match;
+  if (step === "comparison") {
+    if (prefix === "g") return `Compare ${num}`;
+    if (prefix === "r") return `Repeat ${num}`;
+    if (prefix === "c") return `Control ${num}`;
+    return id;
+  }
+  if (step === "builder") return prefix === "b" ? `Build ${num}` : id;
+  if (prefix === "d") return `Draft ${num}`;
+  return prefix === "x" ? `Exam ${num}` : id;
 }
 
 export function carriedText(counts: Carried): string {

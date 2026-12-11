@@ -1,7 +1,7 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { epochsOf as epochsRead, ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
-import type { Origin } from "#src/campaign/climb.ts";
+import { epochsOf as epochsRead, starterIn, starterReads, TASK_COHORTS } from "#src/campaign/climb.ts";
+import type { TaskCohort } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
@@ -73,10 +73,10 @@ const COLUMNS = [
   "spent so far",
   "last move ended",
 ] as const;
-const SHORT_ORIGIN: Readonly<Record<Origin, string>> = {
-  [ORIGINS[0]]: "chosen",
-  [ORIGINS[1]]: "before",
-  [ORIGINS[2]]: "after",
+const SHORT_COHORT: Readonly<Record<TaskCohort, string>> = {
+  selection: "chosen",
+  "prior-unseen": "before",
+  "post-promotion": "after",
 };
 const RAW_MEASURE_LEAK_RE = /\bobjective\s*(?:=|:)\s*-?\d+(?:\.\d+)?\b/iu;
 const EMPTY_CELL = {
@@ -286,9 +286,9 @@ export function transferRows(events: readonly LogEvent[]): string[] {
         .released.map((v) => families.get(v))
         .filter(isString),
     );
-    const byOrigin = new Map<Origin, typeof EMPTY_CELL>();
-    for (const origin of ORIGINS) {
-      const rows = read.rows.filter((r) => r.origin === origin);
+    const byCohort = new Map<TaskCohort, typeof EMPTY_CELL>();
+    for (const cohort of TASK_COHORTS) {
+      const rows = read.rows.filter((r) => r.cohort === cohort);
       const isPrac = (t: string) => {
         const f = families.get(t);
         return isString(f) && practised.has(f);
@@ -297,15 +297,15 @@ export function transferRows(events: readonly LogEvent[]): string[] {
         testOf(rows.filter((r) => isPrac(r.task)).map((r) => r.margin)),
         testOf(rows.filter((r) => !isPrac(r.task)).map((r) => r.margin)),
       ];
-      byOrigin.set(origin, {
+      byCohort.set(cohort, {
         practised: { wins: k.wins, losses: k.losses, ties: k.ties },
         unpractised: { wins: n.wins, losses: n.losses, ties: n.ties },
       });
     }
-    const afterRows = read.rows.filter(({ origin }) => origin === ORIGINS[2]);
+    const afterRows = read.rows.filter(({ cohort }) => cohort === "post-promotion");
     return {
       read,
-      byOrigin,
+      byCohort,
       afterBatches: new Set(afterRows.map(({ writer }) => writer)).size,
       afterFamilies: new Set(afterRows.map(({ task }) => families.get(task)).filter(isString)).size,
     };
@@ -314,23 +314,23 @@ export function transferRows(events: readonly LogEvent[]): string[] {
     reads.length === 0
       ? ["starter transfer: no starter read on record"]
       : [
-          ...splits.map(({ read, byOrigin, afterBatches, afterFamilies }) => {
+          ...splits.map(({ read, byCohort, afterBatches, afterFamilies }) => {
             const [after, chosen] = [
-              byOrigin.get(ORIGINS[2]) ?? EMPTY_CELL,
-              byOrigin.get(ORIGINS[0]) ?? EMPTY_CELL,
+              byCohort.get("post-promotion") ?? EMPTY_CELL,
+              byCohort.get("selection") ?? EMPTY_CELL,
             ];
-            const parts = ORIGINS.map((o) => {
-              const c = byOrigin.get(o) ?? EMPTY_CELL;
-              return `${SHORT_ORIGIN[o]} prac ${formatTally(c.practised)} (${winShare(c.practised)}) / unprac ${formatTally(c.unpractised)} (${winShare(c.unpractised)})`;
+            const parts = TASK_COHORTS.map((c) => {
+              const cell = byCohort.get(c) ?? EMPTY_CELL;
+              return `${SHORT_COHORT[c]} prac ${formatTally(cell.practised)} (${winShare(cell.practised)}) / unprac ${formatTally(cell.unpractised)} (${winShare(cell.unpractised)})`;
             });
             return `${read.session} transfer (${read.confirmed ? "confirmed" : "unconfirmed"}, ${String(afterBatches)} post-promo batches, ${String(afterFamilies)} unseen families): after prac ${formatTally(after.practised)} (${winShare(after.practised)}) vs unprac ${formatTally(after.unpractised)} (${winShare(after.unpractised)}) | chosen prac ${formatTally(chosen.practised)} vs unprac ${formatTally(chosen.unpractised)} | all: ${parts.join("; ")}`;
           }),
-          `transfer totals (${plural(reads.length, "starter read")}): ${ORIGINS.map((o) => {
+          `transfer totals (${plural(reads.length, "starter read")}): ${TASK_COHORTS.map((c) => {
             const [prac, unprac] = [
-              summed(splits.map(({ byOrigin }) => (byOrigin.get(o) ?? EMPTY_CELL).practised)),
-              summed(splits.map(({ byOrigin }) => (byOrigin.get(o) ?? EMPTY_CELL).unpractised)),
+              summed(splits.map(({ byCohort }) => (byCohort.get(c) ?? EMPTY_CELL).practised)),
+              summed(splits.map(({ byCohort }) => (byCohort.get(c) ?? EMPTY_CELL).unpractised)),
             ];
-            return `${SHORT_ORIGIN[o]}: prac ${formatTally(prac)} (${winShare(prac)}) vs unprac ${formatTally(unprac)} (${winShare(unprac)})`;
+            return `${SHORT_COHORT[c]}: prac ${formatTally(prac)} (${winShare(prac)}) vs unprac ${formatTally(unprac)} (${winShare(unprac)})`;
           }).join(" | ")}`,
         ];
   const buildCalls = callsOf(tracesIn(events), "build");

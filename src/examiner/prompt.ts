@@ -1,4 +1,4 @@
-import { GAP_FLOOR, gapBasis } from "../kernel/compare.ts";
+import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
 import type { ObjectiveRule } from "../kernel/compare.ts";
 import { objectiveLine } from "../kernel/contract.ts";
 import type { Contract } from "../kernel/contract.ts";
@@ -34,7 +34,7 @@ export const ORACLE_GROUNDING =
   "When grading uncertainty, intervals, or covariance against a reference distribution, derive reference uncertainty from observed data under honest prior and model uncertainty rather than centring priors on secret generating parameters or fixing unknown variance components.";
 
 export function systemPrompt(objective?: ObjectiveRule): string {
-  const floor = `${String(GAP_FLOOR * 100)}%`;
+  const floor = `${String(TIE_TOLERANCE * 100)}%`;
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules, answer format, and checks. ${TASK}`,
     `## Home & Scoring
@@ -91,7 +91,7 @@ export function firstMessage(
         : `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
       ...(budget === null ? [] : [budgetLine(budget)]),
     ].join("\n"),
-    ...(tasks.stood === null ? [] : [`## Latest Comparison\n${tasks.stood}`]),
+    ...(tasks.latestComparison === null ? [] : [`## Latest Comparison\n${tasks.latestComparison}`]),
     ...(tasks.reviews === null ? [] : [`## Review Observations\n${tasks.reviews}`]),
     tasks.groups.length === 0
       ? "## Current Exam\nNo tasks yet."
@@ -107,7 +107,7 @@ export function firstMessage(
 export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     "The host asks for more tasks under the same exam.",
-    tasks.stood ?? "This is a new ask. No comparison reported since the last ask.",
+    tasks.latestComparison ?? "New request. No comparison has reported since the previous request.",
     tasks.reviews,
     tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,
     tasks.promoted,

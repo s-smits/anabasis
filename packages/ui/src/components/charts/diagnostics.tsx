@@ -84,7 +84,7 @@ function SignalTooltip({
     <div className="ana-chart-tooltip">
       <strong>
         {row.key}
-        {row.step ? ", step" : row.quiet ? ", control" : ""}
+        {row.step ? ", significant" : row.quiet ? ", control" : ""}
       </strong>
       <small>
         {digestText(bar.fresh, names)} against {digestText(bar.old, names)}
@@ -318,8 +318,8 @@ function HeadroomTooltip({
             {bar.valid.old.solves})
           </span>
           <span className="ana-num">
-            New valid: {row.freshPct === null ? "—" : `${String(row.freshPct)}%`} ({bar.valid.fresh.valid}/
-            {bar.valid.fresh.solves})
+            Candidate valid: {row.freshPct === null ? "—" : `${String(row.freshPct)}%`} (
+            {bar.valid.fresh.valid}/{bar.valid.fresh.solves})
           </span>
         </>
       )}
@@ -352,13 +352,13 @@ export const HeadroomChart = memo(function HeadroomChart({
         <div className="ana-diag-title">
           <h2>Validity &amp; headroom</h2>
           <span className="ana-campaign-qualifier">
-            Valid solve rate by arm and tasks still leaving reference room
+            Valid solve rate by arm and tasks still leaving reference headroom
           </span>
         </div>
         {latest?.saturated === true ? (
           <span className="ana-diag-callout is-warn ana-num">Latest 0% headroom</span>
         ) : latest?.headroomPct === null || latest?.headroomPct === undefined ? null : (
-          <span className="ana-diag-callout ana-num">Latest {latest.headroomPct}% room</span>
+          <span className="ana-diag-callout ana-num">Latest {latest.headroomPct}% headroom</span>
         )}
       </div>
       <ChartContainer>
@@ -394,7 +394,7 @@ export const HeadroomChart = memo(function HeadroomChart({
           />
           <Bar
             dataKey="freshPct"
-            name="New valid %"
+            name="Candidate valid %"
             maxBarSize={18}
             isAnimationActive={false}
             className="ana-comparisons-bar"
@@ -426,7 +426,7 @@ export const HeadroomChart = memo(function HeadroomChart({
         </li>
         <li>
           <span aria-hidden className="ana-swatch" style={{ background: ACCENT }} />
-          <span>New valid</span>
+          <span>Candidate valid</span>
         </li>
         {hasHeadroom ? (
           <li>
@@ -459,13 +459,13 @@ function EfficiencyTooltip({
       </small>
       {row.oldCost === null && row.freshCost === null ? null : (
         <span className="ana-num">
-          Cost/solve: ref {money(row.oldCost)} → new {money(row.freshCost)}
+          Cost/solve: ref {money(row.oldCost)} → cand {money(row.freshCost)}
           {row.costDeltaPct === null ? "" : ` (${signedPercentText(row.costDeltaPct)})`}
         </span>
       )}
       {row.oldTurns === null && row.freshTurns === null ? null : (
         <span className="ana-num">
-          Median turns: ref {row.oldTurns ?? "—"} → new {row.freshTurns ?? "—"}
+          Median turns: ref {row.oldTurns ?? "—"} → cand {row.freshTurns ?? "—"}
           {row.turnsDeltaPct === null ? "" : ` (${signedPercentText(row.turnsDeltaPct)})`}
         </span>
       )}
@@ -548,7 +548,7 @@ export const EfficiencyChart = memo(function EfficiencyChart({
           />
           <Bar
             dataKey={mode === "cost" ? "freshCost" : "freshTurns"}
-            name="New harness"
+            name="Candidate harness"
             maxBarSize={20}
             isAnimationActive={false}
             className="ana-comparisons-bar"
@@ -569,7 +569,7 @@ export const EfficiencyChart = memo(function EfficiencyChart({
         </li>
         <li>
           <span aria-hidden className="ana-swatch" style={{ background: ACCENT }} />
-          <span>New harness</span>
+          <span>Candidate harness</span>
         </li>
       </ul>
     </div>

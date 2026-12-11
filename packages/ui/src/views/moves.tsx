@@ -24,7 +24,7 @@ import type {
 import { useKept } from "../route.ts";
 import type { Navigation, PaneProps } from "../route.ts";
 import { useWaited } from "../waited.ts";
-import { carriedText, leftOutText, pText } from "./campaign-data.ts";
+import { carriedText, leftOutText, moveTitle, pText } from "./campaign-data.ts";
 import { AnswerIssues, DetailHead, endingOf, enter, harnessLabel, Pending, useDrill } from "./drill.tsx";
 import { duration, money, percent, time } from "./format.ts";
 import { HarnessFiles } from "./inspector.tsx";
@@ -35,7 +35,7 @@ import { SolveAnswerView } from "./solve.tsx";
 
 type Level = 0 | 1 | 2;
 
-const WIDE = "Table row";
+const WIDE = "Scheduler trigger";
 const RULING_KINDS = ["solver-fail", "check-defect", "unclear"] as const;
 
 function rulingsText({ rulings }: Pick<ComparisonBar, "rulings">): string {
@@ -149,7 +149,7 @@ function Readings({ detail, reading }: { detail: ComparisonDetail; reading: Camp
   const { bar } = detail;
   const facts = [
     ["Tally", bar.tally === null ? "none" : tallyText(bar.tally)],
-    ["Sign test", bar.p === null ? "not made" : `${pText(bar.p)} at level ${String(bar.level)}`],
+    ["Wilcoxon test", bar.p === null ? "not run" : `${pText(bar.p)} at alpha = ${String(bar.level)}`],
     ...(bar.carried === null
       ? []
       : ([
@@ -157,13 +157,13 @@ function Readings({ detail, reading }: { detail: ComparisonDetail; reading: Camp
           ["Lost on", carriedText(bar.carried.lost)],
         ] as const)),
     [
-      "Valid, reference",
+      "Valid (reference)",
       bar.valid === null
         ? "no report"
         : `${String(bar.valid.old.valid)} of ${plural(bar.valid.old.solves, "solve")}`,
     ],
     [
-      "Valid, new",
+      "Valid (candidate)",
       bar.valid === null
         ? "no report"
         : `${String(bar.valid.fresh.valid)} of ${plural(bar.valid.fresh.solves, "solve")}`,
@@ -230,7 +230,7 @@ function sensitivityFacts(seen: Sensitivity): (readonly [string, string])[] {
             "80% power detectable win rate",
             frontier.detectable === null
               ? "none: too few untied tasks"
-              : `the new harness wins ${percent(frontier.detectable)} of them`,
+              : `candidate wins ${percent(frontier.detectable)} of untied tasks`,
           ],
           ["False-promotion rate per attempt", percent(frontier.falseRate)],
         ] as const)),
@@ -247,7 +247,7 @@ function sensitivityFacts(seen: Sensitivity): (readonly [string, string])[] {
       : ([
           [
             "Informative tasks",
-            `${String(informative.old)} for the reference, ${String(informative.fresh)} for the new`,
+            `${String(informative.old)} reference, ${String(informative.fresh)} candidate`,
           ],
         ] as const)),
     ["Tied with no valid answer", plural(seen.unsolved, "task")],
@@ -256,7 +256,7 @@ function sensitivityFacts(seen: Sensitivity): (readonly [string, string])[] {
       ? []
       : ([
           [
-            "Points to the new",
+            "Net points (candidate)",
             `validity ${String(seen.points.validity)}, objective ${String(seen.points.objective)}`,
           ],
         ] as const)),
@@ -265,13 +265,15 @@ function sensitivityFacts(seen: Sensitivity): (readonly [string, string])[] {
       : ([[`Shared with ${overlap.with}`, `${plural(overlap.tasks, "task")} both scored`]] as const)),
     ...(billed === null
       ? []
-      : ([["Billed a solve", `${money(billed.old)} reference, ${money(billed.fresh)} new`]] as const)),
+      : ([
+          ["Mean cost per solve", `${money(billed.old)} reference, ${money(billed.fresh)} candidate`],
+        ] as const)),
     ...(noise === null
       ? []
       : ([
-          ["Reference flips between its solves", percent(noise.flips)],
+          ["Reference replicate flip rate", percent(noise.flips)],
           [
-            "A/A step detected four times in five",
+            "A/A 80% detectable win rate",
             noise.detectable === null
               ? "none: too few untied tasks"
               : `one half wins ${percent(noise.detectable)}`,
@@ -333,7 +335,7 @@ function scoredColumns(detail: ComparisonDetail, navigation: Navigation): readon
     },
     {
       id: "fresh",
-      head: "New solves",
+      head: "Candidate solves",
       sort: (task) => task.fresh.filter(({ ending }) => ending?.outcome === "pass").length,
       cell: (task) => <SolveChips rows={task.fresh} onOpen={openSolve} />,
     },
@@ -365,12 +367,12 @@ function ComparisonDetailView({
       <DetailHead
         navigation={navigation}
         back={{ move: null }}
-        backLabel="Back to moves"
-        title={move.id}
-        kind={kindOf(move, reading)}
+        backLabel="Back to timeline"
+        title={moveTitle(move.id, move.step)}
+        kind={`${kindOf(move, reading)} · ${move.id}`}
         badges={<Badge tone={standing.tone}>{standing.label}</Badge>}
       >
-        {harnessLabel(reading, terms.fresh)} against the reference {harnessLabel(reading, terms.old)}
+        {harnessLabel(reading, terms.fresh)} against reference {harnessLabel(reading, terms.old)}
         {terms.setting === null ? null : (
           <>
             {" · setting "}
@@ -386,13 +388,13 @@ function ComparisonDetailView({
           <OutcomeSplit detail={detail} chosen={chosen} onChoose={setChosen} />
         </Card>
         <Card className="ana-detail-card">
-          <h3>Reading</h3>
+          <h3>Outcome</h3>
           <Readings detail={detail} reading={reading} />
         </Card>
       </div>
       {detail.sensitivity === null ? null : (
         <Card className="ana-detail-card">
-          <h3>What the test could see</h3>
+          <h3>Statistical power</h3>
           <dl className="ana-facts">
             {sensitivityFacts(detail.sensitivity).map(([label, value]) => (
               <div key={label}>
@@ -426,7 +428,7 @@ function factsOf(detail: SessionDetail, reading: CampaignReading): (readonly [st
   const { move } = detail;
   const common = [
     ["Turns", String(move.turns)],
-    ["Last wrote", time(move.last)],
+    ["Last activity", time(move.last)],
     [WIDE, move.named === null ? "not recorded" : `${move.named.code} · ${move.named.why}`],
   ] as const;
   if (move.step === "examiner") {
@@ -443,10 +445,10 @@ function factsOf(detail: SessionDetail, reading: CampaignReading): (readonly [st
     ) : (
       <HashValue value={digest} length={8} />
     );
-  const left = move.changed ? harness(move.harness) : "the harness as it was";
+  const left = move.changed ? harness(move.harness) : "unchanged";
   return [
     ["Parent", harness(move.parent)],
-    ["Left", move.ended === null ? "nothing yet" : left],
+    ["Output", move.ended === null ? "none yet" : left],
     ["Practice solves", String(move.practiceSolves)],
     ["Failed", String(move.fails)],
     ...common,
@@ -472,9 +474,9 @@ function SessionDetailView({
       <DetailHead
         navigation={navigation}
         back={{ move: null }}
-        backLabel="Back to moves"
-        title={move.id}
-        kind={kind}
+        backLabel="Back to timeline"
+        title={moveTitle(move.id, move.step)}
+        kind={`${kind} · ${move.id}`}
         badges={<Badge tone={standing.tone}>{standing.label}</Badge>}
       >
         started {time(move.startedAt)} · ran {duration(move.startedAt, move.endedAt)} · {money(move.billed)}
@@ -490,7 +492,7 @@ function SessionDetailView({
       </dl>
       {left === null ? null : (
         <Section
-          title="The harness it left"
+          title="Produced harness"
           aside={
             parent === null ? null : (
               <Button
@@ -560,8 +562,9 @@ function MoveView({
   navigation: Navigation;
 }) {
   if (live.data === null || (!live.current && late)) {
-    const named = reading.moves.find((move) => move.index === navigation.route.move)?.id ?? "";
-    return <Pending live={live} what={`move ${named}`} />;
+    const entry = reading.moves.find((move) => move.index === navigation.route.move);
+    const label = entry === undefined ? "timeline entry" : moveTitle(entry.id, entry.step);
+    return <Pending live={live} what={label} />;
   }
   if (live.data.kind === "session") {
     return <SessionDetailView detail={live.data} reading={reading} navigation={navigation} />;
@@ -584,10 +587,11 @@ export function MovesPane({ reading, navigation }: PaneProps): React.JSX.Element
   const solveKey = solve === null ? null : `solve:${solve}`;
   const outer = useDrill(shown === 0 ? null : move === null ? solveKey : String(move));
   const inner = useDrill(shown === 2 ? solve : null);
-  const named = reading.moves.find((each) => each.index === move)?.id ?? "the move";
+  const entry = reading.moves.find((each) => each.index === move);
+  const named = entry === undefined ? "the entry" : moveTitle(entry.id, entry.step);
   const busy = arrived ? undefined : true;
   return (
-    <Section title="Moves">
+    <Section title="Timeline">
       <div ref={outer.list} hidden={shown !== 0} aria-busy={busy}>
         <MovesList reading={reading} onOpen={(index) => enter(navigation, { move: index })} />
       </div>
@@ -596,7 +600,7 @@ export function MovesPane({ reading, navigation }: PaneProps): React.JSX.Element
           ref={outer.detail}
           className="ana-drill"
           tabIndex={-1}
-          aria-label={`Move ${named}`}
+          aria-label={named}
           aria-busy={busy}
           hidden={shown !== 1}
         >
@@ -620,7 +624,7 @@ export function MovesPane({ reading, navigation }: PaneProps): React.JSX.Element
             reading={reading}
             navigation={navigation}
             back={{ solve: null }}
-            backLabel={move === null ? "Back to moves" : `Back to ${named}`}
+            backLabel={move === null ? "Back to timeline" : `Back to ${named}`}
           />
         </div>
       )}

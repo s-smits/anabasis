@@ -10,7 +10,7 @@ import {
   TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
 import type { JudgeWeights, Paired, Vote } from "../src/kernel/compare.ts";
-import { isSaturatedOnReference } from "../src/kernel/reports.ts";
+import { isReferenceSaturated } from "../src/kernel/reports.ts";
 
 const MIRRORED = [-1, -0.5, 0, 0.5, 1];
 const CODE = [-1, -0.2, -0.05, 0, 0.05, 0.2, 1];
@@ -193,8 +193,8 @@ describe("judged points", () => {
         new Map([["t-tb", 0.8]]),
       ),
     ).toBe(false);
-    expect(isSaturatedOnReference(tbPair([true], [true], [0.8], [0.8], []), 0.8)).toBe(true);
-    expect(isSaturatedOnReference(tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]), 0.8)).toBe(true);
+    expect(isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], []), 0.8)).toBe(true);
+    expect(isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]), 0.8)).toBe(true);
     expect(
       informative(
         tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []),
@@ -203,7 +203,7 @@ describe("judged points", () => {
         new Map([["t-tb", 0.7]]),
       ),
     ).toBe(true);
-    expect(isSaturatedOnReference(tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []), 0.7)).toBe(
+    expect(isReferenceSaturated(tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []), 0.7)).toBe(
       false,
     );
   });

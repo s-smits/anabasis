@@ -4,7 +4,7 @@ import {
   REPORTED as COMPARISON_REPORTED,
   STARTED as COMPARISON_STARTED,
 } from "../src/campaign/comparison.ts";
-import { detectable, isSignificant } from "../src/kernel/compare.ts";
+import { isSignificant, minDetectableWinRate } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { lastReports, referenceOf } from "../src/kernel/reports.ts";
@@ -156,7 +156,7 @@ describe("each trigger, on its lane with its count", () => {
     ["SET ASIDE BY SIDE", "b-1: 1 rejection set 1 task aside, 1 under the reference harness"],
     ["SET ASIDE AND UNSETTLED", "1 task left out of a comparison on a rejection no person has labelled"],
     ["DEFECT RULED BESIDE PASSES", "a frozen alternative can settle"],
-    ["OUTCOMES BY SESSION", "disputed 1, reference-every 3"],
+    ["OUTCOMES BY SESSION", "awaiting-review 1, reference-all 3"],
     ["HARNESS CHANGED", "b-1: hp to hc; written by its file tools and shell: agent/tools.mjs"],
     ["NEVER CHECKED", "b-1: no check_harness call"],
     ["TOOLS CALLED", "over 3 test-side solves: bash 3, submit 3; through bash: solve.py 3"],
@@ -663,12 +663,12 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
     ];
     const distinct = (n: number) =>
-      detectable(
+      minDetectableWinRate(
         Array.from({ length: n }, (_, i) => i + 1),
         0.02,
       );
     const equal = (n: number) =>
-      detectable(
+      minDetectableWinRate(
         Array.from({ length: n }, () => 100),
         0.02,
       );
@@ -2262,7 +2262,7 @@ describe("the hours between two events", () => {
     expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge bias (1 referee.pair votes):");
     const aim = aimRows(logEvents).join("\n");
     expect(aim).toContain(
-      "first-comparison DOA (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
+      "first-comparison saturation (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
     );
     expect(aim).toContain("saturated redraws: 1/2 draws (50.0%), billed $1.20 (solves $0.60, judge $0.60)");
     const crossRefEvents = logEvents.map((event) =>

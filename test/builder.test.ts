@@ -459,7 +459,7 @@ describe.concurrent("a Builder session", () => {
     const built = await session(
       {
         ...s.request,
-        referee: async (solve) => {
+        auditor: async (solve) => {
           append(s.request.log, "referee.finding", { solve, ...earned });
           return earned;
         },
@@ -573,7 +573,7 @@ describe.concurrent("a Builder session", () => {
       opening.indexOf("Public rules of the domain:"),
     );
     expect(s.sent[0]).toContain(
-      `Harness ffffffff against harness ${s.digest.slice(0, 8)}, one comparison over 7 tasks: 1 won, 0 lost, 6 tied`,
+      `Candidate ffffffff against reference ${s.digest.slice(0, 8)} over 7 tasks: 1 won, 0 lost, 6 tied`,
     );
     expect(s.sent[0]).not.toContain(s.exam);
     expect(s.of(BUILD_FINISHED).at(-1)).toMatchObject({ session: "b-1", ended: "finished" });
@@ -821,7 +821,7 @@ describe.concurrent("a Builder session", () => {
         ],
         [{ outcome: "fail", kind: "rejected" }],
       );
-      const referee = async (solve: string): Promise<AuditFinding> => {
+      const auditor = async (solve: string): Promise<AuditFinding> => {
         if (ruling === "crashed") throw new Error(REASON);
         const finding: AuditFinding = {
           ruling: ruling === "absent" ? null : ruling,
@@ -834,7 +834,7 @@ describe.concurrent("a Builder session", () => {
         append(s.request.log, "referee.finding", { solve, ...finding });
         return finding;
       };
-      const built = await session(ruling === "absent" ? s.request : { ...s.request, referee }, s, s.walled);
+      const built = await session(ruling === "absent" ? s.request : { ...s.request, auditor }, s, s.walled);
       const calls = s.of(BUILD_CALL);
       expect(calls[0]?.text).toContain("t-2: rejection set aside. Solve s-3.");
       expect(calls[1]?.text).toContain("ending: rejection set aside");
@@ -2068,7 +2068,7 @@ describe.concurrent("what crosses to the Builder", () => {
         ...s.request,
         limits: { ...s.request.limits, practiceSolves: 4 },
         tasks,
-        referee: async () => ({
+        auditor: async () => ({
           ruling: "solver-fail",
           check: kept.check,
           rule: "R1",
@@ -2116,7 +2116,7 @@ describe.concurrent("what crosses to the Builder", () => {
     expect(one).toContain("- s-1, t-1, harness");
     expect(one).toContain("result: margin of s-3");
     expect(one).toContain(
-      "1 won, 0 lost, 1 tied, which reads no step. Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
+      "1 won, 0 lost, 1 tied (inconclusive). Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
     );
     expect(one).toContain("You have not called finish");
     expect(one).toContain("practice/t-1.json");

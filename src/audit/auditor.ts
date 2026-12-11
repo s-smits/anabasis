@@ -17,7 +17,7 @@ import { priceKey, sumSpent } from "../kernel/meter.ts";
 import type { Spent } from "../kernel/meter.ts";
 import { effectiveRulings, labelsIn, ranUnder, rulingsOf, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import { applicableTruthChecks, blockingOf, decides, readBrief } from "../kernel/verify.ts";
-import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
+import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { clockText } from "../meta/clock.ts";
 import { resolveJsonPath } from "../meta/json-evidence.ts";
@@ -29,7 +29,7 @@ import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { conclusive, FILE, formedOnly, inAuditWorkspace, inFile, reaches, verifyDirTool } from "./probe.ts";
 import type { ProbeRow, ProbeSnapshot } from "./probe.ts";
 
-export interface Reader {
+export interface AuditorConfig {
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
   readonly models: AgentModels;
@@ -112,7 +112,7 @@ export function loggedVerdict(events: readonly LogEvent[], solve: string, log: s
   };
 }
 
-function hostRuling(verdict: LoggedVerdict, replay: Verdict | null): AuditFinding | null {
+function hostRuling(verdict: LoggedVerdict, replay: VerifyResult | null): AuditFinding | null {
   const ruled = (ruling: Ruling | null, check: string | null, reason: string): AuditFinding => ({
     ruling,
     check,
@@ -446,7 +446,7 @@ function rulingTool(given: {
 
 export async function runAuditSession(given: {
   readonly id: string;
-  readonly reader: Reader;
+  readonly reader: AuditorConfig;
   readonly system: string;
   readonly opening: string;
   readonly tools: readonly AgentTool[];
@@ -572,7 +572,7 @@ export async function runWorkspaceAudit(given: {
   );
 }
 
-export async function auditRejection(reader: Reader, fail: AuditCase): Promise<AuditFinding> {
+export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Promise<AuditFinding> {
   const events = read(fail.log, TRACE_KINDS);
   const verdict = loggedVerdict(events, fail.solve, fail.log);
   if (verdict === null) {

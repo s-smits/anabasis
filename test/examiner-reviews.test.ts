@@ -602,7 +602,7 @@ describe("Examiner review projection (read_reviews)", () => {
       .join("\n\n");
     expect(out.indexOf("[finding] c-1")).toBeLessThan(out.indexOf("[draft] d-1"));
     const told = taskHistory(log.events, [{ taskId: "t-1", family: "fixture" }]);
-    expect(told.stood).toContain("Comparison stopped on check defects.");
+    expect(told.latestComparison).toContain("Comparison stopped on check defects.");
     expect(told.reviews).toBe(
       "Reported reviews in reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.",
     );

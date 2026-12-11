@@ -17,7 +17,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
-import { gainOver, GAP_FLOOR, objectiveRuleOf } from "./compare.ts";
+import { objectiveRuleOf, objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
 import { answerFormatFault, codeObjective, hasJudge, isWorkspaceContract } from "./contract.ts";
 import type { Contract } from "./contract.ts";
 import { eventsOf } from "./log.ts";
@@ -34,9 +34,9 @@ import {
   scoresOf,
   spelled,
 } from "./verify.ts";
-import type { Brief, Task, Verdict, Verifier } from "./verify.ts";
+import type { Brief, Task, Verifier, VerifyResult } from "./verify.ts";
 
-const FLOOR = `${String(GAP_FLOOR * 100)}%`;
+const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 export const AUTHOR = "author";
 export const DRAFT_TOOL = "draft:";
@@ -55,12 +55,12 @@ export interface Control {
 
 interface ControlAnswerRun extends Control {
   readonly task: Task;
-  readonly verdicts: readonly [Verdict, Verdict];
+  readonly verdicts: readonly [VerifyResult, VerifyResult];
 }
 
 interface Idle {
   readonly taskId: string;
-  readonly verdict: Verdict;
+  readonly verdict: VerifyResult;
 }
 
 export type ToolAvailability = boolean | "pack" | "draft" | "host";
@@ -156,13 +156,13 @@ function doNothingAnswer(
   return handler === undefined ? null : handler(held, smallest);
 }
 
-// Acceptance Rule 7: flag code rubric items that stay flat (< GAP_FLOOR) or collapse to 0/1 cliffs.
+// Acceptance Rule 7: flag code rubric items that stay flat (< TIE_TOLERANCE) or collapse to 0/1 cliffs.
 function flatRubricNotes(
   brief: Brief,
-  verdicts: readonly Verdict[],
-  withinGroups?: readonly (readonly Verdict[])[],
+  verdicts: readonly VerifyResult[],
+  withinGroups?: readonly (readonly VerifyResult[])[],
 ): Finding[] {
-  const valuesIn = (list: readonly Verdict[], id: string): number[] =>
+  const valuesIn = (list: readonly VerifyResult[], id: string): number[] =>
     list.flatMap((verdict) => {
       const value = scoresOf(verdict)?.[id];
       return value === undefined ? [] : [value];
@@ -178,10 +178,10 @@ function flatRubricNotes(
       spans !== undefined && spans.length > 0 ? Math.max(...spans) : Math.max(...seen) - Math.min(...seen);
     const binaryOnly =
       seen.length >= 4 &&
-      span >= GAP_FLOOR &&
-      seen.every((value) => value <= GAP_FLOOR || value >= 1 - GAP_FLOOR);
+      span >= TIE_TOLERANCE &&
+      seen.every((value) => value <= TIE_TOLERANCE || value >= 1 - TIE_TOLERANCE);
     return [
-      ...when(span < GAP_FLOOR, {
+      ...when(span < TIE_TOLERANCE, {
         key: `flat:${id}`,
         text: `Code rubric item ${id} varied by < ${FLOOR} (near ${String(seen[0])}) across ${String(seen.length)} probes. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
       }),
@@ -195,11 +195,11 @@ function flatRubricNotes(
 
 interface Probed {
   readonly run: ControlAnswerRun;
-  readonly verdict: Verdict;
+  readonly verdict: VerifyResult;
 }
 
 // Acceptance Rule 7: each passing baseline control must score strictly below its paired specialist
-// accept control by at least GAP_FLOOR on the code objective.
+// accept control by at least TIE_TOLERANCE on the code objective.
 function baselineSensitivity(
   brief: Brief,
   accepted: readonly ControlAnswerRun[],
@@ -217,7 +217,7 @@ function baselineSensitivity(
   if (codeObjective(brief.objective) === undefined) return { faults: [], pairs };
   const faults = pairs.flatMap(({ specialist, base }) => {
     const [acceptObj, baseObj] = [objectiveOf(specialist.verdicts[0]), objectiveOf(base.verdicts[0])];
-    return when(gainOver(rule, acceptObj, baseObj) < GAP_FLOOR, {
+    return when(objectiveScoreDelta(rule, acceptObj, baseObj) < TIE_TOLERANCE, {
       key: `baseline:${base.taskId}`,
       text: `Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: calibrate objective/scores so specialist work clearly beats baseline work.`,
     });
@@ -242,12 +242,12 @@ async function probeReading(
       refusedBy === null && baseline === true && first.kind === "pass",
   );
   const ownOf = ({ verdicts: [own] }: ControlAnswerRun) => own;
-  const gain = (run: ControlAnswerRun, verdict: Verdict) =>
+  const gain = (run: ControlAnswerRun, verdict: VerifyResult) =>
     verdict.kind === "pass"
-      ? gainOver(rule, objectiveOf(verdict), objectiveOf(ownOf(run)))
+      ? objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(ownOf(run)))
       : Number.NEGATIVE_INFINITY;
   const blind = (results: readonly Probed[]) =>
-    results.length > 0 && results.every(({ run, verdict }) => Math.abs(gain(run, verdict)) < GAP_FLOOR);
+    results.length > 0 && results.every(({ run, verdict }) => Math.abs(gain(run, verdict)) < TIE_TOLERANCE);
   const probe = (run: ControlAnswerRun, over: Omit<Partial<Probe>, "run"> = {}): Probe => ({
     run,
     task: run.task,

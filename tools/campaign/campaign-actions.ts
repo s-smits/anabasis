@@ -6,7 +6,7 @@ import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
 import type { Bench } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
-import { needsStarterCheck, originSplitSummary, starterReads } from "#src/campaign/climb.ts";
+import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import type { ScheduledAction } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
@@ -23,7 +23,7 @@ import { append, CALL_KINDS, eventsOf, read, TRACE_KINDS } from "#src/kernel/log
 import type { LogEvent } from "#src/kernel/log.ts";
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
-import { promoted as lastPromoted, patienceOf, poolOf } from "#src/kernel/reports.ts";
+import { promoted as lastPromoted, maxStalledRoundsOf, poolOf } from "#src/kernel/reports.ts";
 import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
@@ -119,7 +119,7 @@ async function awaitExam(context: CampaignContext, bench: Bench, writing: { read
 
 function actionTurn(context: CampaignContext) {
   let turn = turnOf(context);
-  const words = pendingSignals(turn.events).filter(({ word }) => word === "budget");
+  const words = pendingSignals(turn.events).filter(({ kind }) => kind === "budget");
   if (words.length > 0) {
     context.opening = opened(context.log, context.values, context.paid, words);
     turn = turnOf(context);
@@ -397,7 +397,7 @@ async function topUpForCompare(
     const beforeFrontier = new Set(poolOf(turn.events).frontier);
     const wantsMore =
       "needsTasks" in named ||
-      pendingSignals(turn.events).some(({ word }) => word === "tasks") ||
+      pendingSignals(turn.events).some(({ kind }) => kind === "tasks") ||
       (!("refused" in named) &&
         supplyRun(turn.events, turn.plan) < turn.plan.patience &&
         beforeFrontier.size < floor);
@@ -501,7 +501,7 @@ async function settleCompare(
   }
   return [
     ...(tallied ? [] : ["The comparison has no tally yet."]),
-    ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${originSplitSummary(starterRead)}.`]),
+    ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`]),
     ...(isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||
     isHighToolErrorRate(armErrors.candidate.errors, armErrors.candidate.calls)
       ? [
@@ -560,7 +560,7 @@ async function runCompare(
     }
     const waitingNotice = practiceWaitNotice(beforeCompare, turn.events);
     if (waitingNotice !== null) return text(waitingNotice);
-    if (pendingSignals(turn.events).some(({ word }) => word === "tasks")) {
+    if (pendingSignals(turn.events).some(({ kind }) => kind === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");
     }
     let begun: number | null = null;
@@ -710,7 +710,7 @@ function spentLines({ events }: Pick<Turn, "events">): string[] {
       : [
           `Comparison ${last.id} ${last.reported === null ? "has run" : "took"} ${minutesFrom(events[last.at]?.at, events[last.reported ?? lastSolveAt(events, last.id, last.at)]?.at)} and billed ${billedParts(events, last.id).comparison.toFixed(2)} dollars.`,
         ]),
-    `Moves without a gain since the last step: ${String(sinceStep)} of the patience's ${String(patienceOf(events))}. A move here is a candidate harness compared with room left to gain, counted once however often it is compared, or a revert since the last promotion.`,
+    `Moves without a gain since the last step: ${String(sinceStep)} of the patience's ${String(maxStalledRoundsOf(events))}. A move here is a candidate harness compared with room left to gain, counted once however often it is compared, or a revert since the last promotion.`,
     ...(count === 0
       ? []
       : [
@@ -756,11 +756,11 @@ export function formatCampaignStatus(
   const headroom =
     writing === undefined && starterNotice === null && thinPool === null
       ? headroomStatus(turn.events)
-      : "room";
+      : "open";
   const lowHeadroom =
-    headroom === "room"
+    headroom === "open"
       ? null
-      : headroom === "too-hard"
+      : headroom === "unsolvable"
         ? "Last comparison produced no valid answer on either harness; Examiner writes replacement tasks automatically."
         : "Last comparison left too little scoring headroom for the reference; Examiner writes fresh tasks automatically.";
   const missingFiles = deliverableNotice(turn.events);

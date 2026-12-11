@@ -113,7 +113,7 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     }),
     "campaign.word": (data) => ({
       group: "campaign",
-      what: joined(`The operator's word: ${asString(data.word) ?? "?"}`, asString(data.why)),
+      what: joined(`Operator signal: ${asString(data.word) ?? "?"}`, asString(data.why)),
     }),
     "campaign.ended": (data) => ({
       group: "campaign",

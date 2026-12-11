@@ -5,7 +5,7 @@ import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignState } from "../src/campaign/state.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
-import { minSweep } from "../src/kernel/compare.ts";
+import { minUnanimousTasks } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { isReferenceChange } from "../src/kernel/log.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
@@ -200,7 +200,7 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
 
 const roomFor = (data: JsonObject) => {
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
-  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? minSweep(data.level) : 1;
+  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? minUnanimousTasks(data.level) : 1;
   return !isNumber(informative) || informative >= floor;
 };
 

@@ -1,5 +1,5 @@
 import type { FileManifest } from "../kernel/answer-files.ts";
-import { GAP_FLOOR, gapBasis } from "../kernel/compare.ts";
+import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
 import type { ObjectiveRule } from "../kernel/compare.ts";
 import { hasJudge, objectiveLine } from "../kernel/contract.ts";
 import type { Contract } from "../kernel/contract.ts";
@@ -114,7 +114,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
       'Use practice tasks (`practice`, including `under: "reference"` and repeated solves of the same task to expose replicate divergence across rollouts) and `read_trace(solve, file=...)` to diagnose general structural gaps and omitted requirements across traces and delivered files; single solves have high variance, and narrow practice-fitted recipes fail to transfer.',
       "Install or write general domain tools under `harness/.toolchain/` operating directly on plain workspace paths (solvers, workspace/schema parsers, diagnostics, and independent deliverable verifiers that reopen delivered files to check computed values and cross-file agreement) so they transfer verbatim outside this campaign. You may also ship an executable `harness/.toolchain/hooks/before_submit` script: when the solver calls `submit`, the host runs it in the solver's sandbox (30s cap, up to 2 nudges); exit non-zero with concise stdout feedback to pause submission when required outputs, coverage checks, or invariants are missing. Keep critical failure-prevention invariants concise in `harness/agent/BUILT_AGENTS.md` (short-horizon solvers may not open `.toolchain/docs/`), and move detailed reference specs under `.toolchain/docs/` (exposed as `$ANA_HARNESS_DOCS`). See `HARNESS.md` for layout and portability. You may revise or rewrite from scratch, `kept/`, or starter; the solver always decides what it writes and submits.",
     ].join("\n"),
-    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(GAP_FLOOR * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
+    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
     "Use read, edit and write with paths relative to home (e.g. harness/agent/BUILT_AGENTS.md), and bash for everything else.",
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
@@ -166,7 +166,7 @@ export function firstMessage(
   const name = () => names.shift() ?? label;
   const listed = tasks.map(({ taskId, family, solves, passed, measures, left, reference }) => {
     if (left) {
-      return `- ${taskId} (family ${family}): no longer a practice task, since the Referee ruled a check defect on a practice answer to it; read_trace still opens its solves.`;
+      return `- ${taskId} (family ${family}): removed from practice after the Auditor found a check defect; its traces remain readable via read_trace.`;
     }
     const start =
       solves.length === 0
@@ -205,23 +205,23 @@ export function firstMessage(
 
 const READINGS = new Map(
   Object.entries({
-    step: "a step",
-    "no-step": "no step",
-    regressed: "no step: it lost more than it won on tasks earlier comparisons had used up",
-    narrow: "no step yet: every task it won or lost was of one kind",
-    "below-starter": "no step: it did not hold against the starting harness of the campaign",
-    "starter-unread": "a step, not yet read against the starting harness of the campaign",
+    step: "significant",
+    "no-step": "inconclusive",
+    regressed: "inconclusive: regressed on tasks from earlier comparisons",
+    narrow: "inconclusive: all wins and losses came from a single family",
+    "below-starter": "inconclusive: failed to beat the Starter Pack",
+    "starter-unread": "significant (not yet confirmed against the Starter Pack)",
   }),
 );
 
 const ENDINGS = new Map<string, string>(
   Object.entries({
-    finished: "ended at its finish",
-    wall: "ended at its time limit",
-    turns: "ended at its turn limit",
-    crashed: "crashed: its conversation was lost to a provider or host error",
-    killed: "was cut when the run stopped, so only its notes and the harness above remain",
-    stopped: "was stopped as the campaign's run ended",
+    finished: "completed",
+    wall: "reached its time limit",
+    turns: "reached its turn limit",
+    crashed: "crashed due to a provider or host error",
+    killed: "stopped when the run ended; only its notes and harness above remain",
+    stopped: "stopped when the campaign ended",
   } satisfies Record<Built["ended"], string>),
 );
 
@@ -271,7 +271,7 @@ export function formatComparisonHistory(steps: readonly CampaignStep[]): string[
       .map(([kind, count]) => `${String(count)} ${kind}`);
     return [
       [
-        `- Harness ${short(step.fresh)} against harness ${short(step.old)}, one comparison over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied, which reads ${reading}.`,
+        `- Candidate ${short(step.fresh)} against reference ${short(step.old)} over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied (${reading}).`,
         step.validity !== null &&
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
         valid !== null &&
@@ -299,9 +299,8 @@ export function formatSessionStart({ steps, reference }: Campaign, digest: strin
   const named = digest === reference ? ", now the reference harness" : "";
   const origin =
     left === undefined
-      ? named ||
-        ", which no Builder session of this campaign left: the Starter Built Harness unless the operator named another"
-      : `, which session ${left.id} left${named}`;
+      ? named || ", the initial Starter Built Harness (unless overridden)"
+      : `, produced by session ${left.id}${named}`;
   const last = builders.at(-1);
   const ended =
     last?.ended === null || last?.ended === undefined
@@ -310,7 +309,7 @@ export function formatSessionStart({ steps, reference }: Campaign, digest: strin
   return [
     `You start from harness ${short(digest)}${origin}.`,
     reference !== null && reference !== digest && `The reference harness is harness ${short(reference)}.`,
-    last !== undefined && `The last Builder session, ${last.id}, ${ended}.`,
+    last !== undefined && `Last Builder session (${last.id}) ${ended}.`,
     last !== undefined &&
       last.unfinished !== null &&
       last.unfinished !== digest &&

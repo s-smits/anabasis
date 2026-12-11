@@ -6,37 +6,38 @@ import {
   decidedBy,
   differenceOf,
   draw,
-  gainOver,
-  gapAgainst,
-  judgedOpen,
+  hasHeadroomAgainst,
   judgeIn,
-  knownBest,
-  minSweep,
+  minUnanimousTasks,
+  needsJudgeVotes,
   objectiveCeiling,
   objectiveRuleIn,
-  pairsOf,
+  objectiveScoreDelta,
+  observedObjectiveCeiling,
+  pairArms,
+  splitMirroredAA,
 } from "./compare.ts";
 import type { DecidingFactor, Paired } from "./compare.ts";
 import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { eventsOf } from "./log.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import { effectiveRulings, passed, ranUnder, rejected } from "./solves.ts";
-import { howOftenValid } from "./size.ts";
+import { validityConsistency } from "./size.ts";
 import { taskSets } from "./task.ts";
 import { validScores } from "./verify.ts";
 
-export interface Reported {
+export interface ComparisonReport {
   readonly session: string;
   readonly index: number;
   readonly data: JsonObject;
 }
 
 export type Outcome =
-  | "reference-every"
-  | "reference-some"
+  | "reference-all"
+  | "reference-partial"
   | "reference-none"
   | "earlier-reference"
-  | "disputed";
+  | "awaiting-review";
 
 export interface TaskOutcome {
   readonly won: "reference" | "other" | null;
@@ -46,7 +47,7 @@ export interface TaskOutcome {
 type TaskReading =
   | { readonly validity: null }
   | {
-      readonly validity: "every" | "some" | "none";
+      readonly validity: "all" | "partial" | "none";
       readonly won: "reference" | "other" | null;
       readonly by: DecidingFactor | null;
     };
@@ -65,7 +66,7 @@ export interface Cap {
   readonly reserve: number;
 }
 
-export const PATIENCE = 6;
+export const MAX_STALLED_ROUNDS = 6;
 export const AT_A_LIMIT: ReadonlySet<unknown> = new Set(["wall-ended", "turns-ended", "context-ended"]);
 export const INTERRUPTED: ReadonlySet<unknown> = new Set(["killed", "crashed"]);
 const REPORTED = "comparison.reported";
@@ -79,8 +80,11 @@ export function capHolds({ dollars, reserve }: Cap): boolean {
   return [dollars, reserve].every((amount) => Number.isFinite(amount) && amount > 0);
 }
 
-export function lastReports(events: readonly LogEvent[], read: "all" | "current" = "current"): Reported[] {
-  const found = new Map<string, Reported>();
+export function lastReports(
+  events: readonly LogEvent[],
+  read: "all" | "current" = "current",
+): ComparisonReport[] {
+  const found = new Map<string, ComparisonReport>();
   for (const { index, event } of eventsOf(events, REPORTED)) {
     const { data } = event;
     if (!isString(data.session) || (data.ladder === true && read !== "all")) continue;
@@ -163,44 +167,45 @@ export function comparedAs(
   );
 }
 
-export function evalHeadroom(
+export function headroomStatus(
   report: JsonObject,
   side: "old" | "fresh" = "old",
-): "none" | "too-hard" | "room" {
+): "saturated" | "unsolvable" | "open" {
   const valid = asRecord(report.valid);
   const informativeCount = asRecord(valid?.informative)?.[side];
-  const floor = isNumber(report.level) && report.level > 0 ? minSweep(report.level) : 1;
-  if (!isNumber(informativeCount) || informativeCount >= floor) return "room";
+  const floor = isNumber(report.level) && report.level > 0 ? minUnanimousTasks(report.level) : 1;
+  if (!isNumber(informativeCount) || informativeCount >= floor) return "open";
   const anyValid = (counts: unknown) =>
     Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
-  return anyValid(valid?.old) || anyValid(valid?.fresh) ? "none" : "too-hard";
+  return anyValid(valid?.old) || anyValid(valid?.fresh) ? "saturated" : "unsolvable";
 }
 
 export { objectiveCeiling };
 
-export function codeHeadroom(
+export function remainingCodeHeadroom(
   pair: Paired,
   side: "old" | "fresh" | null,
   best: number | undefined,
-): { readonly mean: number; readonly room: number | null } | null {
+): { readonly mean: number; readonly headroom: number | null } | null {
   const obj = pair.objective;
   const avg = mean(side === null ? [] : (obj?.[side].filter(isNumber) ?? []));
   if (obj === undefined || avg === null) return null;
   const observed = [...obj.old, ...obj.fresh].filter(isNumber);
-  const bestOf = obj.direction === "lower" ? Math.min : Math.max;
-  const known = best === undefined ? bestOf(...observed) : bestOf(best, ...observed);
-  const ceiling = objectiveCeiling(obj, known);
-  return { mean: avg, room: ceiling === null ? null : Math.max(0, gainOver(obj, ceiling, avg)) };
+  const ceiling = observedObjectiveCeiling(obj, best, observed, true);
+  return {
+    mean: avg,
+    headroom: ceiling === null ? null : Math.max(0, objectiveScoreDelta(obj, ceiling, avg)),
+  };
 }
 
-export function patienceOf(events: readonly LogEvent[]): number {
+export function maxStalledRoundsOf(events: readonly LogEvent[]): number {
   const named = eventsOf(events, "campaign.opened").at(-1)?.event.data.patience;
-  return isNumber(named) ? named : PATIENCE;
+  return isNumber(named) ? named : MAX_STALLED_ROUNDS;
 }
 
 export function pairsReported(
   events: readonly LogEvent[],
-  report: Reported,
+  report: ComparisonReport,
   sides: "both" | "old" | "fresh" = "both",
 ): Paired[] {
   const { session, index, data } = report;
@@ -215,21 +220,18 @@ export function pairsReported(
   const versions = Array.isArray(data.versions) ? data.versions.filter(isString) : [];
   const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
   const source = failWrongPasses(events, wrong);
-  return pairsOf(
-    source,
-    versions,
-    {
-      old: sides === "fresh" ? fresh : old,
-      fresh: sides === "old" ? old : fresh,
-      setting,
-      comparison: session,
-      objective: objectiveRuleIn(data),
-      judge: started === undefined ? undefined : judgeIn(started),
-      halves: aaOnly || halved ? "mirrored" : undefined,
-      upTo: index,
-    },
-    halved ? solves / 2 : solves,
-  ).pairs;
+  const shared = {
+    setting,
+    comparison: session,
+    objective: objectiveRuleIn(data),
+    judge: started === undefined ? undefined : judgeIn(started),
+    upTo: index,
+  };
+  if (aaOnly || halved) {
+    const harness = sides === "fresh" ? fresh : old;
+    return splitMirroredAA(source, versions, { ...shared, harness }, halved ? solves / 2 : solves).pairs;
+  }
+  return pairArms(source, versions, { ...shared, old, fresh }, solves).pairs;
 }
 
 const solveKey = (comparison: string, task: string, harness: string) => `${comparison} ${task} ${harness}`;
@@ -307,7 +309,7 @@ function taskRecords(events: readonly LogEvent[]) {
 
 function addReportReading(
   events: readonly LogEvent[],
-  report: Reported,
+  report: ComparisonReport,
   ctx: {
     readonly reference: string | null;
     readonly rulings: ReadonlyMap<string, string | null>;
@@ -339,7 +341,7 @@ function addReportReading(
       side === null
         ? { validity: null }
         : {
-            validity: howOftenValid(pair[side]),
+            validity: validityConsistency(pair[side]),
             won: sign === 0 ? null : sign === -1 ? "other" : "reference",
             by: decidedBy(pair),
           };
@@ -371,7 +373,7 @@ export function poolOf(events: readonly LogEvent[]) {
 
 function outcomeOf({ version, last }: TaskRecord): [string, Outcome][] {
   if (last === null) return [];
-  if (last === "aside") return [[version, "disputed"]];
+  if (last === "aside") return [[version, "awaiting-review"]];
   return [[version, last.validity === null ? "earlier-reference" : `reference-${last.validity}`]];
 }
 
@@ -414,10 +416,7 @@ export function releaseOrder(
   const prior = beforePromotion(events);
   const priorEpoch = new Set([...prior.held, ...prior.released]);
   const failed = [...lastTallied].flatMap(([{ version, held }, { validity }]) =>
-    !priorEpoch.has(version) &&
-    (held || releasedSet.has(version)) &&
-    validity !== null &&
-    validity !== "every"
+    !priorEpoch.has(version) && (held || releasedSet.has(version)) && validity !== null && validity !== "all"
       ? [version]
       : [],
   );
@@ -468,19 +467,20 @@ export function releaseOrder(
   ]);
 }
 
-export function isSaturatedOnReference(
+export function isReferenceSaturated(
   pair: Paired,
   best: number | null,
   side: "old" | "fresh" = "old",
 ): boolean {
   if (pair[side].length === 0 || !pair[side].every(Boolean)) return false;
-  if (judgedOpen(pair)) return false;
+  if (needsJudgeVotes(pair)) return false;
   const rule = pair.objective;
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
   const other = mean(rule[side === "old" ? "fresh" : "old"].filter(isNumber));
-  const ceiling = objectiveCeiling(rule, knownBest(rule, best));
-  return ceiling !== null && !gapAgainst(pair, side, [other, ceiling]);
+  const observed = [...rule.old, ...rule.fresh].filter(isNumber);
+  const ceiling = observedObjectiveCeiling(rule, best, observed, false);
+  return ceiling !== null && !hasHeadroomAgainst(pair, side, [other, ceiling]);
 }
 
 export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 6) {
@@ -497,7 +497,7 @@ export function familyConcentration(families: readonly (string | null | undefine
   };
 }
 
-export function firstComparisonDoa(
+export function firstComparisonSaturation(
   events: readonly LogEvent[],
   reported: readonly { readonly pairs: readonly Paired[] }[],
   bests: ReadonlyMap<string, number> = poolOf(events).bests,
@@ -505,7 +505,7 @@ export function firstComparisonDoa(
   const writers = writersOf(events);
   const firstByTask = new Map<
     string,
-    { readonly writer: string; readonly doa: boolean; readonly room: number | null }
+    { readonly writer: string; readonly saturated: boolean; readonly headroom: number | null }
   >();
   for (const { pairs } of reported) {
     for (const pair of pairs) {
@@ -513,32 +513,32 @@ export function firstComparisonDoa(
       const best = bests.get(pair.task);
       firstByTask.set(pair.task, {
         writer: writers.get(pair.task) ?? OPENING,
-        doa: isSaturatedOnReference(pair, best ?? null),
-        room: codeHeadroom(pair, "old", best)?.room ?? null,
+        saturated: isReferenceSaturated(pair, best ?? null),
+        headroom: remainingCodeHeadroom(pair, "old", best)?.headroom ?? null,
       });
     }
   }
   const byWriter = new Map<
     string,
     {
-      readonly doa: number;
+      readonly saturated: number;
       readonly total: number;
-      readonly meanRoom: number | null;
-      readonly roomCount: number;
+      readonly meanHeadroom: number | null;
+      readonly headroomCount: number;
     }
   >();
   for (const [writer, rows] of Map.groupBy([...firstByTask.values()], ({ writer: who }) => who)) {
-    const rooms = rows.flatMap(({ room }) => (room === null ? [] : [room]));
+    const headrooms = rows.flatMap(({ headroom }) => (headroom === null ? [] : [headroom]));
     byWriter.set(writer, {
-      doa: rows.filter(({ doa }) => doa).length,
+      saturated: rows.filter(({ saturated }) => saturated).length,
       total: rows.length,
-      meanRoom: mean(rooms),
-      roomCount: rooms.length,
+      meanHeadroom: mean(headrooms),
+      headroomCount: headrooms.length,
     });
   }
   return {
     totalFirst: firstByTask.size,
-    totalDoa: [...firstByTask.values()].filter(({ doa }) => doa).length,
+    totalSaturated: [...firstByTask.values()].filter(({ saturated }) => saturated).length,
     byWriter,
   };
 }

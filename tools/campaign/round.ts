@@ -9,7 +9,7 @@ import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } fr
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
 import { sessionOnce } from "#src/builder/session.ts";
 import type { BuildRequest, Practised } from "#src/builder/session.ts";
-import type { Reader } from "#src/audit/auditor.ts";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
   JUDGE_STEP,
@@ -66,7 +66,7 @@ export interface Seats {
   ) => Promise<Practised>;
   readonly setting: string;
   readonly builder: Pick<BuildRequest, "model" | "models"> | null;
-  readonly judge?: Reader;
+  readonly judge?: AuditorConfig;
   readonly paid?: true;
 }
 
@@ -258,10 +258,10 @@ export async function runCheckpoint(input: {
     solve: (version, harness, comparison, signal) =>
       seats.solve(packageOf(version), harness, signal, comparison),
     setting: seats.setting,
-    referee:
+    auditor:
       reviewers === null
         ? undefined
-        : (solve, version, signal) => reviewers.referee(solve, packageOf(version), signal),
+        : (solve, version, signal) => reviewers.auditor(solve, packageOf(version), signal),
     judge: judges === null ? undefined : judgingOf(campaign.contract, judges, packageOf),
     ...keyIfDefined("kill", kill),
   };
@@ -357,10 +357,10 @@ export async function runSession(input: {
     repoRoot: campaign.repo,
     otherTrees: campaign.trees,
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
-    referee:
+    auditor:
       reviewers === null
         ? undefined
-        : (solve, task, kill) => reviewers.referee(solve, packageOf(task.version), kill),
+        : (solve, task, kill) => reviewers.auditor(solve, packageOf(task.version), kill),
   };
   const forked =
     input.fork === undefined ? null : seatFork(campaign.log, "build", baseRequest.model, input.fork);

@@ -3,7 +3,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
-import type { Task, Verdict } from "../src/kernel/verify.ts";
+import type { Task, VerifyResult } from "../src/kernel/verify.ts";
 import { boundText } from "../src/meta/bounded-text.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
@@ -98,7 +98,7 @@ async function run(responses: ReturnType<typeof fauxAssistantMessage>[]) {
       contract: CONTRACT,
       checks,
       log,
-      verify: async (_task, answer): Promise<Verdict> =>
+      verify: async (_task, answer): Promise<VerifyResult> =>
         asRecord(answer)?.span === 9 ? { kind: "pass" } : { kind: "fail", blocking: ["span"] },
     },
   );

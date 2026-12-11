@@ -103,7 +103,7 @@ interface Closed {
   readonly checkMs?: number | undefined;
 }
 
-export type Verdict =
+export type VerifyResult =
   | {
       readonly kind: "pass";
       readonly objective?: number;
@@ -122,7 +122,7 @@ export type Verifier = (
   answer: JsonValue | undefined,
   signal?: AbortSignal,
   files?: readonly AnswerFile[],
-) => Promise<Verdict>;
+) => Promise<VerifyResult>;
 
 interface VerifySandbox {
   readonly tree: VerifierTree;
@@ -160,11 +160,11 @@ const CHECKS_AT_ONCE = 4;
 const DETAIL_MAX_BYTES = 500;
 export const PER_CHECK_MS = 120_000;
 
-export function objectiveOf(verdict: Verdict | null | undefined): number | null {
+export function objectiveOf(verdict: VerifyResult | null | undefined): number | null {
   return verdict?.kind === "pass" ? (verdict.objective ?? null) : null;
 }
 
-export function scoresOf(verdict: Verdict | null | undefined): Readonly<Record<string, number>> | null {
+export function scoresOf(verdict: VerifyResult | null | undefined): Readonly<Record<string, number>> | null {
   return verdict?.kind === "pass" ? (verdict.scores ?? null) : null;
 }
 
@@ -183,11 +183,11 @@ export function formatScores(
     .join(separator);
 }
 
-export function blockingOf(verdict: Verdict | null | undefined): readonly string[] {
+export function blockingOf(verdict: VerifyResult | null | undefined): readonly string[] {
   return verdict?.kind === "fail" ? verdict.blocking : [];
 }
 
-export function formatFailureDetails(verdict: Verdict | null | undefined): string {
+export function formatFailureDetails(verdict: VerifyResult | null | undefined): string {
   if (verdict?.kind !== "fail" || verdict.details === undefined) return "";
   const lines = Object.entries(verdict.details)
     .toSorted(([a], [b]) => compareCodeUnits(a, b))
@@ -196,16 +196,16 @@ export function formatFailureDetails(verdict: Verdict | null | undefined): strin
 }
 
 export function faultyOf(
-  verdict: Verdict | null | undefined,
+  verdict: VerifyResult | null | undefined,
 ): { readonly check: string; readonly reason: string } | null {
   return verdict?.kind === "faulty" ? { check: verdict.check, reason: verdict.reason } : null;
 }
 
-export function decides(verdict: Verdict): verdict is Extract<Verdict, { kind: "pass" | "fail" }> {
+export function decides(verdict: VerifyResult): verdict is Extract<VerifyResult, { kind: "pass" | "fail" }> {
   return verdict.kind === "pass" || verdict.kind === "fail";
 }
 
-export function spelled(verdict: Verdict): string {
+export function spelled(verdict: VerifyResult): string {
   if (verdict.kind === "fail") return `fail ${[...verdict.blocking].toSorted().join(",")}`;
   if (verdict.kind === "faulty") return `faulty ${verdict.check}: ${verdict.reason}`;
   if (verdict.kind === "pass") {
@@ -411,7 +411,7 @@ export function engineReadRoots(
 const stopVerdict = (
   id: string,
   outcome: CheckResult | NonNullable<CellResult["measured"]>,
-): Verdict | null =>
+): VerifyResult | null =>
   "nonResult" in outcome
     ? { kind: "non-result", reason: `${id}: ${outcome.nonResult}` }
     : "faulty" in outcome

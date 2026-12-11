@@ -215,7 +215,7 @@ describe("the terms", () => {
 
     const pilot = fixTerms(terms(out, "pilot-4", { arms, tasks: fourTasks, burned: [] }));
     expect(pilot.join("\n")).toContain("power: 4 held-out tasks can be scored");
-    expect(pilot.join("\n")).toContain("cannot read a step");
+    expect(pilot.join("\n")).toContain("cannot reach significance");
 
     const ok = fixTerms(terms(out, "conf-1", { ...base, tasks: sixTasks }));
     expect(ok[0]).toContain("minGain 5 pts/task, confirmation sealed");

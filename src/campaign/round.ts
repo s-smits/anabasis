@@ -37,7 +37,7 @@ import {
   startOf,
   UNSETTLED,
 } from "./comparison.ts";
-import type { Fixed, Report } from "./comparison.ts";
+import type { ComparisonSpec, Report } from "./comparison.ts";
 import type { Practised } from "../builder/session.ts";
 
 interface Kept {
@@ -62,7 +62,7 @@ interface Terms {
   readonly setting: string;
   readonly cap?: Cap | undefined;
   readonly prediction?: string | undefined;
-  readonly referee?:
+  readonly auditor?:
     | ((solve: string, version: string, kill: AbortSignal) => Promise<AuditFinding>)
     | undefined;
   readonly judge?: Judging | undefined;
@@ -273,7 +273,7 @@ function unanswered(log: string, id: string, { solve, ending }: Practised): stri
   return asRecord(ran.end?.tokens)?.output === 0 ? ending.reason : null;
 }
 
-function unruledOf(events: readonly LogEvent[], fixed: Fixed) {
+function unruledOf(events: readonly LogEvent[], fixed: ComparisonSpec) {
   const held = new Set(taskSets(events).held);
   const scope = new Set(fixed.tasks);
   return rejections(events, fixed, NO_LABELS).filter(
@@ -322,7 +322,7 @@ function silence(log: string, id: string, from: number) {
   };
 }
 
-function knownDefects(before: readonly LogEvent[], id: string, fixed: Fixed): Set<string> {
+function knownDefects(before: readonly LogEvent[], id: string, fixed: ComparisonSpec): Set<string> {
   return new Set([
     ...before.flatMap(({ kind, data }) =>
       kind === TASK_STATE && data.session === id && data.state === "disputed" && isString(data.version)
@@ -351,7 +351,7 @@ function capReached(
 
 async function judgeAll(
   request: CheckpointRequest,
-  fixed: Fixed,
+  fixed: ComparisonSpec,
   within: {
     readonly kill: AbortSignal;
     readonly faults: string[];
@@ -398,21 +398,21 @@ async function judgeAll(
 }
 
 async function ruleAll(
-  request: Pick<CheckpointRequest, "log" | "concurrency" | "referee">,
-  stageFixed: Fixed,
+  request: Pick<CheckpointRequest, "log" | "concurrency" | "auditor">,
+  stageFixed: ComparisonSpec,
   state: {
     readonly going: () => boolean;
     readonly rule: (solve: string, task: string) => Promise<void>;
   },
 ): Promise<void> {
-  const { log, concurrency, referee } = request;
+  const { log, concurrency, auditor } = request;
   const left = unruledOf(read(log), stageFixed);
   for (let at = 0; at < left.length && state.going(); at += concurrency) {
     const lane = left.slice(at, at + concurrency);
     await Promise.all(lane.map(({ solve, task }) => state.rule(solve, task)));
   }
   const events = read(log);
-  const still = referee === undefined || !state.going() ? [] : unruledOf(events, stageFixed);
+  const still = auditor === undefined || !state.going() ? [] : unruledOf(events, stageFixed);
   if (still.length > 0) {
     const silent = still.map(({ solve }) => solve);
     const why = auditErrorOf(events, silent);
@@ -422,7 +422,7 @@ async function ruleAll(
   }
 }
 
-function floor(request: CheckpointRequest, fixed: Fixed) {
+function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   const { log, id, cap } = request;
   const halt = new AbortController();
   const kill = AbortSignal.any([halt.signal, ...(request.kill ? [request.kill] : [])]);
@@ -434,9 +434,9 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
   const going = () => thrown === null && !kill.aborted && !capped && defects.size <= request.defects;
   const quiet = silence(log, id, before.length);
   const rule = async (solve: string, task: string): Promise<void> => {
-    if (request.referee === undefined) return;
+    if (request.auditor === undefined) return;
     try {
-      if ((await request.referee(solve, task, kill)).ruling === CHECK_DEFECT) defects.add(task);
+      if ((await request.auditor(solve, task, kill)).ruling === CHECK_DEFECT) defects.add(task);
     } catch (error) {
       faults.push(`${solve}: ${errorMessage(error)}`);
     }
@@ -484,8 +484,8 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
     };
     await Promise.all(Array.from({ length: Math.max(1, request.concurrency) }, worker));
   };
-  const ruleLeft = (stageFixed: Fixed = fixed) => ruleAll(request, stageFixed, { going, rule });
-  const judgeLeft = (stageFixed: Fixed = fixed) =>
+  const ruleLeft = (stageFixed: ComparisonSpec = fixed) => ruleAll(request, stageFixed, { going, rule });
+  const judgeLeft = (stageFixed: ComparisonSpec = fixed) =>
     judgeAll(request, stageFixed, {
       kill,
       faults,
@@ -496,7 +496,7 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
       going,
     });
   const solveAll = async (tasks: readonly string[]): Promise<boolean> => {
-    const stageFixed: Fixed = { ...fixed, tasks };
+    const stageFixed: ComparisonSpec = { ...fixed, tasks };
     const had = Map.groupBy(
       solvesUnder(read(log), fixed).filter(({ counts: own }) => own),
       ({ under }) => `${under.task} ${under.harness}`,
@@ -518,7 +518,7 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
   return { solveAll, ruleLeft, faults, capped: () => capped };
 }
 
-function begin(request: CheckpointRequest): Fixed {
+function begin(request: CheckpointRequest): ComparisonSpec {
   const { log, id } = request;
   const terms: JsonObject = {
     old: request.old.digest,
@@ -613,7 +613,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
         };
         return write({ ...request, tasks: fixed.tasks }, report, { broken: null, reviewFaults: work.faults });
       }
-      const screenFixed: Fixed = { ...fixed, tasks: screenTasks };
+      const screenFixed: ComparisonSpec = { ...fixed, tasks: screenTasks };
       const stage1 = compared(stage1Events, screenFixed, NO_LABELS);
       const diffs = stage1.scored?.differences ?? [];
       const untied = (stage1.scored?.wins ?? 0) + (stage1.scored?.losses ?? 0);
@@ -653,7 +653,11 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   return write({ ...request, tasks: fixed.tasks }, report, { broken: null, reviewFaults: work.faults });
 }
 
-function stopped(events: readonly LogEvent[], fixed: Fixed, reading: "not-scored" | "check-defects") {
+function stopped(
+  events: readonly LogEvent[],
+  fixed: ComparisonSpec,
+  reading: "not-scored" | "check-defects",
+) {
   const { short, aside, disputed, withdrawn } = coverageOf(events, fixed);
   return {
     ...NOTHING,

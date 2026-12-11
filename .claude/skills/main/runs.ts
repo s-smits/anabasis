@@ -1,5 +1,5 @@
 import { backends } from "#src/agent/backends/models.ts";
-import { epochsOf, ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { epochsOf, starterIn, starterReads } from "#src/campaign/climb.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -195,7 +195,7 @@ function heldOf(events: readonly LogEvent[], comparisons: ReturnType<typeof comp
   const reads = starterReads(events);
   const starter = starterIn(events);
   return {
-    after: summed(reads.map(({ origins }) => origins[ORIGINS[2]].whole)),
+    after: summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole)),
     compared: comparisons.filter(
       ({ report, old, fresh }) => report !== null && fresh !== old && fresh !== starter,
     ).length,

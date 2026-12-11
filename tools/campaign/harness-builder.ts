@@ -468,7 +468,7 @@ export async function harnessBuilder(
     let last: ScheduledAction["move"] | null = null;
     for (let made = 0; ; ) {
       let events = read(log);
-      const totals = pendingSignals(events).filter(({ word }) => word === "budget");
+      const totals = pendingSignals(events).filter(({ kind }) => kind === "budget");
       if (totals.length > 0) {
         opening = opened(log, values, paid, totals);
         events = read(log);

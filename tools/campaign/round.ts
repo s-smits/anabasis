@@ -9,14 +9,7 @@ import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
 import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
-import {
-  JUDGE_STEP,
-  objectiveRuleOf,
-  scoresIn,
-  testedSet,
-  testOf,
-  TIE_BREAK_STEP,
-} from "#src/kernel/compare.ts";
+import { JUDGE_STEP, scoresIn, testedSet, testOf, TIE_BREAK_STEP } from "#src/kernel/compare.ts";
 import type { JudgeWeights, ObjectiveRule } from "#src/kernel/compare.ts";
 import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -110,8 +103,12 @@ const trimmed = (flag: string | undefined): string | undefined => {
   return said === "" ? undefined : said;
 };
 
-const objectiveNamed = (campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined =>
-  objectiveRuleOf(readBrief(campaign.checks).objective);
+function objectiveNamed(campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined {
+  const { objective } = readBrief(campaign.checks);
+  return objective === undefined
+    ? undefined
+    : { direction: objective.direction, ...keyIfDefined("scale", objective.scale) };
+}
 
 function reviewersNamed(
   campaign: Campaign,

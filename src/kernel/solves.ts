@@ -40,13 +40,17 @@ export interface Judged {
 
 const EXAMINER_STARTS = ["exam.started", "draft.started"] as const;
 
-export function solvesIn(events: readonly LogEvent[], upTo = events.length - 1): Solve[] {
+export function solvesIn(
+  events: readonly LogEvent[],
+  upTo = events.length - 1,
+  comparison?: string,
+): Solve[] {
   const solves = new Map<string, Solve>();
   for (const {
     index,
     event: { data },
   } of eventsOf(events, "solve.started", upTo)) {
-    if (!isString(data.solve)) continue;
+    if (!isString(data.solve) || (comparison !== undefined && data.comparison !== comparison)) continue;
     solves.set(data.solve, {
       id: data.solve,
       started: index,
@@ -78,9 +82,13 @@ export function examinerSessions(
   );
 }
 
-export function countedSolves(events: readonly LogEvent[], upTo = events.length - 1): Solve[] {
+export function countedSolves(
+  events: readonly LogEvent[],
+  upTo = events.length - 1,
+  comparison?: string,
+): Solve[] {
   const sessions = examinerSessions(events, upTo);
-  return solvesIn(events, upTo).filter(({ start }) => !sessions.has(start.comparison));
+  return solvesIn(events, upTo, comparison).filter(({ start }) => !sessions.has(start.comparison));
 }
 
 export function ranUnder(

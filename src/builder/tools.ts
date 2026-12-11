@@ -27,14 +27,7 @@ import {
   verdictsOf,
 } from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
-import {
-  differenceOf,
-  gapBasis,
-  objectiveRuleOf,
-  objectiveScoreDelta,
-  testOf,
-  TIE_TOLERANCE,
-} from "../kernel/compare.ts";
+import { differenceOf, gapBasis, objectiveScoreDelta, testOf, TIE_TOLERANCE } from "../kernel/compare.ts";
 import type { ObjectiveRule, Paired } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
@@ -518,11 +511,10 @@ function formatPracticeResults(
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const codeRule = codeObjective(request.contract.objective);
-  const rule = objectiveRuleOf(codeRule);
   const codeItems = (codeRule?.items ?? []).map(({ id }) => id);
   const { lineFor, summary } = pairedSummary(bench, folded, taskStates(events), {
     candidate: candidateDigest,
-    rule,
+    rule: codeRule,
     codeItems,
     under,
   });

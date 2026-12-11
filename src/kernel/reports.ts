@@ -5,15 +5,12 @@ import {
   decidedBy,
   differenceOf,
   draw,
-  hasHeadroomAgainst,
+  isReferenceSaturated,
   judgeIn,
   minUnanimousTasks,
-  needsJudgeVotes,
-  objectiveCeiling,
   objectiveRuleIn,
-  objectiveScoreDelta,
-  observedObjectiveCeiling,
   pairArms,
+  remainingCodeHeadroom,
   splitMirroredAA,
 } from "./compare.ts";
 import type { DecidingFactor, Paired } from "./compare.ts";
@@ -178,24 +175,6 @@ export function headroomStatus(
   return anyValid(valid?.old) || anyValid(valid?.fresh) ? "saturated" : "unsolvable";
 }
 
-export { objectiveCeiling };
-
-export function remainingCodeHeadroom(
-  pair: Paired,
-  side: "old" | "fresh" | null,
-  best: number | undefined,
-): { readonly mean: number; readonly headroom: number | null } | null {
-  const obj = pair.objective;
-  const avg = mean(side === null ? [] : (obj?.[side].filter(isNumber) ?? []));
-  if (obj === undefined || avg === null) return null;
-  const observed = [...obj.old, ...obj.fresh].filter(isNumber);
-  const ceiling = observedObjectiveCeiling(obj, best, observed, true);
-  return {
-    mean: avg,
-    headroom: ceiling === null ? null : Math.max(0, objectiveScoreDelta(obj, ceiling, avg)),
-  };
-}
-
 export function maxStalledRoundsOf(events: readonly LogEvent[]): number {
   const named = eventsOf(events, "campaign.opened").at(-1)?.event.data.patience;
   return isNumber(named) ? named : MAX_STALLED_ROUNDS;
@@ -332,7 +311,7 @@ function addReportReading(
     }
   }
   for (const pair of pairsReported(events, report)) {
-    const score = differenceOf(pair);
+    const score = side === null ? 0 : differenceOf(pair);
     const sign = Math.sign(side === "fresh" ? score : -score);
     const record = recordOf(pair.task);
     const reading: TaskReading =
@@ -463,22 +442,6 @@ export function releaseOrder(
     version,
     failedSet.has(version) ? ": the reference harness failed it in the last comparison, and it is" : ":",
   ]);
-}
-
-export function isReferenceSaturated(
-  pair: Paired,
-  best: number | null,
-  side: "old" | "fresh" = "old",
-): boolean {
-  if (pair[side].length === 0 || !pair[side].every(Boolean)) return false;
-  if (needsJudgeVotes(pair)) return false;
-  const rule = pair.objective;
-  if (rule === undefined) return true;
-  if (rule[side].filter(isNumber).length !== pair[side].length) return false;
-  const other = mean(rule[side === "old" ? "fresh" : "old"].filter(isNumber));
-  const observed = [...rule.old, ...rule.fresh].filter(isNumber);
-  const ceiling = observedObjectiveCeiling(rule, best, observed, false);
-  return ceiling !== null && !hasHeadroomAgainst(pair, side, [other, ceiling]);
 }
 
 export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 6) {

@@ -4,6 +4,7 @@ import {
   objectiveScoreDelta,
   pointsOf,
   signFlipP,
+  signTestP,
   TIE_TOLERANCE,
   UNMEASURED,
   upperBound,
@@ -335,11 +336,7 @@ function unitsOf(scores: readonly number[], tasks: readonly Task[], unit: Knobs[
 
 export function knobbed(knobs: Knobs, name: string): Mechanism {
   const pOf = (scores: readonly number[]) =>
-    knobs.test === "sign"
-      ? wilcoxonP(scores.map(Math.sign))
-      : knobs.test === "flip"
-        ? signFlipP(scores)
-        : wilcoxonP(scores);
+    knobs.test === "sign" ? signTestP(scores) : knobs.test === "flip" ? signFlipP(scores) : wilcoxonP(scores);
   const ceilings = [
     ["bill", knobs.mostBill],
     ["turns", knobs.mostTurns],
@@ -401,7 +398,7 @@ export function treeMechanism(tree: Tree, name: string): Mechanism {
 }
 
 function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number) {
-  const test = mechanism.test ?? isSignificant;
+  const test = mechanism.test ?? ((scores: readonly number[], at: number) => isSignificant(scores, at));
   const scores = tasks.map(mechanism.score);
   return {
     scores,
@@ -452,7 +449,7 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
   const added = candidates.filter((o) => steps.has(o) && !baseSteps.has(o));
   const reads = controls.map(({ aa, level }) => ({ read: readOf(mechanism, aa, level), aa, level }));
   const powered = ({ read, aa, level }: (typeof reads)[number]) =>
-    (mechanism.test ?? isSignificant)(
+    (mechanism.test ?? ((scores: readonly number[], at: number) => isSignificant(scores, at)))(
       read.scores.map(Math.abs),
       level,
       aa.map((task, at) => ((read.scores[at] ?? 0) < 0 ? swapped(task) : task)),

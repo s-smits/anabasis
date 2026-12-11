@@ -16,7 +16,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
-import { objectiveRuleOf, objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
+import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
 import { answerFormatFault, codeObjective, hasJudge, isWorkspaceContract } from "./contract.ts";
 import type { Contract } from "./contract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
@@ -206,7 +206,7 @@ function baselineSensitivity(
   readonly faults: readonly Finding[];
   readonly pairs: readonly { readonly specialist: ControlAnswerRun; readonly base: ControlAnswerRun }[];
 } {
-  const rule = objectiveRuleOf(brief.objective) ?? { direction: "higher" };
+  const rule = brief.objective ?? { direction: "higher" };
   const acceptByTask = new Map(accepted.map((run) => [run.taskId, run]));
   const pairs = baselines.flatMap((base) => {
     const specialist = acceptByTask.get(base.taskId);
@@ -229,7 +229,7 @@ async function probeReading(
   runs: readonly ControlAnswerRun[],
 ): Promise<{ readonly faults: readonly Finding[]; readonly notes: readonly Finding[] }> {
   const { tasks, brief, width } = given;
-  const rule = objectiveRuleOf(brief.objective) ?? { direction: "higher" };
+  const rule = brief.objective ?? { direction: "higher" };
   const judged = hasJudge(brief.objective);
   const accepted = runs.filter(
     ({ refusedBy, baseline, verdicts: [first] }) =>

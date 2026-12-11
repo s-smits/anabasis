@@ -14,7 +14,7 @@ import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { beforeSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
-import { isSignificantBy, signTestP, testOf } from "../src/kernel/compare.ts";
+import { isSignificant, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported } from "../src/kernel/reports.ts";
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { answerFormatFault, contractHash, isWorkspaceContract } from "../src/kernel/contract.ts";
@@ -434,8 +434,8 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       signTestP([-10, 200, 300, 400, 500, 600, 700, 800]),
       12,
     );
-    expect(isSignificantBy([1000, -1, -1, -1, -1, -1], 0.05, "sign")).toBe(false);
-    expect(isSignificantBy([1, 1, 1, 1, 1, 1], 0.02, "sign")).toBe(true);
+    expect(isSignificant([1000, -1, -1, -1, -1, -1], 0.05, "sign")).toBe(false);
+    expect(isSignificant([1, 1, 1, 1, 1, 1], 0.02, "sign")).toBe(true);
   });
 
   it("stops losing comparisons early after Stage 1 (8xsolves) with intact A/A and replay, while keeping winners", async () => {

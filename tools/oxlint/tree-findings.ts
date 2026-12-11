@@ -231,18 +231,21 @@ export function unreadModules(
   });
 }
 
-function present(document: string, path: string): boolean {
+function present(root: string, document: string, path: string): boolean {
   for (let dir = dirname(document); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, path))) return true;
+    const candidate = dir === "." ? path : join(dir, path);
+    if (existsSync(root === "." ? candidate : join(root, candidate))) return true;
     if (dir === "." || dir === "/" || dir === "") return false;
   }
 }
 
-function staleReferences(texts: ReadonlyMap<string, string>): TreeFinding[] {
+function staleReferences(texts: ReadonlyMap<string, string>, root = "."): TreeFinding[] {
   const cited: { path: string; line: number; cited: string[] }[] = [];
   for (const [path, text] of texts) {
     const prose = path.endsWith(".md");
-    if (STALE_UNREAD.some((root) => path.startsWith(root)) || !(prose || COMMENTED.test(path))) continue;
+    if (STALE_UNREAD.some((rootDir) => path.startsWith(rootDir)) || !(prose || COMMENTED.test(path))) {
+      continue;
+    }
     for (const [index, line] of text.split("\n").entries()) {
       if (!prose && !COMMENT_LINE.test(line)) continue;
       const gone = [...line.matchAll(SPAN)]
@@ -254,7 +257,7 @@ function staleReferences(texts: ReadonlyMap<string, string>): TreeFinding[] {
             return skip ? [] : [one];
           }),
         )
-        .filter((one) => !present(path, one));
+        .filter((one) => !present(root, path, one));
       if (gone.length > 0) cited.push({ path, line: index + 1, cited: gone });
     }
   }
@@ -265,7 +268,7 @@ function staleReferences(texts: ReadonlyMap<string, string>): TreeFinding[] {
       : new Set(
           (
             gitMaybe(
-              ".",
+              root,
               "check-ignore",
               "--no-index",
               ...unique.flatMap((one) => (one.endsWith("/") ? [one] : [one, `${one}/`])),
@@ -308,24 +311,25 @@ function sitePlaces(finding: TreeFinding, files: ReadonlyMap<string, string>): P
   }));
 }
 
-export function treeSites(): TreeSite[] {
-  const files = corpus(READER_ROOTS, READ_AS_SOURCE);
-  const envFiles = readdirSync(".")
+export function treeSites(root = "."): TreeSite[] {
+  const at = (path: string) => (root === "." ? path : join(root, path));
+  const files = corpus(READER_ROOTS, READ_AS_SOURCE, root);
+  const envFiles = readdirSync(root)
     .filter((name) => ENV_EXAMPLE.test(name))
-    .map((name) => [name, readFileSync(name, "utf8")] as const);
-  const prose = new Map([...corpus(PROSE_ROOTS, PROSE_SUFFIXES), ...envFiles]);
-  for (const path of ROOT_FILES) if (existsSync(path)) prose.set(path, readFileSync(path, "utf8"));
+    .map((name) => [name, readFileSync(at(name), "utf8")] as const);
+  const prose = new Map([...corpus(PROSE_ROOTS, PROSE_SUFFIXES, root), ...envFiles]);
+  for (const path of ROOT_FILES) if (existsSync(at(path))) prose.set(path, readFileSync(at(path), "utf8"));
   const parsable = new Map([...files].filter(([path]) => PARSABLE.test(path) && !path.startsWith("vendor/")));
   const ownedFiles = new Map(
     [...parsable].filter(
       ([path]) =>
-        OWNED_ROOTS.some((root) => path.startsWith(`${root}/`)) &&
+        OWNED_ROOTS.some((ownedRoot) => path.startsWith(`${ownedRoot}/`)) &&
         !UNREAD.some((tree) => path.startsWith(tree)),
     ),
   );
   const parsedOwned = parsedSources(ownedFiles);
   const parsedAuthored = new Map(
-    [...parsedOwned].filter(([path]) => AUTHORED_ROOTS.some((root) => path.startsWith(`${root}/`))),
+    [...parsedOwned].filter(([path]) => AUTHORED_ROOTS.some((ownedRoot) => path.startsWith(`${ownedRoot}/`))),
   );
   const extraFiles = new Map(
     [...parsable].filter(
@@ -341,9 +345,9 @@ export function treeSites(): TreeSite[] {
     ...unusedReexports(parsedOwned, graph, new Set(parsedAll.keys())),
     ...supersededSchemaTags(code),
     ...unreadModules(code, prose),
-    ...staleReferences(all),
+    ...staleReferences(all, root),
   ]
-    .filter((finding) => !UNREAD.some((root) => finding.path.startsWith(root)))
+    .filter((finding) => !UNREAD.some((unreadRoot) => finding.path.startsWith(unreadRoot)))
     .map((finding) => {
       const places = sitePlaces(finding, all);
       return {
@@ -354,8 +358,9 @@ export function treeSites(): TreeSite[] {
     });
 }
 
-export function treeFindings(): TreeSite[] {
-  const text = existsSync(NOT_SLOP_LEDGER) ? readFileSync(NOT_SLOP_LEDGER, "utf8") : "";
+export function treeFindings(root = "."): TreeSite[] {
+  const ledgerPath = root === "." ? NOT_SLOP_LEDGER : join(root, NOT_SLOP_LEDGER);
+  const text = existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8") : "";
   const answered = new Set(readLedger(text).answers.map((answer) => answer.id));
-  return treeSites().filter((site) => !answered.has(site.id));
+  return treeSites(root).filter((site) => !answered.has(site.id));
 }

@@ -30,13 +30,13 @@ import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { NUDGE } from "../src/solver/prompt.ts";
 import {
+  type DeadlineClock,
   judge,
-  type Played,
-  raiseWall,
   solve,
   type SolveRequest,
+  type SolveRun,
+  startDeadline,
   timed,
-  type WallClock,
 } from "../src/solver/run.ts";
 import { text as toolText, tool as seatTool } from "../src/tools/answer.ts";
 import { writeStarter } from "../src/harness/starter.ts";
@@ -66,7 +66,7 @@ const walled = osIsolationSupport().ok;
 const toolUse = { stopReason: "toolUse" } as const;
 const scratches: string[] = [];
 
-const PLAYED: Played = {
+const RUN: SolveRun = {
   crash: null,
   broken: null,
   harness: null,
@@ -83,8 +83,8 @@ const PLAYED: Played = {
 const providerStop = (text: string, errorMessage?: string) =>
   fauxAssistantMessage(text, errorMessage === undefined ? {} : { stopReason: "error", errorMessage });
 
-function attemptEnding(played: Partial<Played>, overrides: Partial<SolveRequest> = {}) {
-  return judge({ ...judgement.request, ...overrides }, "t-1-1", { ...PLAYED, ...played });
+function attemptEnding(run: Partial<SolveRun>, overrides: Partial<SolveRequest> = {}) {
+  return judge({ ...judgement.request, ...overrides }, "t-1-1", { ...RUN, ...run });
 }
 
 const noWait = async () => {};
@@ -162,7 +162,7 @@ const searchHome = fauxAssistantMessage(
 function virtualClock() {
   let now = 0;
   const armed = new Set<{ readonly at: number; readonly fall: () => void }>();
-  const clock: WallClock = {
+  const clock: DeadlineClock = {
     now: () => now,
     after: (ms, fall) => {
       const deadline = { at: now + ms, fall };
@@ -183,18 +183,18 @@ function virtualClock() {
 const virtual = virtualClock();
 
 async function atWall(responses: FauxResponseStep[], tools: AgentTool[] = []) {
-  const wall = raiseWall(30 * 60, virtual.clock);
+  const deadline = startDeadline(30 * 60, virtual.clock);
   try {
     const { request, events } = setup(responses);
-    const turns: Played["turns"][number][] = [];
+    const turns: SolveRun["turns"][number][] = [];
     const used = {
       clock: { started: performance.now(), seconds: 30 * 60 },
       turns: () => turns.length,
       modelTurns: undefined,
     };
     const sat = await runAgent({
-      onTurn: wall.onTurn,
-      onTool: wall.onTool,
+      onTurn: deadline.onTurn,
+      onTool: deadline.onTool,
       models: request.models,
       id: request.id,
       model: request.model,
@@ -204,20 +204,20 @@ async function atWall(responses: FauxResponseStep[], tools: AgentTool[] = []) {
       tools: tools.map((entry) => timed(entry, used)),
       trace: { log: request.log, of: "solve" },
       turns,
-      stops: [wall.signal],
+      stops: [deadline.signal],
     });
     expect(sat).toMatchObject({ cut: true, thrown: null });
     return {
       ending: await judge(request, request.id, {
-        ...PLAYED,
+        ...RUN,
         turns,
-        wallEnded: wall.signal.aborted,
-        silentSeconds: wall.silentSeconds,
+        wallEnded: deadline.signal.aborted,
+        silentSeconds: deadline.silentSeconds,
       }),
       events: events(),
     };
   } finally {
-    wall.lower();
+    deadline.stop();
   }
 }
 
@@ -281,7 +281,7 @@ describe("a solve's deadline across a host's sleep", () => {
   function splitClock() {
     const timers: { readonly ms: number; readonly fall: () => void; lowered: boolean }[] = [];
     const at = { now: 0 };
-    const clock: WallClock = {
+    const clock: DeadlineClock = {
       now: () => at.now,
       after: (ms, fall) => {
         const timer = { ms, fall, lowered: false };
@@ -296,26 +296,26 @@ describe("a solve's deadline across a host's sleep", () => {
 
   it("is armed again for the rest when its timer fires before the solve's own clock reaches it, falls once that clock has, and lowers the timer armed last", () => {
     const { clock, timers, at } = splitClock();
-    const wall = raiseWall(30 * 60, clock);
+    const deadline = startDeadline(30 * 60, clock);
     at.now = 18 * 60_000;
     timers[0]?.fall();
-    expect(wall.signal.aborted).toBe(false);
+    expect(deadline.signal.aborted).toBe(false);
     expect(timers.map(({ ms }) => ms)).toEqual([30 * 60_000, 12 * 60_000]);
     at.now = 30 * 60_000;
     timers[1]?.fall();
-    expect(wall.signal.aborted).toBe(true);
+    expect(deadline.signal.aborted).toBe(true);
     expect(timers).toHaveLength(2);
 
     const second = splitClock();
-    const lowered = raiseWall(60, second.clock);
+    const stopped = startDeadline(60, second.clock);
     second.at.now = 20_000;
     second.timers[0]?.fall();
-    lowered.lower();
+    stopped.stop();
     expect(second.timers.map(({ ms, lowered: off }) => [ms, off])).toEqual([
       [60_000, false],
       [40_000, true],
     ]);
-    expect(lowered.signal.aborted).toBe(false);
+    expect(stopped.signal.aborted).toBe(false);
   });
 });
 
@@ -382,7 +382,7 @@ describe.concurrent("a solve's ending precedence", () => {
         { outcome: "non-result", kind: "provider", reason: "overloaded_error" },
       ],
       [{ turns: [done] }, { outcome: "fail", kind: "no-answer" }],
-    ] satisfies [Partial<Played>, Ending][]) {
+    ] satisfies [Partial<SolveRun>, Ending][]) {
       expect(await attemptEnding(played)).toEqual(expected);
     }
     expect(SILENT_SECONDS).toBe(600);

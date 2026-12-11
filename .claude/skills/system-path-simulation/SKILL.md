@@ -58,6 +58,13 @@ Change one variable at a time (never hand-edit `log.jsonl` or `states/`), turn c
 - **Behavioural reading (`AGENTS.md` §8 rule 1, §9):** `lead: escaped <failure> (after n/m vs before n/m)` · `no observed shift` · `trap or friction observed` · `unreached` (single-pair leads never replace an [optimize](cases/optimize.md) round or held-out comparison; observed traps and friction defects are actionable immediately).
 - **Trace findings, upstream levers, and next step:** Unpredicted retries, timing sinks, regression-control outcome, simpler upstream alternatives, and recommendation (`advance` to an optimize round or measured campaign · `simplify` · `rework` · `drop`), plus untested gaps, spend/duration, and cleanup.
 
-## Related skills
+## When to combine or hand off
 
-- [commit-r](../commit-r/SKILL.md) · [simplify](../simplify/SKILL.md) · [promotion-tuner](../promotion-tuner/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [run-management](../run-management/SKILL.md) · [system-audit](../system-audit/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Rewriting a compartment before/after paired simulation | [commit-r](../commit-r/SKILL.md) + [simplify](../simplify/SKILL.md) |
+| Testing scoring/draw changes over all archived runs before live-seat simulation | [promotion-tuner](../promotion-tuner/SKILL.md) (`replay.ts`) |
+| Auditing seat prompts, walls, or harness contracts touched by a simulated PR | [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts`, `harness-versions.ts`) |
+| Selecting real failure positions from archived runs to fork/seed | [whole-run-investigation](../whole-run-investigation/SKILL.md) + [campaign-checkup](../campaign-checkup/SKILL.md) |
+| Advancing a cleared PR to a fresh `--ablation` launch on the fleet | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [run-management](../run-management/SKILL.md) |
+| Escalating a recurring architectural flaw exposed during simulation | [system-audit](../system-audit/SKILL.md) |

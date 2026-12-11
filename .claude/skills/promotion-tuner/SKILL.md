@@ -29,9 +29,9 @@ bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts \
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts \
   [--tree <worktree>] [--logs <dir>] [--since <date>] [--name <campaign>]... [--totals]
 
-# 3. Per-run, per-promotion, repriced-cost or per-release false-positive tables
+# 3. Per-run, per-promotion, repriced-cost, per-release honesty or harness-inventory tables
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/table.ts \
-  [--rows recent|runs|promotions|cost|releases] [--since <date>] [--name <part>]... [--last 20] \
+  [--rows recent|runs|promotions|cost|releases|harnesses] [--since <date>] [--name <part>]... [--last 20] \
   [--has <text>]... [--holds <commit>]... [--format md|tsv] [--runs <dir>]
 
 # 4. Multi-week cohort trend & retention (--pack buffer --back 4 for control domain)
@@ -68,6 +68,12 @@ Re-propose only with evidence the sweep lacked:
 
 `frontierOverlap` (`OVERLAP_LIMIT`) fired in `9/395` archived logs, each on a near-full redraw, so it stays.
 
-## Related skills
+## When to combine or hand off
 
-- [comparison-reading](../comparison-reading/SKILL.md) · [comparison-review](../comparison-review/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [simplify](../simplify/SKILL.md) · [stack-pr](../stack-pr/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Fast mid-run fleet pulse combining `table.ts --rows recent,harnesses` with live checks | [campaign-checkup](../campaign-checkup/SKILL.md) |
+| Interpreting scoring math, power, or unseen `after` starter confirmations | [comparison-reading](../comparison-reading/SKILL.md) (`starter-reads.ts`, `size.ts`) |
+| Diagnosing why a benchmark or arm dropped in `trend.ts --bench` | [comparison-review](../comparison-review/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
+| Turning a replay-proved rule simplification into a clean owner rewrite | [simplify](../simplify/SKILL.md) / [commit-r](../commit-r/SKILL.md) → [stack-pr](../stack-pr/SKILL.md) |
+| Launching and judging a live ablation after off-policy replay passes | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |

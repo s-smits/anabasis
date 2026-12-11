@@ -45,6 +45,12 @@ Other verbs: `derive (--log <log>... | --all) [--verbose] [--force]`, `reader <n
 
 Recount confirmed synthesis claims directly against raw logs, `HEAD`, harnesses, and checks. Required columns: `id` (`vet-<n>`), `finding`, `lanes` (finding id or `primary`), `standing` ([references/standing-findings.md](references/standing-findings.md) key or `new`), `owner`, `importance` (`I0`–`I3` when confirmed), `verdict` (`confirmed` | `plausible` | `refuted`), `fate` (`repair` | `carry` | `operator` | `none` with reason).
 
-## Related skills
+## When to combine or hand off
 
-- [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [comparison-review](../comparison-review/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [oracle-handover](../oracle-handover/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Fast mid-run pulse, harness-footprint table, or stage check without 6 lanes | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `wri read`) |
+| Turning vetted WRI findings into Keep-or-Revert + 1–2 compartment overhauls | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) (`wri2p2.ts`, `plan.md`) |
+| Checking unseen `after` starter splits or running a sealed external arm diagnosis | [comparison-reading](../comparison-reading/SKILL.md) + [comparison-review](../comparison-review/SKILL.md) |
+| Inspecting checkpoint diffs, harness portability, or Rule 3 walls found in Lane 5/6 | [design-and-seats](../design-and-seats/SKILL.md) (`harness-versions.ts --diff`, `seat-view.ts`) |
+| Packaging vetted WRI findings & traces for an external analyst | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts` with `findings` directive) |

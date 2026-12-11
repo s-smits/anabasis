@@ -3,7 +3,7 @@ import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
 import { tasksByEpoch } from "#src/campaign/climb.ts";
 import { scoredSet } from "#src/campaign/round.ts";
-import { askedOf } from "#src/campaign/state.ts";
+import { compareRequestOf } from "#src/campaign/state.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { detectable, isSignificant, minSweep, power, testOf } from "#src/kernel/compare.ts";
 import { familySizes } from "#src/kernel/history.ts";
@@ -54,7 +54,7 @@ export function drawLines(
     largest === undefined
       ? `${taskLabel}, none of which names a family`
       : `${taskLabel} in ${String(sizes.length)} ${sizes.length === 1 ? "family" : "families"}, the largest ${String(largest)}${unnamed === 0 ? "" : `, and ${String(unnamed)} that name none`}`;
-  const refused = refusals(supplyOf(events), { ...askedOf(plan), target, level });
+  const refused = refusals(supplyOf(events), { ...compareRequestOf(plan), target, level });
   return [
     `held-out pool: ${String(pool.frontier.length)} frontier`,
     `next comparison at target ${String(target)}: ${plural(tasks.length, "frontier task")}`,

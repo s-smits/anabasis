@@ -22,7 +22,7 @@ import {
 } from "./campaign-data.ts";
 import { Search } from "./controls.tsx";
 import { AnswerIssues } from "./drill.tsx";
-import { money, percent, time } from "./format.ts";
+import { bytes, money, percent, time } from "./format.ts";
 import { PART_NAMES, partOf, useHarnessFiles } from "./harness-parts.tsx";
 
 const KEYS = { ArrowLeft: -1, ArrowRight: 1 } as const;
@@ -101,9 +101,12 @@ function Files({ of, digest, navigation }: { of: Of; digest: string; navigation:
       <div className="ana-harness-file-list">
         {PART_NAMES.map((part) => {
           const held = shown.filter(({ path }) => partOf(path) === part);
+          const totalBytes = held.reduce((sum, { bytes: size }) => sum + size, 0);
           return held.length === 0 ? null : (
             <section key={part} className="ana-harness-part" aria-label={part}>
-              <small>{part}</small>
+              <small>
+                {part} · {plural(held.length, "file")} · {bytes(totalBytes)}
+              </small>
               {held.map(({ path, about }) => (
                 <div key={path} className="ana-harness-entry">
                   <button

@@ -2,13 +2,22 @@ import { describe, expect, it } from "bun:test";
 import config from "../.oxlintrc.json" with { type: "json" };
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import type { JsonValue } from "../src/meta/json-shape.ts";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
+import { dirname, join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import {
   type Answer,
   formatLedger,
+  ledgerOnDisk,
   NOT_SLOP_LEDGER,
   readLedger,
   siteId,
@@ -19,10 +28,11 @@ import {
 import {
   COMMENT_RATCHET_FILE,
   formatCommentRatchet,
+  isExemptComment,
   readCommentRatchet,
 } from "../tools/oxlint/comment-ratchet.ts";
 import { PLUGINS } from "../tools/oxlint/plugins.ts";
-import { TREE_FINDING_ARGUMENTS } from "../tools/oxlint/tree-findings.ts";
+import { TREE_FINDING_ARGUMENTS, treeFindings, treeSites } from "../tools/oxlint/tree-findings.ts";
 import { type Diagnostic, lintSite, OXLINT_BINARY } from "../tools/runtime/lint.ts";
 import { present } from "./helpers/matchers.ts";
 
@@ -281,7 +291,7 @@ describe("the comment ratchet", () => {
     expect(missing).toStrictEqual([]);
   });
 
-  it("rejects malformed, zero, or duplicate ratchet rows and drops zero counts when formatting", () => {
+  it("rejects malformed, zero, or duplicate ratchet rows, drops zero counts, and classifies exempt comments", () => {
     const bad = readCommentRatchet("path\tcount\nsrc/a.ts\t0\nsrc/b.ts\t2\nsrc/b.ts\t1\nnot-a-row\n");
     expect(bad.unread).toHaveLength(3);
     expect(
@@ -292,5 +302,73 @@ describe("the comment ratchet", () => {
         ]),
       ),
     ).toBe("path\tcount\nsrc/b.ts\t2\n");
+    expect([
+      isExemptComment({ value: "!/usr/bin/env bun", placement: "shebang", fileRole: "other" }),
+      isExemptComment({ value: " SAFETY: validated", placement: "normal", fileRole: "other" }),
+      isExemptComment({ value: " oxlint-disable-next-line", placement: "normal", fileRole: "other" }),
+      isExemptComment({ value: " no fix: ambiguous", placement: "normal", fileRole: "rule" }),
+      isExemptComment({ value: " ordinary comment", placement: "normal", fileRole: "other" }),
+    ]).toStrictEqual([true, true, true, true, false]);
+  });
+});
+
+describe("tree findings and CLI boundaries", () => {
+  it("reads the repository ledger from REPO, reports tree findings on a fixture tree while filtering answered rows, and wires CLI boundaries", async () => {
+    const disk = await ledgerOnDisk(REPO);
+    expect(disk).toStrictEqual(readLedger(read(NOT_SLOP_LEDGER)));
+
+    const fixture = mkdtempSync(join(tmpdir(), "ana-tree-findings-"));
+    try {
+      const put = (rel: string, content: string) => {
+        mkdirSync(dirname(join(fixture, rel)), { recursive: true });
+        writeFileSync(join(fixture, rel), content);
+      };
+      put("src/schema.ts", 'export const TAGS = ["demo/v1", "demo/v2"] as const;\n');
+      put("src/main.ts", 'import { TAGS } from "./schema.ts";\nexport const first = TAGS[0];\n');
+      put("docs/guide.md", "See `src/missing-file.ts` for details.\n");
+      put("README.md", "Entry is `src/main.ts`.\n");
+
+      const sites = treeSites(fixture);
+      const kinds = new Set(sites.map((site) => site.kind));
+      expect(kinds.has("no-superseded-schema-tag")).toBe(true);
+      expect(kinds.has("no-stale-reference")).toBe(true);
+      const schemaSite = present(sites.find((site) => site.kind === "no-superseded-schema-tag"));
+      expect(schemaSite.id).toMatch(/^[0-9a-f]{12}$/u);
+      expect(schemaSite.excerpt).toContain("demo/v1");
+      expect(treeFindings(fixture).some((site) => site.id === schemaSite.id)).toBe(true);
+
+      put(
+        NOT_SLOP_LEDGER,
+        formatLedger([
+          row({
+            id: schemaSite.id,
+            rule: `${TREE_RULE_PREFIX}${schemaSite.kind}`,
+            path: schemaSite.path,
+            excerpt: schemaSite.excerpt,
+          }),
+        ]),
+      );
+      expect(treeFindings(fixture).some((site) => site.id === schemaSite.id)).toBe(false);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+
+    const notSlop = Bun.spawnSync([capturedExecPath, join(OXLINT, "not-slop.ts"), "__unknown__"], {
+      cwd: REPO,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(notSlop.exitCode).toBe(1);
+    expect(notSlop.stderr.toString()).toContain("usage: bun run not-slop");
+    const census = Bun.spawnSync(
+      [capturedExecPath, join(OXLINT, "simplify-census.ts"), "__no_such_shape__"],
+      {
+        cwd: REPO,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(census.exitCode).toBe(0);
+    expect(census.stdout.toString()).toContain("Simplify census: 0 findings");
   });
 });

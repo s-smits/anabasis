@@ -28,7 +28,7 @@ export interface SolveDirs {
   readonly root: string;
   readonly home: string;
   readonly temp: string;
-  readonly kept: string;
+  readonly staged: string;
   readonly host: string;
 }
 
@@ -42,30 +42,30 @@ export interface CommandSandbox {
   readonly clock?: SolveClock | undefined;
 }
 
-interface Walled {
+interface SandboxPolicy {
   readonly repoRoot: string;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly readAllowRoots?: readonly string[] | undefined;
 }
 
-export interface ExamWall extends Walled {
+export interface ExaminerSandboxPolicy extends SandboxPolicy {
   readonly engines?: VerifierTree | undefined;
 }
 
-const WALL_TESTS = new Map<string, Promise<string | null>>();
-const WALL_TEST_MARK = "ANA-WALL-PROBE";
-const WALL_TEST_LIMITS = { shellDefaultSeconds: 20, shellMaxSeconds: 20 };
+const SANDBOX_PROBES = new Map<string, Promise<string | null>>();
+const SANDBOX_PROBE_MARK = "ANA-SANDBOX-PROBE";
+const SANDBOX_PROBE_LIMITS = { shellDefaultSeconds: 20, shellMaxSeconds: 20 };
 
 export type NetworkReach = "uv" | "pip" | "unreached";
-export const INSTALLER_TOLD: Readonly<Record<Exclude<NetworkReach, "unreached">, string>> = {
+export const INSTALLER_NOTE: Readonly<Record<Exclude<NetworkReach, "unreached">, string>> = {
   uv: " uv is installed, so use it for Python packages (`uv init`, `uv add`, `uv remove`, `uv run`, `uv tree`) rather than pip.",
   pip: " uv is not installed, so use pip for Python packages.",
 };
 export function networkSentence(network: NetworkReach): string {
   return network === "unreached"
-    ? "It has no network access: a package index could not be reached from inside the wall when this process started, so nothing can be installed."
-    : `It has network access: a package index was reached from inside the wall when this process started.${INSTALLER_TOLD[network]}`;
+    ? "It has no network access: a package index could not be reached from inside the sandbox when this process started, so nothing can be installed."
+    : `It has network access: a package index was reached from inside the sandbox when this process started.${INSTALLER_NOTE[network]}`;
 }
 export const UNREACHED_MS = 10 * 60_000;
 const REACH = new Map<string, { readonly at: number; readonly probe: Promise<NetworkReach> }>();
@@ -79,7 +79,7 @@ export interface SolveClock {
   readonly seconds: number;
 }
 
-interface WalledOptions {
+interface SandboxOptions {
   readonly onData: (data: Buffer, stream?: "stdout" | "stderr") => void;
   readonly signal?: AbortSignal | undefined;
   readonly timeout?: number | undefined;
@@ -120,33 +120,41 @@ export function solveDirs(id: string): SolveDirs {
     root,
     home: join(root, "home"),
     temp: join(root, "tmp"),
-    kept: join(root, "kept"),
+    staged: join(root, "staged"),
     host: hostFolder(root),
   };
 }
 
-export function makeSeatDirs(dirs: SolveDirs): void {
-  for (const dir of [dirs.home, dirs.temp, dirs.kept, dirs.host]) mkdirSync(dir, { recursive: true });
+export function makeSolveDirs(dirs: SolveDirs): void {
+  for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
 }
 
-export async function sandboxBase(dirs: SolveDirs, wall: Walled, who: string): Promise<SolveIsolationPolicy> {
-  makeSeatDirs(dirs);
-  const otherTrees = wall.otherTrees ?? [];
+export async function sandboxBase(
+  dirs: SolveDirs,
+  policy: SandboxPolicy,
+  who: string,
+): Promise<SolveIsolationPolicy> {
+  makeSolveDirs(dirs);
+  const otherTrees = policy.otherTrees ?? [];
   const base = solveIsolationPolicy({
-    repoRoot: wall.repoRoot,
+    repoRoot: policy.repoRoot,
     otherTrees,
-    packRoots: wall.packRoots ?? [],
-    readAllowRoots: wall.readAllowRoots ?? [],
+    packRoots: policy.packRoots ?? [],
+    readAllowRoots: policy.readAllowRoots ?? [],
   });
-  if ("unsupported" in base) throw new Error(`this host cannot wall ${who}: ${base.unsupported}`);
+  if ("unsupported" in base) throw new Error(`this host cannot sandbox ${who}: ${base.unsupported}`);
   const tested =
-    WALL_TESTS.get(base.policyHash) ??
-    probeSandbox({ base, dirs, toolTree: null, limits: WALL_TEST_LIMITS }, wall.repoRoot, otherTrees[0]);
-  WALL_TESTS.set(base.policyHash, tested);
-  const said = await tested;
-  if (said !== null) {
-    if (WALL_TESTS.get(base.policyHash) === tested) WALL_TESTS.delete(base.policyHash);
-    throw new Error(`the wall does not hold on this host, so ${who} is not started:\n${said}`);
+    SANDBOX_PROBES.get(base.policyHash) ??
+    probeSandbox(
+      { base, dirs, toolTree: null, limits: SANDBOX_PROBE_LIMITS },
+      policy.repoRoot,
+      otherTrees[0],
+    );
+  SANDBOX_PROBES.set(base.policyHash, tested);
+  const probeError = await tested;
+  if (probeError !== null) {
+    if (SANDBOX_PROBES.get(base.policyHash) === tested) SANDBOX_PROBES.delete(base.policyHash);
+    throw new Error(`the sandbox does not hold on this host, so ${who} is not started:\n${probeError}`);
   }
   return base;
 }
@@ -154,30 +162,30 @@ export async function sandboxBase(dirs: SolveDirs, wall: Walled, who: string): P
 export async function inExamSandbox<T>(
   given: {
     readonly dirs: SolveDirs;
-    readonly wall: ExamWall;
+    readonly sandbox: ExaminerSandboxPolicy;
     readonly who: string;
     readonly limits: ShellLimits;
   },
-  run: (seat: { readonly shell: CommandSandbox; readonly pinned: readonly Engine[] }) => Promise<T>,
+  run: (runtime: { readonly shell: CommandSandbox; readonly pinned: readonly Engine[] }) => Promise<T>,
 ): Promise<T> {
-  const { dirs, wall, who, limits } = given;
-  const { engines } = wall;
+  const { dirs, sandbox, who, limits } = given;
+  const { engines } = sandbox;
   const pinned = engines === undefined ? [] : pinnedEngines(engines);
   const reopened =
     engines === undefined || pinned.length === 0
-      ? (wall.readAllowRoots ?? [])
+      ? (sandbox.readAllowRoots ?? [])
       : [
-          ...(wall.readAllowRoots ?? []),
+          ...(sandbox.readAllowRoots ?? []),
           engines.tools,
           ...engineReadRoots(
             engines.tools,
             pinned.map(({ path }) => path),
           ),
         ];
-  const tree = join(dirs.kept, "engines");
+  const tree = join(dirs.staged, "engines");
   const release = await claimRoot(dirs.root);
   try {
-    const base = await sandboxBase(dirs, { ...wall, readAllowRoots: reopened }, who);
+    const base = await sandboxBase(dirs, { ...sandbox, readAllowRoots: reopened }, who);
     for (const { name, path } of pinned) {
       const runs = join(tree, "bin", name);
       await Bun.write(runs, `#!/bin/sh\nexec ${shellQuote(path)} "$@"\n`);
@@ -191,21 +199,21 @@ export async function inExamSandbox<T>(
 }
 
 export async function probeSandbox(
-  wall: CommandSandbox,
+  sandbox: CommandSandbox,
   repoRoot: string,
   sibling?: string,
 ): Promise<string | null> {
   let folder: string | null = null;
   try {
-    folder = mkdtempSync(join(resolve(repoRoot), ".ana-wall-probe-"));
+    folder = mkdtempSync(join(resolve(repoRoot), ".ana-sandbox-probe-"));
     const canary = join(folder, "canary.txt");
-    writeFileSync(canary, `${WALL_TEST_MARK}\n`, { mode: 0o600 });
+    writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`, { mode: 0o600 });
     const theirs = sibling === undefined ? null : join(resolve(sibling), "package.json");
     const reads = [{ name: "repository canary", path: canary }];
     if (theirs !== null && existsSync(theirs)) {
       reads.push({ name: "other worktree's package.json", path: theirs });
     }
-    const written = join(wall.dirs.kept, "probe");
+    const written = join(sandbox.dirs.staged, "probe");
     const command = [
       ...reads.map(
         ({ name, path }) =>
@@ -215,28 +223,28 @@ export async function probeSandbox(
       "cat brought > own && cat own || echo 'own folder: not written and read back'",
     ].join("\n");
     let out = "";
-    const { exitCode } = await runSandboxed(wall, command, {
+    const { exitCode } = await runSandboxed(sandbox, command, {
       onData: (data) => {
         out += data.toString();
       },
-      stage: (into) => writeFileSync(join(into, "brought"), `${WALL_TEST_MARK}\n`),
+      stage: (into) => writeFileSync(join(into, "brought"), `${SANDBOX_PROBE_MARK}\n`),
     });
     const lines = out.trim().split("\n");
     const refused = [...reads.map(({ name }) => name), "host folder"].every((name) =>
       lines.includes(`${name}: refused`),
     );
-    return refused && lines.includes(WALL_TEST_MARK) ? null : `${out.trim()}\nexit ${String(exitCode)}`;
+    return refused && lines.includes(SANDBOX_PROBE_MARK) ? null : `${out.trim()}\nexit ${String(exitCode)}`;
   } catch (error) {
-    return `the wall test did not run: ${errorMessage(error)}`;
+    return `the sandbox probe did not run: ${errorMessage(error)}`;
   } finally {
     if (folder !== null) rmSync(folder, { recursive: true, force: true });
-    rmSync(join(wall.dirs.kept, "probe"), { force: true });
+    rmSync(join(sandbox.dirs.staged, "probe"), { force: true });
   }
 }
 
-async function probeReach(wall: CommandSandbox): Promise<NetworkReach> {
+async function probeReach(sandbox: CommandSandbox): Promise<NetworkReach> {
   let out = "";
-  await runSandboxed({ ...wall, toolTree: null }, REACH_COMMAND, {
+  await runSandboxed({ ...sandbox, toolTree: null }, REACH_COMMAND, {
     onData: (data) => {
       out += data.toString();
     },
@@ -247,19 +255,19 @@ async function probeReach(wall: CommandSandbox): Promise<NetworkReach> {
 }
 
 export async function networkReach(
-  wall: CommandSandbox,
+  sandbox: CommandSandbox,
   {
     now = Date.now(),
     probe = probeReach,
     comparison,
   }: { now?: number; probe?: typeof probeReach; comparison?: string } = {},
 ): Promise<NetworkReach> {
-  const key = wall.base.policyHash;
+  const key = sandbox.base.policyHash;
   if (comparison !== undefined) {
     const pinnedKey = `${comparison}\0${key}`;
     const pinned = COMPARISON_REACH.get(pinnedKey);
     if (pinned !== undefined) return pinned;
-    const reading = networkReach(wall, { now, probe });
+    const reading = networkReach(sandbox, { now, probe });
     COMPARISON_REACH.set(pinnedKey, reading);
     return reading;
   }
@@ -269,35 +277,36 @@ export async function networkReach(
   }
   const latest = REACH.get(key);
   if (latest !== undefined && latest !== known) return latest.probe;
-  const fresh = { at: now, probe: probe(wall) };
-  REACH.set(key, fresh);
-  return fresh.probe;
+  const current = { at: now, probe: probe(sandbox) };
+  REACH.set(key, current);
+  return current.probe;
 }
 
 export async function runSandboxed(
-  wall: CommandSandbox,
+  sandbox: CommandSandbox,
   command: string,
-  options: WalledOptions,
+  options: SandboxOptions,
 ): Promise<{ exitCode: number | null }> {
-  const { dirs } = wall;
+  const { dirs } = sandbox;
   for (const dir of [dirs.home, dirs.temp]) mkdirSync(dir, { recursive: true });
   let into: string | null = null;
   const leader = join(dirs.host, "leader");
   rmSync(leader, { force: true });
   try {
     if (options.stage !== undefined) {
-      into = mkdtempSync(join(dirs.kept, "in-"));
+      into = mkdtempSync(join(dirs.staged, "in-"));
       options.stage(into);
     }
-    const walled = commandIsolationPolicy(wall.base, { ...dirs, toolTree: wall.toolTree });
-    const envScript = options.envScript === false ? {} : keyIfDefined("BASH_ENV", toolTreeEnv(wall.toolTree));
-    const policy = { ...walled, environment: { ...walled.environment, ...envScript } };
+    const basePolicy = commandIsolationPolicy(sandbox.base, { ...dirs, toolTree: sandbox.toolTree });
+    const envScript =
+      options.envScript === false ? {} : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree));
+    const policy = { ...basePolicy, environment: { ...basePolicy.environment, ...envScript } };
     const line =
       into === null
         ? command
         : `w=$(mktemp -d "$TMPDIR/in.XXXXXX") || exit\ncp -R ${shellQuote(into)}/. "$w" && cd "$w" && {\n${command}\n}\ns=$?\ncd / && rm -rf "$w"\nexit $s`;
     const staged = stageCommandIsolation(policy, join(dirs.host, "command.sb"), line);
-    const seconds = options.bound ?? heldSeconds(options.timeout, wall).seconds;
+    const seconds = options.bound ?? heldSeconds(options.timeout, sandbox).seconds;
     const result = await SHELL.exec(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
       {

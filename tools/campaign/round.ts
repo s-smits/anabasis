@@ -3,7 +3,7 @@ import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/anti
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
 import { predicted, type Report } from "#src/campaign/comparison.ts";
-import type { Seat } from "#src/campaign/opening.ts";
+import type { AgentConfig } from "#src/campaign/opening.ts";
 import {
   type CheckpointRequest,
   checkpoint,
@@ -122,7 +122,7 @@ const objectiveNamed = (campaign: Pick<Campaign, "checks">): ObjectiveRule | und
 
 function reviewersNamed(
   campaign: Campaign,
-  given: Seat | null | { readonly reviewer?: string | undefined; readonly "reviewer-effort": string },
+  given: AgentConfig | null | { readonly reviewer?: string | undefined; readonly "reviewer-effort": string },
 ): Reviewers | null {
   if (given === null) return null;
   const seat =
@@ -213,7 +213,7 @@ export async function runCheckpoint(input: {
   readonly fresh: string;
   readonly level: number;
   readonly defects: number;
-  readonly reviewer: Seat | null;
+  readonly reviewer: AgentConfig | null;
   readonly predict?: string | undefined;
   readonly pastStop?: string | undefined;
   readonly seated?: Seated;
@@ -305,8 +305,8 @@ export async function runSession(input: {
   readonly cap: Cap | undefined;
   readonly session: string;
   readonly parent?: string;
-  readonly builder: Seat | null;
-  readonly reviewer: Seat | null;
+  readonly builder: AgentConfig | null;
+  readonly reviewer: AgentConfig | null;
   readonly minutes: number;
   readonly turns: number;
   readonly practiceSolves: number;

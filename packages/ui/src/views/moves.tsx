@@ -315,7 +315,7 @@ function scoredColumns(detail: ComparisonDetail, navigation: Navigation): readon
     },
     {
       id: "carried",
-      head: "Carried by",
+      head: "Decided by",
       sort: (task) => task.carried,
       choice: (task) => task.carried ?? "none",
       chooser: "Measure",

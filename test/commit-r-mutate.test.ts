@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { LEDGER } from "../.claude/skills/mutation-testing/scripts/mutate.ts";
-import { planOf } from "../.claude/skills/mutation-testing/scripts/nightly.ts";
+import { LEDGER } from "../.claude/skills/test-code-alignment/scripts/mutate.ts";
+import { planOf } from "../.claude/skills/test-code-alignment/scripts/nightly.ts";
 import {
   chmodSync,
   existsSync,
@@ -18,8 +18,25 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, processAnswers } from "../src/meta/process.ts";
 
-const SCRIPT = join(import.meta.dir, "..", ".claude", "skills", "mutation-testing", "scripts", "mutate.ts");
-const NIGHTLY = join(import.meta.dir, "..", ".claude", "skills", "mutation-testing", "scripts", "nightly.ts");
+const SCRIPT = join(
+  import.meta.dir,
+  "..",
+  ".claude",
+  "skills",
+  "test-code-alignment",
+  "scripts",
+  "mutate.ts",
+);
+const NIGHTLY = join(
+  import.meta.dir,
+  "..",
+  ".claude",
+  "skills",
+  "test-code-alignment",
+  "scripts",
+  "nightly.ts",
+);
+const REACH = join(import.meta.dir, "..", ".claude", "skills", "test-code-alignment", "scripts", "reach.ts");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-mutate-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -31,6 +48,7 @@ const localPipe = () =>
   }) as const;
 
 const runScript = (...argv: string[]) => Bun.spawnSync([capturedExecPath, SCRIPT, ...argv], localPipe());
+const runReach = (...argv: string[]) => Bun.spawnSync([capturedExecPath, REACH, ...argv], localPipe());
 const runNightly = (target: string, stateDir: string, extra: readonly string[] = []) =>
   Bun.spawnSync(
     [capturedExecPath, NIGHTLY, target, "--state", stateDir, "--timeout", "30", ...extra],
@@ -105,6 +123,11 @@ describe("the mutation oracle", () => {
     const soloSurvivors = reportIn("report", out, "--survivors");
     expect(soloSurvivors.exitCode).toBe(1);
     expect(soloSurvivors.stdout.toString().trim().split("\n")).toStrictEqual(onLine(5).map((row) => row.id));
+    const clustered = reportIn("report", out, "--clusters");
+    expect(clustered.exitCode).toBe(1);
+    expect(clustered.stdout.toString().trim()).toContain(
+      `a.ts  label:5  ${String(onLine(5).length)}  commit-r`,
+    );
     mkdirSync(join(tree, dirname(LEDGER)), { recursive: true });
     writeFileSync(
       join(tree, LEDGER),
@@ -188,6 +211,66 @@ describe("the mutation oracle", () => {
     expect(rows.length).toBeGreaterThan(2);
     expect(rows.map(({ killed }) => killed.pins)).toStrictEqual(rows.map(() => true));
     expect(rows.slice(1).map(({ killed }) => killed.blind)).toStrictEqual(rows.slice(1).map(() => null));
+  }, 60_000);
+
+  it("batches tail suites under --stop-at-kill, attributes the batched killer, and strips ambient fleet env locally", () => {
+    const tree = join(root, "batch-tree");
+    mkdirSync(tree);
+    writeFileSync(join(tree, "m.ts"), "export const pick = (x: number) => (x > 1 ? 10 : 20);\n");
+    const suiteFile = (name: string, body: string) => {
+      writeFileSync(
+        join(tree, `${name}.test.ts`),
+        `import { expect, it } from "bun:test";\nimport { pick } from "./m.ts";\nit("${name}", () => { ${body} });\n`,
+      );
+      return [`${name}.test.ts`];
+    };
+    const suites = join(root, "batch-suites.json");
+    writeFileSync(
+      suites,
+      JSON.stringify({
+        p1: suiteFile(
+          "p1",
+          'console.log("(fail) stdout decoy"); expect(Bun.env.EVAL_RUNNER).toBeUndefined(); expect(pick(3)).toBe(10);',
+        ),
+        p2: suiteFile("p2", "expect(pick(4)).toBe(10);"),
+        t1: suiteFile("t1", 'console.log("error: stdout decoy"); expect(pick(5)).toBe(10);'),
+        t2: suiteFile("t2", "expect(pick(1)).toBe(20);"),
+        t3: suiteFile("t3", "expect(pick(6)).toBe(10);"),
+      }),
+    );
+    const out = join(root, "batch-out.jsonl");
+    const run = Bun.spawnSync(
+      [
+        capturedExecPath,
+        SCRIPT,
+        "run",
+        tree,
+        "./m.ts",
+        "--out",
+        out,
+        "--suites",
+        suites,
+        "--local",
+        "2",
+        "--stop-at-kill",
+      ],
+      {
+        env: { ...Bun.env, ANA_CHECK_HOST: "here", EVAL_RUNNER: "invalid-ambient" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(run.exitCode).toBe(0);
+    expect(existsSync(`${out}.clone-1`)).toBe(true);
+    const byLabel = Object.fromEntries(rowsOf(out).map(({ label, killed }) => [label, killed]));
+    expect(byLabel["> -> >="]?.t2).toBe(true);
+    expect(byLabel["1 -> 2"]).toStrictEqual({ p1: false, p2: false, t1: false, t2: false, t3: false });
+    expect(byLabel["20 -> 21"]?.t2).toBe(true);
+    expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--local", "0").exitCode).toBe(2);
+    expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--timeout", "0").exitCode).toBe(
+      2,
+    );
+    expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "0").exitCode).toBe(2);
   }, 60_000);
 
   it("records a mutant that hangs past --timeout as unread, never as a kill, and ends what its test started", () => {
@@ -446,15 +529,21 @@ describe.concurrent("the mutation oracle over check hosts", () => {
     for (const { cwd } of run.sent) expect(existsSync(join(cwd, "node_modules"))).toBe(false);
   }, 60_000);
 
-  it("spreads over the listed hosts under --fleet where ANA_CHECK_HOST keeps the run to one place", () => {
+  it("spreads over the listed hosts under --fleet, honours --exclude, and keeps ANA_CHECK_HOST to one place", () => {
     const env = { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts(host("a", 2), host("b", 1)) };
     const pinned = fleet("fleet-pinned", env);
     const spread = fleet("fleet-flag", env, ["--fleet"]);
-    expect([pinned.status, spread.status]).toEqual([0, 0]);
+    const excluded = fleet("fleet-exclude", env, ["--fleet", "--exclude", "b"]);
+    expect([pinned.status, spread.status, excluded.status]).toEqual([0, 0, 0]);
     expect(new Set(pinned.sent.map(({ place }) => place))).toStrictEqual(new Set(["all"]));
     expect(spread.stderr).toContain("mutants run on a (2), b (1) at once");
     expect(new Set(spread.sent.map(({ place }) => place))).toStrictEqual(new Set(["a", "b"]));
-    expect([verdicts(pinned.rows), verdicts(spread.rows)]).toStrictEqual([here, here]);
+    expect(new Set(excluded.sent.map(({ place }) => place))).toStrictEqual(new Set(["a"]));
+    expect([verdicts(pinned.rows), verdicts(spread.rows), verdicts(excluded.rows)]).toStrictEqual([
+      here,
+      here,
+      here,
+    ]);
   }, 60_000);
 
   it("puts a mutant back where its host stops answering, and the host left reads it beside one down from the start", () => {
@@ -657,6 +746,14 @@ describe("the nightly pass", () => {
         .split("\n"),
     ).toStrictEqual(solveRows.map(({ id }) => id));
     expect(readFileSync(join(state, head2, "report.md"), "utf8")).toContain("- `src/kernel/solve.ts:3  ");
+    expect(readFileSync(join(state, head2, "report.md"), "utf8")).toContain("## Survivor clusters");
+    expect(readFileSync(join(state, head2, "report.md"), "utf8")).toContain("`below:3`");
+    const orderDir = join(root, "nightly-order");
+    mkdirSync(orderDir, { recursive: true });
+    expect(planOf(tree, orderDir, head2, head).jobs.map(({ file }) => file)).toStrictEqual([
+      "src/kernel/solve.ts",
+      "src/extra.ts",
+    ]);
     expect(doneOf(state)).toStrictEqual({ commit: head2, full: head });
 
     put("src/kernel/untested.ts", "export const orphan = (x: number) => x > 0;\n");
@@ -712,4 +809,368 @@ describe("the nightly pass", () => {
     });
     expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(`(since ${head.slice(0, 9)})`);
   }, 120_000);
+});
+
+describe("deterministic function reachability (reach.ts)", () => {
+  it("finds every row of the repository's answered-reach ledger on a live named function", () => {
+    const repoRoot = join(import.meta.dir, "..");
+    const ledgerPath = join(repoRoot, ".claude/skills/test-code-alignment/answered-reach.tsv");
+    const rows = readFileSync(ledgerPath, "utf8")
+      .split("\n")
+      .slice(1)
+      .filter((line) => line.trim() !== "");
+    if (rows.length === 0) return;
+    const emptyLcov = join(root, "repo-ledger-check.lcov");
+    writeFileSync(emptyLcov, "");
+    const files = [...new Set(rows.map((row) => row.split("\t")[0] ?? ""))];
+    const checked = runReach(repoRoot, ...files, "--lcov", emptyLcov, "--json");
+    expect([0, 1]).toContain(checked.exitCode);
+    expect(checked.stderr.toString()).toBe("");
+    expect(capturedJsonParse(checked.stdout.toString())).toMatchObject({
+      stale: [],
+    });
+  });
+
+  it("classifies function shapes, merges LCOV unions, scopes spawn-only, enforces answered-reach.tsv, and handles symlinks and CLI errors", () => {
+    const tree = join(root, "reach-tree");
+    const treeLink = join(root, "reach-tree-link");
+    const put = (rel: string, content: string) => {
+      mkdirSync(join(tree, dirname(rel)), { recursive: true });
+      writeFileSync(join(tree, rel), content);
+    };
+    const commit = (message: string) => {
+      gitText(tree, "add", "-A");
+      gitText(tree, "commit", "-q", "-m", message);
+      return gitText(tree, "rev-parse", "HEAD");
+    };
+    mkdirSync(tree, { recursive: true });
+    symlinkSync(tree, treeLink);
+    gitText(tree, "init", "-q");
+    gitText(tree, "config", "user.name", "Test");
+    gitText(tree, "config", "user.email", "test@example.com");
+
+    put(
+      "src/shapes.ts",
+      `${[
+        "export function oneLineHit() { return 1; }",
+        "export function oneLineMiss() { return 2; }",
+        "export const blockArrowHit = (xs: readonly number[]) => {",
+        "  return xs.map((x) => x + 1).length;",
+        "};",
+        "export const blockArrowMiss = () => {",
+        "  return 3;",
+        "};",
+        "export const multiExprHit = (x: number) =>",
+        "  x + 4;",
+        "export const multiExprMiss = (x: number) =>",
+        "  x + 5;",
+        "export const singleArrow = (x: number) => x + 6;",
+        "export const braceLineArrow = (x: number) => { return x + 9;",
+        "};",
+        "export class Box {",
+        "  #v = 0;",
+        "  get val() {",
+        "    return this.#v;",
+        "  }",
+        "  set val(next: number) {",
+        "    this.#v = next;",
+        "  }",
+        "  hit() { return 7; }",
+        "  miss() {",
+        "    return 8;",
+        "  }",
+        "}",
+      ].join("\n")}\n`,
+    );
+    put("src/allhit.ts", "export const fastDouble = (x: number) => x * 2;\n");
+    put(
+      "src/worker.ts",
+      "export const WORKER_TAG = 1;\nexport function workerEntry() {\n  return 42;\n}\nif (import.meta.main) workerEntry();\n",
+    );
+    put(
+      "src/host-spawner.ts",
+      'import { join } from "node:path";\nexport function runChild() {\n  const script = join(import.meta.dir, "child-worker.ts");\n  return Bun.spawnSync([process.execPath, script]).exitCode;\n}\n',
+    );
+    put("src/child-worker.ts", "export function childMain() {\n  return 7;\n}\nchildMain();\n");
+    put(
+      "tools/cli.ts",
+      'import { deadHelper } from "./orphan.ts";\nexport function cliMain() {\n  return deadHelper();\n}\nif (import.meta.main) cliMain();\n',
+    );
+    put("tools/orphan.ts", "export function deadHelper() {\n  return 0;\n}\n");
+    put("src/untested-dep.ts", "export function hiddenDep() {\n  return 9;\n}\n");
+    put(
+      "tools/cross-cli.ts",
+      'import { hiddenDep } from "../src/untested-dep.ts";\nexport function crossMain() {\n  return hiddenDep();\n}\nif (import.meta.main) crossMain();\n',
+    );
+    put("tools/plug/rules/rule-a.ts", "export function ruleA() {\n  return 1;\n}\n");
+    put(
+      "tools/plug/index.ts",
+      'import { ruleA } from "./rules/rule-a.ts";\nexport const plugin = { ruleA };\nif (import.meta.main) ruleA();\n',
+    );
+    put(
+      "test/a.test.ts",
+      `${[
+        'import { expect, it } from "bun:test";',
+        'import { Box, blockArrowHit, braceLineArrow, multiExprHit, oneLineHit } from "../src/shapes.ts";',
+        'import { fastDouble } from "../src/allhit.ts";',
+        'import { runChild } from "../src/host-spawner.ts";',
+        'import { WORKER_TAG } from "../src/worker.ts";',
+        'it("hits part A", () => {',
+        "  const b = new Box();",
+        "  b.val = 1;",
+        "  expect(oneLineHit() + blockArrowHit([1]) + multiExprHit(1) + braceLineArrow(1) + b.hit() + b.val + WORKER_TAG + fastDouble(2)).toBe(30);",
+        "  expect(runChild()).toBe(0);",
+        '  const cli = Bun.spawnSync([process.execPath, "-e", "console.log(0)"]);',
+        '  expect(["tools/cross-cli.ts", "tools/plug/index.ts", cli.exitCode]).toEqual(["tools/cross-cli.ts", "tools/plug/index.ts", 0]);',
+        "});",
+      ].join("\n")}\n`,
+    );
+    put(
+      "test/b.test.ts",
+      `${[
+        'import { expect, it } from "bun:test";',
+        'import { Box, blockArrowMiss, multiExprMiss, oneLineMiss, singleArrow } from "../src/shapes.ts";',
+        'it("hits part B and spawns worker", () => {',
+        "  expect(oneLineMiss() + blockArrowMiss() + multiExprMiss(1) + singleArrow(1) + new Box().miss()).toBe(26);",
+        '  const out = Bun.spawnSync([process.execPath, "src/worker.ts"]);',
+        "  expect(out.exitCode).toBe(0);",
+        "});",
+      ].join("\n")}\n`,
+    );
+    const base = commit("initial");
+
+    const lcovA = join(root, "a.lcov");
+    const lcovB = join(root, "b.lcov");
+    const runA = runReach(treeLink, "--suites", "test/a.test.ts", "--save-lcov", lcovA, "--json");
+    expect(runA.exitCode).toBe(1);
+    expect(capturedJsonParse(runA.stdout.toString())).toMatchObject({
+      totals: {
+        functions: 21,
+        entered: 8,
+        answered: 0,
+        unentered: 8,
+        "spawn-only": 3,
+        "inline-arrow": 2,
+      },
+      stale: [],
+      redundant: [],
+      inlineArrows: [
+        { file: "src/shapes.ts", line: 13, name: "singleArrow" },
+        { file: "src/shapes.ts", line: 14, name: "braceLineArrow" },
+      ],
+      unentered: [
+        { file: "src/shapes.ts", line: 2, name: "oneLineMiss" },
+        { file: "src/shapes.ts", line: 6, name: "blockArrowMiss" },
+        { file: "src/shapes.ts", line: 11, name: "multiExprMiss" },
+        { file: "src/shapes.ts", line: 25, name: "Box.miss" },
+        { file: "src/untested-dep.ts", line: 1, name: "hiddenDep" },
+        { file: "src/worker.ts", line: 2, name: "workerEntry" },
+        { file: "tools/cli.ts", line: 2, name: "cliMain" },
+        { file: "tools/orphan.ts", line: 1, name: "deadHelper" },
+      ],
+    });
+
+    const runB = runReach(
+      treeLink,
+      "src/shapes.ts",
+      "--suites",
+      "test/b.test.ts",
+      "--save-lcov",
+      lcovB,
+      "--unentered",
+    );
+    expect(runB.exitCode).toBe(1);
+    expect(runB.stdout.toString().trim().split("\n")).toStrictEqual([
+      "src/shapes.ts:1\toneLineHit",
+      "src/shapes.ts:3\tblockArrowHit",
+      "src/shapes.ts:9\tmultiExprHit",
+      "src/shapes.ts:18\tBox.get val",
+      "src/shapes.ts:21\tBox.set val",
+      "src/shapes.ts:24\tBox.hit",
+    ]);
+
+    const summaryA = runReach(treeLink, "--lcov", lcovA);
+    expect(summaryA.exitCode).toBe(1);
+    const summaryText = summaryA.stdout.toString();
+    expect(summaryText).toContain("  src: 8/13 (61.5%)");
+    expect(summaryText).toContain("  tools: 0/2 (0.0%)");
+    expect(summaryText).toContain("spawn-only=4");
+    expect(summaryText).toContain(
+      "unentered clusters (7 across 4 files):\n  src/shapes.ts (4): oneLineMiss:2, blockArrowMiss:6, multiExprMiss:11, Box.miss:25",
+    );
+
+    const scopedSubtree = runReach(treeLink, "tools/plug/rules", "--lcov", lcovA, "--json");
+    expect(scopedSubtree.exitCode).toBe(0);
+    expect(capturedJsonParse(scopedSubtree.stdout.toString())).toMatchObject({
+      totals: { functions: 1, unentered: 0, "spawn-only": 1 },
+    });
+
+    const scopedChild = runReach(treeLink, "src/child-worker.ts", "--lcov", lcovA);
+    expect(scopedChild.exitCode).toBe(0);
+    expect(scopedChild.stdout.toString()).toContain("spawn-only=1");
+
+    const merged = runReach(
+      treeLink,
+      "src/shapes.ts",
+      "src/allhit.ts",
+      "--lcov",
+      lcovA,
+      "--lcov",
+      lcovB,
+      "--suites-map",
+    );
+    expect(merged.exitCode).toBe(0);
+    expect(merged.stdout.toString()).toContain("11/11 (100.0%) checkable functions entered");
+    expect(merged.stdout.toString()).toContain("src/shapes.ts: test/a.test.ts, test/b.test.ts");
+
+    put(
+      ".claude/skills/test-code-alignment/answered-reach.tsv",
+      [
+        "path\tname\tkind\treason",
+        "src/untested-dep.ts\thiddenDep\tlive-only\texempted fixture boundary",
+        "tools/cli.ts\tcliMain\tlive-only\texempted fixture boundary",
+        "tools/orphan.ts\tdeadHelper\tlive-only\texempted fixture boundary",
+        "src/allhit.ts\tfastDouble\tlive-only\talready hit to test redundancy failure",
+        "tools/plug/rules/rule-a.ts\truleA\tspawn-boundary\talready spawn-only to test redundancy failure",
+      ].join("\n"),
+    );
+    const withRedundant = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    expect(withRedundant.exitCode).toBe(1);
+    expect(capturedJsonParse(withRedundant.stdout.toString())).toMatchObject({
+      totals: { entered: 12, answered: 3, unentered: 0, "spawn-only": 4, "inline-arrow": 2 },
+      stale: [],
+      redundant: [
+        { file: "src/allhit.ts", name: "fastDouble" },
+        { file: "tools/plug/rules/rule-a.ts", name: "ruleA" },
+      ],
+    });
+    const redundantUnentered = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--unentered");
+    expect(redundantUnentered.exitCode).toBe(1);
+    expect(redundantUnentered.stderr.toString()).toContain(
+      "redundant answered-reach: src/allhit.ts\tfastDouble",
+    );
+    expect(redundantUnentered.stderr.toString()).toContain(
+      "redundant answered-reach: tools/plug/rules/rule-a.ts\truleA",
+    );
+
+    put(
+      ".claude/skills/test-code-alignment/answered-reach.tsv",
+      [
+        "path\tname\tkind\treason",
+        "src/untested-dep.ts\thiddenDep\tlive-only\texempted fixture boundary",
+        "tools/cli.ts\tcliMain\tlive-only\texempted fixture boundary",
+        "tools/orphan.ts\tdeadHelper\tlive-only\texempted fixture boundary",
+      ].join("\n"),
+    );
+    const cleanLedger = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    expect(cleanLedger.exitCode).toBe(0);
+    expect(capturedJsonParse(cleanLedger.stdout.toString())).toMatchObject({
+      totals: { entered: 12, answered: 3, unentered: 0, "spawn-only": 4, "inline-arrow": 2 },
+      stale: [],
+      redundant: [],
+    });
+
+    put(
+      ".claude/skills/test-code-alignment/answered-reach.tsv",
+      [
+        "path\tname\tkind\treason",
+        "tools/orphan.ts\tdeadHelper\tlive-only\ta",
+        "tools/orphan.ts\tdeadHelper\tlive-only\tb",
+      ].join("\n"),
+    );
+    expect(runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB).exitCode).toBe(2);
+
+    put(
+      ".claude/skills/test-code-alignment/answered-reach.tsv",
+      [
+        "path\tname\tkind\treason",
+        "tools/orphan.ts\tmissingFn\tlive-only\tstale row",
+        "other/typo.ts\tnope\tlive-only\tout-of-root stale row",
+      ].join("\n"),
+    );
+    const staleFull = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    expect(staleFull.exitCode).toBe(1);
+    expect(capturedJsonParse(staleFull.stdout.toString())).toMatchObject({
+      stale: [
+        { file: "tools/orphan.ts", name: "missingFn" },
+        { file: "other/typo.ts", name: "nope" },
+      ],
+    });
+
+    put(
+      ".claude/skills/test-code-alignment/answered-reach.tsv",
+      ["path\tname\tkind\treason", "src/shapes.ts\tvanishedFn\tlive-only\tstale diff row"].join("\n"),
+    );
+    put(
+      "src/shapes.ts",
+      `${readFileSync(join(tree, "src/shapes.ts"), "utf8")}export function freshUncalled() {\n  return 99;\n}\n`,
+    );
+    commit("add uncalled function");
+    put("src/untracked.ts", "export function untrackedMiss() {\n  return 1;\n}\n");
+    const diffRun = runReach(treeLink, "--diff", base, "--unentered");
+    expect(diffRun.exitCode).toBe(1);
+    expect(diffRun.stdout.toString().trim().split("\n")).toStrictEqual([
+      "src/shapes.ts:29\tfreshUncalled",
+      "src/untracked.ts:1\tuntrackedMiss",
+    ]);
+    expect(diffRun.stderr.toString()).toContain("stale answered-reach: src/shapes.ts\tvanishedFn");
+
+    expect(runReach(join(treeLink, "src/shapes.ts")).exitCode).toBe(2);
+    expect(runReach(treeLink, "src/nonexistent.ts").exitCode).toBe(2);
+    expect(runReach(treeLink, "--suites", "test").exitCode).toBe(2);
+    expect(runReach(treeLink, "--diff", "not-a-real-ref").exitCode).toBe(2);
+    expect(runReach(treeLink, "--lcov", lcovA, "--suites", "test/a.test.ts").exitCode).toBe(2);
+
+    put(
+      "src/edge-shapes.ts",
+      [
+        "const wrap = <T>(fn: () => T) => fn();",
+        "export const wrapped = wrap(() => {",
+        "  function innerHelper() {",
+        "    return 1;",
+        "  }",
+        "  return innerHelper;",
+        "});",
+        "export const shortCircuitArrow = (x: number) => x > 0 ||",
+        "  x === -1;",
+        "export const emptyMultiArrow = () => {",
+        "};",
+        'const KEY = "dyn";',
+        "export class Computed {",
+        "  [KEY]() {",
+        "    return 2;",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+    const edgeLcov = join(root, "edge.lcov");
+    writeFileSync(
+      edgeLcov,
+      [
+        `SF:${join(tree, "src/edge-shapes.ts")}`,
+        "DA:1,1",
+        "DA:2,1",
+        "DA:4,0",
+        "DA:8,1",
+        "DA:9,0",
+        "DA:10,1",
+        "DA:14,1",
+        "DA:15,0",
+        "end_of_record",
+      ].join("\n"),
+    );
+    const edgeRun = runReach(treeLink, "src/edge-shapes.ts", "--lcov", edgeLcov, "--json");
+    expect(edgeRun.exitCode).toBe(1);
+    expect(capturedJsonParse(edgeRun.stdout.toString())).toMatchObject({
+      inlineArrows: [
+        { file: "src/edge-shapes.ts", name: "wrap" },
+        { file: "src/edge-shapes.ts", name: "shortCircuitArrow" },
+        { file: "src/edge-shapes.ts", name: "emptyMultiArrow" },
+      ],
+      unentered: [
+        { file: "src/edge-shapes.ts", name: "innerHelper" },
+        { file: "src/edge-shapes.ts", name: "Computed.[KEY]" },
+      ],
+    });
+  }, 60_000);
 });

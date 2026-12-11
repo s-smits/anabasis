@@ -12,7 +12,7 @@ export type EnvValues = Record<string, string>;
 
 export type OptionalEnvValues = Record<string, string | undefined>;
 
-export interface WallSupport {
+export interface SandboxSupport {
   ok: boolean;
   reason: string | null;
   mechanismPath: string;

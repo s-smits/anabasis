@@ -7,7 +7,7 @@ import type { Ruling } from "../audit/auditor.ts";
 import {
   compared,
   coverageOf,
-  DEFECT,
+  CHECK_DEFECT,
   type Fixed,
   fixedIn,
   passesIn,
@@ -75,7 +75,7 @@ export function settleReading(
   const unpassed = [...passes.keys()].find((solve) => !valid.has(solve));
   if (unpassed !== undefined) throw new Error(`${unpassed} is no answer that passed in comparison ${id}`);
   const versionOf = new Map(ranUnder(before).map((solve) => [solve.id, solve.under.task] as const));
-  const defects = [...labels].flatMap(([solve, label]) => (label === DEFECT ? [solve] : []));
+  const defects = [...labels].flatMap(([solve, label]) => (label === CHECK_DEFECT ? [solve] : []));
   const reason = "a person labelled the rejection a check defect";
   const disputed = defects.flatMap((solve) => {
     const version = versionOf.get(solve) ?? "";

@@ -612,6 +612,26 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(cc?.targetVerdict).toContain(
       "regressed vs best (cc-old, gap -40 > 27) within baseStarter band 28.3–81.7",
     );
+
+    const belowMin = domainReadinessOf({
+      campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events: syntheticLog([]),
+      repo: root,
+      benches: [{ name: "jobbench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(analyzeRegressions(belowMin, syntheticLog([]), campaignDir).status).toBe("below-min-promo");
+
+    const noBench = domainReadinessOf({
+      campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events,
+      repo: root,
+      benches: [],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(analyzeRegressions(noBench, events, campaignDir).status).toBe("no-bench");
   });
 
   it("blocks primary bun run wri steps in lane-guard while permitting check, regressions, and 2-digit custom reports", () => {

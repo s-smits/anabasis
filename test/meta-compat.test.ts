@@ -9,7 +9,7 @@ import type { JsonValue } from "../src/meta/json-shape.ts";
 import { hashJsonValue, sameJsonValue, stableJson } from "../src/meta/stable-json.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
 import { hasText, textOr } from "../src/meta/text.ts";
-import { runCaptured } from "../src/meta/subprocess.ts";
+import { interruptAndReapProcessGroup, killProcessGroup, runCaptured } from "../src/meta/subprocess.ts";
 import { isObject } from "../src/meta/json-shape.ts";
 
 describe("path containment", () => {
@@ -258,4 +258,25 @@ describe("runCaptured's process group", () => {
       cases.map(({ signal, ownTerm }) => ({ ended: ownTerm ? 7 : signal, left: [], seen: 9 })),
     );
   }, 20_000);
+
+  it("killProcessGroup and interruptAndReapProcessGroup tear down detached process groups safely", async () => {
+    const child = capturedSpawn(["/bin/sleep", "30"], { ...quiet, detached: true });
+    try {
+      expect(processAnswers(child.pid)).toBe(true);
+      killProcessGroup(child, "SIGKILL");
+      await child.exited;
+      expect(await gone([child.pid])).toEqual([]);
+      expect(() => killProcessGroup(child, "SIGKILL")).not.toThrow();
+    } finally {
+      killProcessGroup(child, "SIGKILL");
+    }
+
+    const child2 = capturedSpawn(["/bin/sleep", "30"], { ...quiet, detached: true });
+    try {
+      expect(await interruptAndReapProcessGroup(child2, 200)).toBe(true);
+      expect(await gone([child2.pid])).toEqual([]);
+    } finally {
+      killProcessGroup(child2, "SIGKILL");
+    }
+  });
 });

@@ -11,7 +11,7 @@ import { type ControlFile, DELIVERABLES } from "../kernel/answer-files.ts";
 import { GAP_FLOOR } from "../kernel/compare.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { REACH } from "./difficulty.ts";
-import { budgetLine, FAIR, type SolveBudget, TASK, UNHELD } from "./prompt.ts";
+import { budgetLine, FAIR, type SolveBudget, TASK, ISOLATION_RULE } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
@@ -232,7 +232,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Put workspace files and datasets under \`public_input.files\` as an array of \`{ path, text | base64 | entries }\` (using \`{"from_file": "<relative path>"}\` to load files from your home) so the host seeds them in \`./\` and strips their bodies from Turn 1.
 - For deliverable domains (\`.xlsx\`, \`.docx\`, \`.pdf\`, \`.ipynb\`, \`.sqlite\`, \`.png\`), keep \`answer.json\` minimal (delivered paths or primary keys, never campaign-only registries) and vary workspace formats across tasks.
 - The host enforces \`answer_format\` JSON Schema before checks run. Reserve binary \`checks\` strictly for machine-readable outputs (canonical CSV/TSV/SQLite/JSON/data-only sheets), domain invariants (conservation/physical laws, denominators, cross-file numeric agreement within display-rounding tolerance), and real file-openability with non-empty extracted content. Leave layout, presentation formatting, narrative clarity, and source traceability to \`conventions\` and a \`judge\` criterion on reopened extracts. Execute solver-authored scripts inside \`checks\` only when the operator prompt explicitly defines a runnable-code domain. Any numeric/size bound in \`answer_format\` is a public rule and belongs in \`scope\`.
-- Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults or recipes). Honour every computable requirement in the operator's prompt at full strength. ${UNHELD} ${FAIR}`,
+- Cite authoritative standards without restating their procedures or tables. Draft a broad \`scope\` covering every regime (never listing planted faults or recipes). Honour every computable requirement in the operator's prompt at full strength. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for natural scalar objectives). Ties leave the test.
 - Keep binary validity \`checks\` focused on structural, domain-invariant, and cross-file correctness (avoiding tight point-estimate cutoffs that saturate smooth accuracy items at \`1.0\`). Put graded accuracy, method fidelity, and diagnostic completeness in smooth \`[0, 1]\` \`code\` rubric items—never 0/1 cliffs in \`scores\`.

@@ -34,7 +34,7 @@ import { TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { taskHistory, measured } from "./record.ts";
 import { reviewsOf } from "./reviews.ts";
-import { fromHome, type Walls } from "./shell.ts";
+import { fromHome, type ExaminerRuntime } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
@@ -271,7 +271,7 @@ function retireTool(desk: Desk): AgentTool {
   return tool({
     name: "retire_tasks",
     description:
-      "Retire held-out tasks that are broken, carry wide reference A/A noise, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room up to a full batch via propose_tasks.",
+      "Retire held-out tasks that are broken, show wide reference replicate variance, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room up to a full batch via propose_tasks.",
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1 }), {
         minItems: 1,
@@ -283,9 +283,9 @@ function retireTool(desk: Desk): AgentTool {
       const events = read(desk.request.log, CALL_KINDS);
       const sets = taskSets(events);
       const promotedAt = activePromotionAt(events);
-      const proposedAt = new Map(
-        eventsOf(events, "task.proposed").flatMap(({ index, event: { data } }) =>
-          isString(data.version) ? [[data.version, index] as const] : [],
+      const sameEpoch = new Set(
+        eventsOf(promotedAt === null ? events : events.slice(promotedAt), "task.proposed").flatMap(
+          ({ event: { data } }) => (isString(data.version) ? [data.version] : []),
         ),
       );
       const running = comparisonsOf(events).filter(({ report }) => report === null);
@@ -316,11 +316,7 @@ function retireTool(desk: Desk): AgentTool {
             desk.request.limits.puts,
             Math.max(desk.request.wanted, EXAMINE_BATCH),
           );
-          if (
-            !own &&
-            (proposedAt.get(version) ?? -1) > promotedAt &&
-            desk.request.wanted + desk.replaced < replacementCap
-          ) {
+          if (!own && sameEpoch.has(version) && desk.request.wanted + desk.replaced < replacementCap) {
             desk.replaced += 1;
           }
           retired.push(taskId);
@@ -446,7 +442,7 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
 
 export function writing(
   request: Terms,
-  walls: Pick<Walls, "pinned"> | undefined,
+  runtime: Pick<ExaminerRuntime, "pinned"> | undefined,
   { stop = new AbortController().signal, within = (work) => work(), home }: Lent = {},
 ) {
   const { verify } = request;
@@ -522,7 +518,7 @@ export function writing(
         },
         checks: asked.checks.map(({ id }) => id),
         examples: asked.tasks.map(({ taskId }) => taskId),
-        engines: (walls?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
+        engines: (runtime?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
       };
     },
     tools: [proposeTool(desk), retireTool(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],

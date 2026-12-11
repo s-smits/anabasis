@@ -16,14 +16,14 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { hasText, plural } from "../meta/text.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
-import { walledEnv } from "../tools/env.ts";
+import { sandboxedEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
-import { examinerShell, inExaminerSandbox, type Wall, type Walls } from "./shell.ts";
+import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
 import { writing } from "./write.ts";
 
 type Clock = ReturnType<typeof sessionClock>;
 
-interface Sitting {
+interface SessionBase {
   readonly id: string;
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
@@ -44,10 +44,10 @@ export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
 
 type Rest = (ended: "finished" | "supplied") => Promise<string | null>;
 
-type DraftTerms = { readonly mode: "draft" } & Omit<Parameters<typeof drafting>[0], keyof Sitting>;
-type WriteTerms = { readonly mode: "write" } & Omit<Parameters<typeof writing>[0], keyof Sitting>;
+type DraftTerms = { readonly mode: "draft" } & Omit<Parameters<typeof drafting>[0], keyof SessionBase>;
+type WriteTerms = { readonly mode: "write" } & Omit<Parameters<typeof writing>[0], keyof SessionBase>;
 
-export type ExamRequest = Sitting & (DraftTerms | WriteTerms);
+export type ExamRequest = SessionBase & (DraftTerms | WriteTerms);
 
 export interface Examined {
   readonly ended: (typeof ENDINGS)[number] | "stopped";
@@ -58,7 +58,7 @@ export interface Examined {
 
 export type Session<M extends ExamRequest["mode"]> = (
   request: Extract<ExamRequest, { readonly mode: M }>,
-  wall?: Wall,
+  sandbox?: ExaminerSandbox,
 ) => Promise<Examined>;
 
 interface Mode {
@@ -78,7 +78,7 @@ interface Mode {
   readonly ask?: (next: Ask) => string;
 }
 
-interface Said {
+interface FinishReport {
   note: string | null;
   environmentNotes?: readonly string[];
 }
@@ -106,7 +106,7 @@ function guardAsk(each: AgentTool, stopped: () => string | null, onDone?: () => 
 
 function finishTool(
   mode: Mode,
-  said: Said,
+  finish: FinishReport,
   queueRest: (ended: "finished" | "supplied") => boolean,
 ): AgentTool {
   return tool({
@@ -117,9 +117,9 @@ function finishTool(
       environment_notes: ENVIRONMENT_NOTES,
     }),
     execute: async (args) => {
-      said.note = boundText(args.note, 700).shown;
+      finish.note = boundText(args.note, 700).shown;
       const notes = environmentNotesOf(args.environment_notes);
-      if (notes !== undefined) said.environmentNotes = notes;
+      if (notes !== undefined) finish.environmentNotes = notes;
       const reason = mode.supplied?.() === true ? "supplied" : "finished";
       const resting = mode.result().held.length > 0 && queueRest(reason);
       return resting ? text("Finished.") : ending(text("Finished."));
@@ -128,13 +128,13 @@ function finishTool(
 }
 
 async function examining(
-  request: Sitting,
+  request: SessionBase,
   modeOf: (stop: AbortSignal, within: Clock["within"]) => Mode,
-  walls: Walls | undefined,
+  runtime: ExaminerRuntime | undefined,
 ): Promise<Examined> {
-  let began = walls?.began ?? performance.now();
+  let began = runtime?.began ?? performance.now();
   const spent = new AbortController();
-  let current: Sitting = request;
+  let current: SessionBase = request;
   let [from, billed] = [0, 0];
   let reported: number | null = 0;
   const ownReported = (total: number | null) => {
@@ -164,17 +164,17 @@ async function examining(
     if (kill?.aborted === true) cancel();
   };
   watchKill(request.kill);
-  const env = walls === undefined ? undefined : walledEnv(walls.shell);
+  const env = runtime === undefined ? undefined : sandboxedEnv(runtime.shell);
   try {
     const stops = [timed.signal, spent.signal, caller.signal];
-    const said: Said = { note: null };
+    const finish: FinishReport = { note: null };
     const turns: AssistantMessage[] = [];
     const closeAsk = (ended: Examined["ended"], spend: JsonObject): Examined => {
       append(log, `${mode.kind}.finished`, {
         session: current.id,
         ended,
-        note: said.note,
-        ...keyIfDefined("environmentNotes", said.environmentNotes),
+        note: finish.note,
+        ...keyIfDefined("environmentNotes", finish.environmentNotes),
         ...mode.counted(),
         ...spend,
         seconds: (performance.now() - began) / 1000,
@@ -206,7 +206,7 @@ async function examining(
         billed: dollars,
         reportedCost: ownReported(now?.reportedCost ?? null),
       });
-      walls?.keep(current.id);
+      runtime?.keep(current.id);
       const closed = AbortSignal.any([spent.signal, caller.signal]);
       const next = await Promise.race([
         request.rest(result),
@@ -221,8 +221,8 @@ async function examining(
       [current, from, began] = [next, turns.length, performance.now()];
       compacted = false;
       watchKill(next.kill);
-      said.note = null;
-      delete said.environmentNotes;
+      finish.note = null;
+      delete finish.environmentNotes;
       clock = clocked();
       const woken = asking(next);
       start();
@@ -230,8 +230,8 @@ async function examining(
       return woken;
     };
     const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action));
-    if (walls !== undefined && mode.kind === "draft") {
-      replaceFile(join(walls.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
+    if (runtime !== undefined && mode.kind === "draft") {
+      replaceFile(join(runtime.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
     }
     start();
     request.opened?.();
@@ -246,7 +246,7 @@ async function examining(
       compacted = false;
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
-    const shell = await examinerShell(walls?.shell, mode.enters);
+    const shell = await examinerShell(runtime?.shell, mode.enters);
     const canRest = () => !drifted && request.rest !== undefined && mode.ask !== undefined;
     const queueRest = (ended: "finished" | "supplied") => {
       if (!canRest()) return false;
@@ -265,13 +265,13 @@ async function examining(
     };
     const tools = [
       ...[...mode.tools, ...shell].map((each) => guardAsk(endingWith(each, used), stopReason, onDone)),
-      guardAsk(finishTool(mode, said, queueRest), stopReason),
+      guardAsk(finishTool(mode, finish, queueRest), stopReason),
     ];
     let running = 0;
-    const sat = await runAgent({
+    const run = await runAgent({
       models: request.models,
-      ...keyIfDefined("home", walls === undefined ? undefined : join(walls.shell.dirs.host, "model")),
-      ...keyIfDefined("cwd", walls?.shell.dirs.home),
+      ...keyIfDefined("home", runtime === undefined ? undefined : join(runtime.shell.dirs.host, "model")),
+      ...keyIfDefined("cwd", runtime?.shell.dirs.home),
       id: request.id,
       model,
       effort: request.effort,
@@ -285,7 +285,7 @@ async function examining(
       },
       turns,
       over: () => {
-        if (rested !== null || said.note !== null) return true;
+        if (rested !== null || finish.note !== null) return true;
         if (mode.done() === "supplied" && canRest()) return false;
         return mode.done() !== null || turns.length - from >= current.limits.turns;
       },
@@ -296,7 +296,7 @@ async function examining(
         return await rest(reason);
       },
       next: async () => {
-        if (rested !== null || said.note !== null) return null;
+        if (rested !== null || finish.note !== null) return null;
         if (mode.done() === "supplied") return canRest() ? await rest("supplied") : null;
         if (mode.done() !== null || turns.length - from >= current.limits.turns) return null;
         return mode.supplied?.() === true
@@ -327,21 +327,21 @@ async function examining(
     });
     if (rested !== null) return rested;
     const by = {
-      [mode.done() ?? (said.note !== null && mode.supplied?.() === true ? "supplied" : "none")]: true,
-      finished: said.note !== null && mode.supplied?.() !== true,
+      [mode.done() ?? (finish.note !== null && mode.supplied?.() === true ? "supplied" : "none")]: true,
+      finished: finish.note !== null && mode.supplied?.() !== true,
       killed: caller.signal.aborted,
       wall: clock.signal.aborted,
-      crashed: sat.crash !== null,
+      crashed: run.crash !== null,
       turns: turns.length - from >= current.limits.turns,
     };
     const ended = ENDINGS.find((reason) => by[reason] === true) ?? "stopped";
     return closeAsk(ended, {
-      crash: sat.crash,
+      crash: run.crash,
       ...keyIfDefined("running", ended === "crashed" ? running : undefined),
-      ...sat.spent,
+      ...run.spent,
       turns: turns.length - from,
-      billed: Math.max(0, sat.spent.billed - billed),
-      reportedCost: ownReported(sat.spent.reportedCost),
+      billed: Math.max(0, run.spent.billed - billed),
+      reportedCost: ownReported(run.spent.reportedCost),
     });
   } finally {
     clock.close();
@@ -350,32 +350,32 @@ async function examining(
   }
 }
 
-export async function examine(request: ExamRequest, wall?: Wall): Promise<Examined> {
+export async function examine(request: ExamRequest, sandbox?: ExaminerSandbox): Promise<Examined> {
   if (request.kill?.aborted === true) throw new Error(`session ${request.id} was stopped before it began`);
   if (examinerSessions(read(request.log, TRACE_KINDS)).has(request.id)) {
     throw new Error(`session ${request.id} is in the log already; a session's id names one session`);
   }
-  const seated = async (walls?: Walls) =>
+  const runSession = async (runtime?: ExaminerRuntime) =>
     examining(
       request,
       (stop, within) =>
         request.mode === "draft"
-          ? drafting(request, within, walls?.shell.dirs.home)
-          : writing(request, walls, { stop, within, home: walls?.shell.dirs.home }),
-      walls,
+          ? drafting(request, within, runtime?.shell.dirs.home)
+          : writing(request, runtime, { stop, within, home: runtime?.shell.dirs.home }),
+      runtime,
     );
-  if (wall === undefined) return await seated();
-  const walled = request.mode === "draft" ? { ...wall, engines: undefined } : wall;
-  return await inExaminerSandbox(request, walled, seated);
+  if (sandbox === undefined) return await runSession();
+  const scoped = request.mode === "draft" ? { ...sandbox, engines: undefined } : sandbox;
+  return await inExaminerSandbox(request, scoped, runSession);
 }
 
-export function conversing(sitting: Session<"write">) {
+export function conversing(start: Session<"write">) {
   let live: {
     settle: (examined: Examined) => void;
     wake: ((ask: Ask | null) => void) | null;
     readonly conversed: Promise<Examined>;
   } | null = null;
-  const session: Session<"write"> = async (request, wall) => {
+  const session: Session<"write"> = async (request, sandbox) => {
     const answered = Promise.withResolvers<Examined>();
     if (live?.wake != null) {
       const { wake } = live;
@@ -392,7 +392,7 @@ export function conversing(sitting: Session<"write">) {
     const own: NonNullable<typeof live> = {
       settle: answered.resolve,
       wake: null,
-      conversed: sitting({ ...request, rest }, wall).finally(() => {
+      conversed: start({ ...request, rest }, sandbox).finally(() => {
         own.wake = null;
         if (live === own) live = null;
       }),

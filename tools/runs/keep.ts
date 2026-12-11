@@ -1,7 +1,7 @@
 import type { LogEvent } from "#src/kernel/log.ts";
 import { endedOf } from "#src/kernel/reports.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { askedOf, type Seat, traced } from "#src/kernel/trace.ts";
+import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -54,7 +54,7 @@ interface Hands {
 const LOOK_MS = 60_000;
 const ASK_MS = 10 * 60_000;
 const BARREN = 3;
-const SEAT_ROLE: Readonly<Record<Seat, "builder" | "examiner" | "reviewer" | "solver">> = {
+const SEAT_ROLE: Readonly<Record<TraceRole, "builder" | "examiner" | "reviewer" | "solver">> = {
   build: "builder",
   exam: "examiner",
   draft: "examiner",
@@ -65,7 +65,7 @@ const SEAT_ROLE: Readonly<Record<Seat, "builder" | "examiner" | "reviewer" | "so
 function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: readonly string[]): boolean {
   if (!billsLogin(events, flags)) return false;
   if (/disabled Claude subscription access/u.test(why)) return true;
-  const asked = askedOf(events);
+  const asked = requestedModels(events);
   const models = seatModels(events, flags);
   for (let index = events.length - 2; index >= 0; index -= 1) {
     const event = events[index];

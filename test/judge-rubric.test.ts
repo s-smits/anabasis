@@ -13,7 +13,7 @@ import {
 import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
-  carriedBy,
+  decidedBy,
   informative,
   JUDGE_STEP,
   judgeIn,
@@ -258,12 +258,12 @@ describe("referee.pair extract telemetry", () => {
       if (Math.abs(diff) >= 0.01) {
         expect(needsTieBreak(forward)).toBe(false);
         expect(pf).toBeCloseTo(diff * 1000, 9);
-        expect(carriedBy(forward)).toBe("code");
+        expect(decidedBy(forward)).toBe("code");
       } else {
         expect(needsTieBreak(forward)).toBe(true);
         const expected = Math.abs(v) >= 1 ? Math.sign(v) * TIE_BREAK_STEP * 1000 : 0;
         expect(pf).toBeCloseTo(expected, 9);
-        expect(carriedBy(forward)).toBe(expected === 0 ? null : "judge");
+        expect(decidedBy(forward)).toBe(expected === 0 ? null : "judge");
         expect(informative(forward, "old", new Set(["t-1"]))).toBe(false);
       }
     }
@@ -276,7 +276,7 @@ describe("referee.pair extract telemetry", () => {
     };
     expect(needsTieBreak(multiCodeWin)).toBe(false);
     expect(pointsOf(multiCodeWin).objective).toBeCloseTo(-10, 9);
-    expect(carriedBy(multiCodeWin)).toBe("code");
+    expect(decidedBy(multiCodeWin)).toBe("code");
 
     const multiCodeTie: Paired = {
       task: "t-multi-tie",
@@ -287,7 +287,7 @@ describe("referee.pair extract telemetry", () => {
     };
     expect(needsTieBreak(multiCodeTie)).toBe(true);
     expect(pointsOf(multiCodeTie).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
-    expect(carriedBy(multiCodeTie)).toBe("judge");
+    expect(decidedBy(multiCodeTie)).toBe("judge");
 
     const floatResidueTie: Paired = {
       task: "t-float-tie",

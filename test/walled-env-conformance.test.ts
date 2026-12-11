@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { solveDirs, sandboxBase } from "../src/tools/command.ts";
-import { walledEnv } from "../src/tools/env.ts";
+import { sandboxedEnv } from "../src/tools/env.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 const runner = {
@@ -15,12 +15,12 @@ const runner = {
     (name.startsWith("watch ") ? it.skip : it)(name, test, timeoutMs),
 };
 
-registerEnvConformance(runner, "the walled environment", async (use) => {
+async function withWalledEnv(use: (env: ReturnType<typeof sandboxedEnv>) => Promise<void>): Promise<void> {
   const repoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-conformance-repo-")));
   const dirs = solveDirs(`conformance-${crypto.randomUUID()}`);
   const release = await claimRoot(dirs.root);
   const base = await sandboxBase(dirs, { repoRoot }, "the conformance suite");
-  const env = walledEnv({
+  const env = sandboxedEnv({
     base,
     dirs,
     toolTree: null,
@@ -34,4 +34,16 @@ registerEnvConformance(runner, "the walled environment", async (use) => {
     rmSync(dirs.host, { recursive: true, force: true });
     rmSync(repoRoot, { recursive: true, force: true });
   }
+}
+
+registerEnvConformance(runner, "the walled environment", withWalledEnv);
+
+describe("the walled environment watch refusal", () => {
+  it("refuses watch with not_supported", async () => {
+    await withWalledEnv(async (env) => {
+      const watched = await env.watch([], () => {}, BACKGROUND_CONTEXT);
+      expect(watched.ok).toBe(false);
+      if (!watched.ok) expect(watched.error.code).toBe("not_supported");
+    });
+  });
 });

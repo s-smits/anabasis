@@ -205,12 +205,12 @@ function linkStacks(root: string, landing: Landing, mode: Mode): void {
     starts.unshift(end);
   }
   const bottoms = starts.map((start) => `#${String(pulls[start]?.number)}`);
-  if (starts.length > 1 && mode.kind === "merging") {
-    throw new Refusal(
-      `GitHub's stack holding #${String(top.number)} starts at ${bottoms.at(-1) ?? ""}: land the stacks beneath first.`,
-    );
-  }
   if (starts.length > 1) {
+    if (mode.kind === "merging") {
+      throw new Refusal(
+        `GitHub's stack holding #${String(top.number)} starts at ${bottoms.at(-1) ?? ""}: land the stacks beneath first.`,
+      );
+    }
     say(`GitHub holds ${numbers(pulls)} as native stacks from ${bottoms.join(", ")}; proving them all.`);
   }
   for (const [index, start] of starts.entries()) {

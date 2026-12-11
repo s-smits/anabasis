@@ -121,7 +121,7 @@ export type Verifier = (
   files?: readonly AnswerFile[],
 ) => Promise<Verdict>;
 
-interface Wall {
+interface VerifySandbox {
   readonly tree: VerifierTree;
   readonly program: readonly string[];
   readonly toolMap: Readonly<Record<string, string>>;
@@ -431,7 +431,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     const resolved = resolveVerifierTool(tree.tools, name, lookup);
     return resolved === null ? [] : [[name, resolved.path] as const];
   });
-  const wall: Wall = {
+  const sandbox: VerifySandbox = {
     tree,
     program: checkProgramFiles(tree.checks),
     toolMap: Object.fromEntries(resolvedTools),
@@ -462,7 +462,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     if (checks.length === 0) {
       return { kind: "faulty", check: "brief", reason: `no check applies to family ${task.family}` };
     }
-    const ran = await runCell(wall, {
+    const ran = await runCell(sandbox, {
       checks,
       objective,
       ...keyIfDefined("objectiveScale", scored?.scale),
@@ -626,7 +626,7 @@ function heldCheck(runningDir: string): string | null {
 }
 
 async function runCell(
-  wall: Wall,
+  sandbox: VerifySandbox,
   run: {
     readonly checks: readonly BriefTruthCheck[];
     readonly objective: BriefTruthCheck | null;
@@ -637,19 +637,19 @@ async function runCell(
   },
 ): Promise<CellResult | { readonly nonResult: string } | { readonly held: string; readonly reason: string }> {
   const { checks, objective, objectiveScale, rubricItems, request, signal } = run;
-  const { base } = wall;
+  const { base } = sandbox;
   if (signal?.aborted === true) return { nonResult: "the verifier was cancelled" };
-  if ("unsupported" in base) return { nonResult: `this host cannot wall a check: ${base.unsupported}` };
+  if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
   const root = hostScratch("cell-");
   const dirs = {
     root,
     home: join(root, "home"),
     temp: join(root, "tmp"),
-    kept: join(root, "kept"),
+    staged: join(root, "staged"),
     host: hostFolder(root),
   };
   const itemWaves = Math.ceil((rubricItems?.length ?? 1) / CHECKS_AT_ONCE);
-  const cellMs = (Math.ceil(checks.length / CHECKS_AT_ONCE) + itemWaves + 1) * wall.checkMs;
+  const cellMs = (Math.ceil(checks.length / CHECKS_AT_ONCE) + itemWaves + 1) * sandbox.checkMs;
   let child: Bun.Subprocess | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let abort: (() => void) | null = null;
@@ -657,20 +657,20 @@ async function runCell(
     for (const dir of [dirs.home, dirs.temp, dirs.host]) mkdirSync(dir, { recursive: true });
     const runningDir = join(dirs.temp, ".ana-running");
     mkdirSync(runningDir, { recursive: true });
-    const copy = join(dirs.kept, "program");
-    for (const file of wall.program) {
+    const copy = join(dirs.staged, "program");
+    for (const file of sandbox.program) {
       mkdirSync(dirname(join(copy, file)), { recursive: true });
-      copyFileSync(join(wall.tree.checks, file), join(copy, file));
+      copyFileSync(join(sandbox.tree.checks, file), join(copy, file));
     }
-    const evalRoot = join(dirs.kept, "eval");
+    const evalRoot = join(dirs.staged, "eval");
     const shared = stageSharedFiles(evalRoot, request);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
     const input: CellInput = {
       program: join(copy, EVALUATOR_FILE),
       sentinel,
-      tools: wall.toolMap,
-      toolCeilingMs: wall.checkMs,
-      checkMs: wall.checkMs,
+      tools: sandbox.toolMap,
+      toolCeilingMs: sandbox.checkMs,
+      checkMs: sandbox.checkMs,
       width: CHECKS_AT_ONCE,
       checks: checks.map((check, i) => inputOf(check, request, join(evalRoot, `c-${String(i)}`), shared)),
       objective: objective === null ? null : inputOf(objective, request, join(evalRoot, "objective"), shared),
@@ -678,7 +678,7 @@ async function runCell(
       ...keyIfDefined("rubricItems", rubricItems),
       running: runningDir,
     };
-    const policy = commandIsolationPolicy(base, { ...dirs, toolTree: wall.tree.tools });
+    const policy = commandIsolationPolicy(base, { ...dirs, toolTree: sandbox.tree.tools });
     const process = capturedSpawn({
       cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), [capturedExecPath, CHECK_CHILD]),
       cwd: root,

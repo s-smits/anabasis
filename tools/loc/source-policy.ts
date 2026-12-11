@@ -85,28 +85,36 @@ export function breaches(files: readonly string[], graph: (file: string) => read
   );
 }
 
-function walkFiles(root: string): string[] {
+function walkFiles(rel: string, base = "."): string[] {
+  const dir = base === "." ? rel : join(base, rel);
   let entries: string[];
   try {
-    entries = readdirSync(root);
+    entries = readdirSync(dir);
   } catch {
     return [];
   }
   const files: string[] = [];
   for (const name of entries.toSorted()) {
     if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
-    const path = join(root, name);
-    if (!statSync(path).isDirectory()) files.push(path);
-    else if (!existsSync(join(path, ".git"))) files.push(...walkFiles(path));
+    const childRel = join(rel, name);
+    const full = base === "." ? childRel : join(base, childRel);
+    if (!statSync(full).isDirectory()) files.push(childRel);
+    else if (!existsSync(join(full, ".git"))) files.push(...walkFiles(childRel, base));
   }
   return files;
 }
 
-export function corpus(roots: readonly string[], suffixes: readonly string[]): Map<string, string> {
+export function corpus(
+  roots: readonly string[],
+  suffixes: readonly string[],
+  base = ".",
+): Map<string, string> {
   const files = new Map<string, string>();
   for (const root of roots) {
-    for (const path of walkFiles(root)) {
-      if (suffixes.some((suffix) => path.endsWith(suffix))) files.set(path, readFileSync(path, "utf8"));
+    for (const path of walkFiles(root, base)) {
+      if (suffixes.some((suffix) => path.endsWith(suffix))) {
+        files.set(path, readFileSync(base === "." ? path : join(base, path), "utf8"));
+      }
     }
   }
   return files;
@@ -187,14 +195,15 @@ function staleCopyLimits(read: (path: string) => string | null): SourcePolicyFin
 
 function sourcePolicyFindings(): SourcePolicyFinding[] {
   const cwd = runtimeProcess.cwd();
-  const paths = SOURCE_ROOTS.flatMap(walkFiles);
+  const paths = SOURCE_ROOTS.flatMap((root) => walkFiles(root));
   const onDisk = new Set(paths);
   return [
     ...paths.flatMap((path) => sourceTextFindings(path, readFileSync(path, "utf8"))),
     ...(existsSync(AGENTS_MD) ? sourceTextFindings(AGENTS_MD, readFileSync(AGENTS_MD, "utf8")) : []),
     ...staleCopyLimits((path) => (onDisk.has(path) ? readFileSync(path, "utf8") : null)),
-    ...breaches([...PRODUCTION_ROOTS, SKILL_MAIN_ROOT].flatMap(walkFiles), (file) =>
-      importsOf(cwd, file),
+    ...breaches(
+      [...PRODUCTION_ROOTS, SKILL_MAIN_ROOT].flatMap((root) => walkFiles(root)),
+      (file) => importsOf(cwd, file),
     ).map(({ file, imported, root }) => ({
       check: "dependency-direction" as const,
       path: file,

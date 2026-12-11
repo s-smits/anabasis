@@ -203,7 +203,7 @@ export function sessionLedger(backend: Ledger | null, filed: Ledger, served: Led
   return sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 }
 
-export function seatMeter(model: Model<Api>) {
+export function sessionMeter(model: Model<Api>) {
   let prices = freezePrices([model]);
   const own = priceKey(model);
   const servedKey = ({ responseModel }: Turn) => {
@@ -483,7 +483,7 @@ export function activeClockOf(events: readonly LogEvent[]): (at: string) => numb
   const idle = [...waits, ...silences];
   return (at) => {
     const ms = Date.parse(at);
-    return ms > first ? (ms - first - waitedMs(idle, first, ms)) / HOUR_MS : 0;
+    return Number.isNaN(ms) ? 0 : Math.max(0, ms - first - waitedMs(idle, first, ms)) / HOUR_MS;
   };
 }
 

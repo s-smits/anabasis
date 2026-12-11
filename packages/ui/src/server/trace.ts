@@ -9,7 +9,7 @@
 import { eventsOf } from "../../../../src/kernel/log.ts";
 import type { Ending } from "../../../../src/kernel/solve.ts";
 import type { Solve } from "../../../../src/kernel/solves.ts";
-import { type Seat, traceOf } from "../../../../src/kernel/trace.ts";
+import { traceOf, type TraceRole } from "../../../../src/kernel/trace.ts";
 import { isNumber, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
@@ -124,8 +124,8 @@ export function solveRow(log: Log, solve: Solve, tier: Tier): SolveRow {
   };
 }
 
-function traced(log: Log, seat: Seat, id: string): { turns: Turn[]; calls: ToolCall[] } {
-  const { turns, calls } = traceOf(log.events, seat, id);
+function traced(log: Log, role: TraceRole, id: string): { turns: Turn[]; calls: ToolCall[] } {
+  const { turns, calls } = traceOf(log.events, role, id);
   return {
     turns: turns.map(({ index, turn, text, stopReason, error, billed }, at) => ({
       index,

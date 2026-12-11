@@ -2,7 +2,7 @@ import { backends } from "#src/agent/backends/models.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { sessionEnded } from "#src/campaign/state.ts";
 import { type ScheduledAction, decidedLine } from "#src/campaign/move.ts";
-import { type Opening, openingOf, SEATS } from "#src/campaign/opening.ts";
+import { type Opening, openingOf, AGENT_ROLES } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -308,7 +308,7 @@ async function served(opening: Opening, paid: "paid" | "scripted", named?: strin
   if (paid === "scripted") return opening;
   const models = backends(sweepOptions());
   const roles = [
-    ...SEATS.map((name) => [name, opening.seats[name]?.model] as const),
+    ...AGENT_ROLES.map((name) => [name, opening.seats[name]?.model] as const),
     ["solver", named ?? opening.solver?.model] as const,
   ];
   for (const [role, model] of roles) {
@@ -327,20 +327,21 @@ async function runMade(
   log: string,
   from: number,
   setting: AskedSetting,
-): Promise<boolean> {
+): Promise<Made["move"] | null> {
   try {
     await make(decided, turn, log, setting);
     if (read(log).length <= from + 1) {
       throw new Error(`the move changed nothing in ${log}: made again it would change nothing again`);
     }
-    return true;
   } catch (error) {
-    if (await goesOn(log, from, asError(error), turn.seats.host)) return false;
+    if (await goesOn(log, from, asError(error), turn.seats.host)) return null;
     if (read(log).length > from) {
       append(log, ENDED, { ending: "environment", why: errorMessage(error), move: decided.move });
     }
     throw error;
   }
+  await waitCrashed(log, turn.seats.host);
+  return decided.move;
 }
 
 function keepReceipt(log: string, args: readonly string[]): void {
@@ -543,11 +544,8 @@ export async function harnessBuilder(
         console.log(awaitsOperator(name, decided.harness));
         return decided;
       }
-      const completed = await runMade(decided, turn, log, from, setting);
+      last = await runMade(decided, turn, log, from, setting);
       made += 1;
-      if (!completed) continue;
-      last = decided.move;
-      await waitCrashed(log, seats.host);
     }
   });
 }

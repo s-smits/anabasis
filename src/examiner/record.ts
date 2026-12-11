@@ -1,8 +1,8 @@
-import { carriedBy, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
+import { decidedBy, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
-  codeRoomFor,
+  codeHeadroom,
   familyConcentration,
   firstComparisonDoa,
   isSaturatedOnReference,
@@ -12,16 +12,16 @@ import {
   poolOf,
   referenceOf,
   type Reported,
-  type Standing,
+  type TaskOutcome,
 } from "../kernel/reports.ts";
-import { calibratedTasks, ranUnder, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
+import { calibratedTasks, ranUnder, solvesIn, effectiveRulings, verdictsOf } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
-import { starterIn, starterOwed, tasksByEpoch } from "../campaign/climb.ts";
+import { starterIn, needsStarterCheck, tasksByEpoch } from "../campaign/climb.ts";
 import { reviewInventoryLine } from "./reviews.ts";
 
 interface Answered {
@@ -79,7 +79,7 @@ function clausesOf(
       ? `${id}=${measured(value)}`
       : `${id}=${measured(value)} (author ${measured(authorVal)})`;
   });
-  const standing: Standing | undefined = pool.standings.get(version);
+  const standing: TaskOutcome | undefined = pool.standings.get(version);
   const isSaturated = block === "reference-every" && saturated;
   return [
     ...(answered && turns.length > 0
@@ -105,7 +105,7 @@ function clausesOf(
 }
 
 function faultedOf(events: readonly LogEvent[]): Map<string, Set<string>> {
-  const stands = standsOf(events);
+  const stands = effectiveRulings(events);
   const faulted = new Map<string, Set<string>>();
   const add = (task: string, label: string) =>
     faulted.set(task, new Set([...(faulted.get(task) ?? []), label]));
@@ -195,7 +195,7 @@ function objectiveSummary(
   bests: ReadonlyMap<string, number>,
   answered: ReadonlyMap<string, Answered>,
 ): string | null {
-  const reads = pairs.flatMap((pair) => codeRoomFor(pair, side, bests.get(pair.task)) ?? []);
+  const reads = pairs.flatMap((pair) => codeHeadroom(pair, side, bests.get(pair.task)) ?? []);
   const avg = mean(reads.map((read) => read.mean));
   const room = mean(reads.flatMap((read) => (read.room === null ? [] : [read.room])));
   const parts: string[] = [];
@@ -228,7 +228,7 @@ function formatOutcomeLine(
     ).sizes[0] ?? 0;
   const scores = scoresIn(report.data.scored).map((score) => (side === "fresh" ? score : -score));
   const won = (sign: number) => String(scores.filter((score) => Math.sign(score) === sign).length);
-  const bandOf = (pair: Paired) => (unsolved(pair) ? "beyond" : (carriedBy(pair) ?? "even"));
+  const bandOf = (pair: Paired) => (unsolved(pair) ? "beyond" : (decidedBy(pair) ?? "even"));
   const landed = (band: string) => String(pairs.filter((pair) => bandOf(pair) === band).length);
   const decided = Object.entries(CARRIED).map(([by, phrase]) => `${landed(by)} ${phrase}`);
   const aside = Array.isArray(report.data.aside) ? report.data.aside.length : 0;
@@ -340,7 +340,7 @@ function promotedLine(events: readonly LogEvent[], since: number, listed: readon
       ? "The reference harness was reverted to an earlier harness."
       : `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}.`;
   const owed =
-    promotion.kind === "harness.promoted" && starterOwed(events)
+    promotion.kind === "harness.promoted" && needsStarterCheck(events)
       ? " Its confirmation comparison against the starter has not run yet and needs fresh unseen tasks written after the promotion that challenge the new reference above the level it just solved."
       : "";
   return `${lead} ${String(before)} of the ${String(listed.length)} tasks listed were held out before then, under the harness it replaced.${owed} Files in your home from sessions before then were written while the harness it replaced was the reference.`;
@@ -471,9 +471,9 @@ function shouldSkipTask(
   );
 }
 
-const HIGH_NOISE_MARGIN = 100;
+const HIGH_VARIANCE_MARGIN = 100;
 
-function noisyHeldTasks(
+function highVarianceHeldTasks(
   reports: readonly Reported[],
   reference: string | null,
   outcomes: ReturnType<typeof poolOf>["outcomes"],
@@ -487,7 +487,7 @@ function noisyHeldTasks(
   return versions.flatMap((version, at) => {
     const id = heldIdByVersion.get(version);
     const margin = Math.abs(margins[at] ?? 0);
-    return id !== undefined && outcomes.get(version) === "reference-every" && margin >= HIGH_NOISE_MARGIN
+    return id !== undefined && outcomes.get(version) === "reference-every" && margin >= HIGH_VARIANCE_MARGIN
       ? [id]
       : [];
   });
@@ -514,7 +514,7 @@ function supplyHealthLines(
           : ` (mean room ${measured(meanRoom)} on ${String(roomCount)}/${String(total)})`;
       return `${writer}: ${String(dead)}/${String(total)} DOA${roomText}`;
     });
-  const noisy = noisyHeldTasks(reports, reference, pool.outcomes, heldIdByVersion);
+  const highVariance = highVarianceHeldTasks(reports, reference, pool.outcomes, heldIdByVersion);
   const conc = familyConcentration(heldFamilies);
   return [
     ...(byWriter.length > 0 ? [`First-comparison DOA on reference: ${byWriter.join(", ")}.`] : []),
@@ -523,9 +523,9 @@ function supplyHealthLines(
           `Saturated held tasks ready to retire (${String(saturatedHeld.length)}): ${saturatedHeld.join(", ")}.`,
         ]
       : []),
-    ...(noisy.length > 0
+    ...(highVariance.length > 0
       ? [
-          `High-noise held tasks ready to retire (wide reference A/A swings) (${String(noisy.length)}): ${noisy.join(", ")}.`,
+          `High-variance held tasks ready to retire (wide reference replicate spread) (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
         ]
       : []),
     ...(conc.concentrated && conc.topFamily !== null

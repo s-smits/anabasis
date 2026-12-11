@@ -9,8 +9,8 @@ import {
   replayDraftProbes,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { openingOf, type Seat } from "#src/campaign/opening.ts";
-import { DEFECTS_AFTER_STANDING, unaudited } from "#src/campaign/scheduler.ts";
+import { openingOf, type AgentConfig } from "#src/campaign/opening.ts";
+import { DEFECTS_AFTER_FREEZE, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { type Examined, examine, type Session } from "#src/examiner/session.ts";
 import { codeObjective } from "#src/kernel/contract.ts";
@@ -167,7 +167,7 @@ function draftAuditGate(given: {
         auditedRules: seen.contract.rules.map(({ id }) => id),
         checksDigest: seen.checker.checks,
         log: given.log,
-        wall: {
+        sandbox: {
           repoRoot: REPO,
           otherTrees: worktreesOf(REPO),
           engines: { checks: seen.checks, tools: join(seen.bundle, ".toolchain") },
@@ -197,7 +197,7 @@ function draftAuditGate(given: {
 
 function draftAuditReader(
   reviewer: { readonly model?: string | undefined; readonly effort?: string | undefined } | undefined,
-  recorded: Seat | null,
+  recorded: AgentConfig | null,
 ): { readonly model: string | undefined; readonly reader: Reader | null } {
   const model = reviewer?.model ?? recorded?.model;
   if (model === undefined) return { model: undefined, reader: null };
@@ -216,7 +216,7 @@ function finishDraft(log: string, id: string, last: DraftSeen | undefined): void
   const after = read(log);
   const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
   const error = stood ? unaudited(after) : null;
-  if (error !== null && error !== DEFECTS_AFTER_STANDING && !nonRetryableProvider(error)) {
+  if (error !== null && error !== DEFECTS_AFTER_FREEZE && !nonRetryableProvider(error)) {
     throw auditFailure(error);
   }
   if (!stood || error !== null || last === undefined) return;
@@ -245,7 +245,7 @@ async function recoverStandingDraft(given: {
   if (
     standing === null ||
     priorError === null ||
-    priorError === DEFECTS_AFTER_STANDING ||
+    priorError === DEFECTS_AFTER_FREEZE ||
     nonRetryableProvider(priorError) ||
     !isString(priorSession) ||
     priorSession === ""
@@ -262,7 +262,7 @@ async function recoverStandingDraft(given: {
     reader,
   })(seen);
   const afterError = unaudited(read(log));
-  if (afterError !== null && afterError !== DEFECTS_AFTER_STANDING) {
+  if (afterError !== null && afterError !== DEFECTS_AFTER_FREEZE) {
     if (nonRetryableProvider(afterError)) {
       const crashed: Examined = { ended: "crashed", puts: 0, held: [], refused: [] };
       console.log(JSON.stringify(crashed, null, 2));
@@ -280,7 +280,7 @@ async function recoverStandingDraft(given: {
 export async function runDraft(input: {
   readonly name: string;
   readonly id: string;
-  readonly examiner: Seat;
+  readonly examiner: AgentConfig;
   readonly reviewer?:
     | { readonly model?: string | undefined; readonly effort?: string | undefined }
     | undefined;

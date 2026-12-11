@@ -202,6 +202,7 @@ interface GradeOptions {
   readonly solve: string | undefined;
   readonly set: readonly string[];
   readonly answers: string | undefined;
+  readonly emit?: (line: string) => void;
 }
 
 const jsonTypeOf = (v: JsonValue | undefined) =>
@@ -354,6 +355,7 @@ export async function grade(options: GradeOptions): Promise<number> {
     const fault = answerFormat === undefined ? null : answerFormatFault(answerFormat, answer);
     return fault === null ? spelled(await verify(task, answer, undefined, files)) : `fail format: ${fault}`;
   };
+  const emit = options.emit ?? console.log;
   const graded = answersOf(options, events);
   const many = options.answers !== undefined;
   for (const { task: taskId, answer, files, label, recorded } of graded) {
@@ -362,19 +364,19 @@ export async function grade(options: GradeOptions): Promise<number> {
       if (!many) {
         throw new Error(`neither the log nor the pack holds task ${taskId}`);
       }
-      console.log(`${label ?? ""}  ${taskId}  no such task in the log or the pack`);
+      emit(`${label ?? ""}  ${taskId}  no such task in the log or the pack`);
       continue;
     }
     if (many) {
-      console.log(`${label ?? ""}  ${taskId}  ${await judged(task, answer, files)}`);
+      emit(`${label ?? ""}  ${taskId}  ${await judged(task, answer, files)}`);
       continue;
     }
     const { answer: changed, said } = withSet(answer, options.set);
     for (const line of said) {
-      console.log(line);
+      emit(line);
     }
     const now = await judged(task, answer, files);
-    console.log(
+    emit(
       [
         ...(recorded === null && said.length === 0 ? [now] : []),
         ...(recorded === null ? [] : [`recorded: ${recorded}`, `regraded: ${now}`]),
@@ -382,7 +384,7 @@ export async function grade(options: GradeOptions): Promise<number> {
       ].join("\n"),
     );
   }
-  console.log(`repeat: ${graded[0]?.repeat.join(" ") ?? "nothing to grade"}`);
+  emit(`repeat: ${graded[0]?.repeat.join(" ") ?? "nothing to grade"}`);
   return 0;
 }
 

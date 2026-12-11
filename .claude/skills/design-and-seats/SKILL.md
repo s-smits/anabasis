@@ -34,9 +34,16 @@ bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log|dir|name> -
 ```
 
 - `seat-view.ts`: lists changed files imported by each seat's owners, shortest import chain, and exact wall-test commands.
-- `harness-versions.ts`: inventories saved digests under `states/`, provenance, structure, comparisons, and parent-child diffs ([references/harness-audit.md](references/harness-audit.md)).
+- `harness-versions.ts`: inventories saved digests under `states/`, provenance, `bin`/`lib`/`docs`/`guide` footprint (`src/harness/programs.ts:harnessInventory`), comparisons, and parent-child diffs ([references/harness-audit.md](references/harness-audit.md)).
 - **Other diagnostics (covered by existing owners or ad-hoc ideas when needed):** inspect live seat openings via `live-seat.ts prompt`; inspect Examiner yield, family spread, and draft gates via `bun run wri reader aim` / `tasks` / `drafted`; for occasional blind reach-scale audits, grade public inputs blind on `GRADES` (`src/examiner/difficulty.ts`) and cross-check against `solvesIn` pass rates and median turns.
 
-## Related skills
+## When to combine or hand off
 
-- [campaign-mechanics](../campaign-mechanics/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [system-audit](../system-audit/SKILL.md) · [simplify](../simplify/SKILL.md) · [repository-practice](../repository-practice/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Quick fleet-wide check of harness size (`bin`/`lib`/`docs`/`guide`) vs climb | [campaign-checkup](../campaign-checkup/SKILL.md) (`table.ts --rows harnesses`, `runs view`) |
+| Testing any prompt, wall, or seat edit via paired counterfactual before spend | [system-path-simulation](../system-path-simulation/SKILL.md) (`live-seat.ts`, `wall-probe.ts`) |
+| Editing Builder-led loop, log events, practice release, or endings | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
+| Auditing whether seat changes shifted unseen `after` transfer or A/A honesty | [comparison-reading](../comparison-reading/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
+| Running a read-only architectural review of seat boundaries | [system-audit](../system-audit/SKILL.md) |
+| Shrinking touched seat/harness files or checking preflight rules before commit | [simplify](../simplify/SKILL.md) + [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`) |

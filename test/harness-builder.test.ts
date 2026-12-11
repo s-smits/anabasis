@@ -23,7 +23,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { flagsOf, opened, type Seats } from "../tools/campaign/campaign-terms.ts";
+import { flagsHelp, flagsOf, opened, type Seats } from "../tools/campaign/campaign-terms.ts";
 import { closeCommand } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { importCommand } from "../tools/campaign/import.ts";
@@ -158,6 +158,8 @@ describe("the campaign's executing Bun and opening guards", () => {
     const ledLog = join(REPO, ".ana", "d2", ledName, LOG_FILE);
     names.push(ledName);
     const ledFlags = flagsOf(["--name", ledName, "--project", PROJECT, ...OPENED_FROM]);
+    const help = flagsHelp();
+    for (const flag of ["--name", "--budget", "--target", "--solves"]) expect(help).toContain(flag);
     opened(ledLog, ledFlags, "scripted");
     const [firstOpen] = read(ledLog);
     append(ledLog, OPENED, { ...firstOpen?.data, led: true });

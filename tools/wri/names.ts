@@ -8,6 +8,7 @@ import {
   readHarnessFiles,
   scanTaskLeaks,
 } from "#src/harness/files.ts";
+import { formatBytes, harnessInventory } from "#src/harness/programs.ts";
 import { objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { objectiveCeiling } from "#src/kernel/reports.ts";
@@ -123,11 +124,17 @@ export function portabilityRows(events: readonly LogEvent[], statesDir: string):
   return [
     `portability: ${plural(kept.length, "kept harness")} audited for host paths, shebangs, bin modes, broken links, exam answer-format key coupling (${String(answerKeys.length)} keys) and guide/tool weight`,
     ...ordered.map((d) => {
-      const info = readHarnessFiles(join(statesDir, d), answerKeys, ruleIds);
+      const stateDir = join(statesDir, d);
+      const info = readHarnessFiles(stateDir, answerKeys, ruleIds);
+      const inv = harnessInventory(stateDir);
       const { guide, toolFiles, toolLines, ratio, hazards, coupledBins } = harnessPortabilitySummary(info);
       const exam =
         answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(coupledBins.length)}`;
-      return `${d.slice(0, 8)} (${roleOf(d)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${exam}`;
+      const split =
+        inv === null
+          ? ""
+          : ` · bin ${String(inv.programs.length)} (${String(inv.binLines)}L), lib ${String(inv.libFiles)}f/${String(inv.libLines)}L, docs ${String(inv.docs.length)} (${formatBytes(inv.docBytes)})`;
+      return `${d.slice(0, 8)} (${roleOf(d)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f${split} · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${exam}`;
     }),
   ];
 }

@@ -16,7 +16,7 @@ import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
-import type { ExamWall } from "../tools/command.ts";
+import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import {
   conclusive,
   type DraftProbeRow,
@@ -44,7 +44,7 @@ export interface DraftAuditCase {
   readonly auditedRules?: readonly string[];
   readonly checksDigest?: string;
   readonly log: string;
-  readonly wall?: ExamWall;
+  readonly sandbox?: ExaminerSandboxPolicy;
 }
 
 // oxlint-disable-next-line typescript/consistent-type-definitions -- type alias stays assignable to `JsonObject`
@@ -318,7 +318,7 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
       contract: target.contract,
       targets: auditTargets,
       singleSlot: false,
-      wall: target.wall,
+      sandbox: target.sandbox,
     },
     verify: target.verify,
     probeBudget: PROBE_BUDGET,

@@ -4,14 +4,14 @@ import { append, isReferenceChange, type LogEvent, read } from "../kernel/log.ts
 import { type Cap, capHolds, lastReports, poolOf } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
-import { ranUnder, refereeErrorOf, rejected, solvesIn } from "../kernel/solves.ts";
+import { ranUnder, auditErrorOf, rejected, solvesIn } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
 import { asRecord, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { sameJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
-import type { Asked } from "../audit/judge.ts";
+import type { PairRequest } from "../audit/judge.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
 import { JUDGED_TASK_DOLLARS, Refused } from "./admission.ts";
 import { tasksByEpoch } from "./climb.ts";
@@ -19,7 +19,7 @@ import { budgetLeft } from "./opening.ts";
 import {
   compared,
   coverageOf,
-  DEFECT,
+  CHECK_DEFECT,
   type Fixed,
   fixedIn,
   judgingLeft,
@@ -67,7 +67,7 @@ interface Terms {
 export interface Judging {
   readonly weights: JudgeWeights;
   readonly reviewer: string;
-  readonly pair: (version: string, asked: Asked, kill: AbortSignal) => Promise<void>;
+  readonly pair: (version: string, asked: PairRequest, kill: AbortSignal) => Promise<void>;
 }
 
 export interface CheckpointRequest extends Terms {
@@ -309,7 +309,9 @@ function knownDefects(before: readonly LogEvent[], id: string, fixed: Fixed): Se
         ? [data.version]
         : [],
     ),
-    ...rejections(before, fixed, NO_LABELS).flatMap(({ task, ruling }) => (ruling === DEFECT ? [task] : [])),
+    ...rejections(before, fixed, NO_LABELS).flatMap(({ task, ruling }) =>
+      ruling === CHECK_DEFECT ? [task] : [],
+    ),
   ]);
 }
 
@@ -389,7 +391,7 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
   const rule = async (solve: string, task: string): Promise<void> => {
     if (request.referee === undefined) return;
     try {
-      if ((await request.referee(solve, task, kill)).ruling === DEFECT) defects.add(task);
+      if ((await request.referee(solve, task, kill)).ruling === CHECK_DEFECT) defects.add(task);
     } catch (error) {
       faults.push(`${solve}: ${errorMessage(error)}`);
     }
@@ -447,7 +449,7 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
     const still = request.referee === undefined || !going() ? [] : unruledOf(events, fixed);
     if (still.length > 0) {
       const silent = still.map(({ solve }) => solve);
-      const why = refereeErrorOf(events, silent);
+      const why = auditErrorOf(events, silent);
       throw new Error(
         `the Referee gave no ruling on ${silent.join(", ")}, so the comparison stops before its report: run it again and it goes on from its log, where they are put to the Referee again${why === null ? "" : ` (${why})`}`,
       );
@@ -524,7 +526,7 @@ function begin(request: CheckpointRequest): Fixed {
 
 function write(
   request: Pick<CheckpointRequest, "log" | "id" | "tasks" | "solves" | "level" | "setting">,
-  told: Report,
+  report: Report,
   beside: { readonly broken: string | null; readonly reviewFaults: readonly string[] },
 ): Report {
   append(request.log, REPORTED, {
@@ -535,9 +537,9 @@ function write(
     setting: request.setting,
     broken: beside.broken,
     reviewFaults: [...beside.reviewFaults],
-    ...asRecord(told),
+    ...asRecord(report),
   });
-  return told;
+  return report;
 }
 
 export async function checkpoint(request: CheckpointRequest): Promise<Report> {
@@ -556,7 +558,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const went = await work.solveAll(fixed.tasks);
   const events = read(log);
   const states = taskStates(events);
-  const told: Report = {
+  const report: Report = {
     old: fixed.old,
     fresh: fixed.fresh,
     starter: fixed.starter,
@@ -566,7 +568,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
     disputed: fixed.tasks.filter((task) => states.get(task) === "disputed"),
     capped: work.capped(),
   };
-  return write({ ...request, tasks: fixed.tasks }, told, { broken: null, reviewFaults: work.faults });
+  return write({ ...request, tasks: fixed.tasks }, report, { broken: null, reviewFaults: work.faults });
 }
 
 function stopped(events: readonly LogEvent[], fixed: Fixed, reading: "not-scored" | "check-defects") {

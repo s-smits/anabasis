@@ -7,7 +7,15 @@ import {
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
-import { type Call, callsOf, SEATS, type Seat, traceOf, tracesIn, type Turn } from "#src/kernel/trace.ts";
+import {
+  type Call,
+  callsOf,
+  TRACE_ROLES,
+  type TraceRole,
+  traceOf,
+  tracesIn,
+  type Turn,
+} from "#src/kernel/trace.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
@@ -22,7 +30,7 @@ type ForkSeat = "draft" | "exam" | "build";
 
 const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam", "build"];
 const FORK_ROLES: readonly (ForkSeat | "all")[] = [...FORK_SEATS, "all"];
-const ALL_ROLES: readonly (Seat | "all")[] = [...SEATS, "all"];
+const ALL_ROLES: readonly (TraceRole | "all")[] = [...TRACE_ROLES, "all"];
 const SLOW_MS = 30_000;
 const WAIT_TOOLS = new Set(["compare", "wait", "practice"]);
 const ERROR_LINE = /error|denied|not found|no such|not permitted|timed out|refused|invalid|cannot|failed/iu;
@@ -333,11 +341,11 @@ const pickRole = <T extends string>(
 
 async function runCalls(
   named: readonly string[],
-  role: Seat | "all",
+  role: TraceRole | "all",
   cutOf: (log: string) => number | null,
   die: CommandArgs["die"],
 ) {
-  const wanted = role === "all" ? SEATS : [role];
+  const wanted = role === "all" ? TRACE_ROLES : [role];
   const calls = new Map<string, Call>();
   const sessions = new Set<string>();
   const key = ({ at, index }: { at: string; index: number }) => `${at} ${String(index)}`;

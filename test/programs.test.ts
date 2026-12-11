@@ -10,7 +10,14 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { installedDocs, installedPrograms, programsOf } from "../src/harness/programs.ts";
+import {
+  formatBytes,
+  formatHarnessInventory,
+  harnessInventory,
+  installedDocs,
+  installedPrograms,
+  programsOf,
+} from "../src/harness/programs.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -133,5 +140,47 @@ describe("the programs a harness installed", () => {
       installedDocs(fileTree),
       installedDocs(linkTree),
     ]).toEqual([[], [], [], []]);
+  });
+
+  it("inventories bin, authored lib, docs, and guide while skipping installed packages, bytecode, binaries, and escaping links", () => {
+    const [state, linkedState, tree, host, badTree] = [folder(), folder(), folder(), folder(), folder()];
+    program(join(tree, "bin", "stat-scan"), "#!/bin/sh\necho scan\n");
+    program(join(tree, "bin", "native-bin"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1, 2]));
+    program(join(tree, "lib", "core.py"), "def fit():\n    return 1\n\n# done\n", 0o644);
+    program(join(tree, "lib", "__pycache__", "core.cpython-314.pyc"), "pyc", 0o644);
+    program(join(tree, "lib", "python3.14", "site-packages", "pkg", "mod.py"), "x = 1\n", 0o644);
+    program(join(tree, "docs", "methods.md"), "# Methods\nUse stat-scan.\n", 0o644);
+    program(join(state, "agent", "BUILT_AGENTS.md"), "# Guide\n\nCall stat-scan.\n", 0o644);
+    symlinkSync(tree, join(state, ".toolchain"));
+    const inv = harnessInventory(state);
+    expect(inv).toMatchObject({
+      programs: ["native-bin", "stat-scan"],
+      binLines: 2,
+      libFiles: 1,
+      libLines: 3,
+      docs: ["methods.md"],
+      docBytes: 25,
+      guideLines: 2,
+      guideBytes: 25,
+      treeFiles: 5,
+      linked: true,
+    });
+    expect(inv === null ? "" : formatHarnessInventory(inv)).toBe(
+      "2 programs (2L: native-bin, stat-scan) · 1 lib (3L) · 1 doc (25 B) · guide 2L (25 B)",
+    );
+    expect([formatBytes(512), formatBytes(2048), formatBytes(2 * 1024 * 1024)]).toEqual([
+      "512 B",
+      "2.0 KB",
+      "2.0 MB",
+    ]);
+
+    program(join(host, "outside.md"), "secret\n", 0o644);
+    mkdirSync(join(linkedState, "agent"), { recursive: true });
+    symlinkSync(join(host, "outside.md"), join(linkedState, "agent", "BUILT_AGENTS.md"));
+    expect(harnessInventory(linkedState)).toMatchObject({ guideLines: null, guideBytes: 0, programs: [] });
+
+    writeFileSync(join(badTree, ".toolchain"), "not-a-dir");
+    expect(harnessInventory(badTree)).toMatchObject({ programs: [], treeFiles: 0 });
+    expect(harnessInventory(join(host, "missing"))).toBeNull();
   });
 });

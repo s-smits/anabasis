@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { gitText } from "#src/meta/git.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { join } from "#src/meta/path.ts";
 import { domainOf } from "#tools/runs/registry.ts";
 import {
   attentionOf,
+  backtrackForDomain,
+  backtrackForLogs,
   type BacktrackRun,
   buildBacktrack,
   formatBacktrack,
@@ -243,5 +249,75 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
     const report = buildBacktrack([target], [crashed, priorCodeOnly], new Map(), new Map());
     expect(report.expanded.map(({ run }) => run.name)).toEqual(["buffer-fresh-gpt-prior"]);
     expect(report.otherSettingCount).toBe(0);
+  });
+
+  it("loads same-domain archive logs, WRI syntheses, and outside reads through backtrackForLogs and backtrackForDomain", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "ana-bt-repo-"));
+    try {
+      gitText(repo, "init", "-q");
+      gitText(repo, "config", "user.name", "Test");
+      gitText(repo, "config", "user.email", "test@example.com");
+      writeFileSync(join(repo, "README.md"), "a\n");
+      gitText(repo, "add", "README.md");
+      gitText(repo, "commit", "-q", "-m", "v1");
+      const sha1 = gitText(repo, "rev-parse", "HEAD");
+      gitText(repo, "tag", "v0.12.0");
+      writeFileSync(join(repo, "README.md"), "b\n");
+      gitText(repo, "add", "README.md");
+      gitText(repo, "commit", "-q", "-m", "v2");
+      const sha2 = gitText(repo, "rev-parse", "HEAD");
+      gitText(repo, "tag", "v0.13.0");
+
+      const writeLog = (dir: string, sha: string, at: string, endedAt: string) => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "launch-1.json"), JSON.stringify({ commit: sha, at }));
+        writeFileSync(
+          join(dir, "log.jsonl"),
+          `${[
+            JSON.stringify({
+              at,
+              kind: "campaign.opened",
+              data: {
+                pack: "jobstat",
+                seats: { solver: { model: "claude/claude-opus-5-5", effort: "medium" } },
+                limits: { wallSeconds: 1800, turns: 20 },
+                terms: { solves: 2, target: 24 },
+              },
+            }),
+            JSON.stringify({ at: endedAt, kind: "campaign.ended", data: { ending: "finished" } }),
+          ].join("\n")}\n`,
+        );
+      };
+      const oldLog = join(repo, "data", "runs", "host-a", "jobstat-fresh-old");
+      const newLog = join(repo, "data", "runs", "host-a", "jobstat-fresh-new");
+      writeLog(oldLog, sha1, "2026-11-01T10:00:00Z", "2026-11-01T10:15:00Z");
+      writeLog(newLog, sha2, "2026-11-10T10:00:00Z", "2026-11-10T10:15:00Z");
+
+      const wriDir = join(repo, ".ana", "wri", "2026-11-02-old");
+      mkdirSync(wriDir, { recursive: true });
+      writeFileSync(join(wriDir, "investigation.json"), JSON.stringify({ log: join(oldLog, "log.jsonl") }));
+      writeFileSync(
+        join(wriDir, "synthesis.md"),
+        "## 1. Binding constraint\n\nOlder cohort stalled on headroom.\n",
+      );
+      writeFileSync(
+        join(repo, ".ana", "wri", "outside-reads.md"),
+        "| run | domain | arm | baseline | raw | fair | status |\n| --- | --- | --- | --- | --- | --- | --- |\n| jobstat-fresh-old | jobstat | a | b | 50 | +4.0 pts | read |\n",
+      );
+
+      const byLog = (await backtrackForLogs([join(newLog, "log.jsonl")], repo)).join("\n");
+      expect(byLog).toContain("Target release: v0.13.0");
+      expect(byLog).toContain("jobstat-fresh-old");
+      expect(byLog).toContain("v0.12.0");
+      expect(byLog).toContain("Older cohort stalled on headroom.");
+      expect(byLog).toContain("+4.0 pts");
+
+      const byDomain = (await backtrackForDomain("jobstat", repo)).join("\n");
+      expect(byDomain).toContain("jobstat-fresh-new");
+      expect(byDomain).toContain("jobstat-fresh-old");
+      expect((await backtrackForDomain("unknown-domain", repo)).join("\n")).toContain("no archived runs");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

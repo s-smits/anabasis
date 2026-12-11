@@ -22,7 +22,7 @@ export interface Supply {
   readonly stop: ReturnType<typeof stopRule>;
 }
 
-export interface Wanted {
+export interface CompareRequest {
   readonly target: number;
   readonly solves: number;
   readonly level: number;
@@ -34,18 +34,18 @@ export interface Wanted {
 
 export const JUDGED_TASK_DOLLARS = 1.5;
 
-type SizedWant = Pick<Wanted, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;
+type CompareLimits = Pick<CompareRequest, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;
 
-interface WantedSession extends Pick<Wanted, "cap" | "pastStop"> {
+interface SessionRequest extends Pick<CompareRequest, "cap" | "pastStop"> {
   readonly practiceSolves?: number | undefined;
 }
 
-type Seats = "paid" | "scripted";
+type BackendMode = "paid" | "scripted";
 
 interface Starting {
   readonly id: string;
-  readonly wanted: Wanted;
-  readonly seats: Seats;
+  readonly wanted: CompareRequest;
+  readonly seats: BackendMode;
   readonly own: () => void;
 }
 
@@ -82,23 +82,28 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
 
 export function stopRule(events: readonly LogEvent[]) {
   const activeAt = activePromotionAt(events);
-  const reverts = eventsOf(events, "harness.reverted").filter(({ index }) => index > activeAt);
-  const floor = reverts.at(-1)?.index ?? activeAt;
-  const moves = lastReports(events).filter(
-    ({ index, data }) =>
-      index > floor &&
+  const reportAt = new Map(lastReports(events).map((report) => [report.index, report.data]));
+  const timeline = eventsOf(events, ["harness.promoted", "harness.reverted", "comparison.reported"]);
+  const after =
+    activeAt === null ? timeline : timeline.slice(timeline.findIndex(({ index }) => index === activeAt));
+  const reverts = after.flatMap(({ event: { kind } }, at) => (kind === "harness.reverted" ? [at] : []));
+  const moves = after.slice(reverts.at(-1)).flatMap(({ index }) => {
+    const data = reportAt.get(index);
+    return data !== undefined &&
       data.fresh !== data.starter &&
       Array.isArray(data.versions) &&
       data.versions.length > 0 &&
-      (data.reading === "step" || evalHeadroom(data) === "room"),
-  );
-  const lastStep = moves.findLastIndex(({ data }) => data.reading === "step");
-  const candidates = new Set(moves.slice(lastStep + 1).map(({ data }) => data.fresh));
+      (data.reading === "step" || evalHeadroom(data) === "room")
+      ? [data]
+      : [];
+  });
+  const lastStep = moves.findLastIndex((data) => data.reading === "step");
+  const candidates = new Set(moves.slice(lastStep + 1).map((data) => data.fresh));
   const sinceStep = candidates.size + (lastStep === -1 ? reverts.length : 0);
   return { sinceStep, stop: sinceStep >= patienceOf(events) };
 }
 
-function sizeOf(supply: Supply, wanted: Pick<Wanted, "target" | "level" | "solves" | "judged">) {
+function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);
   const floor = comparisonFloor(wanted.level);
   const judging = wanted.judged === true ? JUDGED_TASK_DOLLARS * scored * Math.max(1, wanted.solves / 2) : 0;
@@ -119,7 +124,7 @@ function stopVerdict({ stop }: Supply, pastStop: string | undefined) {
   };
 }
 
-export function refusals(supply: Supply, wanted: SizedWant) {
+export function refusals(supply: Supply, wanted: CompareLimits) {
   const { scored, floor, test, judging } = sizeOf(supply, wanted);
   const { cap } = wanted;
   const [size = ""] = sizeLines(scored, wanted.level);
@@ -155,7 +160,7 @@ function faultNote(supply: Supply): readonly [boolean, string] {
   ];
 }
 
-function comparisonAdmission(supply: Supply, wanted: Wanted): Admission {
+function comparisonAdmission(supply: Supply, wanted: CompareRequest): Admission {
   const { scored, test, judging } = sizeOf(supply, wanted);
   const { cap, pastStop } = wanted;
   const afforded = cap === null ? test : Math.max(0, Math.floor((cap.dollars - judging) / cap.reserve));
@@ -182,7 +187,7 @@ function comparisonAdmission(supply: Supply, wanted: Wanted): Admission {
   };
 }
 
-function sessionAdmission(supply: Supply, wanted: WantedSession): Admission {
+function sessionAdmission(supply: Supply, wanted: SessionRequest): Admission {
   const { cap, pastStop, practiceSolves } = wanted;
   const afforded = cap === null ? null : Math.floor(cap.dollars / cap.reserve);
   const stop = stopVerdict(supply, pastStop);
@@ -255,7 +260,11 @@ export function admitComparison(log: string, starting: Starting): string[] {
 
 export function admitSession(
   log: string,
-  { id, wanted, seats }: { readonly id: string; readonly wanted: WantedSession; readonly seats: Seats },
+  {
+    id,
+    wanted,
+    seats,
+  }: { readonly id: string; readonly wanted: SessionRequest; readonly seats: BackendMode },
 ): string[] {
   if (seats === "scripted") return [];
   return admitStart(log, { id, kind: "build.started", own: null }, wanted.pastStop, (supply) => ({

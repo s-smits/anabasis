@@ -42,10 +42,16 @@ bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login
 ## Continue, pause, keep, signals & status reporting
 
 - **`continue`:** reuses latest receipt flags/login (`--budget` raises cap); refuses `--at` another commit while `openComparisons` is non-empty.
-- **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until any `starterOwed` read finishes) and is followed by WRI. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
+- **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until any `needsStarterCheck` read finishes) and is followed by WRI. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
 - **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn). `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
 - **Status reports:** always include per live run: phase/position, ETA from archived runs, armed pauses (`heldBy`), live smart hooks/waiters (and whether they survive session close), and sent signals.
 
-## Related skills
+## When to combine or hand off
 
-- [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [campaign-mechanics](../campaign-mechanics/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [oracle-handover](../oracle-handover/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Fast read-only mid-run health, harness size, climb, and A/A snapshot | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `runs view`) |
+| Pausing an ablation for WRI, Keep-or-Revert, overhaul, and fresh fork | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
+| Debugging why a campaign refused a move, hit a stop counter, or ended | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
+| Seeding or rehearsing a candidate fix before live fleet launch | [system-path-simulation](../system-path-simulation/SKILL.md) (`runs seed`, `runs rehearse`) |
+| Exporting run zips, traces, or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`runs zip`, `grab-traces.ts`) |

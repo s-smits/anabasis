@@ -141,8 +141,8 @@ interface LiveWorker {
   readonly close: () => Promise<void>;
 }
 
-function stageWorkerDir(wall: CommandSandbox): string {
-  const dir = join(wall.dirs.kept, "env-worker");
+function stageWorkerDir(sandbox: CommandSandbox): string {
+  const dir = join(sandbox.dirs.staged, "env-worker");
   const script = join(dir, WORKER_SCRIPT);
   if (existsSync(script)) return script;
   if (envSources === undefined) {
@@ -155,11 +155,11 @@ function stageWorkerDir(wall: CommandSandbox): string {
   return script;
 }
 
-function startFileWorker(wall: CommandSandbox, onExit?: () => void): LiveWorker {
-  const { dirs } = wall;
-  for (const dir of [dirs.home, dirs.temp, dirs.kept, dirs.host]) mkdirSync(dir, { recursive: true });
-  const script = stageWorkerDir(wall);
-  const basePolicy = commandIsolationPolicy(wall.base, { ...dirs, toolTree: wall.toolTree });
+function startFileWorker(sandbox: CommandSandbox, onExit?: () => void): LiveWorker {
+  const { dirs } = sandbox;
+  for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
+  const script = stageWorkerDir(sandbox);
+  const basePolicy = commandIsolationPolicy(sandbox.base, { ...dirs, toolTree: sandbox.toolTree });
   const policy = {
     ...basePolicy,
     environment: { ...basePolicy.environment, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
@@ -216,37 +216,37 @@ function startFileWorker(wall: CommandSandbox, onExit?: () => void): LiveWorker 
   return { send, nextLine, close };
 }
 
-export function walledEnv(wall: CommandSandbox): ExecutionEnv {
-  return new WalledEnv(wall);
+export function sandboxedEnv(sandbox: CommandSandbox): ExecutionEnv {
+  return new SandboxedEnv(sandbox);
 }
 
-class WalledEnv implements ExecutionEnv {
+class SandboxedEnv implements ExecutionEnv {
   readonly id: string;
   cwd: string;
-  private readonly wall: CommandSandbox;
+  private readonly sandbox: CommandSandbox;
   private readonly lifetime = new AbortController();
   private worker: LiveWorker | null = null;
 
-  constructor(wall: CommandSandbox) {
-    this.wall = wall;
-    this.cwd = wall.dirs.home;
-    this.id = `wall:${wall.base.policyHash}:${wall.dirs.root}`;
+  constructor(sandbox: CommandSandbox) {
+    this.sandbox = sandbox;
+    this.cwd = sandbox.dirs.home;
+    this.id = `sandbox:${sandbox.base.policyHash}:${sandbox.dirs.root}`;
   }
 
   private path(path: string): string {
     const expanded =
       path === "~"
-        ? this.wall.dirs.home
+        ? this.sandbox.dirs.home
         : path.startsWith("~/")
-          ? join(this.wall.dirs.home, path.slice(2))
+          ? join(this.sandbox.dirs.home, path.slice(2))
           : path;
     return resolve(this.cwd, expanded);
   }
 
   private async serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = (QUEUES.get(this.wall) ?? Promise.resolve()).then(work);
+    const next = (QUEUES.get(this.sandbox) ?? Promise.resolve()).then(work);
     QUEUES.set(
-      this.wall,
+      this.sandbox,
       next.then(
         () => undefined,
         () => undefined,
@@ -284,7 +284,7 @@ class WalledEnv implements ExecutionEnv {
       if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
       const hadWorker = this.worker !== null;
       const openWorker = () => {
-        const created = startFileWorker(this.wall, () => {
+        const created = startFileWorker(this.sandbox, () => {
           if (this.worker === created) this.worker = null;
         });
         this.worker = created;
@@ -306,7 +306,7 @@ class WalledEnv implements ExecutionEnv {
         const active = this.worker ?? openWorker();
         const stopped = Promise.withResolvers<never>();
         const onAbort = () => stopped.reject(new Error("aborted"));
-        const ms = Math.max(30_000, this.wall.limits.shellDefaultSeconds * 1000);
+        const ms = Math.max(30_000, this.sandbox.limits.shellDefaultSeconds * 1000);
         const timer = setTimeout(
           () => stopped.reject(new Error(`timeout:${String(Math.round(ms / 1000))}`)),
           ms,
@@ -356,14 +356,14 @@ class WalledEnv implements ExecutionEnv {
     const signal = this.signal(context);
     return await this.serial<Wire<ShellExecResult>>(async () => {
       if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
-      const script = stageWorkerDir(this.wall);
+      const script = stageWorkerDir(this.sandbox);
       const bounded = new AbortController();
       let pending = "";
       let done: Wire<ShellExecResult> | undefined;
       let failure: Error | undefined;
       try {
         await runSandboxed(
-          this.wall,
+          this.sandbox,
           `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 ${shellQuote(capturedExecPath)} --no-env-file ${shellQuote(script)} --exec`,
           {
             signal: AbortSignal.any([signal, bounded.signal]),
@@ -375,7 +375,7 @@ class WalledEnv implements ExecutionEnv {
                 capturedJsonStringify({
                   args,
                   cwd: this.cwd,
-                  ...keyIfDefined("envScript", toolTreeEnv(this.wall.toolTree)),
+                  ...keyIfDefined("envScript", toolTreeEnv(this.sandbox.toolTree)),
                 }),
               );
             },
@@ -598,7 +598,10 @@ class WalledEnv implements ExecutionEnv {
   }
 
   async watch(): ReturnType<ExecutionEnv["watch"]> {
-    return { ok: false, error: new FileError("not_supported", "The command wall has no persistent watcher") };
+    return {
+      ok: false,
+      error: new FileError("not_supported", "The command sandbox has no persistent watcher"),
+    };
   }
 
   async canonicalPath(path: string, context: Context): Promise<Result<string, FileError>> {
@@ -648,10 +651,10 @@ class WalledEnv implements ExecutionEnv {
   ): Promise<Result<ShellExecResult, ExecutionError>> {
     const { onOutput, ...rest } = options ?? {};
     const asked = Math.min(
-      rest.timeout ?? this.wall.limits.shellDefaultSeconds,
-      this.wall.limits.shellMaxSeconds,
+      rest.timeout ?? this.sandbox.limits.shellDefaultSeconds,
+      this.sandbox.limits.shellMaxSeconds,
     );
-    const timeout = Math.min(asked, heldSeconds(asked, this.wall).seconds);
+    const timeout = Math.min(asked, heldSeconds(asked, this.sandbox).seconds);
     let callbackError: Error | undefined;
     const outer = new AbortController();
     const result = await this.callExec(
@@ -686,7 +689,7 @@ class WalledEnv implements ExecutionEnv {
   async cleanup(): Promise<void> {
     this.lifetime.abort();
     await this.dropWorker();
-    await QUEUES.get(this.wall);
+    await QUEUES.get(this.sandbox);
   }
 }
 

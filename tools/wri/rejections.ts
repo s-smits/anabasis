@@ -9,7 +9,7 @@ import {
   examinerSessions,
   labelsIn,
   rejected,
-  rejectionAside,
+  isExcludedRejection,
   solvesIn,
 } from "#src/kernel/solves.ts";
 import {
@@ -139,7 +139,7 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
       probesOf(f),
       labels.get(s.id) ?? "-",
       log.stands.get(s.id) ?? "unread",
-      scored && own !== undefined ? (rejectionAside(events, own) ? "yes" : "no") : "-",
+      scored && own !== undefined ? (isExcludedRejection(events, own) ? "yes" : "no") : "-",
       ...(f !== undefined && unprobedEarned(f) ? ["earned, no probe cited"] : []),
     ].join("  ");
   });

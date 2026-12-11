@@ -235,7 +235,7 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   if (revertOwed && (decided.move === "build" || (decided.move === "compare" && decided.id === undefined))) {
     return `chose ${decided.move} on unconfirmed reference ${reference} instead of reverting`;
   }
-  const activeAt = activePromotionAt(events);
+  const activeAt = activePromotionAt(events) ?? -1;
   const revertsInEpoch = events.filter(({ kind }, at) => at > activeAt && kind === "harness.reverted").length;
   const lastRevertAt = events.findLastIndex(({ kind }) => kind === "harness.reverted");
   const epochAt = Math.max(activeAt, lastRevertAt);
@@ -478,8 +478,8 @@ describe("the decision table, searched", () => {
       const { held } = taskSets(events);
       const pool = poolOf(events);
       seen.frontier += Math.sign(pool.frontier.length);
-      const promotedAt = activePromotionAt(events);
-      const inherited = new Set(taskSets(events.slice(0, Math.max(0, promotedAt))).held);
+      const promotedAt = activePromotionAt(events) ?? 0;
+      const inherited = new Set(taskSets(events.slice(0, promotedAt)).held);
       expect(pool.frontier).toEqual(
         held.filter((task) => !inherited.has(task) && !pool.awaitingReview.includes(task)),
       );

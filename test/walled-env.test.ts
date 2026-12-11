@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
-import { walledEnv } from "../src/tools/env.ts";
+import { sandboxedEnv } from "../src/tools/env.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
@@ -37,7 +37,7 @@ async function withSeat(run: (env: ExecutionEnv, wall: CommandSandbox, canary: s
       toolTree: null,
       limits: { shellDefaultSeconds: 1, shellMaxSeconds: 2 },
     };
-    env = walledEnv(wall);
+    env = sandboxedEnv(wall);
     await run(env, wall, canary);
   } finally {
     await env?.cleanup(context);
@@ -100,7 +100,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect((await env.flushDir(canary, context)).ok).toBe(false);
       expect((await env.remove(canary, undefined, context)).ok).toBe(false);
       expect((await env.createDir(outside, undefined, context)).ok).toBe(false);
-      expect((await env.writeFile(join(wall.dirs.kept, "escape"), "escape", context)).ok).toBe(false);
+      expect((await env.writeFile(join(wall.dirs.staged, "escape"), "escape", context)).ok).toBe(false);
       value(await env.writeFile("own", "safe", context));
       expect((await env.renameFile("own", outside, context)).ok).toBe(false);
       symlinkSync(canary, join(wall.dirs.home, "link"));
@@ -223,7 +223,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         context,
       );
       await _env.writeFile("harness/.toolchain/docs/guide.md", "DOC-SEAM-OK\n", context);
-      const env = walledEnv({ ...wall, toolTree });
+      const env = sandboxedEnv({ ...wall, toolTree });
       try {
         let output = "";
         const result = await env.exec(

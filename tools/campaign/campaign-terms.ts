@@ -1,5 +1,5 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
-import { starterIn, starterOwed } from "#src/campaign/climb.ts";
+import { starterIn, needsStarterCheck } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
   affords,
@@ -8,14 +8,14 @@ import {
   type Opening,
   openingOf,
   planOf,
-  SEATS,
-  type Seat,
+  AGENT_ROLES,
+  type AgentConfig,
   TERMS,
 } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, cutShort, type Plan } from "#src/campaign/state.ts";
+import { comparisonsOf, crashedRun, sessionInterrupted, type Plan } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
@@ -364,8 +364,8 @@ const counted = (count: number, what: string): void => {
 const seatOf = (
   model: string | undefined,
   effort: string | undefined,
-  kept: Seat | null | undefined,
-): Seat | null => {
+  kept: AgentConfig | null | undefined,
+): AgentConfig | null => {
   const named = model ?? kept?.model;
   return named === undefined ? null : { model: named, effort: effort ?? kept?.effort ?? DEFAULTS.effort };
 };
@@ -397,7 +397,7 @@ function openingRecord(opening: Opening): JsonObject {
     budget: opening.budget === null ? null : { ...opening.budget },
     patience: opening.patience,
     seats: Object.fromEntries(
-      SEATS.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
+      AGENT_ROLES.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
@@ -502,7 +502,7 @@ export function idleOf(events: readonly LogEvent[]): number {
     if (isString(data.session)) counts.set(data.session, (counts.get(data.session) ?? 0) + 1);
   }
   const cut = new Set([
-    ...since.filter(cutShort).map(({ data }) => data.session),
+    ...since.filter(sessionInterrupted).map(({ data }) => data.session),
     ...[...counts].flatMap(([session, seen]) => (seen === 1 ? [session] : [])),
   ]);
   const moves = since.flatMap(({ kind, data }) => (kind === MOVED && !cut.has(data.session) ? [data] : []));
@@ -520,7 +520,7 @@ export function nextId(events: readonly LogEvent[], prefix: string): string {
 
 export function sharedOf({ plan, opening, values, seats }: Turn): {
   readonly cap: Cap | undefined;
-  readonly reviewer: Seat | null;
+  readonly reviewer: AgentConfig | null;
   readonly pastStop: string | undefined;
 } {
   return {
@@ -573,7 +573,7 @@ export function selectComparison(input: {
   | { readonly refused: string; readonly needsTasks?: true } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
-  if (starterOwed(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
+  if (needsStarterCheck(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
     const nextStep =
       examiningSession === null
         ? "More post-promotion tasks are needed before comparing."

@@ -18,7 +18,7 @@ import {
   NOTHING_SPENT,
   overloadOf,
   reportedShare,
-  seatMeter,
+  sessionMeter,
   sessionLedger,
   solveEconomyOf,
   spansOf,
@@ -273,7 +273,7 @@ describe("a session's ledger", () => {
 
 describe("a seat's meter", () => {
   const catalogued = () => {
-    const meter = seatMeter(opus);
+    const meter = sessionMeter(opus);
     meter.catalogue({ getModels: () => [served, { ...served, id: "claude-free", cost: { ...zero } }] });
     return meter;
   };
@@ -287,7 +287,7 @@ describe("a seat's meter", () => {
   });
 
   it("prices a turn at the seat's own model before the catalogue is read", () => {
-    expect(seatMeter(opus).turn(turn("claude-opus-5", { input: 1_000_000 }))).toEqual(nearly(4, 10));
+    expect(sessionMeter(opus).turn(turn("claude-opus-5", { input: 1_000_000 }))).toEqual(nearly(4, 10));
   });
 
   it("bills a seat Claude Code served on its result, a compaction included, with the total it reported", () => {

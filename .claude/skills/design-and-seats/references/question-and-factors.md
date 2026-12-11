@@ -18,9 +18,9 @@ Excluded from factors: the wall (binary test invariant), practice results (train
 
 Beyond `AGENTS.md` §1:
 - **Grounding (OSS engines & realistic datasets)**: hand-rolled approximations saturate validity or select for exam-specific conventions that fail outside. Where a domain has real open-source engines (compilers, simulators, physics/chem/structural/statistical software), Examiner installs and pins them in drafting `.toolchain/` (`stageTools`) to ground checks and datasets, and Builder wraps real OSS engines/libraries in `harness/.toolchain/` so Solver solves tasks through them on ordinary workspace files.
-- **Domain validity gradient**: hard-constraint domains (physical feasibility, compilers, simulators) separate harnesses on binary validity, whereas open-ended analytical domains saturate binary validity as a feasibility floor so the noisier objective governs. Report which measure carried a step and inspect the starter's A/A noise floor; raising `GAP_FLOOR` shifts noise while starving supply.
+- **Domain validity gradient**: hard-constraint domains (physical feasibility, compilers, simulators) separate harnesses on binary validity, whereas open-ended analytical domains saturate binary validity as a feasibility floor so the higher-variance objective governs. Report which factor decided a step (`decidedBy`) and inspect the reference A/A control and replicate variance; raising `GAP_FLOOR` trims small-delta variance while starving supply.
 - **Difficulty vs statistical power**: ties drop out; steps detect best at 30–50% reference pass rate. Watch reference validity share and untied task count.
-- **Stricter threshold vs climb speed**: 2 solves/task at 0.02 balances power and noise; an A/A step signals a loose alpha.
+- **Stricter threshold vs climb speed**: 2 solves/task at 0.02 balances statistical power and false-positive rate; an A/A step signals a loose alpha.
 - **Cost vs value**: compare USD/promotion on one meter (`promotion-tuner`); rising solve cost without validity gain is bloat.
 - **Supply vs latency**: harder Examiner drafts take longer and admit fewer tasks; read hours-to-comparison beside admitted count.
 - **Patience vs premature stop**: 6 eligible moves without gain stop a run; extra attempts add false-positive draws (treat `--past-stop` steps cautiously).

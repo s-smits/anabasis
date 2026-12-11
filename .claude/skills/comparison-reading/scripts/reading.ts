@@ -5,7 +5,7 @@ import { formatTally } from "#skills/main/print.ts";
 import { billedRate } from "#src/campaign/admission.ts";
 import { calledBy, type Called, namesOf } from "#src/campaign/names.ts";
 import {
-  carriedBy,
+  decidedBy,
   isSignificant,
   type Paired,
   scoresIn,
@@ -214,7 +214,7 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>):
     zone.valid += valid;
     zone.solves += pair.old.length;
     zone[valid === 0 ? "none" : valid === pair.old.length ? "all" : "some"] += 1;
-    zone[carriedBy(pair) ?? "tied"] += 1;
+    zone[decidedBy(pair) ?? "tied"] += 1;
   }
   return { zone, gap };
 }

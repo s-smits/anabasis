@@ -2,7 +2,7 @@
 // prints it whole, and the Builder's opening message is the same rows through the Builder's filter.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
-import { campaignOf, type Handover, openSteps } from "../src/campaign/summary.ts";
+import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
 import {
   formatComparisonHistory,
   formatPracticeFailures,
@@ -133,7 +133,7 @@ const tallied = (reading: string, wins: number, ties: number, losses = 0): JsonO
   valid: { old: [4 - ties, 0, ties], fresh: [0, 0, 4] },
   aside: [],
 });
-const steps = (c: ReturnType<typeof campaign>, step: Handover["step"]) =>
+const steps = (c: ReturnType<typeof campaign>, step: CampaignStep["step"]) =>
   campaignOf(c.events()).steps.filter((each) => each.step === step);
 
 describe("a campaign's reading", () => {
@@ -679,7 +679,7 @@ describe("the Builder's filter over that reading", () => {
     });
     const handovers = campaignOf(c.events()).steps;
     const [told] = formatComparisonHistory(handovers);
-    expect(told).toContain("Carried by: validity +0/-1, code +1/-0.");
+    expect(told).toContain("Decided by: validity +0/-1, code +1/-0.");
     expect(told).toContain("Candidate fails: 1 wall-ended.");
     expect(told).not.toMatch(/\bs[12]\b/u);
     const first = handovers[0];
@@ -688,7 +688,7 @@ describe("the Builder's filter over that reading", () => {
         formatComparisonHistory([
           { ...first, carried: { validity: [1, 0], code: [0, 0], judge: [0, 0] } },
         ])[0],
-      ).toContain("Carried by: validity +1/-0.");
+      ).toContain("Decided by: validity +1/-0.");
     }
   });
 });

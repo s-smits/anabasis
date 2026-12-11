@@ -9,10 +9,10 @@
  * comparison has not reported (`Rulings`). Every answer carries its tier and its issues.
  */
 import type { Supply } from "../../../src/campaign/admission.ts";
-import type { Handover } from "../../../src/campaign/summary.ts";
+import type { CampaignStep } from "../../../src/campaign/summary.ts";
 import type { ScheduledAction, Ending as CampaignEnding } from "../../../src/campaign/move.ts";
-import type { Seat, Terms } from "../../../src/campaign/opening.ts";
-import type { Carrier, Tally } from "../../../src/kernel/compare.ts";
+import type { AgentConfig, Terms } from "../../../src/campaign/opening.ts";
+import type { DecidingFactor, Tally } from "../../../src/kernel/compare.ts";
 import type { EventKind } from "../../../src/kernel/log.ts";
 import type { comparedAs } from "../../../src/kernel/reports.ts";
 import type { Ending as SolveEnding } from "../../../src/kernel/solve.ts";
@@ -98,7 +98,7 @@ interface Named {
   readonly why: string;
 }
 
-export type Move = Shown<Handover> & {
+export type Move = Shown<CampaignStep> & {
   /** Its start's place in the log, which names a move in the route and `/api/move`; its id does
    *  not, since a round runs a Builder session and its comparison under one id. */
   readonly index: number;
@@ -158,7 +158,7 @@ export interface ComparisonBar {
     readonly scores: readonly number[];
     readonly flips: number | null;
   } | null;
-  /** Its won and lost tasks by the measure that carried each (`carriedBy`): a headline of 28 won
+  /** Its won and lost tasks by the measure that carried each (`decidedBy`): a headline of 28 won
    *  reads alike whether the new harness answered more tasks or as many more cheaply. Null before
    *  it reports. */
   readonly carried: { readonly won: Carried; readonly lost: Carried } | null;
@@ -258,10 +258,10 @@ export interface CampaignReading extends Answer {
   readonly row: CampaignRow;
   readonly prompt: string | null;
   readonly seats: {
-    readonly builder: Seat | null;
-    readonly examiner: Seat | null;
-    readonly reviewer: Seat | null;
-    readonly solver: Seat | null;
+    readonly builder: AgentConfig | null;
+    readonly examiner: AgentConfig | null;
+    readonly reviewer: AgentConfig | null;
+    readonly solver: AgentConfig | null;
   };
   readonly terms: Terms;
   readonly target: number | null;
@@ -339,14 +339,14 @@ interface ComparisonTerms {
   readonly prediction: string | null;
 }
 
-export type Carried = Readonly<Record<Carrier, number>>;
+export type Carried = Readonly<Record<DecidingFactor, number>>;
 
 export interface ScoredTask {
   readonly task: string;
   readonly taskId: string | null;
   readonly outcome: Outcome | null;
   readonly withheld: Withheld;
-  readonly carried: Carrier | null;
+  readonly carried: DecidingFactor | null;
   readonly old: readonly SolveRow[];
   readonly fresh: readonly SolveRow[];
 }

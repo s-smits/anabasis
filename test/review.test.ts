@@ -657,7 +657,7 @@ describe("rejection adjudication and evidence gates", () => {
         const res = await auditRejection(
           z.reader,
           z.fail({
-            wall: { repoRoot: resolve(import.meta.dir, "..") },
+            sandbox: { repoRoot: resolve(import.meta.dir, "..") },
             verify: async (_t, _a, _sig, files) => {
               given.push(files);
               return files?.[0]?.entries?.[0]?.text === "<t>good</t>"

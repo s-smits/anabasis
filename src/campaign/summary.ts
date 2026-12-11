@@ -1,19 +1,26 @@
-import { type Carrier, type Measures, pointsOf, scoresIn, type Tally, testOf } from "../kernel/compare.ts";
+import {
+  type DecidingFactor,
+  type Measures,
+  pointsOf,
+  scoresIn,
+  type Tally,
+  testOf,
+} from "../kernel/compare.ts";
 import { proposalsOf } from "../kernel/history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
 import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
 import { billedAll, billedParts } from "../kernel/meter.ts";
 import {
+  effectiveRulings,
   ended,
+  isExcludedRejection,
   passed,
   practiceRan,
   type Ran,
   ranUnder,
-  rejectionAside,
   rulingsOf,
   solvesIn,
-  standsOf,
 } from "../kernel/solves.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
 import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
@@ -82,7 +89,7 @@ interface Compared {
   readonly validity: number | null;
   readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
   readonly points: Measures | null;
-  readonly carried: Readonly<Record<Carrier, readonly [number, number]>> | null;
+  readonly carried: Readonly<Record<DecidingFactor, readonly [number, number]>> | null;
   readonly candidateFails: Readonly<Record<string, number>>;
   readonly means: { readonly old: SideMean; readonly fresh: SideMean } | null;
   readonly aside: number;
@@ -95,13 +102,13 @@ interface Compared {
   readonly solved: number;
 }
 
-export type Handover = Examined | Built | Compared;
+export type CampaignStep = Examined | Built | Compared;
 
 export interface Campaign {
   readonly supply: Supply;
   readonly reference: string | null;
   readonly latest: string | null;
-  readonly steps: readonly Handover[];
+  readonly steps: readonly CampaignStep[];
   readonly fails: readonly PracticeFail[];
 }
 
@@ -126,12 +133,12 @@ const STEP_KINDS: readonly EventKind[] = [EXAM_STARTED, BUILD_STARTED, STARTED, 
 function sharedOf(events: readonly LogEvent[]) {
   const bySession = (kind: EventKind) =>
     Map.groupBy(eventsOf(events, kind), ({ event }) => event.data.session);
-  const [practised, stands] = [practiceRan(events), standsOf(events)];
+  const [practised, rulings] = [practiceRan(events), effectiveRulings(events)];
   const endedAt = eventsOf(events, "campaign.ended");
   return {
     owners: ownersOf(events),
     practised,
-    fails: practiceFails(events, practised, stands),
+    fails: practiceFails(events, practised, rulings),
     admissions: admissionsOf(events),
     reports: new Map(lastReports(events).map((report) => [report.session, report])),
     solves: Map.groupBy(solvesIn(events), ({ start }) => start.comparison),
@@ -201,11 +208,11 @@ function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build
 function practiceFails(
   events: readonly LogEvent[],
   practised: readonly Ran[],
-  stands: ReturnType<typeof standsOf>,
+  rulings: ReturnType<typeof effectiveRulings>,
 ) {
   const released = new Set(taskSets(events).released);
   const practice = ended(practised.filter(({ under }) => released.has(under.task))).filter(
-    (solve) => passed(solve) !== null && !rejectionAside(events, solve, stands),
+    (solve) => passed(solve) !== null && !isExcludedRejection(events, solve, rulings),
   );
   const byTask = Map.groupBy(practice, ({ under }) => under.task);
   return practice
@@ -242,12 +249,12 @@ function rulingCounts(
   solves: readonly { readonly id: string }[],
   rulings: ReadonlyMap<string, string | null>,
 ): Readonly<Record<Ruling, number>> {
-  const counts: Record<Ruling, number> = { "solver-fail": 0, "check-defect": 0, unclear: 0 };
-  for (const { id } of solves) {
-    const ruling = rulings.get(id);
-    if (ruling === "solver-fail" || ruling === "check-defect" || ruling === "unclear") counts[ruling] += 1;
-  }
-  return counts;
+  const counts = countBy(solves, ({ id }) => rulings.get(id) ?? "");
+  return {
+    "solver-fail": counts["solver-fail"] ?? 0,
+    "check-defect": counts["check-defect"] ?? 0,
+    unclear: counts.unclear ?? 0,
+  };
 }
 
 function candidateFailKinds(solves: readonly Ran[], fresh: string): Readonly<Record<string, number>> {
@@ -358,7 +365,7 @@ function buildStep(events: readonly LogEvent[], index: number, id: string, share
   };
 }
 
-export function openSteps(steps: readonly Handover[]): string[] {
+export function openSteps(steps: readonly CampaignStep[]): string[] {
   return steps.flatMap((step) => {
     const open = (step.step === "comparison" ? step.reading === null : step.ended === null) && !step.cut;
     return open ? [step.id] : [];
@@ -368,7 +375,7 @@ export function openSteps(steps: readonly Handover[]): string[] {
 export function campaignOf(events: readonly LogEvent[]): Campaign {
   const shared = sharedOf(events);
   const comparisons = new Set<string>();
-  const steps = eventsOf(events, STEP_KINDS).flatMap(({ index, event: { kind, data } }): Handover[] => {
+  const steps = eventsOf(events, STEP_KINDS).flatMap(({ index, event: { kind, data } }): CampaignStep[] => {
     const id = data.session;
     if (!isString(id)) return [];
     if (kind === EXAM_STARTED) return [examStep(events, index, id, shared)];

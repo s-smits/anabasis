@@ -23,13 +23,21 @@ const LEVELS = Object.fromEntries(
   Object.entries(config.rules).filter(([rule]) => NAMES.some((plugin) => rule.startsWith(`${plugin}/`))),
 );
 
+const PLUGIN_SPECIFIERS: Readonly<Record<string, string>> = {
+  ana: "tools/oxlint/ana/index.ts",
+  "anti-slop": "tools/oxlint/anti-slop/index.ts",
+};
+
 async function reportsIn(texts: ReadonlyMap<string, string>): Promise<Map<string, Set<string>>> {
   const directory = mkdtempSync(join(tmpdir(), "ana-examples-"));
   const configPath = join(directory, "oxlintrc.json");
   writeFileSync(
     configPath,
     JSON.stringify({
-      jsPlugins: NAMES.map((name) => ({ name, specifier: join(REPO, `tools/oxlint/${name}/index.ts`) })),
+      jsPlugins: NAMES.map((name) => ({
+        name,
+        specifier: join(REPO, PLUGIN_SPECIFIERS[name] ?? `tools/oxlint/${name}/index.ts`),
+      })),
       rules: LEVELS,
     }),
   );

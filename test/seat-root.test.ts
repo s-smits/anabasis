@@ -230,7 +230,7 @@ describe("a seat's root", () => {
         root,
         home: join(root, "home"),
         temp: join(root, "tmp"),
-        kept: join(root, "kept"),
+        staged: join(root, "staged"),
         host: hostFolder(root),
       };
       const base = await sandboxBase(dirs, { repoRoot: resolve(import.meta.dir, "..") }, "seat-root-test");

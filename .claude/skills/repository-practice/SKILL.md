@@ -29,6 +29,12 @@ bun tools/loc/source-policy.ts
 - **`tools/loc/source-policy.ts`** owns one-way import direction enforcement across production (`src/`, `vendor/`, `packages/`, `tools/` outside `tools/wri/`) and `.claude/skills/main/`.
 - **Actions budget**: inspect with `gh run list --limit 40` before and after any check-relocation change (budget: 1 `ci.yml` run per stack landing, under \$100/month; see [references/local-checks.md](references/local-checks.md)).
 
-## Related skills
+## When to combine or hand off
 
-- [stack-pr](../stack-pr/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [run-management](../run-management/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Branching, pushing, restacking, sanitizing, or writing release notes | [stack-pr](../stack-pr/SKILL.md) (`stack.ts`, `bun run land`) |
+| Shrinking an open stack or folding multi-PR churn before landing | [consolidate-stack](../consolidate-stack/SKILL.md) (`analyze.ts`, `republish.ts`) |
+| Running pre-commit simplification, complexity checks, or comment ratchets | [simplify](../simplify/SKILL.md) or [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) |
+| `preflight.ts` flags a seat/wall surface (`seat-view.ts` required) | [design-and-seats](../design-and-seats/SKILL.md) |
+| `preflight.ts` flags scoring/log replay or live-run checks | [comparison-reading](../comparison-reading/SKILL.md) + [run-management](../run-management/SKILL.md) + [campaign-checkup](../campaign-checkup/SKILL.md) |

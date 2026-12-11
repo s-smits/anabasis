@@ -1,7 +1,7 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
-import { type AgentTool, runAgent, type SeatModels } from "../agent/session.ts";
+import { type AgentModels, type AgentTool, runAgent } from "../agent/session.ts";
 import { endingWith } from "../builder/tools.ts";
 import { waitOut } from "../solver/run.ts";
 import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
@@ -9,7 +9,7 @@ import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
-import { labelsIn, ranUnder, rulingsOf, solvesIn, standsOf, verdictsOf } from "../kernel/solves.ts";
+import { labelsIn, ranUnder, rulingsOf, solvesIn, effectiveRulings, verdictsOf } from "../kernel/solves.ts";
 import {
   applicableTruthChecks,
   blockingOf,
@@ -25,7 +25,7 @@ import { resolveJsonPath } from "../meta/json-evidence.ts";
 import { isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
-import type { ExamWall } from "../tools/command.ts";
+import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import {
   conclusive,
   FILE,
@@ -41,21 +41,21 @@ import {
 export interface Reader {
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
-  readonly models: SeatModels;
+  readonly models: AgentModels;
   readonly wallSeconds?: number;
   readonly kill?: AbortSignal;
 }
 
 export type Ruling = "solver-fail" | "check-defect" | "unclear";
 
-interface RefereeCase {
+interface AuditCase {
   readonly solve: string;
   readonly task: Task;
   readonly contract: Contract;
   readonly checks: string;
   readonly verify: Verifier;
   readonly log: string;
-  readonly wall?: ExamWall;
+  readonly sandbox?: ExaminerSandboxPolicy;
 }
 
 export interface AuditFinding {
@@ -150,7 +150,7 @@ const isDirectFinding = (data: LogEvent["data"]): boolean =>
 
 function afterCheckerRead(events: readonly LogEvent[]) {
   const since = events.findLastIndex(({ kind }) => kind === "checker.read");
-  return { since, scoped: events.slice(since + 1) };
+  return { since, scoped: since === -1 ? events : events.slice(since) };
 }
 
 function reusedRuling(
@@ -181,7 +181,7 @@ function reusedRuling(
   };
   const [labels, stands, verdicts, blockingKey] = [
     labelsIn(scoped),
-    standsOf(scoped),
+    effectiveRulings(scoped),
     verdictsOf(scoped),
     blocking.join("\n"),
   ];
@@ -274,7 +274,7 @@ function priorCheckDefects(
 ): readonly (readonly [string, number])[] {
   const { scoped } = afterCheckerRead(events);
   const rulings = rulingsOf(scoped);
-  const stands = standsOf(scoped);
+  const stands = effectiveRulings(scoped);
   const bySolve = new Map<string, string>();
   for (const {
     event: { data },
@@ -298,7 +298,7 @@ function priorCheckDefects(
 }
 
 function packet(given: {
-  readonly fail: RefereeCase;
+  readonly fail: AuditCase;
   readonly verdict: LoggedVerdict;
   readonly hasAccepted: boolean;
   readonly refusing: ReadonlyMap<string, Refusing>;
@@ -403,7 +403,7 @@ function refusal(
 }
 
 function rulingTool(given: {
-  readonly fail: RefereeCase;
+  readonly fail: AuditCase;
   readonly refusing: ReadonlyMap<string, Refusing>;
   readonly answered: Pick<LoggedVerdict, "answer" | "files">;
   readonly rows: readonly ProbeRow[];
@@ -488,7 +488,7 @@ export async function runAuditSession(given: {
     const began = performance.now();
     const deadline = AbortSignal.timeout(wallSeconds * 1000);
     const turns: AssistantMessage[] = [];
-    let told = false;
+    let nudged = false;
     const { spent, crash } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", cwd),
@@ -501,8 +501,8 @@ export async function runAuditSession(given: {
       opening,
       tools: tools.map((each) =>
         endingWith(each, () => {
-          if (told) return "";
-          told = true;
+          if (nudged) return "";
+          nudged = true;
           const elapsed = (performance.now() - began) / 1000;
           const lowTime = wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
           const wrap = most - turns.length <= 2 || lowTime;
@@ -515,7 +515,7 @@ export async function runAuditSession(given: {
       most,
       next: async () => next,
       onTurn: () => {
-        told = false;
+        nudged = false;
       },
       stops: [deadline, reader.kill],
     });
@@ -580,7 +580,7 @@ export async function runWorkspaceAudit(given: {
   );
 }
 
-export async function auditRejection(reader: Reader, fail: RefereeCase): Promise<AuditFinding> {
+export async function auditRejection(reader: Reader, fail: AuditCase): Promise<AuditFinding> {
   const events = read(fail.log, TRACE_KINDS);
   const verdict = loggedVerdict(events, fail.solve, fail.log);
   if (verdict === null) {
@@ -631,7 +631,7 @@ export async function auditRejection(reader: Reader, fail: RefereeCase): Promise
             contract: fail.contract,
             targets: [target],
             singleSlot: true,
-            wall: fail.wall,
+            sandbox: fail.sandbox,
           },
           verify: async (task, answer, signal, files) =>
             replay !== null && answer === verdict.answer && files === verdict.files

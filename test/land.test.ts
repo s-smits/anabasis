@@ -254,6 +254,7 @@ function sandbox() {
     ...fake,
     ANA_FAKE_LOG: gateLog,
     ANA_HOSTS: "",
+    EVAL_RUNNER: "",
     ANA_RUNNER_SPARE_HELD: undefined,
     ANA_GH_LOG: ghLog,
     ANA_FAKE_PULLS: stack(),

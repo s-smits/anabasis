@@ -61,6 +61,12 @@ Title `# Review: <subject>`, opening with: `"This document is the task, not a dr
 
 The operator pastes/copies unless they explicitly say `"autonomous Oracle review"`: then launch one background `gemini-ask <REVIEW.md> <reply.md>` (saves as `oracle-<app>-<n>.md`; if send fails it copies to clipboard — tell operator once to paste; use `gemini-copy --chat <name> --out <reply.md>` when operator says reply is ready) and verify every claim at source before acting.
 
-## Related skills
+## When to combine or hand off
 
-- [whole-run-investigation](../whole-run-investigation/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [comparison-review](../comparison-review/SKILL.md) · [run-management](../run-management/SKILL.md) · [stack-pr](../stack-pr/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Gathering a fast live/fleet status & harness-size snapshot before packing a brief | [campaign-checkup](../campaign-checkup/SKILL.md) (`table.ts --rows recent,harnesses`, `runs view`) |
+| Packing WRI findings (`findings .ana/wri/<dir> ...`) for an external review | [whole-run-investigation](../whole-run-investigation/SKILL.md) |
+| Packaging a blinded cross-arm or external benchmark second reading | [comparison-review](../comparison-review/SKILL.md) + [comparison-reading](../comparison-reading/SKILL.md) |
+| Moving a live run between worktrees/hosts instead of exporting a read-only zip | [run-management](../run-management/SKILL.md) (`runs move`, `runs copy`) |
+| Generating "open PRs in md format" before stack consolidation or landing | [stack-pr](../stack-pr/SKILL.md) / [consolidate-stack](../consolidate-stack/SKILL.md) (`open-pulls.ts --diffs`) |

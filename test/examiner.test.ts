@@ -1026,13 +1026,19 @@ describe("a session that writes tasks", () => {
       append(log, "task.state", { version, state: "held" });
     };
     const sameEpoch = seat("write", [
-      call("retire_tasks", { tasks: ["t-prev"], reason: "no headroom" }),
+      call("retire_tasks", { tasks: ["t-prev", "t-prev2"], reason: "no headroom" }),
       propose(1),
       propose(2),
+      propose(3),
       finish,
     ]);
     seedTask(sameEpoch.log, "v-prev", "t-prev");
-    const replaced = await examine({ ...sameEpoch.request, wanted: 1 });
+    seedTask(sameEpoch.log, "v-prev2", "t-prev2");
+    const replaced = await examine({
+      ...sameEpoch.request,
+      wanted: 1,
+      limits: { ...sameEpoch.request.limits, puts: 2 },
+    });
     expect(replaced.ended).toBe("supplied");
     expect(replaced.held).toHaveLength(2);
 

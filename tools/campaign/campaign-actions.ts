@@ -4,7 +4,7 @@ import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/b
 import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
-import { originSplitSummary, starterOwed, starterReads } from "#src/campaign/climb.ts";
+import { originSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
@@ -171,7 +171,9 @@ async function startBackgroundExaminer(
   }
   const { turn, decided } = actionTurn(context);
   if (decided.move === "end" || boundedPause(turn.events, context.began)) return null;
-  if (starterOwed(turn.events) && decided.move === "compare" && decided.fresh === "starter") return null;
+  if (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter") {
+    return null;
+  }
 
   const launchPass = (passTurn: Turn, passDecided: ScheduledAction) => {
     const session = nextId(passTurn.events, "x");
@@ -236,7 +238,7 @@ async function startBackgroundExaminer(
         if (
           !added ||
           boundedPause(current.turn.events, context.began) ||
-          !starterOwed(current.turn.events) ||
+          !needsStarterCheck(current.turn.events) ||
           current.decided.move !== "examine"
         ) {
           break;
@@ -362,7 +364,7 @@ async function topUpForCompare(
   if (
     writing != null &&
     ("needsTasks" in checked.named ||
-      starterOwed(checked.turn.events) ||
+      needsStarterCheck(checked.turn.events) ||
       (!("refused" in checked.named) && comparisonsOf(checked.turn.events).length === 0) ||
       poolOf(checked.turn.events).frontier.length <
         poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
@@ -737,7 +739,7 @@ export function formatCampaignStatus(
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
   const idle = idleOf(turn.events) - 1;
   const starterNotice =
-    writing === undefined && starterOwed(turn.events)
+    writing === undefined && needsStarterCheck(turn.events)
       ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare)."
       : null;
   const thinPool =

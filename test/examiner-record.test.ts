@@ -815,7 +815,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Passed every")["t-split"]).toContain("no code headroom (saturated)");
     expect(told.reviews).toContain("Saturated held tasks ready to retire (2): t-sat, t-split.");
     expect(told.reviews).toContain(
-      "High-noise held tasks ready to retire (wide reference A/A swings) (1): t-open.",
+      "High-variance held tasks ready to retire (wide reference replicate spread) (1): t-open.",
     );
     expect(told.reviews).not.toContain("t-quiet");
 

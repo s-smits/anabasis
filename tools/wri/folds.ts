@@ -10,13 +10,13 @@ import {
   type Judged,
   practiceRan,
   solvesIn,
-  standsOf,
+  effectiveRulings,
   verdictsOf,
 } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
-import { DEFECT, REPORTED, STARTED as COMPARISON_STARTED } from "#src/campaign/comparison.ts";
-import type { Handover } from "#src/campaign/summary.ts";
+import { CHECK_DEFECT, REPORTED, STARTED as COMPARISON_STARTED } from "#src/campaign/comparison.ts";
+import type { CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
@@ -470,7 +470,7 @@ export function indexOf(events: readonly LogEvent[]): Index {
     traces,
     verdicts: verdictsOf(events),
     rulings: new Map(of("referee.finding").map((data) => [text(data.solve), data] as const)),
-    stands: standsOf(events),
+    stands: effectiveRulings(events),
     states,
     builds,
     compared,
@@ -482,7 +482,7 @@ export function indexOf(events: readonly LogEvent[]): Index {
   return built;
 }
 
-export function admittedCost(log: Index, steps: readonly Handover[]): string[] {
+export function admittedCost(log: Index, steps: readonly CampaignStep[]): string[] {
   const admitted = steps.reduce((sum, s) => sum + (s.step === "examiner" ? s.held : 0), 0);
   const [, dollars = 0] = spendOf(log.events).find(([role]) => role === "examiner") ?? [];
   return admitted === 0
@@ -523,7 +523,7 @@ export function instrumentTriggers(log: Index): Trigger[] {
   const refused = refusals(log);
   const rulingOf = (s: Solve) => log.stands.get(s.id) ?? (s.role === "try" ? "try" : "unread");
   const ruled = countBy(refused, rulingOf);
-  const defects = refused.filter((s) => rulingOf(s) === DEFECT);
+  const defects = refused.filter((s) => rulingOf(s) === CHECK_DEFECT);
   const defectChecks = countBy(defects, (s) => text(log.rulings.get(s.id)?.check));
   const byCheck = refusalsByCheck(log);
   const [top, next] = Object.entries(byCheck).toSorted(([, a], [, b]) => b - a);

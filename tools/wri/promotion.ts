@@ -16,7 +16,7 @@ import {
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import { smallestSteps } from "#src/kernel/size.ts";
-import type { Call, Seat } from "#src/kernel/trace.ts";
+import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
@@ -315,7 +315,7 @@ function sharedTmpTrigger(log: Index): Trigger[] {
   if (hits.length === 0) {
     return [];
   }
-  const of = (seat: Seat) => hits.filter(({ call }) => call.seat === seat).map(({ call }) => call);
+  const of = (role: TraceRole) => hits.filter(({ call }) => call.seat === role).map(({ call }) => call);
   const solves = new Map(log.solves.map((s) => [s.id, s]));
   const ref = new Map(log.of("comparison.started").map((s) => [text(s.session), text(s.old)]));
   const touched = [...new Set(of("solve").map(({ id }) => id))];
@@ -346,7 +346,7 @@ function sharedTmpTrigger(log: Index): Trigger[] {
   const programs = [...namers].flatMap(([p, b]) =>
     p.includes("/bin/") ? [`${p} by ${[...b].toSorted().join(" ")}`] : [],
   );
-  const sessions = (seat: Seat) => tally(countBy(of(seat), ({ id }) => id || "unknown"));
+  const sessions = (role: TraceRole) => tally(countBy(of(role), ({ id }) => id || "unknown"));
   const lines = [
     ...(touched.length > 0 ? [`${plural(touched.length, "solve")} by side: ${tally(bySide)}`] : []),
     ...(of("build").length > 0 ? [`Builder calls: ${sessions("build")}`] : []),

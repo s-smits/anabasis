@@ -37,13 +37,13 @@ interface JudgeCase {
   readonly prompt?: string | undefined;
 }
 
-export interface Asked {
+export interface PairRequest {
   readonly comparison: string;
   readonly first: string;
   readonly second: string;
 }
 
-interface PairCase extends JudgeCase, Asked {}
+interface PairCase extends JudgeCase, PairRequest {}
 
 const PAIR_SYSTEM = [
   "Compare answers A and B to one task and record which serves the task better overall (holistic), or neither.",
@@ -202,7 +202,7 @@ async function voted(
     description: "Inspect an image file delivered by Answer A or Answer B.",
     parameters: Type.Object({
       answer: Type.Union([Type.Literal("A"), Type.Literal("B")]),
-      path: Type.String({ minLength: 1 }),
+      path: Type.String(),
     }),
     execute: async (args) => {
       const image = (args.answer === "A" ? a.images : b.images).get(

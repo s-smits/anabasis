@@ -4,7 +4,7 @@ import {
   REPORTED as COMPARISON_REPORTED,
   STARTED as COMPARISON_STARTED,
 } from "../src/campaign/comparison.ts";
-import { detectable } from "../src/kernel/compare.ts";
+import { detectable, isSignificant } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { lastReports, referenceOf } from "../src/kernel/reports.ts";
@@ -18,7 +18,9 @@ import {
 } from "../src/meta/filesystem.ts";
 import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
+import { join, resolve } from "../src/meta/path.ts";
+import { capturedExecPath } from "../src/meta/process.ts";
+import { stageExam } from "../tools/campaign/exam.ts";
 import { HOST_TOOLS_FILE } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/stable-json.ts";
@@ -28,28 +30,55 @@ import { taskSets } from "../src/kernel/task.ts";
 import { aimRows, nearnessRows, practiceRows } from "../tools/wri/tasks.ts";
 import {
   catalogueText,
+  cycleViewOf,
+  droppedOf,
   findingsLedger,
   type Lane,
   lanesOf,
+  ledgerOf,
   ownersOf,
+  recordWith,
   REFERENCES,
   section,
+  standingLines,
+  stillMissingOf,
   vettingFaults,
   rowsOf,
 } from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/signals.ts";
 import { deliverableRows } from "../tools/wri/rejections.ts";
-import { READERS, readerOutput, readersFor, sourceOf } from "../tools/wri/derive.ts";
+import {
+  derive,
+  derivedLine,
+  derivedMap,
+  derivedText,
+  folderOf,
+  READERS,
+  readerOutput,
+  readersFor,
+  sourceOf,
+} from "../tools/wri/derive.ts";
+import { draftRows, grade } from "../tools/wri/drafted.ts";
+import { investigationIndex, synthesesByCampaign } from "../tools/wri/index.ts";
 import { epochSpendLines, executionRows, transferRows } from "../tools/wri/climb.ts";
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
-import { gamingRows, portabilityRows } from "../tools/wri/names.ts";
-import { reportIndex, reportOf, ROWS, sessionsOf } from "../tools/wri/investigation.ts";
+import { gamingRows, nameRows, portabilityRows } from "../tools/wri/names.ts";
+import {
+  filled,
+  movedTo,
+  numbersOf,
+  reportIndex,
+  reportOf,
+  ROWS,
+  sessionsOf,
+} from "../tools/wri/investigation.ts";
 import { pairRows, sideGap, scoreRows } from "../tools/wri/pairs.ts";
-import { spentTo } from "../tools/wri/promotion.ts";
+import { equalMost, equalNeed, shortOf, spareOf, spentTo, untied } from "../tools/wri/promotion.ts";
+import { madeOf } from "../tools/wri/trajectory.ts";
 import { overview } from "../tools/wri/read.ts";
 import { activeClockOf as clockOf } from "../src/kernel/meter.ts";
-import { conditionOf } from "./helpers/logged-round.ts";
+import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 
 const [SOLVE_STARTED, SOLVE_FINISHED, SOLVE_CALL] = [
@@ -937,6 +966,42 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(portText).toContain(
       `${leakDigest.slice(0, 8)} (promoted): guide 4L (host-only yes, portable 2L, above-leaks 3, above-keys 0, above-rules 0)`,
     );
+
+    const leakPhrase = "calibrating the western tidal gauge sensor array carefully";
+    const leakStates = join(dir, "name-leak-states");
+    const leakHarness = "d".repeat(64);
+    mkdirSync(join(leakStates, leakHarness, "agent"), { recursive: true });
+    writeFileSync(
+      join(leakStates, leakHarness, "agent", "BUILT_AGENTS.md"),
+      `Handle unique_token_99 and follow ${leakPhrase} without base64.\n`,
+    );
+    const leakedNames = nameRows(
+      [
+        {
+          at: AT,
+          kind: "task.proposed",
+          data: {
+            version: "1".repeat(64),
+            taskId: "tidal-1",
+            family: "coastal",
+            task: {
+              taskId: "tidal-1",
+              family: "coastal",
+              publicInput: {
+                note: `Use ${leakPhrase} with unique_token_99.`,
+                nested: ["extra"],
+                base64: "ignored_base64_blob_99",
+              },
+            },
+          },
+        },
+      ],
+      leakStates,
+    ).join("\n");
+    expect(leakedNames).toContain("public");
+    expect(leakedNames).toContain("phrase");
+    expect(leakedNames).toContain("tidal-1");
+    expect(leakedNames).not.toContain("ignored_base64_blob_99");
 
     const examsDir = join(dir, "exams");
     const draft = {
@@ -2468,6 +2533,376 @@ describe("the hours between two events", () => {
       }
     } finally {
       rmSync(snap, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("WRI alignment, grading, and CLI boundaries", () => {
+  it("checks promotion margin math properties, derived packet I/O, investigation indexing, and cycle ledgers", async () => {
+    for (const level of [0.02, 0.05]) {
+      const strong = [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000];
+      const spare = spareOf(strong, level);
+      expect(spare).toBeGreaterThan(0);
+      expect(isSignificant(strong.slice(spare), level)).toBe(true);
+      expect(isSignificant(strong.slice(spare + 1), level)).toBe(false);
+      const mixed = [1000, 1000, 1000, 1000, 1000, -1000, -1000];
+      const short = shortOf(mixed, level);
+      expect(short).toBeGreaterThan(0);
+      if (short !== null) {
+        const flip = (k: number) => [...mixed.slice(0, 5), ...mixed.slice(5).map((v, i) => (i < k ? -v : v))];
+        expect(isSignificant(flip(short), level)).toBe(true);
+        expect(isSignificant(flip(short - 1), level)).toBe(false);
+      }
+      const need = equalNeed(1, level);
+      expect(need).not.toBeNull();
+      if (need !== null) {
+        expect(isSignificant([...Array.from({ length: need }, () => 1000), -1000], level)).toBe(true);
+        expect(isSignificant([...Array.from({ length: need - 1 }, () => 1000), -1000], level)).toBe(false);
+      }
+      const most = equalMost(10, level);
+      expect(most).not.toBeNull();
+      if (most !== null) {
+        expect(most.wins + most.losses).toBeLessThanOrEqual(10);
+        expect(
+          isSignificant(
+            [
+              ...Array.from({ length: most.wins }, () => 1000),
+              ...Array.from({ length: most.losses }, () => -1000),
+            ],
+            level,
+          ),
+        ).toBe(true);
+        expect(
+          isSignificant(
+            [
+              ...Array.from({ length: 10 - most.losses - 1 }, () => 1000),
+              ...Array.from({ length: most.losses + 1 }, () => -1000),
+            ],
+            level,
+          ),
+        ).toBe(false);
+      }
+    }
+    expect(untied({ wins: 6, losses: 1, ties: 3, p: 0.01 })).toBe("7 of 10");
+
+    const work = mkdtempSync(join(tmpdir(), "ana-wri-align-"));
+    try {
+      const logDir = join(work, "demo-fresh");
+      mkdirSync(logDir, { recursive: true });
+      const logPath = join(logDir, "log.jsonl");
+      writeFileSync(logPath, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+      const outRoot = join(work, "derived");
+      const pureReaders = READERS.filter((r) => !("args" in r)).slice(0, 4);
+      const first = await derive(logPath, { root: outRoot, repo: work, readers: pureReaders });
+      const cached = await derive(logPath, { root: outRoot, repo: work, readers: pureReaders });
+      expect([first.ran, cached.ran, first.dir === folderOf(outRoot, logPath)]).toEqual([true, false, true]);
+      const mapped = derivedMap([{ name: "demo-fresh", dir: first.dir }]);
+      expect(mapped).toContain(`${pureReaders[0]?.name ?? ""}.txt`);
+      expect(derivedLine([first], outRoot)).toContain("derived 1 of 1 campaigns into");
+      expect(derivedText([first], pureReaders)).toContain("demo-fresh");
+      expect(madeOf(events, "hc", "hp")).toStrictEqual({
+        made: "a state its Builder practised and never froze",
+        parent: null,
+      });
+      expect(madeOf(events, "hd", "hp").made).toContain("no record of its making");
+      expect(
+        overview([
+          { at: "2026-11-01T00:00:00Z", kind: SOLVE_STARTED, data: { solve: "s-cut" } },
+          { at: "2026-11-01T00:05:00Z", kind: "campaign.ended", data: { ending: "stop" } },
+        ]).triggers.some((t) => t.name === "SOLVE NEVER FINISHED" && t.detail === "1 solve"),
+      ).toBe(true);
+
+      const withDraft: LogEvent[] = [
+        {
+          at: "2026-11-01T00:00:00Z",
+          kind: "exam.drafted",
+          data: {
+            session: "d-1",
+            draft: {
+              domain: "stats",
+              scope: "s",
+              conventions: "c",
+              rules: [{ id: "R1", statement: "ok", source: "s" }],
+              answerFormat: { type: "object", properties: { v: { type: "number" } } },
+              checks: [{ id: "c1", rule: "R1", assertion: "a" }],
+              evaluator: "export const checks = {};",
+              tasks: [{ family: "f", publicInput: {}, hidden: null }],
+              accept: [],
+              reject: [],
+            },
+          },
+        },
+      ];
+      expect(draftRows(withDraft).join("\n")).toContain("standing draft (d-1):");
+
+      const wriRoot = join(work, "wri");
+      const invA = join(wriRoot, "2026-11-01-alpha");
+      const invB = join(wriRoot, "2026-11-02-beta");
+      mkdirSync(join(invA, "lanes"), { recursive: true });
+      mkdirSync(invB, { recursive: true });
+      writeFileSync(join(invA, "investigation.json"), JSON.stringify({ log: logPath }));
+      writeFileSync(
+        join(invA, "synthesis.md"),
+        "## 1. Binding constraint\n\nHeadroom dropped after promo 1.\n\n## 3. Findings\n\n| id | outcome |\n| --- | --- |\n| F1 | confirmed |\n",
+      );
+      writeFileSync(join(invA, "vetting.md"), "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n");
+      writeFileSync(join(invA, "lanes", "01-report.md"), "# Lane 1\n");
+      const byCamp = synthesesByCampaign(wriRoot);
+      expect(byCamp.get("demo-fresh")?.constraint).toContain("Headroom dropped");
+      const indexed = investigationIndex(wriRoot, { runs: [], now: Date.parse("2026-11-05T00:00:00Z") });
+      expect(indexed.text).toContain("2026-11-01-alpha");
+      expect(indexed.text).toContain("2026-11-02-beta");
+
+      const rec = recordWith(
+        "",
+        ["demo-fresh"],
+        () => "2026-11-01",
+        () => ({ exitCode: 0, text: "ok\n" }),
+      );
+      expect(rec.failed).toEqual([]);
+      expect(rec.text).toContain("# The record across runs");
+      expect(standingLines("| key | finding |\n| --- | --- |\n| k1 | real gap |\n")).toBe("- `k1`: real gap");
+      writeFileSync(join(work, "still-missing.md"), "## Intentionally opposed\n- P2\n");
+      expect(ledgerOf(work, work, "still-missing.md")).toBe(join(work, "still-missing.md"));
+      const runLedger = {
+        name: "demo-fresh",
+        predictions: "| id | claim |\n| --- | --- |\n| P1 | wins |\n| P2 | holds |\n",
+        outcomes: "| id | outcome |\n| --- | --- |\n| P1 | refuted |\n| P2 | confirmed |\n",
+        plan: "## Not done\n- item\n\n## Intentionally opposed\n- P3\n",
+        older: "",
+        events: 10,
+        awaited: true,
+        stale: false,
+      };
+      expect(cycleViewOf([runLedger]).join("\n")).toContain("P1");
+      expect(droppedOf([runLedger], []).join("\n")).toContain("P1 (refuted)");
+      expect(stillMissingOf(runLedger).join("\n")).toContain("P1: refuted");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("checks multi-rollout pairing, supporting promotions, starter transfers, and selection helpers", () => {
+    const at = "2026-11-01T00:00:00Z";
+    expect(numbersOf("1,3-5")).toEqual([1, 3, 4, 5]);
+    expect(() => numbersOf("1-x")).toThrow();
+    expect(movedTo("/gone/demo/log.jsonl", [{ name: "demo", path: "/kept/demo/log.jsonl" }])).toBe(
+      "/kept/demo/log.jsonl",
+    );
+    expect(() => movedTo("/gone/other/log.jsonl", [])).toThrow();
+    expect(filled("<!-- skip -->\nhi {lane}", { lane: "01" })).toBe("hi 01");
+    expect(() => filled("{missing}", {})).toThrow();
+
+    const [h0, h1] = ["a".repeat(64), "b".repeat(64)];
+    const t = (version: string, family: string): LogEvent[] => [
+      {
+        at,
+        kind: "task.proposed",
+        data: { version, taskId: version, task: { taskId: version, family, publicInput: {}, hidden: null } },
+      },
+      { at, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+    ];
+    const r1 = roundSolves("g-1", [h0, h1], { "t-1": "FF PP", "t-2": "PP PP" });
+    const r2 = roundSolves("g-2", [h1, h0], { "t-3": "PP FF", "t-4": "PP FF" });
+    const multiLog: LogEvent[] = [
+      { at, kind: "campaign.opened", data: { prompt: "demo", starter: h0 } },
+      ...t("t-1", "fam-a"),
+      ...t("t-2", "fam-b"),
+      { at, kind: COMPARISON_STARTED, data: { session: "g-1", old: h0, fresh: h1, starter: h0 } },
+      ...r1.events,
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-1",
+          old: h0,
+          fresh: h1,
+          starter: h0,
+          reading: "step",
+          level: 0.05,
+          frontier: { differences: [1000, 0], of: ["t-1", "t-2"] },
+          scored: { wins: 1, losses: 0, ties: 1, p: 0.5 },
+          noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
+          budgets: [{ turns: 10, wins: 1, losses: 0, ties: 1, p: 0.5 }],
+          ...r1.terms,
+        },
+      },
+      { at, kind: "harness.promoted", data: { harness: h1, from: h0, rests: [{ comparison: "g-1" }] } },
+      ...t("t-3", "fam-c"),
+      ...t("t-4", "fam-d"),
+      { at, kind: COMPARISON_STARTED, data: { session: "g-2", old: h1, fresh: h0, starter: h0 } },
+      ...r2.events,
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-2",
+          old: h1,
+          fresh: h0,
+          starter: h0,
+          reading: "step",
+          level: 0.05,
+          scored: { wins: 2, losses: 0, ties: 0, p: 0.25, differences: [1000, 1000], of: ["t-3", "t-4"] },
+          noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
+          ...r2.terms,
+        },
+      },
+    ];
+    expect(pairRows(multiLog).join("\n")).toContain("A/A |difference| rebuilt median");
+    expect(scoreRows(multiLog).join("\n")).toContain("validity 1-0-1");
+    expect(transferRows(multiLog).join("\n")).toContain("g-2 transfer");
+    expect(
+      overview(multiLog).triggers.some((tr) => tr.name === "PROMOTED" && tr.detail.includes("rests on g-1")),
+    ).toBe(true);
+  });
+
+  it("grades answers offline against a staged exam and exercises wri, drafted --public, and rejections --solve CLIs", async () => {
+    const at = "2026-11-01T00:00:00Z";
+    const h0 = "a".repeat(64);
+    const work = mkdtempSync(join(tmpdir(), "ana-wri-cli-"));
+    try {
+      const examDir = join(work, "exam-run");
+      mkdirSync(examDir, { recursive: true });
+      const draft = {
+        domain: "demo",
+        scope: "check positive numbers",
+        conventions: "return v",
+        rules: [{ id: "R1", statement: "v must be positive", source: "demo" }],
+        answerFormat: {
+          type: "object",
+          properties: { v: { type: "number" } },
+          required: ["v"],
+          additionalProperties: false,
+        },
+        checks: [{ id: "positive", rule: "R1", assertion: "v > 0" }],
+        evaluator:
+          'export const checks = { positive: ({ artifact }) => typeof artifact?.v === "number" && artifact.v > 0 };',
+        tasks: [{ family: "f1", publicInput: { x: 1 }, hidden: null }],
+        accept: [{ task: 0, answer: { v: 1 } }],
+        reject: [{ task: 0, answer: { v: 0 }, rule: "R1", check: "positive" }],
+      };
+      stageExam(examDir, draft);
+      const examLogPath = join(examDir, "log.jsonl");
+      const examEvents: LogEvent[] = [
+        { at, kind: "campaign.opened", data: { prompt: "demo", starter: h0 } },
+        { at, kind: "exam.drafted", data: { session: "d-1", draft } },
+        {
+          at,
+          kind: "task.proposed",
+          data: {
+            version: "v-grade",
+            taskId: "t-grade",
+            task: { taskId: "t-grade", family: "f1", publicInput: { x: 1 }, hidden: null },
+          },
+        },
+        { at, kind: "task.gate", data: { version: "v-grade", gate: 1, outcome: "passed" } },
+        { at, kind: "task.state", data: { version: "v-grade", state: "released" } },
+        {
+          at,
+          kind: SOLVE_STARTED,
+          data: { solve: "s-grade", condition: requireJsonValue(conditionOf(h0, "v-grade")) },
+        },
+        {
+          at,
+          kind: "verdict",
+          data: {
+            solve: "s-grade",
+            task: "t-grade",
+            kind: "fail",
+            answer: { v: 0 },
+            checker: { kind: "rejected", blocking: ["positive"], detail: "v <= 0" },
+          },
+        },
+        { at, kind: SOLVE_FINISHED, data: { solve: "s-grade", ending: "rejected" } },
+        {
+          at,
+          kind: "referee.finding",
+          data: {
+            solve: "s-grade",
+            ruling: "solver-fail",
+            check: "positive",
+            rule: "R1",
+            field: "$.v",
+            reason: "zero fails positive",
+            probes: [1],
+            probeRows: [
+              {
+                id: 1,
+                original: { kind: "rejected", blocking: ["positive"] },
+                changed: { kind: "passed" },
+                moved: ["positive"],
+                changes: [{ path: "$.v", value: "1" }],
+              },
+            ],
+          },
+        },
+      ];
+      writeFileSync(examLogPath, `${examEvents.map((e) => JSON.stringify(e)).join("\n")}\n`);
+      const ansFile = join(work, "ans.json");
+      writeFileSync(ansFile, JSON.stringify({ v: 1 }));
+      const ansDir = join(work, "answers");
+      mkdirSync(ansDir, { recursive: true });
+      writeFileSync(join(ansDir, "t-grade--1.json"), JSON.stringify({ v: 1 }));
+      const gradeLines: string[] = [];
+      const emit = (line: string) => {
+        gradeLines.push(line);
+      };
+      for (const opts of [
+        {
+          log: examLogPath,
+          task: "t-grade",
+          answer: ansFile,
+          solve: undefined,
+          set: ["v=2"],
+          answers: undefined,
+          emit,
+        },
+        {
+          log: examLogPath,
+          task: undefined,
+          answer: undefined,
+          solve: "s-grade",
+          set: [],
+          answers: undefined,
+          emit,
+        },
+        {
+          log: examLogPath,
+          task: undefined,
+          answer: undefined,
+          solve: undefined,
+          set: [],
+          answers: ansDir,
+          emit,
+        },
+      ]) {
+        expect(await grade(opts)).toBe(0);
+      }
+      const gradedText = gradeLines.join("\n");
+      expect(gradedText).toContain("set $.v: 1 -> 2");
+      expect(gradedText).toContain("with the change: pass");
+      expect(gradedText).toContain("recorded: fail");
+      expect(gradedText).toContain("regraded: fail positive");
+      expect(gradedText).toMatch(/t-grade--1\.json\s+[0-9a-f]{8}\s+t-grade\s+pass/u);
+
+      const repoRoot = resolve(import.meta.dirname, "..");
+      const spawn = (rel: string, ...args: string[]) =>
+        Bun.spawnSync([capturedExecPath, join(repoRoot, rel), ...args], {
+          cwd: repoRoot,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+      const wriRead = spawn("tools/wri/wri.ts", "read", "--log", examLogPath);
+      expect(wriRead.exitCode).toBe(0);
+      expect(wriRead.stdout.toString()).toContain("A. campaign and log");
+      const pubOut = spawn("tools/wri/drafted.ts", examLogPath, "--public");
+      expect(pubOut.exitCode).toBe(0);
+      expect(pubOut.stdout.toString()).toContain("public exam:");
+      const rejOut = spawn("tools/wri/rejections.ts", examLogPath, "--solve", "s-grade");
+      expect(rejOut.exitCode).toBe(0);
+      expect(rejOut.stdout.toString()).toContain("probe 1 (cited):");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
     }
   });
 });

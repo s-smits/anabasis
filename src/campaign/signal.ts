@@ -1,9 +1,9 @@
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports, referenceOf } from "../kernel/reports.ts";
-import { SEATS, traceKind, unfinished } from "../kernel/trace.ts";
+import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, revertOwed, starterIn, starterOwed } from "./climb.ts";
+import { epochsOf, needsRevert, needsStarterCheck, starterIn } from "./climb.ts";
 
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
@@ -11,7 +11,7 @@ export const ABLATION = { comparisons: 4, promotions: 2 } as const;
 
 const PAUSE_AFTER = {
   next: ["solve.finished", ...CALL_KINDS],
-  compacted: SEATS.map((seat) => traceKind(seat, "compacted")),
+  compacted: TRACE_ROLES.map((role) => traceKind(role, "compacted")),
   reported: ["comparison.reported"],
   promoted: ["harness.promoted"],
   examined: ["exam.finished"],
@@ -64,14 +64,14 @@ export function unpromotedStep(events: readonly LogEvent[]): boolean {
 export function pausePointReached(events: readonly LogEvent[], after: string, base: number): boolean {
   if (pauseCountOf(events, pauseKindsOf(after)) <= base) return false;
   if (after !== "reported") return true;
-  return !unpromotedStep(events) && !starterOwed(events) && !revertOwed(events);
+  return !unpromotedStep(events) && !needsStarterCheck(events) && !needsRevert(events);
 }
 
 export function ablationPause(events: readonly LogEvent[]): string | null {
   const already = events.some(
     ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
   );
-  if (already || unpromotedStep(events) || starterOwed(events) || revertOwed(events)) return null;
+  if (already || unpromotedStep(events) || needsStarterCheck(events) || needsRevert(events)) return null;
   const compared = lastReports(events).length;
   const promoted = Math.max(
     0,

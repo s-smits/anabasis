@@ -14,7 +14,7 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import {
   type CommandSandbox,
   heldSeconds,
-  makeSeatDirs,
+  makeSolveDirs,
   type NetworkReach,
   networkReach,
   runSandboxed,
@@ -35,7 +35,7 @@ async function inSeat(
   const dirs = solveDirs(`command-${crypto.randomUUID()}`);
   const release = await claimRoot(dirs.root);
   try {
-    makeSeatDirs(dirs);
+    makeSolveDirs(dirs);
     const base = solveIsolationPolicy({ repoRoot, otherTrees: options.otherTrees ?? [] });
     if ("unsupported" in base) throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
     await use({
@@ -189,9 +189,9 @@ describe.concurrent("a solve's walled commands", () => {
             [
               `cat ${join(repoRoot, "secret")} 2>/dev/null || echo repo-refused`,
               `cat ${join(sibling, "package.json")} 2>/dev/null || echo sibling-refused`,
-              `echo x 2>/dev/null > ${join(dirs.kept, "made")} || echo kept-refused`,
-              `ln -s / ${join(dirs.kept, "link")} 2>/dev/null || echo link-refused`,
-              `rmdir ${dirs.kept} 2>/dev/null || echo removal-refused`,
+              `echo x 2>/dev/null > ${join(dirs.staged, "made")} || echo kept-refused`,
+              `ln -s / ${join(dirs.staged, "link")} 2>/dev/null || echo link-refused`,
+              `rmdir ${dirs.staged} 2>/dev/null || echo removal-refused`,
               "echo own-canary > own && cat own",
             ].join("; "),
           );

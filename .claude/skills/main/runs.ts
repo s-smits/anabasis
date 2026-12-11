@@ -7,9 +7,9 @@ import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { activeClockOf, billedBetween, seatMeter } from "#src/kernel/meter.ts";
+import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, lastReports } from "#src/kernel/reports.ts";
-import { askedOf, type Seat, traced } from "#src/kernel/trace.ts";
+import { requestedModels, type TraceRole, traced } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
@@ -36,9 +36,9 @@ const OPENED = {
   draft: "examiner",
   referee: "reviewer",
   solve: "solver",
-} as const satisfies Record<Seat, string>;
+} as const satisfies Record<TraceRole, string>;
 
-type Meter = ReturnType<typeof seatMeter>;
+type Meter = ReturnType<typeof sessionMeter>;
 
 export interface Promotion {
   readonly nth: number;
@@ -92,6 +92,11 @@ export interface Run {
   readonly aaObjectiveSteps: number;
   readonly aaLevels: readonly number[];
   readonly ending: string;
+  readonly logPath: string;
+  readonly starterHarness: string | null;
+  readonly checkpoints: number;
+  readonly latestHarness: string | null;
+  readonly promotedHarness: string | null;
 }
 
 export interface Asked {
@@ -215,7 +220,7 @@ function meters(): (name: string) => Meter {
     const found = held.get(name);
     if (found !== undefined) return found;
     models ??= backends(sweepOptions());
-    const meter = seatMeter(modelNamed(name));
+    const meter = sessionMeter(modelNamed(name));
     meter.catalogue(models);
     held.set(name, meter);
     return meter;
@@ -223,7 +228,7 @@ function meters(): (name: string) => Meter {
 }
 
 function repricedOf(events: readonly LogEvent[], meterOf: (name: string) => Meter) {
-  const asked = askedOf(events);
+  const asked = requestedModels(events);
   const opening = openingOf(events);
   const seats = { ...opening?.seats, solver: opening?.solver ?? null };
   let total = 0;
@@ -256,6 +261,29 @@ function cutOf(logged: readonly LogEvent[], { until, age = Infinity }: Cut) {
   const end = events.at(-1)?.at;
   const last = events.length < seen.length ? aged : end === undefined ? 0 : Date.parse(end);
   return { events, last, moment: Math.min(now, aged) };
+}
+
+function harnessesOf(events: readonly LogEvent[]) {
+  const starter = starterIn(events);
+  const seen = new Set<string>();
+  let latest: string | null = null;
+  for (const { kind, data } of events) {
+    const raw =
+      kind === "build.checkpoint" || kind === "build.finished" || kind === "harness.promoted"
+        ? [data.harness]
+        : kind === "harness.version"
+          ? [data.version]
+          : kind === "comparison.started"
+            ? [data.fresh, data.old]
+            : [];
+    for (const digest of raw) {
+      if (isString(digest) && digest !== "" && digest !== starter) {
+        seen.add(digest);
+        latest = digest;
+      }
+    }
+  }
+  return { starterHarness: starter, checkpoints: seen.size, latestHarness: latest };
 }
 
 function runOf(
@@ -311,6 +339,7 @@ function runOf(
   const admissible = stamp(firstComparisonDelay(events)?.index ?? -1);
   const ended = endingOf(events);
   const noise = epochs[0]?.falsePromotion;
+  const { starterHarness, checkpoints, latestHarness } = harnessesOf(events);
   return {
     name: found.name,
     host: found.archived ?? "here",
@@ -347,6 +376,11 @@ function runOf(
     aaObjectiveSteps: noise?.byMeasure.objective.errors ?? 0,
     aaLevels: noise?.levels ?? [],
     ending: ended ?? "no ending",
+    logPath: found.path,
+    starterHarness,
+    checkpoints,
+    latestHarness,
+    promotedHarness: promotions.at(-1)?.harness ?? null,
   };
 }
 

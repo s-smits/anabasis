@@ -5,7 +5,7 @@
 import { nextBound } from "../../../../src/campaign/summary.ts";
 import { fixedIn, type Report, reported } from "../../../../src/campaign/comparison.ts";
 import {
-  carriedBy,
+  decidedBy,
   differenceOf,
   type Paired,
   scoresIn,
@@ -127,7 +127,7 @@ function carriedIn(pairs: readonly Paired[]): { won: Carried; lost: Carried } {
   const won = { validity: 0, code: 0, judge: 0 };
   const lost = { ...won };
   for (const pair of pairs) {
-    const by = carriedBy(pair);
+    const by = decidedBy(pair);
     if (by === null) continue;
     if (differenceOf(pair) > 0) won[by] += 1;
     else lost[by] += 1;

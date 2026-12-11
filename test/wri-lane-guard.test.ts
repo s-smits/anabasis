@@ -84,9 +84,11 @@ describe("the lane guard", () => {
       "jq -r .data /a/data/runs/h/run/log.jsonl > /tmp/lane/out.txt 2>&1",
       String.raw`grep -n '\.env' src/meta/env.ts`,
       `cd ${WRI}; sed -i '' 's/a/b/' lanes/14-report.md`,
+      String.raw`echo $(printf "%s" "safe \"quoted\" text")`,
     ]) {
       expect(bash(ok)).toBeNull();
     }
+    expect(bash('echo $(cat ".env")')).not.toBeNull();
     for (const [refused, why] of [
       ["cd /a && bun tools/campaign/signal.ts --stop x", "a campaign command"],
       [

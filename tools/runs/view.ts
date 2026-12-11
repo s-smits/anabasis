@@ -1,11 +1,12 @@
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
-import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { epochsOf, starterIn, starterReads } from "#src/campaign/climb.ts";
 import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
-import { askedOf, type Plan } from "#src/campaign/state.ts";
-import { type Campaign, campaignOf, type Handover, openSteps } from "#src/campaign/summary.ts";
+import { compareRequestOf, type Plan } from "#src/campaign/state.ts";
+import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
+import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import {
@@ -23,7 +24,7 @@ import { traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { gitText } from "#src/meta/git.ts";
 import { isString } from "#src/meta/json-shape.ts";
-import { resolve } from "#src/meta/path.ts";
+import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -52,14 +53,14 @@ const STANDINGS = [
 
 const row = (id: string, body: string) => `  ${id.padEnd(11)} ${body}`;
 
-function stateOf(step: Exclude<Handover, { readonly step: "comparison" }>, now: number): string {
+function stateOf(step: Exclude<CampaignStep, { readonly step: "comparison" }>, now: number): string {
   if (step.ended !== null) return step.ended;
   if (step.cut) return "interrupted before completion (superseded by a later step)";
   const mins = Math.max(0, Math.round((now - Date.parse(step.last)) / MINUTE_MS));
   return `active, ${plural(step.turns, "turn")}, last event at ${step.last.slice(11, 19)}Z (${plural(mins, "minute")} ago)`;
 }
 
-function stepLine(step: Handover, now: number, called: Called): string {
+function stepLine(step: CampaignStep, now: number, called: Called): string {
   if (step.step === "examiner") {
     return row(
       step.id,
@@ -147,6 +148,22 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
 export const decidedOn = (events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction =>
   nextAction(events, planOn(events, values));
 
+function harnessSummaryRow(
+  logPath: string,
+  campaign: Campaign,
+  events: readonly LogEvent[],
+  called: Called,
+): string | null {
+  const found = latestHarnessInventory(
+    join(dirname(logPath), "states"),
+    [campaign.latest, campaign.reference],
+    starterIn(events),
+  );
+  return found === null
+    ? null
+    : row("harness", `${called(found.digest)} · ${formatHarnessInventory(found.inventory)}`);
+}
+
 export async function view(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
@@ -170,9 +187,11 @@ export async function view(args: readonly string[]): Promise<void> {
   const open = openSteps(campaign.steps);
   const reads = starterReads(events);
   const { barLines, epochLine } = await import("../campaign/close.ts");
+  const harnessLine = harnessSummaryRow(run.path, campaign, events, called);
   console.log(
     [
       ...lines.slice(0, 2),
+      ...(harnessLine === null ? [] : [harnessLine]),
       ...(isString(successor) ? [row("successor", successor)] : []),
       ...lines.slice(2),
       "Climb summary",
@@ -198,7 +217,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     }
     if (checkerRead && gates >= floor && /^(task|campaign)\./.test(kind)) {
       const prefix = events.slice(0, at + 1);
-      if (refusals(supplyOf(prefix), askedOf(planOn(prefix))).length === 0) return at;
+      if (refusals(supplyOf(prefix), compareRequestOf(planOn(prefix))).length === 0) return at;
     }
   }
   return -1;

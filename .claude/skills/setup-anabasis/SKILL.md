@@ -18,6 +18,9 @@ disable-model-invocation: true
 3. **Seat credentials:** if any provider is ready, report it. For Claude OAuth (`claude/<model>`), instruct the user to run `bun run setup --token` in their own terminal (saves `CLAUDE_CODE_OAUTH_TOKEN` to `.env` mode `0600` and verifies via `bun run runs usage`). For API keys or Codex, point to `.env` (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`) or `codex login` (`~/.codex/auth.json`). Skip multi-host setup unless asked (`.env.runs.example`).
 4. **Finish:** re-run `bun run setup` (and `bun run runs usage` if Claude OAuth is set) and point to `README.md` ("Run it") for a `--dry-run` campaign in a dedicated worktree.
 
-## Related skills
+## When to combine or hand off
 
-- [repository-practice](../repository-practice/SKILL.md) · [run-management](../run-management/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Verifying repo rules, hooks, or fleet check routing after local setup | [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`, `bun run gate`) |
+| Launching a `--dry-run` or live campaign once credentials pass `runs usage` | [run-management](../run-management/SKILL.md) → [campaign-checkup](../campaign-checkup/SKILL.md) |

@@ -10,7 +10,7 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { AgentTool } from "../../src/agent/session.ts";
 import type { Draft } from "../../src/examiner/draft.ts";
 import type { ExamRequest } from "../../src/examiner/session.ts";
-import type { Wall } from "../../src/examiner/shell.ts";
+import type { ExaminerSandbox } from "../../src/examiner/shell.ts";
 import type { Condition } from "../../src/kernel/condition.ts";
 import type { Contract } from "../../src/kernel/contract.ts";
 import { type EventKind, read } from "../../src/kernel/log.ts";
@@ -33,7 +33,7 @@ export const NOTE = "Stacked two requirements.";
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const USED =
   /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/;
-export const WALL: Wall = { repoRoot: REPO, packRoots: [] };
+export const WALL: ExaminerSandbox = { repoRoot: REPO, packRoots: [] };
 export const CONTRACT: Contract = {
   answerFormat: {
     type: "object",

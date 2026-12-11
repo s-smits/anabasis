@@ -15,12 +15,14 @@ import {
 import { addedLines, gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { availableParallelism } from "#src/meta/os.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
+import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { answeredBy, type Job, LEDGER, mutantsOf, resultsOf, runMutants, verdictOf } from "./mutate.ts";
+import { survivorClusters } from "./shared.ts";
 
 const CAMPAIGN_SUITES = ["test/harness-builder.test.ts", "test/campaign-kill.test.ts", "test/climb.test.ts"];
 
@@ -39,11 +41,29 @@ const OWNERS = new Map<string, readonly string[]>([
   ["tools/campaign/harness-builder.ts", []],
 ]);
 
+const CORE_TIERS = [
+  "src/kernel/",
+  "src/campaign/",
+  "src/audit/",
+  "src/builder/",
+  "src/examiner/",
+  "src/harness/",
+  "src/solver/",
+  "src/sandbox/",
+  "tools/campaign/",
+  "src/",
+] as const;
+
+const tierOf = (file: string): number => {
+  const index = CORE_TIERS.findIndex((prefix) => file.startsWith(prefix));
+  return index === -1 ? CORE_TIERS.length : index;
+};
+
 const TRANSPILER = new Bun.Transpiler({ loader: "ts" });
 
 const slug = (owner: string) => owner.replaceAll("/", "_").replace(/\.ts$/u, "");
 const stem = (owner: string, base: string | null) =>
-  base === null ? slug(owner) : `${slug(owner)}.diff-${base.slice(0, 9)}`;
+  base === null ? slug(owner) : `${slug(owner)}.diff-${base.replaceAll("/", "_").slice(0, 9)}`;
 
 function timingsOf(tree: string): ReadonlyMap<string, number> {
   try {
@@ -90,8 +110,15 @@ function testIndex(tree: string) {
   const named = (test: string, path: string) =>
     [path, joinedPath(path)].some((needle) => code.get(test)?.includes(needle) === true);
   const timings = timingsOf(tree);
+  const stemOf = (path: string) => basename(path).replace(/(?:\.test)?\.ts$/u, "");
+  const affinity = (owner: string, test: string): number => {
+    const [o, t] = [stemOf(owner), stemOf(test)];
+    if (t === o) return 0;
+    if (o.length >= 4 && t.includes(o)) return 1;
+    return direct.get(test)?.has(owner) === true ? 2 : 3;
+  };
   const order = (owner: string) => (a: string, b: string) => {
-    const nearer = Number(direct.get(a)?.has(owner) !== true) - Number(direct.get(b)?.has(owner) !== true);
+    const nearer = affinity(owner, a) - affinity(owner, b);
     const [ta, tb] = [timings.get(a), timings.get(b)];
     if (nearer !== 0) return nearer;
     if (ta !== undefined && tb !== undefined) return ta - tb;
@@ -139,7 +166,12 @@ export function planOf(tree: string, here: string, head: string, wanted: string 
   const owners =
     targets === null
       ? [...OWNERS.keys()].filter((owner) => existsSync(join(tree, owner)))
-      : [...targets.keys()];
+      : [...targets.keys()].toSorted(
+          (a, b) =>
+            tierOf(a) - tierOf(b) ||
+            (targets.get(a)?.size ?? 0) - (targets.get(b)?.size ?? 0) ||
+            compareCodeUnits(a, b),
+        );
   const suitesFor = testIndex(tree);
   const jobs: Job[] = [];
   const untested: [string, number][] = [];
@@ -211,7 +243,15 @@ function survivorsOf(tree: string, commit: string, rows: Rows) {
     if (verdictOf(row) !== "survived" || answered(row)) return [];
     const source = sourceOf(row.file, row.line).trim();
     const what = `${row.label}  ${source}`;
-    return [{ id: row.id, key: `${row.file}  ${what}`, line: `${row.file}:${String(row.line)}  ${what}` }];
+    return [
+      {
+        id: row.id,
+        file: row.file,
+        line: row.line,
+        key: `${row.file}  ${what}`,
+        detail: `${row.file}:${String(row.line)}  ${what}`,
+      },
+    ];
   });
 }
 
@@ -257,6 +297,10 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
   );
   if (recheck.length > 0) writeFileSync(idsFile, `${recheck.join("\n")}\n`);
   else rmSync(idsFile, { force: true });
+  const totalsByFile = new Map(
+    [...Map.groupBy(now, (row) => row.file)].map(([file, group]) => [file, group.length] as const),
+  );
+  const clusters = survivorClusters(tree, added, totalsByFile);
   const since = base ?? prevFull;
   const lines = [
     base === null
@@ -274,7 +318,24 @@ function writeReport({ tree, state, here, head, base, prevFull, jobs, untested, 
       ? "No earlier complete pass to compare."
       : `New survivors since ${since.slice(0, 9)}: ${String(added.length)}`,
     ...(recheck.length > 0 ? [`Recheck IDs (\`mutate.ts run --only\`): \`${idsFile}\``] : []),
-    ...added.map(({ line }) => `- \`${line}\``),
+    ...(clusters.length > 0
+      ? [
+          "",
+          "## Survivor clusters",
+          "",
+          printed(
+            ["file", "function", "survived", "route"],
+            clusters.map((c) => [
+              `\`${c.file}\``,
+              `\`${c.fn}:${String(c.declLine)}\``,
+              String(c.survived),
+              c.commitR ? "commit-r" : "widen",
+            ]),
+          ),
+          "",
+        ]
+      : []),
+    ...added.map(({ detail }) => `- \`${detail}\``),
   ];
   writeFileSync(join(here, "report.md"), `${lines.join("\n")}\n`);
   return {
@@ -329,6 +390,13 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   }
   const earlier = new Set([done?.commit, done?.full].filter(isString));
   for (const job of jobs) carryForward(tree, state, head, earlier, job);
+  const timeoutArg = args.int("timeout");
+  if (timeoutArg !== null && timeoutArg <= 0) {
+    args.die(`--timeout must be positive: ${String(timeoutArg)}`);
+  }
+  const localArg = args.int("local");
+  if (localArg !== null && localArg < 0) args.die(`--local must be non-negative: ${String(localArg)}`);
+  const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
   const deadline = deadlineOf(args.value("until"));
   let finished = jobs.length === 0;
   if (!finished && Date.now() < deadline) {
@@ -336,11 +404,12 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
       const { unrun } = await runMutants(tree, jobs, {
         fleet: true,
         jobs: undefined,
-        local: Math.max(2, Math.floor(availableParallelism() / 2)),
+        local: localArg ?? Math.max(2, Math.floor(availableParallelism() / 2)),
         stopAtKill: true,
-        seconds: args.int("timeout") ?? 900,
+        seconds: timeoutArg ?? 900,
         deadline,
         clones: join(state, "clone"),
+        ...keysIf(exclude.size > 0, () => ({ exclude })),
       });
       finished = unrun === 0;
     } catch (error) {
@@ -373,8 +442,17 @@ if (import.meta.main) {
   await runCommand(
     {
       name: "nightly",
-      usage: "usage: nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--full]",
-      options: { state: "text", until: "text", timeout: "int", diff: "text", full: "flag" },
+      usage:
+        "usage: nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--full] [--local N] [--exclude <host>]...",
+      options: {
+        state: "text",
+        until: "text",
+        timeout: "int",
+        diff: "text",
+        full: "flag",
+        local: "int",
+        exclude: "list",
+      },
       positionals: 1,
     },
     async (args: CommandArgs) => nightly(args, args.positionals[0] ?? ""),

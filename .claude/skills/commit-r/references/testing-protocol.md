@@ -15,7 +15,7 @@ Importance belongs to a line, not a file: decision code inside a report module i
 
 ## Mutation verification
 
-Owned by [mutation-testing](../../mutation-testing/SKILL.md) (`scripts/mutate.ts` and `scripts/nightly.ts`): covers the rewrite-time comparative (`--old`, ≤15% unexplained `O-` bar, zero `unread`) and solo mutation oracles for `commit-r` step 8, standing nightly fleet sweeps (`--fleet`), survivor triage, equivalent-mutant retirement, and clone/timeout hygiene.
+Owned by [test-code-alignment](../../test-code-alignment/SKILL.md) (`scripts/reach.ts`, `scripts/mutate.ts`, and `scripts/nightly.ts`): covers deterministic function reachability (`reach.ts`), rewrite-time comparative (`--old`, ≤15% unexplained `O-` bar, zero `unread`) and solo mutation oracles for `commit-r` step 8, standing nightly fleet sweeps (`--fleet`), survivor triage, equivalent-mutant retirement, and clone/timeout hygiene.
 
 ## Suite acceleration and concurrency edge cases
 

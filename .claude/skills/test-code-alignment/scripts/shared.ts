@@ -42,9 +42,14 @@ export interface FileCoverage {
 }
 interface ParsedLiterals {
   readonly spawns: boolean;
+  readonly spawnLines: ReadonlySet<number>;
   readonly strings: readonly string[];
   readonly joinedPaths: readonly string[];
   readonly codeChunks: readonly string[];
+}
+export interface SpawnerGate {
+  readonly host: string;
+  readonly lines: ReadonlySet<number>;
 }
 
 const SPAWN_CALL_RE =
@@ -198,6 +203,7 @@ function collectJoinPaths(node: ts.CallExpression, out: string[]): void {
 export function parseLiterals(file: string, source: string): ParsedLiterals {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
   let spawns = false;
+  const spawnLines = new Set<number>();
   const [strings, joinedPaths, codeChunks]: [string[], string[], string[]] = [[], [], []];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
@@ -208,11 +214,15 @@ export function parseLiterals(file: string, source: string): ParsedLiterals {
       if (staticString(node) !== null) strings.push(text);
     } else if (ts.isCallExpression(node)) {
       collectJoinPaths(node, joinedPaths);
+      const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+      if (ts.isIdentifier(callee) && SPAWN_CALL_RE.test(callee.text)) {
+        spawnLines.add(tree.getLineAndCharacterOfPosition(node.expression.getStart(tree)).line + 1);
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(tree);
-  return { spawns, strings, joinedPaths, codeChunks };
+  return { spawns, spawnLines, strings, joinedPaths, codeChunks };
 }
 
 const hasTail = (list: readonly string[], needle: string) =>
@@ -252,7 +262,64 @@ export function suiteSpawns(root: string, paths: readonly string[]): boolean {
   return false;
 }
 
-export function indexSuites(root: string, explicitSuites?: readonly string[]) {
+function productionSpawnerGates(root: string, repoFiles: readonly string[]) {
+  const byDir = Map.groupBy(repoFiles, dirname);
+  const gates = new Map<string, SpawnerGate[]>();
+  for (const host of repoFiles) {
+    const siblings = byDir.get(dirname(host)) ?? [];
+    if (siblings.length < 2) continue;
+    const text = readFileSync(join(root, host), "utf8");
+    if (!/(?:spawn|Spawn|run|exec|Exec|child_process)/u.test(text)) continue;
+    const parsed = parseLiterals(host, text);
+    if (!parsed.spawns) continue;
+    for (const c of siblings) {
+      if (c !== host && parsed.strings.includes(basename(c))) {
+        gates.set(c, [...(gates.get(c) ?? []), { host, lines: parsed.spawnLines }]);
+      }
+    }
+  }
+  return gates;
+}
+
+export function productionSpawners(root: string, repoFiles: readonly string[]) {
+  return new Map(
+    [...productionSpawnerGates(root, repoFiles)].map(([child, list]) => [child, list.map((g) => g.host)]),
+  );
+}
+
+function dirSpawnerGates(
+  root: string,
+  dir: string,
+  cache: Map<string, ReadonlyMap<string, readonly SpawnerGate[]>>,
+) {
+  let table = cache.get(dir);
+  if (table === undefined) {
+    const absDir = join(root, dir);
+    const siblings = existsSync(absDir)
+      ? readdirSync(absDir)
+          .filter(
+            (name) => /\.[cm]?tsx?$/u.test(name) && !name.endsWith(".d.ts") && !/\.test\.tsx?$/u.test(name),
+          )
+          .map((name) => (dir === "." ? name : `${dir}/${name}`))
+      : [];
+    table = productionSpawnerGates(root, siblings);
+    cache.set(dir, table);
+  }
+  return table;
+}
+
+export function spawnerGatesFor(root: string, files: readonly string[]) {
+  const byDir = new Map<string, ReadonlyMap<string, readonly SpawnerGate[]>>();
+  const out = new Map<string, readonly SpawnerGate[]>();
+  for (const file of files) {
+    const found = dirSpawnerGates(root, dirname(file), byDir).get(file);
+    if (found !== undefined && found.length > 0) out.set(file, found);
+  }
+  return out;
+}
+
+export function indexSuites(rawRoot: string, explicitSuites?: readonly string[]) {
+  const root = existsSync(rawRoot) ? realpathSync(resolve(rawRoot)) : resolve(rawRoot);
   const tests =
     explicitSuites ??
     readdirSync(join(root, "test"))
@@ -261,6 +328,7 @@ export function indexSuites(root: string, explicitSuites?: readonly string[]) {
   const imported = new Map<string, Set<string>>();
   const direct = new Map<string, Set<string>>();
   const parsed = new Map<string, ParsedLiterals>();
+  const dirSpawners = new Map<string, ReadonlyMap<string, readonly SpawnerGate[]>>();
   for (const suite of tests) {
     const all = within(root, suite, Number.POSITIVE_INFINITY);
     all.delete(suite);
@@ -270,6 +338,8 @@ export function indexSuites(root: string, explicitSuites?: readonly string[]) {
     direct.set(suite, hop);
     parsed.set(suite, parseLiterals(suite, readFileSync(join(root, suite), "utf8")));
   }
+  const spawnersOf = (owner: string): readonly string[] =>
+    (dirSpawnerGates(root, dirname(owner), dirSpawners).get(owner) ?? []).map((g) => g.host);
   let timings: ReadonlyMap<string, number> | null = null;
   const stemOf = (p: string) => basename(p).replace(/(?:\.test)?\.ts$/u, "");
   return {
@@ -283,22 +353,25 @@ export function indexSuites(root: string, explicitSuites?: readonly string[]) {
     orderedFor: (owner: string, extras: readonly string[] = []): string[] => {
       timings ??= timingsOf(root);
       const activeTimings = timings;
-      const affinity = (test: string) => {
-        const [o, t] = [stemOf(owner), stemOf(test)];
+      const targets = [owner, ...spawnersOf(owner)];
+      const affinityOf = (target: string, test: string) => {
+        const [o, t] = [stemOf(target), stemOf(test)];
         return t === o
           ? 0
           : o.length >= 4 && t.includes(o)
             ? 1
-            : direct.get(test)?.has(owner) === true
+            : direct.get(test)?.has(target) === true
               ? 2
               : 3;
       };
+      const affinity = (test: string) => Math.min(...targets.map((target) => affinityOf(target, test)));
       let matched = tests.filter((s) => {
-        if (imported.get(s)?.has(owner) === true) return true;
         const lit = parsed.get(s);
-        return (
-          lit !== undefined &&
-          (mentionsPath(lit, owner) || lit.codeChunks.some((chunk) => hasEmbeddedPath(chunk, owner)))
+        return targets.some(
+          (target) =>
+            imported.get(s)?.has(target) === true ||
+            (lit !== undefined &&
+              (mentionsPath(lit, target) || lit.codeChunks.some((chunk) => hasEmbeddedPath(chunk, target)))),
         );
       });
       const parent = dirname(owner);

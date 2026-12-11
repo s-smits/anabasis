@@ -6,6 +6,7 @@ import {
   slotsForLoad,
   type WorkerSlot,
 } from "../.claude/skills/test-code-alignment/scripts/runner.ts";
+import { indexSuites, spawnerGatesFor } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import { verdict } from "../.claude/skills/test-code-alignment/scripts/remote.ts";
 import {
   createStealHub,
@@ -549,6 +550,24 @@ describe("the mutation oracle", () => {
     expect(byLine.get(4)).toStrictEqual({ order: false, tag: false });
 
     expect([0, 0.25, 0.4, 0.7, 0.85, 0.95].map((b) => slotsForLoad(2, b))).toStrictEqual([6, 6, 4, 2, 1, 0]);
+    const spawnerTree = join(root, "spawner-route-tree");
+    mkdirSync(join(spawnerTree, "src"), { recursive: true });
+    mkdirSync(join(spawnerTree, "test"), { recursive: true });
+    writeFileSync(join(spawnerTree, "src", "child.ts"), "export const ok = (x: number) => x > 0;\n");
+    writeFileSync(
+      join(spawnerTree, "src", "host.ts"),
+      'export const run = () => Bun.spawn(["bun", "child.ts"]);\n',
+    );
+    writeFileSync(
+      join(spawnerTree, "test", "host.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { run } from "../src/host.ts";\nit("runs", () => expect(typeof run).toBe("function"));\n',
+    );
+    expect(indexSuites(spawnerTree).orderedFor("src/child.ts")).toStrictEqual(["test/host.test.ts"]);
+    expect(
+      spawnerGatesFor(spawnerTree, ["src/child.ts"])
+        .get("src/child.ts")
+        ?.map((g) => [g.host, [...g.lines]]),
+    ).toStrictEqual([["src/host.ts", [1]]]);
     const aborted = new AbortController();
     aborted.abort();
     const early = await runCaptured([capturedExecPath, "-e", "process.exit(0)"], { signal: aborted.signal });

@@ -16,8 +16,8 @@ import { runCaptured } from "#src/meta/subprocess.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
 import * as ts from "typescript5";
-import { estMsOf, runPool, type SuiteEntry } from "./runner.ts";
-import { cleanLocalTestEnv, normRel } from "./shared.ts";
+import { estMsOf, runPool, SLOW_SUITE_MS, type SuiteEntry } from "./runner.ts";
+import { cleanLocalTestEnv, normRel, type SpawnerGate } from "./shared.ts";
 
 export interface ProbeMutant {
   readonly id: string;
@@ -53,14 +53,19 @@ export interface ProbeContext {
   readonly fnOnlyByFile: ReadonlyMap<string, readonly number[]>;
   readonly fileIds: ReadonlyMap<string, number>;
   readonly sandboxedFiles: ReadonlySet<string>;
+  readonly spawnerBacked: ReadonlySet<string>;
+  readonly spawnerGateMutants: ReadonlyMap<number, readonly number[]>;
   readonly probes: Map<string, SuiteProbe>;
   readonly pending: Map<string, Promise<SuiteProbe>>;
+  readonly queue: (() => void)[];
+  activeProbes: number;
   fallbackTripped: boolean;
 }
 
 const REGEX_META_RE = /[.*+?^${}()|[\]\\]/gu;
 const CHECK_CHILD = "src/kernel/check-child.ts";
 const MAX_NARROW_TESTS = 12;
+const MAX_CONCURRENT_PROBES = 2;
 
 export function buildTestPattern(labels: ReadonlySet<string>): string | null {
   if (labels.size === 0 || labels.size > MAX_NARROW_TESTS) return null;
@@ -122,10 +127,12 @@ function collectInserts(
   tree: ts.SourceFile,
   indexedMutants: readonly (readonly [number, ProbeMutant])[],
   fnMarkerId: number,
+  lineMarkers?: ReadonlyMap<number, readonly number[]>,
 ): {
   readonly inserts: Insert[];
   readonly covered: Set<number>;
   readonly fnOnlyModuleIds: number[];
+  readonly hitGateLines: Set<number>;
 } {
   const bySpan = new Map<string, number[]>();
   const startMap = new Map<number, number[]>();
@@ -141,16 +148,25 @@ function collectInserts(
   }
   const inserts: Insert[] = [];
   const covered = new Set<number>();
+  const hitGateLines = new Set<number>();
   const wrapExpr = (node: ts.Node, ids: readonly number[]) => {
     const tag = ids.map((i) => `__anaH(${String(i)})`).join(",");
     inserts.push(
       { pos: node.getStart(tree), text: `(${tag},`, order: 1 },
       { pos: node.getEnd(), text: ")", order: -1 },
     );
-    for (const i of ids) covered.add(i);
+    for (const i of ids) if (i >= 0) covered.add(i);
   };
   const visit = (node: ts.Node): void => {
     const [start, end] = [node.getStart(tree), node.getEnd()];
+    if (lineMarkers !== undefined && ts.isCallExpression(node)) {
+      const line = tree.getLineAndCharacterOfPosition(node.expression.getStart(tree)).line + 1;
+      const gateIds = lineMarkers.get(line);
+      if (gateIds !== undefined && gateIds.length > 0) {
+        wrapExpr(node, gateIds);
+        hitGateLines.add(line);
+      }
+    }
     if (isBodyFunction(node) && node.body !== undefined) {
       if (ts.isBlock(node.body)) {
         inserts.push({ pos: node.body.getStart(tree) + 1, text: `__anaH(${String(fnMarkerId)});`, order: 2 });
@@ -193,7 +209,7 @@ function collectInserts(
     ts.forEachChild(node, visit);
   };
   visit(tree);
-  return { inserts, covered, fnOnlyModuleIds };
+  return { inserts, covered, fnOnlyModuleIds, hitGateLines };
 }
 
 export function instrumentForProbe(req: {
@@ -202,10 +218,21 @@ export function instrumentForProbe(req: {
   readonly indexedMutants: readonly (readonly [number, ProbeMutant])[];
   readonly fnMarkerId: number;
   readonly fallbackHitFile: string;
-}): { readonly code: string; readonly allCovered: boolean; readonly fnOnlyModuleIds: readonly number[] } {
-  const { src, file, indexedMutants, fnMarkerId, fallbackHitFile } = req;
+  readonly lineMarkers?: ReadonlyMap<number, readonly number[]> | undefined;
+}): {
+  readonly code: string;
+  readonly allCovered: boolean;
+  readonly fnOnlyModuleIds: readonly number[];
+  readonly hitGateLines: ReadonlySet<number>;
+} {
+  const { src, file, indexedMutants, fnMarkerId, fallbackHitFile, lineMarkers } = req;
   const tree = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const { inserts, covered, fnOnlyModuleIds } = collectInserts(tree, indexedMutants, fnMarkerId);
+  const { inserts, covered, fnOnlyModuleIds, hitGateLines } = collectInserts(
+    tree,
+    indexedMutants,
+    fnMarkerId,
+    lineMarkers,
+  );
   inserts.sort((a, b) => b.pos - a.pos || a.order - b.order);
   let out = src;
   for (const ins of inserts) {
@@ -233,6 +260,7 @@ export function instrumentForProbe(req: {
     code: header + out,
     allCovered: covered.size + fnOnlyModuleIds.length === indexedMutants.length,
     fnOnlyModuleIds,
+    hitGateLines,
   };
 }
 
@@ -352,8 +380,9 @@ export function setupProbeContext(req: {
   readonly hitDir: string;
   readonly mutants: readonly ProbeMutant[];
   readonly originals: ReadonlyMap<string, string>;
+  readonly spawnerGates?: ReadonlyMap<string, readonly SpawnerGate[]> | undefined;
 }): ProbeContext | null {
-  const { clone, realRoot, hitDir, mutants, originals } = req;
+  const { clone, realRoot, hitDir, mutants, originals, spawnerGates } = req;
   mkdirSync(hitDir, { recursive: true });
   const preload = join(hitDir, "probe-preload.mjs");
   const fallbackHit = join(hitDir, "fallback.jsonl");
@@ -365,25 +394,66 @@ export function setupProbeContext(req: {
   const fnOnlyByFile = new Map<string, readonly number[]>();
   const fileIds = new Map<string, number>();
   const sandboxedFiles = new Set<string>();
+  const spawnerGateMutants = new Map<number, readonly number[]>();
+  const hostLineMarkers = new Map<string, Map<number, number[]>>();
+  const pendingBacked = new Map<string, readonly SpawnerGate[]>();
   let nextMarker = -1;
   for (const [file, indexed] of byFile) {
-    const src = originals.get(file);
+    const norm = normRel(clone, file, realRoot);
+    if (!isCheckChildReachable(realRoot, norm)) continue;
+    sandboxedFiles.add(norm);
+    const gates = spawnerGates?.get(norm);
+    if (
+      gates === undefined ||
+      gates.length === 0 ||
+      !gates.every(
+        ({ host, lines }) =>
+          lines.size > 0 && !isCheckChildReachable(realRoot, host) && existsSync(join(clone, host)),
+      )
+    ) {
+      continue;
+    }
+    const gateId = nextMarker;
+    nextMarker -= 1;
+    spawnerGateMutants.set(
+      gateId,
+      indexed.map(([idx]) => idx),
+    );
+    pendingBacked.set(norm, gates);
+    for (const { host, lines } of gates) {
+      const byLine = hostLineMarkers.get(host) ?? new Map<number, number[]>();
+      hostLineMarkers.set(host, byLine);
+      for (const line of lines) byLine.set(line, [...(byLine.get(line) ?? []), gateId]);
+    }
+  }
+  const wrappedByHost = new Map<string, ReadonlySet<number>>();
+  for (const file of new Set([...byFile.keys(), ...hostLineMarkers.keys()])) {
+    const indexed = byFile.get(file) ?? [];
+    const src =
+      originals.get(file) ??
+      (existsSync(join(clone, file)) ? readFileSync(join(clone, file), "utf8") : undefined);
     if (src === undefined) return null;
     const markerId = nextMarker;
     nextMarker -= 1;
-    fileIds.set(file, markerId);
-    const norm = normRel(clone, file, realRoot);
-    if (isCheckChildReachable(realRoot, norm)) sandboxedFiles.add(norm);
+    if (indexed.length > 0) fileIds.set(file, markerId);
     const res = instrumentForProbe({
       src,
       file,
       indexedMutants: indexed,
       fnMarkerId: markerId,
       fallbackHitFile: fallbackHit,
+      lineMarkers: hostLineMarkers.get(file),
     });
     if (!res.allCovered) return null;
     writeFileSync(join(clone, file), res.code);
-    fnOnlyByFile.set(file, res.fnOnlyModuleIds);
+    if (indexed.length > 0) fnOnlyByFile.set(file, res.fnOnlyModuleIds);
+    if (hostLineMarkers.has(file)) wrappedByHost.set(file, res.hitGateLines);
+  }
+  const spawnerBacked = new Set<string>();
+  for (const [norm, gates] of pendingBacked) {
+    if (gates.every(({ host, lines }) => [...lines].every((l) => wrappedByHost.get(host)?.has(l) === true))) {
+      spawnerBacked.add(norm);
+    }
   }
   return {
     clone,
@@ -394,8 +464,12 @@ export function setupProbeContext(req: {
     fnOnlyByFile,
     fileIds,
     sandboxedFiles,
+    spawnerBacked,
+    spawnerGateMutants,
     probes: new Map(),
     pending: new Map(),
+    queue: [],
+    activeProbes: 0,
     fallbackTripped: false,
   };
 }
@@ -444,18 +518,20 @@ function parseHitRows(hitFile: string, ctx: ProbeContext): Map<string, SuiteHit>
       }
     }
   }
-  for (const [file, markerId] of ctx.fileIds) {
-    const fHit = fnHits.get(markerId);
-    if (fHit === undefined) continue;
-    for (const idx of ctx.fnOnlyByFile.get(file) ?? []) {
+  const expandMarker = (markerId: number, idxs: readonly number[]) => {
+    const hit = fnHits.get(markerId);
+    if (hit === undefined) return;
+    for (const idx of idxs) {
       const m = ctx.mutants[idx];
       if (m === undefined) continue;
-      if (fHit.star) addHit(m.id, "", "*");
-      for (const [f, labels] of fHit.byFile) {
+      if (hit.star) addHit(m.id, "", "*");
+      for (const [f, labels] of hit.byFile) {
         for (const l of labels) addHit(m.id, f, l);
       }
     }
-  }
+  };
+  for (const [file, markerId] of ctx.fileIds) expandMarker(markerId, ctx.fnOnlyByFile.get(file) ?? []);
+  for (const [gateId, idxs] of ctx.spawnerGateMutants) expandMarker(gateId, idxs);
   return hits;
 }
 
@@ -470,6 +546,12 @@ export async function probeSuite(
   const inflight = ctx.pending.get(suiteName);
   if (inflight !== undefined) return inflight;
   const run = (async (): Promise<SuiteProbe> => {
+    while (ctx.activeProbes >= MAX_CONCURRENT_PROBES) {
+      await new Promise<void>((done) => {
+        ctx.queue.push(done);
+      });
+    }
+    ctx.activeProbes += 1;
     const hitFile = join(ctx.hitDir, `${crypto.randomUUID()}.jsonl`);
     const runTmp = join(tmpdir(), `ana-probe-tmp-${crypto.randomUUID()}`);
     mkdirSync(runTmp, { recursive: true });
@@ -505,6 +587,8 @@ export async function probeSuite(
       ctx.probes.set(suiteName, result);
       return result;
     } finally {
+      ctx.activeProbes -= 1;
+      ctx.queue.shift()?.();
       rmSync(hitFile, { force: true });
       rmSync(runTmp, { recursive: true, force: true });
       ctx.pending.delete(suiteName);
@@ -525,7 +609,12 @@ export function resolveProbePlan(req: {
   const { ctx, suiteName, normFile, isSpawner, mutantId, paths } = req;
   const probe = ctx.probes.get(suiteName);
   if (probe === undefined || !probe.ok) return "unprobed";
-  if (isSpawner && (ctx.fallbackTripped || ctx.sandboxedFiles.has(normFile))) return "full";
+  if (
+    isSpawner &&
+    (ctx.fallbackTripped || (ctx.sandboxedFiles.has(normFile) && !ctx.spawnerBacked.has(normFile)))
+  ) {
+    return "full";
+  }
   const hit = probe.hits.get(mutantId);
   if (hit === undefined) return "skip";
   if (hit.star) return "full";
@@ -552,6 +641,7 @@ export function initProbeFromBase(req: {
   readonly clonesPrefix: string;
   readonly mutants: readonly ProbeMutant[];
   readonly originals: ReadonlyMap<string, string>;
+  readonly spawnerGates?: ReadonlyMap<string, readonly SpawnerGate[]> | undefined;
 }): ProbeContext | null {
   if (req.baseClone === null || req.mutants.length === 0) return null;
   const clone = `${req.clonesPrefix}.probe`;
@@ -569,6 +659,7 @@ export function initProbeFromBase(req: {
     hitDir,
     mutants: req.mutants,
     originals: req.originals,
+    spawnerGates: req.spawnerGates,
   });
   if (ctx === null) {
     rmSync(clone, { recursive: true, force: true });
@@ -594,25 +685,32 @@ export async function probeLocalSeed(req: {
   readonly times: Map<string, number | null>;
   readonly sharedTimes: Map<string, number | null>;
   readonly bgTasks: Promise<void>[];
+  readonly bgSignal?: AbortSignal | undefined;
 }): Promise<SuiteEntry[]> {
-  const { probeCtx, seed, all, lazy, seats, seconds, timings, times, sharedTimes, bgTasks } = req;
+  const { probeCtx, seed, all, lazy, seats, seconds, timings, times, sharedTimes, bgTasks, bgSignal } = req;
   const fallbacks: SuiteEntry[] = [];
   const seedNames = new Set(seed.map(([n]) => n));
-  if (lazy && all.length <= 12) {
-    const restSlow = all
-      .filter(([n]) => !seedNames.has(n))
-      .toSorted(([, a], [, b]) => estMsOf(timings, b) - estMsOf(timings, a));
-    const bgLimit = Math.min(2, Math.max(1, seats - 2));
-    bgTasks.push(
-      runPool(restSlow, bgLimit, undefined, async ([name, paths]) => {
-        if (!paths.every((p) => existsSync(join(probeCtx.clone, p)))) return;
-        const res = await probeSuite(probeCtx, name, paths, seconds);
-        if (res.ok) {
-          times.set(name, res.elapsed);
-          sharedTimes.set(name, res.elapsed);
-        }
-      }),
-    );
+  if (lazy) {
+    const rest = all
+      .filter(([n, ps]) => !seedNames.has(n) && (all.length <= 12 || estMsOf(timings, ps) < SLOW_SUITE_MS))
+      .toSorted(([, a], [, b]) =>
+        all.length <= 12
+          ? estMsOf(timings, b) - estMsOf(timings, a)
+          : estMsOf(timings, a) - estMsOf(timings, b),
+      );
+    const bgLimit = Math.min(2, Math.max(1, seats - 1));
+    if (rest.length > 0) {
+      bgTasks.push(
+        runPool(rest, bgLimit, bgSignal, async ([name, paths]) => {
+          if (bgSignal?.aborted === true || !paths.every((p) => existsSync(join(probeCtx.clone, p)))) return;
+          const res = await probeSuite(probeCtx, name, paths, seconds);
+          if (res.ok) {
+            times.set(name, res.elapsed);
+            sharedTimes.set(name, res.elapsed);
+          }
+        }),
+      );
+    }
   }
   await runPool(seed, Math.max(1, seats), undefined, async (entry) => {
     const [name, paths] = entry;

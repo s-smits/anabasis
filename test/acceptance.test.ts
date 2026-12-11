@@ -683,22 +683,50 @@ describe("flat and binary rubric items", () => {
       "note unprobed flat-item",
     ]);
 
-    const baselineRead = (baselinePayload: string, opts: { readonly baselineFirst?: boolean } = {}) => {
-      const baseControl: Control = {
-        taskId: "ex-001",
-        answer: { files: ["deliverables/out.xlsx"] },
-        files: [{ path: "deliverables/out.xlsx", base64: baselinePayload }],
-        refusedBy: null,
-        baseline: true,
-      };
+    const baselineRead = (
+      baselinePayload: string,
+      opts: { readonly baselineFirst?: boolean; readonly unmeasured?: boolean } = {},
+    ) => {
+      const baseControls: Control[] = [
+        {
+          taskId: "ex-001",
+          answer: { files: ["deliverables/out.xlsx"] },
+          files: [
+            { path: "deliverables/out.xlsx", base64: baselinePayload },
+            {
+              path: "deliverables/bad.ipynb",
+              base64: Buffer.from("{bad").toString("base64"),
+              text: "{bad",
+            },
+          ],
+          refusedBy: null,
+          baseline: true,
+        },
+        ...(baselinePayload.endsWith(":baseline")
+          ? [
+              {
+                taskId: "ex-002",
+                answer: { files: ["deliverables/out.xlsx"] },
+                files: [{ path: "deliverables/out.xlsx", base64: "ex-002:baseline" }],
+                refusedBy: null,
+                baseline: true as const,
+              },
+            ]
+          : []),
+      ];
       const specialistControls: Control[] = IDS.map((id) => ({
         taskId: `ex-00${String(id)}`,
         answer: { files: ["deliverables/out.xlsx"] },
         files: [{ path: "deliverables/out.xlsx", base64: `ex-00${String(id)}:specialist` }],
         refusedBy: null,
       }));
+      const activeObj = opts.unmeasured === true ? undefined : objective;
       return readChecker({
-        brief: { correctnessContract: "check-program/v1", objective, truthChecks: [OK_CHECK] },
+        brief: {
+          correctnessContract: "check-program/v1",
+          ...(activeObj === undefined ? {} : { objective: activeObj }),
+          truthChecks: [OK_CHECK],
+        },
         contract: {
           answerFormat: {
             type: "object",
@@ -708,18 +736,21 @@ describe("flat and binary rubric items", () => {
           conventions: "",
           rules: [],
           scope: "",
-          objective,
+          ...(activeObj === undefined ? {} : { objective: activeObj }),
         },
         verify: async (task, _answer, _signal, files) => {
           const payload = files?.find(({ path }) => path === "deliverables/out.xlsx")?.base64 ?? "";
           if (!payload.startsWith(`${task.taskId}:`)) return { kind: "fail", blocking: ["ok"] };
+          if (activeObj === undefined) return { kind: "pass" };
           const accuracy = payload.endsWith(":specialist")
             ? 0.92
-            : payload.endsWith(":near")
-              ? 0.915
-              : payload.endsWith(":above")
-                ? 0.96
-                : 0.45;
+            : payload.endsWith(":exact")
+              ? 0.92 - 0.04 / 3
+              : payload.endsWith(":near")
+                ? 0.915
+                : payload.endsWith(":above")
+                  ? 0.96
+                  : 0.45;
           const taskOnly = 0.6 + 0.1 * idOf(task);
           return {
             kind: "pass",
@@ -735,8 +766,8 @@ describe("flat and binary rubric items", () => {
         })),
         controls: [
           ...(opts.baselineFirst === true
-            ? [baseControl, ...specialistControls]
-            : [...specialistControls, baseControl]),
+            ? [...baseControls, ...specialistControls]
+            : [...specialistControls, ...baseControls]),
           {
             taskId: "ex-001",
             answer: { files: ["deliverables/out.xlsx"] },
@@ -751,6 +782,8 @@ describe("flat and binary rubric items", () => {
     const distinctBase = await baselineRead("ex-001:baseline");
     expect(distinctBase.faults).toEqual([]);
     expect(distinctBase.notes).toEqual([matching(/^\[flat:flat-item\]/u)]);
+    expect((await baselineRead("ex-001:exact")).faults).toEqual([]);
+    expect((await baselineRead("ex-001:baseline", { unmeasured: true })).faults).toEqual([]);
     const reorderedBase = await baselineRead("ex-001:baseline", { baselineFirst: true });
     expect(reorderedBase.faults).toEqual([]);
     expect(reorderedBase.notes).toEqual(distinctBase.notes);
@@ -821,6 +854,31 @@ describe("flat and binary rubric items", () => {
       ),
     ]);
     expect(sameSchemaThrow.notes).toEqual([]);
+
+    const mixedHidden = [1, "s", { k: 3 }] as const;
+    const mixedHiddenThrow = await readChecker({
+      ...hiddenThrowBase,
+      tasks: mixedHidden.map((hidden, i) => ({
+        taskId: `ex-00${String(i + 1)}`,
+        family: "f",
+        publicInput: { id: i + 1 },
+        hidden,
+      })),
+      verify: async (task, answer) => {
+        if (asRecord(answer)?.v !== idOf(task)) {
+          return { kind: "fail" as const, blocking: ["ok"] };
+        }
+        const expected = mixedHidden[idOf(task) - 1];
+        if (JSON.stringify(task.hidden) !== JSON.stringify(expected)) {
+          return { kind: "faulty" as const, check: "ok", reason: "missing hidden.calibration" };
+        }
+        return { kind: "pass" as const };
+      },
+    });
+    expect(mixedHiddenThrow.faults).toEqual([]);
+    expect(mixedHiddenThrow.notes).toEqual([
+      matching(/^\[probe-faulty:hidden-swap:ok\] .*hidden-swap probe \(missing hidden\.calibration\)/u),
+    ]);
   });
 });
 

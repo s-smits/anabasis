@@ -222,11 +222,14 @@ describe("verify_dir workspace probes", () => {
           { path: "$.extra", value: "true" },
           { path: "$.members[0].area", value: "5" },
         ]);
-        expect([reaches("$", [SPAN]), reaches(SPAN, ["$"]), reaches(MEMBER, [BOOK])]).toEqual([
-          false,
-          true,
-          true,
-        ]);
+        expect([
+          reaches("$", [SPAN]),
+          reaches(SPAN, ["$"]),
+          reaches(MEMBER, [BOOK]),
+          reaches("file:a.csv", ["file:a.csv"]),
+          reaches("file:a.csv/x", ["file:a.csv"]),
+          reaches("file:ab.csv", ["file:a.csv"]),
+        ]).toEqual([false, true, true, true, true, false]);
 
         mkdirSync(join(ws.cwd, "probes/p1"), { recursive: true });
         writeFileSync(
@@ -258,12 +261,17 @@ describe("verify_dir workspace probes", () => {
     let originalCalls = 0;
     const measured: Verifier = async (_task, answer) => {
       const span = asRecord(answer)?.span;
-      if (span === 12) originalCalls += 1;
+      if (span === 12) {
+        originalCalls += 1;
+        if (originalCalls === 1) return { kind: "non-result", reason: "transient" };
+      }
       return isNumber(span) && span <= 12
         ? { kind: "pass", objective: span }
         : { kind: "fail", blocking: ["span"] };
     };
     const multiRows: DraftProbeRow[] = [];
+    const emptyChecks = join(scratch, "empty-checks");
+    mkdirSync(emptyChecks, { recursive: true });
     await inAuditWorkspace(
       {
         id: "verify-multi",
@@ -271,11 +279,11 @@ describe("verify_dir workspace probes", () => {
         contract: CONTRACT,
         targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] }],
         singleSlot: false,
-        previous: { checks, contract: CONTRACT, tasks: [TASK], summary: null },
+        previous: { checks: emptyChecks, contract: CONTRACT, tasks: [TASK], summary: null },
       },
       async (ws) => {
         expect(readFileSync(join(ws.cwd, "case/changes.diff"), "utf8")).toContain(
-          "(no check, contract, or example task changes)",
+          "+++ curr/checks/evaluator.ts",
         );
         const tool = verifyDirTool({
           cwd: ws.cwd,
@@ -296,7 +304,8 @@ describe("verify_dir workspace probes", () => {
           const out = await invoke(tool, { task: "t-1" });
           if (span === 9) expect(JSON.stringify(out.output)).toContain("objective 9");
         }
-        expect(originalCalls).toBe(1);
+        await invoke(tool, { task: "t-1" });
+        expect(originalCalls).toBe(2);
         expect(multiRows.map((r) => [r.task, r.changed.kind])).toEqual([
           ["t-1", "pass"],
           ["t-1", "fail"],
@@ -439,6 +448,45 @@ describe("rejection adjudication and host shortcuts", () => {
     expect(peer.sent[1]).toContain("span (1).");
     expect(peer.sent[2]).toContain(String.raw`\"span\":9`);
     expect(peer.sent[2]).not.toContain(String.raw`\"span\":1`);
+
+    const ws = setup([ruling(UNSETTLED)], "files");
+    const wsOrig = keepAnswerFiles(ws.log, [
+      { path: "out.bin", base64: Buffer.from([0xff, 0xfe, 0x00, 0x01]).toString("base64") },
+    ]);
+    const wsAcc = keepAnswerFiles(ws.log, [
+      { path: "out.bin", base64: Buffer.from([0xff, 0xfe, 0x00, 0x02]).toString("base64") },
+    ]);
+    ws.record("verdict", {
+      solve: "s-ws",
+      task: "t-1",
+      answer: { files: ["out.bin"] },
+      files: wsOrig.map((file) => ({ ...file })),
+      kind: "fail",
+      blocking: ["span"],
+    });
+    ws.record("verdict", {
+      solve: "s-ws-ok",
+      task: "t-1",
+      answer: { files: ["out.bin"] },
+      files: wsAcc.map((file) => ({ ...file })),
+      kind: "pass",
+    });
+    const wsContract: Contract = {
+      conventions: CONTRACT.conventions,
+      rules: CONTRACT.rules,
+      scope: CONTRACT.scope,
+    };
+    await auditRejection(
+      ws.reader,
+      ws.fail({
+        solve: "s-ws",
+        contract: wsContract,
+        verify: async () => ({ kind: "fail", blocking: ["span"] }),
+      }),
+    );
+    expect(ws.sent[0]).toContain("case/original/ (out.bin), case/original-extracted/");
+    expect(ws.sent[0]).toContain("case/accepted/, case/accepted-extracted/");
+    expect(ws.sent[0]).toContain("Edit work/ and call verify_dir.");
   });
 
   it("enforces evidence gates on solver-fail, check-defect, coupled edits, and answerFormat walls", async () => {
@@ -1012,10 +1060,11 @@ describe("adversarial draft audit", () => {
     expect(wsAudit.sent[0]).toContain("case/accepted-extracted/");
 
     const emptyControls = setup([]);
-    expect((await reviewDraft(emptyControls.reader, emptyControls.draftCase({ controls: [] }))).verdict).toBe(
-      "skipped",
+    const skippedEmpty = await reviewDraft(
+      emptyControls.reader,
+      emptyControls.draftCase({ controls: [{ ...CONTROL, refusedBy: "c1" }] }),
     );
-    expect(emptyControls.calls()).toBe(0);
+    expect([skippedEmpty.verdict, emptyControls.calls()]).toEqual(["skipped", 0]);
     for (const [msgs, wantSummary, wantErr] of [
       [copies(36, fauxAssistantMessage("No tool call.")), "draft audit recorded no verdict", undefined],
       [

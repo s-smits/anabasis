@@ -462,7 +462,10 @@ describe("report folds over ladder reports, checkpoints, references and release 
       { at: "t", kind: "task.state", data: { version, state: "held" } },
     ];
     const singleFamLog: LogEvent[] = [
-      ...["sf1", "sf2", "sf3"].flatMap((v) => famTask(v, "only")),
+      ...["sf1", "sf2", "sf3"].flatMap((v) => [
+        event("task.proposed", { version: v, family: "only" }),
+        event("task.gate", { version: v, gate: 1, outcome: "passed" }),
+      ]),
       ...run("g-1", "sf1", "old", "fail"),
       ...run("g-1", "sf1", "new", "pass"),
       ...run("g-1", "sf2", "old", "fail"),
@@ -474,16 +477,30 @@ describe("report folds over ladder reports, checkpoints, references and release 
           session: "g-1",
           old: "old",
           fresh: "new",
+          starter: "old",
+          setting: SETTING,
+          solves: 1,
           reading: "no-step",
           versions: ["sf1", "sf2"],
           aside: ["sf3"],
+          scored: { wins: 0, losses: 0, ties: 2 },
         },
       },
     ];
-    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 1, "seed").map(([v]) => v)).toEqual(["sf1"]);
+    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 1, "seed")).toEqual([
+      ["sf1", ": the reference harness failed it in the last comparison, and it is"],
+    ]);
     expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 3, "seed").find(([v]) => v === "sf3")?.[1]).toBe(
       ":",
     );
+    expect(
+      releaseOrder(
+        [...singleFamLog, event("task.state", { version: "sf1", state: "released" })],
+        ["sf2", "sf3"],
+        2,
+        "seed",
+      ).map(([v]) => v),
+    ).toEqual(["sf3"]);
 
     const feas = (objective: JsonObject): LogEvent => ({
       at: "t",

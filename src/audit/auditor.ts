@@ -285,19 +285,18 @@ function priorCheckDefects(
 function packet(given: {
   readonly fail: AuditCase;
   readonly verdict: LoggedVerdict;
-  readonly hasAccepted: boolean;
-  readonly hasAcceptedBinary: boolean;
+  readonly acceptedFiles: readonly AnswerFile[] | null;
   readonly refusing: ReadonlyMap<string, Refusing>;
   readonly priorDefects: readonly (readonly [string, number])[];
 }): string {
-  const { fail, verdict, hasAccepted, hasAcceptedBinary, refusing, priorDefects } = given;
+  const { fail, verdict, acceptedFiles, refusing, priorDefects } = given;
   const statements = new Map(fail.contract.rules.map((rule) => [rule.id, rule.statement]));
   const lines = [...refusing].map(
     ([id, { fields, rules }]) =>
       `- ${id}, citing ${rules.map((rule) => `${rule} ("${statements.get(rule) ?? "not in the contract"}")`).join("; ") || "no rule"}; reads ${fields.join(", ") || "no field of the answer"}`,
   );
   const workspace = isWorkspaceContract(fail.contract);
-  const hasOriginalBinary = workspace && verdict.files.some((file) => file.text === undefined);
+  const hasBinary = (files: readonly AnswerFile[]) => files.some((file) => file.text === undefined);
   const submitted =
     verdict.files.length > 0
       ? verdict.files
@@ -305,11 +304,12 @@ function packet(given: {
           .join(", ")
       : "none";
   const originalStage = workspace
-    ? `case/original/ (${submitted})${hasOriginalBinary ? ", case/original-extracted/" : ""}`
+    ? `case/original/ (${submitted})${hasBinary(verdict.files) ? ", case/original-extracted/" : ""}`
     : `case/original/answer.json, case/original/${DELIVERABLES.folder}/ (${submitted})`;
-  const acceptedStage = hasAccepted
-    ? `, case/accepted/${workspace && hasAcceptedBinary ? ", case/accepted-extracted/" : ""}`
-    : "";
+  const acceptedStage =
+    acceptedFiles === null
+      ? ""
+      : `, case/accepted/${workspace && hasBinary(acceptedFiles) ? ", case/accepted-extracted/" : ""}`;
   return [
     `Task: ${fail.task.taskId} (family ${fail.task.family})`,
     `Staged files: case/contract.json, case/checks/, case/task.json, case/input/, ${originalStage}${acceptedStage}`,
@@ -483,7 +483,7 @@ export async function runAuditSession(given: {
     onRetry,
   } = given;
   const totals: Spent[] = [];
-  let billedWaits = 0;
+  let waitedBilled = false;
   for (;;) {
     const wallSeconds = reader.wallSeconds ?? defaultSeconds;
     const began = performance.now();
@@ -523,7 +523,7 @@ export async function runAuditSession(given: {
     if (
       error === null ||
       over() ||
-      (spent.billed > 0 && billedWaits >= 1) ||
+      (spent.billed > 0 && waitedBilled) ||
       !(await waitOut(log, error, undefined, new Date(), reader.kill)) ||
       reader.kill?.aborted === true
     ) {
@@ -535,7 +535,7 @@ export async function runAuditSession(given: {
         ...sumSpent(totals),
       };
     }
-    if (spent.billed > 0) billedWaits += 1;
+    if (spent.billed > 0) waitedBilled = true;
     onRetry?.();
   }
 }
@@ -611,7 +611,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
       : {
           accepted: {
             answer: accepted.answer,
-            files: accepted.files.length > 0 ? readAnswerFiles(fail.log, accepted.files) : [],
+            files: readAnswerFiles(fail.log, accepted.files),
           },
         };
   const target = {
@@ -650,9 +650,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
             opening: packet({
               fail,
               verdict,
-              hasAccepted: accepted !== undefined,
-              hasAcceptedBinary:
-                acceptedExtra?.accepted.files.some((file) => file.text === undefined) ?? false,
+              acceptedFiles: acceptedExtra?.accepted.files ?? null,
               refusing,
               priorDefects: priorCheckDefects(events, refusing, fail.solve),
             }),

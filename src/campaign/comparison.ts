@@ -1,6 +1,7 @@
 import {
   decidedBy,
   type DecidingFactor,
+  differenceOf,
   informative,
   judgedPairs,
   judgeIn,
@@ -220,7 +221,7 @@ export function reported(events: readonly LogEvent[], id: string): Report | null
   return parseJsonAs<Report>(Object.fromEntries(REPORT_KEYS.map((key) => [key, data[key] ?? null])));
 }
 
-export function solvesUnder(events: readonly LogEvent[], fixed: ComparisonSpec, upTo = events.length - 1) {
+export function solvesUnder(events: readonly LogEvent[], fixed: ComparisonSpec, upTo = events.length) {
   const harnesses = new Set([fixed.old, fixed.fresh, fixed.starter]);
   const own = countedSolves(events, upTo, fixed.id);
   return ranUnder(events, own, upTo).flatMap((solve) =>
@@ -394,18 +395,17 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     turns: turnsOf(solves, pairs),
     objective: fixed.objective ?? null,
     points: pairs.length === 0 ? null : pointsIn(pairs),
-    carried: pairs.length === 0 ? null : decidingFactors(pairs, tested.differences),
+    carried: pairs.length === 0 ? null : decidingFactors(pairs),
   };
 }
 
 function decidingFactors(
   pairs: readonly Paired[],
-  differences: readonly number[],
 ): Readonly<Record<DecidingFactor, readonly [number, number]>> {
   const tally: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
-  for (const [at, pair] of pairs.entries()) {
+  for (const pair of pairs) {
     const by = decidedBy(pair);
-    if (by !== null) tally[by][(differences[at] ?? 0) > 0 ? 0 : 1] += 1;
+    if (by !== null) tally[by][differenceOf(pair) > 0 ? 0 : 1] += 1;
   }
   return tally;
 }
@@ -471,18 +471,11 @@ export function swapped(
   id: string,
 ): { decided: Reading; unlabelled: Reading; swapped: Reading; scored: Tested } | null {
   const own = asReported(events, id);
-  const settled = reported(events, id)?.settled;
+  const settled = reported(events, id)?.settled ?? null;
   const fixed = fixedIn(events, id);
   const original = reported(own, id);
-  if (
-    fixed === null ||
-    original?.scored === null ||
-    original?.scored === undefined ||
-    settled === null ||
-    settled === undefined ||
-    settled === UNSETTLED
-  )
-    return null;
+  if (fixed === null || original === null) return null;
+  if (original.scored === null || settled === null || settled === UNSETTLED) return null;
   const defects = new Set(
     Object.keys(settled.labels).filter((solve) => settled.labels[solve] === CHECK_DEFECT),
   );

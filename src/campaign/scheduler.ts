@@ -139,7 +139,7 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
 }
 
 function attemptsIn(run: ReturnType<typeof stalledRounds>): number {
-  return run.length - (run[0]?.id === null || run[0]?.id === undefined ? 0 : 1);
+  return run.length - Number(isString(run[0]?.id));
 }
 
 export function supplyRun(events: readonly LogEvent[], plan: Plan): number {
@@ -228,8 +228,8 @@ function exam(state: CampaignState): Move | null {
 
 export function unaudited(events: readonly LogEvent[]): string | null {
   const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
-  if (draftedAt === -1) return null;
   const session = events[draftedAt]?.data.session;
+  if (!isString(session)) return null;
   const isDraftAudit = ({ kind, data }: LogEvent) => kind === "referee.draft" && data.session === session;
   const last = events.findLast(isDraftAudit)?.data;
   if (isString(last?.error)) return last.error;

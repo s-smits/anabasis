@@ -13,6 +13,7 @@ import {
   type TargetSuite,
   type WorkerSlot,
 } from "./runner.ts";
+import type { SpawnerGate } from "./shared.ts";
 
 export interface SuiteRunContext {
   readonly worker: WorkerSlot;
@@ -35,6 +36,7 @@ export interface ReachMeta {
   readonly timings: ReadonlyMap<string, number>;
   readonly staticReach: ReadonlyMap<string, ReadonlySet<string>>;
   readonly spawners: ReadonlySet<string>;
+  readonly spawnerGates?: ReadonlyMap<string, readonly SpawnerGate[]>;
   readonly totalSuites: number;
   readonly sharedCov: Map<string, SuiteCov>;
   readonly sharedTimes: Map<string, number | null>;
@@ -64,7 +66,7 @@ export interface StealHub {
 const [STEAL_CHUNK_MS, STEAL_CHUNK_SIZE, SLOW_STEAL_MS] = [5000, 6, 15_000];
 
 export const parallelFlags = (files: number, workers: number): readonly string[] =>
-  files > 1 && workers > 1 ? [`--parallel=${String(Math.min(files, workers))}`, "--no-isolate"] : [];
+  files > 1 && workers > 1 ? [`--parallel=${String(Math.min(files, workers))}`] : [];
 
 export const bumpYield = (
   yields: Map<string, { readonly runs: number; readonly kills: number }>,
@@ -133,6 +135,29 @@ async function confirmSuspect(req: {
   return said === true ? "killed" : "survived";
 }
 
+export function canProbeFile(
+  reach: {
+    readonly staticReach: ReadonlyMap<string, ReadonlySet<string>>;
+    readonly spawners: ReadonlySet<string>;
+    readonly spawnerGates?: ReadonlyMap<string, readonly SpawnerGate[]>;
+    readonly probeCtx: ProbeContext | null;
+  },
+  name: string,
+  norm: string,
+): boolean {
+  if (reach.probeCtx === null) return false;
+  if (reach.staticReach.get(name)?.has(norm) === true) {
+    return !reach.probeCtx.sandboxedFiles.has(norm) || !reach.spawners.has(name);
+  }
+  if (!reach.probeCtx.spawnerBacked.has(norm)) return false;
+  const gates = reach.spawnerGates?.get(norm);
+  return (
+    gates !== undefined &&
+    gates.length > 0 &&
+    gates.every(({ host }) => reach.staticReach.get(name)?.has(host) === true)
+  );
+}
+
 export function filterRunnable(req: {
   readonly entries: readonly SuiteEntry[];
   readonly state: PlaceState;
@@ -143,6 +168,7 @@ export function filterRunnable(req: {
   readonly reach: {
     readonly staticReach: ReadonlyMap<string, ReadonlySet<string>>;
     readonly spawners: ReadonlySet<string>;
+    readonly spawnerGates?: ReadonlyMap<string, readonly SpawnerGate[]>;
     readonly sharedCov: Map<string, SuiteCov>;
     readonly sharedTimes: Map<string, number | null>;
     readonly probeCtx: ProbeContext | null;
@@ -153,7 +179,7 @@ export function filterRunnable(req: {
   for (const [name, paths] of entries) {
     const ms = state.times.get(name) ?? (worker.sameOs ? (reach.sharedTimes.get(name) ?? null) : null);
     if (ms === null) continue;
-    if (worker.sameOs && reach.probeCtx !== null && reach.staticReach.get(name)?.has(norm) === true) {
+    if (worker.sameOs && reach.probeCtx !== null && canProbeFile(reach, name, norm)) {
       const plan = resolveProbePlan({
         ctx: reach.probeCtx,
         suiteName: name,
@@ -172,13 +198,24 @@ export function filterRunnable(req: {
       }
     }
     const covMap = worker.away ? (worker.sameOs ? reach.sharedCov : undefined) : state.coverage;
-    const cov = covMap?.get(name)?.get(norm);
-    if (
-      !reach.spawners.has(name) &&
+    const suiteCov = covMap?.get(name);
+    const cov = suiteCov?.get(norm);
+    const directSkip =
       reach.staticReach.get(name)?.has(norm) === true &&
       cov !== undefined &&
-      (cov.unhit.has(mutant.line) || (mutant.fnOnly && !cov.anyHit))
-    ) {
+      (cov.unhit.has(mutant.line) || (mutant.fnOnly && !cov.anyHit));
+    const gates = reach.spawnerGates?.get(norm);
+    const spawnerSkip =
+      !directSkip &&
+      reach.staticReach.get(name)?.has(norm) !== true &&
+      gates !== undefined &&
+      gates.length > 0 &&
+      gates.every(({ host, lines }) => {
+        if (reach.staticReach.get(name)?.has(host) !== true || lines.size === 0) return false;
+        const hostCov = suiteCov?.get(host);
+        return hostCov !== undefined && [...lines].every((line) => hostCov.unhit.has(line));
+      });
+    if (!reach.spawners.has(name) && (directSkip || spawnerSkip)) {
       killed[name] = false;
     } else {
       out.push({ name, paths, ms });

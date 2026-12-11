@@ -40,11 +40,7 @@ export interface Judged {
 
 const EXAMINER_STARTS = ["exam.started", "draft.started"] as const;
 
-export function solvesIn(
-  events: readonly LogEvent[],
-  upTo = events.length - 1,
-  comparison?: string,
-): Solve[] {
+export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
   const solves = new Map<string, Solve>();
   for (const {
     index,
@@ -75,7 +71,7 @@ export function solvesIn(
 
 export function examinerSessions(
   events: readonly LogEvent[],
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Set<JsonValue | undefined> {
   return new Set(
     EXAMINER_STARTS.flatMap((kind) => eventsOf(events, kind, upTo).map(({ event }) => event.data.session)),
@@ -84,7 +80,7 @@ export function examinerSessions(
 
 export function countedSolves(
   events: readonly LogEvent[],
-  upTo = events.length - 1,
+  upTo = events.length,
   comparison?: string,
 ): Solve[] {
   const sessions = examinerSessions(events, upTo);
@@ -94,7 +90,7 @@ export function countedSolves(
 export function ranUnder(
   events: readonly LogEvent[],
   solves = countedSolves(events),
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Ran[] {
   if (solves.length === 0) return [];
   const conditions = conditionsOf(events, new Set(solves.map(({ condition }) => condition)), upTo);
@@ -151,7 +147,7 @@ export function normalizeRuling(value: unknown): string | null {
   return value === "earned" ? "solver-fail" : value;
 }
 
-export function rulingsOf(events: readonly LogEvent[], upTo = events.length - 1): Map<string, string | null> {
+export function rulingsOf(events: readonly LogEvent[], upTo = events.length): Map<string, string | null> {
   return new Map(
     eventsOf(events, "referee.finding", upTo).flatMap(({ event: { data } }) =>
       isString(data.solve) ? [[data.solve, normalizeRuling(data.ruling)] as const] : [],

@@ -336,9 +336,8 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
       }
     | { readonly status: "rejected"; readonly reason: unknown }
   )[] = [];
-  let stop = false;
   for (const { aIsFirst, voteId } of jobs) {
-    if (stop || reader.kill?.aborted === true) break;
+    if (reader.kill?.aborted === true) break;
     try {
       const { choice, meter } = await voted(
         reader,
@@ -348,10 +347,10 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
       );
       const sign = choice === null ? null : (VOTE.get(choice) ?? 0) * (aIsFirst ? 1 : -1);
       settled.push({ status: "fulfilled", value: { voteId, sign, meter } });
-      if (sign === null) stop = true;
+      if (sign === null) break;
     } catch (error) {
       settled.push({ status: "rejected", reason: error });
-      stop = true;
+      break;
     }
   }
   const passes = settled.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []));

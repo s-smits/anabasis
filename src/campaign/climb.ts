@@ -279,7 +279,7 @@ function starterSplits(
         levelOf(report),
         pairs.map(differenceOf),
         slice,
-        tests.get(report.session) ?? "wilcoxon",
+        tests.get(report.session),
       );
       return pairs.length === 0 ? [] : [[report.session, control] as const];
     }),
@@ -300,7 +300,7 @@ function controlsIn(
       levelOf(each),
       scoresIn(aaControl),
       measureSliceOf(each.data, aaControl),
-      tests.get(each.session) ?? "wilcoxon",
+      tests.get(each.session),
     );
     const fallback = own.able ? undefined : splits.get(each.session);
     return [fallback?.able === true ? fallback : own];

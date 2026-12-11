@@ -60,13 +60,27 @@ const isSqlite = (bytes: Buffer): boolean =>
 
 const lastLine = (text: string): string => text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
 
-function hostExitFault(
+function runExtractor(
   tool: string,
-  ran: { readonly exitCode: number | null; readonly signal: string | null },
-): string | null {
-  if (ran.exitCode !== null) return null;
-  const why = ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`;
-  return `${tool} ${why}`;
+  args: readonly string[],
+  bytes: Buffer,
+  limits = EXTRACT,
+): { readonly stdout: string } | { readonly fault: string; readonly hostFault?: string } {
+  const ran = runSync([toolBin(tool), ...args], {
+    input: bytes,
+    timeout: limits.pdfMs,
+    maxBuffer: PY_MAX_BUFFER,
+  });
+  if (ran.cappedAt !== null) {
+    const host = `${tool} exceeded ${String(ran.cappedAt)} bytes of output`;
+    return { fault: host, hostFault: host };
+  }
+  if (ran.exitCode === 0) return { stdout: decodeOutput(ran.stdout) };
+  if (ran.exitCode === null) {
+    const host = `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;
+    return { fault: host, hostFault: host };
+  }
+  return { fault: lastLine(decodeOutput(ran.stderr)) || `${tool} exited ${String(ran.exitCode)}` };
 }
 
 function pyExtract(
@@ -74,9 +88,9 @@ function pyExtract(
   bytes: Buffer,
   limits = EXTRACT,
 ): Pick<Extracted, "text" | "formulas"> {
-  const ran = runSync(
+  const out = runExtractor(
+    "python3",
     [
-      toolBin("python3"),
       "-I",
       "-c",
       EXTRACT_PY,
@@ -85,17 +99,14 @@ function pyExtract(
       String(limits.emptyRows),
       String(limits.maxChars),
     ],
-    { input: bytes, timeout: limits.pdfMs, maxBuffer: PY_MAX_BUFFER },
+    bytes,
+    limits,
   );
-  if (ran.cappedAt !== null) {
-    throw new HostExtractorError(`python3 extractor exceeded ${String(ran.cappedAt)} bytes of output`);
+  if ("fault" in out) {
+    if (out.hostFault !== undefined) throw new HostExtractorError(out.hostFault);
+    throw new Error(out.fault);
   }
-  if (ran.exitCode !== 0) {
-    const host = hostExitFault("python3", ran);
-    if (host !== null) throw new HostExtractorError(host);
-    throw new Error(lastLine(decodeOutput(ran.stderr)) || `python3 extractor exited ${String(ran.exitCode)}`);
-  }
-  return parseJsonAs<Pick<Extracted, "text" | "formulas">>(decodeOutput(ran.stdout));
+  return parseJsonAs<Pick<Extracted, "text" | "formulas">>(out.stdout);
 }
 
 function notebookOf(text: string): string {
@@ -118,24 +129,13 @@ function notebookOf(text: string): string {
 }
 
 function pdfOf(bytes: Buffer, limits = EXTRACT): Pick<Extracted, "text" | "fault" | "hostFault"> {
-  const ran = runSync([toolBin("pdftotext"), "-q", "-layout", "fd://0", "-"], {
-    input: bytes,
-    timeout: limits.pdfMs,
-    maxBuffer: PY_MAX_BUFFER,
-  });
-  if (ran.cappedAt !== null) {
-    const host = `pdftotext exceeded ${String(ran.cappedAt)} bytes of output`;
-    return { text: "", fault: host, hostFault: host };
-  }
-  if (ran.exitCode === 0) {
-    const decoded = decodeOutput(ran.stdout);
-    const text =
-      decoded.length <= limits.maxChars ? decoded : `${decoded.slice(0, limits.maxChars)}\n[truncated]`;
-    return { text, fault: null };
-  }
-  const host = hostExitFault("pdftotext", ran);
-  if (host !== null) return { text: "", fault: host, hostFault: host };
-  return { text: "", fault: `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}` };
+  const out = runExtractor("pdftotext", ["-q", "-layout", "fd://0", "-"], bytes, limits);
+  if ("fault" in out) return { text: "", ...out };
+  const text =
+    out.stdout.length <= limits.maxChars
+      ? out.stdout
+      : `${out.stdout.slice(0, limits.maxChars)}\n[truncated]`;
+  return { text, fault: null };
 }
 
 export function extract(file: AnswerFile, limits = EXTRACT): Extracted {

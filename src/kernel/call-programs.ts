@@ -136,9 +136,8 @@ function afterPrefixes(words: readonly Word[]): number {
     const prefix = words[at]?.text;
     if (prefix === undefined || !PREFIXES.has(prefix)) return at;
     at += 1;
-    while (at < words.length && /^[-]|^\w+=/u.test(words[at]?.text ?? "")) {
-      const flag = words[at]?.text ?? "";
-      at += prefix === "timeout" && TIMEOUT_VALUE_FLAGS.has(flag) ? 2 : 1;
+    while (/^[-]|^\w+=/u.test(words[at]?.text ?? "")) {
+      at += prefix === "timeout" && TIMEOUT_VALUE_FLAGS.has(words[at]?.text ?? "") ? 2 : 1;
     }
     if (prefix === "timeout" && DIGIT_START.test(words[at]?.text ?? "")) at += 1;
   }

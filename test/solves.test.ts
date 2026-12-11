@@ -4,6 +4,7 @@ import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import {
+  auditErrorOf,
   deliverablesSummary,
   effectiveRulings,
   isExcludedRejection,
@@ -61,6 +62,19 @@ describe("a rejection's standing", () => {
     expect(isExcludedRejection([], { id: "s-1", ending: { outcome: "fail", kind: "no-answer" } })).toBe(
       false,
     );
+    expect(
+      auditErrorOf(
+        [
+          { at, kind: "referee.finding", data: { solve: "s-1", error: "usage limit" } },
+          { at, kind: "referee.finding", data: { solve: "s-1", ruling: "solver-fail" } },
+          { at, kind: "referee.finding", data: { solve: "other", error: "wrong solve" } },
+        ],
+        ["s-1"],
+      ),
+    ).toBe("usage limit");
+    expect(
+      auditErrorOf([{ at, kind: "referee.finding", data: { solve: "other", error: "wrong" } }], ["s-1"]),
+    ).toBeNull();
   });
 });
 

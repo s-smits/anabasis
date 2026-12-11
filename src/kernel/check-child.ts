@@ -171,10 +171,14 @@ const encodeUtf8 = utf8Encoder.encode.bind(utf8Encoder);
 let seq = 0;
 let slots = 0;
 
+const writeMarker = (marker: string, checkId: string): void => {
+  seq += 1;
+  writeFileSync(marker, `${String(seq)}\n${checkId}`);
+};
+
 const markRunning = (port: Port): void => {
   if (port.aborted) return;
-  seq += 1;
-  writeFileSync(port.marker, `${String(seq)}\n${port.check.checkId}`);
+  writeMarker(port.marker, port.check.checkId);
 };
 
 function deepFreeze(root: unknown): void {
@@ -300,7 +304,6 @@ async function runPythonTarget(
   const named = targetName(kind, check.checkId);
   slots += 1;
   const marker = join(cell.running, `${String(slots)}.run`);
-  const port: Port = { check, marker, lapses: [], live: new Set(), aborted: false };
   const bridgeMarker = `ANA_PY_${crypto.randomUUID()}`;
   const payload = capturedJsonStringify({
     program: cell.program,
@@ -316,7 +319,7 @@ async function runPythonTarget(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pid: number | null = null;
   try {
-    markRunning(port);
+    writeMarker(marker, check.checkId);
     const child = capturedSpawn({
       cmd: ["python3", "-B", "-c", PY_BRIDGE],
       cwd: runtimeProcess.cwd(),
@@ -326,7 +329,6 @@ async function runPythonTarget(
       stderr: "pipe",
     });
     pid = child.pid;
-    port.live.add(child.pid);
     timer = setTimeout(() => {
       timedOut = true;
       killProcessGroupId(child.pid, "SIGKILL");
@@ -345,7 +347,8 @@ async function runPythonTarget(
     if (at === -1) {
       return { faulty: `${named} exited ${String(exitCode)} without a result: ${stderr.slice(-500).trim()}` };
     }
-    const parsed = asRecord(capturedJsonParse(stdout.slice(at + tag.length).split("\n", 1)[0] ?? ""));
+    const [line = ""] = stdout.slice(at + tag.length).split("\n");
+    const parsed = asRecord(capturedJsonParse(line));
     if (parsed === null) return { faulty: `${named} returned malformed bridge output` };
     if (isString(parsed.nonResult)) return { nonResult: parsed.nonResult };
     if (isString(parsed.faulty)) return { faulty: parsed.faulty };
@@ -355,8 +358,7 @@ async function runPythonTarget(
   } catch (error) {
     return { faulty: `${named} threw: ${errorMessage(error)}` };
   } finally {
-    port.aborted = true;
-    if (timer !== null) clearTimeout(timer);
+    clearTimeout(timer ?? undefined);
     if (pid !== null) await terminateAndReapProcessGroupId(pid);
     rmSync(marker, { force: true });
   }

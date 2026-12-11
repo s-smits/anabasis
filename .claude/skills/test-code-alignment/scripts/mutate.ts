@@ -34,6 +34,7 @@ import {
   orderSuitesForMutant,
   type Result,
   resultsOf,
+  spawnerGatesFor,
   survivorClusters,
   timingsOf,
   verdictOf,
@@ -41,6 +42,7 @@ import {
 import {
   baselineOptsOf,
   bumpYield,
+  canProbeFile,
   createStealHub,
   drainOwnerPool,
   filterRunnable,
@@ -174,7 +176,8 @@ async function runDeferredProbe(req: {
   const { place, state, slow, ctx, norm, mutant, meta, controller, record } = req;
   const [name, paths] = slow;
   const bOpts = baselineOptsOf(ctx, meta);
-  if (meta.probeCtx !== null) {
+  const canProbeNarrow = ctx.worker.sameOs && canProbeFile(meta, name, norm);
+  if (canProbeNarrow && meta.probeCtx !== null) {
     const res = await probeSuite(meta.probeCtx, name, paths, ctx.settings.seconds);
     if (res.ok) {
       state.times.set(name, res.elapsed);
@@ -183,7 +186,7 @@ async function runDeferredProbe(req: {
       await ensureItemBaseline(place, state, { entries: [slow], cov: !meta.spawners.has(name) }, bOpts);
     }
   } else {
-    await ensureItemBaseline(place, state, { entries: [slow], cov: true }, bOpts);
+    await ensureItemBaseline(place, state, { entries: [slow], cov: !meta.spawners.has(name) }, bOpts);
   }
   if (controller.signal.aborted) return;
   if (state.unavailable !== null) return record("elsewhere");
@@ -235,8 +238,9 @@ async function runLazyRemaining(req: {
       await ensureItemBaseline(place, state, { entries: [entry], cov: false }, bOpts);
     }
   }
+  const hasTime = (n: string) => state.times.has(n) || (ctx.worker.sameOs && meta.sharedTimes.has(n));
   const alreadyFiltered = filterRunnable({
-    entries: present.filter(([n]) => state.times.has(n)),
+    entries: present.filter(([n]) => hasTime(n)),
     state,
     worker: ctx.worker,
     norm,
@@ -251,16 +255,20 @@ async function runLazyRemaining(req: {
     if (ts.probePlan !== undefined) narrowedReady.push(ts);
     else runMutated.push([ts.name, ts.paths]);
   }
-  for (const entry of present.filter(([n]) => !state.times.has(n))) {
+  const hasGates = (meta.spawnerGates?.get(norm)?.length ?? 0) > 0;
+  for (const entry of present.filter(([n]) => !hasTime(n))) {
     const [name, ps] = entry;
-    if (meta.probeCtx?.pending.has(name) === true) {
+    const canProbeNarrow = ctx.worker.sameOs && canProbeFile(meta, name, norm);
+    const canLcovSkip =
+      !meta.spawners.has(name) && (meta.staticReach.get(name)?.has(norm) === true || hasGates);
+    if (canProbeNarrow && meta.probeCtx?.pending.has(name) === true) {
       wantProbe.push(entry);
       continue;
     }
-    if (estMsOf(meta.timings, ps) >= SLOW_SUITE_MS && (!meta.spawners.has(name) || meta.probeCtx !== null)) {
+    if (estMsOf(meta.timings, ps) >= SLOW_SUITE_MS && (canProbeNarrow || canLcovSkip)) {
       const seen = (meta.lazyDemand.get(name) ?? 0) + 1;
       meta.lazyDemand.set(name, seen);
-      if (seen >= 2 && ctx.remaining() > 1) {
+      if (seen >= (canProbeNarrow ? 1 : 2) && ctx.remaining() > 1) {
         wantProbe.push(entry);
         continue;
       }
@@ -304,8 +312,12 @@ async function runLazyRemaining(req: {
     hub.notify();
     tasks.push(drainOwnerPool(pool, hub, record, waitHelpers));
   }
-  for (const slow of wantProbe) {
-    tasks.push(runDeferredProbe({ place, state, slow, ctx, norm, mutant, meta, controller, record }));
+  if (wantProbe.length > 0) {
+    tasks.push(
+      runPool(wantProbe, Math.min(2, wantProbe.length), controller.signal, (slow) =>
+        runDeferredProbe({ place, state, slow, ctx, norm, mutant, meta, controller, record }),
+      ),
+    );
   }
   await Promise.all(tasks);
   return pool.outcome;
@@ -398,10 +410,23 @@ function initSharedRun(req: {
   const realRoot = realpathSync(root);
   const originals = new Map(activeJobs.map(({ file }) => [file, readFileSync(join(root, file), "utf8")]));
   const suites = new Map(activeJobs.flatMap((job) => Object.entries(job.suites)));
-  const probeCtx = initProbeFromBase({ root, realRoot, baseClone, clonesPrefix, mutants, originals });
+  const spawnerGates = spawnerGatesFor(
+    realRoot,
+    activeJobs.map(({ file }) => normRel(root, file, realRoot)),
+  );
+  const probeCtx = initProbeFromBase({
+    root,
+    realRoot,
+    baseClone,
+    clonesPrefix,
+    mutants,
+    originals,
+    spawnerGates,
+  });
   const meta: ReachMeta = {
     timings: timingsOf(realRoot),
     ...indexActiveSuites(root, realRoot, suites),
+    spawnerGates,
     totalSuites: suites.size,
     sharedCov: new Map(),
     sharedTimes: new Map(),
@@ -451,6 +476,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     });
   const runTarget = createTargetStore(root, verdict);
   const firstRemote = places.find((p) => p.remote !== undefined);
+  const bgAbort = new AbortController();
   const [livePlaces, openRemotes, bgTasks]: [Set<Place>, RemoteHost[], Promise<void>[]] = [new Set(), [], []];
   let [unstartedTasks, remainingTasks, read] = [tasks.length, tasks.length, 0];
   const hub = createStealHub();
@@ -470,6 +496,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     pin,
     openRemotes,
     bgTasks,
+    bgSignal: bgAbort.signal,
   };
   const runMutantArgs = {
     root,
@@ -539,6 +566,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     for (const why of refused) console.error(`${why}; it takes no mutants`);
     return { read, held, unrun: unrun.length };
   } finally {
+    bgAbort.abort();
     hub.notify();
     await Promise.allSettled([...openRemotes.map((r) => r.close()), ...bgTasks]);
     closeProbeContext(meta.probeCtx);

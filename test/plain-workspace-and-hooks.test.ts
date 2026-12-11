@@ -7,7 +7,9 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
+import { fixedIn } from "../src/campaign/comparison.ts";
 import { checkpoint, SCREEN_TASKS } from "../src/campaign/round.ts";
+import { settleReading } from "../src/campaign/settle.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
@@ -153,6 +155,9 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(firstTask).toBeDefined();
       if (firstTask === undefined) throw new Error("expected first task");
       expect(contractHash(contract)).toMatch(/^[0-9a-f]{64}$/u);
+      expect(() => contractHash({ ...contract, answerFormat: {} })).toThrow(
+        "answer format is not a JSON Schema",
+      );
       expect(packageGate(contract, packageOf(checks, firstTask))).toEqual({ outcome: "passed" });
       const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
       const reading = await readChecker({
@@ -258,6 +263,28 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         { files: [] },
       );
       expect(killVerdict.kind).toBe("non-result");
+
+      for (const [code, needle, checkMs] of [
+        ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(2)}\n', "exited 2 without a result"],
+        ['CHECKS = {"check-kill": lambda req, rt: 1 / 0}\n', "ZeroDivisionError"],
+        ["CHECKS = {}\n", "has no check check-kill"],
+        [
+          'import time\nCHECKS = {"check-kill": lambda req, rt: (time.sleep(5), True)[1]}\n',
+          "timed out",
+          250,
+        ],
+      ] as const) {
+        writeFileSync(join(killDir, "evaluator.py"), code);
+        const t0 = Date.now();
+        const got = await openVerifier({
+          checks: killDir,
+          tools: killTools,
+          ...(checkMs === undefined ? {} : { checkMs }),
+        })({ taskId: "tk", family: "f1", publicInput: {}, hidden: {} }, { files: [] });
+        expect(got.kind).toBe("faulty");
+        if (got.kind === "faulty") expect(got.reason).toContain(needle);
+        if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(3000);
+      }
 
       const auditDir = join(root, "audit-del");
       mkdirSync(join(auditDir, "work"), { recursive: true });
@@ -480,9 +507,6 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           side: "test",
         });
 
-      let solveSeq = 0;
-      const calls: { task: string; harness: string }[] = [];
-      const refereed: string[] = [];
       const setting = settingId({
         contract: "c1",
         model: "m",
@@ -497,127 +521,134 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         side: "test",
       });
 
-      const solve = async (
-        version: string,
-        harness: { readonly dir: string; readonly digest: string },
-        comparison: string,
+      const runCase = async (
+        id: string,
+        passFor: (version: string, digest: string, nth: number) => boolean,
+        extra: Partial<Parameters<typeof checkpoint>[0]> = {},
       ) => {
-        solveSeq += 1;
-        const sid = `s-${String(solveSeq)}`;
-        calls.push({ task: version, harness: harness.digest });
-        const cid = condOf(version, harness.digest);
-        append(log, "solve.started", { solve: sid, condition: cid, task: version, comparison });
-        const bothFail = version === "t-1";
-        const freshLoses = harness.digest === "fresh" && !bothFail;
-        const ending =
-          bothFail || freshLoses
-            ? ({ outcome: "fail", kind: "rejected" } as const)
-            : ({ outcome: "pass" } as const);
-        append(log, "verdict", {
-          solve: sid,
-          task: version,
-          answer: {},
-          ...(ending.outcome === "pass" ? { kind: "pass" } : { kind: "fail", blocking: ["c1"] }),
+        const seen: string[] = [];
+        const refereed: string[] = [];
+        const rejectedIds: string[] = [];
+        const counts = new Map<string, number>();
+        let n = 0;
+        const out = await checkpoint({
+          log,
+          id,
+          old: { dir: root, digest: "old" },
+          fresh: { dir: root, digest: id },
+          starter: { dir: root, digest: "starter" },
+          tasks,
+          solves: 1,
+          level: 0.02,
+          defects: 3,
+          concurrency: 2,
+          setting,
+          screen: SCREEN_TASKS,
+          solve: async (version, harness, comparison) => {
+            n += 1;
+            const key = `${version}:${harness.digest}`;
+            const nth = (counts.get(key) ?? 0) + 1;
+            counts.set(key, nth);
+            seen.push(version);
+            const sid = `${id}-${String(n)}`;
+            const cid = condOf(version, harness.digest);
+            append(log, "solve.started", { solve: sid, condition: cid, task: version, comparison });
+            const ok = passFor(version, harness.digest, nth);
+            if (!ok) rejectedIds.push(sid);
+            const ending = ok
+              ? ({ outcome: "pass" } as const)
+              : ({ outcome: "fail", kind: "rejected" } as const);
+            append(log, "verdict", {
+              solve: sid,
+              task: version,
+              answer: {},
+              ...(ok ? { kind: "pass" } : { kind: "fail", blocking: ["c1"] }),
+            });
+            append(log, "solve.finished", { solve: sid, ending, turns: 1, billed: 0.01 });
+            return { solve: sid, ending };
+          },
+          auditor: async (sid, version) => {
+            refereed.push(version);
+            const ruling = extra.defects === 0 ? ("check-defect" as const) : ("solver-fail" as const);
+            append(log, "referee.finding", { solve: sid, task: version, ruling });
+            return { ruling, check: null, rule: "R1", field: "$", reason: "bad", probes: [1] };
+          },
+          ...extra,
         });
-        append(log, "solve.finished", { solve: sid, ending, turns: 1, billed: 0.01 });
-        return { solve: sid, ending };
-      };
-      const referee = async (sid: string, version: string) => {
-        refereed.push(version);
-        append(log, "referee.finding", { solve: sid, task: version, ruling: "solver-fail" });
-        return {
-          ruling: "solver-fail" as const,
-          check: null,
-          rule: "R1",
-          field: "$",
-          reason: "bad",
-          probes: [1],
-        };
+        return { out, seen, refereed, rejectedIds };
       };
 
-      const report = await checkpoint({
-        log,
-        id: "g-screen",
-        old: { dir: root, digest: "old" },
-        fresh: { dir: root, digest: "fresh" },
-        starter: { dir: root, digest: "starter" },
-        tasks,
-        solves: 2,
-        level: 0.02,
-        defects: 3,
-        concurrency: 2,
-        setting,
-        screen: SCREEN_TASKS,
-        solve,
-        auditor: referee,
-      });
-      expect(report.reading).toBe("no-step");
-      expect(calls).toHaveLength(SCREEN_TASKS * 4);
-      expect(report.noise).not.toBeNull();
+      const screened = await runCase("g-screen", (v, d) => v !== "t-1" && d !== "g-screen", { solves: 2 });
+      expect(screened.out.reading).toBe("no-step");
+      expect(screened.seen).toHaveLength(SCREEN_TASKS * 4);
+      expect(screened.out.noise).not.toBeNull();
       const screenLog = read(log);
       const reportedScreen = lastReports(screenLog).find((row) => row.session === "g-screen");
       expect(reportedScreen).toBeDefined();
       if (reportedScreen !== undefined) {
         expect(pairsReported(screenLog, reportedScreen)).toHaveLength(SCREEN_TASKS);
       }
-      expect(refereed).toContain("t-1");
+      expect(screened.refereed).toContain("t-1");
       expect(read(log).at(-1)?.data.screened).toBe(true);
-      const history = formatComparisonHistory(campaignOf(screenLog).steps);
-      expect(history.join("\n")).toContain("screened early after stage 1");
-
-      const seenArmCount = new Map<string, number>();
-      const refereedSplit: string[] = [];
-      let splitSeq = 1000;
-      const splitReport = await checkpoint({
+      expect(formatComparisonHistory(campaignOf(screenLog).steps).join("\n")).toContain(
+        "screened early after stage 1",
+      );
+      const settled = settleReading(
         log,
-        id: "g-win",
-        old: { dir: root, digest: "old" },
-        fresh: { dir: root, digest: "winner" },
-        starter: { dir: root, digest: "starter" },
-        tasks,
-        solves: 2,
-        level: 0.02,
-        defects: 3,
-        concurrency: 2,
-        setting,
-        screen: SCREEN_TASKS,
-        solve: async (version, harness, comparison) => {
-          splitSeq += 1;
-          const sid = `sw-${String(splitSeq)}`;
-          const key = `${version}:${harness.digest}`;
-          const n = (seenArmCount.get(key) ?? 0) + 1;
-          seenArmCount.set(key, n);
-          const cid = condOf(version, harness.digest);
-          append(log, "solve.started", { solve: sid, condition: cid, task: version, comparison });
-          const pass =
-            version === "t-2" ? harness.digest === "winner" && n === 1 : harness.digest === "winner";
-          const ending = pass
-            ? ({ outcome: "pass" } as const)
-            : ({ outcome: "fail", kind: "rejected" } as const);
-          append(log, "verdict", {
-            solve: sid,
-            task: version,
-            answer: {},
-            ...(pass ? { kind: "pass" } : { kind: "fail", blocking: ["c1"] }),
-          });
-          append(log, "solve.finished", { solve: sid, ending, turns: 1, billed: 0.01 });
-          return { solve: sid, ending };
-        },
-        auditor: async (sid, version) => {
-          refereedSplit.push(version);
-          append(log, "referee.finding", { solve: sid, task: version, ruling: "solver-fail" });
-          return {
-            ruling: "solver-fail" as const,
-            check: null,
-            rule: "R1",
-            field: "$",
-            reason: "bad",
-            probes: [1],
-          };
-        },
+        "g-screen",
+        new Map([[screened.rejectedIds[0] ?? "", "solver-fail"]]),
+        new Map(),
+      );
+      expect([settled.versions.length, settled.short]).toEqual([SCREEN_TASKS, []]);
+
+      const winner = await runCase(
+        "g-win",
+        (v, d, nth) => (v === "t-2" ? d === "g-win" && nth === 1 : d === "g-win"),
+        { solves: 2 },
+      );
+      expect(winner.out.reading).toBe("step");
+      expect(winner.refereed).toContain("t-2");
+      expect(
+        settleReading(log, "g-win", new Map([[winner.rejectedIds[0] ?? "", "solver-fail"]]), new Map())
+          .versions.length,
+      ).toBe(tasks.length);
+
+      const twoLoss = await runCase("g-two-loss", (v, d) => d === "old" || (v !== "t-1" && v !== "t-2"));
+      expect([twoLoss.out.reading, new Set(twoLoss.seen).size]).toEqual(["no-step", SCREEN_TASKS]);
+      const tiedSum = await runCase("g-tied-sum", (v, d) =>
+        v === "t-1" ? d === "old" : v === "t-2" ? d !== "old" : true,
+      );
+      expect(new Set(tiedSum.seen).size).toBe(tasks.length);
+      const fullScreen = await runCase("g-full-screen", (_v, d) => d === "old", {
+        screen: tasks.length,
+        test: "sign",
       });
-      expect(splitReport.reading).toBe("step");
-      expect(refereedSplit).toContain("t-2");
+      expect([
+        new Set(fullScreen.seen).size,
+        fixedIn(read(log), "g-full-screen")?.test,
+        read(log).at(-1)?.data.screened,
+      ]).toEqual([tasks.length, "sign", undefined]);
+      const zeroScreen = await runCase("g-zero-screen", (_v, d) => d === "old", { screen: 0 });
+      expect(new Set(zeroScreen.seen).size).toBe(tasks.length);
+      const cappedStage1 = await runCase("g-cap-s1", () => true, { cap: { dollars: 0.01, reserve: 0.01 } });
+      expect(cappedStage1.out.reading).toBe("not-scored");
+      const defectStage1 = await runCase("g-def-s1", () => false, { defects: 0 });
+      expect(defectStage1.out.reading).toBe("check-defects");
+      const resumeId = "g-resume-s2";
+      append(log, "solve.started", {
+        solve: `${resumeId}-0`,
+        condition: condOf("t-9", "old"),
+        task: "t-9",
+        comparison: resumeId,
+      });
+      append(log, "solve.finished", {
+        solve: `${resumeId}-0`,
+        ending: { outcome: "pass" },
+        turns: 1,
+        billed: 0.01,
+      });
+      const resumed = await runCase(resumeId, (v, d) => d === "old" || (v !== "t-1" && v !== "t-2"));
+      expect(new Set(resumed.seen).size).toBe(tasks.length);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

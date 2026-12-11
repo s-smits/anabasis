@@ -168,10 +168,9 @@ function sideText(label: string, verdict: VerifyResult): string {
 
 function formatTextChange({ path, was, now }: ProbeRow["texts"][number]): string {
   const size = ({ lines, bytes }: TextSize) => `${plural(lines, "line")}, ${plural(bytes, "byte")}`;
-  if (was === null && now !== null) return `  ${path} added (${size(now)})`;
-  if (now === null && was !== null) return `  ${path} removed (was ${size(was)})`;
-  const empty: TextSize = { lines: 0, bytes: 0 };
-  return `  ${path} changed (${size(was ?? empty)} -> ${size(now ?? empty)})`;
+  if (was === null) return now === null ? `  ${path} changed` : `  ${path} added (${size(now)})`;
+  if (now === null) return `  ${path} removed (was ${size(was)})`;
+  return `  ${path} changed (${size(was)} -> ${size(now)})`;
 }
 
 function rowText(row: ProbeRow): string {
@@ -555,7 +554,6 @@ function patchJsonPath(
     }
     return { ...record, [key]: structuredClone(value) };
   }
-  if (!Object.hasOwn(record, key)) throw new Error(`${path} parent missing in current answer`);
   return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, value, path) };
 }
 

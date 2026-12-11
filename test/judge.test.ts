@@ -224,12 +224,11 @@ describe("the pairwise judge", () => {
       holistic: 1,
     });
 
-    const reset2 = Math.floor(Date.now() / 1000) - 57;
     let stuckCalls = 0;
     const stuck = seated((shown) => {
       stuckCalls += 1;
       if (!shown.includes(weighing)) return weighing;
-      throw new Error(`limit reached|${String(reset2)}`);
+      throw new Error(`limit reached|${String(Math.floor(Date.now() / 1000) - 58)}`);
     });
     await expect(
       judgePair(stuck.reader, {
@@ -622,5 +621,77 @@ describe("the pairwise judge", () => {
     expect(Buffer.byteLength(answerA(opening))).toBeLessThan(55_000);
     const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
     expect(pair?.extracts).toMatchObject({ files: 2, truncated: 2 });
+
+    const exact = "a".repeat(24_000);
+    const over = "a".repeat(24_001);
+    const prose = `${"a".repeat(12_000)}PROSE-MID${"a".repeat(12_000)}`;
+    const boundAt = seated(onSubstance);
+    const firstFiles = keepAnswerFiles(
+      boundAt.log,
+      textFiles([
+        { path: "exact.csv", text: exact },
+        { path: "over.csv", text: over },
+        { path: "prose.md", text: prose },
+      ]),
+    );
+    const secondFiles = keepAnswerFiles(
+      boundAt.log,
+      textFiles([
+        { path: "sheet.bin", text: over },
+        { path: "store.bin", text: over },
+      ]),
+    );
+    append(boundAt.log, "verdict", {
+      solve: "s-bound",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+      files: firstFiles.map((file) => ({ ...file })),
+    });
+    append(boundAt.log, "verdict", {
+      solve: "s-bound-2",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+      files: secondFiles.map((file) => ({ ...file })),
+    });
+    await judgePair(boundAt.reader, {
+      log: boundAt.log,
+      comparison: "g-bound",
+      task: TASK,
+      contract: CONTRACT,
+      first: "s-bound",
+      second: "s-bound-2",
+      extractFile: (file) =>
+        file.path === "sheet.bin"
+          ? { path: file.path, kind: "sheet", text: over, formulas: null, fault: null }
+          : file.path === "store.bin"
+            ? { path: file.path, kind: "database", text: over, formulas: null, fault: null }
+            : extract(file),
+    });
+    expect(boundAt.sent[0]).toContain("[…1 bytes omitted…]");
+    expect(boundAt.sent[0]).toContain("PROSE-MID");
+    expect(read(boundAt.log).findLast(({ kind }) => kind === "referee.pair")?.data.extracts).toMatchObject({
+      files: 5,
+      truncated: 3,
+    });
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const killAt = seated(onSubstance);
+    await expect(
+      judgePair(
+        { ...killAt.reader, kill: aborted.signal },
+        {
+          log: killAt.log,
+          comparison: "g-kill",
+          task: TASK,
+          contract: CONTRACT,
+          first: "s-strong",
+          second: "s-weak",
+        },
+      ),
+    ).rejects.toThrow("recorded no vote");
+    expect(read(killAt.log).at(-1)?.data.readers).toEqual([]);
   });
 });

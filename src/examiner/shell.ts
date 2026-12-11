@@ -37,7 +37,7 @@ import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
 
 const FROM_FILE =
-  'Any JSON value may be given as { "from_file": "<path>" } relative to your home: a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), a "text" field loads raw UTF-8 text (including .json files), any other .json loads as JSON, and other files load as UTF-8 text.';
+  'Any JSON value may be given as { "from_file": "<path>" } relative to your home (e.g. "text": { "from_file": "a.csv" } loads raw UTF-8 text including .json files, "base64": { "from_file": "a.xlsx" } loads raw bytes as base64, other .json files load as JSON, and other files load as UTF-8 text).';
 
 export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
@@ -127,7 +127,10 @@ export function fromHome<Parameters extends TSchema>(
     }
     if (!isRecord(value)) return value;
     const keys = Object.keys(value);
-    if (keys.length === 1 && keys[0] === "from_file" && isString(value.from_file)) {
+    if (keys.length === 1 && keys[0] === "from_file") {
+      if (!isString(value.from_file)) {
+        throw new Error('from_file must be a relative path string, e.g. { "from_file": "path/to/file" }');
+      }
       if (deep === 4) {
         throw new Error(`from_file names ${value.from_file} from a file 4 files deep: give it inline`);
       }

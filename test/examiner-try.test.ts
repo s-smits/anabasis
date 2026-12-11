@@ -97,6 +97,13 @@ describe("a value given from a file in the Examiner's home", () => {
         ],
       },
     });
+    expect(() =>
+      prepared({
+        ...large,
+        answer: ANSWER,
+        files: [{ path: "design.json", text: { from_file: { text: "design.json" } } }],
+      }),
+    ).toThrow("from_file must be a relative path string");
     expect(
       prepared({
         ...large,

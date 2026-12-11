@@ -16,14 +16,14 @@ import {
 import { addedLines, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
-import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
+import { dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { containsPath, posixContainsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { cleanLocalTestEnv, functionsOf, indexSuites, parseLcov, parseLiterals } from "./shared.ts";
+import { cleanLocalTestEnv, functionsOf, indexSuites, parseLcov, productionSpawners } from "./shared.ts";
 import type { FileCoverage, NamedFunction } from "./shared.ts";
 
 type ReachBucket = "entered" | "answered" | "unentered" | "spawn-only" | "inline-arrow";
@@ -163,7 +163,9 @@ async function collectLcov(
   mkdirSync(runTmp, { recursive: true });
   const envW = Number(Bun.env.ANA_TEST_WORKERS);
   const workers =
-    Number.isInteger(envW) && envW > 0 ? envW : Math.max(1, Math.min(10, availableParallelism()));
+    Number.isInteger(envW) && envW > 0
+      ? envW
+      : Math.max(2, Math.min(6, Math.floor(availableParallelism() / 2)));
   const baseSuites = suites.length === 0 ? defaultSuites : suites;
   const requested = baseSuites.map((s) => (s.startsWith("./") ? s : `./${s}`));
   try {
@@ -171,7 +173,6 @@ async function collectLcov(
       capturedExecPath,
       "test",
       `--parallel=${String(workers)}`,
-      "--no-isolate",
       "--max-concurrency=4",
       "--timeout=60000",
       "--coverage",
@@ -201,25 +202,6 @@ async function collectLcov(
   } finally {
     rmSync(covDir, { recursive: true, force: true });
   }
-}
-
-function productionSpawners(root: string, repoFiles: readonly string[]) {
-  const byDir = Map.groupBy(repoFiles, dirname);
-  const spawners = new Map<string, string[]>();
-  for (const host of repoFiles) {
-    const siblings = byDir.get(dirname(host)) ?? [];
-    if (siblings.length < 2) continue;
-    const text = readFileSync(join(root, host), "utf8");
-    if (!/(?:spawn|Spawn|run|exec|Exec|child_process)/u.test(text)) continue;
-    const parsed = parseLiterals(host, text);
-    if (!parsed.spawns) continue;
-    for (const c of siblings) {
-      if (c !== host && parsed.strings.includes(basename(c))) {
-        spawners.set(c, [...(spawners.get(c) ?? []), host]);
-      }
-    }
-  }
-  return spawners;
 }
 
 function expandSubtreeSpawnClosure(root: string, entries: Iterable<string>): Set<string> {

@@ -182,7 +182,6 @@ export function pendingSignals(events: readonly LogEvent[]): ControlSignal[] {
           },
         ];
   });
-  if (signals.length === 0) return [];
   const acknowledged = new Set(
     ANSWER_KINDS.flatMap((kind) =>
       eventsOf(events, kind).flatMap(({ event: { data } }) =>

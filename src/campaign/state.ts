@@ -15,14 +15,15 @@ export interface Plan {
   readonly promotions: number | null;
 }
 
-interface Compared {
+type Compared = {
   readonly id: string;
   readonly at: number;
   readonly old: string;
   readonly fresh: string;
-  readonly report: JsonObject | null;
-  readonly reported: number | null;
-}
+} & (
+  | { readonly report: JsonObject; readonly reported: number }
+  | { readonly report: null; readonly reported: null }
+);
 
 type ReportedComparison = Compared & { readonly report: JsonObject; readonly reported: number };
 
@@ -41,8 +42,9 @@ export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
       at,
       old,
       fresh,
-      report: last?.data ?? null,
-      reported: last?.index ?? null,
+      ...(last === undefined
+        ? { report: null, reported: null }
+        : { report: last.data, reported: last.index }),
     });
   }
   return [...begun.values()].toSorted((one, other) => one.at - other.at);
@@ -111,9 +113,7 @@ export const compareRequestOf = (plan: Plan) => ({
 export function campaignState(events: readonly LogEvent[], plan: Plan) {
   const supply = supplyOf(events);
   const all = comparisonsOf(events);
-  const reports = all.filter(
-    (each): each is ReportedComparison => each.report !== null && each.reported !== null,
-  );
+  const reports = all.filter((each): each is ReportedComparison => each.report !== null);
   const reference = referenceOf(events);
   const starter = reports.map(({ report }) => report.starter).find(isString) ?? null;
   const latest = latestBuilt(events);

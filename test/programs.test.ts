@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -16,6 +18,7 @@ import {
   harnessInventory,
   installedDocs,
   installedPrograms,
+  latestHarnessInventory,
   programsOf,
 } from "../src/harness/programs.ts";
 
@@ -190,5 +193,24 @@ describe("the programs a harness installed", () => {
     writeFileSync(join(badTree, ".toolchain"), "not-a-dir");
     expect(harnessInventory(badTree)).toMatchObject({ programs: [], treeFiles: 0 });
     expect(harnessInventory(join(host, "missing"))).toBeNull();
+
+    const statesDir = folder();
+    const [older, newer, tied] = ["a".repeat(64), "b".repeat(64), "0".repeat(64)];
+    cpSync(state, join(statesDir, older), { recursive: true });
+    cpSync(state, join(statesDir, newer), { recursive: true });
+    cpSync(state, join(statesDir, tied), { recursive: true });
+    symlinkSync(state, join(statesDir, "c".repeat(64)));
+    mkdirSync(join(statesDir, "not-a-digest"), { recursive: true });
+    utimesSync(join(statesDir, older), 1_700_000_000, 1_700_000_000);
+    utimesSync(join(statesDir, newer), 1_700_000_100, 1_700_000_100);
+    utimesSync(join(statesDir, tied), 1_700_000_100, 1_700_000_100);
+    expect(latestHarnessInventory(statesDir, ["missing", older], "starter")).toMatchObject({
+      digest: older,
+      inventory: { programs: ["native-bin", "stat-scan"] },
+    });
+    expect(latestHarnessInventory(statesDir, [older], older)?.digest).toBe(tied);
+    expect(latestHarnessInventory(statesDir, [], tied)?.digest).toBe(newer);
+    expect(latestHarnessInventory(statesDir, [], null)?.digest).toBe(tied);
+    expect(latestHarnessInventory(join(host, "no-states"))).toBeNull();
   });
 });

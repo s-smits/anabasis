@@ -1,5 +1,9 @@
-import { afterAll, beforeAll, test } from "bun:test";
+import { afterAll, beforeAll, expect as bunExpect, describe, test } from "bun:test";
 import type { Browser, Page } from "@playwright/test";
+import { rmSync } from "../../../src/meta/filesystem.ts";
+import { dirname, join } from "../../../src/meta/path.ts";
+import { capturedExecPath, capturedSpawn } from "../../../src/meta/process.ts";
+import { decodeOutput, killProcessGroupId, runSync } from "../../../src/meta/subprocess.ts";
 import { PANES } from "../src/route.ts";
 import {
   accessibilityViolations,
@@ -76,4 +80,51 @@ test("fits every pane to a phone's width and breaks no WCAG 2.2 AA rule there", 
   }
   expectQuiet(opened);
   await opened.context.close();
+});
+
+describe("serve.ts", () => {
+  const naming = (root: string): number[] =>
+    decodeOutput(runSync(["ps", "-axo", "pid=,args="]).stdout)
+      .split("\n")
+      .filter((row) => row.includes(root))
+      .map((row) => Number.parseInt(row, 10));
+
+  test("ends with the test that started it when that test is killed before it stops the server", async () => {
+    const helper = JSON.stringify(join(import.meta.dir, "browser.ts"));
+    const parent = capturedSpawn(
+      [
+        capturedExecPath,
+        "-e",
+        `const { serveFixture } = await import(${helper});\nconsole.log((await serveFixture()).fixture.root);\nawait Bun.sleep(600_000);`,
+      ],
+      { stdout: "pipe", stderr: "inherit" },
+    );
+    let root = "";
+    try {
+      const reader = parent.stdout.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      while (!text.includes("\n")) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      reader.releaseLock();
+      root = text.split("\n")[0]?.trim() ?? "";
+      bunExpect(root).toStartWith("/");
+      bunExpect(root).toContain("ana-ui-browser-");
+      bunExpect(naming(root).length).toBeGreaterThan(0);
+      parent.kill("SIGKILL");
+      await parent.exited;
+      const until = performance.now() + 10_000;
+      while (naming(root).length > 0 && performance.now() < until) await Bun.sleep(100);
+      bunExpect(naming(root)).toEqual([]);
+    } finally {
+      parent.kill("SIGKILL");
+      if (root.includes("ana-ui-browser-")) {
+        for (const pid of naming(root)) killProcessGroupId(pid, "SIGKILL");
+        rmSync(dirname(root), { recursive: true, force: true });
+      }
+    }
+  }, 40_000);
 });

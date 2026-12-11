@@ -52,7 +52,7 @@ import { installedPrograms } from "../harness/programs.ts";
 import { budgetLeft } from "../campaign/opening.ts";
 import { checkTool, harnessNow, snapshot } from "./store.ts";
 import type { Freezing, HarnessSnapshot } from "./store.ts";
-import { measuredClause, sandboxNotice } from "./prompt.ts";
+import { measuredClause, replicateDivergence, sandboxNotice } from "./prompt.ts";
 import type { Listed, ModePrompts } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
@@ -536,7 +536,19 @@ function formatPracticeResults(
     const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
-        ? [recordText(folded, task.version, roles, against, name), lineFor(task.version)]
+        ? [
+            recordText(folded, task.version, roles, against, name),
+            lineFor(task.version),
+            replicateDivergence(
+              (folded.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).flatMap((id) => {
+                const done = folded.solves.get(id);
+                const pass = done === undefined ? null : passed(done);
+                return pass === null
+                  ? []
+                  : [{ solve: id, passed: pass, files: folded.verdicts.get(id)?.files ?? [] }];
+              }),
+            ),
+          ]
             .filter((part) => part !== "")
             .join(" ")
         : "";

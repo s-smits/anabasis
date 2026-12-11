@@ -1,5 +1,5 @@
 import { refuseNamingHome } from "#src/builder/store.ts";
-import { checkRuleIds, draftOf } from "#src/examiner/draft.ts";
+import { checkRuleIds, draftOf, isPythonEvaluator } from "#src/examiner/draft.ts";
 import type { Draft } from "#src/examiner/draft.ts";
 import { readChecker } from "#src/kernel/acceptance.ts";
 import type { Control, ToolAvailability } from "#src/kernel/acceptance.ts";
@@ -24,6 +24,7 @@ import {
   CHECK_BRIEF,
   CONTROLS_FILE,
   EVALUATOR_FILE,
+  EVALUATOR_PY_FILE,
   TASKS_FILE,
   TOOL_TREE_DIR,
 } from "#src/meta/bundle-layout.ts";
@@ -128,8 +129,8 @@ export function packControls(bundle: string): Control[] {
   ];
 }
 
-export const contractOf = (brief: PackBrief, answerFormat: JsonValue): Contract => ({
-  answerFormat,
+export const contractOf = (brief: PackBrief, answerFormat: JsonValue | undefined): Contract => ({
+  ...keyIfDefined("answerFormat", answerFormat),
   conventions: brief.conventions ?? "",
   rules: brief.ruleDecisions.filter((rule) => rule.visibility === "public"),
   scope: brief.scope ?? brief.domain,
@@ -308,7 +309,8 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
   }
-  writeFileSync(join(model, EVALUATOR_FILE), draft.evaluator);
+  const evaluatorName = isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
+  writeFileSync(join(model, evaluatorName), draft.evaluator);
   checkProgram(bundle, checks);
   return { bundle, checks };
 }

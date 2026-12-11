@@ -34,7 +34,7 @@ import { formatKeys, readHarnessFiles } from "../harness/files.ts";
 import { openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
 import type { Harness } from "../harness/open.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
-import { installedDocs, installedPrograms } from "../harness/programs.ts";
+import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
@@ -343,6 +343,7 @@ function checkSummary(
   runtime: { readonly env: string | null; readonly bins: readonly string[] },
 ): string {
   const programs = installedPrograms(harness.toolTree);
+  const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
   const ties = campaignTies(dir, info);
@@ -357,6 +358,7 @@ function checkSummary(
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
+    ...(hook === null ? [] : ["Hooks: before_submit."]),
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
     ...programUsageLine(events, bench.request.states, bench.reference.harness.digest, programs),
     harness.guide === null

@@ -38,7 +38,7 @@ import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.t
 import { asRecord, isString } from "../meta/json-shape.ts";
 import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
@@ -361,12 +361,23 @@ export function verifyDirTool(given: {
   readonly verify: Verifier;
   readonly targets: readonly AuditCaseTarget[];
   readonly singleSlot: boolean;
+  readonly workspace?: boolean;
   readonly budget?: number;
   readonly log?: string;
   readonly onRow: (task: Task, row: ProbeRow, snapshot?: ProbeSnapshot) => void;
   readonly used: () => number;
 }): AgentTool {
-  const { cwd, verify, targets, singleSlot, budget = PROBE_BUDGET, log, onRow, used } = given;
+  const {
+    cwd,
+    verify,
+    targets,
+    singleSlot,
+    workspace = false,
+    budget = PROBE_BUDGET,
+    log,
+    onRow,
+    used,
+  } = given;
   const bySlot = new Map(targets.map((target) => [target.slot, target]));
   const originals = new Map<string, Promise<Verdict>>();
   const slotPath = singleSlot ? "work/" : "work/<task>/";
@@ -396,16 +407,20 @@ export function verifyDirTool(given: {
         throw new Error(`unknown task ${slot}; choose one of ${[...bySlot.keys()].join(", ")}`);
       }
       const workSlot = singleSlot ? join(cwd, "work") : join(cwd, "work", slot);
-      const answerPath = join(workSlot, ANSWER_FILE);
-      if (!existsSync(answerPath)) throw new Error(`${answerPath} is missing`);
-      let mutatedAnswer: JsonValue;
-      try {
-        mutatedAnswer = capturedJsonParse(readFileSync(answerPath, "utf8"));
-      } catch {
-        throw new Error("work/answer.json is not valid JSON");
-      }
       const mutatedFiles = capturedFiles(collectDeliverables(join(workSlot, DELIVERABLES.folder)));
-      const answerChanges = diffJson(target.answer, mutatedAnswer);
+      let mutatedAnswer: JsonValue;
+      if (workspace) {
+        mutatedAnswer = { files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits) };
+      } else {
+        const answerPath = join(workSlot, ANSWER_FILE);
+        if (!existsSync(answerPath)) throw new Error(`${answerPath} is missing`);
+        try {
+          mutatedAnswer = capturedJsonParse(readFileSync(answerPath, "utf8"));
+        } catch {
+          throw new Error("work/answer.json is not valid JSON");
+        }
+      }
+      const answerChanges = workspace ? [] : diffJson(target.answer, mutatedAnswer);
       const fileDiff = diffFiles(target.files, mutatedFiles);
       const changes = [...answerChanges, ...fileDiff.changes];
       let before: Verdict;
@@ -548,6 +563,15 @@ export async function replayProbeRow(given: {
         byPath.set(rel, replacement);
       }
       mutatedFiles = [...byPath.values()];
+      const rec = asRecord(mutatedAnswer);
+      if (
+        fileChanges.length === row.changes.length &&
+        rec !== null &&
+        Array.isArray(rec.files) &&
+        Object.keys(rec).every((key) => key === "files" || key === "deleted")
+      ) {
+        mutatedAnswer = { files: mutatedFiles.map(({ path }) => path).toSorted(compareCodeUnits) };
+      }
     }
     if (hashJsonValue(mutatedAnswer) === hashJsonValue(answer) && filesEqual(files, mutatedFiles)) {
       throw new Error("rebased probe leaves the current control unchanged");

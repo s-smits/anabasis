@@ -28,7 +28,7 @@ A solver is pi's coding agent (${CODING_TOOLS.join(", ")}) behind a command wall
 
 ## Workspace layout & portability
 
-Campaign solves seed task input files directly in \`./\` (matching exported workspaces) alongside \`public/task.json\`, \`public/resources/\`, and \`public/answer-format.json\`. The solver writes deliverables in \`./\` (or \`deliverables/\` if asked), writes \`answer.json\`, and calls \`submit\`.
+Campaign solves seed \`INSTRUCTION.md\` and task input files directly in \`./\` (matching exported workspaces). The solver writes deliverables directly in \`./\` and calls \`submit\` (which snapshots created, modified, and deleted files; legacy contracts with an \`answer_format\` also use \`answer.json\`). An optional executable \`.toolchain/hooks/before_submit\` runs automatically before \`submit\` finishes (and in exported runs) to catch formatting, lint, or invariant issues early.
 
 Exported workspaces carry none of the campaign-only paths (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`). Practice and comparisons refuse a harness whose programs or guide reference them. Keep tools general, operating on workspace file paths, and keep the guide lean.
 

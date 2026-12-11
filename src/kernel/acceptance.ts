@@ -18,7 +18,7 @@ import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { gainOver, GAP_FLOOR, objectiveRuleOf } from "./compare.ts";
-import { answerFormatFault, codeObjective, hasJudge } from "./contract.ts";
+import { answerFormatFault, codeObjective, hasJudge, isWorkspaceContract } from "./contract.ts";
 import type { Contract } from "./contract.ts";
 import { eventsOf } from "./log.ts";
 import type { LogEvent } from "./log.ts";
@@ -528,13 +528,14 @@ export async function readChecker(given: Read) {
       verdicts: [first, await decided(verify, task, control.answer, control.files)],
     };
   });
-  const idle = doNothingAnswer(given.contract.answerFormat);
+  const workspace = isWorkspaceContract(given.contract);
+  const idle: JsonValue = workspace ? { files: [] } : doNothingAnswer(given.contract.answerFormat);
   const unformed = answerFormatFault(given.contract.answerFormat, idle);
   const rejected: Idle[] =
     unformed === null
       ? await pooled(tasks, width, async (task) => ({
           taskId: task.taskId,
-          verdict: await decided(verify, task, idle),
+          verdict: await decided(verify, task, idle, workspace ? NO_FILES : undefined),
         }))
       : [];
   const { checks, faults } = acceptance(brief, byId, runs, given.found);

@@ -45,7 +45,7 @@ export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<D
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
 const MAX_FRESH_AUDITS = 1;
-const MAX_TOTAL_AUDITS = 3;
+const MAX_TOTAL_AUDITS = 2;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -352,7 +352,12 @@ export async function runDraft(input: {
       log,
       ...keyIfDefined("resumeWith", forked?.resumeWith),
     },
-    { repoRoot: REPO, otherTrees: worktreesOf(REPO), keep: join(dirname(log), "examiner-home") },
+    {
+      repoRoot: REPO,
+      otherTrees: worktreesOf(REPO),
+      keep: join(dirname(log), "examiner-home"),
+      ...keyIfDefined("seedDir", opening?.seedDir),
+    },
   );
   finishDraft(log, id, readings.at(-1));
   console.log(JSON.stringify(drafted, null, 2));

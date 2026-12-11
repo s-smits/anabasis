@@ -1,4 +1,4 @@
-import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
   copyFileSync,
@@ -668,8 +668,9 @@ async function runCell(
     const evalRoot = join(dirs.staged, "eval");
     const shared = stageSharedFiles(evalRoot, request);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
+    const programFile = sandbox.program.includes(EVALUATOR_PY_FILE) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
     const input: CellInput = {
-      program: join(copy, EVALUATOR_FILE),
+      program: join(copy, programFile),
       sentinel,
       tools: sandbox.toolMap,
       toolCeilingMs: sandbox.checkMs,

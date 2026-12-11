@@ -8,6 +8,7 @@ import { endingWith } from "../builder/tools.ts";
 import { waitOut } from "../solver/run.ts";
 import { DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
 import type { AnswerFile } from "../kernel/answer-files.ts";
+import { isWorkspaceContract } from "../kernel/contract.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, read, TRACE_KINDS } from "../kernel/log.ts";
@@ -304,10 +305,13 @@ function packet(given: {
     verdict.files.length > 0
       ? verdict.files.map((file) => `${DELIVERABLES.folder}/${file.path}`).join(", ")
       : "none";
+  const workspace = isWorkspaceContract(fail.contract);
   return [
     `Task: ${fail.task.taskId} (family ${fail.task.family})`,
-    `Staged files: case/contract.json, case/checks/, case/task.json, case/input/, case/original/answer.json, case/original/${DELIVERABLES.folder}/ (${submitted})${hasAccepted ? ", case/accepted/" : ""}`,
-    `Edit work/answer.json or work/${DELIVERABLES.folder}/ and call verify_dir.`,
+    `Staged files: case/contract.json, case/checks/, case/task.json, case/input/, ${workspace ? "" : "case/original/answer.json, "}case/original/${DELIVERABLES.folder}/ (${submitted})${hasAccepted ? ", case/accepted/" : ""}`,
+    workspace
+      ? `Edit work/${DELIVERABLES.folder}/ and call verify_dir.`
+      : `Edit work/answer.json or work/${DELIVERABLES.folder}/ and call verify_dir.`,
     `Refusing checks:\n${lines.join("\n") || "(none named)"}`,
     ...(priorDefects.length === 0
       ? []
@@ -553,6 +557,7 @@ export async function runWorkspaceAudit(given: {
           verify: formedOnly(given.workspace.contract, given.verify),
           targets: given.workspace.targets,
           singleSlot: given.workspace.singleSlot,
+          workspace: isWorkspaceContract(given.workspace.contract),
           ...keyIfDefined("budget", given.probeBudget),
           ...keyIfDefined("log", given.probeLog),
           onRow: given.onRow,

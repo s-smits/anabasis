@@ -81,6 +81,18 @@ export function installedPrograms(toolTree: string | null): string[] {
   return programsAt(toolTree).map(({ name }) => name);
 }
 
+export function beforeSubmitHook(toolTree: string | null): string | null {
+  if (toolTree === null) return null;
+  const candidate = join(toolTree, "hooks", "before_submit");
+  try {
+    const treeReal = realpathSync(toolTree);
+    const real = realpathSync(candidate);
+    return containsPath(real, treeReal) && canRun(real) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
 export function installedDocs(toolTree: string | null): HarnessDoc[] {
   if (toolTree === null) return [];
   const docsDir = join(toolTree, "docs");

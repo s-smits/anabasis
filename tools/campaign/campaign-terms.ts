@@ -19,12 +19,12 @@ import type { LogEvent } from "#src/kernel/log.ts";
 import { evalHeadroom, lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
 import type { Cap } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
-import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
-import { dirname } from "#src/meta/path.ts";
+import { dirname, resolve } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
@@ -223,6 +223,10 @@ const FLAG_SPECS = {
   project: [STR, "the project the campaign is filed under; required at its opening, kept after"],
   prompt: [STR, "the operator's prompt, for a campaign whose Examiner drafts its exam"],
   "prompt-file": [STR, "the operator's prompt, read from a file (see --prompt)"],
+  "seed-dir": [
+    STR,
+    "optional directory of unlabeled public workspaces mounted read-only as seeds/ for Examiner",
+  ],
   budget: [STR, "the campaign's total in dollars; each move's cap is what is left of it"],
   reserve: [
     STR,
@@ -383,6 +387,7 @@ function openingRecord(opening: Opening): JsonObject {
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
+    ...keyIfDefined("seedDir", opening.seedDir),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
     terms: { ...opening.terms },
   };
@@ -442,6 +447,11 @@ export function opened(
   }
   const attended = values.hitl ?? was?.attended ?? false;
   const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
+  const rawSeed = values["seed-dir"] ?? was?.seedDir;
+  const seedDir = rawSeed === undefined ? undefined : resolve(rawSeed);
+  if (seedDir !== undefined && statSync(seedDir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+    throw new Error(`--seed-dir ${rawSeed}: not an existing directory`);
+  }
   const opening: Opening = {
     project: projectOf(log, values.project, was),
     budget,
@@ -450,6 +460,7 @@ export function opened(
     attended,
     judged,
     prompt,
+    ...keyIfDefined("seedDir", seedDir),
     solver,
     terms: {
       level: COMPARISON_OPTIONS.level.default,

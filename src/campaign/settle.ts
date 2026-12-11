@@ -86,10 +86,14 @@ export function settleReading(
     labels,
     Object.fromEntries(passes),
   );
+  const effective =
+    last.screened === true && fixed.screen !== undefined
+      ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) }
+      : fixed;
   const found =
     report.scored === null
-      ? restopped(report, failed.events, fixed, failed.labels)
-      : compared(failed.events, fixed, failed.labels);
+      ? restopped(report, failed.events, effective, failed.labels)
+      : compared(failed.events, effective, failed.labels);
   const settled: Report = {
     old: report.old,
     fresh: report.fresh,

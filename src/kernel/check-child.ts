@@ -1,5 +1,10 @@
 import { mkdtempSync, rmSync, writeFileSync, writeSync } from "../meta/filesystem.ts";
-import { capturedJsonStringify, lockJsonGlobals, parseJsonAs } from "../meta/json-runtime.ts";
+import {
+  capturedJsonParse,
+  capturedJsonStringify,
+  lockJsonGlobals,
+  parseJsonAs,
+} from "../meta/json-runtime.ts";
 import {
   asRecord,
   isBoolean,
@@ -87,6 +92,79 @@ const SHELL_LAUNCH_FAILURE =
   /^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)/u;
 const PYTHON_START_FAILURE = /^Fatal Python error: init/mu;
 const DETAIL_WIRE_MAX_CHARS = 2000;
+const PY_BRIDGE = [
+  "import importlib.util, inspect, json, os, shutil, subprocess, sys, tempfile",
+  "def _main():",
+  "    _dumps, _write, _close, _exit = json.dumps, os.write, os.close, os._exit",
+  "    job = json.loads(sys.stdin.read())",
+  "    marker = job['marker']",
+  "    out_fd = os.dup(1)",
+  "    os.dup2(2, 1)",
+  "    def emit(obj):",
+  String.raw`        data = ('\n' + marker + '\n' + _dumps(obj, allow_nan=False) + '\n').encode('utf-8')`,
+  "        off = 0",
+  "        while off < len(data):",
+  "            off += _write(out_fd, data[off:])",
+  "        _close(out_fd)",
+  "        _exit(0)",
+  "    lapses = []",
+  "    def run_tool(call):",
+  "        tid = call.get('toolId', '')",
+  "        if tid not in job['allowedTools']:",
+  "            raise RuntimeError(f'check {job[\"checkId\"]} ran {tid}, which it does not declare')",
+  "        cmd = job['tools'].get(tid)",
+  "        if not cmd:",
+  "            msg = f'{tid} is not on the verifier tool path'",
+  "            lapses.append(msg)",
+  "            return {'nonResult': {'kind': 'verifierUnavailable', 'message': msg}, 'exitCode': None, 'stdout': '', 'stderr': ''}",
+  "        tmp = tempfile.mkdtemp(prefix='tool-')",
+  "        try:",
+  "            for k, v in (call.get('files') or {}).items():",
+  String.raw`                if '/' in k or '\\' in k or k in ('', '.', '..'): raise RuntimeError(f'unsafe tool file {k}')`,
+  "                with open(os.path.join(tmp, k), 'w', encoding='utf-8') as f: f.write(str(v))",
+  "            t_ms = call.get('timeoutMs')",
+  "            timeout = None if t_ms is None else max(0.001, min(float(t_ms), float(job['toolCeilingMs'])) / 1000.0)",
+  "            p = subprocess.run([cmd, *(call.get('args') or [])], cwd=tmp, input=call.get('stdin'), text=True, capture_output=True, timeout=timeout, close_fds=True)",
+  "            return {'nonResult': None, 'exitCode': p.returncode, 'stdout': p.stdout, 'stderr': p.stderr}",
+  "        except subprocess.TimeoutExpired:",
+  "            msg = f'{tid} timed out'",
+  "            lapses.append(msg)",
+  "            return {'nonResult': {'kind': 'timeout', 'message': msg}, 'exitCode': None, 'stdout': '', 'stderr': ''}",
+  "        finally:",
+  "            shutil.rmtree(tmp, ignore_errors=True)",
+  "    class _Tools:",
+  "        def run(self, call): return run_tool(call)",
+  "    class _Runtime:",
+  "        tools = _Tools()",
+  "    runtime = _Runtime()",
+  "    def call_fn(fn, *args):",
+  "        params = list(inspect.signature(fn).parameters.values())",
+  "        n = len(args) if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) else min(len(args), len(params))",
+  "        return fn(*args[:n])",
+  "    try:",
+  "        spec = importlib.util.spec_from_file_location('ana_evaluator', job['program'])",
+  "        mod = importlib.util.module_from_spec(spec)",
+  "        spec.loader.exec_module(mod)",
+  "        kind, cid, req = job['kind'], job['checkId'], job['request']",
+  "        if kind == 'check':",
+  "            table = getattr(mod, 'CHECKS', None) or getattr(mod, 'checks', None)",
+  "            if isinstance(table, dict) and cid in table: res = call_fn(table[cid], req, runtime)",
+  "            elif callable(getattr(mod, 'check', None)): res = call_fn(mod.check, cid, req, runtime)",
+  "            else: emit({'faulty': f'the check program has no check {cid}'})",
+  "        elif kind == 'score':",
+  "            table = getattr(mod, 'SCORES', None) or getattr(mod, 'scores', None)",
+  "            if isinstance(table, dict) and cid in table: res = call_fn(table[cid], req, runtime)",
+  "            elif callable(getattr(mod, 'score', None)): res = call_fn(mod.score, cid, req, runtime)",
+  "            else: emit({'faulty': f'score {cid} is missing from the check program'})",
+  "        else:",
+  "            fn = getattr(mod, 'objective', None)",
+  "            if callable(fn): res = call_fn(fn, req, runtime)",
+  "            else: emit({'faulty': 'the check program has no objective'})",
+  "        emit({'nonResult': '; '.join(lapses)} if lapses else {'value': res})",
+  "    except Exception as exc:",
+  "        emit({'nonResult': '; '.join(lapses)} if lapses else {'threw': f'{type(exc).__name__}: {exc}'})",
+  "_main()",
+].join("\n");
 const emitStdout = writeSync;
 const exitProcess = runtimeProcess.exit.bind(runtimeProcess);
 const utf8Encoder = new TextEncoder();
@@ -202,6 +280,88 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
   return { nonResult: null, exitCode, stdout, stderr };
 }
 
+function parseMeasuredOutcome(cell: CellInput, named: string, kind: RunKind, returned: unknown): Measure {
+  const unit = kind === "score" || cell.objectiveScale === "unit";
+  if (isNumber(returned) && Number.isFinite(returned)) {
+    const value = unit ? unitScore(returned) : returned === 0 ? 0 : returned;
+    if (value !== null) return { value };
+  }
+  return {
+    faulty: `${named} returned ${isNumber(returned) ? String(returned) : typeName(returned)}${unit ? " (expected finite number in [0, 1])" : ""}`,
+  };
+}
+
+async function runPythonTarget(
+  cell: CellInput,
+  check: CheckInput,
+  kind: RunKind,
+): Promise<CheckResult | Measure> {
+  const named =
+    kind === "objective" ? "the objective" : kind === "score" ? `score ${check.checkId}` : "the check";
+  slots += 1;
+  const marker = join(cell.running, `${String(slots)}.run`);
+  const port: Port = { check, marker, lapses: [], live: new Set(), aborted: false };
+  const bridgeMarker = `ANA_PY_${crypto.randomUUID()}`;
+  const payload = capturedJsonStringify({
+    program: cell.program,
+    kind,
+    checkId: check.checkId,
+    request: check.request,
+    tools: cell.tools,
+    allowedTools: check.tools,
+    toolCeilingMs: cell.toolCeilingMs,
+    marker: bridgeMarker,
+  });
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pid: number | null = null;
+  try {
+    markRunning(port);
+    const child = capturedSpawn({
+      cmd: ["python3", "-B", "-c", PY_BRIDGE],
+      cwd: runtimeProcess.cwd(),
+      detached: true,
+      stdin: encodeUtf8(payload),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    pid = child.pid;
+    port.live.add(child.pid);
+    timer = setTimeout(() => {
+      timedOut = true;
+      killProcessGroupId(child.pid, "SIGKILL");
+    }, cell.checkMs);
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    if (timedOut) return { faulty: `${named} timed out after ${cell.checkMs} ms` };
+    if (programNeverRan(exitCode, stdout, stderr)) {
+      return { nonResult: `python3 exited ${String(exitCode)} before running: ${stderr.slice(-500)}` };
+    }
+    const tag = `\n${bridgeMarker}\n`;
+    const at = stdout.lastIndexOf(tag);
+    if (at === -1) {
+      return { faulty: `${named} exited ${String(exitCode)} without a result: ${stderr.slice(-500).trim()}` };
+    }
+    const parsed = asRecord(capturedJsonParse(stdout.slice(at + tag.length).split("\n", 1)[0] ?? ""));
+    if (parsed === null) return { faulty: `${named} returned malformed bridge output` };
+    if (isString(parsed.nonResult)) return { nonResult: parsed.nonResult };
+    if (isString(parsed.faulty)) return { faulty: parsed.faulty };
+    if (isString(parsed.threw)) return { faulty: `${named} threw: ${parsed.threw}` };
+    if (kind === "check") return parseCheckOutcome(parsed.value);
+    return parseMeasuredOutcome(cell, named, kind, parsed.value);
+  } catch (error) {
+    return { faulty: `${named} threw: ${errorMessage(error)}` };
+  } finally {
+    port.aborted = true;
+    if (timer !== null) clearTimeout(timer);
+    if (pid !== null) await terminateAndReapProcessGroupId(pid);
+    rmSync(marker, { force: true });
+  }
+}
+
 async function runTarget(
   cell: CellInput,
   program: ReturnType<typeof asRecord>,
@@ -246,14 +406,7 @@ async function runTarget(
     if (port.lapses.length > 0) return { nonResult: port.lapses.join("; ") };
     if (threw !== null) return { faulty: `${named} threw: ${threw}` };
     if (kind === "check") return parseCheckOutcome(returned);
-    const unit = kind === "score" || cell.objectiveScale === "unit";
-    if (isNumber(returned) && Number.isFinite(returned)) {
-      const value = unit ? unitScore(returned) : returned === 0 ? 0 : returned;
-      if (value !== null) return { value };
-    }
-    return {
-      faulty: `${named} returned ${isNumber(returned) ? String(returned) : typeName(returned)}${unit ? " (expected finite number in [0, 1])" : ""}`,
-    };
+    return parseMeasuredOutcome(cell, named, kind, returned);
   };
   try {
     return await Promise.race([execute(), late.promise]);
@@ -270,12 +423,22 @@ lockJsonGlobals();
 for (const check of cell.checks) deepFreeze(check.request);
 if (cell.objective !== null) deepFreeze(cell.objective.request);
 
-const { program, unloaded } = await import(cell.program).then(
-  (module) => ({ program: asRecord(module), unloaded: null }),
-  (error: unknown) => ({ program: null, unloaded: `the check program did not load: ${errorMessage(error)}` }),
-);
+const isPython = cell.program.endsWith(".py");
+const loaded = isPython
+  ? { program: null, unloaded: null }
+  : await import(cell.program).then(
+      (module) => ({ program: asRecord(module), unloaded: null }),
+      (error: unknown) => ({
+        program: null,
+        unloaded: `the check program did not load: ${errorMessage(error)}`,
+      }),
+    );
 const invoke = (check: CheckInput, kind: RunKind) =>
-  unloaded === null ? runTarget(cell, program, check, kind) : Promise.resolve({ nonResult: unloaded });
+  isPython
+    ? runPythonTarget(cell, check, kind)
+    : loaded.unloaded === null
+      ? runTarget(cell, loaded.program, check, kind)
+      : Promise.resolve({ nonResult: loaded.unloaded });
 
 // SAFETY: `invoke` returns `CheckResult` when `kind` is `"check"`.
 const results = (await pooled(cell.checks, cell.width, (check) => invoke(check, "check"))) as CheckResult[];

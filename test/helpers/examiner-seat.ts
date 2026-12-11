@@ -90,7 +90,8 @@ export const draftArgs = (draft: Draft): JsonObject => ({
   scope: draft.scope,
   conventions: draft.conventions,
   rules: draft.rules.map((rule) => ({ ...rule })),
-  answer_format: draft.answerFormat,
+  ...keyIfDefined("answer_format", draft.answerFormat),
+  ...keyIfDefined("evaluator_language", draft.evaluatorLanguage),
   checks: draft.checks.map((check) => ({ ...check })),
   evaluator: draft.evaluator,
   tasks: draft.tasks.map(({ family, publicInput, hidden }) => ({

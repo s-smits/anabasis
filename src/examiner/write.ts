@@ -5,7 +5,7 @@ import { openingOf } from "../campaign/opening.ts";
 import { comparisonsOf } from "../campaign/state.ts";
 import { keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import type { AnswerFile } from "../kernel/answer-files.ts";
-import { answerFormatFault } from "../kernel/contract.ts";
+import { answerFormatFault, isWorkspaceContract } from "../kernel/contract.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { activePromotionAt, lastReports, poolOf } from "../kernel/reports.ts";
@@ -25,7 +25,7 @@ import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES } from "./draft.ts";
@@ -375,13 +375,27 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
       description: `Run the checks on an instance with an answer of yours, and say which checks refuse it, or that none does. Return an instance reference for proposing this checked content without resending it. A try enters no task in the exam. Where the checks pass, the host keeps the answer on the exam side for the Referee, for a task held with that content before or after the try. A refused task stays refused. The gate's reading of the instance's package comes first, where it would refuse it.`,
       parameters: Type.Object({
         ...SPELLED,
-        answer: Type.Unknown({ description: "An answer in the domain's answer format." }),
+        answer: Type.Optional(
+          Type.Unknown({
+            description: "Answer JSON (required only when the domain declares answer_format).",
+          }),
+        ),
         files: TEXT_FILES,
       }),
       execute: async (args, _api, context) => {
         const candidate = instanceOf("try", args);
-        // SAFETY: a tool's arguments are JSON the provider parsed.
-        const answer = args.answer as JsonValue;
+        const files = args.files === undefined ? undefined : textFiles(args.files);
+        if (isWorkspaceContract(contract) && args.answer !== undefined) {
+          return text(
+            "Plain workspace exams submit files only (no answer JSON payload). Omit `answer` and pass your deliverable files under `files`.",
+          );
+        }
+        const answer: JsonValue = isWorkspaceContract(contract)
+          ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
+          : args.answer === undefined
+            ? null
+            : // SAFETY: a tool's arguments are JSON the provider parsed.
+              (args.answer as JsonValue);
         const events = read(log, CALL_KINDS);
         const content = contentOf(candidate);
         const instance = heldAs(desk.request, events, candidate) ?? candidate;
@@ -395,7 +409,6 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
             `${admission}This answer does not follow the answer format, so a solver's answer like it is refused before any check reads it, and no check was run: ${unformed}`,
           );
         }
-        const files = args.files === undefined ? undefined : textFiles(args.files);
         const verifySignal =
           context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
         const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));

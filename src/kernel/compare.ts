@@ -149,12 +149,27 @@ export function signFlipP(differences: readonly number[]): number {
   return Math.min(1, chanceOfAtLeast(plusTotalChances(sizes, 0.5), from));
 }
 
+export type StepTest = "wilcoxon" | "sign";
+
+export function signTestP(differences: readonly number[]): number {
+  const signs = differences.flatMap((one) => (one === 0 ? [] : [Math.sign(one)]));
+  return signFlipP(signs);
+}
+
 export function wilcoxonP(differences: readonly number[]): number {
   return signFlipP(signedRanks(differences));
 }
 
 export function isSignificant(scores: readonly number[], level: number): boolean {
   return wilcoxonP(scores) <= level;
+}
+
+export function isSignificantBy(
+  scores: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+): boolean {
+  return (method === "sign" ? signTestP(scores) : wilcoxonP(scores)) <= level;
 }
 
 export function isSignificantTwoSided(scores: readonly number[], level: number): boolean {
@@ -173,13 +188,27 @@ export function scoresIn(test: unknown): number[] {
   return Array.isArray(found) ? found.filter(isNumber) : [];
 }
 
-export function power(differences: readonly number[], share: number, level: number): number {
-  const sizes = signedRanks(differences).map(Math.abs);
+const testSizes = (differences: readonly number[], method: StepTest): number[] =>
+  method === "sign"
+    ? differences.flatMap((one) => (one === 0 ? [] : [1]))
+    : signedRanks(differences).map(Math.abs);
+
+export function power(
+  differences: readonly number[],
+  share: number,
+  level: number,
+  method: StepTest = "wilcoxon",
+): number {
+  const sizes = testSizes(differences, method);
   return Math.min(1, chanceOfAtLeast(plusTotalChances(sizes, share), stepThreshold(sizes, level)));
 }
 
-export function detectable(differences: readonly number[], level: number): number | null {
-  const sizes = signedRanks(differences).map(Math.abs);
+export function detectable(
+  differences: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+): number | null {
+  const sizes = testSizes(differences, method);
   const threshold = stepThreshold(sizes, level);
   for (let pct = 50; pct <= 100; pct += 1) {
     if (chanceOfAtLeast(plusTotalChances(sizes, pct / 100), threshold) >= DETECTION_CHANCE) return pct / 100;
@@ -437,12 +466,20 @@ export function unsolved({ old, fresh }: Paired): boolean {
   return ![...old, ...fresh].some(Boolean);
 }
 
-export function testOf(differences: readonly number[]): Tally & { readonly p: number } {
+export function testOf(
+  differences: readonly number[],
+  method: StepTest = "wilcoxon",
+): Tally & { readonly p: number } {
   const count = (sign: number) => differences.filter((one) => Math.sign(one) === sign).length;
-  return { wins: count(1), losses: count(-1), ties: count(0), p: wilcoxonP(differences) };
+  return {
+    wins: count(1),
+    losses: count(-1),
+    ties: count(0),
+    p: method === "sign" ? signTestP(differences) : wilcoxonP(differences),
+  };
 }
 
-export function scored(pairs: readonly Paired[]) {
+export function scored(pairs: readonly Paired[], method: StepTest = "wilcoxon") {
   const differences = pairs.map((pair) => {
     const { task, old, fresh } = pair;
     if (old.length === 0 || old.length !== fresh.length) {
@@ -452,7 +489,7 @@ export function scored(pairs: readonly Paired[]) {
     }
     return differenceOf(pair);
   });
-  return { ...testOf(differences), differences };
+  return { ...testOf(differences, method), differences };
 }
 
 export function draw(versions: readonly string[], count: number, seed: string): string[] {

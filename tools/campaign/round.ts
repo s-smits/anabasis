@@ -5,7 +5,7 @@ import { admitComparison, admitSession, stopRule } from "#src/campaign/admission
 import { predicted } from "#src/campaign/comparison.ts";
 import type { Report } from "#src/campaign/comparison.ts";
 import type { AgentConfig } from "#src/campaign/opening.ts";
-import { checkpoint, refuseTerms, scoredSet } from "#src/campaign/round.ts";
+import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
 import { sessionOnce } from "#src/builder/session.ts";
 import type { BuildRequest, Practised } from "#src/builder/session.ts";
@@ -234,19 +234,26 @@ export async function runCheckpoint(input: {
     }
     assertKnownReviewer(judges.reviewer);
   }
+  const starterKept = await starter(campaign);
+  const drawn = scoredSet(read(campaign.log, TRACE_KINDS), setting.target, contractHash(campaign.contract));
+  const screen =
+    candidate.digest !== starterKept.digest && drawn.tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
+      ? SCREEN_TASKS
+      : undefined;
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
     old,
     fresh: candidate,
-    starter: await starter(campaign),
-    ...scoredSet(read(campaign.log, TRACE_KINDS), setting.target, contractHash(campaign.contract)),
+    starter: starterKept,
+    ...drawn,
     solves: setting.solves,
     level: input.level,
     objective: objectiveNamed(campaign),
     defects: input.defects,
     cap,
     prediction: trimmed(input.predict),
+    ...keyIfDefined("screen", screen),
     concurrency: setting.named.limits.concurrency,
     solve: (version, harness, comparison, signal) =>
       seats.solve(packageOf(version), harness, signal, comparison),

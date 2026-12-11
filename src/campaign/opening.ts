@@ -21,6 +21,7 @@ export interface Opening {
   readonly attended: boolean;
   readonly judged: boolean;
   readonly prompt: string | null;
+  readonly seedDir?: string | undefined;
   readonly solver: AgentConfig | null;
   readonly terms: Terms;
 }
@@ -93,6 +94,7 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
     attended: data.attended === true,
     judged: data.judged === true,
     prompt: asString(data.prompt),
+    ...(isString(data.seedDir) ? { seedDir: data.seedDir } : {}),
     solver: agentConfig(asRecord(data.solver)),
     terms: Object.fromEntries(
       TERMS.flatMap((term) => {

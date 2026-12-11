@@ -1,4 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
+import { openingOf } from "#src/campaign/opening.ts";
 import type { AgentConfig } from "#src/campaign/opening.ts";
 import { examine } from "#src/examiner/session.ts";
 import type { Session } from "#src/examiner/session.ts";
@@ -109,6 +110,7 @@ export async function runExamine(input: {
       otherTrees: campaign.trees,
       engines: { checks: campaign.checks, tools: join(campaign.bundle, ".toolchain") },
       keep: join(dirname(campaign.log), "examiner-home"),
+      ...keyIfDefined("seedDir", openingOf(read(campaign.log))?.seedDir),
     },
   );
   const sets = taskSets(read(campaign.log));

@@ -1,4 +1,4 @@
-import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString } from "../meta/json-shape.ts";
@@ -199,7 +199,10 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
       ["inputs", task.publicInput === null],
       ["rule ids", task.ruleIds.length === 0],
       [CHECK_BRIEF, !existsSync(join(task.checks, CHECK_BRIEF))],
-      [EVALUATOR_FILE, !existsSync(join(task.checks, EVALUATOR_FILE))],
+      [
+        `${EVALUATOR_FILE} or ${EVALUATOR_PY_FILE}`,
+        !existsSync(join(task.checks, EVALUATOR_FILE)) && !existsSync(join(task.checks, EVALUATOR_PY_FILE)),
+      ],
     ] as const
   ).find(([, missing]) => missing);
   if (absent !== undefined) return `no ${absent[0]}`;

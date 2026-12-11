@@ -86,7 +86,9 @@ export function firstMessage(
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
       `**Checks:**\n${checks.map((row) => `- ${row.id} (${families(row)}): ${row.assertion}`).join("\n") || "(none)"}`,
-      `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
+      contract.answerFormat === undefined
+        ? "**Submission mode:** plain workspace (solvers see `INSTRUCTION.md` and task files directly in `./` with no `public/task.json` or `answer.json`, edit files in `./`, and call `submit`)."
+        : `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
       ...(budget === null ? [] : [budgetLine(budget)]),
     ].join("\n"),
     ...(tasks.stood === null ? [] : [`## Latest Comparison\n${tasks.stood}`]),

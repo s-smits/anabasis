@@ -1,5 +1,5 @@
 import { draw } from "../kernel/compare.ts";
-import type { JudgeWeights, ObjectiveRule } from "../kernel/compare.ts";
+import type { JudgeWeights, ObjectiveRule, StepTest } from "../kernel/compare.ts";
 import { familiesOf } from "../kernel/history.ts";
 import { append, isReferenceChange, read } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
@@ -66,6 +66,8 @@ interface Terms {
     | ((solve: string, version: string, kill: AbortSignal) => Promise<AuditFinding>)
     | undefined;
   readonly judge?: Judging | undefined;
+  readonly screen?: number | undefined;
+  readonly test?: StepTest | undefined;
 }
 
 export interface Judging {
@@ -90,9 +92,11 @@ interface Job {
 const SILENT = 3;
 const FAMILY_SHARE = 0.4;
 export const OVERLAP_LIMIT = 0.8;
+export const SCREEN_TASKS = 8;
+export const SCREEN_MIN_TASKS = 12;
 const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
-const UNCOMPARED: ReadonlySet<string> = new Set(["session", "tasks", "retained"]);
+const UNCOMPARED: ReadonlySet<string> = new Set(["session", "tasks", "retained", "screen", "test"]);
 
 export function scoredSet(
   events: readonly LogEvent[],
@@ -271,7 +275,10 @@ function unanswered(log: string, id: string, { solve, ending }: Practised): stri
 
 function unruledOf(events: readonly LogEvent[], fixed: Fixed) {
   const held = new Set(taskSets(events).held);
-  return rejections(events, fixed, NO_LABELS).filter(({ task, ruling }) => ruling === null && held.has(task));
+  const scope = new Set(fixed.tasks);
+  return rejections(events, fixed, NO_LABELS).filter(
+    ({ task, ruling }) => ruling === null && held.has(task) && scope.has(task),
+  );
 }
 
 function silence(log: string, id: string, from: number) {
@@ -390,6 +397,31 @@ async function judgeAll(
   }
 }
 
+async function ruleAll(
+  request: Pick<CheckpointRequest, "log" | "concurrency" | "referee">,
+  stageFixed: Fixed,
+  state: {
+    readonly going: () => boolean;
+    readonly rule: (solve: string, task: string) => Promise<void>;
+  },
+): Promise<void> {
+  const { log, concurrency, referee } = request;
+  const left = unruledOf(read(log), stageFixed);
+  for (let at = 0; at < left.length && state.going(); at += concurrency) {
+    const lane = left.slice(at, at + concurrency);
+    await Promise.all(lane.map(({ solve, task }) => state.rule(solve, task)));
+  }
+  const events = read(log);
+  const still = referee === undefined || !state.going() ? [] : unruledOf(events, stageFixed);
+  if (still.length > 0) {
+    const silent = still.map(({ solve }) => solve);
+    const why = auditErrorOf(events, silent);
+    throw new Error(
+      `the Referee gave no ruling on ${silent.join(", ")}, so the comparison stops before its report: run it again and it goes on from its log, where they are put to the Referee again${why === null ? "" : ` (${why})`}`,
+    );
+  }
+}
+
 function floor(request: CheckpointRequest, fixed: Fixed) {
   const { log, id, cap } = request;
   const halt = new AbortController();
@@ -409,7 +441,7 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
       faults.push(`${solve}: ${errorMessage(error)}`);
     }
   };
-  const run = async ({ task, under }: Job): Promise<Ending> => {
+  const run = async ({ task, under }: Job): Promise<Practised> => {
     const solved = await request.solve(task, under, id, kill);
     const { solve, ending } = solved;
     quiet.note(task, unanswered(log, id, solved), ending);
@@ -418,8 +450,7 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
       const reason = "its own check could not run on an answer";
       if (under.digest === fixed.old) dispute(log, id, task, { solve, reason });
     }
-    if (rejected(ending)) await rule(solve, task);
-    return ending;
+    return solved;
   };
   const drain = async (tasks: Job[][]): Promise<void> => {
     const sequence = async (jobs: Job[]): Promise<"reserve" | void> => {
@@ -433,9 +464,10 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
         }
         running += 1;
         try {
-          const ending = await run(job);
-          if (ending.outcome !== "non-result") jobs.shift();
-          else if (job.again || checkCouldNotRun(ending)) return;
+          const solved = await run(job);
+          if (rejected(solved.ending)) await rule(solved.solve, job.task);
+          if (solved.ending.outcome !== "non-result") jobs.shift();
+          else if (job.again || checkCouldNotRun(solved.ending)) return;
           else jobs[0] = { ...job, again: true };
         } catch (error) {
           if (!kill.aborted || error !== kill.reason) thrown ??= asError(error);
@@ -452,24 +484,9 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
     };
     await Promise.all(Array.from({ length: Math.max(1, request.concurrency) }, worker));
   };
-  const ruleLeft = async (): Promise<void> => {
-    const left = unruledOf(read(log), fixed);
-    for (let at = 0; at < left.length && going(); at += request.concurrency) {
-      const lane = left.slice(at, at + request.concurrency);
-      await Promise.all(lane.map(({ solve, task }) => rule(solve, task)));
-    }
-    const events = read(log);
-    const still = request.referee === undefined || !going() ? [] : unruledOf(events, fixed);
-    if (still.length > 0) {
-      const silent = still.map(({ solve }) => solve);
-      const why = auditErrorOf(events, silent);
-      throw new Error(
-        `the Referee gave no ruling on ${silent.join(", ")}, so the comparison stops before its report: run it again and it goes on from its log, where they are put to the Referee again${why === null ? "" : ` (${why})`}`,
-      );
-    }
-  };
-  const judgeLeft = () =>
-    judgeAll(request, fixed, {
+  const ruleLeft = (stageFixed: Fixed = fixed) => ruleAll(request, stageFixed, { going, rule });
+  const judgeLeft = (stageFixed: Fixed = fixed) =>
+    judgeAll(request, stageFixed, {
       kill,
       faults,
       open: (laneSize) => {
@@ -479,6 +496,7 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
       going,
     });
   const solveAll = async (tasks: readonly string[]): Promise<boolean> => {
+    const stageFixed: Fixed = { ...fixed, tasks };
     const had = Map.groupBy(
       solvesUnder(read(log), fixed).filter(({ counts: own }) => own),
       ({ under }) => `${under.task} ${under.harness}`,
@@ -492,8 +510,8 @@ function floor(request: CheckpointRequest, fixed: Fixed) {
     };
     killed();
     quiet.tail();
-    await ruleLeft();
-    await judgeLeft();
+    await ruleLeft(stageFixed);
+    await judgeLeft(stageFixed);
     killed();
     return going();
   };
@@ -511,6 +529,8 @@ function begin(request: CheckpointRequest): Fixed {
     level: request.level,
     cap: request.cap === undefined ? null : { ...request.cap },
     ...keyIfDefined("prediction", request.prediction),
+    ...keyIfDefined("screen", request.screen),
+    ...keyIfDefined("test", request.test),
     ...keyIfDefined("objective", request.objective === undefined ? undefined : { ...request.objective }),
     ...keyIfDefined(
       "judge",
@@ -540,7 +560,11 @@ function begin(request: CheckpointRequest): Fixed {
 function write(
   request: Pick<CheckpointRequest, "log" | "id" | "tasks" | "solves" | "level" | "setting">,
   report: Report,
-  beside: { readonly broken: string | null; readonly reviewFaults: readonly string[] },
+  beside: {
+    readonly broken: string | null;
+    readonly reviewFaults: readonly string[];
+    readonly screened?: true;
+  },
 ): Report {
   append(request.log, REPORTED, {
     session: request.id,
@@ -550,6 +574,7 @@ function write(
     setting: request.setting,
     broken: beside.broken,
     reviewFaults: [...beside.reviewFaults],
+    ...keyIfDefined("screened", beside.screened),
     ...asRecord(report),
   });
   return report;
@@ -568,6 +593,50 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const fixed = begin(request);
   const work = floor(request, fixed);
   await work.ruleLeft();
+  const { screen } = fixed;
+  if (screen !== undefined && screen > 0 && screen < fixed.tasks.length) {
+    const screenTasks = fixed.tasks.slice(0, screen);
+    const screenSet = new Set(screenTasks);
+    const inStage2 = solvesUnder(read(log), fixed).some(({ under }) => !screenSet.has(under.task));
+    if (!inStage2) {
+      const stage1Went = await work.solveAll(screenTasks);
+      const stage1Events = read(log);
+      const stage1States = taskStates(stage1Events);
+      if (!stage1Went) {
+        const report: Report = {
+          old: fixed.old,
+          fresh: fixed.fresh,
+          starter: fixed.starter,
+          ...stopped(stage1Events, fixed, work.capped() ? "not-scored" : "check-defects"),
+          disputed: fixed.tasks.filter((task) => stage1States.get(task) === "disputed"),
+          capped: work.capped(),
+        };
+        return write({ ...request, tasks: fixed.tasks }, report, { broken: null, reviewFaults: work.faults });
+      }
+      const screenFixed: Fixed = { ...fixed, tasks: screenTasks };
+      const stage1 = compared(stage1Events, screenFixed, NO_LABELS);
+      const diffs = stage1.scored?.differences ?? [];
+      const untied = (stage1.scored?.wins ?? 0) + (stage1.scored?.losses ?? 0);
+      const sum = diffs.reduce((total, one) => total + one, 0);
+      if (untied >= 2 && sum < 0) {
+        const report: Report = {
+          old: fixed.old,
+          fresh: fixed.fresh,
+          starter: fixed.starter,
+          ...stage1,
+          reading: "no-step",
+          settled: UNSETTLED,
+          disputed: screenTasks.filter((task) => stage1States.get(task) === "disputed"),
+          capped: work.capped(),
+        };
+        return write({ ...request, tasks: screenTasks }, report, {
+          broken: null,
+          reviewFaults: work.faults,
+          screened: true,
+        });
+      }
+    }
+  }
   const went = await work.solveAll(fixed.tasks);
   const events = read(log);
   const states = taskStates(events);

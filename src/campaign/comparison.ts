@@ -3,7 +3,7 @@ import {
   detectable,
   differenceOf,
   informative,
-  isSignificant,
+  isSignificantBy,
   judgedPairs,
   judgeIn,
   needsTieBreak,
@@ -22,6 +22,7 @@ import type {
   Measures,
   ObjectiveRule,
   Paired,
+  StepTest,
   Tally,
 } from "../kernel/compare.ts";
 import { settingId } from "../kernel/condition.ts";
@@ -116,6 +117,8 @@ export interface Fixed {
   readonly tasks: readonly string[];
   readonly objective: ObjectiveRule | undefined;
   readonly judge?: JudgeWeights | undefined;
+  readonly screen?: number | undefined;
+  readonly test?: StepTest | undefined;
 }
 
 export const STARTED = "comparison.started";
@@ -258,13 +261,13 @@ function setsOf(
   const frontier: Entered = {
     tasks: fixed.tasks,
     aside,
-    ...scored(pairs),
+    ...scored(pairs, fixed.test),
     of: pairs.map(({ task }) => task),
   };
   const byFamily = Map.groupBy(pairs, ({ task }) => familyOf(task));
   const families = Object.fromEntries(
     [...new Set(fixed.tasks.map(familyOf))].map((family) => {
-      const { wins, losses, ties } = scored(byFamily.get(family) ?? []);
+      const { wins, losses, ties } = scored(byFamily.get(family) ?? [], fixed.test);
       return [family, { frontier: { wins, losses, ties } }] as const;
     }),
   );
@@ -359,20 +362,20 @@ export function compared(all: readonly LogEvent[], fixed: Fixed, labels: Labels)
       ),
     );
   const mirroredOf = (halves: readonly Paired[]) => {
-    const aa = scored(halves);
-    return { ...aa, flips: flipsOf(halves), detectable: detectable(aa.differences, fixed.level) };
+    const aa = scored(halves, fixed.test);
+    return { ...aa, flips: flipsOf(halves), detectable: detectable(aa.differences, fixed.level, fixed.test) };
   };
   const mirrored = fixed.solves % 2 === 0 ? mirroredOf(againstItself()) : null;
-  const tested = scored(pairs);
-  const stepped = isSignificant(tested.differences, fixed.level);
+  const tested = scored(pairs, fixed.test);
+  const stepped = isSignificantBy(tested.differences, fixed.level, fixed.test);
   const reading: Reading = pairs.length === 0 ? "not-scored" : stepped ? "step" : "no-step";
   const solves = pairs.length === 0 ? [] : solvesIn(events);
   return {
     scored: {
       ...tested,
       unsolved: pairs.filter(unsolved).length,
-      detectable: detectable(tested.differences, fixed.level),
-      falseRate: power(tested.differences, 0.5, fixed.level),
+      detectable: detectable(tested.differences, fixed.level, fixed.test),
+      falseRate: power(tested.differences, 0.5, fixed.level, fixed.test),
     },
     frontier: sets.frontier,
     retained: sets.retained,
@@ -381,7 +384,7 @@ export function compared(all: readonly LogEvent[], fixed: Fixed, labels: Labels)
     valid: validOf(pairs, fixed.solves, poolOf(events)),
     billed: { old: billedMean(pairs, "old"), fresh: billedMean(pairs, "fresh") },
     noise: mirrored,
-    counted: pairs.length === first.length ? null : scored(first),
+    counted: pairs.length === first.length ? null : scored(first, fixed.test),
     versions: pairs.map(({ task }) => task),
     aside,
     short: coverage.short.filter(scorable),
@@ -526,6 +529,8 @@ export function fixedIn(events: readonly LogEvent[], id: string): Fixed | null {
         tasks: Array.isArray(tasks) ? tasks.filter(isString) : [],
         objective: objectiveRuleIn(start),
         judge: judgeIn(start),
+        ...(isNumber(start.screen) ? { screen: start.screen } : {}),
+        ...(start.test === "sign" ? { test: "sign" as const } : {}),
       }
     : null;
 }

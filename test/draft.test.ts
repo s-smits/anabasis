@@ -1187,20 +1187,19 @@ describe.concurrent("campaign draft lifecycle", () => {
         return { verdict: "sound", findings: [], summary: "unused", probes: [] };
       }),
     ]);
-    expect(seenPasses).toHaveLength(3);
+    expect(seenPasses).toHaveLength(2);
     expect(seenPasses[0]).toEqual({ effort: "low", pass: 1, prior: [] });
     expect(seenPasses[1]?.effort).toBe("low");
     expect(seenPasses[1]?.pass).toBe(2);
     expect(seenPasses[1]?.prior?.[0]).toContain("vacuous-pass on ex-001");
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
-    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2, 3]);
+    expect(seenPasses.map(({ pass }) => pass)).toEqual([1, 2]);
     const defectCalls = read(campaignLog(defectName))
       .filter(({ kind }) => kind === "draft.call")
       .map(({ data }) => (isString(data.text) ? data.text : ""));
-    expect(defectCalls[0]).toContain("2 targeted audit passes left in this session");
-    expect(defectCalls[1]).toContain("1 targeted audit pass left in this session");
-    expect(defectCalls[2]).toContain("Final draft audit pass used in this session");
-    expect(defectCalls[3]).toContain("draft audit limit reached in this session");
+    expect(defectCalls[0]).toContain("1 targeted audit pass left in this session");
+    expect(defectCalls[1]).toContain("Final draft audit pass used in this session");
+    expect(defectCalls[2]).toContain("draft audit limit reached in this session");
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
     expect(skippedCalls).toBe(0);
     expect(replayed).toMatchObject({ ended: "stands", puts: 3 });
@@ -1662,7 +1661,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     });
     const chainPrior: (readonly string[] | undefined)[] = [];
     await draftCommand(
-      [...chainArgs, "--session", "d-1", "--tries", "2"],
+      [...chainArgs, "--session", "d-2", "--tries", "2"],
       putting(thirdSound),
       referee((target) => {
         chainPrior.push(target.priorFindings);
@@ -1699,7 +1698,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     });
     const sneakPrior: (readonly string[] | undefined)[] = [];
     await draftCommand(
-      [...sneakArgs, "--session", "d-1", "--tries", "2"],
+      [...sneakArgs, "--session", "d-2", "--tries", "2"],
       putting(thirdSound),
       referee((target) => {
         sneakPrior.push(target.priorFindings);

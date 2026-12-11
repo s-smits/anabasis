@@ -53,7 +53,7 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
    bun .claude/skills/stack-pr/scripts/republish.ts --head <bottom>=<sha> ... --absorb <src>=<dst> [--yes]
    ```
    List `--head` bottom-to-top through the highest moved PR, rebase mid-stack side PRs separately (`stackHolding` walks one chain), resume interrupted runs via `.git/ana-republish.json` (`--resume`), and verify `gh api repos/{owner}/{repo}/stacks` shows one clean native stack (`gh stack link <bottom> ... <top>` if needed). Fold fixes into an earlier PR only when no live run is pinned to its head.
-5. Re-prove with `bun run land -- <top> --sanitize` (dispatch `ci.yml` `linux` job if `src/sandbox/linux-bwrap.ts` changed) and report PR reduction, net prod lines vs `origin/main` and pre-consolidation top, per-group complexity, bodies read, invalidated passes, and open operator decisions.
+5. Re-prove with `bun run land -- <top> --sanitize` (dispatch `ci.yml` `linux` job if `src/sandbox/linux-bwrap.ts` changed), optionally run the fluid pre-proof alignment pass at the settled top ([test-code-alignment](../test-code-alignment/SKILL.md)) before starting proof runs so any fix PR lands before proof receipts pin `headSha`, and report PR reduction, net prod lines vs `origin/main` and pre-consolidation top, per-group complexity, bodies read, invalidated passes, and open operator decisions.
 
 ## When to combine or hand off
 

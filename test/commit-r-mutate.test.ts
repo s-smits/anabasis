@@ -26,6 +26,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { gitCaptured, gitText, gitTextInEnv } from "../src/meta/git.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
+import { asRecord } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, processAnswers } from "../src/meta/process.ts";
@@ -1062,19 +1063,12 @@ describe("the nightly pass", () => {
 describe("deterministic function reachability (reach.ts)", () => {
   it("finds every row of the repository's answered-reach ledger on a live named function", () => {
     const repoRoot = join(import.meta.dir, "..");
-    const ledgerPath = join(repoRoot, ".claude/skills/test-code-alignment/answered-reach.tsv");
-    const rows = readFileSync(ledgerPath, "utf8")
-      .split("\n")
-      .slice(1)
-      .filter((line) => line.trim() !== "");
-    if (rows.length === 0) return;
     const emptyLcov = join(root, "repo-ledger-check.lcov");
     writeFileSync(emptyLcov, "");
-    const files = [...new Set(rows.map((row) => row.split("\t")[0] ?? ""))];
-    const checked = runReach(repoRoot, ...files, "--lcov", emptyLcov, "--json");
-    expect([0, 1]).toContain(checked.exitCode);
-    expect(checked.stderr.toString()).toBe("");
-    expect(capturedJsonParse(checked.stdout.toString())).toMatchObject({
+    const scoped = runReach(repoRoot, "--lcov", emptyLcov, "--json");
+    expect([0, 1]).toContain(scoped.exitCode);
+    expect(scoped.stderr.toString()).toBe("");
+    expect(capturedJsonParse(scoped.stdout.toString())).toMatchObject({
       stale: [],
     });
   });
@@ -1184,6 +1178,10 @@ describe("deterministic function reachability (reach.ts)", () => {
         "  expect(out.exitCode).toBe(0);",
         "});",
       ].join("\n")}\n`,
+    );
+    put(
+      ".claude/skills/test-code-alignment/reach-config.json",
+      JSON.stringify({ roots: ["src", "tools"], suites: ["test"] }),
     );
     const base = commit("initial");
 
@@ -1420,5 +1418,94 @@ describe("deterministic function reachability (reach.ts)", () => {
         { file: "src/edge-shapes.ts", name: "Computed.[KEY]" },
       ],
     });
+
+    put("packages/ui/src/server/ui-core.ts", "export function uiCore() {\n  return 1;\n}\n");
+    put("packages/ui/src/live.ts", "export function browserOnly() {\n  return 2;\n}\n");
+    put("packages/ui/src/App.tsx", "export function App() {\n  return null;\n}\n");
+    put(
+      "packages/ui/test/ui-core.test.ts",
+      'import { expect, it } from "bun:test";\nimport { uiCore } from "../src/server/ui-core.ts";\nit("hits uiCore", () => expect(uiCore()).toBe(1));\n',
+    );
+    mkdirSync(join(tree, "empty-suites"), { recursive: true });
+    put(
+      ".claude/skills/test-code-alignment/answered-reach.tsv",
+      ["path\tname\tkind\treason", "packages/ui/src/live.ts\tbrowserOnly\tlive-only\texcluded file"].join(
+        "\n",
+      ),
+    );
+    const uiConfig = join(root, "reach-ui.json");
+    writeFileSync(
+      uiConfig,
+      JSON.stringify({
+        roots: ["src", "packages/ui/src"],
+        exclude: ["packages/ui/src/**/*.tsx", "./packages/ui/src/live.ts"],
+        suites: ["test", "test", "empty-suites", "packages/ui/test/ui-core.test.ts"],
+      }),
+    );
+    const uiScoped = runReach(treeLink, "--config", uiConfig, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    expect(uiScoped.exitCode).toBe(1);
+    const uiJson = asRecord(capturedJsonParse(uiScoped.stdout.toString()));
+    expect(Object.keys(asRecord(uiJson?.compartments) ?? {})).toContain("packages/ui/src/server");
+    expect(Object.keys(asRecord(uiJson?.compartments) ?? {}).some((k) => k.startsWith("tools"))).toBe(false);
+    expect(uiJson).toMatchObject({
+      stale: [{ file: "packages/ui/src/live.ts", name: "browserOnly" }],
+    });
+    expect(uiJson?.unentered).toContainEqual({
+      file: "packages/ui/src/server/ui-core.ts",
+      line: 1,
+      name: "uiCore",
+    });
+    expect(
+      (Array.isArray(uiJson?.unentered) ? uiJson.unentered : []).some((u) => {
+        const f = asRecord(u)?.file;
+        return f === "packages/ui/src/live.ts" || f === "packages/ui/src/App.tsx";
+      }),
+    ).toBe(false);
+
+    const uiText = runReach(treeLink, "--config", uiConfig, "--lcov", lcovA, "--lcov", lcovB);
+    expect(uiText.stdout.toString()).toContain("  packages/ui: 0/1 (0.0%)");
+
+    const uiDirLive = runReach(treeLink, "packages/ui/src", "--config", uiConfig, "--json");
+    expect(uiDirLive.exitCode).toBe(1);
+    expect(capturedJsonParse(uiDirLive.stdout.toString())).toMatchObject({
+      totals: { functions: 1, entered: 1, unentered: 0 },
+      stale: [{ file: "packages/ui/src/live.ts", name: "browserOnly" }],
+    });
+
+    const emptySuiteConfig = join(root, "reach-empty.json");
+    writeFileSync(emptySuiteConfig, JSON.stringify({ roots: ["packages/ui/src"], suites: ["empty-suites"] }));
+    expect(runReach(treeLink, "--config", emptySuiteConfig, "--json").exitCode).toBe(1);
+
+    rmSync(join(tree, ".claude/skills/test-code-alignment/reach-config.json"));
+    const fallbackRun = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    expect(
+      Object.keys(asRecord(capturedJsonParse(fallbackRun.stdout.toString()))?.compartments ?? {}),
+    ).toEqual(["src"]);
+
+    const outsideDir = join(root, "outside-root");
+    mkdirSync(outsideDir, { recursive: true });
+    symlinkSync(outsideDir, join(tree, "escape-link"));
+    const badConfig = join(root, "reach-bad.json");
+    for (const bad of [
+      { roots: ["../escape"] },
+      { roots: ["/abs"] },
+      { roots: ["."] },
+      { roots: ["   "] },
+      { roots: [] },
+      { roots: ["escape-link"] },
+      { roots: ["src"], suites: [] },
+      { roots: ["src"], suites: ["../escape"] },
+      { roots: ["src"], suites: ["/abs"] },
+      { roots: ["src"], x: 1 },
+    ]) {
+      writeFileSync(badConfig, JSON.stringify(bad));
+      expect(runReach(treeLink, "--config", badConfig, "--lcov", lcovA).exitCode).toBe(2);
+    }
+    writeFileSync(badConfig, "{not-json");
+    expect(runReach(treeLink, "--config", badConfig, "--lcov", lcovA).exitCode).toBe(2);
+    expect(runReach(treeLink, "--config", "", "--lcov", lcovA).exitCode).toBe(2);
+    expect(runReach(treeLink, "--config", join(root, "missing-config.json"), "--lcov", lcovA).exitCode).toBe(
+      2,
+    );
   }, 60_000);
 });

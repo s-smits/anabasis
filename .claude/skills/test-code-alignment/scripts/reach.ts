@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { type Static, Type } from "typebox";
+import { Value } from "typebox/value";
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   existsSync,
@@ -12,9 +14,10 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { addedLines, gitMaybe } from "#src/meta/git.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
+import { containsPath, posixContainsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -35,17 +38,71 @@ interface LedgerRow {
   readonly reason: string;
 }
 
-const DEFAULT_ROOTS = ["src", "tools"] as const;
+const CONFIG_FILE = ".claude/skills/test-code-alignment/reach-config.json";
+const LEDGER = ".claude/skills/test-code-alignment/answered-reach.tsv";
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const SOURCE_FILE_RE = /\.[cm]?tsx?$/u;
-const LEDGER = ".claude/skills/test-code-alignment/answered-reach.tsv";
 const ANSWER_KINDS = new Set(["spawn-boundary", "live-only", "os-only"]);
 const ENTRYPOINT_RE = /^#!|\bimport\.meta\.main\b|\b(?:Bun|runtimeProcess)\.argv\b|\beslintCompatPlugin\b/u;
 
+const NON_EMPTY = Type.String({ pattern: "\\S" });
+const REACH_CONFIG = Type.Object(
+  {
+    roots: Type.Array(NON_EMPTY, { minItems: 1 }),
+    exclude: Type.Optional(Type.Array(NON_EMPTY)),
+    suites: Type.Optional(Type.Array(NON_EMPTY, { minItems: 1 })),
+  },
+  { additionalProperties: false },
+);
+type ReachConfig = Required<Static<typeof REACH_CONFIG>>;
+const FALLBACK_CONFIG: ReachConfig = {
+  roots: ["src"],
+  exclude: [],
+  suites: ["test"],
+};
+
 const fnKey = (path: string, name: string) => `${path}\0${name}`;
-const compartmentOf = (file: string) => file.split("/").slice(0, 2).join("/");
 const pctOf = (entered: number, checkable: number) =>
   checkable === 0 ? "100.0" : ((entered / checkable) * 100).toFixed(1);
+const compartmentOf = (file: string) =>
+  dirname(file)
+    .split("/")
+    .slice(0, file.startsWith("packages/") ? 4 : 2)
+    .join("/");
+
+function readConfig(root: string, customPath: string | null): ReachConfig {
+  const file = customPath === null ? join(root, CONFIG_FILE) : resolve(customPath);
+  if (!existsSync(file) || !statSync(file).isFile()) {
+    if (customPath !== null) throw new Error(`reach config is not a readable file: ${customPath}`);
+    return FALLBACK_CONFIG;
+  }
+  const parsed = capturedJsonParse(readFileSync(file, "utf8"));
+  if (!Value.Check(REACH_CONFIG, parsed)) throw new Error(`invalid reach config: ${file}`);
+  const rel = (entry: string) => {
+    const trimmed = entry.trim().replaceAll("\\", "/");
+    const abs = resolve(root, trimmed);
+    const target = existsSync(abs) ? realpathSync(abs) : abs;
+    if (
+      trimmed.startsWith("/") ||
+      target === root ||
+      !containsPath(abs, root) ||
+      !containsPath(target, root)
+    ) {
+      throw new Error(`unsafe relative path in reach config: ${entry}`);
+    }
+    return relative(root, target).replaceAll("\\", "/");
+  };
+  return {
+    roots: parsed.roots.map(rel),
+    exclude: (parsed.exclude ?? []).map((p) =>
+      p
+        .trim()
+        .replaceAll("\\", "/")
+        .replace(/^(?:\.\/)+/u, ""),
+    ),
+    suites: (parsed.suites ?? FALLBACK_CONFIG.suites).map(rel),
+  };
+}
 
 function walkFiles(root: string, rel: string, match: RegExp): string[] {
   const full = join(root, rel);
@@ -65,34 +122,50 @@ function walkFiles(root: string, rel: string, match: RegExp): string[] {
 function normalizeTarget(root: string, entry: string): string {
   const abs = resolve(root, entry);
   if (!existsSync(abs)) throw new Error(`target path does not exist: ${entry}`);
-  const rel = relative(root, realpathSync(abs)).replaceAll("\\", "/");
-  if (rel === ".." || rel.startsWith("../")) throw new Error(`target path escapes worktree: ${entry}`);
-  return rel === "." ? "" : rel;
+  const real = realpathSync(abs);
+  if (!containsPath(real, root)) throw new Error(`target path escapes worktree: ${entry}`);
+  return real === root ? "" : relative(root, real).replaceAll("\\", "/");
 }
 
-function targetFiles(root: string, asked: readonly string[]) {
+function targetFiles(root: string, asked: readonly string[], config: ReachConfig) {
   const prefixes =
     asked.length === 0
-      ? DEFAULT_ROOTS.filter((e) => existsSync(join(root, e)))
+      ? config.roots.filter((e) => existsSync(join(root, e)))
       : asked.map((e) => normalizeTarget(root, e));
+  const excluded = config.exclude.map((pattern) => new Bun.Glob(pattern));
+  const explicitFiles = new Set(
+    asked.length === 0 ? [] : prefixes.filter((p) => p !== "" && statSync(join(root, p)).isFile()),
+  );
   const files = [
     ...new Set(
       prefixes.flatMap((p) =>
-        walkFiles(root, p, SOURCE_FILE_RE).filter((f) => !f.endsWith(".d.ts") && !TEST_FILE_RE.test(f)),
+        walkFiles(root, p, SOURCE_FILE_RE).filter(
+          (f) =>
+            !f.endsWith(".d.ts") &&
+            !TEST_FILE_RE.test(f) &&
+            (explicitFiles.has(f) || !excluded.some((glob) => glob.match(f))),
+        ),
       ),
     ),
   ].toSorted(compareCodeUnits);
-  return { files, prefixes };
+  return { files, prefixes, excluded };
 }
 
-async function collectLcov(root: string, suites: readonly string[], timeout: number, saveTo: string | null) {
+async function collectLcov(
+  root: string,
+  suites: readonly string[],
+  defaultSuites: readonly string[],
+  timeout: number,
+  saveTo: string | null,
+) {
   const covDir = mkdtempSync(join(tmpdir(), "ana-reach-cov-"));
   const runTmp = join(covDir, "tmp");
   mkdirSync(runTmp, { recursive: true });
   const envW = Number(Bun.env.ANA_TEST_WORKERS);
   const workers =
     Number.isInteger(envW) && envW > 0 ? envW : Math.max(1, Math.min(10, availableParallelism()));
-  const requested = suites.length === 0 ? ["./test"] : suites.map((s) => (s.startsWith("./") ? s : `./${s}`));
+  const baseSuites = suites.length === 0 ? defaultSuites : suites;
+  const requested = baseSuites.map((s) => (s.startsWith("./") ? s : `./${s}`));
   try {
     const argv = [
       capturedExecPath,
@@ -283,10 +356,11 @@ function summarize(
   console.log(
     `reach: ${fmtCounts(counts)} checkable functions entered across ${String(files.length)} files ${fmtDetail(counts)}`,
   );
-  const roots = [...new Set(files.map((f) => f.split("/", 1)[0] ?? f))];
+  const areaOf = (f: string) => f.split("/", f.startsWith("packages/") ? 2 : 1).join("/");
+  const roots = [...new Set(files.map(areaOf))];
   if (roots.length > 1 && files.every((f) => f.includes("/"))) {
     for (const area of roots) {
-      const c = countBuckets(results.filter(({ fn }) => (fn.file.split("/", 1)[0] ?? fn.file) === area));
+      const c = countBuckets(results.filter(({ fn }) => areaOf(fn.file) === area));
       console.log(`  ${area}: ${fmtCounts(c)} ${fmtDetail(c)}`);
     }
   }
@@ -335,8 +409,9 @@ function planReach(
   paths: readonly string[],
   base: string | null,
   askedSuites: readonly string[],
+  config: ReachConfig,
 ) {
-  const { files: allTargets, prefixes } = targetFiles(root, paths);
+  const { files: allTargets, prefixes, excluded } = targetFiles(root, paths, config);
   const diffLines = base === null ? null : addedLines(root, base);
   const untracked = new Set(
     base === null
@@ -351,6 +426,7 @@ function planReach(
       ? parsed
       : parsed.filter((fn) => [...changed].some((ln) => ln >= fn.declLine && ln <= fn.endLine));
   });
+  const suiteDirs = [...new Set(config.suites)].filter((s) => walkFiles(root, s, TEST_FILE_RE).length > 0);
   const activeSuites =
     askedSuites.length > 0
       ? askedSuites.map((s) => {
@@ -358,15 +434,12 @@ function planReach(
           if (!statSync(join(root, rel)).isFile()) throw new Error(`--suites target is not a file: ${s}`);
           return rel;
         })
-      : [
-          ...walkFiles(root, "test", TEST_FILE_RE),
-          ...(files.some((f) => f.startsWith("packages/ui/"))
-            ? walkFiles(root, "packages/ui/test", TEST_FILE_RE)
-            : []),
-        ];
+      : [...new Set(suiteDirs.flatMap((dir) => walkFiles(root, dir, TEST_FILE_RE)))].toSorted(
+          compareCodeUnits,
+        );
   const reach = indexSuites(root, activeSuites);
   const repoFiles =
-    paths.length === 0 ? allTargets : [...new Set([...targetFiles(root, []).files, ...files])];
+    paths.length === 0 ? allTargets : [...new Set([...targetFiles(root, [], config).files, ...files])];
   const byFile = new Map(repoFiles.map((f) => [f, reach.byFile(f)] as const));
   const ofFile = (f: string) => byFile.get(f) ?? { direct: [], spawned: [] };
   const prodSpawners = productionSpawners(root, repoFiles);
@@ -409,9 +482,12 @@ function planReach(
         : [];
   const noRun =
     allFunctions.length === 0 ||
+    activeSuites.length === 0 ||
     ((base !== null || paths.length > 0) && askedSuites.length === 0 && selected.length === 0);
   return {
     prefixes,
+    excluded,
+    suiteDirs,
     files,
     parsedByFile,
     allFunctions,
@@ -439,12 +515,18 @@ async function runReach(args: CommandArgs): Promise<number> {
   }
   const timeout = args.int("timeout") ?? 300;
   if (timeout <= 0) return args.die(`--timeout must be positive: ${String(timeout)}`);
-  const [lcovPaths, askedSuites, saveTo] = [args.list("lcov"), args.list("suites"), args.value("save-lcov")];
+  const [lcovPaths, askedSuites, saveTo, configPath] = [
+    args.list("lcov"),
+    args.list("suites"),
+    args.value("save-lcov"),
+    args.value("config"),
+  ];
   if (lcovPaths.length > 0 && (askedSuites.length > 0 || saveTo !== null)) {
     return args.die("--lcov cannot be combined with --suites or --save-lcov");
   }
   try {
-    const plan = planReach(root, paths, base, askedSuites);
+    const config = readConfig(root, configPath);
+    const plan = planReach(root, paths, base, askedSuites, config);
     if (lcovPaths.length === 0 && plan.noRun && saveTo !== null) {
       return args.die("cannot write --save-lcov when no suites run");
     }
@@ -457,7 +539,7 @@ async function runReach(args: CommandArgs): Promise<number> {
           })
         : plan.noRun
           ? []
-          : [await collectLcov(root, plan.selected, timeout, saveTo)];
+          : [await collectLcov(root, plan.selected, plan.suiteDirs, timeout, saveTo)];
     const coverage = parseLcov(root, lcovTexts);
     for (const [child, hosts] of plan.prodSpawners) {
       if (hosts.some((h) => coverage.get(h)?.anyHit === true)) plan.spawnedEntries.add(child);
@@ -473,9 +555,10 @@ async function runReach(args: CommandArgs): Promise<number> {
       [...plan.parsedByFile.values()].flatMap((fns) => fns.map((fn) => fnKey(fn.file, fn.name))),
     );
     const stale = ledger.rows.filter((row) => {
-      const under = plan.prefixes.some((p) => p === "" || row.path === p || row.path.startsWith(`${p}/`));
-      if (paths.length > 0 && !under) return false;
-      if (!existsSync(join(root, row.path)) || !under) return true;
+      const inPrefix = plan.prefixes.some((p) => p === "" || posixContainsPath(row.path, p));
+      const isExcluded = plan.excluded.some((glob) => glob.match(row.path));
+      if (paths.length > 0 && !inPrefix) return false;
+      if (!existsSync(join(root, row.path)) || !inPrefix || isExcluded) return true;
       return base !== null && !plan.parsedByFile.has(row.path)
         ? false
         : !liveKeys.has(fnKey(row.path, row.name));
@@ -501,8 +584,9 @@ if (import.meta.main) {
     {
       name: "reach",
       usage:
-        "usage: reach.ts <worktree> [path]... [--diff <base>] [--lcov <file>]... [--save-lcov <file>] [--suites <file>]... [--suites-map] [--unentered] [--json] [--timeout s]",
+        "usage: reach.ts <worktree> [path]... [--config <file>] [--diff <base>] [--lcov <file>]... [--save-lcov <file>] [--suites <file>]... [--suites-map] [--unentered] [--json] [--timeout s]",
       options: {
+        config: "text",
         diff: "text",
         lcov: "list",
         "save-lcov": "text",

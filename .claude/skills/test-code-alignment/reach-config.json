@@ -1,0 +1,18 @@
+{
+  "roots": ["src", "packages/ui/src"],
+  "exclude": [
+    "packages/ui/src/**/*.tsx",
+    "packages/ui/src/live.ts",
+    "packages/ui/src/mount.ts",
+    "packages/ui/src/url-sync.ts",
+    "packages/ui/src/waited.ts",
+    "packages/ui/src/views/held.ts",
+    "packages/ui/src/views/late.ts"
+  ],
+  "suites": [
+    "test",
+    "packages/ui/test/readings.test.ts",
+    "packages/ui/test/server.test.ts",
+    "packages/ui/test/view-model.test.ts"
+  ]
+}

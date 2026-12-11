@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
-import type { ComparisonBar, Outcomes, Promotion, SpendPoint } from "../src/models.ts";
+import {
+  type ComparisonBar,
+  type Outcomes,
+  type Promotion,
+  shortHash,
+  type SpendPoint,
+} from "../src/models.ts";
 import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
   carriedText,
@@ -175,6 +181,11 @@ describe("a formatted value", () => {
       [ago("2026-11-01T00:00:00Z", Date.parse("2026-11-01T02:00:00Z")), "2 h ago"],
       [time(null), "not recorded"],
       [time("not a date"), "not a date"],
+      [shortHash(null), "not recorded"],
+      [shortHash(""), "not recorded"],
+      [shortHash("abcd1234", 8), "abcd1234"],
+      [shortHash("abcdef0123456789", 8), "abcdef01…"],
+      [shortHash("0123456789abcdef"), "0123456789ab…"],
     ];
     for (const [said, expected] of rows) expect(said).toBe(expected);
     expect(time("2026-11-01T00:00:00Z")).not.toContain("2026-11-01T");

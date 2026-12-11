@@ -165,25 +165,20 @@ function doNothingAnswer(
 }
 
 // Acceptance Rule 7: flag code rubric items that stay flat (< TIE_TOLERANCE) or collapse to 0/1 cliffs.
-function flatRubricNotes(
-  brief: Brief,
-  verdicts: readonly VerifyResult[],
-  withinGroups?: readonly (readonly VerifyResult[])[],
-): Finding[] {
+function flatRubricNotes(brief: Brief, groups: readonly (readonly VerifyResult[])[]): Finding[] {
   const valuesIn = (list: readonly VerifyResult[], id: string): number[] =>
     list.flatMap((verdict) => {
       const value = scoresOf(verdict)?.[id];
       return value === undefined ? [] : [value];
     });
   return (codeObjective(brief.objective)?.items ?? []).flatMap(({ id }) => {
-    const seen = valuesIn(verdicts, id);
-    if (seen.length < 2) return [];
-    const spans = withinGroups
-      ?.map((group) => valuesIn(group, id))
+    const spans = groups
+      .map((group) => valuesIn(group, id))
       .filter((values) => values.length >= 2)
       .map((values) => Math.max(...values) - Math.min(...values));
-    const span =
-      spans !== undefined && spans.length > 0 ? Math.max(...spans) : Math.max(...seen) - Math.min(...seen);
+    if (spans.length === 0) return [];
+    const seen = groups.flatMap((group) => valuesIn(group, id));
+    const span = Math.max(...spans);
     const binaryOnly =
       seen.length >= 4 &&
       span >= TIE_TOLERANCE &&
@@ -364,11 +359,10 @@ async function probeReading(
       ...hiddenFaultNotes,
       // Rule 7: code rubric sensitivity (flat / binary / unprobed).
       ...(probePassed
-        ? flatRubricNotes(brief, [...accepted.map(ownOf), ...baselines.map(ownOf), ...verdicts])
+        ? flatRubricNotes(brief, [[...accepted.map(ownOf), ...baselines.map(ownOf), ...verdicts]])
         : baselinePairs.length > 0
           ? flatRubricNotes(
               brief,
-              baselinePairs.flatMap(({ specialist, base }) => [ownOf(specialist), ownOf(base)]),
               baselinePairs.map(({ specialist, base }) => [ownOf(specialist), ownOf(base)]),
             )
           : accepted.length === 0
@@ -558,7 +552,7 @@ export async function readChecker(given: Read) {
     unformed === null
       ? await pooled(tasks, width, async (task) => ({
           taskId: task.taskId,
-          verdict: await decided(verify, task, idle, workspace ? NO_FILES : undefined),
+          verdict: await decided(verify, task, idle),
         }))
       : [];
   const { checks, faults } = acceptance(brief, byId, runs, given.found);

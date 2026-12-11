@@ -176,6 +176,10 @@ describe("the offline file extractor", () => {
     const okPdf = extract(okFile);
     if (okPdf.hostFault === undefined) {
       expect([okPdf.kind, okPdf.fault, okPdf.text.trim()]).toEqual(["pdf", null, "Hello PDF"]);
+      expect(extract(okFile, { ...EXTRACT, maxChars: okPdf.text.length }).text).toBe(okPdf.text);
+      expect(extract(okFile, { ...EXTRACT, maxChars: okPdf.text.length - 1 }).text).toEndWith(
+        "\n[truncated]",
+      );
     } else {
       expect([okPdf.kind, okPdf.text, okPdf.fault]).toEqual(["pdf", "", okPdf.hostFault]);
     }

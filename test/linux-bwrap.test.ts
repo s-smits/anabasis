@@ -91,6 +91,19 @@ describe("the resolver an open network needs", () => {
     const args = commandArgs(false);
     expect(args).toContain("--unshare-net");
     expect(args.filter((arg) => arg.endsWith("resolv.conf"))).toEqual([]);
+    for (const environment of [{ "": "1" }, { "A=B": "1" }, { "A\0B": "1" }, { A: "1\0" }]) {
+      expect(() =>
+        bwrapCommandArgs({
+          network: false,
+          readDenies: [],
+          readAllowRoots: [],
+          scratchRoots: [],
+          stagedRoots: [],
+          remounts: [],
+          environment,
+        }),
+      ).toThrow("explicit Bubblewrap environment is invalid");
+    }
   });
 
   it.if(runtimeProcess.platform === "linux")(

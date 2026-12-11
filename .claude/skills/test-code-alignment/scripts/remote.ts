@@ -185,7 +185,7 @@ const runOne = async (msg) => {
   const tmp = mkdtempSync(join(tmpdir(), "ana-mut-tmp-"));
   const cwd = slotDir(msg.slot);
   const env = { ...baseEnv, TMPDIR: tmp, ANA_RUNNER_ACTIVE: "1", ANA_CHECK_HOST: "here" };
-  const argv = [process.execPath, "test", "--bail", "--max-concurrency=4", "--timeout=" + String(wallMs), ...msg.flags, ...msg.paths];
+  const argv = [process.execPath, "test", "--bail", "--max-concurrency=2", "--timeout=" + String(wallMs), ...msg.flags, ...msg.paths];
   const child = Bun.spawn(argv, { cwd, env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   let timedOut = false;
   let aborted = false;
@@ -757,6 +757,7 @@ export async function qualifyPlace(req: {
   readonly pin: string;
   readonly openRemotes: RemoteHost[];
   readonly bgTasks: Promise<void>[];
+  readonly bgSignal?: AbortSignal | undefined;
 }): Promise<string | null> {
   const { root, place, placeSeats, sharedBase, localSlots, suites, settings, meta, states } = req;
   const [away, sameOs] = [placeSeats[0]?.away === true, placeSeats[0]?.sameOs === true];
@@ -797,6 +798,7 @@ export async function qualifyPlace(req: {
           times: state.times,
           sharedTimes: meta.sharedTimes,
           bgTasks: req.bgTasks,
+          bgSignal: req.bgSignal,
         })
       : [...seed];
   const failed = await seedPlaceBaseline({

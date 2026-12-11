@@ -284,9 +284,13 @@ function observedObjectiveCeiling(
   fallbackToObserved = false,
 ): number | null {
   const observed = [...rule.old, ...rule.fresh].filter(isNumber);
-  const pool = isNumber(best) ? [best, ...observed] : fallbackToObserved ? observed : [];
   const bestOf = rule.direction === "lower" ? Math.min : Math.max;
-  return objectiveCeiling(rule, pool.length > 0 ? bestOf(...pool) : undefined);
+  const peak = isNumber(best)
+    ? bestOf(best, ...observed)
+    : fallbackToObserved && observed.length > 0
+      ? bestOf(...observed)
+      : undefined;
+  return objectiveCeiling(rule, peak);
 }
 
 function needsJudgeVotes(pair: Paired): boolean {
@@ -325,7 +329,7 @@ export function informative(
 
 export function isReferenceSaturated(
   pair: Paired,
-  best: number | null,
+  best: number | null | undefined,
   side: "old" | "fresh" = "old",
 ): boolean {
   if (pair[side].length === 0 || !pair[side].every(Boolean) || needsJudgeVotes(pair)) return false;
@@ -462,7 +466,7 @@ function scoreComponents(pair: Paired) {
   if (weights !== undefined && votes.length > 0 && (!tieBreak || isZeroGain(codeGainTotal(pair)))) {
     const scale = (freshValid * oldValid * each) / votes.length;
     const raw = judgedGainTotal(pair, weights, votes) * scale;
-    const objective = tieBreak && raw !== 0 ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;
+    const objective = tieBreak ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;
     return {
       validity,
       objective,
@@ -571,7 +575,7 @@ function collectPairs(
   sides: PairScope & { readonly old: string; readonly fresh: string; readonly mirrored: boolean },
   solves: number,
 ) {
-  const { old, fresh, setting, comparison, mirrored, objective, judge, upTo = events.length - 1 } = sides;
+  const { old, fresh, setting, comparison, mirrored, objective, judge, upTo = events.length } = sides;
   const { states, held } = taskSets(events, upTo);
   const heldOut = new Set(held);
   const ownSolves = countedSolves(events, upTo, comparison).filter((solve) => passed(solve) !== null);
@@ -579,14 +583,11 @@ function collectPairs(
     .filter((solve) => solve.under.side === "test" && settingId(solve.under) === setting)
     .toSorted((a, b) => a.started - b.started);
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
-  const countedIds = new Set(counted.map(({ id }) => id));
   const measures = new Map(
     objective === undefined
       ? []
       : eventsOf(events, "verdict", upTo).flatMap(({ event: { data } }) =>
-          isString(data.solve) && countedIds.has(data.solve)
-            ? [[data.solve, objectiveOf(checkerVerdict(data))] as const]
-            : [],
+          isString(data.solve) ? [[data.solve, objectiveOf(checkerVerdict(data))] as const] : [],
         ),
   );
   const disputed = versions.filter((task) => states.get(task) === "disputed");

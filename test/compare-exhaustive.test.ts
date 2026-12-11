@@ -37,6 +37,7 @@ import {
   poolOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
+import { SCREEN_TASKS } from "../src/campaign/round.ts";
 import {
   EXAMINE_BATCH,
   isUnderpoweredPool,
@@ -524,6 +525,30 @@ describe("the room a task leaves a harness", () => {
         expect(spreadApart(pair, "old")).toBe(selfExpected);
       }
     }
+    expect(
+      spreadApart(
+        {
+          task: "edge",
+          old: [true, true],
+          fresh: [true, true],
+          objective: {
+            direction: "higher",
+            scale: "unit",
+            old: [0.5, 0.5 + TIE_TOLERANCE],
+            fresh: [0.5, 0.5],
+          },
+        },
+        "old",
+      ),
+    ).toBe(true);
+    expect(
+      pointsOf({
+        task: "stray-invalid",
+        old: [false],
+        fresh: [true],
+        objective: { direction: "higher", old: [100], fresh: [10] },
+      }).objective,
+    ).toBe(0);
   });
 
   it("is room where the reference's side meets the sweep floor for the report level or the count is missing, else none where some solve was valid, else too hard", () => {
@@ -703,11 +728,12 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ TIE_TOLERANCE, SIZE, EXAMINE_BATCH, MAX_STALLED_ROUNDS }).toEqual({
+    expect({ TIE_TOLERANCE, SIZE, EXAMINE_BATCH, MAX_STALLED_ROUNDS, SCREEN_TASKS }).toEqual({
       TIE_TOLERANCE: 0.01,
       SIZE: { tasks: 20, solves: 2 },
       EXAMINE_BATCH: 20,
       MAX_STALLED_ROUNDS: 6,
+      SCREEN_TASKS: 8,
     });
     expect(maxStalledRoundsOf([])).toBe(MAX_STALLED_ROUNDS);
     expect(

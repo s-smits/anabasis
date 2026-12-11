@@ -311,17 +311,17 @@ function addReportReading(
     }
   }
   for (const pair of pairsReported(events, report)) {
-    const score = side === null ? 0 : differenceOf(pair);
-    const sign = Math.sign(side === "fresh" ? score : -score);
     const record = recordOf(pair.task);
-    const reading: TaskReading =
-      side === null
-        ? { validity: null }
-        : {
-            validity: validityConsistency(pair[side]),
-            won: sign === 0 ? null : sign === -1 ? "other" : "reference",
-            by: decidedBy(pair),
-          };
+    const reading: TaskReading = (() => {
+      if (side === null) return { validity: null };
+      const score = differenceOf(pair);
+      const sign = Math.sign(side === "fresh" ? score : -score);
+      return {
+        validity: validityConsistency(pair[side]),
+        won: sign === 0 ? null : sign === -1 ? "other" : "reference",
+        by: decidedBy(pair),
+      };
+    })();
     record.last = reading;
     awaiting.delete(pair.task);
     lastTallied.delete(record);
@@ -474,7 +474,7 @@ export function firstComparisonSaturation(
       const best = bests.get(pair.task);
       firstByTask.set(pair.task, {
         writer: writers.get(pair.task) ?? OPENING,
-        saturated: isReferenceSaturated(pair, best ?? null),
+        saturated: isReferenceSaturated(pair, best),
         headroom: remainingCodeHeadroom(pair, "old", best)?.headroom ?? null,
       });
     }

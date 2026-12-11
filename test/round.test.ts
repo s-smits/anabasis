@@ -691,7 +691,7 @@ describe("a round", () => {
       reading: NOT_SCORED,
     });
     expect(s.asked).toHaveLength(16);
-    expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED });
+    expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED, reviewFaults: [] });
     expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
@@ -812,6 +812,7 @@ describe("a round", () => {
       scored: { wins: 2, losses: 0, ties: 2, p: 0.25, unsolved: 1 },
       objective,
       points: { validity: 0, objective: gained },
+      carried: { validity: [0, 0], code: [2, 0], judge: [0, 0] },
       reading: NO_STEP,
     });
     expect(s.of(COMPARISON_STARTED)[0]).toMatchObject({ objective });
@@ -979,7 +980,12 @@ describe("a round", () => {
     });
     expect(asked.size).toBe(8);
     const t = await setup([], rejecting);
-    await expect(checkpoint(t.paired("g0", { auditor: silent(t.log) }))).rejects.toThrow(
+    let heldBack: string | null = null;
+    const leaveOne = async (solve: string, version: string): Promise<AuditFinding> => {
+      heldBack ??= solve;
+      return solve === heldBack ? await silent(t.log)(solve) : await referee(t.log)(solve, version);
+    };
+    await expect(checkpoint(t.paired("g0", { auditor: leaveOne }))).rejects.toThrow(
       "put to the Referee again (the session limit is reached)",
     );
     expect(t.of(COMPARISON_REPORTED)).toEqual([]);

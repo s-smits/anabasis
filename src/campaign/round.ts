@@ -402,7 +402,8 @@ async function ruleAll(
 ): Promise<void> {
   const { log, concurrency, auditor } = request;
   const left = unruledOf(read(log), stageFixed);
-  for (let at = 0; at < left.length && state.going(); at += concurrency) {
+  for (let at = 0; at < left.length; at += concurrency) {
+    if (!state.going()) break;
     const lane = left.slice(at, at + concurrency);
     await Promise.all(lane.map(({ solve, task }) => state.rule(solve, task)));
   }
@@ -610,23 +611,21 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
     });
   };
   const { screen } = fixed;
-  if (screen !== undefined && screen > 0 && screen < fixed.tasks.length) {
+  if (screen !== undefined && screen >= 2 && screen < fixed.tasks.length) {
     const screenTasks = fixed.tasks.slice(0, screen);
     const screenSet = new Set(screenTasks);
-    if (!solvesUnder(read(log), fixed).some(({ under }) => !screenSet.has(under.task))) {
-      const stage1Went = await work.solveAll(screenTasks);
+    if (
+      !solvesUnder(read(log), fixed).some(({ under }) => !screenSet.has(under.task)) &&
+      (await work.solveAll(screenTasks))
+    ) {
       const stage1Events = read(log);
-      if (!stage1Went) {
-        return finish(
-          fixed.tasks,
-          stage1Events,
-          stopped(stage1Events, fixed, work.capped() ? "not-scored" : "check-defects"),
-        );
-      }
       const stage1 = compared(stage1Events, { ...fixed, tasks: screenTasks }, NO_LABELS);
-      const untied = (stage1.scored?.wins ?? 0) + (stage1.scored?.losses ?? 0);
-      const sum = (stage1.scored?.differences ?? []).reduce((total, one) => total + one, 0);
-      if (untied >= 2 && sum < 0) {
+      const { scored } = stage1;
+      if (
+        scored !== null &&
+        scored.wins + scored.losses >= 2 &&
+        scored.differences.reduce((total, one) => total + one, 0) < 0
+      ) {
         return finish(screenTasks, stage1Events, { ...stage1, reading: "no-step", settled: UNSETTLED }, true);
       }
     }

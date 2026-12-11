@@ -107,6 +107,7 @@ function opened(
   name: string,
   attended = false,
   reviewer?: { readonly model: string; readonly effort: string },
+  judged = false,
 ): string[] {
   campaigns.push(name);
   const log = campaignLog(name);
@@ -116,6 +117,7 @@ function opened(
     solver: { model: SOLVER, effort: "high" },
     ...keyIfDefined("seats", reviewer === undefined ? undefined : { reviewer }),
     attended,
+    ...(judged ? { judged: true } : {}),
   });
   return ["--name", name, "--examiner", SOLVER, "--solver", SOLVER];
 }
@@ -960,6 +962,22 @@ describe.concurrent("campaign draft lifecycle", () => {
         if (!attended) expect(frozen[0]?.data).toMatchObject({ ...checker });
       }),
     );
+
+    const judgedName = `${STEM}-judged-auto`;
+    const judgedDraft: Draft = {
+      ...SOUND,
+      objective: {
+        quantity: "clarity",
+        direction: "higher",
+        items: [{ id: "clarity", weight: 1, kind: "judge", criterion: "Explain each step plainly." }],
+      },
+    };
+    await draftCommand(
+      [...opened(judgedName, false, REVIEWER, true), "--session", "d-1"],
+      putting(judgedDraft),
+      referee(() => SOUND_AUDIT),
+    );
+    expect(read(campaignLog(judgedName)).filter(({ kind }) => kind === "contract.frozen")).toHaveLength(1);
 
     const oneFault = `${STEM}-one-fault`;
     await draftCommand(

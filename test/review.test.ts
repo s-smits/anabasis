@@ -1,22 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  createModels,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import type { AgentTool } from "../src/agent/session.ts";
-import { type AnswerFile, keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
+import { keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
+import type { AnswerFile } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import { billedBetween } from "../src/kernel/meter.ts";
 import { Cancellation } from "../src/kernel/solve.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task, Verdict, Verifier } from "../src/kernel/verify.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -31,15 +29,10 @@ import {
   VERDICT_BAR,
 } from "../src/audit/agreement.ts";
 import { persistedDraftDefects, replayDraftProbes, reviewDraft } from "../src/audit/draft-audit.ts";
-import {
-  type DraftProbeRow,
-  inAuditWorkspace,
-  type ProbeRow,
-  reaches,
-  replayProbeRow,
-  verifyDirTool,
-} from "../src/audit/probe.ts";
-import { type Reader, auditRejection } from "../src/audit/auditor.ts";
+import { inAuditWorkspace, reaches, replayProbeRow, verifyDirTool } from "../src/audit/probe.ts";
+import type { DraftProbeRow, ProbeRow } from "../src/audit/probe.ts";
+import { auditRejection } from "../src/audit/auditor.ts";
+import type { Reader } from "../src/audit/auditor.ts";
 import { containing, copies, matching, objectWith } from "./helpers/matchers.ts";
 
 // SAFETY: verify_dir reads only `context.abortSignal` and touches no execution API methods.
@@ -146,7 +139,8 @@ function setup(
   const models = createModels();
   models.setProvider(faux.provider);
   const reader: Reader = { model: faux.getModel(), effort: "medium", models: () => models };
-  const log = join(scratch, `reading-${String(++readings)}.jsonl`);
+  readings += 1;
+  const log = join(scratch, `reading-${String(readings)}.jsonl`);
   const record = (kind: EventKind, data: JsonObject) => append(log, kind, data);
   if (seeded === "answer") {
     record("task.proposed", { taskId: TASK.taskId, version: "v-1" });
@@ -190,7 +184,9 @@ describe("verify_dir workspace probes", () => {
           verify,
           targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] }],
           singleSlot: true,
-          onRow: (_task, row) => rows.push(row),
+          onRow: (_task, row) => {
+            rows.push(row);
+          },
           used: () => rows.length,
         });
         const baseline = await invoke(tool, {});
@@ -261,7 +257,9 @@ describe("verify_dir workspace probes", () => {
           verify: measured,
           targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] }],
           singleSlot: false,
-          onRow: (task, row) => rows.push({ task: task.taskId, ...row }),
+          onRow: (task, row) => {
+            rows.push({ task: task.taskId, ...row });
+          },
           used: () => rows.length,
         });
         await expect(invoke(tool, { task: "missing" })).rejects.toThrow("unknown task");
@@ -722,7 +720,8 @@ describe("rejection adjudication and evidence gates", () => {
           { ...killed.reader, kill: kill.signal },
           killed.fail({
             verify: async (task, answer) => {
-              if (++killRuns > 1) kill.abort(new Cancellation("campaign-budget"));
+              killRuns += 1;
+              if (killRuns > 1) kill.abort(new Cancellation("campaign-budget"));
               return verify(task, answer);
             },
           }),

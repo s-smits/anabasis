@@ -6,7 +6,8 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { zipMembers } from "../meta/zip.ts";
 import { toolchainPathDirs } from "../sandbox/policy.ts";
-import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
+import { DELIVERABLES, readAnswerFiles } from "./answer-files.ts";
+import type { AnswerFile, FileManifest } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
 interface Formulas {
@@ -182,8 +183,9 @@ const IMAGE_EXT = {
   "image/gif": "gif",
 } as const;
 
-const joinedText = (value: unknown): string =>
-  Array.isArray(value) ? value.filter(isString).join("") : isString(value) ? value : "";
+function joinedText(value: unknown): string {
+  return Array.isArray(value) ? value.filter(isString).join("") : isString(value) ? value : "";
+}
 
 function notebookImages(filePath: string, text: string): { readonly path: string; readonly bytes: Buffer }[] {
   let cells: unknown;

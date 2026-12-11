@@ -58,7 +58,7 @@ describe("stable JSON identity", () => {
     const cyclic: Record<string, JsonValue> = {};
     cyclic.self = cyclic;
     for (const value of [Number.NaN, Number.POSITIVE_INFINITY, new Date(0), new Map(), cyclic]) {
-      expect(() => stableJson(value)).toThrow(/not stable finite JSON/);
+      expect(() => stableJson(value)).toThrow(/not stable finite JSON/u);
     }
   });
 });

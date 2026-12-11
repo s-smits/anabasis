@@ -7,16 +7,8 @@ import { join } from "#src/meta/path.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { short } from "#tools/runtime/gate.ts";
 import { formerHeadOnGitHub, leasedPush, restacked, Unreplayable } from "#tools/runtime/restack.ts";
-import {
-  ghOrThrow,
-  type NativeStack,
-  openPulls,
-  type Pull,
-  STACKS,
-  stackHolding,
-  trunkHead,
-  trunkOf,
-} from "#tools/runtime/pulls.ts";
+import { ghOrThrow, openPulls, stackHolding, STACKS, trunkHead, trunkOf } from "#tools/runtime/pulls.ts";
+import type { NativeStack, Pull } from "#tools/runtime/pulls.ts";
 
 interface Move {
   readonly pull: Pull;
@@ -49,7 +41,7 @@ function commitOf(root: string, pull: Pull, given: string): string {
 export function pairs(option: string, given: readonly string[]): Map<number, string> {
   const found = new Map<number, string>();
   for (const pair of given) {
-    const match = /^#?(\d+)=(.+)$/.exec(pair);
+    const match = /^#?(?<num>\d+)=(?<rest>.+)$/u.exec(pair);
     if (match?.[1] === undefined || match[2] === undefined) {
       throw new CommandFailure(`--${option} takes <pr>=<value>, got ${pair}`);
     }
@@ -273,7 +265,7 @@ if (import.meta.main) {
       const given = onto === null ? pairs("head", args.list("head")) : replayedHeads(root, line, trunk);
       const absorbed = new Map(
         [...pairs("absorb", args.list("absorb"))].map(([pull, into]) => {
-          if (!/^#?\d+$/.test(into)) throw new CommandFailure(`--absorb takes <pr>=<pr>, got ${into}`);
+          if (!/^#?\d+$/u.test(into)) throw new CommandFailure(`--absorb takes <pr>=<pr>, got ${into}`);
           return [pull, Number(into.replace("#", ""))];
         }),
       );

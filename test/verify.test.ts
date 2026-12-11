@@ -5,9 +5,8 @@ import {
   engineReadRoots,
   openVerifier,
   pinnedEngines,
-  type Task,
-  type Verdict,
 } from "../src/kernel/verify.ts";
+import type { Task, Verdict } from "../src/kernel/verify.ts";
 import {
   chmodSync,
   cpSync,

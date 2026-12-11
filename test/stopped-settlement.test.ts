@@ -1,7 +1,23 @@
 import { afterAll, expect, it, spyOn } from "bun:test";
-import * as comparison from "../src/campaign/comparison.ts";
+import type { Report as ComparisonReport } from "../src/campaign/comparison.ts";
+import {
+  compared,
+  coverageOf,
+  fixedIn,
+  NOTHING,
+  passesIn,
+  REPORTED,
+  reported,
+  solvesUnder,
+  STARTED,
+  swapped,
+  toLabel,
+  UNSETTLED,
+  wrongAsFailed,
+} from "../src/campaign/comparison.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
-import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
+import { checkpoint } from "../src/campaign/round.ts";
+import type { CheckpointRequest } from "../src/campaign/round.ts";
 import { settleReading } from "../src/campaign/settle.ts";
 import { scored } from "../src/kernel/compare.ts";
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
@@ -12,7 +28,8 @@ import type { Ending } from "../src/kernel/solve.ts";
 import { taskStates } from "../src/kernel/task.ts";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -83,7 +100,7 @@ function fixture(outcomes: Outcomes = PREFIX, stop: "defect" | "cap" = "defect")
     append(log, "task.proposed", { version: task, family: "fixture" });
     append(log, "task.gate", { version: task, gate: 1, outcome: "passed" });
   }
-  append(log, comparison.STARTED, {
+  append(log, STARTED, {
     session: ID,
     old: "old",
     fresh: "fresh",
@@ -125,7 +142,7 @@ function fixture(outcomes: Outcomes = PREFIX, stop: "defect" | "cap" = "defect")
   return { root, log, request, labels };
 }
 
-function unscored(report: comparison.Report, reading = STOPPED, capped = false) {
+function unscored(report: ComparisonReport, reading = STOPPED, capped = false) {
   expect(report).toMatchObject({
     reading,
     capped,
@@ -150,13 +167,13 @@ it("reviews a stopped draw with five short tasks and seventeen rejected answers 
   expect(report.short).toEqual(["ex-006", "ex-007", "ex-008", "ex-009", "ex-010"]);
   expect(report.aside).toEqual(["ex-004", "ex-005", "ex-007", "ex-010"]);
   expect(report.short.filter((task) => report.aside.includes(task))).toHaveLength(2);
-  expect(report).toMatchObject({ settled: comparison.UNSETTLED, disputed: [], withdrawn: [] });
+  expect(report).toMatchObject({ settled: UNSETTLED, disputed: [], withdrawn: [] });
   const events = read(s.log);
-  const fixed = present(comparison.fixedIn(events, ID));
-  const covered = comparison.coverageOf(events, fixed);
+  const fixed = present(fixedIn(events, ID));
+  const covered = coverageOf(events, fixed);
   expect(fixed.tasks).toHaveLength(10);
   expect(covered.pairs.map(({ task }) => task)).toEqual(["ex-001", "ex-002", "ex-003", "ex-004", "ex-005"]);
-  const observed = comparison.solvesUnder(events, fixed);
+  const observed = solvesUnder(events, fixed);
   expect(observed).toHaveLength(53);
   expect(observed.every(({ counts }) => counts)).toBe(true);
   const reference = Map.groupBy(
@@ -171,16 +188,15 @@ it("reviews a stopped draw with five short tasks and seventeen rejected answers 
   expect(mixed).toHaveLength(4);
   expect(mixed.flat().filter(({ ending }) => ending?.outcome === "pass")).toHaveLength(9);
   expect(mixed.flat().filter(({ ending }) => ending?.outcome === "fail")).toHaveLength(6);
-  const pool = comparison.toLabel(events, ID);
+  const pool = toLabel(events, ID);
   expect(pool.aside).toHaveLength(14);
   expect(pool.others).toHaveLength(3);
   const passes = new Map(
-    comparison
-      .passesIn(events, ID)
+    passesIn(events, ID)
       .slice(0, 3)
       .map((id) => [id, "sound"] as const),
   );
-  expect(comparison.passesIn(events, ID)).toHaveLength(25);
+  expect(passesIn(events, ID)).toHaveLength(25);
   const settled = settleReading(s.log, ID, s.labels, passes);
   unscored(settled);
   expect(settled.short).toEqual(report.short);
@@ -197,8 +213,8 @@ it("reviews a stopped draw with five short tasks and seventeen rejected answers 
   expect(measured.table["check-defect"]["check-defect"]).toBe(14);
   expect(measured.table["solver-fail"]["solver-fail"]).toBe(3);
   expect(clears(measured, { caught: 0.75, voided: 0.1 })).toBe(false);
-  expect(comparison.swapped(read(s.log), ID)).toBeNull();
-  const length = read(s.log).length;
+  expect(swapped(read(s.log), ID)).toBeNull();
+  const { length } = read(s.log);
   expect(settleReading(s.log, ID, s.labels, passes)).toEqual(settled);
   expect(read(s.log)).toHaveLength(length);
   expect(() => settleReading(s.log, ID, new Map(), passes)).toThrow("settled already");
@@ -210,12 +226,12 @@ it("reviews a stopped draw with five short tasks and seventeen rejected answers 
     comparison: "g-2",
   });
   append(s.log, "solve.finished", { solve: "later", ending: { outcome: "pass" } });
-  expect(comparison.coverageOf(read(s.log), fixed)).toEqual(covered);
+  expect(coverageOf(read(s.log), fixed)).toEqual(covered);
 });
 
 it("refuses labels outside the stopped comparison and keeps unreported and unfixed comparisons ineligible", async () => {
   const s = fixture();
-  expect(comparison.toLabel(read(s.log), ID)).toEqual({ aside: [], others: [] });
+  expect(toLabel(read(s.log), ID)).toEqual({ aside: [], others: [] });
   expect(() => settleReading(s.log, ID, s.labels)).toThrow("no report");
   await checkpoint(s.request);
   const before = read(s.log).length;
@@ -224,29 +240,29 @@ it("refuses labels outside the stopped comparison and keeps unreported and unfix
     "no answer that passed",
   );
   expect(read(s.log)).toHaveLength(before);
-  append(s.log, comparison.REPORTED, { session: "unchanged", ...comparison.NOTHING, reading: "no-change" });
-  expect(comparison.toLabel(read(s.log), "unchanged")).toEqual({ aside: [], others: [] });
+  append(s.log, REPORTED, { session: "unchanged", ...NOTHING, reading: "no-change" });
+  expect(toLabel(read(s.log), "unchanged")).toEqual({ aside: [], others: [] });
   expect(() => settleReading(s.log, "unchanged", new Map())).toThrow("nothing to settle");
 });
 
 it("recovers completion omitted by an older stopped report at its original cutoff", () => {
   const s = fixture();
-  append(s.log, comparison.REPORTED, {
+  append(s.log, REPORTED, {
     session: ID,
     old: "old",
     fresh: "fresh",
     starter: "old",
-    ...comparison.NOTHING,
+    ...NOTHING,
     aside: ["ex-004", "ex-005", "ex-007", "ex-010"],
     reading: STOPPED,
   });
-  const fixed = present(comparison.fixedIn(read(s.log), ID));
-  const original = comparison.coverageOf(read(s.log), fixed);
+  const fixed = present(fixedIn(read(s.log), ID));
+  const original = coverageOf(read(s.log), fixed);
   expect(original.short).toHaveLength(5);
   const condition = recordCondition(s.log, conditionOf("ex-008", "old"));
   append(s.log, "solve.started", { solve: "after-report", condition, comparison: ID });
   append(s.log, "solve.finished", { solve: "after-report", ending: present(ENDINGS.get("D")) });
-  expect(comparison.toLabel(read(s.log), ID).aside).toHaveLength(14);
+  expect(toLabel(read(s.log), ID).aside).toHaveLength(14);
   const settled = settleReading(
     s.log,
     ID,
@@ -255,7 +271,7 @@ it("recovers completion omitted by an older stopped report at its original cutof
   unscored(settled);
   expect(settled.short).toEqual(original.short);
   expect(settled.settled).toMatchObject({ restored: [] });
-  expect(comparison.coverageOf(read(s.log), fixed)).toEqual(original);
+  expect(coverageOf(read(s.log), fixed)).toEqual(original);
 });
 
 it("keeps a winning completed prefix unscored after earned labels for both defect and cap stops", async () => {
@@ -265,15 +281,15 @@ it("keeps a winning completed prefix unscored after earned labels for both defec
   for (const stop of ["defect", "cap"] as const) {
     const s = fixture({ ...wins, broken: ["D", ""] }, stop);
     const first = await checkpoint(s.request);
-    const fixed = present(comparison.fixedIn(read(s.log), ID));
+    const fixed = present(fixedIn(read(s.log), ID));
     const labels = new Map([...s.labels.keys()].map((solve) => [solve, "solver-fail"] as const));
-    expect(comparison.compared(read(s.log), fixed, labels).reading).toBe("step");
+    expect(compared(read(s.log), fixed, labels).reading).toBe("step");
     const settled = settleReading(s.log, ID, labels);
     unscored(settled, stop === "cap" ? "not-scored" : STOPPED, stop === "cap");
     expect(settled.short).toEqual(first.short);
     expect(settled.aside).toEqual([]);
     expect(settled.settled).toMatchObject({ restored: [] });
-    expect(comparison.swapped(read(s.log), ID)).toBeNull();
+    expect(swapped(read(s.log), ID)).toBeNull();
     expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
     expect(epochsOf(read(s.log))[0]?.falsePromotion.attempts).toBe(0);
     expect(await checkpoint(s.request)).toEqual(settled);
@@ -287,14 +303,14 @@ it("keeps ordinary settlement and swapped readings for a completed scored compar
   expect(report.versions).toEqual(["complete"]);
   const settled = settleReading(s.log, ID, s.labels);
   expect(settled.scored).toEqual(report.scored);
-  expect(comparison.swapped(read(s.log), ID)?.decided).toBe(report.reading);
+  expect(swapped(read(s.log), ID)?.decided).toBe(report.reading);
 });
 
 it("reads promotion tallies with restored, removed and wrong answers from the settled packet", async () => {
   for (const label of ["solver-fail", "unclear", "check-defect"] as const) {
     const s = fixture({ restored: ["DDDD", "PPPP"], stable: ["LLLL", "PPPP"] });
     const original = await checkpoint({ ...s.request, defects: 100 });
-    const passes = new Map([[present(comparison.passesIn(read(s.log), ID).at(-1)), "wrong"]] as const);
+    const passes = new Map([[present(passesIn(read(s.log), ID).at(-1)), "wrong"]] as const);
     const settled = settleReading(
       s.log,
       ID,
@@ -320,23 +336,23 @@ it("uses the promotion reader's settled wrong passes in safeguard nine", async (
   const s = fixture(wins);
   await checkpoint(s.request);
   const reference = new Set(
-    comparison
-      .solvesUnder(read(s.log), present(comparison.fixedIn(read(s.log), ID)))
-      .flatMap(({ id, under }) => (under.harness === "old" ? [id] : [])),
+    solvesUnder(read(s.log), present(fixedIn(read(s.log), ID))).flatMap(({ id, under }) =>
+      under.harness === "old" ? [id] : [],
+    ),
   );
   const billed = read(s.log).map((event) =>
-    event.kind === comparison.STARTED
+    event.kind === STARTED
       ? { ...event, data: { ...event.data, objective: { direction: "lower" } } }
       : event.kind === "verdict" && isString(event.data.solve)
         ? { ...event, data: { ...event.data, objective: reference.has(event.data.solve) ? 10 : 2 } }
         : event,
   );
-  const fixed = present(comparison.fixedIn(billed, ID));
-  const passes = { [present(comparison.passesIn(billed, ID)[4])]: "wrong" };
-  const failed = comparison.wrongAsFailed(billed, new Map(), passes);
-  const settled = comparison.compared(failed.events, fixed, failed.labels);
+  const fixed = present(fixedIn(billed, ID));
+  const passes = { [present(passesIn(billed, ID)[4])]: "wrong" };
+  const failed = wrongAsFailed(billed, new Map(), passes);
+  const settled = compared(failed.events, fixed, failed.labels);
   const events = billed.map((event) =>
-    event.kind === comparison.REPORTED
+    event.kind === REPORTED
       ? {
           ...event,
           data: { ...event.data, ...asRecord(settled), settled: { labels: {}, passes } },
@@ -364,7 +380,7 @@ it("reads a settled flip against this tree's unlabelled reading, apart from the 
     first = false;
     return { ...event, data: { ...event.data, reading: other } };
   });
-  expect(comparison.swapped(older, ID)).toMatchObject({ decided: other, unlabelled: report.reading });
+  expect(swapped(older, ID)).toMatchObject({ decided: other, unlabelled: report.reading });
   expect(labelLines(older).at(-1)).toContain("it holds");
 });
 
@@ -422,7 +438,7 @@ it("draws and settles the stopped comparison through the blind packet command", 
   );
   expect(await run()).toContain("17 labelled rejections");
   said.mockRestore();
-  const settled = present(comparison.reported(read(join(folder, "log.jsonl")), ID));
+  const settled = present(reported(read(join(folder, "log.jsonl")), ID));
   unscored(settled);
   expect(settled.settled).toMatchObject({ labelled: 17, restored: [] });
 });

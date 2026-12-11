@@ -24,7 +24,7 @@ import "./panes.css";
  */
 const SCROLLED = "ana.scroll";
 try {
-  const [search, y] = (window.sessionStorage.getItem(SCROLLED) ?? "").split("\n");
+  const [search, y] = (globalThis.sessionStorage.getItem(SCROLLED) ?? "").split("\n");
   const until = performance.now() + 2000;
   const back = () => {
     if (
@@ -34,10 +34,13 @@ try {
       window.scrollTo(0, Number(y));
     } else if (performance.now() < until) requestAnimationFrame(back);
   };
-  if (search === window.location.search && Number(y) > 0) requestAnimationFrame(back);
-  window.addEventListener("pagehide", () =>
-    window.sessionStorage.setItem(SCROLLED, `${window.location.search}\n${String(window.scrollY)}`),
-  );
+  if (search === globalThis.location.search && Number(y) > 0) requestAnimationFrame(back);
+  window.addEventListener("pagehide", () => {
+    globalThis.sessionStorage.setItem(
+      SCROLLED,
+      `${globalThis.location.search}\n${String(globalThis.scrollY)}`,
+    );
+  });
 } catch {
   // Closed storage keeps no position, and the page opens at its top.
 }

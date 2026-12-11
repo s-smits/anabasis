@@ -1,12 +1,15 @@
 import { epochsOf, starterReads } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
-import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
-import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
+import type { Tally } from "#src/kernel/compare.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
-import { comparisonFloor, smallestSteps, sizeLines } from "#src/kernel/size.ts";
+import { comparisonFloor, sizeLines, smallestSteps } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 
@@ -38,10 +41,11 @@ export interface Progress {
   readonly ablationPaused?: boolean;
 }
 
-export const minutes = (ms: number) => `${String(Math.round(ms / 60_000))}m`;
-export const dollars = (value: number) => `$${value.toFixed(2)}`;
-export const short = (value: unknown) => (isString(value) ? value.replaceAll(/\s+/g, " ").slice(0, 160) : "");
-export const word = (value: unknown) => (isString(value) || isNumber(value) ? String(value) : "?");
+export const minutes = (ms: number): string => `${String(Math.round(ms / 60_000))}m`;
+export const dollars = (value: number): string => `$${value.toFixed(2)}`;
+export const short = (value: unknown) =>
+  isString(value) ? value.replaceAll(/\s+/gu, " ").slice(0, 160) : "";
+export const word = (value: unknown): string => (isString(value) || isNumber(value) ? String(value) : "?");
 const sized = (value: unknown) => (Array.isArray(value) ? value.length : 0);
 const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
@@ -77,7 +81,7 @@ function reportLine(data: JsonObject): string {
       : `A/A ${String(aa.wins)}-${String(aa.losses)}-${String(aa.ties)}${clears ? " false positive" : ""}`,
   ].filter(Boolean);
   const flag = clears || (isNumber(informative) && informative < floor);
-  return `${flag ? head.replace(/^◆/, "⚠") : head}${parts.map((p) => ` · ${p}`).join("")}`;
+  return `${flag ? head.replace(/^◆/u, "⚠") : head}${parts.map((p) => ` · ${p}`).join("")}`;
 }
 
 function startLine(data: JsonObject): string {

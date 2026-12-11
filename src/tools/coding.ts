@@ -1,18 +1,18 @@
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import {
-  type BashToolInput,
   createBashTool,
   createEditTool,
   createReadTool,
   createWriteTool,
-  type ImageProcessor,
   imageLimits,
 } from "@earendil-works/pi-durable/tools";
+import type { BashToolInput, ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { asError } from "../meta/runtime-values.ts";
-import { type CommandSandbox, heldSeconds } from "./command.ts";
+import { heldSeconds } from "./command.ts";
+import type { CommandSandbox } from "./command.ts";
 
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
 type CodingTool = (typeof CODING_TOOLS)[number];

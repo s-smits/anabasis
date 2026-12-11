@@ -78,7 +78,7 @@ export function ProjectSidebar({
   onPane: (pane: Pane) => void;
   collapsed: boolean;
   onCollapse: () => void;
-}) {
+}): React.JSX.Element {
   // Memoised so that `Picker`'s own memo holds across a poll that changed nothing; the ages it says
   // move with the list's poll.
   const groups = useMemo(() => groupsOf(campaigns ?? [], Date.now()), [campaigns]);

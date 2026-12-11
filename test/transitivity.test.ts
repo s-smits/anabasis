@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import { compared, fixedIn, solvesUnder, wrongAsFailed } from "../src/campaign/comparison.ts";
-import { differenceOf, type Paired } from "../src/kernel/compare.ts";
+import { differenceOf } from "../src/kernel/compare.ts";
+import type { Paired } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -81,13 +82,13 @@ it("reads two comparisons from one stream, each with its whole draw, and scores 
     },
   );
   const output = new TextDecoder().decode(result.stdout);
-  expect(output.match(/reading as recorded/g)).toHaveLength(2);
-  expect(output.match(/of 2 tasks/g)).toHaveLength(2);
+  expect(output.match(/reading as recorded/gu)).toHaveLength(2);
+  expect(output.match(/of 2 tasks/gu)).toHaveLength(2);
   expect(new TextDecoder().decode(result.stderr)).toBe("");
   expect(result.exitCode).toBe(0);
   expect(differenceOf(pair)).toBe(0);
-  expect(output.match(/frontier without the bill {2}0-0-1/g)).toHaveLength(2);
-  expect(output.match(/frontier with the bill {5}1-0-0/g)).toHaveLength(2);
+  expect(output.match(/frontier without the bill {2}0-0-1/gu)).toHaveLength(2);
+  expect(output.match(/frontier with the bill {5}1-0-0/gu)).toHaveLength(2);
 });
 
 it("reads settled wrong passes as failures and matches the settled report's tally", () => {

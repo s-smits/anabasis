@@ -1,31 +1,23 @@
-import { type Static, Type } from "typebox";
+import { Type } from "typebox";
+import type { Static } from "typebox";
 import type { Control } from "../kernel/acceptance.ts";
-import { GAP_FLOOR, gainOver } from "../kernel/compare.ts";
-import { codeObjective, type Contract } from "../kernel/contract.ts";
-import { append, type LogEvent } from "../kernel/log.ts";
-import {
-  blockingOf,
-  objectiveOf,
-  scoresOf,
-  type Task,
-  type Verdict,
-  type Verifier,
-} from "../kernel/verify.ts";
+import { gainOver, GAP_FLOOR } from "../kernel/compare.ts";
+import { codeObjective } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
+import { append } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
+import { blockingOf, objectiveOf, scoresOf } from "../kernel/verify.ts";
+import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
-import {
-  conclusive,
-  type DraftProbeRow,
-  formedOnly,
-  replayProbeRow,
-  taskContentDigest,
-  throwsIn,
-} from "./probe.ts";
-import { type Reader, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
+import { conclusive, formedOnly, replayProbeRow, taskContentDigest, throwsIn } from "./probe.ts";
+import type { DraftProbeRow } from "./probe.ts";
+import { REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
+import type { Reader } from "./auditor.ts";
 
 export interface DraftAuditCase {
   readonly session: string;
@@ -47,7 +39,6 @@ export interface DraftAuditCase {
   readonly sandbox?: ExaminerSandboxPolicy;
 }
 
-// oxlint-disable-next-line typescript/consistent-type-definitions -- type alias stays assignable to `JsonObject`
 type DraftDefect = {
   readonly kind: "vacuous-pass" | "check-defect" | "objective-defect";
   readonly task: string;
@@ -98,9 +89,9 @@ export function persistedDraftDefects(
     for (const id of stringsOf(data.auditedItems)) auditedItems.add(id);
     if (isString(data.checksDigest)) checksDigest = data.checksDigest;
     prior.push({
-      // SAFETY: `reviewDraft` below writes every `referee.draft` with its findings and probeRows.
+      // SAFETY: reviewDraft below writes every referee.draft with its findings array.
       findings: data.findings as PriorAudit["findings"],
-      // SAFETY: as above.
+      // SAFETY: reviewDraft below writes every referee.draft with its probeRows array.
       probes: data.probeRows as PriorAudit["probes"],
     });
   }
@@ -324,13 +315,14 @@ export async function reviewDraft(reader: Reader, target: DraftAuditCase): Promi
     verify: target.verify,
     probeBudget: PROBE_BUDGET,
     probeLog: target.log,
-    onRow: (task, row, snapshot) =>
+    onRow: (task, row, snapshot) => {
       rows.push({
         task: task.taskId,
         taskDigest: taskContentDigest(task),
         ...row,
         ...keyIfDefined("snapshot", snapshot),
-      }),
+      });
+    },
     onReset: () => {
       rows.length = 0;
     },

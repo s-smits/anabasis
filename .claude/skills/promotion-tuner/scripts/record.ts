@@ -1,14 +1,19 @@
 import { campaignLogs, rehearsed } from "#skills/main/logs.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { startOf } from "#src/campaign/comparison.ts";
-import { judgeIn, objectiveRuleIn, type Paired } from "#src/kernel/compare.ts";
+import { judgeIn, objectiveRuleIn } from "#src/kernel/compare.ts";
+import type { Paired } from "#src/kernel/compare.ts";
 import { familiesOf } from "#src/kernel/history.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { lastReports, pairsReported, type Reported } from "#src/kernel/reports.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { lastReports, pairsReported } from "#src/kernel/reports.ts";
+import type { Reported } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
-import { isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { asNumber, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -50,7 +55,6 @@ export interface Comparison {
 }
 
 const AT = '{"at":"';
-const numberOr = (value: unknown) => (isNumber(value) ? value : null);
 
 export function paired(task: Task): Paired {
   const { direction, scale, old, fresh } = task;
@@ -88,10 +92,10 @@ function taskOf(
       const end = ends.get(pair.solves?.[which][at] ?? "");
       return {
         valid,
-        measure: numberOr(pair.objective?.[which][at]),
-        billed: numberOr(pair.used?.[which][at]?.billed),
-        turns: numberOr(end?.turns),
-        seconds: numberOr(end?.seconds),
+        measure: asNumber(pair.objective?.[which][at]),
+        billed: asNumber(pair.used?.[which][at]?.billed),
+        turns: asNumber(end?.turns),
+        seconds: asNumber(end?.seconds),
       };
     });
   return {
@@ -173,7 +177,7 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
         kind: readsStarter(events, report) ? "starter" : old === fresh ? "noise" : "candidate",
         old,
         fresh,
-        level: numberOr(level) ?? 0,
+        level: asNumber(level) ?? 0,
         reading: isString(reading) ? reading : "",
         tasks: pairs.map(of),
         aa: pairsReported(events, report, "old").map(of),
@@ -221,8 +225,7 @@ export async function recordOf({
   readonly refresh: boolean;
 }): Promise<{ comparisons: Comparison[]; unread: string[] }> {
   if (file !== null && !refresh && existsSync(file)) {
-    // SAFETY: only this function writes the file, from these types.
-    const kept = JSON.parse(readFileSync(file, "utf8")) as Comparison[];
+    const kept = parseJsonAs<Comparison[]>(readFileSync(file, "utf8"));
     return { comparisons: kept.filter(({ opened }) => opened >= from), unread: [] };
   }
   const comparisons: Comparison[] = [];

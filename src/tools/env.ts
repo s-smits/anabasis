@@ -1,19 +1,17 @@
-import {
-  type BinaryReader,
-  type DirReader,
-  type ExecutionEnv,
-  ExecutionError,
-  type ExecutionErrorCode,
-  FileError,
-  type FileErrorCode,
-  type FileInfo,
-  LineScanner,
-  type Result,
-  type ShellExecOptions,
-  type ShellExecResult,
-  type ShellOutputSkip,
-  type TextLine,
-  type TextLineReader,
+import { ExecutionError, FileError, LineScanner } from "@earendil-works/pi-durable/env";
+import type {
+  BinaryReader,
+  DirReader,
+  ExecutionEnv,
+  ExecutionErrorCode,
+  FileErrorCode,
+  FileInfo,
+  Result,
+  ShellExecOptions,
+  ShellExecResult,
+  ShellOutputSkip,
+  TextLine,
+  TextLineReader,
 } from "@earendil-works/pi-durable/env";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
@@ -24,7 +22,8 @@ import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { asError } from "../meta/runtime-values.ts";
 import { terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { commandIsolationPolicy, isolatedArgv, shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { type CommandSandbox, heldSeconds, runSandboxed } from "./command.ts";
+import { heldSeconds, runSandboxed } from "./command.ts";
+import type { CommandSandbox } from "./command.ts";
 
 type Context = Parameters<ExecutionEnv["exists"]>[1];
 type Wire<T> = Result<T, { code: string; message: string; spillPath?: string }>;
@@ -214,10 +213,6 @@ function startFileWorker(sandbox: CommandSandbox, onExit?: () => void): LiveWork
     await proc.stdin.flush();
   };
   return { send, nextLine, close };
-}
-
-export function sandboxedEnv(sandbox: CommandSandbox): ExecutionEnv {
-  return new SandboxedEnv(sandbox);
 }
 
 class SandboxedEnv implements ExecutionEnv {
@@ -500,11 +495,14 @@ class SandboxedEnv implements ExecutionEnv {
     return {
       ok: true,
       value: {
-        readLine: async (ctx) =>
-          this.aborted(ctx, path) ??
-          (closed
-            ? { ok: false, error: new FileError("invalid", "Reader is closed", path) }
-            : { ok: true, value: lines[index++] }),
+        readLine: async (ctx) => {
+          const aborted = this.aborted(ctx, path);
+          if (aborted !== undefined) return aborted;
+          if (closed) return { ok: false, error: new FileError("invalid", "Reader is closed", path) };
+          const value = lines[index];
+          index += 1;
+          return { ok: true, value };
+        },
         close: async () => {
           closed = true;
         },
@@ -691,6 +689,10 @@ class SandboxedEnv implements ExecutionEnv {
     await this.dropWorker();
     await QUEUES.get(this.sandbox);
   }
+}
+
+export function sandboxedEnv(sandbox: CommandSandbox): ExecutionEnv {
+  return new SandboxedEnv(sandbox);
 }
 
 function codeOf(cause: Error, signal: AbortSignal): "aborted" | "timeout" | "unknown" {

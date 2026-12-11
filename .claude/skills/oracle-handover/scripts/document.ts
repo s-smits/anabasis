@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import * as ts from "typescript5";
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
+import { CommandFailure, runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitOutput, gitText, repoRoot } from "#src/meta/git.ts";
@@ -14,11 +15,12 @@ import { scanText } from "#tools/secrets/rules.ts";
 import { REPORTS } from "#tools/wri/index.ts";
 import { FINDINGS_HEAD } from "#tools/wri/investigation.ts";
 import { rowsOf } from "#tools/wri/findings.ts";
-import { READERS, readerOutput, sourceOf } from "#tools/wri/derive.ts";
+import { readerOutput, READERS, sourceOf } from "#tools/wri/derive.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { DEFAULT_MAX_CHARS, fenced, parseSelector, grabTraces, tracesOf } from "./grab-traces.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
+import { DEFAULT_MAX_CHARS, fenced, grabTraces, parseSelector, tracesOf } from "./grab-traces.ts";
 
 interface Part {
   readonly title: string;
@@ -77,7 +79,7 @@ function sectionLines(lines: readonly string[], keys: readonly string[]): [numbe
   let fence = false;
   const headings = lines.map((line) => {
     if (/^\s*(?:```|~~~)/u.test(line)) fence = !fence;
-    return fence ? null : /^(#+) (.*)$/u.exec(line);
+    return fence ? null : /^(?<part>#+) (?<rest>.*)$/u.exec(line);
   });
   const end = lines.at(-1) === "" ? lines.length - 1 : lines.length;
   return keys.map((key) => {
@@ -108,7 +110,8 @@ export const pullTold = (repo: string, number: string): string =>
   ]);
 
 function srcPart(at: At, spec: string): Part {
-  const [, path = spec, from, to = from, name] = /^([^:#]+)(?::(\d+)(?:-(\d+))?|#(.+))?$/u.exec(spec) ?? [];
+  const [, path = spec, from, to = from, name] =
+    /^(?<path>[^:#]+)(?::(?<from>\d+)(?:-(?<to>\d+))?|#(?<name>.+))?$/u.exec(spec) ?? [];
   if (Number(from) > Number(to)) throw new CommandFailure(`${spec}: a range runs from its lower line`);
   const text = gitOutput(at.repo, "show", `${at.sha}:${path}`);
   const lang = LANGUAGE.get(extname(path)) ?? "";
@@ -301,9 +304,9 @@ export function sanitised(text: string, machines: readonly (readonly string[])[]
     )
     .replaceAll(/(?<![\w.-])\/(?:Users|home)\/[^/\s"'`),;:]+/gu, "~")
     .replaceAll(/-(?:Users|home)-[^-/\s]+-/gu, "-~-")
-    .replaceAll(/(\.claude-account|CLAUDE_CODE_OAUTH_TOKEN)\d+/gu, "$1")
+    .replaceAll(/(?<kind>\.claude-account|CLAUDE_CODE_OAUTH_TOKEN)\d+/gu, "$1")
     .replaceAll(/\b(?:logins? \d+(?:(?:, ?| and | or )\d+)*|claude[1-9])\b/giu, "a login")
-    .replaceAll(/(\|\s*logins?\s*\|\s*)\d+\b/giu, "$1a login");
+    .replaceAll(/(?<part>\|\s*logins?\s*\|\s*)\d+\b/giu, "$1a login");
   for (const [name, alias] of [...aliases].toSorted(([a], [b]) => b.length - a.length)) {
     out = out.replaceAll(new RegExp(name.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`), "giu"), alias);
   }
@@ -323,7 +326,9 @@ async function documentOf(partsFile: string, repo: string, commit: string) {
     if (line === "" || line.startsWith("#")) continue;
     const cut = line.indexOf(" :: ");
     const [spec, why] = cut === -1 ? [line, undefined] : [line.slice(0, cut), line.slice(cut + 4)];
-    const [verb = "", ...words] = spec.split(/\s+/u).map((word) => word.replace(/^(['"])(.*)\1$/u, "$2"));
+    const [verb = "", ...words] = spec
+      .split(/\s+/u)
+      .map((word) => word.replace(/^(?<words>['"])(?<rest>.*)\1$/u, "$2"));
     if (verb === "src" && words[0]?.startsWith(AGENTS_MD) === true) {
       throw new CommandFailure(`${spec}: ${AGENTS_MD} is always the first part, whole`);
     }

@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { gitMaybe, gitOutput } from "#src/meta/git.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { NOT_SLOP_LEDGER } from "#tools/oxlint/not-slop-ledger.ts";
-import { chains, openPulls, type Pull, ranksOf, trunkHead, trunkOf } from "#tools/runtime/pulls.ts";
+import { chains, openPulls, ranksOf, trunkHead, trunkOf } from "#tools/runtime/pulls.ts";
+import type { Pull } from "#tools/runtime/pulls.ts";
 
 const CHURN_RATIO = 1.3;
 const HOT_TOUCHES = 3;

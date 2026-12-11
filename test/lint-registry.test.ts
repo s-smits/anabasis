@@ -15,7 +15,6 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import {
-  type Answer,
   formatLedger,
   ledgerOnDisk,
   NOT_SLOP_LEDGER,
@@ -25,15 +24,18 @@ import {
   TREE_RULE_PREFIX,
   unanswerable,
 } from "../tools/oxlint/not-slop-ledger.ts";
+import type { Answer } from "../tools/oxlint/not-slop-ledger.ts";
 import {
   COMMENT_RATCHET_FILE,
   formatCommentRatchet,
   isExemptComment,
+  isSubstantiveSafetyComment,
   readCommentRatchet,
 } from "../tools/oxlint/comment-ratchet.ts";
 import { PLUGINS } from "../tools/oxlint/plugins.ts";
 import { TREE_FINDING_ARGUMENTS, treeFindings, treeSites } from "../tools/oxlint/tree-findings.ts";
-import { type Diagnostic, lintSite, OXLINT_BINARY } from "../tools/runtime/lint.ts";
+import { lintSite, OXLINT_BINARY } from "../tools/runtime/lint.ts";
+import type { Diagnostic } from "../tools/runtime/lint.ts";
 import { present } from "./helpers/matchers.ts";
 
 const RULE_NAME = /^(?:no|prefer|require|max)-[a-z]+(?:-[a-z]+)*$/u;
@@ -44,7 +46,7 @@ const DOCUMENTS = [
   ".claude/skills/simplify/SKILL.md",
 ];
 const PREFIXED = /(?<![\w./-])(?:ana|anti-slop|tree)\/[a-z][a-z0-9-]*[a-z0-9](?![\w/.-])/gu;
-const BACKTICKED = /`((?:no|prefer|require|max)-[a-z-]+)`/gu;
+const BACKTICKED = /`(?<part>(?:no|prefer|require|max)-[a-z-]+)`/gu;
 const FIXABLE = /fixable: "code"/u;
 const TOP: Readonly<Record<string, JsonValue>> = config.rules;
 const HEADER = "id\trule\tpath\tanswered\treason\texcerpt";
@@ -305,10 +307,24 @@ describe("the comment ratchet", () => {
     expect([
       isExemptComment({ value: "!/usr/bin/env bun", placement: "shebang", fileRole: "other" }),
       isExemptComment({ value: " SAFETY: validated", placement: "normal", fileRole: "other" }),
+      isExemptComment({
+        value: " SAFETY: orphan note",
+        placement: "normal",
+        fileRole: "other",
+        attachedSafety: false,
+      }),
       isExemptComment({ value: " oxlint-disable-next-line", placement: "normal", fileRole: "other" }),
       isExemptComment({ value: " no fix: ambiguous", placement: "normal", fileRole: "rule" }),
+      isExemptComment({ value: " mentions `SAFETY:` in prose", placement: "normal", fileRole: "other" }),
       isExemptComment({ value: " ordinary comment", placement: "normal", fileRole: "other" }),
-    ]).toStrictEqual([true, true, true, true, false]);
+    ]).toStrictEqual([true, true, false, true, true, false, false]);
+    expect([
+      isSubstantiveSafetyComment(" SAFETY: `KINDS.has(row.kind)` admitted it above."),
+      isSubstantiveSafetyComment(" SAFETY: as above."),
+      isSubstantiveSafetyComment(" SAFETY: safe"),
+      isSubstantiveSafetyComment(" SAFETY: foo_bar_baz"),
+      isSubstantiveSafetyComment(" SAFETY: see above"),
+    ]).toStrictEqual([true, false, false, false, false]);
   });
 });
 
@@ -325,13 +341,30 @@ describe("tree findings and CLI boundaries", () => {
       };
       put("src/schema.ts", 'export const TAGS = ["demo/v1", "demo/v2"] as const;\n');
       put("src/main.ts", 'import { TAGS } from "./schema.ts";\nexport const first = TAGS[0];\n');
-      put("docs/guide.md", "See `src/missing-file.ts` for details.\n");
-      put("README.md", "Entry is `src/main.ts`.\n");
+      put(
+        "docs/guide.md",
+        "See `src/missing-file.ts`, [broken](missing-doc.md), [escaped](../../escape.md), `` `[ignored](not-real.md)` ``, and arr[i](arg).\n````\n```\n[fenced](also-not-real.md)\n```\n````\n",
+      );
+      put("README.md", "Entry is `src/main.ts` and [guide](docs/guide.md).\n");
 
       const sites = treeSites(fixture);
       const kinds = new Set(sites.map((site) => site.kind));
       expect(kinds.has("no-superseded-schema-tag")).toBe(true);
       expect(kinds.has("no-stale-reference")).toBe(true);
+      expect(
+        sites.some((site) => site.kind === "no-stale-reference" && site.detail.includes("`missing-doc.md`")),
+      ).toBe(true);
+      expect(
+        sites.some((site) => site.kind === "no-stale-reference" && site.detail.includes("`../../escape.md`")),
+      ).toBe(true);
+      expect(
+        sites.some(
+          (site) =>
+            site.detail.includes("not-real.md") ||
+            site.detail.includes("also-not-real.md") ||
+            site.detail.includes("`arg`"),
+        ),
+      ).toBe(false);
       const schemaSite = present(sites.find((site) => site.kind === "no-superseded-schema-tag"));
       expect(schemaSite.id).toMatch(/^[0-9a-f]{12}$/u);
       expect(schemaSite.excerpt).toContain("demo/v1");

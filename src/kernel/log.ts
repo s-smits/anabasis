@@ -11,7 +11,8 @@ import {
   writeSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isFunction, type JsonObject, type JsonValue, isString } from "../meta/json-shape.ts";
+import { asRecord, isFunction, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { foldsEvent, taskStates } from "./task.ts";
 
 const EVENT_KINDS = [
@@ -210,7 +211,13 @@ export function eachEvent(
 
 export function read(path: string, without: KindFilter | null = null): LogEvent[] {
   const events: LogEvent[] = [];
-  eachEvent(path, (event) => events.push(event), without);
+  eachEvent(
+    path,
+    (event) => {
+      events.push(event);
+    },
+    without,
+  );
   return events;
 }
 

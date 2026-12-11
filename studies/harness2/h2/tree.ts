@@ -8,9 +8,10 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { isRecord, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, relative } from "#src/meta/path.ts";
-import { runSync, decodeOutput } from "#src/meta/subprocess.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { pyDumps, pyLen, pyLstrip, pyRepr, pySlice, pyStr, pyStrip, walkFiles } from "./py.ts";
 
 export type Tree = Map<string, string>;
@@ -137,7 +138,10 @@ export function autotrigger(tree: Tree): string[] {
   const fixed: string[] = [];
   for (const name of skillNames(tree)) {
     if (alwaysOn(tree).includes(name)) continue;
-    const found = frontmatter(tree.get(`.claude/skills/${name}/SKILL.md`), /^description:\s*(.+)$/mu)?.[1];
+    const found = frontmatter(
+      tree.get(`.claude/skills/${name}/SKILL.md`),
+      /^description:\s*(?<rest>.+)$/mu,
+    )?.[1];
     const desc = found === undefined ? `the ${name} workflow applies` : pyStrip(found).replace(/\.+$/u, "");
     const line = `- When ${desc}, use the \`${name}\` skill.\n`;
     const current = alwaysOn(tree);
@@ -224,7 +228,7 @@ function skillErrors(tree: Tree, body: string): string[] {
         `${file} needs a \`description:\` in its frontmatter, or the skill is dropped SILENTLY at load`,
       );
     }
-    const named = frontmatter(head, /^name:\s*(\S+)\s*$/mu)?.[1];
+    const named = frontmatter(head, /^name:\s*(?<part>\S+)\s*$/mu)?.[1];
     if (named !== undefined && named !== name) {
       errs.push(
         `${file} frontmatter \`name: ${named}\` OVERRIDES the directory name at load, so every trigger line naming \`${name}\` stops matching; drop the \`name:\` line or make it \`name: ${name}\``,

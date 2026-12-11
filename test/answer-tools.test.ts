@@ -6,8 +6,8 @@ import type { Contract } from "../src/kernel/contract.ts";
 import {
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -29,7 +29,8 @@ import { join } from "../src/meta/path.ts";
 import { hashJsonValue } from "../src/meta/stable-json.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
-import { type Desk, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
+import { openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
+import type { Desk } from "../src/tools/answer.ts";
 import { sandboxBase, solveDirs } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
@@ -409,7 +410,7 @@ describe("submit", () => {
         const spilled = await big.execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT);
         const out = spilled.output?.[0];
         const msg = out?.type === "text" ? out.text : "";
-        const match = /The full file is at ([^\s\]]+)\./u.exec(msg);
+        const match = /The full file is at (?<part>[^\s\]]+)\./u.exec(msg);
         expect(match?.[1]).toBeDefined();
         const readBack = await env.readTextFile(match?.[1] ?? "", BACKGROUND_CONTEXT);
         expect(readBack.ok && readBack.value.length === 60_000).toBe(true);

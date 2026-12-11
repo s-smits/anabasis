@@ -6,36 +6,31 @@
  * its comparison under one id, so a move is named by its start's place in the log (`Move.index`);
  * an id is taken where it names exactly one move.
  */
-import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { type DecidingFactor, decidedBy, testedSet } from "../../../../src/kernel/compare.ts";
+import { fixedIn, predicted, reported } from "../../../../src/campaign/comparison.ts";
+import type { Report } from "../../../../src/campaign/comparison.ts";
+import { decidedBy, testedSet } from "../../../../src/kernel/compare.ts";
+import type { DecidingFactor } from "../../../../src/kernel/compare.ts";
 import type { Ran } from "../../../../src/kernel/solves.ts";
 import { taskSets } from "../../../../src/kernel/task.ts";
 import { blockingOf } from "../../../../src/kernel/verify.ts";
-import { isNumber, isString } from "../../../../src/meta/json-shape.ts";
+import { asNumber, asString } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
-import {
-  isRejection,
-  type Move,
-  type MoveDetail,
-  type Outcome,
-  type Query,
-  type ScoredTask,
-  type Sensitivity,
-  type SolveDetail,
-  type SolveRow,
-  type Tier,
+import { isRejection } from "../models.ts";
+import type {
+  Move,
+  MoveDetail,
+  Outcome,
+  Query,
+  ScoredTask,
+  Sensitivity,
+  SolveDetail,
+  SolveRow,
+  Tier,
 } from "../models.ts";
-import { Unanswerable, type Reading } from "./context.ts";
-import {
-  type Log,
-  once,
-  practiceIn,
-  proposalsIn,
-  ranIn,
-  rulingWithheld,
-  solvedIn,
-  verdictsIn,
-} from "./folds.ts";
+import { Unanswerable } from "./context.ts";
+import type { Reading } from "./context.ts";
+import { once, practiceIn, proposalsIn, ranIn, rulingWithheld, solvedIn, verdictsIn } from "./folds.ts";
+import type { Log } from "./folds.ts";
 import { campaignAt } from "./logs.ts";
 import { barsIn, movesIn, outcomeOf, ownSolves, pairsIn, steppedOf } from "./moves.ts";
 import { examTier, rulingOf, sessionTrace, solveRow, solveTrace } from "./trace.ts";
@@ -227,9 +222,9 @@ export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetai
     solve: row,
     heldOut: then.held.includes(row.task),
     withheld: isRejection(row) ? withheld : null,
-    model: isString(solve.start.model) ? solve.start.model : null,
-    effort: isString(solve.start.effort) ? solve.start.effort : null,
-    load: isNumber(load) ? load : null,
+    model: asString(solve.start.model),
+    effort: asString(solve.start.effort),
+    load: asNumber(load),
     ...keyIfDefined("trace", exam || practised ? solveTrace(log, solve.id) : undefined),
     ...keyIfDefined("verdict", exam ? verdict : undefined),
     ...keyIfDefined("ruling", exam && withheld === null ? rulingOf(log, solve.id) : undefined),

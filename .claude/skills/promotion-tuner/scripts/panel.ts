@@ -1,11 +1,8 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
 import {
-  GAP_FLOOR,
   gainOver,
+  GAP_FLOOR,
   isSignificant,
-  type JudgeWeights,
-  type ObjectiveRule,
-  type Paired,
   pointsOf,
   signFlipP,
   UNMEASURED,
@@ -13,6 +10,7 @@ import {
   wholePoints,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
+import type { JudgeWeights, ObjectiveRule, Paired } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import type { Reported } from "#src/kernel/reports.ts";
 import { gitText } from "#src/meta/git.ts";
@@ -20,7 +18,8 @@ import { asRecord, isFunction, isNumber, isString } from "#src/meta/json-shape.t
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
-import { type Comparison, once, paired, recordOf, type Solve, swapped, type Task, timeOf } from "./record.ts";
+import { once, paired, recordOf, swapped, timeOf } from "./record.ts";
+import type { Comparison, Solve, Task } from "./record.ts";
 
 export const MEASURES = ["validity", "objective", "bill"] as const;
 export type Measure = (typeof MEASURES)[number];
@@ -222,9 +221,9 @@ interface Panel {
   readonly untied: number | null;
 }
 
-export const won = (diffs: readonly number[]) => diffs.filter((d) => d > 0).length;
-export const lost = (diffs: readonly number[]) => diffs.filter((d) => d < 0).length;
-export const formatTally = (diffs: readonly number[]) =>
+export const won = (diffs: readonly number[]): number => diffs.filter((d) => d > 0).length;
+export const lost = (diffs: readonly number[]): number => diffs.filter((d) => d < 0).length;
+export const formatTally = (diffs: readonly number[]): string =>
   `${String(won(diffs))}-${String(lost(diffs))}-${String(diffs.length - won(diffs) - lost(diffs))}`;
 
 function objectiveGain(knobs: Knobs, task: Task, one: number | null, other: number | null): number {
@@ -565,12 +564,15 @@ function splitLines(
     (p) => before.some((o) => o.pack === p) && since.some((o) => o.pack === p),
   );
   const pooled = candidates.filter(({ pack }) => shared.includes(pack));
-  const rate = (steps: ReadonlySet<Comparison>, side: readonly Comparison[]) =>
-    shared.reduce((all, p) => {
+  const rate = (steps: ReadonlySet<Comparison>, side: readonly Comparison[]) => {
+    let all = 0;
+    for (const p of shared) {
       const mine = side.filter((o) => o.pack === p);
       const weight = pooled.filter((o) => o.pack === p).length / Math.max(1, pooled.length);
-      return all + (mine.filter((o) => steps.has(o)).length / Math.max(1, mine.length)) * weight;
-    }, 0);
+      all += (mine.filter((o) => steps.has(o)).length / Math.max(1, mine.length)) * weight;
+    }
+    return all;
+  };
   const raw = (steps: ReadonlySet<Comparison>, side: readonly Comparison[]) =>
     share(side.filter((o) => steps.has(o)).length, side.length);
   return [

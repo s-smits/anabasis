@@ -23,7 +23,7 @@ import { draftCommand } from "../tools/eval/draft.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 
-const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;
+const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-rehearse-")));
 const AT = "2026-10-08T00:00:00.000Z";
 const line = (kind: string, data: JsonObject) => JSON.stringify({ at: AT, kind, data });

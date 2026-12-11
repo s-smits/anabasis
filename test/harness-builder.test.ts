@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { examine } from "../src/examiner/session.ts";
-import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, LOG_FILE, read } from "../src/kernel/log.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
 import { pendingSignals } from "../src/campaign/signal.ts";
 import {
   cpSync,
@@ -18,12 +19,14 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { flagsHelp, flagsOf, opened, type Seats } from "../tools/campaign/campaign-terms.ts";
+import { flagsHelp, flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
+import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { closeCommand } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { importCommand } from "../tools/campaign/import.ts";
@@ -32,14 +35,14 @@ import { wordCommand } from "../tools/campaign/signal.ts";
 import { harnessesOf } from "../tools/runs/registry.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
 import {
-  FORMAT,
-  type FixtureTask,
   fixtureTasks,
+  FORMAT,
   gradedOf,
   layOutPack,
   OPENED_FROM,
   scriptedModel,
 } from "./helpers/fixture-pack.ts";
+import type { FixtureTask } from "./helpers/fixture-pack.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
 
 const REPO = resolve(import.meta.dir, "..");

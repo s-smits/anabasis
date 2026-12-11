@@ -1,45 +1,27 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
-import { starterIn, needsStarterCheck } from "#src/campaign/climb.ts";
-import { type ScheduledAction, short } from "#src/campaign/move.ts";
-import {
-  affords,
-  flying,
-  inFlight,
-  type Opening,
-  openingOf,
-  planOf,
-  AGENT_ROLES,
-  type AgentConfig,
-  TERMS,
-} from "#src/campaign/opening.ts";
+import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
+import { short } from "#src/campaign/move.ts";
+import type { ScheduledAction } from "#src/campaign/move.ts";
+import { affords, AGENT_ROLES, flying, inFlight, openingOf, planOf, TERMS } from "#src/campaign/opening.ts";
+import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, sessionInterrupted, type Plan } from "#src/campaign/state.ts";
+import { ABLATION_AFTER, ablationPause, PAUSE, paused } from "#src/campaign/signal.ts";
+import type { ControlSignal } from "#src/campaign/signal.ts";
+import { comparisonsOf, crashedRun, sessionInterrupted } from "#src/campaign/state.ts";
+import type { Plan } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import {
-  append,
-  CALL_KINDS,
-  eachEvent,
-  eventsOf,
-  type LogEvent,
-  read,
-  TRACE_KINDS,
-} from "#src/kernel/log.ts";
-import {
-  type Cap,
-  evalHeadroom,
-  lastReports,
-  latestBuilt,
-  PATIENCE,
-  referenceOf,
-} from "#src/kernel/reports.ts";
+import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { evalHeadroom, lastReports, latestBuilt, PATIENCE, referenceOf } from "#src/kernel/reports.ts";
+import type { Cap } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { dirname } from "#src/meta/path.ts";
@@ -59,14 +41,13 @@ import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
   assertKnownReviewer,
-  type Campaign,
   capRead,
   COMPARISON_OPTIONS,
   knownReviewer,
-  type Seated,
   SESSION_OPTIONS,
   solved,
 } from "./round.ts";
+import type { Campaign, Seated } from "./round.ts";
 
 export interface Host {
   readonly load: () => number;
@@ -86,7 +67,7 @@ const LOOKS = 60;
 const PAUSE_POLL_MS = 5000;
 const NETWORK_WAITS_MS = [60_000, 300_000];
 const NETWORK =
-  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/;
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/u;
 const WAITED = "campaign.waited";
 const SCRIPTED_HOST: Host = { load: () => 0, cores: 1, waitMs: 1000 };
 
@@ -195,7 +176,7 @@ export async function waitPaused(
     readonly within?: (<T>(work: () => Promise<T>) => Promise<T>) | undefined;
   } = {},
 ): Promise<boolean> {
-  const { host = HOST, signal, within = (work) => work() } = options;
+  const { host = HOST, signal, within = <T>(work: () => Promise<T>) => work() } = options;
   const waitMs = Math.min(host.waitMs, PAUSE_POLL_MS);
   const clock = host.now ?? Date.now;
   const shouldWait = () => signal?.aborted !== true && isPaused(log, began, clock(), wallSeconds);
@@ -314,7 +295,7 @@ export const moved = (
   log: string,
   { move, code, why }: Pick<ScheduledAction, "move" | "code" | "why">,
   named: JsonObject = {},
-) => append(log, MOVED, { move, code, why, ...named });
+): LogEvent => append(log, MOVED, { move, code, why, ...named });
 
 export async function prepared(
   { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
@@ -407,6 +388,27 @@ function openingRecord(opening: Opening): JsonObject {
   };
 }
 
+function resolveBudget(
+  values: Values,
+  was: Opening | null,
+  seats: "paid" | "scripted",
+  heard: readonly ControlSignal[],
+): Cap | null {
+  const dollars = heard.at(-1)?.dollars ?? values.budget ?? was?.budget?.dollars;
+  if (
+    seats === "paid" &&
+    values.budget === undefined &&
+    (was?.budget === null || was?.budget === undefined)
+  ) {
+    throw new Error(
+      "name --budget, the dollars this campaign may bill in all: each move is held to what is left of it, and the campaign ends where less is left than one solve is held at",
+    );
+  }
+  return dollars === undefined
+    ? null
+    : capRead(String(dollars), values.reserve ?? String(was?.budget?.reserve ?? DEFAULTS.reserve));
+}
+
 export function opened(
   log: string,
   values: Values,
@@ -415,16 +417,7 @@ export function opened(
 ): Opening {
   const events = read(log, CALL_KINDS);
   const was = openingOf(events);
-  const dollars = heard.at(-1)?.dollars ?? values.budget ?? was?.budget?.dollars;
-  if (seats === "paid" && values.budget === undefined && was?.budget == null) {
-    throw new Error(
-      "name --budget, the dollars this campaign may bill in all: each move is held to what is left of it, and the campaign ends where less is left than one solve is held at",
-    );
-  }
-  const budget =
-    dollars === undefined
-      ? null
-      : capRead(String(dollars), values.reserve ?? String(was?.budget?.reserve ?? DEFAULTS.reserve));
+  const budget = resolveBudget(values, was, seats, heard);
   const prompt = resolvePrompt(values, was, log, events);
   const solver = seatOf(
     values.solver,
@@ -525,7 +518,7 @@ export function sharedOf({ plan, opening, values, seats }: Turn): {
 } {
   return {
     cap:
-      plan.left == null
+      plan.left === null
         ? undefined
         : { dollars: Number(plan.left.dollars.toFixed(2)), reserve: plan.left.reserve },
     reviewer: seats.unreviewed === true ? null : opening.seats.reviewer,

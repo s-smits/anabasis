@@ -2,14 +2,8 @@ import { existsSync, readdirSync, readFileSync } from "../../src/meta/filesystem
 import { gitMaybe } from "../../src/meta/git.ts";
 import { dirname, join } from "../../src/meta/path.ts";
 import { AUTHORED_ROOTS, corpus } from "../loc/source-policy.ts";
-import {
-  NOT_SLOP_LEDGER,
-  type Place,
-  readLedger,
-  siteExcerpt,
-  siteId,
-  TREE_RULE_PREFIX,
-} from "./not-slop-ledger.ts";
+import { NOT_SLOP_LEDGER, readLedger, siteExcerpt, siteId, TREE_RULE_PREFIX } from "./not-slop-ledger.ts";
+import type { Place } from "./not-slop-ledger.ts";
 import type { RuleExample } from "./rule-examples.ts";
 import { buildImportGraph, deadExports, isTestPath, parsedSources, unusedReexports } from "./tree-ast.ts";
 
@@ -42,7 +36,7 @@ export const TREE_FINDING_ARGUMENTS = {
   "no-test-only-module":
     "A production module that only tests import or name. Delete it with its tests, or import it where production needs it.",
   "no-stale-reference":
-    "A backticked repository path in Markdown or a TypeScript comment that names no file or directory, or an `ANA_*` setting documented in `.env*.example`, AGENTS.md, or a SKILL.md that no code or script reads. Point live docs at the current path or cite `<sha>:path` for history.",
+    "A backticked repository path or relative Markdown link in prose or a TypeScript comment that names no file or directory, or an `ANA_*` setting documented in `.env*.example`, AGENTS.md, or a skill doc under `.claude/skills/` that no code or script reads. Point live docs at the current path or cite `<sha>:path` for history.",
 } as const;
 
 export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly RuleExample[]>> = {
@@ -99,18 +93,9 @@ export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly Ru
 };
 
 const PARSABLE = /\.(?:ts|tsx|mts|mjs|js)$/u;
-const READER_ROOTS = [
-  "src",
-  "tools",
-  "vendor",
-  "starters",
-  "test",
-  "packages",
-  "scripts",
-  ".claude",
-  "studies",
-] as const;
+const READER_ROOTS = ["src", "tools", "vendor", "test", "packages", "scripts", ".claude", "studies"] as const;
 const READ_AS_SOURCE = [".ts", ".tsx", ".mts", ".mjs", ".js", ".py", ".json"];
+const DEAD_EXPORT_ROOTS = [...AUTHORED_ROOTS, ".claude/skills/main"] as const;
 const OWNED_ROOTS = [...AUTHORED_ROOTS, ".claude"];
 const UNREAD = ["vendor/pi-claude-bridge/"];
 const PROSE_ROOTS = [...READER_ROOTS, "docs", ".github", ".codex", ".config", ".harness"];
@@ -128,12 +113,18 @@ const ROOT_FILES = [
 ];
 const CODE_PATH = /\.(?:ts|tsx|mts|mjs|js|cjs)$/u;
 const DECLARATION_FILE = /\.d\.m?ts$/u;
-const SCHEMA_TAG = /["']([a-z][a-z0-9-]*)\/v(\d+)["']/gu;
-const RELATIVE = /["'](\.\.?\/[^"'\s]*)["']/gu;
+const SCHEMA_TAG = /["'](?<part>[a-z][a-z0-9-]*)\/v(?<num>\d+)["']/gu;
+const RELATIVE = /["'](?<part>\.\.?\/[^"'\s]*)["']/gu;
 const SPELLED_PATH = /[\w./-]*[\w-]\.(?:ts|tsx|mts|mjs|js|cjs)(?!\w)/gu;
 const REF_PATH =
-  /(?<![\w./#@:$-])((?:src|tools|test|packages|docs|vendor|studies|starters|\.claude)\/[\w./@+-]*)/gu;
-const SPAN = /`([^`\n]+)`/gu;
+  /(?<![\w./#@:$-])(?<part>(?:src|tools|test|packages|docs|vendor|studies|\.claude)\/[\w./@+-]*)/gu;
+const SPAN = /`(?<part>[^`\n]+)`/gu;
+const CODE_SPAN = /(?<part>`+)(?:(?!\1)[^`\n])*\1/gu;
+const MD_LINK = /\[[^\]]*\]\((?<part>[^)\s#?]+)(?:[?#][^)\s]*)?(?:\s+"[^"]*")?\)/gu;
+const EXTERNAL_URI = /^(?:[a-z][a-z0-9+.-]*:|#)/iu;
+const FILE_LIKE = /\/|\.[a-z0-9]{1,8}$/iu;
+const LINK_PLACEHOLDER = /[<*{[$…]/u;
+const FENCE = /^ {0,3}(?<kind>`{3,}|~{3,})(?<rest>.*)$/u;
 const PLACEHOLDER_AFTER = /^[<*{[$…]/u;
 const ONE_LETTER_STEM = /\/[A-Za-z]\.\w+$/u;
 const TRAILING = /[.,;:)]+$/u;
@@ -142,7 +133,7 @@ const COMMENT_LINE = /^\s*(?:\/\/|\/?\*)/u;
 const COMMENTED = /\.(?:ts|tsx|mts)$/u;
 const SETTING = /\bANA_[A-Z0-9_]*[A-Z0-9]\b/gu;
 const ENV_EXAMPLE = /^\.env(?:\.[\w-]+)*\.example$/u;
-const SETTING_DOCS = /^AGENTS\.md$|(?:^|\/)SKILL\.md$/u;
+const SETTING_DOCS = /^AGENTS\.md$|^\.claude\/skills\/.*\.md$/u;
 const READS_SETTINGS = /\.(?:ts|tsx|mts|mjs|js|cjs|sh|zsh|py|json|yml|yaml|toml)$|^\.githooks\//u;
 
 const fileName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
@@ -239,29 +230,85 @@ function present(root: string, document: string, path: string): boolean {
   }
 }
 
+interface Fence {
+  readonly ch: string;
+  readonly len: number;
+}
+
+function nextFence(
+  line: string,
+  current: Fence | null,
+): { readonly matched: boolean; readonly fence: Fence | null } {
+  const marker = FENCE.exec(line);
+  if (marker === null) return { matched: false, fence: current };
+  const [, ticks = "", rest = ""] = marker;
+  const ch = ticks[0] ?? "";
+  if (current === null) {
+    return ch === "`" && rest.includes("`")
+      ? { matched: false, fence: null }
+      : { matched: true, fence: { ch, len: ticks.length } };
+  }
+  return ch === current.ch && ticks.length >= current.len && rest.trim() === ""
+    ? { matched: true, fence: null }
+    : { matched: false, fence: current };
+}
+
 function staleReferences(texts: ReadonlyMap<string, string>, root = "."): TreeFinding[] {
-  const cited: { path: string; line: number; cited: string[] }[] = [];
+  const cited: {
+    path: string;
+    line: number;
+    cited: { readonly ignoreKey: string; readonly display: string }[];
+  }[] = [];
+  const at = (p: string) => (root === "." ? p : join(root, p));
   for (const [path, text] of texts) {
     const prose = path.endsWith(".md");
     if (STALE_UNREAD.some((rootDir) => path.startsWith(rootDir)) || !(prose || COMMENTED.test(path))) {
       continue;
     }
+    let fence: Fence | null = null;
     for (const [index, line] of text.split("\n").entries()) {
+      if (prose) {
+        const stepped = nextFence(line, fence);
+        fence = stepped.fence;
+        if (stepped.matched) continue;
+      }
       if (!prose && !COMMENT_LINE.test(line)) continue;
-      const gone = [...line.matchAll(SPAN)]
-        .flatMap(([, span = ""]) =>
-          [...span.matchAll(REF_PATH)].flatMap((match) => {
-            const one = (match[1] ?? "").replace(TRAILING, "");
-            const after = span.slice(match.index + match[0].length);
-            const skip = PLACEHOLDER_AFTER.test(after) || one.includes("...") || ONE_LETTER_STEM.test(one);
-            return skip ? [] : [one];
-          }),
-        )
-        .filter((one) => !present(root, path, one));
+      const linked =
+        prose && fence === null
+          ? [...line.replaceAll(CODE_SPAN, "").matchAll(MD_LINK)].flatMap(([, raw = ""]) => {
+              if (
+                raw === "" ||
+                raw.startsWith("/") ||
+                EXTERNAL_URI.test(raw) ||
+                LINK_PLACEHOLDER.test(raw) ||
+                !FILE_LIKE.test(raw)
+              ) {
+                return [];
+              }
+              const target = join(dirname(path), raw);
+              const rel = target.startsWith("./") ? target.slice(2) : target;
+              if (rel === ".." || rel.startsWith("../")) return [{ ignoreKey: raw, display: raw }];
+              return existsSync(at(rel)) ? [] : [{ ignoreKey: rel, display: raw }];
+            })
+          : [];
+      const gone = [
+        ...[...line.matchAll(SPAN)]
+          .flatMap(([, span = ""]) =>
+            [...span.matchAll(REF_PATH)].flatMap((match) => {
+              const one = (match[1] ?? "").replace(TRAILING, "");
+              const after = span.slice(match.index + match[0].length);
+              const skip = PLACEHOLDER_AFTER.test(after) || one.includes("...") || ONE_LETTER_STEM.test(one);
+              return skip ? [] : [one];
+            }),
+          )
+          .filter((one) => !present(root, path, one))
+          .map((one) => ({ ignoreKey: one, display: one })),
+        ...linked,
+      ];
       if (gone.length > 0) cited.push({ path, line: index + 1, cited: gone });
     }
   }
-  const unique = [...new Set(cited.flatMap((one) => one.cited))];
+  const unique = [...new Set(cited.flatMap((one) => one.cited.map((item) => item.ignoreKey)))];
   const skip =
     unique.length === 0
       ? new Set<string>()
@@ -278,7 +325,11 @@ function staleReferences(texts: ReadonlyMap<string, string>, root = "."): TreeFi
             .map((one) => one.replace(/\/$/u, "")),
         );
   const missing = cited.flatMap(({ path, line, cited: gone }): TreeFinding[] => {
-    const names = [...new Set(gone.filter((one) => !skip.has(one.replace(/\/$/u, ""))))];
+    const names = [
+      ...new Set(
+        gone.filter((one) => !skip.has(one.ignoreKey.replace(/\/$/u, ""))).map((one) => one.display),
+      ),
+    ];
     if (names.length === 0) return [];
     const detail = `${names.map((name) => `\`${name}\``).join(", ")} ${names.length === 1 ? "names" : "name"} nothing in this tree`;
     return [{ kind: "no-stale-reference", path, line, detail }];
@@ -329,7 +380,9 @@ export function treeSites(root = "."): TreeSite[] {
   );
   const parsedOwned = parsedSources(ownedFiles);
   const parsedAuthored = new Map(
-    [...parsedOwned].filter(([path]) => AUTHORED_ROOTS.some((ownedRoot) => path.startsWith(`${ownedRoot}/`))),
+    [...parsedOwned].filter(([path]) =>
+      DEAD_EXPORT_ROOTS.some((ownedRoot) => path.startsWith(`${ownedRoot}/`)),
+    ),
   );
   const extraFiles = new Map(
     [...parsable].filter(

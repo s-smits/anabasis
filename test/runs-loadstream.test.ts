@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Host } from "../tools/runs/host-config.ts";
 import type { Watched } from "../tools/runs/load.ts";
-import { type Detail, detailOf, lineOf } from "../tools/runs/loadstream.ts";
+import { detailOf, lineOf } from "../tools/runs/loadstream.ts";
+import type { Detail } from "../tools/runs/loadstream.ts";
 
 const block = [
   "cores 4",

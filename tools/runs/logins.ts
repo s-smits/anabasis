@@ -1,19 +1,23 @@
 import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
-import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
-import { type Bench, benchesOf, shellOn, shellPath } from "./host-config.ts";
-import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
+import { benchesOf, shellOn, shellPath } from "./host-config.ts";
+import type { Bench } from "./host-config.ts";
+import { ANTIGRAVITY, CODEX, countedAgainst, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
+import type { Live } from "./receipt.ts";
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
@@ -36,7 +40,7 @@ export type Env = Readonly<Record<string, string | undefined>>;
 type Closures = Readonly<Record<string, { readonly at: number; readonly until: number }>>;
 
 export const TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
-export const NUMBERED = new RegExp(`^${TOKEN}(\\d+)$`);
+export const NUMBERED = new RegExp(`^${TOKEN}(\\d+)$`, "u");
 const PLAIN = "";
 const BASE = "https://api.anthropic.com";
 const BETA = "oauth-2025-04-20";
@@ -171,8 +175,8 @@ export async function roomToStart(
 const windowOf = (value: JsonValue | undefined): Window => {
   const w = asRecord(value);
   return {
-    pct: isNumber(w?.utilization) ? w.utilization : null,
-    resetsAt: isString(w?.resets_at) ? w.resets_at : null,
+    pct: asNumber(w?.utilization),
+    resetsAt: asString(w?.resets_at),
   };
 };
 
@@ -186,7 +190,7 @@ function oauthNotes(body: JsonObject): string[] {
     const model = asRecord(asRecord(limit?.scope)?.model)?.display_name;
     if (isString(model) && isNumber(limit?.percent)) {
       const group = [limit.group, limit.kind].find(isString) ?? "";
-      notes.push(`${model} ${group} ${String(Math.round(limit.percent))}%`.replaceAll(/\s+/g, " "));
+      notes.push(`${model} ${group} ${String(Math.round(limit.percent))}%`.replaceAll(/\s+/gu, " "));
     }
   }
   const extra = asRecord(body.extra_usage);
@@ -216,7 +220,7 @@ async function viaOAuthUsage(token: string, agent: string): Promise<Read | { rea
     };
   }
   if (!res.ok) {
-    const code = /"error_code":"([^"]+)"/.exec(await res.text())?.[1];
+    const code = /"error_code":"(?<part>[^"]+)"/u.exec(await res.text())?.[1];
     return { error: `OAuth error: HTTP ${String(res.status)}${code === undefined ? "" : ` – ${code}`}` };
   }
   const body = asRecord(capturedJsonParse(await res.text())) ?? {};
@@ -257,7 +261,7 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
     const w: Window = {
       pct: used === null ? null : Number(used) * 100,
       resetsAt:
-        reset === null ? null : /^\d+$/.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset,
+        reset === null ? null : /^\d+$/u.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset,
     };
     return status === null ? w : { ...w, status };
   };
@@ -288,7 +292,7 @@ function planned(reading: Reading, env: Env): Reading {
 }
 
 export async function readLogins(wanted: readonly string[], env: Env): Promise<Reading[]> {
-  const version = zeroExitText(runSync(["claude", "--version"], { timeout: VERSION_MS }))?.split(/\s+/)[0];
+  const version = zeroExitText(runSync(["claude", "--version"], { timeout: VERSION_MS }))?.split(/\s+/u)[0];
   const agent = `claude-code/${textOr(version, "2.1.0")}`;
   return Promise.all(
     wanted.map(async (login): Promise<Reading> => {
@@ -387,7 +391,10 @@ export async function liveEverywhere(): Promise<{ live: Live[]; unasked: string[
   };
 }
 
-export function asGathered({ live, unasked }: { live: Live[]; unasked: string[] }, copies = archived()) {
+export function asGathered(
+  { live, unasked }: { live: Live[]; unasked: string[] },
+  copies = archived(),
+): { live: Live[]; unasked: string[] } {
   const gathered = unasked.map((host) => ({
     host,
     own: copies.filter((run) => run.archived === host && isCampaign(run)),
@@ -516,12 +523,13 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
   );
 }
 
-export const resetOf = (iso: string | null): number | null => {
+export function resetOf(iso: string | null): number | null {
   const at = iso === null ? Number.NaN : new Date(iso).getTime();
   return Number.isNaN(at) ? null : at;
-};
-export const windowOpen = (w: Window): boolean =>
-  (w.status ?? "allowed").startsWith("allowed") && (w.pct ?? 0) < 100;
+}
+export function windowOpen(w: Window): boolean {
+  return (w.status ?? "allowed").startsWith("allowed") && (w.pct ?? 0) < 100;
+}
 
 export function closedOf(reading: Reading): { until: number | null } | null {
   if ("error" in reading) return null;
@@ -531,13 +539,14 @@ export function closedOf(reading: Reading): { until: number | null } | null {
   return { until: resets.includes(null) ? null : Math.max(...resets.flatMap((at) => at ?? [])) };
 }
 
-export const listedBy = (
+export function listedBy(
   readings: readonly Reading[],
   { open, closed }: { readonly open: boolean; readonly closed: boolean },
-): readonly Reading[] =>
-  !open && !closed
+): readonly Reading[] {
+  return !open && !closed
     ? readings
     : readings.filter((r) => !("error" in r) && (closedOf(r) === null ? open : closed));
+}
 
 export function stateWords(
   reading: Reading,
@@ -551,21 +560,22 @@ export function stateWords(
   return ` · ${state}${allowed.includes(reading.login) ? "" : " · not in the pool"}`;
 }
 
-export const notClosed = (wanted: readonly string[], kept: Closures, now: number): string[] =>
-  wanted.filter((login) => {
+export function notClosed(wanted: readonly string[], kept: Closures, now: number): string[] {
+  return wanted.filter((login) => {
     const c = kept[login];
     return c === undefined || now - c.at >= CLOSED_CACHE_MS || c.until <= now;
   });
+}
 
 export function noted(kept: Closures, readings: readonly Reading[], now: number): Closures {
-  const next = { ...kept };
+  const next = new Map(Object.entries(kept));
   for (const r of readings) {
     if ("error" in r) continue;
     const until = closedOf(r)?.until ?? null;
-    if (until === null) delete next[r.login];
-    else next[r.login] = { at: now, until };
+    if (until === null) next.delete(r.login);
+    else next.set(r.login, { at: now, until });
   }
-  return Object.fromEntries(Object.entries(next).filter(([, { until }]) => until > now));
+  return Object.fromEntries([...next].filter(([, { until }]) => until > now));
 }
 
 const closuresFile = (): string => join(mainTree(runtimeProcess.cwd()), ".ana", "logins-closed.json");
@@ -588,12 +598,15 @@ export function closures(file = closuresFile()): Closures {
   }
 }
 
-export const noteReadings = (readings: readonly Reading[], now = Date.now(), file = closuresFile()): void =>
-  remember(file, capturedJsonStringify(noted(closures(file), readings, now)));
+export function noteReadings(readings: readonly Reading[], now = Date.now(), file = closuresFile()): void {
+  return remember(file, capturedJsonStringify(noted(closures(file), readings, now)));
+}
 
-export const spanOf = (mins: number): string =>
-  mins >= 1440
+export function spanOf(mins: number): string {
+  return mins >= 1440
     ? `${String(Math.floor(mins / 1440))}d${String(Math.floor((mins % 1440) / 60))}h`
     : `${String(Math.floor(mins / 60))}h${String(mins % 60).padStart(2, "0")}m`;
-export const clock = (at: number): string =>
-  new Date(at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+export function clock(at: number): string {
+  return new Date(at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}

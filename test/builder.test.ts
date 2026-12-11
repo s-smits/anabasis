@@ -5,30 +5,25 @@ import { afterAll, describe, expect, it } from "bun:test";
 import {
   createAssistantMessageEventStream,
   createModels,
-  type FauxResponseStep,
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
-import {
-  type BuildRequest,
-  build,
-  building,
-  layPractice,
-  openingFor,
-  type PracticeTask,
-  session,
-  writeOpening,
-} from "../src/builder/session.ts";
+import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
+import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
 import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
-import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
+import { PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
+import type { Bench } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
+import { recordCondition, settingId } from "../src/kernel/condition.ts";
+import type { Condition } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, type EventKind, read } from "../src/kernel/log.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { EventKind } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { latestBuilt } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
@@ -48,7 +43,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isFunction, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isFunction, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { keysIf } from "../src/meta/optional-key.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -74,7 +70,7 @@ const READ_FILE = "read";
 const WRITE_FILE = "write";
 const GUIDE_PATH = "harness/agent/BUILT_AGENTS.md";
 
-const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;
+const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CHECK = "check-canary-51c2";
 const REASON = "reason-canary-9d07";
 const SETUP_CLAIM = "claim-setup-3e8";
@@ -108,7 +104,7 @@ afterAll(() => {
   for (const dir of scratches) rmSync(dir, { recursive: true, force: true });
 });
 
-const clockless = (context: string) => context.replaceAll(/\d+:\d\d of 10:00 used/g, "0:00 of 10:00 used");
+const clockless = (context: string) => context.replaceAll(/\d+:\d\d of 10:00 used/gu, "0:00 of 10:00 used");
 
 /** A scratch with the fixture harness as the parent, and a log in which v1 and v2 are released and
  *  v0 and v3 are held out. `endings` are what the practice solves end in, in order.
@@ -141,7 +137,7 @@ async function setup(
   }
   add("task.state", { version: "v1", state: "released" });
   add("task.state", { version: "v2", state: "released" });
-  const digest = (await openHarness(parent)).digest;
+  const { digest } = await openHarness(parent);
   const condition = (task: string, harness: string): Condition => ({
     contract: "c1",
     harness,
@@ -693,7 +689,11 @@ describe.concurrent("a Builder session", () => {
         practise: async (task, _dir, harness) => {
           runId += 1;
           const id = `s-run-${String(runId)}`;
-          const score = harness === s.digest ? 0.73 : (candScores[candIndex++] ?? 0.7);
+          let score = 0.73;
+          if (harness !== s.digest) {
+            score = candScores[candIndex] ?? 0.7;
+            candIndex += 1;
+          }
           addSolve(id, task.version, task.task.taskId, harness, score);
           return { solve: id, ending: { outcome: "pass" as const } };
         },
@@ -720,7 +720,7 @@ describe.concurrent("a Builder session", () => {
       "Paired vs reference across 2 repeated tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
     );
     expect(underRefPractice).toContain("Harness/ as last practised vs reference: ahead.");
-    expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/);
+    expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/u);
   });
 
   it("re-arms finish notices when harness/ changes to a new digest and opens read_trace on a disputed practice task removed from bench.tasks", async () => {
@@ -1206,7 +1206,9 @@ describe.concurrent("a Builder session", () => {
       objective: { quantity, direction: "lower", measure: 30 },
     });
     await session(s.request, s, s.walled);
-    const results = [...(s.sent[3] ?? "").matchAll(/"toolName":"practice","content":(.*?),"details"/g)];
+    const results = [
+      ...(s.sent[3] ?? "").matchAll(/"toolName":"practice","content":(?<rest>.*?),"details"/gu),
+    ];
     const last = results.at(-1)?.[1] ?? "";
     expect(last).toContain(
       "Under the reference harness, which is also the harness you started from: 1 of 2, the objective against the author's answer: level.",
@@ -1297,12 +1299,14 @@ describe.concurrent("a Builder session", () => {
         ...withAuthor.request,
         practise: async (task, dir, digest, kill) => {
           const ran = await withAuthor.request.practise(task, dir, digest, kill);
+          const callIndex = authorCalls;
+          authorCalls += 1;
           append(withAuthor.request.log, "verdict", {
             solve: ran.solve,
             task: task.task.taskId,
             kind: "pass",
-            objective: authorCalls === 0 ? 0.82 : 0.856,
-            scores: authorCalls++ === 0 ? refScores : scoresByTask,
+            objective: callIndex === 0 ? 0.82 : 0.856,
+            scores: callIndex === 0 ? refScores : scoresByTask,
           });
           return ran;
         },
@@ -1329,14 +1333,14 @@ describe.concurrent("a Builder session", () => {
         ...noAuthor.request,
         practise: async (task, dir, digest, kill) => {
           const ran = await noAuthor.request.practise(task, dir, digest, kill);
+          const callIndex = noAuthorCalls;
+          noAuthorCalls += 1;
           append(noAuthor.request.log, "verdict", {
             solve: ran.solve,
             task: task.task.taskId,
             kind: "pass",
             objective: 0.65,
-            ...(noAuthorCalls++ === 0
-              ? {}
-              : { scores: { accuracy: 0.995, coverage: 0.94, diagnostics: 0.35 } }),
+            ...(callIndex === 0 ? {} : { scores: { accuracy: 0.995, coverage: 0.94, diagnostics: 0.35 } }),
           });
           return ran;
         },
@@ -1427,7 +1431,9 @@ describe.concurrent("a Builder session", () => {
         });
       }
       await session(s.request, s, s.walled);
-      return clockless(/"toolName":"practice","content":(.*?),"details"/.exec(s.sent[2] ?? "")?.[1] ?? "");
+      return clockless(
+        /"toolName":"practice","content":(?<rest>.*?),"details"/u.exec(s.sent[2] ?? "")?.[1] ?? "",
+      );
     };
     expect(await told([["v1", 12]])).toContain(
       "Measured the objective (cost) against the author's answer on record: 50 to 90% worse.",
@@ -2099,8 +2105,8 @@ describe.concurrent("what crosses to the Builder", () => {
       [...s.sent, ...files.toSorted()]
         .join("\n")
         .replaceAll(s.scratch, "<scratch>")
-        .replaceAll(/"(timestamp|durationMs)":\d+/g, '"$1":0')
-        .replaceAll(/(faux|tool):\d+:\w+/g, "$1"),
+        .replaceAll(/"(?<kind>timestamp|durationMs)":\d+/gu, '"$1":0')
+        .replaceAll(/(?<kind>faux|tool):\d+:\w+/gu, "$1"),
     );
   }
 

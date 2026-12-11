@@ -1,20 +1,25 @@
 import { withReplacedField } from "#src/audit/probe.ts";
 import { openingOf } from "#src/campaign/opening.ts";
-import { type Draft, DRAFT_NOTES_HEADING, draftFaults, draftOf } from "#src/examiner/draft.ts";
+import { DRAFT_NOTES_HEADING, draftFaults, draftOf } from "#src/examiner/draft.ts";
+import type { Draft } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import type { AnswerFile } from "#src/kernel/answer-files.ts";
 import { answerFormatFault, objectiveLine } from "#src/kernel/contract.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { practiceRan, verdictsOf } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
-import { openVerifier, spelled, type Task } from "#src/kernel/verify.ts";
+import { openVerifier, spelled } from "#src/kernel/verify.ts";
+import type { Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { resolveJsonPath } from "#src/meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -35,7 +40,7 @@ const quoted = (w: string) => `'${w.replaceAll("'", String.raw`'\''`)}'`;
 
 function promptOf(events: readonly LogEvent[]): string | null {
   const p = openingOf(events)?.prompt ?? eventsOf(events, "draft.started")[0]?.event.data.prompt;
-  return isString(p) ? p : null;
+  return asString(p);
 }
 
 function standingRow(draft: Draft, session: string): string {

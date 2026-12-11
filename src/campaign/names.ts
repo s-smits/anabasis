@@ -31,7 +31,12 @@ export function namesOf(events: readonly LogEvent[]): ReadonlyMap<string, string
       const digest = data[field];
       if (!isString(digest) || !DIGEST.test(digest) || names.has(digest)) continue;
       const starts = field === "starter" || (kind === "build.started" && field === "parent");
-      names.set(digest, starts ? "A" : letters(next++));
+      if (starts) {
+        names.set(digest, "A");
+      } else {
+        names.set(digest, letters(next));
+        next += 1;
+      }
     }
   }
   return names;

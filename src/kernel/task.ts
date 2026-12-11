@@ -1,7 +1,8 @@
 import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, type JsonObject, type JsonValue, isString } from "../meta/json-shape.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -14,8 +15,8 @@ import {
   checkProgramFiles,
   checkProgramVersion,
   readBrief,
-  type Task,
 } from "./verify.ts";
+import type { Task } from "./verify.ts";
 
 export interface TaskPackage extends Task {
   readonly ruleIds: readonly string[];
@@ -282,7 +283,7 @@ export function taskSets(events: readonly LogEvent[], upTo = events.length - 1):
 }
 
 function step(tasks: Map<string, Folded>, { at, kind, data }: LogEvent): void {
-  const version = data.version;
+  const { version } = data;
   if (!isString(version)) throw new Error(`${at}: ${kind} names no task version`);
   const task = tasks.get(version);
   if (kind === "task.proposed") {

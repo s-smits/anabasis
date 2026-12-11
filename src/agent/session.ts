@@ -1,4 +1,5 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
@@ -14,12 +15,14 @@ import {
   ProviderDoc,
   section,
   ToolTask,
-  type ToolHookCall,
-  type ToolExecutionResult,
-  type ToolRegistration,
-  type HookApi,
-  type CommitPublication,
-  type UsageState,
+} from "@earendil-works/pi-durable";
+import type {
+  CommitPublication,
+  HookApi,
+  ToolExecutionResult,
+  ToolHookCall,
+  ToolRegistration,
+  UsageState,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { servedByAntigravity } from "./backends/antigravity-auth.ts";
@@ -28,11 +31,14 @@ import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow } from "./backends/claud
 import { retryPolicy } from "./backends/models.ts";
 import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
 import { append } from "../kernel/log.ts";
-import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
-import { sessionIdField, traceKind, type TraceRole } from "../kernel/trace.ts";
+import { durableSpend, sessionMeter } from "../kernel/meter.ts";
+import type { Spent } from "../kernel/meter.ts";
+import { sessionIdField, traceKind } from "../kernel/trace.ts";
+import type { TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { Cancellation } from "../kernel/solve.ts";
-import { isString, type JsonObject } from "../meta/json-shape.ts";
+import { isString } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hostScratch } from "../sandbox/policy.ts";
@@ -407,7 +413,7 @@ function sessionHooks(
           }
         },
         onYield: async (_message, _api, context) => {
-          if (over()) return undefined;
+          if (over()) return;
           try {
             const nextPrompt = await spec.next?.();
             return nextPrompt === undefined || nextPrompt === null
@@ -416,7 +422,6 @@ function sessionHooks(
           } catch (error) {
             frame.fail(error);
             await fence(context);
-            return undefined;
           }
         },
       }),
@@ -431,7 +436,6 @@ function toolHooks(spec: AgentSpec, sink: ReturnType<typeof traceSink> | undefin
     recorded.add(call.id);
     sink?.afterTool(call, result);
     spec.onTool?.("end", call.id, call.name);
-    return undefined;
   };
   return {
     reset: () => recorded.clear(),
@@ -440,10 +444,11 @@ function toolHooks(spec: AgentSpec, sink: ReturnType<typeof traceSink> | undefin
         sink?.beforeTool(call);
         spec.onTool?.("start", call.id, call.name);
       },
-      afterTool: (call, result) =>
-        result.diagnostics?.some(({ code }) => code !== undefined && HARNESS_WRITTEN.has(code)) === true
-          ? undefined
-          : ended(call, result),
+      afterTool: (call, result) => {
+        if (result.diagnostics?.some(({ code }) => code !== undefined && HARNESS_WRITTEN.has(code)) === true)
+          return;
+        ended(call, result);
+      },
     }),
     committed: ({ changes }: CommitPublication) => {
       for (const change of changes) {

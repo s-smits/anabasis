@@ -17,12 +17,12 @@ import {
   cleanErrorText,
   cleanTaskInput,
   dot,
-  type Embed,
   ensureSidecar,
   folderOf,
   medoidClusters,
   semanticLines,
 } from "../tools/wri/semantics.ts";
+import type { Embed } from "../tools/wri/semantics.ts";
 
 const folders: string[] = [];
 afterAll(() => {

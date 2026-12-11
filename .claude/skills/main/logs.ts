@@ -3,7 +3,8 @@ import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from 
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { CAMPAIGNS, campaignsIn, type Run } from "#tools/runs/registry.ts";
+import { CAMPAIGNS, campaignsIn } from "#tools/runs/registry.ts";
+import type { Run } from "#tools/runs/registry.ts";
 import { logAcross, readableAcross } from "#tools/runs/snapshots.ts";
 
 export type Found = Pick<Run, "name" | "path" | "archived">;
@@ -31,7 +32,7 @@ const LEFT_OUT = ["sim-", "rh-", "test-"] as const;
 export function lastAt(path: string): string {
   const fd = openSync(path, "r");
   try {
-    const size = fstatSync(fd).size;
+    const { size } = fstatSync(fd);
     if (size === 0) return "";
     for (let window = TAIL; ; window *= 2) {
       const len = Math.min(size, window);

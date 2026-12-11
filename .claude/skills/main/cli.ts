@@ -113,7 +113,7 @@ function commandArgs(spec: CommandSpec, parsed: Parsed, die: ExitWith): CommandA
       kindOf(name, "int");
       const raw = text(name);
       if (raw === undefined) return null;
-      if (!/^-?\d+$/.test(raw)) die(`--${name} must be an integer, got ${capturedJsonStringify(raw)}`);
+      if (!/^-?\d+$/u.test(raw)) die(`--${name} must be an integer, got ${capturedJsonStringify(raw)}`);
       return Number(raw);
     },
     number: (name) => {

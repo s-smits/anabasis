@@ -1,5 +1,6 @@
 import { campaignName } from "#skills/main/logs.ts";
-import { loadRuns, type Run as SummaryRun } from "#skills/main/runs.ts";
+import { loadRuns } from "#skills/main/runs.ts";
+import type { Run as SummaryRun } from "#skills/main/runs.ts";
 import { LOG_FILE } from "#src/kernel/log.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
@@ -9,7 +10,8 @@ import { plural } from "#src/meta/text.ts";
 import { receipts } from "#tools/runs/receipt.ts";
 import { archiveOf, domainOf } from "#tools/runs/registry.ts";
 import { ledgerFiles, OUTSIDE, rowsOf } from "./findings.ts";
-import { type SynthesisRef, synthesesByCampaign } from "./index.ts";
+import { synthesesByCampaign } from "./index.ts";
+import type { SynthesisRef } from "./index.ts";
 
 export interface Semver {
   readonly major: number;
@@ -111,8 +113,8 @@ interface ReleaseRef {
   readonly label: string;
 }
 
-const SEMVER_TAG = /\bv(\d+)\.(\d+)\.(\d+)(?:\.\d+)?\b/u;
-const DESCRIBED = /^(v\d[^-]*)-(\d+)-g[0-9a-f]+$/u;
+const SEMVER_TAG = /\bv(?<num>\d+)\.(?<num2>\d+)\.(?<num3>\d+)(?:\.\d+)?\b/u;
+const DESCRIBED = /^(?<part>v\d[^-]*)-(?<num>\d+)-g[0-9a-f]+$/u;
 const RELEASE_TAGS = ["--match", "v[0-9]*", "--exclude", "v*-*", "--exclude", "v*.*.*.*"];
 const TIERS: readonly (readonly [number, AttentionTier])[] = [
   [1, "direct"],

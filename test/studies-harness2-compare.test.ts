@@ -23,7 +23,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
-import { isRecord, isString, type JsonValue } from "../src/meta/json-shape.ts";
+import { isRecord, isString } from "../src/meta/json-shape.ts";
+import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";

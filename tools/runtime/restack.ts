@@ -5,7 +5,8 @@ import { join } from "../../src/meta/path.ts";
 import { errorMessage } from "../../src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
 import { git, short } from "./gate.ts";
-import { gh, openPulls, type Pull } from "./pulls.ts";
+import { gh, openPulls } from "./pulls.ts";
+import type { Pull } from "./pulls.ts";
 
 export type FormerHead = (parent: Pull, child: string) => string | null;
 export class Unreplayable extends Error {}
@@ -39,7 +40,7 @@ function replayed(root: string, pull: Pull, from: string, onto: string): string 
   } catch (cause) {
     said = errorMessage(cause);
   }
-  const to = /^update \S+ ([0-9a-f]{40})/mu.exec(said)?.[1];
+  const to = /^update \S+ (?<part>[0-9a-f]{40})/mu.exec(said)?.[1];
   const how = `\`git rebase --onto ${short(onto)} ${short(from)} ${pull.headRefName}\``;
   if (to === undefined) {
     throw new Unreplayable(

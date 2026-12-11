@@ -1,12 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  type AssistantMessage,
-  createModels,
-  fauxAssistantMessage,
-  type FauxResponseStep,
-  fauxProvider,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { AssistantMessage, FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { read } from "../src/kernel/log.ts";
 import { billOf, freezePrices, ledgerOf } from "../src/kernel/meter.ts";
@@ -16,7 +10,8 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { existsSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type AgentSpec, runAgent } from "../src/agent/session.ts";
+import { runAgent } from "../src/agent/session.ts";
+import type { AgentSpec } from "../src/agent/session.ts";
 import { text, tool } from "../src/tools/answer.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "ana-seat-"));

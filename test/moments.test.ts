@@ -7,7 +7,8 @@ import { capturedExecPath } from "../src/meta/process.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";
 
-import { momentsOf, type ToolInput } from "../tools/runtime/moments.ts";
+import { momentsOf } from "../tools/runtime/moments.ts";
+import type { ToolInput } from "../tools/runtime/moments.ts";
 import { spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 
 const script = join(import.meta.dir, "..", "tools", "runtime", "moments.ts");

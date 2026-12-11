@@ -1,15 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import {
-  codeObjective,
-  type Contract,
-  CRITERION,
-  hasJudge,
-  type Objective,
-  objectiveLine,
-  rubricFaults,
-  type RubricItem,
-} from "../src/kernel/contract.ts";
+import { codeObjective, CRITERION, hasJudge, objectiveLine, rubricFaults } from "../src/kernel/contract.ts";
+import type { Contract, Objective, RubricItem } from "../src/kernel/contract.ts";
 import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
@@ -18,10 +10,10 @@ import {
   JUDGE_STEP,
   judgeIn,
   needsTieBreak,
-  type Paired,
   pointsOf,
   TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
+import type { Paired } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -93,7 +85,7 @@ describe("the unified rubric", () => {
       const item = { id: "j", weight: 1, kind: "judge", criterion } as RubricItem;
       expect(rubricFaults(unit([item])).length === 0).toBe(sound);
     }
-    // SAFETY: as above.
+    // SAFETY: tests invalid draft JSON where `kind` is an unknown string outside the RubricItem union.
     const odd = ["vote"].map((kind) => ({ id: "j", weight: 1, kind }) as RubricItem);
     expect(rubricFaults(unit(odd))).toEqual(["objective.items.j is of kind code or judge"]);
   });

@@ -1,4 +1,4 @@
-import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOLS_SPEC_FILE, TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
+import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "../meta/bundle-layout.ts";
 import { sha256, sha256OfFile } from "../meta/digest.ts";
 import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -114,7 +114,7 @@ function entryContent({ path, full, stat }: ReturnType<typeof statEntries>[numbe
   };
 }
 
-export function treeContent(dir: string) {
+export function treeContent(dir: string): { path: string; mode: number; content: string | null }[] {
   return statEntries(dir).map(entryContent);
 }
 

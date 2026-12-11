@@ -9,8 +9,10 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import type { JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
-import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
-import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
+import { ANSWER_FILE, ANSWER_FORMAT_FILE } from "../tools/answer.ts";
+import type { PublicResource } from "../tools/answer.ts";
+import { INSTALLER_NOTE, reserveSeconds } from "../tools/command.ts";
+import type { NetworkReach } from "../tools/command.ts";
 import type { HarnessDoc } from "../harness/programs.ts";
 
 export interface PublicTask {
@@ -173,7 +175,8 @@ export function seedHome(
   writeFileSync(join(home, ANSWER_FORMAT_FILE), `${capturedJsonStringify(answerFormat, null, 2)}\n`, "utf8");
   const used = new Set<string>();
   for (const resource of resources) {
-    const base = resource.name.replaceAll(/[^A-Za-z0-9._-]+/g, "-").replaceAll(/^-+|-+$/g, "") || "resource";
+    const base =
+      resource.name.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").replaceAll(/^-+|-+$/gu, "") || "resource";
     let name = base;
     for (let n = 2; used.has(name); n++) name = `${base}-${String(n)}`;
     used.add(name);

@@ -9,7 +9,8 @@
  * at once, beside the list rather than after it.
  */
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { type CampaignReading, TOKEN_PARAMETER } from "./models.ts";
+import { TOKEN_PARAMETER } from "./models.ts";
+import type { CampaignReading } from "./models.ts";
 import { keysIf } from "../../../src/meta/optional-key.ts";
 
 export type Pane = "campaign" | "moves" | "tasks" | "log";
@@ -104,8 +105,8 @@ const listeners = new Set<() => void>();
  *  the kept value. Closed storage keeps nothing. */
 export function kept(key: string, value: string | null): string | null {
   try {
-    if (value === null) return window.localStorage.getItem(key);
-    window.localStorage.setItem(key, value);
+    if (value === null) return globalThis.localStorage.getItem(key);
+    globalThis.localStorage.setItem(key, value);
   } catch {
     // A page rendered without a window, or a browser that keeps no storage, reads the URL alone.
   }
@@ -115,10 +116,14 @@ export function kept(key: string, value: string | null): string | null {
 /** `useState` that a reload keeps, in this tab's session storage under `key` and the campaign and
  *  pane named as the component mounted, so another pane or campaign starts afresh; `"every-view"`
  *  keeps one value for every view. */
-export function useKept<T>(key: string, initial: T, scope: "view" | "every-view" = "view") {
+export function useKept<T>(
+  key: string,
+  initial: T,
+  scope: "view" | "every-view" = "view",
+): readonly [T, React.Dispatch<React.SetStateAction<T>>] {
   const [stored] = useState(() => {
     try {
-      const query = new URLSearchParams(window.location.search);
+      const query = new URLSearchParams(globalThis.location.search);
       for (const each of OVER_VIEW) query.delete(each);
       return `ana.view.${scope === "every-view" ? "" : query.toString()}.${key}`;
     } catch {
@@ -127,7 +132,7 @@ export function useKept<T>(key: string, initial: T, scope: "view" | "every-view"
   });
   const [value, setValue] = useState<T>(() => {
     try {
-      const held = stored === null ? null : window.sessionStorage.getItem(stored);
+      const held = stored === null ? null : globalThis.sessionStorage.getItem(stored);
       // SAFETY: only this hook writes under `stored`, from a value of the same `T`.
       return held === null ? initial : (JSON.parse(held) as T);
     } catch {
@@ -135,7 +140,7 @@ export function useKept<T>(key: string, initial: T, scope: "view" | "every-view"
     }
   });
   try {
-    if (stored !== null) window.sessionStorage.setItem(stored, JSON.stringify(value));
+    if (stored !== null) globalThis.sessionStorage.setItem(stored, JSON.stringify(value));
   } catch {
     // Closed or full storage keeps nothing, and the view still works.
   }
@@ -203,26 +208,26 @@ export function changedRoute(route: Route, change: RouteChange): Route {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  window.addEventListener("popstate", listener);
+  globalThis.addEventListener("popstate", listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("popstate", listener);
+    globalThis.removeEventListener("popstate", listener);
   };
 }
 
 function navigate(change: RouteChange, entry: "push" | "replace"): void {
-  const next = searchOf(changedRoute(routeOf(window.location.search), change));
-  if (next === window.location.search) return;
-  const url = `${window.location.pathname}${next}${window.location.hash}`;
-  if (entry === "push") window.history.pushState(null, "", url);
-  else window.history.replaceState(null, "", url);
+  const next = searchOf(changedRoute(routeOf(globalThis.location.search), change));
+  if (next === globalThis.location.search) return;
+  const url = `${globalThis.location.pathname}${next}${globalThis.location.hash}`;
+  if (entry === "push") globalThis.history.pushState(null, "", url);
+  else globalThis.history.replaceState(null, "", url);
   for (const listener of listeners) listener();
 }
 
 export function useRoute(): Navigation {
   const search = useSyncExternalStore(
     subscribe,
-    () => window.location.search,
+    () => globalThis.location.search,
     () => "",
   );
   const route = useMemo(() => routeOf(search), [search]);

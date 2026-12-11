@@ -110,7 +110,7 @@ const SCRIPT = /\.(?:[cm]?[jt]sx?|py|pl|rb|sh|bash|zsh|php|lua|r)$/iu;
 const DIR_FLAGS = new Set(["-C", "--cwd", "--directory", "--chdir", "--work-tree", "--git-dir"]);
 const CODE_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-E"]);
 const ESCAPED = new Set(['"', "\\", "$", "`", "\n"]);
-const SED_ACTS = /(?:^|[^A-Za-z0-9])[gpiIMm0-9]*[wWe](?:\s+|$)([^;\n}]*)/gu;
+const SED_ACTS = /(?:^|[^A-Za-z0-9])[gpiIMm0-9]*[wWe](?:\s+|$)(?<part>[^;\n}]*)/gu;
 const INSTEAD = new Map([
   [
     "a command run inside a campaign",
@@ -196,7 +196,7 @@ function commandsOf(line: string): string[][] {
       continue;
     }
     kept.push(row);
-    body = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/u.exec(row)?.[2] ?? null;
+    body = /(?<!<)<<(?!<)-?\s*(?<part>['"]?)(?<part2>[A-Za-z_]\w*)\1/u.exec(row)?.[2] ?? null;
   }
   const text = kept.join("\n");
   const [commands, inner]: [string[][], string[][]] = [[[]], []];
@@ -382,7 +382,7 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
     ...words.flatMap((w, i) =>
       DIR_FLAGS.has(words[i - 1] ?? "")
         ? [w]
-        : /^--(?:cwd|directory|chdir|work-tree|git-dir)=(.*)$/u.exec(w)?.[1] === undefined
+        : /^--(?:cwd|directory|chdir|work-tree|git-dir)=(?<rest>.*)$/u.exec(w)?.[1] === undefined
           ? w.startsWith("-C/")
             ? [w.slice(2)]
             : []
@@ -457,7 +457,10 @@ function refusalOfLine(line: string, start: string): string | null {
   let cwd = start;
   for (const raw of commandsOf(line)) {
     const words = raw.map((w) =>
-      w.replaceAll(/\$\{?(\w+)\}?/gu, (whole, k: string) => known.get(k) ?? runtimeProcess.env[k] ?? whole),
+      w.replaceAll(
+        /\$\{?(?<word>\w+)\}?/gu,
+        (whole, k: string) => known.get(k) ?? runtimeProcess.env[k] ?? whole,
+      ),
     );
     if (words.some((w) => ENV_FILE.test(w))) {
       return "an env file";
@@ -465,7 +468,7 @@ function refusalOfLine(line: string, start: string): string | null {
     const assigns = words.length === 1 || (words.length === 2 && words[0] === "export");
     if (assigns) {
       for (const w of words) {
-        const [, k, v] = /^(\w+)=(.*)$/u.exec(w) ?? [];
+        const [, k, v] = /^(?<k>\w+)=(?<v>.*)$/u.exec(w) ?? [];
         if (k !== undefined && v !== undefined) {
           known.set(k, v);
         }
@@ -478,7 +481,8 @@ function refusalOfLine(line: string, start: string): string | null {
     if (why !== null) {
       return why;
     }
-    named.push(...words.filter((w) => CAMPAIGN_PATH.test(`${pathOf(w, cwd)}/`)));
+    const currentCwd = cwd;
+    named.push(...words.filter((w) => CAMPAIGN_PATH.test(`${pathOf(w, currentCwd)}/`)));
     if (words[0] === "cd" || words[0] === "pushd") {
       cwd = pathOf(words[1] ?? "~", cwd);
     }

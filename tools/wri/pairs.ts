@@ -6,7 +6,6 @@ import {
   gainOver,
   GAP_FLOOR,
   isSignificant,
-  type Paired,
   pointsOf,
   scoresIn,
   spreadApart,
@@ -15,18 +14,17 @@ import {
   wholePoints,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
+import type { Paired } from "#src/kernel/compare.ts";
 import { familiesOf, OPENING, proposalsOf } from "#src/kernel/history.ts";
-import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import {
-  lastReports,
-  pairsReported,
-  poolOf,
-  type Reported,
-  startedComparisons,
-} from "#src/kernel/reports.ts";
-import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { lastReports, pairsReported, poolOf, startedComparisons } from "#src/kernel/reports.ts";
+import type { Reported } from "#src/kernel/reports.ts";
+import { ended, passed, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import type { Judged, Ran } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { median } from "#src/meta/tally.ts";
@@ -229,7 +227,7 @@ function judgeBiasIndex(events: readonly LogEvent[]) {
     isNumber(d.judge) && isNumber(d.holistic) && isString(d.solve) && isString(d.old)
       ? [
           {
-            comparison: isString(d.comparison) ? d.comparison : null,
+            comparison: asString(d.comparison),
             solve: d.solve,
             old: d.old,
             score: (d.judge + d.holistic) / 2,
@@ -434,7 +432,7 @@ function comparisonRows(
       said(old),
       said(fresh),
       ...Array.from({ length: 9 }, () => NONE),
-      billedOf(solves.map(({ end }) => (isNumber(end.billed) ? end.billed : null))),
+      billedOf(solves.map(({ end }) => asNumber(end.billed))),
       NONE,
     ].join("\t");
   };

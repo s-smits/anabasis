@@ -1,14 +1,14 @@
 import { openingOf } from "#src/campaign/opening.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
 import {
-  isAuthoredInstrument,
-  JUDGE,
   authoredFaults,
-  type Checker,
   doNothingFaults,
   frozenChecker,
+  isAuthoredInstrument,
+  JUDGE,
   readChecker,
 } from "#src/kernel/acceptance.ts";
+import type { Checker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, read } from "#src/kernel/log.ts";
 import { OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
@@ -18,7 +18,8 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "../campaign/campaign.ts";
 import { packControls, toolOnPath } from "../campaign/exam.ts";
-import { assertKnownReviewer, type Campaign } from "../campaign/round.ts";
+import { assertKnownReviewer } from "../campaign/round.ts";
+import type { Campaign } from "../campaign/round.ts";
 
 const OPTIONS = {
   ...PACK_OPTIONS,
@@ -110,7 +111,8 @@ export async function runAccept(
   if (
     (opts.judge === true || [...admitted].some((id) => judgedIds.has(id))) &&
     hasJudge(contract.objective) &&
-    reviewer != null
+    reviewer !== null &&
+    reviewer !== undefined
   ) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
   }

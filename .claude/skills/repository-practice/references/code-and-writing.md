@@ -19,7 +19,7 @@ policy, and test design; changes that do not touch code may skip it.
   `familySizes` in `src/kernel/history.ts`) must live in or graduate up to a production owner
   rather than staying in a helper library.
 - Helper code belongs in one of three locations (`tools/wri/`, `.claude/skills/main/`, or a skill's
-  `scripts/` directory), distinguished by caller (`AGENTS.md`, section 12, "Readers/helpers").
+  `scripts/` directory), distinguished by caller (`AGENTS.md`, section 12, "Layer & helper walls").
   `.claude/skills/main/` holds strictly non-production skill and reporting glue shared across two
   or more skills (CLI parsing, Markdown/TSV tables, log discovery and clock folds, cross-run
   archive folds, permutation stats) so skill churn stays out of `src/`. Before writing a new
@@ -54,10 +54,9 @@ limitations (`AGENTS.md`, section 13).
 - Keep single simulations, live observations, and cost estimates distinct. Preserve counts,
   baselines, and stated limits when revising text, and attribute check results to their commit and
   runner.
-- Omit authorship labels and boilerplate closing claims; `stack-pr` section 7 governs pull request
+- Omit authorship labels and boilerplate closing claims; `stack-pr` section 5 governs pull request
   descriptions.
-- A file's head comment serves as the module manual: it states why the code is structured as it is,
-  the defect or design requirement it addresses, and any empirical measurement, updated when the
-  code changes.
+- Keep prose comments out of TypeScript source (`ana/no-comments`): record architectural,
+  statistical, and isolation decisions in `docs/adr/` rather than in file headers.
 - Keep each prompt fact on a single surface (system prompt, opening message, or tool result) so
   surfaces do not drift apart.

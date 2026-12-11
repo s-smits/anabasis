@@ -2,7 +2,8 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { AGENT_ROLES } from "#src/campaign/opening.ts";
 import { pauseSince } from "#src/campaign/signal.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import {
@@ -23,19 +24,8 @@ import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { hasText } from "#src/meta/text.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
-import {
-  flagOf,
-  HERE,
-  keepers,
-  ownArgs,
-  processes,
-  remember,
-  type Run,
-  type Running,
-  runs,
-  SEAT,
-  writers,
-} from "./registry.ts";
+import { flagOf, HERE, keepers, ownArgs, processes, remember, runs, SEAT, writers } from "./registry.ts";
+import type { Run, Running } from "./registry.ts";
 
 interface Asked {
   readonly holds: readonly string[];
@@ -61,7 +51,7 @@ export interface HostPython {
   readonly packages: readonly string[];
 }
 
-const RECEIPT = /^launch-(.+)\.json$/;
+const RECEIPT = /^launch-(?<rest>.+)\.json$/u;
 const SHOWN = 3;
 const SHOWN_CHARS = 40;
 const CODE = ["src", "tools", "packages"];
@@ -79,7 +69,7 @@ def named(many):
     return name + "==" + version
 print(json.dumps([sys.version.split()[0], [named(many) for many in found.values()]]))`;
 const PYTHON_SECONDS = 10;
-const runOf = (session: string) => Number(/^run-(\d+)$/.exec(session)?.[1] ?? 0);
+const runOf = (session: string) => Number(/^run-(?<num>\d+)$/u.exec(session)?.[1] ?? 0);
 
 export function hostPython(dirs: readonly string[] = toolchainPathDirs()): HostPython | null {
   const path = dirs.map((dir) => join(dir, "python3")).find((file) => existsSync(file));
@@ -101,7 +91,7 @@ function flagsOf({ flags }: Receipt): Map<string, string | true> {
   const named = new Map<string, string | true>();
   for (const [at, word] of flags.entries()) {
     if (!word.startsWith("-")) continue;
-    const [name = word, inline] = word.split(/=(.*)/su);
+    const [name = word, inline] = word.split(/=(?<inline>.*)/su);
     const next = flags[at + 1];
     named.set(name, inline ?? (next === undefined || next.startsWith("-") ? true : next));
   }
@@ -171,7 +161,7 @@ export function launchRun(
   command: readonly string[],
   log: string,
   { cwd, env }: { cwd: string; env: Readonly<Record<string, string | undefined>> },
-) {
+): { pid: number; err: string } {
   const out = join(dirname(log), `launch-${nextRun(log)}`);
   const child = capturedSpawn([...command], {
     cwd,
@@ -299,7 +289,7 @@ const LIVE_SCHEMA = Type.Array(
 export async function stderrTail(log: string): Promise<string | null> {
   const folder = dirname(log);
   const newest = readdirSync(folder)
-    .filter((file) => /^launch-.*\.err$/.test(file))
+    .filter((file) => /^launch-.*\.err$/u.test(file))
     .map((file) => ({ path: join(folder, file), stat: lstatSync(join(folder, file)) }))
     .filter((file) => file.stat.isFile())
     .toSorted((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)[0];
@@ -310,7 +300,7 @@ export async function stderrTail(log: string): Promise<string | null> {
   return boundText(tail, 2048, "tail", 20).shown;
 }
 
-export const keepObservation = (folder: string, observation: Observation) =>
+export const keepObservation = (folder: string, observation: Observation): void =>
   remember(join(folder, OBSERVATION), capturedJsonStringify(observation));
 
 export const observationAt = (folder: string): Observation | null => {

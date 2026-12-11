@@ -277,7 +277,9 @@ writeFileSync(
         continued = true;
         return "Second prompt";
       },
-      onTool: (phase, _callId, tool) => toolEvents.push(`${phase}:${tool}`),
+      onTool: (phase, _callId, tool) => {
+        toolEvents.push(`${phase}:${tool}`);
+      },
       tools: [
         {
           name: "read",

@@ -1,8 +1,7 @@
-import {
-  type AntigravityAuthState,
-  antigravityAuthStatus,
-} from "../../src/agent/backends/antigravity-auth.ts";
-import { type CodexAuthState, codexAuthStatus } from "../../src/agent/backends/codex-auth.ts";
+import { antigravityAuthStatus } from "../../src/agent/backends/antigravity-auth.ts";
+import type { AntigravityAuthState } from "../../src/agent/backends/antigravity-auth.ts";
+import { codexAuthStatus } from "../../src/agent/backends/codex-auth.ts";
+import type { CodexAuthState } from "../../src/agent/backends/codex-auth.ts";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "../../src/meta/filesystem.ts";
 import { gitMaybe } from "../../src/meta/git.ts";
 import { capturedJsonParse } from "../../src/meta/json-runtime.ts";
@@ -53,7 +52,7 @@ interface SetupReport {
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const CLAUDE_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
-const NUMBERED_CLAUDE_TOKEN = /^CLAUDE_CODE_OAUTH_TOKEN(\d+)$/u;
+const NUMBERED_CLAUDE_TOKEN = /^CLAUDE_CODE_OAUTH_TOKEN(?:\d+)$/u;
 const AGENT_ENV_MARKERS = [
   "CLAUDECODE",
   "AGENT",
@@ -365,16 +364,17 @@ async function readHiddenToken(): Promise<string | null> {
   try {
     return await new Promise<string | null>((resolve) => {
       let buffer = "";
-      const finish = (value: string | null) => {
-        stdin.off("data", onData);
-        resolve(value);
-      };
-      const onData = (chunk: Buffer) => {
+      function onData(chunk: Buffer) {
         const step = feedHiddenInput(buffer, chunk.toString("utf8"));
         buffer = step.buffer;
-        if (step.outcome === "cancel") finish(null);
-        else if (step.outcome === "submit") finish(step.buffer);
-      };
+        if (step.outcome === "cancel") {
+          stdin.off("data", onData);
+          resolve(null);
+        } else if (step.outcome === "submit") {
+          stdin.off("data", onData);
+          resolve(step.buffer);
+        }
+      }
       stdin.on("data", onData);
     });
   } finally {

@@ -12,15 +12,14 @@ import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import {
-  type CommandSandbox,
   heldSeconds,
   makeSolveDirs,
-  type NetworkReach,
   networkReach,
   runSandboxed,
   solveDirs,
   UNREACHED_MS,
 } from "../src/tools/command.ts";
+import type { CommandSandbox, NetworkReach } from "../src/tools/command.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
 import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
@@ -275,7 +274,7 @@ describe.concurrent("a solve's walled commands", () => {
             'ls /tmp; cat /tmp/left 2>/dev/null || echo gone; cat "$TMPDIR/left"',
           );
           expect(second.output).toContain("gone");
-          expect(second.output).toMatch(/^second$/m);
+          expect(second.output).toMatch(/^second$/mu);
           expect(existsSync("/tmp/left")).toBe(false);
           expect(readFileSync(canary, "utf8")).toBe("left by the host");
         });
@@ -365,9 +364,9 @@ describe.concurrent("a solve's walled commands", () => {
           expect(closed.output).not.toContain("left by the host");
           expect(closed.output).not.toContain("left in var tmp");
           expect(closed.output).not.toContain(basename(kept));
-          expect(closed.output.match(/^unkept$/gm)).toHaveLength(2);
-          expect(closed.output.match(/^unlisted$/gm)).toHaveLength(2);
-          expect(closed.output).not.toMatch(/^ran$/m);
+          expect(closed.output.match(/^unkept$/gmu)).toHaveLength(2);
+          expect(closed.output.match(/^unlisted$/gmu)).toHaveLength(2);
+          expect(closed.output).not.toMatch(/^ran$/mu);
           for (const word of ["unseen", "unrun", "unwritten", "unmade"]) {
             expect(closed.output).toContain(word);
           }
@@ -379,7 +378,7 @@ describe.concurrent("a solve's walled commands", () => {
           );
           const [said, made, python] = followed.output.trim().split("\n");
           expect(said).toBe("heredoc");
-          expect(made).toMatch(/^\/(?!tmp\/|private\/tmp\/)/);
+          expect(made).toMatch(/^\/(?!tmp\/|private\/tmp\/)/u);
           expect(python).toContain(join(basename(dirs.root), "tmp"));
         });
       } finally {
@@ -459,7 +458,11 @@ describe.concurrent("a wall's network reach", () => {
         await inSeat(repoRoot, async (wall) => {
           const readings: NetworkReach[] = ["unreached", "uv", "unreached"];
           let probes = 0;
-          const probe = async (): Promise<NetworkReach> => readings[probes++] ?? "unreached";
+          const probe = async (): Promise<NetworkReach> => {
+            const value = readings[probes] ?? "unreached";
+            probes += 1;
+            return value;
+          };
           const at = (now: number) => networkReach(wall, { now, probe });
           expect(await at(0)).toBe("unreached");
           expect(await at(UNREACHED_MS - 1)).toBe("unreached");
@@ -481,7 +484,11 @@ describe.concurrent("a wall's network reach", () => {
       try {
         await inSeat(repoRoot, async (wall) => {
           let probes = 0;
-          const probe = async (): Promise<NetworkReach> => (probes++ === 0 ? "unreached" : "pip");
+          const probe = async (): Promise<NetworkReach> => {
+            const first = probes === 0;
+            probes += 1;
+            return first ? "unreached" : "pip";
+          };
           expect(await networkReach(wall, { now: 0, probe })).toBe("unreached");
           const batch = await Promise.all(
             [1, 2, 3, 4].map(() => networkReach(wall, { now: UNREACHED_MS, probe })),
@@ -502,7 +509,11 @@ describe.concurrent("a wall's network reach", () => {
       try {
         await inSeat(repoRoot, async (wall) => {
           let probes = 0;
-          const probe = async (): Promise<NetworkReach> => (probes++ === 0 ? "unreached" : "uv");
+          const probe = async (): Promise<NetworkReach> => {
+            const first = probes === 0;
+            probes += 1;
+            return first ? "unreached" : "uv";
+          };
           expect(await networkReach(wall, { now: 0, probe, comparison: "g-1" })).toBe("unreached");
           expect(await networkReach(wall, { now: UNREACHED_MS + 1, probe, comparison: "g-1" })).toBe(
             "unreached",

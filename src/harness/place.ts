@@ -6,9 +6,9 @@ import { textOr } from "#src/meta/text.ts";
 import { pathsUnder } from "./open.ts";
 
 const MACOS_HOST_ROOT =
-  /(?:^|[\s"'=:(]|-[IL])(\/(?:Users|opt\/homebrew|usr\/local\/Cellar|Library|Applications|Volumes|System|var\/folders|private\/(?:var|tmp))\/[^\s"'`:;)]*)/gu;
+  /(?:^|[\s"'=:(]|-[IL])(?<part>\/(?:Users|opt\/homebrew|usr\/local\/Cellar|Library|Applications|Volumes|System|var\/folders|private\/(?:var|tmp))\/[^\s"'`:;)]*)/gu;
 const OS_GUARD = /\b(?:uname|OSTYPE|Darwin)\b/u;
-const PATH_GUARD = /\[\s*-[defx]\s+["']?(\/[^\s"'\]]+)/gu;
+const PATH_GUARD = /\[\s*-[defx]\s+["']?(?<part>\/[^\s"'\]]+)/gu;
 
 export const UNAME_PLACES = new Map([
   ["Linux x86_64", "linux-x64"],

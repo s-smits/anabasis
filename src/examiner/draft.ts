@@ -1,21 +1,20 @@
-import { type Static, Type } from "typebox";
-import {
-  answerFormatFault,
-  codeObjective,
-  hasJudge,
-  type Objective,
-  type RubricItem,
-  rubricFaults,
-} from "../kernel/contract.ts";
-import { type ControlFile, DELIVERABLES } from "../kernel/answer-files.ts";
+import { Type } from "typebox";
+import type { Static } from "typebox";
+import { answerFormatFault, codeObjective, hasJudge, rubricFaults } from "../kernel/contract.ts";
+import type { Objective, RubricItem } from "../kernel/contract.ts";
+import { DELIVERABLES } from "../kernel/answer-files.ts";
+import type { ControlFile } from "../kernel/answer-files.ts";
 import { GAP_FLOOR } from "../kernel/compare.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { REACH } from "./difficulty.ts";
-import { budgetLine, FAIR, ISOLATION_RULE, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
+import { budgetLine, FAIR, ISOLATION_RULE, ORACLE_GROUNDING, TASK } from "./prompt.ts";
+import type { SolveBudget } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
-import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { append, eventsOf } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
@@ -466,14 +465,14 @@ function draftedFrom(args: DraftArgs): Draft {
     ...keyIfDefined("objectiveTools", tools !== undefined && tools.length > 0 ? tools : undefined),
     tasks: args.tasks.map(({ family, public_input, hidden }) => ({
       family,
-      // SAFETY: as above.
+      // SAFETY: draft_exam task public_input is a JSON value resolved by fromHome above.
       publicInput: public_input as JsonValue,
-      // SAFETY: as above.
+      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
       hidden: decodedJsonText((hidden ?? null) as JsonValue),
     })),
-    // SAFETY: as above.
     accept: args.accept_controls.map(({ task, answer, files }) => ({
       task,
+      // SAFETY: draft_exam accept control answer is a JSON value resolved by fromHome above.
       answer: answer as JsonValue,
       ...keyIfDefined("files", files),
     })),
@@ -481,14 +480,14 @@ function draftedFrom(args: DraftArgs): Draft {
       "baseline",
       args.baseline_controls?.map(({ task, answer, files }) => ({
         task,
-        // SAFETY: as above.
+        // SAFETY: draft_exam baseline control answer is a JSON value resolved by fromHome above.
         answer: answer as JsonValue,
         ...keyIfDefined("files", files),
       })),
     ),
-    // SAFETY: as above.
     reject: args.reject_controls.map(({ task, answer, files, check }) => ({
       task,
+      // SAFETY: draft_exam reject control answer is a JSON value resolved by fromHome above.
       answer: answer as JsonValue,
       ...keyIfDefined("files", files),
       check,

@@ -28,7 +28,13 @@ function TurnText({ text }: { text: string }) {
 }
 
 /** Every turn in order with its calls; calls whose turn is not on record follow at the end. */
-export function Trace({ turns, calls }: { turns: readonly Turn[]; calls: readonly ToolCall[] }) {
+export function Trace({
+  turns,
+  calls,
+}: {
+  turns: readonly Turn[];
+  calls: readonly ToolCall[];
+}): React.JSX.Element {
   const [all, setAll] = useState(false);
   if (turns.length === 0 && calls.length === 0) {
     return <p className="ana-exam-side">No turns or tool calls recorded</p>;

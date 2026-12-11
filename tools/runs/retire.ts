@@ -1,6 +1,7 @@
 import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "#src/meta/filesystem.ts";
-import { gitMaybe, gitText, mainTree, type Worktree as Tree, worktreeList } from "#src/meta/git.ts";
+import { gitMaybe, gitText, mainTree, worktreeList } from "#src/meta/git.ts";
+import type { Worktree as Tree } from "#src/meta/git.ts";
 import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";

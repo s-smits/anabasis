@@ -3,9 +3,11 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { type Draft, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import { draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import type { Draft } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
-import { examine, type Session } from "../src/examiner/session.ts";
+import { examine } from "../src/examiner/session.ts";
+import type { Session } from "../src/examiner/session.ts";
 import { authoredFaults } from "../src/kernel/acceptance.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
@@ -33,7 +35,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -59,8 +62,8 @@ import {
   finish,
   invoke,
   NOTE,
-  SOUND,
   seat,
+  SOUND,
   sweep,
   toolOf,
   WALL,
@@ -1818,7 +1821,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(codeDesk.counted()).toEqual({ tries: 0, stands: false });
 
     const staged = stageExam(join(root, "rubric-stage"), rubricDraft);
-    const brief = readPack(staged.bundle).brief;
+    const { brief } = readPack(staged.bundle);
     expect(brief.objective).toEqual(rubricObjective);
     const readRes = await draftReading(join(root, "rubric-read"), rubricDraft, 2);
     expect(readRes.faults).toEqual([]);

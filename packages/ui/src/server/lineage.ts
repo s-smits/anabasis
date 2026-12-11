@@ -11,9 +11,10 @@
 import { comparedAs } from "../../../../src/kernel/reports.ts";
 import { billedAll, spendOf } from "../../../../src/kernel/meter.ts";
 import { passed } from "../../../../src/kernel/solves.ts";
-import { isString } from "../../../../src/meta/json-shape.ts";
+import { asString, isString } from "../../../../src/meta/json-shape.ts";
 import type { HarnessCard, Promotion, RoleSpend, SpendPoint } from "../models.ts";
-import { campaignIn, epochsIn, type Log, once, practiceIn, ranIn } from "./folds.ts";
+import { campaignIn, epochsIn, once, practiceIn, ranIn } from "./folds.ts";
+import type { Log } from "./folds.ts";
 import { barsIn, endOf, movesIn, starterIn } from "./moves.ts";
 
 interface Kept {
@@ -39,9 +40,9 @@ export const promotionsIn = once((log): Promotion[] => {
       const data = events[index]?.data ?? {};
       return {
         harness,
-        from: isString(data.from) ? data.from : null,
+        from: asString(data.from),
         rests: comparedAs(events.slice(0, index), harness),
-        despite: isString(data.despite) ? data.despite : null,
+        despite: asString(data.despite),
         toStarter: harness === starter,
         againstStarter,
         confirmed: confirmed === true,
@@ -100,7 +101,7 @@ export const harnessesIn = once((log): HarnessCard[] => {
       (solve) => practice.has(solve.id) && solve.under.harness === digest && passed(solve) !== null,
     );
     const finished =
-      kept?.session == null || kept.by === "frozen"
+      kept?.session === null || kept?.session === undefined || kept.by === "frozen"
         ? undefined
         : log.events.findLast(({ kind, data }) => kind === "build.finished" && data.session === kept.session)
             ?.data;
@@ -112,7 +113,7 @@ export const harnessesIn = once((log): HarnessCard[] => {
       by: kept === null ? "starter" : kept.by,
       reference: digest === null ? campaign.reference === null : digest === reference,
       latest: digest !== null && digest === campaign.latest,
-      broken: isString(finished?.broken) ? finished.broken : null,
+      broken: asString(finished?.broken),
       practice: {
         passed: practised.filter((solve) => passed(solve) === true).length,
         solves: practised.length,

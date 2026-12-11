@@ -1,9 +1,7 @@
-/** The repository's lint plugins: the one record every other list of rules reads (HABITS 12.13). */
 import type { Plugin } from "@oxlint/plugins";
 import anaPlugin from "./ana/index.ts";
 import antiSlopPlugin from "./anti-slop/index.ts";
 
-/** Each plugin under the name its findings carry (`ana/no-comments`), which is also its folder. */
 export const PLUGINS: ReadonlyMap<string, Plugin> = new Map(
   [anaPlugin, antiSlopPlugin].map((plugin) => [plugin.meta?.name ?? "", plugin]),
 );

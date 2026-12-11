@@ -21,12 +21,13 @@ import {
   isCampaign,
   logEvents,
   processes,
-  type Run,
   readable,
   writers,
 } from "../../../../tools/runs/registry.ts";
+import type { Run } from "../../../../tools/runs/registry.ts";
 import type { Issue } from "../models.ts";
-import { type Reading, Unanswerable } from "./context.ts";
+import { Unanswerable } from "./context.ts";
+import type { Reading } from "./context.ts";
 import type { Log } from "./folds.ts";
 
 export interface Found extends Run {

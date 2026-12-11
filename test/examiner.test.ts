@@ -1,14 +1,11 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import {
-  createAssistantMessageEventStream,
-  type FauxResponseStep,
-  fauxAssistantMessage,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
-import { type Ask, examine } from "../src/examiner/session.ts";
+import { examine } from "../src/examiner/session.ts";
+import type { Ask } from "../src/examiner/session.ts";
 import { EXAMINER_HOMES, examinerDirs, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { writtenTasks } from "../src/kernel/history.ts";
@@ -27,7 +24,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import {
   bash,
@@ -38,16 +36,16 @@ import {
   finish,
   instance,
   invoke,
-  toolOf,
   KIND,
   MODES,
   NOTE,
-  PUT,
   propose,
+  PUT,
   REPO,
-  SOUND,
   seat,
+  SOUND,
   sweep,
+  toolOf,
   WALL,
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
@@ -71,7 +69,8 @@ const ENTERS = {
 const TOOL_USE = { stopReason: "toolUse" } as const;
 const verify: Verifier = async (_task, answer) =>
   asRecord(answer)?.answer === "42" ? { kind: "pass" } : { kind: "fail", blocking: ["check-product"] };
-const tried = (base: number, answer: JsonValue = GOOD, hidden: JsonValue = { seed: 1 }) =>
+const DEFAULT_HIDDEN: JsonValue = { seed: 1 };
+const tried = (base: number, answer: JsonValue = GOOD, hidden: JsonValue = DEFAULT_HIDDEN) =>
   call("try_answer", { family: "fixture", public_input: { base }, hidden, answer });
 
 setDefaultTimeout(120_000);
@@ -89,7 +88,7 @@ function billing(models: ReturnType<ReturnType<typeof seat>["request"]["models"]
           continue;
         }
         const output = Math.ceil((cost * 1_000_000) / asked[0].cost.output);
-        const usage = event.message.usage;
+        const { usage } = event.message;
         streamed.push({
           ...event,
           message: {
@@ -254,7 +253,7 @@ describe("a session of any mode", () => {
       expect(existsSync(examinerDirs(s.log, s.request.id).host)).toBe(false);
       const told = s.sent[0] ?? "";
       expect(told).toContain("but no repository or private data");
-      expect(told).toMatch(/It has (no )?network access: a package index (was|could not be) reached/);
+      expect(told).toMatch(/It has (?:no )?network access: a package index (?:was|could not be) reached/u);
       expect(told).toContain(`${ENTERS[mode]}.`);
     }
   });
@@ -463,7 +462,7 @@ describe("a session that drafts an exam", () => {
 
 function admissionSaid(text: JsonValue | undefined): (string | number | null)[][] {
   return (isString(text) ? text : "").split("\n").flatMap((line) => {
-    const said = /^(\S+): (held out|refused)(?:.*? validly in (\d+) of)?/.exec(line);
+    const said = /^(?<part>\S+): (?<kind>held out|refused)(?:.*? validly in (?<num>\d+) of)?/u.exec(line);
     if (said === null) {
       return line === "" ||
         line.endsWith("put to the gate in this session.") ||
@@ -490,7 +489,7 @@ describe("a session that writes tasks", () => {
       });
       const said = checked.output?.[0];
       const reference =
-        said?.type === "text" ? /Instance reference: (\w+)\./u.exec(said.text)?.[1] : undefined;
+        said?.type === "text" ? /Instance reference: (?<word>\w+)\./u.exec(said.text)?.[1] : undefined;
       expect(reference).toBeDefined();
       const put = toolOf(mode, PROPOSE);
       const unknown = await invoke(put, "unknown", { tasks: [{ reference: "missing" }] });
@@ -589,7 +588,7 @@ describe("a session that writes tasks", () => {
     ]) {
       expect(opening).not.toContain(unsaid);
     }
-    expect(opening.replaceAll(/"timestamp":\d+/g, "")).not.toContain("24");
+    expect(opening.replaceAll(/"timestamp":\d+/gu, "")).not.toContain("24");
     expect(s.sent[1]).toContain("You have not called finish. Propose further tasks, or call finish.");
     expect(s.of("exam.started")).toMatchObject([
       {

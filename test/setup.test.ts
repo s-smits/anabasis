@@ -21,12 +21,11 @@ import {
   feedHiddenInput,
   formatReport,
   readBunPin,
-  type SetupProbe,
   tokenCommandRefusal,
   upsertEnvValue,
-  type WallStatus,
   writeEnvFileAtomic,
 } from "../tools/runtime/setup.ts";
+import type { SetupProbe, WallStatus } from "../tools/runtime/setup.ts";
 
 const BASE_PROBE: SetupProbe = {
   bunVersion: "1.4.5",

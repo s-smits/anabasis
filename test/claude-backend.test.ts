@@ -1,17 +1,9 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  type Api,
-  type AssistantMessage,
-  createModels,
-  type Message,
-  type Model,
-  normalizeContext,
-  type ThinkingLevel,
-} from "@earendil-works/pi-ai";
+import { createModels, normalizeContext } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Message, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
-  type ClaudeOptions,
   claudeCompactionMode,
   claudeLedger,
   claudeProvider,
@@ -19,6 +11,7 @@ import {
   servedByClaude,
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
+import type { ClaudeOptions } from "../src/agent/backends/claude.ts";
 import { CLAUDE_PROJECT_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { runAgent } from "../src/agent/session.ts";
 import type { Spent } from "../src/kernel/meter.ts";
@@ -33,7 +26,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -574,7 +568,7 @@ describe.concurrent("Claude pre-turn guards, interrupts, and quiet timeouts", ()
       expect((await silent.turn([OPENING])).errorMessage).toContain("already has a turn in flight");
       const timedOut = await first;
       expect(timedOut.stopReason).toBe("error");
-      expect(Number(timedOut.errorMessage?.match(/[\d.]+/)?.[0])).toBeCloseTo(3000 / 60_000, 6);
+      expect(Number(timedOut.errorMessage?.match(/[\d.]+/u)?.[0])).toBeCloseTo(3000 / 60_000, 6);
       silent.replay(TEXT);
       expect(
         (await silent.turn([OPENING, timedOut, { role: "user", content: "Again.", timestamp: 0 }]))
@@ -841,7 +835,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
   ].join("\n")}\n`;
 
   it("persists under CLAUDE_CODE_PROJECT_DIR_NAME, forks cleanly, and never masks turns on save failure", async () => {
-    const withSid = (raw: string) => raw.replaceAll(/"session_id":"[^"]+"/g, `"session_id":"${sid}"`);
+    const withSid = (raw: string) => raw.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${sid}"`);
     const persistDir = mkdtempSync(join(root, "persist-"));
     const writer = sandbox(
       { compaction: "off", persist: { dir: persistDir, seat: "x-1" } },
@@ -880,7 +874,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
 
     const childSid = "22222222-2222-3333-4444-555555555555";
     const withChildSid = (raw: string) =>
-      raw.replaceAll(/"session_id":"[^"]+"/g, `"session_id":"${childSid}"`);
+      raw.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${childSid}"`);
     const forked = sandbox(
       {
         compaction: "off",

@@ -1,12 +1,28 @@
 // no fix
-import { defineRule, type ESTree } from "@oxlint/plugins";
+import { defineRule } from "@oxlint/plugins";
+import type { ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 import { inlineFunctionArgument } from "../shared.ts";
 
 function soleExpression(body: ESTree.FunctionBody | ESTree.Expression): ESTree.Expression | null {
   if (body.type !== "BlockStatement") return body;
   const [statement] = body.body;
-  return body.body.length === 1 && statement?.type === "ExpressionStatement" ? statement.expression : null;
+  if (body.body.length !== 1 || statement === undefined) return null;
+  if (statement.type === "ExpressionStatement") return statement.expression;
+  return statement.type === "ReturnStatement" ? statement.argument : null;
+}
+
+function resolvesExecutor(callback: ESTree.Argument | undefined, resolveName: string): boolean {
+  if (callback === undefined) return false;
+  if (callback.type === "Identifier") return callback.name === resolveName;
+  if (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression") return false;
+  const inner = callback.body === null ? null : soleExpression(callback.body);
+  return (
+    inner?.type === "CallExpression" &&
+    inner.arguments.length === 0 &&
+    inner.callee.type === "Identifier" &&
+    inner.callee.name === resolveName
+  );
 }
 
 export const noHandRolledSleepRule = defineRule({
@@ -18,6 +34,10 @@ export const noHandRolledSleepRule = defineRule({
         {
           before: "await new Promise((resolve) => setTimeout(resolve, resetAt - Date.now()));",
           after: "await Bun.sleep(resetAt - Date.now());",
+        },
+        {
+          before: "await new Promise((resolve) => setTimeout(() => resolve(), 50));",
+          after: "await Bun.sleep(50);",
         },
         {
           before:
@@ -40,12 +60,8 @@ export const noHandRolledSleepRule = defineRule({
         const call = executor === null ? null : soleExpression(executor.body);
         if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return;
         if (call.callee.name !== "setTimeout") return;
-        const [callback] = call.arguments;
-        if (
-          callback?.type === "Identifier" &&
-          executor?.params.some((param) => param.type === "Identifier" && param.name === callback.name) ===
-            true
-        ) {
+        const firstParam = executor?.params[0];
+        if (firstParam?.type === "Identifier" && resolvesExecutor(call.arguments[0], firstParam.name)) {
           context.report({ node, messageId: "fixedPause" });
         }
       },

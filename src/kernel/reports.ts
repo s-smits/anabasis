@@ -1,24 +1,25 @@
-import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import {
   decidedBy,
+  differenceOf,
   draw,
   gainOver,
   gapAgainst,
-  type DecidingFactor,
-  judgeIn,
   judgedOpen,
+  judgeIn,
   knownBest,
+  minSweep,
   objectiveCeiling,
   objectiveRuleIn,
-  type Paired,
   pairsOf,
-  differenceOf,
-  minSweep,
 } from "./compare.ts";
+import type { DecidingFactor, Paired } from "./compare.ts";
 import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
-import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
+import { eventsOf } from "./log.ts";
+import type { EventKind, LogEvent } from "./log.ts";
 import { effectiveRulings, passed, ranUnder, rejected } from "./solves.ts";
 import { howOftenValid } from "./size.ts";
 import { taskSets } from "./task.ts";
@@ -110,12 +111,12 @@ export function latestBuilt(events: readonly LogEvent[]): string | null {
         kind === REVERTED) &&
       isString(data.harness),
   )?.event.data.harness;
-  return isString(left) ? left : null;
+  return asString(left);
 }
 
 export function promoted(events: readonly LogEvent[]): string | null {
   const harness = eventsOf(events, REFERENCE_KINDS).at(-1)?.event.data.harness;
-  return isString(harness) ? harness : null;
+  return asString(harness);
 }
 
 export function endedOf(events: readonly LogEvent[]) {
@@ -148,10 +149,13 @@ export function referenceOf(events: readonly LogEvent[]): string | null {
   if (current !== null) return current;
   const reports = lastReports(events);
   const harness = reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old;
-  return isString(harness) ? harness : null;
+  return asString(harness);
 }
 
-export function comparedAs(events: readonly LogEvent[], harness: string) {
+export function comparedAs(
+  events: readonly LogEvent[],
+  harness: string,
+): { comparison: string; against: string; reading: string }[] {
   return lastReports(events).flatMap(({ session, data }) =>
     data.fresh === harness && isString(data.old) && isString(data.reading)
       ? [{ comparison: session, against: data.old, reading: data.reading }]
@@ -394,10 +398,10 @@ export function activePromotionAt(events: readonly LogEvent[]): number | null {
   return current;
 }
 
-const beforePromotion = (events: readonly LogEvent[]) => {
+function beforePromotion(events: readonly LogEvent[]) {
   const at = activePromotionAt(events);
   return at === null ? { states: new Map(), held: [], released: [] } : taskSets(events, at);
-};
+}
 
 export function releaseOrder(
   events: readonly LogEvent[],

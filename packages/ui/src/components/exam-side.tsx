@@ -12,7 +12,7 @@ const WHY = {
 } as const satisfies Record<Exclude<Withheld, null>, string>;
 
 /** `what` completes "The exam side holds ...". */
-export function ExamSide({ what }: { what: string }) {
+export function ExamSide({ what }: { what: string }): React.JSX.Element {
   return (
     <p className="ana-exam-side">
       The exam side holds {what}: start the server with <code>--exam-side</code> to open it.
@@ -24,6 +24,6 @@ export function withheldWords(why: Exclude<Withheld, null>): string {
   return WHY[why];
 }
 
-export function RulingWithheld({ why }: { why: Exclude<Withheld, null> }) {
+export function RulingWithheld({ why }: { why: Exclude<Withheld, null> }): React.JSX.Element {
   return <p className="ana-exam-side">The ruling is withheld {WHY[why]}, in either tier.</p>;
 }

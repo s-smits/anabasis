@@ -14,7 +14,7 @@ import { TaskGridView } from "./tasks-grid.tsx";
  * (`late.ts`).
  */
 
-export function TasksPane({ reading, navigation }: PaneProps) {
+export function TasksPane({ reading, navigation }: PaneProps): React.JSX.Element {
   const { task, solve } = navigation.route;
   const grid = useTasks(detailsOf(reading));
   const detail = useTask(detailsOf(reading), task);

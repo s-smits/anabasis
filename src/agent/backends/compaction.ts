@@ -1,17 +1,11 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import {
-  CompactionTask,
-  hook,
-  UsageDoc,
-  type CommitPublication,
-  type CompactionPolicy,
-  type UsageState,
-  type TaskId,
-} from "@earendil-works/pi-durable";
+import { CompactionTask, hook, UsageDoc } from "@earendil-works/pi-durable";
+import type { CommitPublication, CompactionPolicy, TaskId, UsageState } from "@earendil-works/pi-durable";
 import { servedByAntigravity } from "./antigravity-auth.ts";
-import { SWEEP_COMPACT_WINDOW, servedByClaude } from "./claude.ts";
-import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
+import { servedByClaude, SWEEP_COMPACT_WINDOW } from "./claude.ts";
+import { durableSpend, minus } from "../../kernel/meter.ts";
+import type { Ledger } from "../../kernel/meter.ts";
 
 interface Compacted {
   readonly tokensBefore: number;

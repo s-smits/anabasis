@@ -4,7 +4,7 @@ import { registerEnvConformance } from "@earendil-works/pi-durable/testing";
 import { mkdtempSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { solveDirs, sandboxBase } from "../src/tools/command.ts";
+import { sandboxBase, solveDirs } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 

@@ -1,15 +1,15 @@
 import { Button, NoSignal } from "../components/primitives.tsx";
 import { matchesTerms } from "../components/tool-call.tsx";
-import {
-  type LeftOut,
-  type Outcome,
-  type Share,
-  shortHash,
-  type TaskCell,
-  type TaskGrid,
-  type TaskDraw,
-  type TaskLeftOut,
-  type TaskRow,
+import { shortHash } from "../models.ts";
+import type {
+  LeftOut,
+  Outcome,
+  Share,
+  TaskCell,
+  TaskDraw,
+  TaskGrid,
+  TaskLeftOut,
+  TaskRow,
 } from "../models.ts";
 import { Choose } from "../components/picker.tsx";
 import { choiceCounts } from "../components/table.tsx";
@@ -113,7 +113,13 @@ function Cell({ cell, state }: { cell: TaskCell | TaskLeftOut | null; state: Tas
   );
 }
 
-export function TaskGridView({ grid, onOpen }: { grid: TaskGrid; onOpen: (version: string) => void }) {
+export function TaskGridView({
+  grid,
+  onOpen,
+}: {
+  grid: TaskGrid;
+  onOpen: (version: string) => void;
+}): React.JSX.Element {
   const [query, setQuery] = useKept("tasks.search", "");
   const [state, setState] = useKept<readonly string[]>("tasks.state", []);
   if (grid.rows.length === 0) {

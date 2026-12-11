@@ -2,7 +2,8 @@ import { draftOf } from "#src/examiner/draft.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
 import { contractHash } from "#src/kernel/contract.ts";
-import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
 import { calibratedTasks } from "#src/kernel/solves.ts";
@@ -11,7 +12,8 @@ import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { openCampaign, PACK_OPTIONS, packNamed, recordedSetting, targetNamed } from "./campaign.ts";
 import { exampleId } from "./exam.ts";
-import { type Campaign, COMPARISON_OPTIONS } from "./round.ts";
+import { COMPARISON_OPTIONS } from "./round.ts";
+import type { Campaign } from "./round.ts";
 
 type Recorder = (kind: EventKind, data: Parameters<typeof append>[2]) => void;
 

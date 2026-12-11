@@ -19,8 +19,10 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-study-harness2-h2-")))
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("a rollout's result", () => {
+  let nextTrajectory = 0;
   const events = (result: Record<string, JsonValue>) => {
-    const path = join(root, `trajectory-${String(Math.random()).slice(2)}.jsonl`);
+    nextTrajectory += 1;
+    const path = join(root, `trajectory-${String(nextTrajectory)}.jsonl`);
     writeFileSync(
       path,
       `${JSON.stringify({ type: "system", subtype: "init" })}\n${JSON.stringify({ type: "result", ...result })}\n`,

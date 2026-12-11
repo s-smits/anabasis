@@ -2,7 +2,8 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { affords, flying } from "../src/campaign/opening.ts";
-import { append, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
 import { mkdtempSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -10,9 +11,10 @@ import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
 import { waitOut } from "../src/solver/run.ts";
-import { gated, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
+import { gated, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
+import type { Host } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
-import { EXAMPLE, seat as examinerSeat, sweep } from "./helpers/examiner-seat.ts";
+import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
 import { anyOf, present } from "./helpers/matchers.ts";
 
 const NOW = new Date("2026-10-12T12:09:00Z");
@@ -66,7 +68,7 @@ function gate(log: string, host: Host | undefined, loaded = false, concurrency =
 describe("shared solve slots", () => {
   it("holds the solves of two seatings within the condition's shared concurrency", async () => {
     const s = examinerSeat("write", []);
-    const log = s.log;
+    const { log } = s;
     const release = Promise.withResolvers<void>();
     const ready = Promise.withResolvers<void>();
     let running = 0;
@@ -196,7 +198,9 @@ describe("load and reserve admission", () => {
     const host = hostOf(
       () => 0,
       4,
-      (count) => count === 3 && kill.abort(reason),
+      (count) => {
+        if (count === 3) kill.abort(reason);
+      },
     );
     const held = gate(log, host);
     await expect(flying(log, () => held.solve(TASK, HARNESS, kill.signal))).rejects.toBe(reason);

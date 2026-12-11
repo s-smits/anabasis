@@ -1,34 +1,31 @@
 #!/usr/bin/env bun
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
+import { CommandFailure, runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { namedLogs } from "#skills/main/logs.ts";
 import { formatTally } from "#skills/main/print.ts";
 import { billedRate } from "#src/campaign/admission.ts";
-import { calledBy, type Called, namesOf } from "#src/campaign/names.ts";
+import { calledBy, namesOf } from "#src/campaign/names.ts";
+import type { Called } from "#src/campaign/names.ts";
 import {
   decidedBy,
   isSignificant,
-  type Paired,
   scoresIn,
-  type Tally,
   testedSet,
   testOf,
   UNMEASURED,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import type { Paired, Tally } from "#src/kernel/compare.ts";
+import { read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { evalHeadroom, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
-import {
-  asRecord,
-  isBoolean,
-  isNumber,
-  isString,
-  type JsonObject,
-  type JsonValue,
-} from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { type SideGap, sideGap } from "#tools/wri/pairs.ts";
+import { sideGap } from "#tools/wri/pairs.ts";
+import type { SideGap } from "#tools/wri/pairs.ts";
 import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
@@ -92,7 +89,6 @@ interface Row {
 }
 
 const numbers = (v: JsonValue | undefined) => (Array.isArray(v) && v.every(isNumber) ? v : null);
-const numOrNull = (v: JsonValue | undefined) => (isNumber(v) ? v : null);
 const count = (v: JsonValue | undefined) => (Array.isArray(v) ? v.length : 0);
 const pOf = (p: number) => (p < 0.0001 ? p.toExponential(1) : p.toFixed(4));
 const dollars = (v: number | null) => (v === null ? NOT_RECORDED : `$${v.toFixed(2)}`);
@@ -125,7 +121,7 @@ function rowOf(
   const noiseDiffs = numbers(noiseSet?.differences);
   const noiseTested = testedIn(data.noise);
   const capObj = asRecord(start?.data.cap);
-  const each = numOrNull(data.solves);
+  const each = asNumber(data.solves);
   const tasks = Array.isArray(start?.data.tasks) ? start.data.tasks.length : null;
   const solves = tasks === null || each === null ? null : tasks * each;
   const rate = start?.rate ?? null;
@@ -133,7 +129,7 @@ function rowOf(
     session,
     reading: isString(data.reading) ? data.reading : "unknown",
     old: isString(data.old) ? data.old : "",
-    fresh: isString(data.fresh) ? data.fresh : null,
+    fresh: asString(data.fresh),
     level: at,
     solves: each,
     scored:
@@ -142,7 +138,7 @@ function rowOf(
         : {
             ...tested,
             detectable: isNumber(detected) || detected === null ? detected : undefined,
-            falseRate: numOrNull(sized?.falseRate),
+            falseRate: asNumber(sized?.falseRate),
           },
     unbilled: unbilled === null ? null : testOf(unbilled),
     frontier: testedIn(data.frontier),
@@ -152,7 +148,7 @@ function rowOf(
         ? null
         : {
             ...noiseTested,
-            flips: numOrNull(noiseSet.flips),
+            flips: asNumber(noiseSet.flips),
             step: isSignificant(numbers(noiseSet.unbilled) ?? noiseDiffs, at),
           },
     reverse: scores.length === 0 ? null : wilcoxonP(scores.map((o) => -o)),
@@ -167,8 +163,8 @@ function rowOf(
         ? null
         : { losses, wins: equalNeed(losses, at), untied, most: equalMost(untied, at) },
     cap: {
-      dollars: numOrNull(capObj?.dollars),
-      reserve: numOrNull(capObj?.reserve),
+      dollars: asNumber(capObj?.dollars),
+      reserve: asNumber(capObj?.reserve),
       solves,
       rate,
       cost: solves === null || rate === null ? null : 2 * solves * rate,

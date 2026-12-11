@@ -1,50 +1,44 @@
-import {
-  type Api,
-  clampThinkingLevel,
-  type Model,
-  type Models,
-  type ThinkingLevel,
-} from "@earendil-works/pi-ai";
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import type { Api, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { antigravityExecutable } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
-import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
-import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
-import { type Reader, auditRejection } from "#src/audit/auditor.ts";
-import { type PairRequest, judgePair } from "#src/audit/judge.ts";
-import { type Practised, practised } from "#src/builder/session.ts";
+import { CLAUDE_SESSIONS_DIR } from "#src/agent/backends/claude-transcript.ts";
+import type { ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
+import { backends, compactionMode } from "#src/agent/backends/models.ts";
+import type { BackendOptions } from "#src/agent/backends/models.ts";
+import { auditRejection } from "#src/audit/auditor.ts";
+import type { Reader } from "#src/audit/auditor.ts";
+import { judgePair } from "#src/audit/judge.ts";
+import type { PairRequest } from "#src/audit/judge.ts";
+import { practised } from "#src/builder/session.ts";
+import type { Practised } from "#src/builder/session.ts";
 import { writeProgramsControl } from "#src/builder/store.ts";
 import { STARTED } from "#src/campaign/comparison.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { type Opening, openingOf } from "#src/campaign/opening.ts";
+import { openingOf } from "#src/campaign/opening.ts";
+import type { Opening } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness, treeContent } from "#src/harness/open.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
-import {
-  type Condition,
-  type Limits,
-  recordCondition,
-  type Setting,
-  settingId,
-} from "#src/kernel/condition.ts";
-import { type Contract, contractHash } from "#src/kernel/contract.ts";
+import { recordCondition, settingId } from "#src/kernel/condition.ts";
+import type { Condition, Limits, Setting } from "#src/kernel/condition.ts";
+import { contractHash } from "#src/kernel/contract.ts";
+import type { Contract } from "#src/kernel/contract.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { append, eventsOf, LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, eventsOf, LOG_FILE, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
 import type { solverLast } from "#src/kernel/solves.ts";
-import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
+import { taskVersion } from "#src/kernel/task.ts";
+import type { TaskPackage } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
-import {
-  checkProgramVersion,
-  HOST_TOOLS_FILE,
-  openVerifier,
-  pinnedEngines,
-  type Task,
-} from "#src/kernel/verify.ts";
+import { checkProgramVersion, HOST_TOOLS_FILE, openVerifier, pinnedEngines } from "#src/kernel/verify.ts";
+import type { Task } from "#src/kernel/verify.ts";
 import {
   cpSync,
   existsSync,
@@ -58,7 +52,8 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir, tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -177,7 +172,7 @@ export function seatFork(
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
       if (!existsSync(transcript)) continue;
       const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;
-      if (turn == null) {
+      if (turn === null || turn === undefined) {
         throw new Error(`--at-turn ${String(atTurn)}: session ${from} recorded fewer ${seat} turns`);
       }
       fork = { transcript, atTurn: turn };
@@ -226,7 +221,7 @@ export const campaignLog = (name: string): string => join(REPO, ".ana", "d2", na
 export function harnessNamed(flags: {
   readonly name?: string | undefined;
   readonly harness?: string | undefined;
-}) {
+}): { log: string; harness: string } {
   if (flags.name === undefined || flags.harness === undefined) throw new Error("name --name and --harness");
   return { log: campaignLog(flags.name), harness: flags.harness };
 }
@@ -241,7 +236,7 @@ export function packNamed(flags: { readonly name?: string | undefined }, also = 
   return { name: flags.name };
 }
 
-export function codeOf(tree: string) {
+export function codeOf(tree: string): { runtime: { bun: string }; host: string } {
   const pins = parseJsonAs<{ dependencies: Record<string, string> }>(
     readFileSync(join(tree, "package.json"), "utf8"),
   ).dependencies;

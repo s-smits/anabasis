@@ -1,6 +1,7 @@
 import { parseArgs } from "#src/meta/process.ts";
 import { FORK_OPTIONS, packNamed } from "./campaign.ts";
-import { campaignFor, runSession, type Seated, SESSION_OPTIONS, solved } from "./round.ts";
+import { campaignFor, runSession, SESSION_OPTIONS, solved } from "./round.ts";
+import type { Seated } from "./round.ts";
 
 const OPTIONS = { ...SESSION_OPTIONS, ...FORK_OPTIONS } as const;
 

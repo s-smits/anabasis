@@ -1,7 +1,8 @@
 import { existsSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hostname } from "#src/meta/os.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
@@ -145,12 +146,11 @@ export async function spread<T>(
         );
   const refused = refusals.filter((why) => why !== null);
   for (const [at, why] of refusals.entries()) if (why !== null) live.delete(places[at] ?? { slots: 0 });
-  const busy = new Set<number>();
   const queue = tasks.map((task, order) => ({ task, order }));
-  const running = new Set<Promise<void>>();
-  const room = (place: Place) => seats.filter((one, index) => one === place && !busy.has(index)).length;
+  const running = new Map<number, Promise<void>>();
+  const room = (place: Place) => seats.filter((one, index) => one === place && !running.has(index)).length;
   const free = () =>
-    seats.flatMap((place, index) => (live.has(place) && !busy.has(index) ? [{ place, index }] : []));
+    seats.flatMap((place, index) => (live.has(place) && !running.has(index) ? [{ place, index }] : []));
   const take = (task: T) =>
     startsAlone(task)
       ? running.size === 0
@@ -163,23 +163,22 @@ export async function spread<T>(
       const open = head === undefined || halt() || live.size === 0 ? undefined : take(head.task);
       if (open === undefined || head === undefined) {
         if (running.size === 0) break;
-        await Promise.race(running);
+        await Promise.race(running.values());
         continue;
       }
       queue.shift();
-      busy.add(open.index);
-      const task: Promise<void> = run(head.task, { ...open, leave: leave(open.place) }).then((said) => {
-        busy.delete(open.index);
-        running.delete(task);
+      const task: Promise<void> = (async () => {
+        const said = await run(head.task, { ...open, leave: leave(open.place) });
+        running.delete(open.index);
         if (said === "done") return;
         live.delete(open.place);
         const above = queue.findIndex((other) => other.order > head.order);
         queue.splice(above === -1 ? queue.length : above, 0, head);
-      });
-      running.add(task);
+      })();
+      running.set(open.index, task);
     }
   } catch (error) {
-    await Promise.allSettled(running);
+    await Promise.allSettled(running.values());
     throw error;
   }
   return { unrun: queue.map(({ task }) => task), refused };
@@ -193,10 +192,10 @@ export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? ""): readonly Hos
     if (host === null || !isString(host.name) || !isSafePathSegment(host.name) || host.name === "here") {
       throw new Error("each ANA_HOSTS entry needs a safe, unique name other than here");
     }
-    const name = host.name;
+    const { name } = host;
     if (names.has(name.toLowerCase())) throw new Error(`ANA_HOSTS repeats ${name}`);
     names.add(name.toLowerCase());
-    if (!isString(host.ssh) || host.ssh.startsWith("-") || /\s/.test(host.ssh) || host.ssh === "") {
+    if (!isString(host.ssh) || host.ssh.startsWith("-") || /\s/u.test(host.ssh) || host.ssh === "") {
       throw new Error(`${name}: ssh takes one destination`);
     }
     if (!isString(host.tree) || host.tree === "" || !isString(host.bun) || host.bun === "") {
@@ -255,10 +254,11 @@ function readEnvRuns(root: string, keys: readonly string[]): Record<string, stri
   );
 }
 
-const hostsFor = (root: string): readonly Host[] =>
-  (runtimeProcess.env.ANA_HOSTS ?? "") === ""
+function hostsFor(root: string): readonly Host[] {
+  return (runtimeProcess.env.ANA_HOSTS ?? "") === ""
     ? hostsOf(readEnvRuns(root, ["ANA_HOSTS"]).ANA_HOSTS ?? "")
     : hostsOf();
+}
 
 export function benchesForRoot(root: string): readonly Bench[] {
   if ((runtimeProcess.env.EVAL_RUNNER ?? "") !== "") return benchesOf();
@@ -272,7 +272,7 @@ export function benchesForRoot(root: string): readonly Bench[] {
   });
 }
 
-export function configuredRuntime(host: Host) {
+export function configuredRuntime(host: Host): { bun: string; envFiles: string[] } {
   const rooted = (path: string) =>
     isAbsolute(path) || path.startsWith("~/") ? path : `${host.tree}/${path}`;
   return {
@@ -372,13 +372,17 @@ export async function rsync(from: string, to: string, ...flags: readonly string[
   return await runTextOrThrow(["rsync", "-az", ...transport, ...flags, from, to]);
 }
 
-export const sshCommand = (destination: string) => ["ssh", ...sshOptions(destination)].map(quoted).join(" ");
-export const sideOf = (host: Host | undefined, path: string) =>
+export function sshCommand(destination: string): string {
+  return ["ssh", ...sshOptions(destination)].map(quoted).join(" ");
+}
+export const sideOf = (host: Host | undefined, path: string): string =>
   host === undefined ? path : `${host.ssh}:${quoted(path)}`;
-export const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
-export const shellPath = (path: string) =>
+export function quoted(word: string): string {
+  return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+export const shellPath = (path: string): string =>
   path.startsWith("~/") ? `"$HOME"/${quoted(path.slice(2))}` : quoted(path);
-export const treeBun = (configured: string) =>
+export const treeBun = (configured: string): string =>
   `"$(p=$(grep -o '"packageManager": *"bun@[^"]*"' package.json 2>/dev/null | sed 's/.*bun@//; s/"$//'); if test -n "$p" && test -x "$HOME/.bun/releases/$p/bin/bun"; then echo "$HOME/.bun/releases/$p/bin/bun"; else echo ${shellPath(configured)}; fi)"`;
 export const sshScript = (host: Host, script: string): string[] => [
   "ssh",

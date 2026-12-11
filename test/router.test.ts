@@ -4,8 +4,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -154,8 +154,7 @@ function tree(path: string, files: Readonly<Record<string, string>>): void {
   commit(path, "base");
 }
 
-const quiet = { ...Bun.env };
-for (const name of [
+const STRIPPED_ENV = new Set([
   "ANA_CHECK_HOST",
   "ANA_RUNNER_ACTIVE",
   "ANA_RUNNER_SPARE_HELD",
@@ -167,9 +166,8 @@ for (const name of [
   "ANA_CLIMB",
   "GIT_INDEX_FILE",
   "EVAL_RUNNER",
-]) {
-  delete quiet[name];
-}
+]);
+const quiet = Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !STRIPPED_ENV.has(name)));
 
 const baseEnv: Record<string, string | undefined> = {
   ...quiet,
@@ -506,7 +504,7 @@ describe.concurrent("the router on the command line", () => {
     writeFileSync(receipt, '{"commit":"oldcommit"}');
     expect((await install()).status).toBe(0);
     expect(files()).toEqual(after);
-    const named = /"commit":\s*"([^"]*)"/u.exec(readFileSync(receipt, "utf8"))?.[1] ?? "";
+    const named = /"commit":\s*"(?<part>[^"]*)"/u.exec(readFileSync(receipt, "utf8"))?.[1] ?? "";
     expect(named.startsWith(gitMaybe(ROUTER, "rev-parse", "HEAD") ?? "no head")).toBe(true);
   });
 });

@@ -17,7 +17,10 @@ import { join } from "../src/meta/path.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ana-log-"));
 let logs = 0;
-const fresh = (): string => join(dir, `${++logs}.jsonl`);
+const fresh = (): string => {
+  logs += 1;
+  return join(dir, `${String(logs)}.jsonl`);
+};
 
 async function waitForFile(path: string): Promise<void> {
   const deadline = performance.now() + 2000;

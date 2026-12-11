@@ -7,7 +7,7 @@ const repoRoot = join(import.meta.dir, "..");
 
 const DISCOVERED_ROOTS = ["test/", "packages/ui/test/"];
 
-const SUITE = /(?:\.(?:test|spec)|\.bun-tests)\.(?:m|c)?[jt]sx?$/;
+const SUITE = /(?:\.(?:test|spec)|\.bun-tests)\.(?:m|c)?[jt]sx?$/u;
 
 function candidateFiles(): string[] {
   const listed = Bun.spawnSync({
@@ -56,11 +56,13 @@ describe("repository test discovery", () => {
   });
 
   it("keeps every in-repo scratch directory inside the one ignored family", () => {
-    const outsideRepo = /tmpdir\(|homedir\(|env\.HOME/;
+    const outsideRepo = /tmpdir\(|homedir\(|env\.HOME/u;
     const offenders: string[] = [];
     for (const path of candidateFiles().filter((p) => p.startsWith("test/") && p.endsWith(".ts"))) {
       const source = readFileSync(join(repoRoot, path), "utf8");
-      const calls = source.matchAll(/mkdtempSync\(([^;]*?)["'`](\.[a-z][A-Za-z0-9._-]*)(?:["'`]|\$\{)/g);
+      const calls = source.matchAll(
+        /mkdtempSync\((?<part>[^;]*?)["'`](?<part2>\.[a-z][A-Za-z0-9._-]*)(?:["'`]|\$\{)/gu,
+      );
       for (const [, args = "", prefix = ""] of calls) {
         if (outsideRepo.test(args) || prefix === ".scratch") continue;
         if (!prefix.startsWith(".ana-scratch-")) offenders.push(`${path} makes ${prefix}`);

@@ -1,26 +1,21 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { conditionsOf, type Limits } from "../kernel/condition.ts";
+import { conditionsOf } from "../kernel/condition.ts";
+import type { Limits } from "../kernel/condition.ts";
 import type { Contract } from "../kernel/contract.ts";
-import {
-  append,
-  CALL_KINDS,
-  eventsOf,
-  isReferenceChange,
-  type LogEvent,
-  read,
-  TRACE_KINDS,
-} from "../kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import type { Ending } from "../kernel/solve.ts";
-import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
+import { INTERRUPTED } from "../kernel/reports.ts";
+import type { Cap } from "../kernel/reports.ts";
 import { ownedBy } from "../kernel/trace.ts";
 import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { existsSync, mkdirSync, renameSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { isString } from "../meta/json-shape.ts";
+import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
@@ -30,20 +25,18 @@ import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "../agent/backends/claude.ts";
 import { webSearchTool } from "../tools/web-search.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
-import {
-  type CommandSandbox,
-  networkReach,
-  type SolveDirs,
-  solveDirs,
-  sandboxBase,
-} from "../tools/command.ts";
+import { networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
+import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { openHarness } from "../harness/open.ts";
-import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
+import { opened as openedInput, publicView, taskFiles } from "../solver/prompt.ts";
+import type { PublicTask } from "../solver/prompt.ts";
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
-import { type SolveRequest, solve } from "../solver/run.ts";
-import { type AgentRun, type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
+import { solve } from "../solver/run.ts";
+import type { SolveRequest } from "../solver/run.ts";
+import { runAgent, sessionClock } from "../agent/session.ts";
+import type { AgentRun, AgentTool } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, openingOf } from "../campaign/opening.ts";
@@ -52,11 +45,11 @@ import {
   copyHarness,
   dropUnlinked,
   harnessNow,
-  type HarnessSnapshot,
   HOME_TOOL_TREE,
   seedSavedHarnesses,
   snapshot,
 } from "./store.ts";
+import type { HarnessSnapshot } from "./store.ts";
 import { builderMemoryBlock, keepMemory } from "./memory.ts";
 import {
   continuation,
@@ -65,13 +58,11 @@ import {
   formatPracticeFailures,
   formatSessionStart,
   MODE_PROMPTS,
-  type Solver,
   systemPrompt,
-  type Used,
   usedLine,
 } from "./prompt.ts";
+import type { Solver, Used } from "./prompt.ts";
 import {
-  type Bench,
   COMPACTED_OPENING_CUE,
   endingWith,
   finishTool,
@@ -79,9 +70,10 @@ import {
   listedPractice,
   practiceLeft,
   practiceTool,
-  traceTool,
   sandboxedTools,
+  traceTool,
 } from "./tools.ts";
+import type { Bench } from "./tools.ts";
 
 const BUILD_FINISHED = "build.finished";
 
@@ -202,7 +194,7 @@ export function layPractice(home: string, tasks: readonly PracticeTask[]): void 
   for (const path of [next, old]) rmSync(path, { recursive: true, force: true });
   mkdirSync(next, { recursive: true });
   for (const { task } of tasks) {
-    const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/g, "-");
+    const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
     const files = taskFiles(task.publicInput);
     const shown =
       files.size === 0
@@ -286,7 +278,9 @@ export async function session(
   writeFileSync(join(dirs.home, "HARNESS.md"), HARNESS_ACCOUNT);
   seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
   const { practiceSolves, ...sessionLimits } = limits;
-  const boundedByBudget = request.campaign !== undefined && openingOf(before)?.budget != null;
+  const openingBudget = openingOf(before)?.budget;
+  const boundedByBudget =
+    request.campaign !== undefined && openingBudget !== null && openingBudget !== undefined;
   append(log, BUILD_STARTED, {
     session: request.id,
     parent: parent.digest,
@@ -590,13 +584,13 @@ async function left(events: readonly LogEvent[], request: BuildRequest, parent: 
   const mine = events.filter(({ data }) => data.session === request.id);
   const started = mine.find(({ kind }) => kind === BUILD_STARTED)?.data;
   const finished = mine.findLast(({ kind }) => kind === BUILD_FINISHED)?.data;
-  if (started === undefined) return undefined;
+  if (started === undefined) return;
   if (started.parent !== parent) {
     throw new Error(`session ${request.id} started from another harness than ${request.parent}`);
   }
   const why = spent(events, request.id);
   if (why !== null) throw new Error(why);
-  const broken = isString(finished?.broken) ? finished.broken : null;
+  const broken = asString(finished?.broken);
   if (finished?.changed !== true || !isString(finished.harness)) return { kept: null, broken };
   const dir = join(request.states, finished.harness);
   if ((await openHarness(dir)).digest !== finished.harness) {
@@ -618,8 +612,9 @@ export async function sessionOnce(
   return built;
 }
 
-export const sessionDirs = (log: string, id: string): SolveDirs =>
-  solveDirs(`build-${basename(dirname(log))}-${id}`);
+export function sessionDirs(log: string, id: string): SolveDirs {
+  return solveDirs(`build-${basename(dirname(log))}-${id}`);
+}
 
 export async function build(request: BuildRequest): Promise<Built> {
   const dirs = sessionDirs(request.log, request.id);

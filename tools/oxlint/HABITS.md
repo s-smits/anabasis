@@ -14,9 +14,9 @@ Expands `AGENTS.md` §12. Read before editing code; write idiomatic code from th
 `bun run lint` runs type-aware Oxlint across `src`, `tools`, `vendor`, `test`, `packages`, `.claude` and `studies` (`--deny-warnings`, `--report-unused-disable-directives`; `packages/ui` runs once `bun run ui:deps` is installed). Two local plugins run alongside built-ins: `ana` and `anti-slop`.
 
 - **Always run strict mode**: `bun run lint -- --strict` (or `ANA_LINT_STRICT=1` / `git config ana.lintStrict true`). Plugin findings fail only in strict mode; CI runs strict mode and `main` must stay at zero.
-- Extra args forward to Oxlint. Four plugin rules carry `[fix]` autofixers (`--fix`); `tools/oxlint/FIXER-DECISIONS.md` documents why others only report.
+- Extra args forward to Oxlint. Five plugin rules carry `[fix]` autofixers (`--fix`); `tools/oxlint/FIXER-DECISIONS.md` documents why others only report.
 - Firing rules print before/after example pairs (`meta.docs.examples`, `TREE_FINDING_EXAMPLES` in `tools/oxlint/tree-findings.ts`, checked by `test/rule-examples.test.ts`).
-- **Never disable rules**: add no `"off"` entries in `.oxlintrc.json` and no inline `oxlint-disable` for plugin rules (`ana/no-inline-slop-answer`).
+- **Never disable rules**: add no `"off"` entries in `.oxlintrc.json` and no inline `oxlint-disable` for plugin rules (`ana/no-inline-slop-answer`, which also requires a `-- <reason>` of ≥3 words on core disables).
 - **Every core rule in scope is explicitly decided** in `.oxlintrc.json` or `tools/oxlint/rules-off.tsv` (`off` with rationale), enforced by `test/lint-registry.test.ts`.
 - **False positives** (`tools/oxlint/not-slop-ledger.ts`):
 
@@ -41,27 +41,36 @@ if (items.length)              →  if (items.length > 0)     // unicorn/explici
 if (maybe?.length)             →  if ((maybe?.length ?? 0) > 0)
 const n = +text; "" + n; !!x   →  Number(text); String(n); x !== undefined
 
-// Positive case first (unicorn/no-negated-condition, eslint/no-else-return)
-if (!ok) { a } else { b }      →  if (ok) { b } else { a }
-a !== b ? x : y                →  a === b ? y : x
+// Imports, equality, regexes & style
+import { a, type T } from "./x.ts"  →  separate `import type { T }` + sorted specifiers (`import/consistent-type-specifier-style`, `eslint/sort-imports`)
+x == null                      →  x === null || x === undefined   // eslint/eqeqeq + eslint/no-eq-null
+n++                            →  n += 1                          // outside for-loop afterthoughts (eslint/no-plusplus)
+/foo (bar|baz)/                →  /foo (?:bar|baz)/u or /foo (?<kind>bar|baz)/u   // require-unicode-regexp + prefer-named-capture-group
+onData: (x) => arr.push(x)     →  onData: (x) => { arr.push(x); } // typescript/strict-void-return
+new URL("x.ts", import.meta.url) → new URL("./x.ts", import.meta.url)  // unicorn/relative-url-style
+
+// Early returns without dead else branches (eslint/no-else-return)
 if (c) { return a } else { return b }   →  if (c) return a;  return b;
 
 // Honest types
-x as T                         →  predicate, `satisfies`, or parse; else  // SAFETY: <checked invariant>
+x as T                         →  predicate, `satisfies`, or parse; else  // SAFETY: <≥3-word invariant>
+x as unknown as T              →  forbidden in prod; parse/narrow at the boundary
 value!                         →  guard: if (value === undefined) throw …
 typeof x === "string"          →  isString(x)               // src/meta/json-shape.ts
+isString(x) ? x : null         →  asString(x)               // asNumber / asRecord too
 Record<string, unknown>        →  JsonObject, or OpenRecord for open views
 function f(input: unknown)     →  declare the type, or prove it in the body
 function f(): unknown          →  return the parsed type
 function f(options: object)    →  named interface
 
 // Single owners in src/meta
-JSON.parse(text)               →  capturedJsonParse(text)   // JsonValue until checked
-JSON.stringify(v)              →  capturedJsonStringify(v)
+JSON.parse(text)               →  capturedJsonParse(text)   // or parseJsonAs<T> (src, vendor, tools, skills)
+JSON.stringify(v)              →  capturedJsonStringify(v)  // src & vendor
 e instanceof Error ? e.message : String(e)   →  errorMessage(e)
 throw new Error("x")  in catch →  throw new Error("x", { cause })
 import { readFileSync } from "node:fs"       →  same name from src/meta/filesystem.ts
 new Promise((r) => setTimeout(r, ms))        →  Bun.sleep(ms), or wait on the condition
+Math.random()                  →  seeded LCG, mkdtempSync, or crypto.randomUUID()
 
 // Arrays & promises
 xs.map(f).filter(Boolean)      →  xs.flatMap((x) => f(x) ?? [])
@@ -84,34 +93,34 @@ Quick checklist:
 
 Test files = `test/` or `*.test.*`.
 
-- **Safety & purity**: `no-side-effect-in-predicate` (no mutation inside `filter`/`find`/`some`/`every`); `no-transposed-argument` (catches swapped/rotated same-file call args); `no-unproven-unknown-parameter` (validate `unknown` params in body via predicate/parser/`errorMessage`).
-- **Owners**: `no-hand-rolled-error-render` [fix]; `require-captured-json-runtime` [fix] (`src`); `require-meta-runtime-import` [fix for 7 wrapped builtins; tests/`.claude` exempt]; `no-hand-rolled-sleep`; `no-lifetime-outside-owner` (route process spawn/kill through `stageCommandIsolation` / `killProcessGroup` / `terminateAndReapProcessGroupId`; tests exempt); `no-react-effect` (derive in render, key reset, handlers, `useSyncExternalStore` or `useMountEffect`; tests exempt); `no-inline-slop-answer`; `no-comments` (bans prose comments outside `SAFETY:`, lint directives, empty `catch`, shebangs, and rule `no fix` headers; per-file decreasing ratchet in `tools/oxlint/comment-ratchet.tsv`); `no-hand-spelled-git` and `no-hand-read-argv` (12.7).
+- **Safety & purity**: `no-side-effect-in-predicate` (AST check banning collection mutations inside `filter`/`find`/`some`/`every`); `no-transposed-argument` (catches swapped/rotated same-file call args); `no-unproven-unknown-parameter` (validate `unknown` params in body via predicate/parser/`errorMessage`); `no-math-random` (forbids unseeded `Math.random()`); `no-focused-or-skipped-test` (forbids `.only`/`.skip`/`.todo` and bare matcher-less `expect()` in tests; `.skipIf(cond)` allowed).
+- **Owners**: `no-hand-rolled-error-render` [fix]; `no-hand-rolled-json-narrow` [fix] (`asString`/`asNumber`/`asRecord`); `require-captured-json-runtime` [fix] (`JSON.parse`+`JSON.stringify` in `src`/`vendor`, `JSON.parse` in `tools`/`.claude`); `require-meta-runtime-import` [fix for 7 wrapped builtins; tests/`.claude` exempt]; `no-hand-rolled-sleep` (direct and arrow-wrapped `setTimeout` sleeps); `no-lifetime-outside-owner` (route process spawn/kill through `stageCommandIsolation` / `killProcessGroup` / `terminateAndReapProcessGroupId`; tests exempt); `no-react-effect` (derive in render, key reset, handlers, `useSyncExternalStore` or `useMountEffect`; tests exempt); `no-inline-slop-answer` (bans plugin disables, bare disables, and core disables without `-- <≥3-word reason>`); `no-comments` (bans prose comments and orphan `SAFETY:` comments outside assertion-attached `SAFETY:`, lint directives, empty `catch`, shebangs, and rule `no fix` headers; per-file decreasing ratchet in `tools/oxlint/comment-ratchet.tsv`); `no-hand-spelled-git` and `no-hand-read-argv` (12.7).
 
 ## 12.5 The `anti-slop` rules
 
 - `no-object-parameters`, `no-runtime-typeof` (use `src/meta/json-shape.ts`; `typeof x === "undefined"` allowed), `no-unsafe-dictionary-type` (no `Record<string, unknown|any>`), `prefer-subpath-import` [fix].
 - `no-unknown-returns` & `no-unknown-type-aliases` (never leak `unknown`/`any` outward; `Set<unknown>`, error `cause`, local input-only types exempt).
 - `no-module-mocking`: inject interfaces instead of mocking modules, `spyOn` on imports/globals (`Date`, `Math`, `performance`, `crypto`, `Bun`, `process`, `globalThis`), mutating them, or faking timers (`env`, `exitCode`, `execPath`, `console` allowed).
-- `require-safety-comment-for-type-assertion`: place `// SAFETY: <verified invariant>` directly above every `as T` (except `as const`).
+- `require-safety-comment-for-type-assertion`: place a standalone `// SAFETY: <≥3-word checked invariant>` (never `as above`) directly above every `as T` (except `as const`); forbids double assertions (`as unknown as T`) in production code.
 
 ## 12.6 Core rules that trip most
 
-- `typescript/strict-boolean-expressions`, `typescript/no-floating-promises` (`ignoreVoid: false`), `typescript/no-misused-promises`, `typescript/no-unsafe-*`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, `typescript/switch-exhaustiveness-check` (`default` does not satisfy), `typescript/restrict-template-expressions`, `typescript/require-array-sort-compare` (use `compareCodeUnits` for hashed/recorded strings), `typescript/prefer-nullish-coalescing`, `typescript/only-throw-error`.
-- `eslint/preserve-caught-error`, `eslint/max-params` (5), `eslint/no-shadow`, `eslint/no-param-reassign`, `eslint/no-else-return`, `eslint/no-empty` (comment empty `catch`), `eslint/no-implicit-coercion`, `eslint/curly`.
-- `unicorn/no-negated-condition`, `unicorn/no-lonely-if`, `unicorn/prefer-at`, `unicorn/no-array-reverse`, `unicorn/prefer-set-has`, `unicorn/explicit-length-check`, `import/no-cycle`.
+- `typescript/strict-boolean-expressions`, `typescript/strict-void-return`, `typescript/no-floating-promises` (`ignoreVoid: false`), `typescript/no-misused-promises`, `typescript/no-unsafe-*`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, `typescript/no-dynamic-delete`, `typescript/switch-exhaustiveness-check` (`default` does not satisfy), `typescript/restrict-template-expressions`, `typescript/require-array-sort-compare` (use `compareCodeUnits` for hashed/recorded strings), `typescript/prefer-nullish-coalescing`, `typescript/only-throw-error`, `promise/no-return-in-finally`, `promise/always-return` (`ignoreLastCallback: true`).
+- `eslint/eqeqeq` + `eslint/no-eq-null`, `eslint/no-plusplus` (`allowForLoopAfterthoughts: true`), `eslint/no-use-before-define` (`functions: false`), `eslint/require-unicode-regexp`, `eslint/prefer-named-capture-group`, `eslint/sort-imports` (`ignoreDeclarationSort: true`), `eslint/prefer-destructuring` (object `VariableDeclarator`), `eslint/complexity` (`modified` max 50), `eslint/preserve-caught-error`, `eslint/max-params` (5), `eslint/max-depth` (4), `eslint/no-shadow`, `eslint/no-param-reassign`, `eslint/no-else-return`, `eslint/no-empty` (comment empty `catch`), `eslint/no-implicit-coercion`, `import/consistent-type-specifier-style` (`prefer-top-level`), `import/no-namespace` (except `typescript5`).
+- `unicorn/no-lonely-if`, `unicorn/prefer-at`, `unicorn/no-array-reverse`, `unicorn/no-array-sort`, `unicorn/no-array-reduce` (simple ops allowed), `unicorn/prefer-set-has`, `unicorn/explicit-length-check`, `unicorn/no-useless-iterator-to-array`, `unicorn/switch-case-braces` (`avoid`), `unicorn/relative-url-style` (`always`), `unicorn/prefer-global-this`, `unicorn/max-nested-calls` (5), `import/no-cycle`.
 
 ## 12.7 The owners in `src/meta`
 
 | Concern | Owner | Key exports |
 | --- | --- | --- |
-| Files / paths / OS | `filesystem.ts`, `path.ts`, `path-containment.ts`, `path-segment.ts`, `os.ts` | `node:fs` surface, `join`, `containsPath`, `isSafePathSegment`, `tmpdir`, `homedir`, `loadavg`, `availableParallelism` |
+| Files / paths / OS | `filesystem.ts`, `path.ts`, `path-containment.ts`, `path-segment.ts`, `os.ts` | `node:fs` surface, `replaceFile`, `join`, `containsPath`, `isSafePathSegment`, `tmpdir`, `homedir`, `loadavg`, `availableParallelism` |
 | Process / subprocess / git | `process.ts`, `subprocess.ts`, `host-tool.ts`, `git.ts` | `runtimeProcess`, `parseArgs`, `capturedSpawn`, `runSync`, `runTextSyncOrThrow`, `killProcessGroup`, `terminateAndReapProcessGroupId`, `hostTool`, `gitOutput`, `gitText`, `gitMaybe`, `repoRoot`, `worktrees` |
-| JSON & hashing | `json-runtime.ts`, `json-shape.ts`, `stable-json.ts`, `digest.ts` | `capturedJsonParse`, `parseJsonAs<T>`, `capturedJsonStringify`, `JsonValue`, `JsonObject`, `OpenRecord`, `isString`/`isNumber`/`isBoolean`/`isRecord`/`asRecord`/`isFunction`, `stableJson`, `canonicalJson`, `sameJsonValue`, `hashJsonValue`, `compareCodeUnits`, `sha256`, `sha256OfFile` |
+| JSON & hashing | `json-runtime.ts`, `json-shape.ts`, `stable-json.ts`, `digest.ts` | `capturedJsonParse`, `parseJsonAs<T>`, `capturedJsonStringify`, `JsonValue`, `JsonObject`, `OpenRecord`, `isString`/`isNumber`/`isBoolean`/`isRecord`/`asString`/`asNumber`/`asRecord`/`recordOf`/`isFunction`, `stableJson`, `canonicalJson`, `sameJsonValue`, `hashJsonValue`, `compareCodeUnits`, `sha256`, `sha256OfFile` |
 | Errors, keys, text, stats | `runtime-values.ts`, `optional-key.ts`, `text.ts`, `bounded-text.ts`, `tally.ts`, `pool.ts` | `errorMessage`, `asError`, `errorCode`, `keyIfDefined`, `keyIfNotNull`, `keysIf`, `hasText`, `textOr`, `plural`, `boundText`, `countBy`, `median`, `pooled` |
 
 Owner-citing `ana` rules:
 - `no-hand-read-argv` → `.claude/skills/main/cli.ts` (`runCommand` in skills; `tools/` uses `parseArgs` from `#src/meta/process.ts`).
-- `no-hand-spelled-git` → `src/meta/git.ts` (skills, `src`, `tools/runs`, `tools/campaign`; `tools/runtime` and tests exempt).
+- `no-hand-spelled-git` → `src/meta/git.ts` (skills, `src`, `tools/runs`, `tools/campaign`, `tools/eval`, `tools/wri`; `tools/runtime` and tests exempt).
 - `no-lifetime-outside-owner` → `stageCommandIsolation` (`src/sandbox/isolation.ts`), `killProcessGroup` / `terminateAndReapProcessGroupId` (`src/meta/subprocess.ts`).
 
 If a rule cites a moved owner, update the rule in the same change.
@@ -122,17 +131,17 @@ If a rule cites a moved owner, update the rule in the same change.
 
 | Kind | Resolution |
 | --- | --- |
-| `no-unused-module`, `no-test-only-module`, `no-unused-export`, `no-test-only-export` | Delete dead code + test, drop unused `export`, or wire into live path |
+| `no-unused-module`, `no-test-only-module`, `no-unused-export`, `no-test-only-export` | Delete dead code + test, drop unused `export` (covers authored roots + `.claude/skills/main/`), or wire into live path |
 | `no-unused-reexport`, `no-superseded-schema-tag` | Delete dead forward or obsolete version branch |
-| `no-stale-reference` | Update path (or cite `<sha>:path` for history); document only live settings |
+| `no-stale-reference` | Update backticked path or Markdown link (or cite `<sha>:path` for history); document only live `ANA_*` settings across `AGENTS.md`, `.env*.example`, and `.claude/skills/**/*.md` |
 
 ## 12.9 The size policy
 
-`tools/loc/source-policy.ts` enforces ≤800 nonblank lines/file, ≤115 lines/function across `src`, `tools`, `vendor` and `.claude/skills`, `AGENTS.md` ≤24,000 bytes, one-way production→helper dependencies, `.claude/skills/main/` isolation from individual skills, `studies/`, and `test/`, and security layer boundaries (`src/meta/` leaf-only; `check-child.ts` runtime imports restricted to `src/meta/*`; `src/kernel/` and `src/sandbox/` never import seats or `src/campaign/`). `source-policy.json` stays empty, and `bun run commit:check`, `bun run gate` and `ci.yml` all run it. Unused exports across authored roots are enforced by `tree/no-unused-export` (`bun run simplify -- --gate`; `commit:check` checks staged lines). No cyclomatic complexity gate exists in v2.
+`tools/loc/source-policy.ts` enforces ≤800 nonblank lines/file, ≤115 lines/function across `src`, `tools`, `vendor` and `.claude/skills`, `AGENTS.md` ≤24,000 bytes, one-way production→helper dependencies, `.claude/skills/main/` isolation from individual skills, `studies/`, and `test/`, and runtime architectural/Rule 3 layer boundaries (`src/meta/` leaf-only; `check-child.ts` imports runtime `src/meta/*`; `src/kernel/`, `src/sandbox/`, `src/solver/` and `src/tools/` never import seats or `src/campaign/`; `src/builder/` never imports `src/{examiner,audit}/`; `src/harness/` and `src/agent/` stay domain-agnostic). `source-policy.json` stays empty, and `bun run commit:check`, `bun run gate` and `ci.yml` all run it. `tools/secrets/scan.ts` also blocks committed credentials and machine-local home directory paths (`/Users/<name>`, `/home/<name>`) outside placeholder usernames. Unused exports across authored roots and `.claude/skills/main/` are enforced by `tree/no-unused-export` (`bun run simplify -- --gate`; `commit:check` checks staged lines). No cyclomatic complexity gate exists in v2.
 
 ## 12.10 Per-path overrides
 
-`.oxlintrc.json` has two overrides only: `test/**` (`await-thenable`, see `tools/oxlint/rules-off.tsv`) and `tools/oxlint/anti-slop/**` (`default` in exhaustive switches). Never add or widen overrides.
+`.oxlintrc.json` has three narrow overrides only: `test/**` (`await-thenable`, see `tools/oxlint/rules-off.tsv`), `src/kernel/acceptance.ts` (`ana/no-comments` for explicit numbered exam acceptance rules, see `tools/oxlint/rules-off.tsv`), and `tools/oxlint/anti-slop/**` (`default` in exhaustive switches). Never add or widen overrides without explicit operator approval.
 
 ## 12.11 Tests
 

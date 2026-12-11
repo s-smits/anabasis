@@ -8,14 +8,8 @@
  * that list empty (`expectQuiet`).
  */
 import { AxeBuilder } from "@axe-core/playwright";
-import {
-  type Browser,
-  type BrowserContext,
-  chromium,
-  errors,
-  type Page,
-  expect as web,
-} from "@playwright/test";
+import { chromium, errors, expect as web } from "@playwright/test";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "../../../src/meta/filesystem.ts";
 import { tmpdir } from "../../../src/meta/os.ts";
 import { join } from "../../../src/meta/path.ts";
@@ -23,7 +17,8 @@ import {
   interruptAndReapProcessGroup,
   terminateAndReapProcessGroupId,
 } from "../../../src/meta/subprocess.ts";
-import { type Fixture, writeFixtureCampaign } from "./fixture-campaign.ts";
+import { writeFixtureCampaign } from "./fixture-campaign.ts";
+import type { Fixture } from "./fixture-campaign.ts";
 
 export interface Served {
   readonly url: (query?: string) => string;
@@ -39,9 +34,9 @@ export interface Opened {
 }
 
 const PACKAGE = join(import.meta.dir, "..");
-const STARTED = /anabasis at (http:\/\/127\.0\.0\.1:\d+)\/\?token=([0-9a-f]+)/u;
+const STARTED = /anabasis at (?<part>http:\/\/127\.0\.0\.1:\d+)\/\?token=(?<part2>[0-9a-f]+)/u;
 const START_MS = 20_000;
-const LAUNCHED = /<launched> pid=(\d+)/u;
+const LAUNCHED = /<launched> pid=(?<num>\d+)/u;
 /** How long one load, click or other action may wait: at Playwright's own 30 s, two waits fill the
  *  test's 60 s and the stuck step names nothing; at 15 s it fails with its own message. */
 const ACTION_MS = 15_000;
@@ -171,7 +166,9 @@ export async function openPage(
 export function drawn(page: Page): Promise<string> {
   return page.evaluate(async () => {
     await new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(resolve));
+      requestAnimationFrame(() => {
+        requestAnimationFrame(resolve);
+      });
     });
     const main = document.querySelector("main");
     if (main === null) return "no main";

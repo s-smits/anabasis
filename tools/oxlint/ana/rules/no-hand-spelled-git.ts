@@ -1,9 +1,10 @@
 // no fix
-import { defineRule, type ESTree } from "@oxlint/plugins";
+import { defineRule } from "@oxlint/plugins";
+import type { ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 import { isOneOf, isTestFile, isUnder } from "../shared.ts";
 
-const TREES = [".claude/skills", "src", "tools/runs", "tools/d2"];
+const TREES = [".claude/skills", "src", "tools/runs", "tools/campaign", "tools/eval", "tools/wri"];
 const OWNER = "src/meta/git.ts";
 const SPAWNERS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]);
 

@@ -1,6 +1,7 @@
 import Fuse from "fuse.js";
 import { Check, ChevronDown } from "lucide-react";
-import { type FocusEvent, memo, useId, useMemo, useRef, useState } from "react";
+import { memo, useId, useMemo, useRef, useState } from "react";
+import type { FocusEvent } from "react";
 import { Search } from "../views/controls.tsx";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 
@@ -346,7 +347,7 @@ export function Choose({
   every: { readonly label: string; readonly detail?: string };
   format?: (value: string) => string;
   detail?: (value: string) => string;
-}) {
+}): React.JSX.Element {
   const ticked = new Set(chosen.length === 0 ? [EVERY] : chosen);
   const groups = [
     {

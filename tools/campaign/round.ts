@@ -2,59 +2,57 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
-import { predicted, type Report } from "#src/campaign/comparison.ts";
+import { predicted } from "#src/campaign/comparison.ts";
+import type { Report } from "#src/campaign/comparison.ts";
 import type { AgentConfig } from "#src/campaign/opening.ts";
-import {
-  type CheckpointRequest,
-  checkpoint,
-  type Judging,
-  refuseTerms,
-  scoredSet,
-} from "#src/campaign/round.ts";
-import { sessionOnce, type BuildRequest, type Practised } from "#src/builder/session.ts";
+import { checkpoint, refuseTerms, scoredSet } from "#src/campaign/round.ts";
+import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
+import { sessionOnce } from "#src/builder/session.ts";
+import type { BuildRequest, Practised } from "#src/builder/session.ts";
 import type { Reader } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
   JUDGE_STEP,
-  type JudgeWeights,
-  type ObjectiveRule,
   objectiveRuleOf,
   scoresIn,
   testedSet,
   testOf,
   TIE_BREAK_STEP,
 } from "#src/kernel/compare.ts";
-import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
+import type { JudgeWeights, ObjectiveRule } from "#src/kernel/compare.ts";
+import { codeObjective, contractHash, hasJudge } from "#src/kernel/contract.ts";
+import type { Contract } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import { type Cap, capHolds } from "#src/kernel/reports.ts";
+import { capHolds } from "#src/kernel/reports.ts";
+import type { Cap } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
-import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
+import { taskSets } from "#src/kernel/task.ts";
+import type { TaskPackage } from "#src/kernel/task.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
 import {
   campaignLog,
-  hostSession,
-  modelNamed,
-  PROMOTED,
-  seatFork,
-  starter,
-  stayAwake,
-  type Kept,
-  resolveCheckpoint,
-  openCampaign,
-  PACK_OPTIONS,
-  type AskedSetting,
   commandSeconds,
   firstRecord,
+  hostSession,
   keepSetting,
+  modelNamed,
+  openCampaign,
+  PACK_OPTIONS,
+  PROMOTED,
   recordedSetting,
+  resolveCheckpoint,
+  seatFork,
   SETTING_OPTIONS,
   settingAsked,
+  starter,
+  stayAwake,
 } from "./campaign.ts";
+import type { AskedSetting, Kept } from "./campaign.ts";
 
 export type Campaign = Awaited<ReturnType<typeof openCampaign>>;
 type Reviewers = ReturnType<Campaign["reviewers"]>;
@@ -471,13 +469,18 @@ function accounted({
   ];
 }
 
-export const solved: Seated = (campaign, { builder }) => ({
-  builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.builder },
-  solve: (task, harness, kill, comparison) =>
-    campaign.solveOnce(task, harness, campaign.test, kill, comparison),
-  setting: campaign.setting(campaign.test),
-  paid: true,
-});
+export function solved(
+  campaign: Parameters<Seated>[0],
+  { builder }: Parameters<Seated>[1],
+): ReturnType<Seated> {
+  return {
+    builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.builder },
+    solve: (task, harness, kill, comparison) =>
+      campaign.solveOnce(task, harness, campaign.test, kill, comparison),
+    setting: campaign.setting(campaign.test),
+    paid: true,
+  };
+}
 
 const FIRST_PARTY_VENDORS = new Map<string, string>(
   (

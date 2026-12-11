@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { absentFrom, SEATS, seatLines, seatsOf } from "#skills/design-and-seats/scripts/seat-view.ts";
+import { absentFrom, seatLines, SEATS, seatsOf } from "#skills/design-and-seats/scripts/seat-view.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";

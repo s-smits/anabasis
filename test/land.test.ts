@@ -171,13 +171,13 @@ const stack = (top = upper, ...more: ReturnType<typeof pull>[]): string =>
 
 const statusesOf = (ghLog: string, context: string): string[] =>
   logLines(ghLog).flatMap((line) => {
-    const match = /\/statuses\/(\w+) -f state=(\w+) -f context=(\S+)/u.exec(line);
+    const match = /\/statuses\/(?<word>\w+) -f state=(?<word2>\w+) -f context=(?<part>\S+)/u.exec(line);
     return match?.[3] === context ? [`${match[2]} ${match[1]}`] : [];
   });
 const describedOf = (ghLog: string, context: string): string[] =>
   logLines(ghLog).flatMap((line) => {
     const match =
-      /\/statuses\/(\w+) -f state=\w+ -f context=(\S+) -f description=(.+) --silent( -f target_url=\S+)?$/u.exec(
+      /\/statuses\/(?<word>\w+) -f state=\w+ -f context=(?<part>\S+) -f description=(?<rest>.+) --silent(?<part2> -f target_url=\S+)?$/u.exec(
         line,
       );
     return match?.[2] === context ? [`${match[1]} ${match[3]}`] : [];
@@ -331,7 +331,7 @@ describe.concurrent("bun run land", () => {
       `${upper} passed the whole gate on its own checkout`,
     ]);
     expect(statuses("mergeable")).toEqual([`success ${lowerDocs}`, `success ${upper}`]);
-    expect(writes().filter((line) => !/context=(ana\/commit|mergeable) /u.test(line))).toEqual([]);
+    expect(writes().filter((line) => !/context=(?:ana\/commit|mergeable) /u.test(line))).toEqual([]);
     expect(logLines(ghLog).some((line) => line.startsWith("run list"))).toBe(false);
   });
 
@@ -349,9 +349,10 @@ describe.concurrent("bun run land", () => {
     const { dir, runLand, ghLog, described, statuses } = sandbox();
     expect((await runLand(["12", "--sanitize"])).status).toBe(0);
     const posted = logLines(ghLog).flatMap((line) => {
-      const match = /\/statuses\/(\w+) -f state=(\w+) -f context=(\S+) -f description=(.+) --silent$/u.exec(
-        line,
-      );
+      const match =
+        /\/statuses\/(?<word>\w+) -f state=(?<word2>\w+) -f context=(?<part>\S+) -f description=(?<rest>.+) --silent$/u.exec(
+          line,
+        );
       return match === null ? [] : [[match[1], match[3], match[2], match[4]]];
     });
     const latest = new Map(
@@ -374,9 +375,10 @@ describe.concurrent("bun run land", () => {
     expect((await runLand(["12", "--sanitize"])).status).toBe(0);
     const shown = join(dir, "shown-green");
     const rows = logLines(ghLog).flatMap((line) => {
-      const match = /\/statuses\/(\w+) -f state=(\w+) -f context=(\S+) -f description=(.+) --silent$/u.exec(
-        line,
-      );
+      const match =
+        /\/statuses\/(?<word>\w+) -f state=(?<word2>\w+) -f context=(?<part>\S+) -f description=(?<rest>.+) --silent$/u.exec(
+          line,
+        );
       return match === null ? [] : [[match[1], match[3], match[2], match[4]].join("\t")];
     });
     writeFileSync(shown, `${rows.join("\n")}\n`);
@@ -410,7 +412,7 @@ describe.concurrent("bun run land", () => {
     );
     expect(gatesRun(gateLog)).toContain(`${stacked} suite`);
     const merges = logLines(ghLog).filter((line) => line.includes("/merge-async") && line.includes("-X PUT"));
-    expect(merges.map((line) => /pulls\/(\d+)\//u.exec(line)?.[1])).toEqual(["15"]);
+    expect(merges.map((line) => /pulls\/(?<num>\d+)\//u.exec(line)?.[1])).toEqual(["15"]);
   });
 
   it("with no pull request named lands the stack that holds the oldest stacked pull request, up to its top", async () => {
@@ -1024,7 +1026,7 @@ describe.concurrent("bun run land", () => {
     );
     expect(statuses("ci.yml")).toEqual([`failure ${upper}`]);
     expect(
-      logLines(ghLog).some((line) => /^(workflow run|run rerun)/u.test(line) || line.includes("/merge")),
+      logLines(ghLog).some((line) => /^(?:workflow run|run rerun)/u.test(line) || line.includes("/merge")),
     ).toBe(false);
     expect(statuses("ana/stack-gate")).toEqual([]);
 

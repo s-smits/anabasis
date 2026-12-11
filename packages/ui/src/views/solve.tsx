@@ -3,8 +3,10 @@ import { Section } from "../components/layout.tsx";
 import { Badge, Card, Code } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";
 import { Trace } from "../components/trace.tsx";
-import { detailsOf, type Live, useSolve } from "../live.ts";
-import { type CampaignReading, isRejection, shortHash, type SolveDetail } from "../models.ts";
+import { detailsOf, useSolve } from "../live.ts";
+import type { Live } from "../live.ts";
+import { isRejection, shortHash } from "../models.ts";
+import type { CampaignReading, SolveDetail } from "../models.ts";
 import type { Navigation, RouteChange } from "../route.ts";
 import { AnswerIssues, DetailHead, EndingBadge, harnessLabel, Pending, sideLabel } from "./drill.tsx";
 import { money, seconds } from "./format.ts";
@@ -176,7 +178,12 @@ export function SolveAnswerView({
   navigation,
   back,
   backLabel,
-}: Back & { live: Live<SolveDetail>; late: boolean; reading: CampaignReading; navigation: Navigation }) {
+}: Back & {
+  live: Live<SolveDetail>;
+  late: boolean;
+  reading: CampaignReading;
+  navigation: Navigation;
+}): React.JSX.Element {
   if (live.data === null || (!live.current && late)) {
     return <Pending live={live} what={`solve ${navigation.route.solve ?? ""}`} />;
   }
@@ -196,7 +203,7 @@ export function SolveView({
   navigation,
   back,
   backLabel,
-}: Back & { reading: CampaignReading; navigation: Navigation }) {
+}: Back & { reading: CampaignReading; navigation: Navigation }): React.JSX.Element {
   const live = useSolve(detailsOf(reading), navigation.route.solve);
   return (
     <SolveAnswerView

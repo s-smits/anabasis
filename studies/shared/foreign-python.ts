@@ -6,7 +6,8 @@ import { basename, dirname, join, normalize, relative } from "#src/meta/path.ts"
 import { runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { pinnedPythonDir } from "#src/sandbox/policy.ts";
-import { AARCH64, foreignFiles, foreignPrograms, type Place } from "#src/harness/place.ts";
+import { AARCH64, foreignFiles, foreignPrograms } from "#src/harness/place.ts";
+import type { Place } from "#src/harness/place.ts";
 
 export interface PythonFor {
   readonly interpreter: (version: string) => string | null;
@@ -27,7 +28,7 @@ interface Distribution {
 
 const SHARED_LIBRARY = /\.(?:so(?:\.\d+)*|dylib|dll|pyd)$/u;
 
-const RECORD_PATH = /^(?:"((?:[^"]|"")*)"|([^,]*))/u;
+const RECORD_PATH = /^(?:"(?<part>(?:[^"]|"")*)"|(?<part2>[^,]*))/u;
 
 export class PlatformRefusal extends Error {}
 
@@ -139,8 +140,8 @@ async function distributionsIn(tree: string): Promise<Map<string, Distribution>>
     const wheel = existsSync(join(tree, info, "WHEEL"))
       ? readFileSync(join(tree, info, "WHEEL"), "utf8")
       : "";
-    const named = /python(\d)\.(\d+)/u.exec(site);
-    const [, major, minor] = named ?? /^Tag: cp(\d)(\d+)-/mu.exec(wheel) ?? [];
+    const named = /python(?<num>\d)\.(?<num2>\d+)/u.exec(site);
+    const [, major, minor] = named ?? /^Tag: cp(?<major>\d)(?<minor>\d+)-/mu.exec(wheel) ?? [];
     const distribution = {
       site,
       requirement: `${folder.slice(0, cut)}==${folder.slice(cut + 1)}`,
@@ -166,7 +167,7 @@ function prefixOf(tree: string, path: string): string | null {
 function venvOf(prefix: string): string | null {
   const cfg = join(prefix, "pyvenv.cfg");
   if (!existsSync(cfg)) return null;
-  return /^version(?:_info)?\s*=\s*(\d+(?:\.\d+)+)/mu.exec(readFileSync(cfg, "utf8"))?.[1] ?? null;
+  return /^version(?:_info)?\s*=\s*(?<part>\d+(?:\.\d+)+)/mu.exec(readFileSync(cfg, "utf8"))?.[1] ?? null;
 }
 
 function libraryOf(prefix: string): string | null {
@@ -181,7 +182,7 @@ function interpreterFor(tree: string, prefix: string, files: readonly string[], 
   const library = lib ?? `python${(venv ?? "").split(".").slice(0, 2).join(".")}`;
   const header = join(at, "include", library, "patchlevel.h");
   const patch = existsSync(header)
-    ? /PY_VERSION\s+"([^"]+)"/u.exec(readFileSync(header, "utf8"))?.[1]
+    ? /PY_VERSION\s+"(?<part>[^"]+)"/u.exec(readFileSync(header, "utf8"))?.[1]
     : undefined;
   const version = patch ?? venv ?? library.slice("python".length);
   const named = `${prefix} (CPython ${version})`;

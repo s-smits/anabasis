@@ -1,4 +1,5 @@
-import { type Tally, upperBound } from "#src/kernel/compare.ts";
+import { upperBound } from "#src/kernel/compare.ts";
+import type { Tally } from "#src/kernel/compare.ts";
 
 const DRAWS = 4000;
 const MODULUS = 2_147_483_647;

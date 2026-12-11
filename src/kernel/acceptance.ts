@@ -11,17 +11,19 @@
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { Pointer } from "typebox/value";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { gainOver, GAP_FLOOR, objectiveRuleOf } from "./compare.ts";
-import { answerFormatFault, codeObjective, type Contract, hasJudge } from "./contract.ts";
-import { eventsOf, type LogEvent } from "./log.ts";
+import { answerFormatFault, codeObjective, hasJudge } from "./contract.ts";
+import type { Contract } from "./contract.ts";
+import { eventsOf } from "./log.ts";
+import type { LogEvent } from "./log.ts";
 import {
   applicableTruthChecks,
-  type Brief,
   decided,
   decides,
   faultyOf,
@@ -31,10 +33,8 @@ import {
   requiredToolsOf,
   scoresOf,
   spelled,
-  type Task,
-  type Verdict,
-  type Verifier,
 } from "./verify.ts";
+import type { Brief, Task, Verdict, Verifier } from "./verify.ts";
 
 const FLOOR = `${String(GAP_FLOOR * 100)}%`;
 

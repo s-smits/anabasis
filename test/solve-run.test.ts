@@ -1,17 +1,15 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  createModels,
-  fauxAssistantMessage,
-  type FauxResponseStep,
-  fauxProvider,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { type AgentTool, runAgent } from "../src/agent/session.ts";
+import { runAgent } from "../src/agent/session.ts";
+import type { AgentTool } from "../src/agent/session.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { read } from "../src/kernel/log.ts";
-import { Cancellation, type Ending, SILENT_SECONDS } from "../src/kernel/solve.ts";
-import { openVerifier, type Verdict } from "../src/kernel/verify.ts";
+import { Cancellation, SILENT_SECONDS } from "../src/kernel/solve.ts";
+import type { Ending } from "../src/kernel/solve.ts";
+import { openVerifier } from "../src/kernel/verify.ts";
+import type { Verdict } from "../src/kernel/verify.ts";
 import { manifestOf, readAnswerFiles } from "../src/kernel/answer-files.ts";
 import {
   cpSync,
@@ -24,25 +22,19 @@ import {
   utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { NUDGE } from "../src/solver/prompt.ts";
-import {
-  type DeadlineClock,
-  judge,
-  solve,
-  type SolveRequest,
-  type SolveRun,
-  startDeadline,
-  timed,
-} from "../src/solver/run.ts";
-import { text as toolText, tool as seatTool } from "../src/tools/answer.ts";
+import { judge, solve, startDeadline, timed } from "../src/solver/run.ts";
+import type { DeadlineClock, SolveRequest, SolveRun } from "../src/solver/run.ts";
+import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 
-const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;
+const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CANARY = "hidden-canary-7f3a";
 const CONTRACT: Contract = {
   answerFormat: {
@@ -82,10 +74,6 @@ const RUN: SolveRun = {
 };
 const providerStop = (text: string, errorMessage?: string) =>
   fauxAssistantMessage(text, errorMessage === undefined ? {} : { stopReason: "error", errorMessage });
-
-function attemptEnding(run: Partial<SolveRun>, overrides: Partial<SolveRequest> = {}) {
-  return judge({ ...judgement.request, ...overrides }, "t-1-1", { ...RUN, ...run });
-}
 
 const noWait = async () => {};
 afterAll(() => {
@@ -143,6 +131,10 @@ function setup(responses: FauxResponseStep[], overrides: Partial<SolveRequest> =
 
 const judgement = setup([]);
 
+function attemptEnding(run: Partial<SolveRun>, overrides: Partial<SolveRequest> = {}) {
+  return judge({ ...judgement.request, ...overrides }, "t-1-1", { ...RUN, ...run });
+}
+
 const written = fauxAssistantMessage(
   fauxToolCall("bash", { command: `printf %s '{"answer":"42"}' > answer.json` }),
   toolUse,
@@ -167,7 +159,9 @@ function virtualClock() {
     after: (ms, fall) => {
       const deadline = { at: now + ms, fall };
       armed.add(deadline);
-      return () => armed.delete(deadline);
+      return () => {
+        armed.delete(deadline);
+      };
     },
   };
   const advance = (ms: number) => {
@@ -271,29 +265,29 @@ describe.concurrent("a solve's wall activity", () => {
       },
     ]);
     expect(result.ending).toMatchObject({ outcome: "non-result", kind: "provider" });
-    expect("reason" in result.ending && /\d+/.exec(result.ending.reason)?.[0]).toBe("30");
+    expect("reason" in result.ending && /\d+/u.exec(result.ending.reason)?.[0]).toBe("30");
     const turns = result.events.filter(({ kind }) => kind === "solve.turn");
     expect(turns.map(({ data }) => data.stopReason)).toEqual(["error"]);
   });
 });
 
-describe("a solve's deadline across a host's sleep", () => {
-  function splitClock() {
-    const timers: { readonly ms: number; readonly fall: () => void; lowered: boolean }[] = [];
-    const at = { now: 0 };
-    const clock: DeadlineClock = {
-      now: () => at.now,
-      after: (ms, fall) => {
-        const timer = { ms, fall, lowered: false };
-        timers.push(timer);
-        return () => {
-          timer.lowered = true;
-        };
-      },
-    };
-    return { clock, timers, at };
-  }
+function splitClock() {
+  const timers: { readonly ms: number; readonly fall: () => void; lowered: boolean }[] = [];
+  const at = { now: 0 };
+  const clock: DeadlineClock = {
+    now: () => at.now,
+    after: (ms, fall) => {
+      const timer = { ms, fall, lowered: false };
+      timers.push(timer);
+      return () => {
+        timer.lowered = true;
+      };
+    },
+  };
+  return { clock, timers, at };
+}
 
+describe("a solve's deadline across a host's sleep", () => {
   it("is armed again for the rest when its timer fires before the solve's own clock reaches it, falls once that clock has, and lowers the timer armed last", () => {
     const { clock, timers, at } = splitClock();
     const deadline = startDeadline(30 * 60, clock);
@@ -388,7 +382,7 @@ describe.concurrent("a solve's ending precedence", () => {
     expect(SILENT_SECONDS).toBe(600);
     const silent = await attemptEnding({ wallEnded: true, silentSeconds: SILENT_SECONDS });
     expect(silent).toMatchObject({ outcome: "non-result", kind: "provider" });
-    expect("reason" in silent && /\d+/.exec(silent.reason)?.[0]).toBe("10");
+    expect("reason" in silent && /\d+/u.exec(silent.reason)?.[0]).toBe("10");
   });
 
   it("names a kill by the source its signal carries, an unlabelled one the caller's, and keeps a solve's own wall a fail", async () => {
@@ -480,12 +474,12 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const looked = calls[1]?.text;
     if (!isString(looked)) throw new Error("Missing the task's text");
     for (const fact of ["t-1", "fixture", "base"]) expect(looked).toContain(fact);
-    expect(looked.match(/\b\d+:\d\d\b/g)).toEqual([expect.stringMatching(/^0:\d\d$/), "10:00"]);
+    expect(looked.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
     const [done] = finished();
     expect(done?.data.turns).toBe(5);
     expect(done?.data.prompts).toBe(1);
     expect(done?.data.billed).toBeGreaterThan(0);
-    expect(done?.data.harness).toMatch(/^[0-9a-f]{64}$/);
+    expect(done?.data.harness).toMatch(/^[0-9a-f]{64}$/u);
     expect(done?.data).not.toHaveProperty("cpu");
     const record = (kind: string) => events().find((event) => event.kind === kind)?.data;
     expect(record("solve.started")?.condition).toBe("c-fixture");
@@ -531,7 +525,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     ]);
     expect(calls[0]?.text).toContain('"base": 7');
     expect(calls[1]?.text).toContain('"additionalProperties": false');
-    expect(calls[4]?.text).toMatch(/\/home\n+\[Solve time used: 0:\d\d of 10:00\]$/);
+    expect(calls[4]?.text).toMatch(/\/home\n+\[Solve time used: 0:\d\d of 10:00\]$/u);
     expect(sent[0]).toContain('"name":"submit"');
     expect(sent[0]).toContain("answer.json");
     expect(sent[0]).toContain("1 file");
@@ -586,13 +580,13 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const said = spent
       .events()
       .flatMap(({ kind, data }) => (kind === "solve.call" && isString(data.text) ? [data.text] : []));
-    expect(said.map((text) => /Turn (\d+) of (\d+)/.exec(text)?.slice(1))).toEqual([
+    expect(said.map((text) => /Turn (?<num>\d+) of (?<num2>\d+)/u.exec(text)?.slice(1))).toEqual([
       ["1", "3"],
       ["2", "3"],
       ["3", "3"],
     ]);
     for (const text of said) {
-      expect(text.match(/\b\d+:\d\d\b/g)).toEqual([expect.stringMatching(/^0:\d\d$/), "10:00"]);
+      expect(text.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
     }
     const last = setup([written, scale, fauxAssistantMessage(fauxToolCall("submit", {}), toolUse)], {
       limits,
@@ -644,8 +638,8 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const [cut] = events().flatMap(({ kind, data }) => (kind === "solve.call" ? [data] : []));
     expect(cut).toMatchObject({ tool: "bash", isError: true });
     expect(cut?.text).toContain("began");
-    expect(cut?.text).toMatch(/\b4[12] seconds\b/);
-    expect(cut?.text).toMatch(/0:4\d of 0:48/);
+    expect(cut?.text).toMatch(/\b4[12] seconds\b/u);
+    expect(cut?.text).toMatch(/0:4\d of 0:48/u);
   }, 120_000);
 
   it.concurrent("reruns a failed provider turn three times, then reports it as the provider's non-result", async () => {
@@ -765,7 +759,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const move: FauxResponseStep = () => {
       const guide = join(harness, "agent", "BUILT_AGENTS.md");
       const { atime, mtime } = statSync(guide);
-      writeFileSync(guide, readFileSync(guide, "utf8").replace(/\S/, "#"));
+      writeFileSync(guide, readFileSync(guide, "utf8").replace(/\S/u, "#"));
       utimesSync(guide, atime, mtime);
       return fauxAssistantMessage("Rewritten.");
     };
@@ -782,7 +776,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const { request, finished } = setup(answer, {
       verify: async () => ({ kind: "non-result", reason: "value: the wall broke" }),
     });
-    await expect(solve(request, noWait)).rejects.toThrow(/t-1.*value/);
+    await expect(solve(request, noWait)).rejects.toThrow(/t-1.*value/u);
     expect(finished().at(-1)?.data.ending).toMatchObject({ outcome: "non-result", kind: "verifier" });
   }, 120_000);
 

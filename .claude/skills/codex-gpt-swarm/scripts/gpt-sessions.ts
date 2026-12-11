@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { MINUTE_MS } from "#src/meta/clock.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
@@ -14,14 +15,8 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import {
-  asRecord,
-  isBoolean,
-  isNumber,
-  isString,
-  type JsonObject,
-  type JsonValue,
-} from "#src/meta/json-shape.ts";
+import { asRecord, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -142,9 +137,9 @@ const MANIFEST_FIELDS = new Set([
   "sessions",
 ]);
 const SESSION_FIELDS = new Set(["name", "task", "workdir", "sandbox", "ownedPaths", "effort"]);
-const NAME = /^[a-z][a-z0-9_]{0,47}$/;
-const THREAD_STARTED = /^\{"type":"thread\.started","thread_id":"([\w-]{8,128})"/m;
-const RATE_LIMIT = /(?:\b429\b|too many requests|(?:rate|usage).?limit)/i;
+const NAME = /^[a-z][a-z0-9_]{0,47}$/u;
+const THREAD_STARTED = /^\{"type":"thread\.started","thread_id":"(?<part>[\w-]{8,128})"/mu;
+const RATE_LIMIT = /(?:\b429\b|too many requests|(?:rate|usage).?limit)/iu;
 const CODEX_CANDIDATES = ["/Applications/ChatGPT.app/Contents/Resources/codex", "/opt/homebrew/bin/codex"];
 const RESUME_PROMPT =
   "This session stopped before it ended. Continue the task from where it stopped, and end with the complete report the task asks for, repeating any part of it you already gave.";
@@ -318,7 +313,7 @@ function sessionOf(manifest: JsonObject, raw: JsonValue, at: string, instruction
   }
   if (
     !Array.isArray(ownedPaths) ||
-    !ownedPaths.every((p) => isString(p) && p.trim() !== "" && !/[\0\r\n]/.test(p))
+    !ownedPaths.every((p) => isString(p) && p.trim() !== "" && !/[\0\r\n]/u.test(p))
   ) {
     throw new Error(`${at}.ownedPaths must list non-empty single-line paths`);
   }
@@ -468,7 +463,7 @@ async function attempt(session: Session, run: Execution, threadId: string | null
     await child.exited;
     return {
       exitCode: child.exitCode,
-      signal: child.signalCode == null ? null : String(child.signalCode),
+      signal: child.signalCode === null ? null : String(child.signalCode),
       spawnError: null,
       from,
     };

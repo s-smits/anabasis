@@ -1,10 +1,13 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, read, TRACE_KINDS } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { callPrograms } from "../kernel/call-programs.ts";
-import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
+import { checkCouldNotRun } from "../kernel/solve.ts";
+import type { Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
-import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
+import { codeObjective, hasJudge } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
 import {
   callList,
   callText,
@@ -13,35 +16,30 @@ import {
   isHighToolErrorRate,
   traceOf,
 } from "../kernel/trace.ts";
-import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
-import { answerImages, type Extracted, extract, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
+import { readAnswerFiles } from "../kernel/answer-files.ts";
+import type { FileManifest } from "../kernel/answer-files.ts";
+import { answerImages, extract, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
+import type { Extracted } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
 import {
+  effectiveRulings,
   ended,
+  isExcludedRejection,
   passed,
   practiceRan,
   rejected,
-  isExcludedRejection,
   solvesIn,
-  effectiveRulings,
   verdictsOf,
 } from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
-import {
-  differenceOf,
-  GAP_FLOOR,
-  gainOver,
-  gapBasis,
-  type ObjectiveRule,
-  objectiveRuleOf,
-  type Paired,
-  testOf,
-} from "../kernel/compare.ts";
+import { differenceOf, gainOver, GAP_FLOOR, gapBasis, objectiveRuleOf, testOf } from "../kernel/compare.ts";
+import type { ObjectiveRule, Paired } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
 import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
 import { mean } from "../meta/tally.ts";
@@ -52,8 +50,10 @@ import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { budgetLeft } from "../campaign/opening.ts";
-import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
-import { type Listed, measuredClause, type ModePrompts, sandboxNotice } from "./prompt.ts";
+import { checkTool, harnessNow, snapshot } from "./store.ts";
+import type { Freezing, HarnessSnapshot } from "./store.ts";
+import { measuredClause, sandboxNotice } from "./prompt.ts";
+import type { Listed, ModePrompts } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
 export interface Bench extends Freezing {
@@ -170,7 +170,7 @@ function measuredText(
   return `${overall}${itemBandsText(against, scoresOf(checker))}`;
 }
 
-export function recordsOf(events: readonly LogEvent[]) {
+export function recordsOf(events: readonly LogEvent[]): Map<string, Map<string, PracticeRecord>> {
   const stands = effectiveRulings(events);
   const byTask = new Map<string, Map<string, PracticeRecord>>();
   for (const solve of ended(practiceRan(events))) {

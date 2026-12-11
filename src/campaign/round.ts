@@ -1,12 +1,17 @@
-import { draw, type JudgeWeights, type ObjectiveRule } from "../kernel/compare.ts";
+import { draw } from "../kernel/compare.ts";
+import type { JudgeWeights, ObjectiveRule } from "../kernel/compare.ts";
 import { familiesOf } from "../kernel/history.ts";
-import { append, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
-import { type Cap, capHolds, lastReports, poolOf } from "../kernel/reports.ts";
+import { append, isReferenceChange, read } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
+import { capHolds, lastReports, poolOf } from "../kernel/reports.ts";
+import type { Cap } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
-import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
-import { ranUnder, auditErrorOf, rejected, solvesIn } from "../kernel/solves.ts";
+import { checkCouldNotRun, nonRetryableProvider } from "../kernel/solve.ts";
+import type { Ending } from "../kernel/solve.ts";
+import { auditErrorOf, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
-import { asRecord, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { sameJsonValue } from "../meta/stable-json.ts";
@@ -17,16 +22,14 @@ import { JUDGED_TASK_DOLLARS, Refused } from "./admission.ts";
 import { tasksByEpoch } from "./climb.ts";
 import { budgetLeft } from "./opening.ts";
 import {
+  CHECK_DEFECT,
   compared,
   coverageOf,
-  CHECK_DEFECT,
-  type Fixed,
   fixedIn,
   judgingLeft,
   NO_LABELS,
   NOTHING,
   rejections,
-  type Report,
   REPORTED,
   reported,
   solvesUnder,
@@ -34,6 +37,7 @@ import {
   startOf,
   UNSETTLED,
 } from "./comparison.ts";
+import type { Fixed, Report } from "./comparison.ts";
 import type { Practised } from "../builder/session.ts";
 
 interface Kept {
@@ -90,7 +94,11 @@ const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
 const UNCOMPARED: ReadonlySet<string> = new Set(["session", "tasks", "retained"]);
 
-export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
+export function scoredSet(
+  events: readonly LogEvent[],
+  target: number,
+  contract: string,
+): { tasks: string[] } {
   const isScoredStart = ({ kind, data }: LogEvent) => kind === STARTED && data.ladder !== true;
   const began = events.findLastIndex(isScoredStart);
   const since = new Set(tasksByEpoch(events.slice(began + 1)).flat());
@@ -231,7 +239,12 @@ export function refuseTerms(terms: Terms, of: { readonly log: string; readonly i
   if (startOf(events, of.id) === undefined) refuseUnscorable(terms, of.log);
 }
 
-export function dispute(log: string, id: string, version: string, found: { solve: string; reason: string }) {
+export function dispute(
+  log: string,
+  id: string,
+  version: string,
+  found: { solve: string; reason: string },
+): boolean {
   const state = taskStates(read(log)).get(version);
   if (state === undefined || !DISPUTABLE.has(state)) return false;
   append(log, TASK_STATE, { version, state: "disputed", session: id, ...found });

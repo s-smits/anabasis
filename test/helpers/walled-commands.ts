@@ -20,9 +20,7 @@ async function said(command: string): Promise<string> {
   });
   return output.trim();
 }
-const answers = await commands.reduce<Promise<string[]>>(
-  async (done, command) => [...(await done), await said(command)],
-  Promise.resolve([]),
-);
+const answers: string[] = [];
+for (const command of commands) answers.push(await said(command));
 await release();
 console.log(capturedJsonStringify(answers));

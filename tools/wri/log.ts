@@ -1,15 +1,11 @@
 import { familiesOf } from "#src/kernel/history.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
-import { type TraceRole, tracesIn } from "#src/kernel/trace.ts";
+import { LOG_FILE, read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { tracesIn } from "#src/kernel/trace.ts";
+import type { TraceRole } from "#src/kernel/trace.ts";
 import { existsSync, statSync } from "#src/meta/filesystem.ts";
-import {
-  asRecord,
-  isNumber,
-  isString,
-  type JsonObject,
-  type JsonValue,
-  typeName,
-} from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, typeName } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -89,7 +85,8 @@ function filtered<T>(items: readonly T[], lookupOf: (item: T) => Lookup, where: 
   let unmeasured = 0;
   const chosen = items.filter((item) => {
     const met = where.map((cond) => {
-      const [, path = "", op = "", wanted = ""] = /^([\w.]+)(!=|>=|<=|=|~|>|<)(.*)$/u.exec(cond) ?? [];
+      const [, path = "", op = "", wanted = ""] =
+        /^(?<path>[\w.]+)(?<op>!=|>=|<=|=|~|>|<)(?<wanted>.*)$/u.exec(cond) ?? [];
       const bound = BOUNDS.get(op);
       if (
         path === "" ||
@@ -196,7 +193,7 @@ function eventRows(
     readonly full: boolean;
   },
 ): string[] {
-  const range = /^(\d+)(?:-(\d+))?$/u.exec(query.lines ?? "");
+  const range = /^(?<num>\d+)(?:-(?<num2>\d+))?$/u.exec(query.lines ?? "");
   const [from, to] = [Number(range?.[1] ?? 1), Number(range?.[2] ?? range?.[1] ?? events.length)];
   if (query.lines !== undefined && (range === null || from < 1 || to < from)) {
     throw new Error(`--lines takes <from>-<to> or one line, counted from 1, as 120-140: ${query.lines}`);

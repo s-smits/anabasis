@@ -6,7 +6,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { examplesFor } from "../tools/runtime/lint.ts";
 import { PLUGINS } from "../tools/oxlint/plugins.ts";
-import { type RuleExample, ruleExamples } from "../tools/oxlint/rule-examples.ts";
+import { ruleExamples } from "../tools/oxlint/rule-examples.ts";
+import type { RuleExample } from "../tools/oxlint/rule-examples.ts";
 import { TREE_FINDING_EXAMPLES } from "../tools/oxlint/tree-findings.ts";
 
 const REPO = resolve(import.meta.dirname, "..");

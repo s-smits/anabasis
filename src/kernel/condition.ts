@@ -1,15 +1,16 @@
 import { parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { hashJsonValue, requireJsonValue } from "../meta/stable-json.ts";
-import { append, type EventKind, eventsOf, type LogEvent, read } from "./log.ts";
+import { append, eventsOf, read } from "./log.ts";
+import type { EventKind, LogEvent } from "./log.ts";
 import type { PriceTable } from "./meter.ts";
 
 const RECORDED: EventKind = "condition.recorded";
 const VERIFIED = new WeakMap<LogEvent, { readonly id: string; readonly condition: Condition }>();
 const SETTING_OF = new WeakMap<Setting, string>();
 
-// oxlint-disable-next-line typescript/consistent-type-definitions -- a type alias stays assignable to `JsonObject`, and an interface has no implicit index signature
 export type Limits = {
   readonly wallSeconds: number;
   readonly turns: number;

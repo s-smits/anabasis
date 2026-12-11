@@ -4,17 +4,8 @@ import { runSync } from "../../src/meta/subprocess.ts";
 import { plural } from "../../src/meta/text.ts";
 import type { Place } from "../runs/host-config.ts";
 import { awaitCi, startCi } from "./ci.ts";
-import {
-  addedLine,
-  argsOr,
-  changesSource,
-  failedLine,
-  git,
-  gitSays,
-  type Proof,
-  proveCommits,
-  short,
-} from "./gate.ts";
+import { addedLine, argsOr, changesSource, failedLine, git, gitSays, proveCommits, short } from "./gate.ts";
+import type { Proof } from "./gate.ts";
 import {
   claimOf,
   follow,
@@ -29,7 +20,6 @@ import {
 import {
   api,
   beneath,
-  type Board,
   chainAbove,
   doubledLines,
   firstStack,
@@ -39,14 +29,13 @@ import {
   MERGEABLE_CONTEXT,
   openPulls,
   postStatus,
-  type Pull,
   ranksOf,
   STACK_MEMBERS,
   stackStart,
   statusBoard,
-  type StatusState,
   trunkOf,
 } from "./pulls.ts";
+import type { Board, Pull, StatusState } from "./pulls.ts";
 import { checkReleaseProofs } from "./release-proof.ts";
 import { movedFrom, movesOf, pushMoves, Unreplayable } from "./restack.ts";
 
@@ -335,7 +324,7 @@ async function merge(root: string, target: number, landing: Landing): Promise<st
     say(`could not list the open pull requests (${String(error)}); move any on the top's branch.`);
   }
   for (const { number } of above) {
-    const ok = gh(root, ["pr", "edit", String(number), "--base", landing.trunk]).ok;
+    const { ok } = gh(root, ["pr", "edit", String(number), "--base", landing.trunk]);
     say(
       `#${String(number)} ${ok ? "is based on" : "could not be moved; run gh pr edit --base"} ${landing.trunk}.`,
     );

@@ -1,7 +1,8 @@
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hasText } from "#src/meta/text.ts";
-import { hasLocalCluster, type Host } from "./host-config.ts";
+import { hasLocalCluster } from "./host-config.ts";
+import type { Host } from "./host-config.ts";
 import { HERE, KEEPING, Misused, NAMING, ownArgs } from "./registry.ts";
 
 interface Verb {

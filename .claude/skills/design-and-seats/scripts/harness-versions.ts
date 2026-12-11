@@ -1,13 +1,17 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import type { CommandArgs } from "#skills/main/cli.ts";
 import { short } from "#src/campaign/move.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
+import { campaignOf } from "#src/campaign/summary.ts";
+import type { CampaignStep } from "#src/campaign/summary.ts";
 import { nonblankLines } from "#src/harness/files.ts";
 import { openHarness, pathsUnder, treeContent } from "#src/harness/open.ts";
-import { formatHarnessInventory, type HarnessInventory, harnessInventory } from "#src/harness/programs.ts";
+import { formatHarnessInventory, harnessInventory } from "#src/harness/programs.ts";
+import type { HarnessInventory } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import { read } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import {
   AGENT_DIR,
   BYTECODE,
@@ -51,7 +55,7 @@ const OPTIONS = {
   lines: "flag",
   chain: "flag",
 } as const;
-const PREFIX = /^[0-9a-f]{8,63}$/;
+const PREFIX = /^[0-9a-f]{8,63}$/u;
 const TOOL_TREE = ".toolchain";
 const GUIDE = `${AGENT_DIR}${GUIDE_FILE}`;
 const PARTS: ReadonlySet<string> = new Set([GUIDE, TOOLS_SPEC_FILE, GENERATED_TOOLS_FILE]);
@@ -429,7 +433,7 @@ async function main(args: CommandArgs): Promise<number> {
   };
   const child = await named("--diff", asked);
   const parent = args.value("against") ?? versions.find((v) => v.digest === child.digest)?.parent;
-  if (parent == null) {
+  if (parent === null || parent === undefined) {
     return args.die(
       `${short(child.digest)} has no parent on record; name the harness to read it against with --against`,
     );

@@ -1,5 +1,6 @@
 import { openingOf } from "#src/campaign/opening.ts";
-import { ANSWERED, type Answered } from "#src/campaign/signal.ts";
+import { ANSWERED } from "#src/campaign/signal.ts";
+import type { Answered } from "#src/campaign/signal.ts";
 import { append, read } from "#src/kernel/log.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";

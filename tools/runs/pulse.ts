@@ -1,4 +1,5 @@
-import { type EventKind, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
+import { read as readEvents } from "#src/kernel/log.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
@@ -15,17 +16,8 @@ import { basename, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { hostsOf } from "./host-config.ts";
-import {
-  lastLaunch,
-  launchedIn,
-  type Life,
-  lifeOf,
-  runReason,
-  type RunState,
-  runState,
-  stateOf,
-  unlaunchedSeed,
-} from "./receipt.ts";
+import { lastLaunch, launchedIn, lifeOf, runReason, runState, stateOf, unlaunchedSeed } from "./receipt.ts";
+import type { Life, RunState } from "./receipt.ts";
 import {
   ARCHIVE,
   archiveOf,
@@ -40,11 +32,11 @@ import {
   processes,
   readLog,
   remember,
-  type Run,
   runs,
   withinDeadline,
   writers,
 } from "./registry.ts";
+import type { Run } from "./registry.ts";
 import { asked, hosts } from "./snapshots.ts";
 import {
   climbAt,
@@ -93,7 +85,7 @@ const BEGAN = "comparison.started";
 const STARTS: ReadonlySet<string> = new Set(["build.started", "exam.started", BEGAN]);
 const LOAD_WAIT_MS = 15 * 60_000;
 const PEERS_MS = 33_000;
-const ACK_LINE = /^ack ([0-9a-f]+)$/;
+const ACK_LINE = /^ack (?<part>[0-9a-f]+)$/u;
 
 const count = (log: readonly LogEvent[], kind: EventKind) => log.filter((e) => e.kind === kind).length;
 
@@ -338,7 +330,7 @@ async function pollPeerHosts(
   started: number,
   { acks = {}, down = [] }: Pick<Memory, "acks" | "down">,
 ): Promise<{ acks: Record<string, string>; down: string[]; unanswered: boolean }> {
-  const tokens = { ...acks };
+  const tokens = new Map(Object.entries(acks));
   const silent: string[] = [];
   let unanswered = false;
   for (const { name, ask } of away) {
@@ -356,11 +348,11 @@ async function pollPeerHosts(
     if (down.includes(name)) console.log(`⚠ ${name} is online again`);
     const token = ACK_LINE.exec(lines.at(-1) ?? "")?.[1];
     const said = token === undefined ? lines : lines.slice(0, -1);
-    if (token === undefined) delete tokens[name];
-    else tokens[name] = token;
+    if (token === undefined) tokens.delete(name);
+    else tokens.set(name, token);
     if (said.some((l) => l.trim() !== "")) console.log(`── ${name} (${elapsed} s)\n${said.join("\n")}`);
   }
-  return { acks: tokens, down: silent, unanswered };
+  return { acks: Object.fromEntries(tokens), down: silent, unanswered };
 }
 
 export async function watch(args: readonly string[]): Promise<void> {

@@ -12,9 +12,11 @@ import { repoRoot } from "../../src/meta/git.ts";
 import { keysIf } from "../../src/meta/optional-key.ts";
 import { availableParallelism, tmpdir } from "../../src/meta/os.ts";
 import { basename, dirname, isAbsolute, join, relative } from "../../src/meta/path.ts";
-import { parseArgs, type ParseArgsOptionsConfig, runtimeProcess } from "../../src/meta/process.ts";
+import { parseArgs, runtimeProcess } from "../../src/meta/process.ts";
+import type { ParseArgsOptionsConfig } from "../../src/meta/process.ts";
 import { killProcessGroup, runSync, runTextSyncOrThrow, zeroExitText } from "../../src/meta/subprocess.ts";
-import { NO_VERDICT, type Place, placeEnv, type Seat, spread } from "../runs/host-config.ts";
+import { NO_VERDICT, placeEnv, spread } from "../runs/host-config.ts";
+import type { Place, Seat } from "../runs/host-config.ts";
 import type { StatusState } from "./pulls.ts";
 
 type Pass = "static" | "whole";
@@ -82,7 +84,7 @@ const WHAT = {
 } as const satisfies Record<Pass, string>;
 const FAILED = { failure: "failed on its own checkout", error: "its runner gave no verdict" } as const;
 const FLAGS = { static: ["--static"], whole: [] } as const satisfies Record<Pass, readonly string[]>;
-const RERUN = /idle-wall: retrying (.*) one at a time /u;
+const RERUN = /idle-wall: retrying (?<rest>.*) one at a time /u;
 const RESULT = /^\((?:pass|fail|skip|todo)\) /u;
 const TEST_REPORT_LINES = 200;
 const PULSE_MS = (Number(runtimeProcess.env.ANA_GATE_PULSE_SECONDS) || 60) * 1000;
@@ -134,7 +136,7 @@ function contentKey(root: string, commit: string, pass: Pass, checker: string): 
   const tree = git(root, ["rev-parse", `${commit}^{tree}`]);
   const from = pass === "static" ? `${git(root, ["rev-parse", `${parentOf(root, commit)}^{tree}`])}..` : "";
   const manifest = zeroExitText(runSync(["git", "show", `${commit}:package.json`], { cwd: root })) ?? "";
-  const bun = /"packageManager"\s*:\s*"bun@([^"+]+)/u.exec(manifest)?.[1] ?? Bun.version;
+  const bun = /"packageManager"\s*:\s*"bun@(?<part>[^"+]+)/u.exec(manifest)?.[1] ?? Bun.version;
   return `tree ${from}${tree} ${pass} checker-${checker} bun-${bun}`;
 }
 
@@ -248,7 +250,11 @@ function nearbyTests(
 export const testsNear = (root: string, changed: ReadonlySet<string>): string[] =>
   nearbyTests(root, changed, listed(root, "test", TEST_FILE), NEAR.root);
 
-export const uiTestsNear = (root: string, changed: ReadonlySet<string>, files: "all" | "no-browser") =>
+export const uiTestsNear = (
+  root: string,
+  changed: ReadonlySet<string>,
+  files: "all" | "no-browser",
+): string[] =>
   nearbyTests(
     root,
     changed,
@@ -398,7 +404,7 @@ async function remembered(root: string) {
 
 function reported(who: string, commit: string, log: string, verdict: boolean): Failure {
   const output = lines(readFileSync(log, "utf8"));
-  const said = output.map((line) => /^gate: step (\S+) (failed|gave no verdict)/u.exec(line));
+  const said = output.map((line) => /^gate: step (?<part>\S+) (?<kind>failed|gave no verdict)/u.exec(line));
   const failedStep = said.findLast((line) => line !== null && (line[2] === "failed") === verdict)?.[1];
   const failure = { commit, step: failedStep ?? "the gate", log, verdict };
   console.error([...failedTests(output), ...output.slice(-30)].join("\n"));

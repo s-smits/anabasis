@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { type Condition, conditionId, conditionsOf, recordCondition } from "../src/kernel/condition.ts";
+import { conditionId, conditionsOf, recordCondition } from "../src/kernel/condition.ts";
+import type { Condition } from "../src/kernel/condition.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

@@ -1,10 +1,5 @@
-import {
-  createModels,
-  fauxAssistantMessage,
-  type FauxResponseStep,
-  fauxProvider,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { AgentTool } from "../../src/agent/session.ts";
@@ -13,11 +8,14 @@ import type { ExamRequest } from "../../src/examiner/session.ts";
 import type { ExaminerSandbox } from "../../src/examiner/shell.ts";
 import type { Condition } from "../../src/kernel/condition.ts";
 import type { Contract } from "../../src/kernel/contract.ts";
-import { type EventKind, read } from "../../src/kernel/log.ts";
-import { type TaskPackage, taskVersion } from "../../src/kernel/task.ts";
+import { read } from "../../src/kernel/log.ts";
+import type { EventKind } from "../../src/kernel/log.ts";
+import { taskVersion } from "../../src/kernel/task.ts";
+import type { TaskPackage } from "../../src/kernel/task.ts";
 import type { Task } from "../../src/kernel/verify.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { isFunction, isString, type JsonObject } from "../../src/meta/json-shape.ts";
+import { isFunction, isString } from "../../src/meta/json-shape.ts";
+import type { JsonObject } from "../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
 import { tmpdir } from "../../src/meta/os.ts";
 import { join, resolve } from "../../src/meta/path.ts";
@@ -32,7 +30,7 @@ export const KIND = { draft: "draft", write: "exam" } as const;
 export const NOTE = "Stacked two requirements.";
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const USED =
-  /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/;
+  /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/u;
 export const WALL: ExaminerSandbox = { repoRoot: REPO, packRoots: [] };
 export const CONTRACT: Contract = {
   answerFormat: {

@@ -77,6 +77,11 @@ describe("source policy", () => {
       ["src/meta/path.ts", ["src/meta/os.ts", "src/kernel/log.ts"]],
       ["src/kernel/log.ts", ["src/sandbox/policy.ts", "src/builder/tools.ts"]],
       ["src/sandbox/policy.ts", ["src/meta/os.ts", "src/campaign/scheduler.ts"]],
+      ["src/solver/run.ts", ["src/harness/files.ts", "src/examiner/prompt.ts", "src/builder/store.ts"]],
+      ["src/tools/coding.ts", ["src/meta/path.ts", "src/solver/run.ts"]],
+      ["src/builder/session.ts", ["src/solver/run.ts", "src/examiner/draft.ts", "src/audit/auditor.ts"]],
+      ["src/harness/files.ts", ["src/meta/path.ts", "src/kernel/log.ts"]],
+      ["src/agent/session.ts", ["src/kernel/log.ts", "src/harness/files.ts"]],
       ["src/campaign/round.ts", ["src/builder/tools.ts"]],
     ]);
     expect(breaches([...graph.keys()], (file) => graph.get(file) ?? [])).toEqual([
@@ -85,6 +90,13 @@ describe("source policy", () => {
       { file: "src/meta/path.ts", imported: "src/kernel/log.ts", root: "src/meta/" },
       { file: "src/kernel/log.ts", imported: "src/builder/tools.ts", root: "src/builder/" },
       { file: "src/sandbox/policy.ts", imported: "src/campaign/scheduler.ts", root: "src/campaign/" },
+      { file: "src/solver/run.ts", imported: "src/examiner/prompt.ts", root: "src/examiner/" },
+      { file: "src/solver/run.ts", imported: "src/builder/store.ts", root: "src/builder/" },
+      { file: "src/tools/coding.ts", imported: "src/solver/run.ts", root: "src/solver/" },
+      { file: "src/builder/session.ts", imported: "src/examiner/draft.ts", root: "src/examiner/" },
+      { file: "src/builder/session.ts", imported: "src/audit/auditor.ts", root: "src/audit/" },
+      { file: "src/harness/files.ts", imported: "src/kernel/log.ts", root: "src/kernel/" },
+      { file: "src/agent/session.ts", imported: "src/harness/files.ts", root: "src/harness/" },
     ]);
   });
 });

@@ -4,7 +4,8 @@ import { crashedRun } from "../src/campaign/state.ts";
 import { short } from "../src/campaign/move.ts";
 import { pendingSignals } from "../src/campaign/signal.ts";
 import { examine } from "../src/examiner/session.ts";
-import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, LOG_FILE, read } from "../src/kernel/log.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   cpSync,
@@ -16,34 +17,26 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { session as runBuilderSession } from "../src/builder/session.ts";
 import { PRACTICE_FAULT } from "../src/builder/tools.ts";
 import { publicView } from "../src/solver/prompt.ts";
-import {
-  type CampaignContext,
-  campaignTools,
-  releasePendingPractice,
-} from "../tools/campaign/campaign-actions.ts";
+import { campaignTools, releasePendingPractice } from "../tools/campaign/campaign-actions.ts";
+import type { CampaignContext } from "../tools/campaign/campaign-actions.ts";
 import { openCampaign, packNamed, starter } from "../tools/campaign/campaign.ts";
-import { flagsOf, HOST, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
+import { flagsOf, HOST, opened, turnOf } from "../tools/campaign/campaign-terms.ts";
+import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
-import {
-  type FixtureTask,
-  fixtureTasks,
-  gradedOf,
-  layOutPack,
-  OPENED_FROM,
-  type Step,
-  scriptedModel,
-} from "./helpers/fixture-pack.ts";
+import { fixtureTasks, gradedOf, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
+import type { FixtureTask, Step } from "./helpers/fixture-pack.ts";
 import { containing, present } from "./helpers/matchers.ts";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -123,8 +116,9 @@ const positions = (name: string) => {
   return (kind: string) => kinds.indexOf(kind);
 };
 
-const winning = (graded = GRADED) =>
-  scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, graded, []);
+function winning(graded = GRADED) {
+  return scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, graded, []);
+}
 
 function confirming(graded = GRADED_MANY, strayed: string[] = []): Seated {
   const candidate = scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, graded, strayed);
@@ -1144,11 +1138,12 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     expect(said(repairName, "read")).toHaveLength(1);
   });
 
+  const defaultEnded = { ending: "finished" } as const;
   const everythingRead = async (
     name: string,
     ties: Readonly<Record<string, readonly (number | string)[]>>,
     flags: readonly string[] = FLAGS,
-    ended: { readonly ending: string; readonly why?: string } = { ending: "finished" },
+    ended: { readonly ending: string; readonly why?: string } = defaultEnded,
     answered?: number,
   ): Promise<string> => {
     const whole = ended.ending === "finished";
@@ -1205,7 +1200,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     return of(name, CALLED)
       .map(({ tool, text }) => `${isString(tool) ? tool : ""}: ${isString(text) ? text : ""}`)
       .join("\n")
-      .replaceAll(/\d+:\d\d (of|elapsed)/gu, "0:00 $1")
+      .replaceAll(/\d+:\d\d (?<kind>of|elapsed)/gu, "0:00 $1")
       .replaceAll(/took \d+ minutes?/gu, "took 0 minutes")
       .replaceAll(/billed \d+\.\d\d dollars/gu, "billed 0.00 dollars");
   };
@@ -1421,10 +1416,11 @@ describe.concurrent("a campaign's endings", () => {
         addHeld("below-target", Math.max(0, 15 - taskSets(read(log)).held.length));
         context.examining = {
           session: "x-bg",
-          done: examGate.promise.then(() => {
+          done: (async () => {
+            await examGate.promise;
             examFinished = true;
             context.examining = null;
-          }),
+          })(),
         };
       } else if (mode === "starter-ready") {
         append(log, COMPARED, { session: "g-1", old: base.digest, fresh: "h-prom", starter: base.digest });

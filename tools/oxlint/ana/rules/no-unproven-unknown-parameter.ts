@@ -1,18 +1,15 @@
 // no fix
-import { defineRule, type ESTree } from "@oxlint/plugins";
-import { isString } from "#src/meta/json-shape.ts";
-import {
-  functionParameterTypeAnnotation,
-  isNode,
-  type KeyedNode as AnyNode,
-  nodeFields,
-} from "../../anti-slop/shared.ts";
+import { defineRule } from "@oxlint/plugins";
+import type { ESTree } from "@oxlint/plugins";
+import { asString, isString } from "#src/meta/json-shape.ts";
+import { functionParameterTypeAnnotation, isNode, nodeFields } from "../../anti-slop/shared.ts";
+import type { KeyedNode as AnyNode } from "../../anti-slop/shared.ts";
 import type { RuleExample } from "../../rule-examples.ts";
 import { containsUnknownType } from "../shared.ts";
 
 type Parameter = ESTree.ParamPattern;
 
-const PROVING_NAME = /^(is|as|has|assert|ensure|require|validate|parse)[A-Z0-9]/u;
+const PROVING_NAME = /^(?:is|as|has|assert|ensure|require|validate|parse)[A-Z0-9]/u;
 const PROVING_CALLS = new Set(["errorMessage", "errorCode"]);
 const FUNCTION_TYPES = new Set(["ArrowFunctionExpression", "FunctionDeclaration", "FunctionExpression"]);
 const NULL_OPS = new Set(["===", "!==", "==", "!="]);
@@ -36,10 +33,8 @@ interface Analysed {
   evidence: BodyEvidence;
 }
 
-const strProp = (node: AnyNode, key: string): string | null => (isString(node[key]) ? node[key] : null);
-
 const idName = (value: unknown): string | null =>
-  isNode(value) && value.type === "Identifier" ? strProp(value, "name") : null;
+  isNode(value) && value.type === "Identifier" ? asString(value.name) : null;
 
 const isNullish = (value: unknown): boolean =>
   isNode(value) && (value.type === "Literal" ? value.value === null : idName(value) === "undefined");
@@ -64,9 +59,9 @@ function parameterName(parameter: Parameter): string | null {
 function callTarget(node: AnyNode): string | null {
   const { callee } = node;
   if (!isNode(callee)) return null;
-  if (callee.type === "Identifier") return strProp(callee, "name");
+  if (callee.type === "Identifier") return asString(callee.name);
   if (callee.type !== "MemberExpression" || callee.computed) return null;
-  return isNode(callee.property) ? strProp(callee.property, "name") : null;
+  return isNode(callee.property) ? asString(callee.property.name) : null;
 }
 
 function readBody(body: AnyNode): BodyEvidence {

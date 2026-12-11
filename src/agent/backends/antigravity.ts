@@ -1,18 +1,17 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import {
-  type Api,
-  type AssistantMessage,
-  type AssistantMessageEventStream,
-  createAssistantMessageEventStream,
-  createProvider,
-  type ImageContent,
-  type Model,
-  type Models,
-  type Provider,
-  type TextContent,
-  type ThinkingLevel,
-  type ThinkingLevelMap,
-  type Usage,
+import { createAssistantMessageEventStream, createProvider } from "@earendil-works/pi-ai";
+import type {
+  Api,
+  AssistantMessage,
+  AssistantMessageEventStream,
+  ImageContent,
+  Model,
+  Models,
+  Provider,
+  TextContent,
+  ThinkingLevel,
+  ThinkingLevelMap,
+  Usage,
 } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
@@ -36,7 +35,8 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
+import { asNumber, asRecord, asString } from "../../meta/json-shape.ts";
+import type { JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
 import { capturedSpawn, runtimeProcess } from "../../meta/process.ts";

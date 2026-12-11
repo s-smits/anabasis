@@ -1,18 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  createModels,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task } from "../src/kernel/verify.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { storedZip } from "../src/meta/zip.ts";
@@ -71,7 +67,8 @@ function seated(said: Said) {
   const models = createModels();
   models.setProvider(faux.provider);
   const reader: Reader = { model: faux.getModel(), effort: "medium", models: () => models };
-  const log = join(scratch, `judged-${String(++logs)}.jsonl`);
+  logs += 1;
+  const log = join(scratch, `judged-${String(logs)}.jsonl`);
   append(log, "verdict", { solve: "s-strong", task: TASK.taskId, kind: "pass", answer: { memo: STRONG } });
   append(log, "verdict", { solve: "s-weak", task: TASK.taskId, kind: "pass", answer: { memo: WEAK } });
   return { reader, log, sent };
@@ -170,7 +167,9 @@ describe("the pairwise judge", () => {
   it("bills a pair the judge left unfinished and records no vote for it", async () => {
     let calls = 0;
     const at = seated((shown) => {
-      if (calls++ === 1) throw new Error("the judge's login is at its limit");
+      const current = calls;
+      calls += 1;
+      if (current === 1) throw new Error("the judge's login is at its limit");
       return onSubstance(shown);
     });
     const given = { log: at.log, comparison: "g-1", task: TASK, contract: CONTRACT };
@@ -186,7 +185,9 @@ describe("the pairwise judge", () => {
     const reset = Math.floor(Date.now() / 1000) - 58;
     let limited = 0;
     const at = seated((shown) => {
-      if (limited++ < 2) {
+      const seen = limited;
+      limited += 1;
+      if (seen < 2) {
         throw new Error(`limit reached|${String(reset)}`);
       }
       return onSubstance(shown);
@@ -348,7 +349,8 @@ describe("the pairwise judge", () => {
     faux.setResponses(Array.from({ length: 18 }, () => reply));
     const models = createModels();
     models.setProvider(faux.provider);
-    const log = join(scratch, `judged-vision-${String(++logs)}.jsonl`);
+    logs += 1;
+    const log = join(scratch, `judged-vision-${String(logs)}.jsonl`);
     const docx = storedZip([
       {
         path: "word/document.xml",
@@ -398,7 +400,8 @@ describe("the pairwise judge", () => {
     expect(viewErrors.some((msg) => msg.includes("has no viewable image extra-fifth.png"))).toBe(true);
     expect(sawImage).toEqual([true, true]);
 
-    const singleLog = join(scratch, `judged-vision-one-${String(++logs)}.jsonl`);
+    logs += 1;
+    const singleLog = join(scratch, `judged-vision-one-${String(logs)}.jsonl`);
     const singleFile = keepAnswerFiles(singleLog, [{ path: "solo.png", base64: png1x1 }]);
     append(singleLog, "verdict", {
       solve: "s-one",

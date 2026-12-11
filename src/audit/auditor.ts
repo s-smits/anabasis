@@ -1,42 +1,32 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { type Static, Type } from "typebox";
-import { type AgentModels, type AgentTool, runAgent } from "../agent/session.ts";
+import { Type } from "typebox";
+import type { Static } from "typebox";
+import { runAgent } from "../agent/session.ts";
+import type { AgentModels, AgentTool } from "../agent/session.ts";
 import { endingWith } from "../builder/tools.ts";
 import { waitOut } from "../solver/run.ts";
-import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
+import { DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
+import type { AnswerFile } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
-import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
-import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
-import { labelsIn, ranUnder, rulingsOf, solvesIn, effectiveRulings, verdictsOf } from "../kernel/solves.ts";
-import {
-  applicableTruthChecks,
-  blockingOf,
-  decides,
-  readBrief,
-  type Task,
-  type Verdict,
-  type Verifier,
-} from "../kernel/verify.ts";
+import { append, eventsOf, read, TRACE_KINDS } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
+import { priceKey, sumSpent } from "../kernel/meter.ts";
+import type { Spent } from "../kernel/meter.ts";
+import { effectiveRulings, labelsIn, ranUnder, rulingsOf, solvesIn, verdictsOf } from "../kernel/solves.ts";
+import { applicableTruthChecks, blockingOf, decides, readBrief } from "../kernel/verify.ts";
+import type { Task, Verdict, Verifier } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { clockText } from "../meta/clock.ts";
 import { resolveJsonPath } from "../meta/json-evidence.ts";
-import { isString, type JsonValue } from "../meta/json-shape.ts";
+import { isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
-import {
-  conclusive,
-  FILE,
-  formedOnly,
-  inAuditWorkspace,
-  inFile,
-  type ProbeRow,
-  type ProbeSnapshot,
-  reaches,
-  verifyDirTool,
-} from "./probe.ts";
+import { conclusive, FILE, formedOnly, inAuditWorkspace, inFile, reaches, verifyDirTool } from "./probe.ts";
+import type { ProbeRow, ProbeSnapshot } from "./probe.ts";
 
 export interface Reader {
   readonly model: Model<Api>;
@@ -637,7 +627,9 @@ export async function auditRejection(reader: Reader, fail: AuditCase): Promise<A
             replay !== null && answer === verdict.answer && files === verdict.files
               ? replay
               : fail.verify(task, answer, signal, files),
-          onRow: (_task, row) => rows.push(row),
+          onRow: (_task, row) => {
+            rows.push(row);
+          },
           onReset: () => {
             rows.length = 0;
           },

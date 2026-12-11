@@ -3,7 +3,8 @@ import { printed } from "#skills/main/print.ts";
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { type LogEvent, TRACE_KINDS } from "#src/kernel/log.ts";
+import { TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import {
   existsSync,
   mkdirSync,
@@ -317,7 +318,7 @@ export async function readerOutput(
     for (const key of ENV_KEYS) {
       Object.assign(env, keyIfDefined(key, runtimeProcess.env[key]));
     }
-    const size = Bun.file(source.log).size;
+    const { size } = Bun.file(source.log);
     const ran = await runCaptured([capturedExecPath, ...reader.args(source.log, source.repo)], {
       cwd: source.repo,
       timeout,
@@ -344,8 +345,8 @@ export async function readerOutput(
   }
 }
 
-export const derivedOf = (repo: string) => join(mainTree(repo), "data", "derived");
-export const folderOf = (root: string, log: string) =>
+export const derivedOf = (repo: string): string => join(mainTree(repo), "data", "derived");
+export const folderOf = (root: string, log: string): string =>
   join(root, `${campaignName(log)}@${hashJsonValue(log).slice(0, 12)}`);
 
 function kept(dir: string): { stamp: string; failed: string[] } | null {

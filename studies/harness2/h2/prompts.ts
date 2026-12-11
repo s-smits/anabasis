@@ -8,8 +8,8 @@ export type Sections = Readonly<Record<Field, string>>;
 export type Job = "propose INV" | "propose DOM" | "aggregate" | "experience";
 
 const TEMPLATES = new Map(
-  readFileSync(new URL("prompts.txt", import.meta.url), "utf8")
-    .split(/^=== (.+)\n/mu)
+  readFileSync(new URL("./prompts.txt", import.meta.url), "utf8")
+    .split(/^=== (?<rest>.+)\n/mu)
     .slice(1)
     .flatMap((part, index, parts) => (index % 2 === 0 ? [[part, parts[index + 1] ?? ""] as const] : [])),
 );
@@ -36,7 +36,7 @@ export function prompt(job: Job, sections: Sections): string {
     ["surface", (TEMPLATES.get("surface") ?? "").slice(0, -1)],
   ]);
   const text = (TEMPLATES.get(job) ?? "").replaceAll(
-    /\{\{(\w+)\}\}/gu,
+    /\{\{(?<word>\w+)\}\}/gu,
     (slot, name: string) => fills.get(name) ?? slot,
   );
   return `${pyStrip(text.replaceAll(/\n{3,}/gu, "\n\n"))}\n`;

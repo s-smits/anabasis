@@ -1,27 +1,29 @@
-import { decidedBy, type Paired, scoresIn, unsolved } from "../kernel/compare.ts";
+import { decidedBy, scoresIn, unsolved } from "../kernel/compare.ts";
+import type { Paired } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
-import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, isReferenceChange } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import {
   codeHeadroom,
   familyConcentration,
   firstComparisonDoa,
   isSaturatedOnReference,
   lastReports,
-  type Outcome,
   pairsReported,
   poolOf,
   referenceOf,
-  type Reported,
-  type TaskOutcome,
 } from "../kernel/reports.ts";
-import { calibratedTasks, ranUnder, solvesIn, effectiveRulings, verdictsOf } from "../kernel/solves.ts";
+import type { Outcome, Reported, TaskOutcome } from "../kernel/reports.ts";
+import { calibratedTasks, effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { formatScores, OBJECTIVE, objectiveOf, scoresOf } from "../kernel/verify.ts";
+import type { Task } from "../kernel/verify.ts";
+import { asNumber, asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
-import { starterIn, needsStarterCheck, tasksByEpoch } from "../campaign/climb.ts";
+import { needsStarterCheck, starterIn, tasksByEpoch } from "../campaign/climb.ts";
 import { reviewInventoryLine } from "./reviews.ts";
 
 interface Answered {
@@ -47,7 +49,7 @@ const CARRIED = {
   judge: "on the judged criteria",
 } as const;
 const WON = { reference: "the reference harness", other: "the harness it was compared with" } as const;
-const SCORE_FAULT = /^score ([a-z][a-z0-9-]*) /u;
+const SCORE_FAULT = /^score (?<part>[a-z][a-z0-9-]*) /u;
 
 export const measured = (measure: number): string => String(Number(measure.toPrecision(6)));
 
@@ -57,16 +59,18 @@ function blockOf(state: string | undefined, outcome: Outcome | undefined): keyof
   return outcome ?? "new";
 }
 
+const EMPTY_ANSWERED: Answered = {
+  turns: [],
+  measures: [],
+  itemMeans: {},
+  saturated: false,
+};
+
 function clausesOf(
   block: keyof typeof BLOCKS,
   pool: ReturnType<typeof poolOf>,
   version: string,
-  { turns, measures, itemMeans, saturated }: Answered = {
-    turns: [],
-    measures: [],
-    itemMeans: {},
-    saturated: false,
-  },
+  { turns, measures, itemMeans, saturated }: Answered = EMPTY_ANSWERED,
   budget?: number,
 ): string[] {
   const answered = block === "reference-every" || block === "reference-some";
@@ -317,7 +321,7 @@ function referenceTracesOf(
         task,
         {
           valid: passed(solve.id),
-          turns: isNumber(solve.end?.turns) ? solve.end.turns : null,
+          turns: asNumber(solve.end?.turns),
           tools: tools.get(solve.id) ?? {},
           firstCommands: cmds.get(solve.id) ?? [],
           ...keyIfDefined("deliveredFiles", files.length > 0 ? files.length : undefined),
@@ -333,7 +337,7 @@ function promotedLine(events: readonly LogEvent[], since: number, listed: readon
   if (promotion === undefined) return null;
   const under = new Set(tasksByEpoch(events.slice(since)).flat());
   const before = listed.filter((version) => !under.has(version)).length;
-  const rests = promotion.data.rests;
+  const { rests } = promotion.data;
   const on = Array.isArray(rests) ? asRecord(rests[0])?.comparison : undefined;
   const lead =
     promotion.kind === "harness.reverted"

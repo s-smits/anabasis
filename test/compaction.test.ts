@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { runAgent, type AgentSpec } from "../src/agent/session.ts";
+import { runAgent } from "../src/agent/session.ts";
+import type { AgentSpec } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { tracesIn } from "../src/kernel/trace.ts";
 import { text, tool } from "../src/tools/answer.ts";
@@ -99,7 +100,8 @@ describe("durable compaction", () => {
     let checked = 0;
     Object.assign(s.seat, {
       before: () => {
-        if (++checked === 15) throw new Error("bound");
+        checked += 1;
+        if (checked === 15) throw new Error("bound");
       },
     });
     const sat = await runAgent(s.seat);

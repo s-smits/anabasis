@@ -32,7 +32,7 @@ export function TaskDetailView({
   grid: TaskGrid;
   reading: CampaignReading;
   navigation: Navigation;
-}) {
+}): React.JSX.Element {
   const { row } = detail;
   const cells = grid.rows.find((each) => each.version === row.version)?.cells ?? [];
   const results = grid.columns.flatMap((column, at) => {

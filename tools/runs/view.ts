@@ -1,22 +1,20 @@
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
 import { epochsOf, starterIn, starterReads } from "#src/campaign/climb.ts";
-import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
-import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
+import { decidedLine, short } from "#src/campaign/move.ts";
+import type { ScheduledAction } from "#src/campaign/move.ts";
+import { calledBy, namesOf } from "#src/campaign/names.ts";
+import type { Called } from "#src/campaign/names.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
-import { compareRequestOf, type Plan } from "#src/campaign/state.ts";
-import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
+import { compareRequestOf } from "#src/campaign/state.ts";
+import type { Plan } from "#src/campaign/state.ts";
+import { campaignOf, openSteps } from "#src/campaign/summary.ts";
+import type { Campaign, CampaignStep } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import {
-  eachEvent,
-  type EventKind,
-  eventsOf,
-  type LogEvent,
-  read as readEvents,
-  TRACE_KINDS,
-} from "#src/kernel/log.ts";
+import { eachEvent, eventsOf, read as readEvents, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor } from "#src/kernel/size.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -135,7 +133,9 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
   return planOf(
     events,
     {
-      unprepared: opening?.prompt == null && eventsOf(events, "task.proposed").length === 0,
+      unprepared:
+        (opening?.prompt === null || opening?.prompt === undefined) &&
+        eventsOf(events, "task.proposed").length === 0,
       level: Number(term("level", DEFAULT_LEVEL)),
       target: values.target === undefined ? undefined : Number(values.target),
       pastStop: values["past-stop"],
@@ -215,7 +215,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
       const level = Number(openingOf([event])?.terms.level ?? DEFAULT_LEVEL);
       if (Number.isFinite(level) && level > 0) floor = comparisonFloor(level);
     }
-    if (checkerRead && gates >= floor && /^(task|campaign)\./.test(kind)) {
+    if (checkerRead && gates >= floor && /^(?:task|campaign)\./u.test(kind)) {
       const prefix = events.slice(0, at + 1);
       if (refusals(supplyOf(prefix), compareRequestOf(planOn(prefix))).length === 0) return at;
     }
@@ -230,19 +230,17 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
   const from = events[index]?.at ?? "";
   const to = events[first === -1 ? events.length - 1 : first]?.at ?? from;
   const [start, end] = [Date.parse(from), Date.parse(to)];
-  const waited =
-    eventsOf(events, "build.call").reduce((sum, { index: at, event }) => {
-      if (event.data.tool !== "wait") return sum;
-      const call = traced(event, at);
-      if (call?.part !== "call") return sum;
-      return (
-        sum +
-        Math.max(
-          0,
-          Math.min(end, Date.parse(call.at)) - Math.max(start, Date.parse(call.at) - (call.ms ?? 0)),
-        )
-      );
-    }, 0) / HOUR_MS;
+  let waitedMs = 0;
+  for (const { index: at, event } of eventsOf(events, "build.call")) {
+    if (event.data.tool !== "wait") continue;
+    const call = traced(event, at);
+    if (call?.part !== "call") continue;
+    waitedMs += Math.max(
+      0,
+      Math.min(end, Date.parse(call.at)) - Math.max(start, Date.parse(call.at) - (call.ms ?? 0)),
+    );
+  }
+  const waited = waitedMs / HOUR_MS;
   const hours = (end - start) / HOUR_MS;
   const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waited.toFixed(2)} h inside Builder waits`;
   return { index, summary, hours, long: hours * HOUR_MS >= DELAY_FLAG_MS };

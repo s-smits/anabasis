@@ -18,12 +18,15 @@ if (existsSync(join(home, "outlive"))) {
     mkdirSync(state, { recursive: true });
     writeFileSync(join(state, "late"), "");
   }, 5);
-  process.stdin.on("end", () => setTimeout(() => clearInterval(writing), 1000));
+  process.stdin.on("end", () => {
+    setTimeout(() => clearInterval(writing), 1000);
+  });
 }
 
 function usage(): { subtype: "success"; response: unknown } | { subtype: "error"; error: string } | null {
   const script = join(home, "usage.jsonl");
-  const line = existsSync(script) ? readFileSync(script, "utf8").split("\n")[usages++] : undefined;
+  const line = existsSync(script) ? readFileSync(script, "utf8").split("\n")[usages] : undefined;
+  usages += 1;
   // SAFETY: a test's own script, one JSON object a line.
   const read = JSON.parse(line === undefined || line.trim() === "" ? "{}" : line) as {
     error?: string;

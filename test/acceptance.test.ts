@@ -5,27 +5,21 @@ import { describe, expect, it } from "bun:test";
 import {
   AUTHOR,
   authoredFaults,
-  type Control,
   departure,
   doNothingFaults,
   HOST_TOOL,
   JUDGE,
-  type Read,
   readChecker,
   unadmitted,
 } from "../src/kernel/acceptance.ts";
+import type { Control, Read } from "../src/kernel/acceptance.ts";
 import { GAP_FLOOR } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import {
-  applicableTruthChecks,
-  type Brief,
-  decides,
-  type Task,
-  type Verdict,
-  type Verifier,
-} from "../src/kernel/verify.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { applicableTruthChecks, decides } from "../src/kernel/verify.ts";
+import type { Brief, Task, Verdict, Verifier } from "../src/kernel/verify.ts";
+import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { matching } from "./helpers/matchers.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import type { AnswerFile } from "../src/kernel/answer-files.ts";
@@ -144,10 +138,14 @@ describe("control tallies, faults, and instruments", () => {
 
     // Wrong label, flaky verdict, and accidental refusal without a naming reject control.
     let calls = 0;
-    const flaky: Verifier = async (task, answer) =>
-      asRecord(answer)?.flaky === true && calls++ === 0
-        ? { kind: "fail", blocking: ["mass"] }
-        : verify(task, answer);
+    const flaky: Verifier = async (task, answer) => {
+      if (asRecord(answer)?.flaky === true) {
+        const first = calls === 0;
+        calls += 1;
+        if (first) return { kind: "fail", blocking: ["mass"] };
+      }
+      return verify(task, answer);
+    };
     const bad = await reading({
       verify: flaky,
       tasks: [ROOF],
@@ -380,7 +378,9 @@ describe("control tallies, faults, and instruments", () => {
     let n = 0;
     const drifting: Verifier = async (t, a) => {
       const v = await weighed(t, a);
-      return v.kind === "pass" ? { ...v, objective: ++n } : v;
+      if (v.kind !== "pass") return v;
+      n += 1;
+      return { ...v, objective: n };
     };
     expect(
       (
@@ -477,7 +477,8 @@ describe("do-nothing answer and schema synthesis", () => {
   });
 });
 
-const kindOf = (text: string) => /^\[(\S+)\] /u.exec(text)?.[1]?.replace(":", " ") ?? `unknown: ${text}`;
+const kindOf = (text: string) =>
+  /^\[(?<kind>\S+)\] /u.exec(text)?.[1]?.replace(":", " ") ?? `unknown: ${text}`;
 const kindsOf = ({ faults, notes }: { faults: readonly string[]; notes: readonly string[] }) =>
   [...faults.map((one) => `fault ${kindOf(one)}`), ...notes.map((one) => `note ${kindOf(one)}`)].toSorted();
 
@@ -811,7 +812,7 @@ describe("flat and binary rubric items", () => {
 describe("the edges each probe turns on", () => {
   const UNIT = { quantity: "score", direction: "higher", scale: "unit" } as const;
   const own = (task: Task, answer: JsonValue | undefined) => asRecord(answer)?.v === idOf(task);
-  const TAGGED = /^(fault|note) (?!unknown)/u;
+  const TAGGED = /^(?:fault|note) (?!unknown)/u;
 
   it("binds, blinds, flattens and binarises on the fewest probes that can show it", async () => {
     const items = { ...UNIT, items: [{ id: "acc", weight: 1 }] };
@@ -897,10 +898,11 @@ describe("the edges each probe turns on", () => {
         publicInput: { id: i + 1 },
         hidden: withHidden ? { k: i + 1 } : null,
       }));
+    const defaultAnswer: JsonObject = { n: 4 };
     const runProbe = (
       tasks: readonly Task[],
       check: Parameters<typeof readChecker>[0]["verify"],
-      answer: JsonObject = { n: 4 },
+      answer: JsonObject = defaultAnswer,
     ) =>
       readChecker({
         brief: oneItemBrief,

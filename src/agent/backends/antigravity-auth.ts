@@ -1,5 +1,6 @@
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
+import { asNumber, asRecord, asString } from "../../meta/json-shape.ts";
+import type { JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { decodeOutput, runSync } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";

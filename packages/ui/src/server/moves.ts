@@ -3,21 +3,18 @@
  * comparison chart's bars (`ComparisonBar`).
  */
 import { nextBound } from "../../../../src/campaign/summary.ts";
-import { fixedIn, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import {
-  decidedBy,
-  differenceOf,
-  type Paired,
-  scoresIn,
-  testedSet,
-  testOf,
-} from "../../../../src/kernel/compare.ts";
+import { fixedIn, reported } from "../../../../src/campaign/comparison.ts";
+import type { Report } from "../../../../src/campaign/comparison.ts";
+import { decidedBy, differenceOf, scoresIn, testedSet, testOf } from "../../../../src/kernel/compare.ts";
+import type { Paired } from "../../../../src/kernel/compare.ts";
 import { pairsReported } from "../../../../src/kernel/reports.ts";
-import { passed, type Ran } from "../../../../src/kernel/solves.ts";
-import { isNumber, isString } from "../../../../src/meta/json-shape.ts";
+import { passed } from "../../../../src/kernel/solves.ts";
+import type { Ran } from "../../../../src/kernel/solves.ts";
+import { asNumber, asString, isNumber, isString } from "../../../../src/meta/json-shape.ts";
 import { median } from "../../../../src/meta/tally.ts";
 import type { Carried, ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
-import { campaignIn, type Log, once, ranIn, reportsIn, rulingsOf } from "./folds.ts";
+import { campaignIn, once, ranIn, reportsIn, rulingsOf } from "./folds.ts";
+import type { Log } from "./folds.ts";
 
 type Step = Move["step"];
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
@@ -71,9 +68,7 @@ const recordsIn = once(
         const step = kind === "campaign.move" && isString(data.move) ? STEP_OF.get(data.move) : undefined;
         if (step === undefined || !isString(data.session)) return [];
         const named = isString(data.code) && isString(data.why) ? { code: data.code, why: data.why } : null;
-        return [
-          [`${step} ${data.session}`, { load: isNumber(data.load) ? data.load : null, named }] as const,
-        ];
+        return [[`${step} ${data.session}`, { load: asNumber(data.load), named }] as const];
       }),
     ),
 );
@@ -111,7 +106,7 @@ export const starterIn = once((log): string | null => {
   const first = movesIn(log).find((move) => move.step === "comparison");
   const named = first === undefined ? undefined : fixedIn(log.events, first.id)?.starter;
   const reportedAs = reportsIn(log)[0]?.data.starter;
-  return named ?? (isString(reportedAs) ? reportedAs : null);
+  return named ?? asString(reportedAs);
 });
 
 /** What one scored task came to on its score; a tie is split by the reference harness alone. */
@@ -201,9 +196,12 @@ function medianTurnsOf(turns: Report["turns"]): ComparisonBar["medianTurns"] {
 
 function reportFieldsOf(move: ComparisonMove, report: Report | null, movePairs: readonly Paired[]) {
   const split = report === null ? null : splitOf(movePairs, report);
-  const tested = report?.scored == null ? null : testedSet(report.scored, report.frontier);
+  const tested =
+    report?.scored === null || report?.scored === undefined
+      ? null
+      : testedSet(report.scored, report.frontier);
   return {
-    p: report?.scored == null ? null : steppedOf(report.scored).p,
+    p: report?.scored === null || report?.scored === undefined ? null : steppedOf(report.scored).p,
     outcomes: split?.outcomes ?? null,
     leftOut: split?.leftOut ?? null,
     valid:
@@ -213,13 +211,13 @@ function reportFieldsOf(move: ComparisonMove, report: Report | null, movePairs: 
     medianTurns: report === null ? null : medianTurnsOf(report.turns),
     detectable: tested?.detectable ?? null,
     noise:
-      report?.noise == null
+      report?.noise === null || report?.noise === undefined
         ? null
         : { ...steppedOf(report.noise), scores: scoresIn(report.noise), flips: report.noise.flips },
     carried: report === null ? null : carriedIn(movePairs),
     rulings: move.rulings,
     sets:
-      report?.frontier == null || report.retained === null
+      report?.frontier === null || report?.frontier === undefined || report.retained === null
         ? null
         : {
             frontier: steppedOf(report.frontier),
@@ -257,7 +255,7 @@ export const barsIn = once((log): ComparisonBar[] => {
       old: move.old,
       fresh: move.fresh,
       ...kind,
-      setting: isString(setting) ? setting : null,
+      setting: asString(setting),
       level: move.level,
       tasks: move.tasks,
       tally: move.tally,

@@ -1,13 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  createModels,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
-import { type AnswerFile, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import type { AnswerFile } from "../src/kernel/answer-files.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
@@ -21,21 +17,16 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { storedZip, zipMembers } from "../src/meta/zip.ts";
 import { agreement } from "../src/audit/agreement.ts";
-import {
-  type DraftProbeRow,
-  inAuditWorkspace,
-  type ProbeRow,
-  type ProbeSnapshot,
-  replayProbeRow,
-  verifyDirTool,
-} from "../src/audit/probe.ts";
+import { inAuditWorkspace, replayProbeRow, verifyDirTool } from "../src/audit/probe.ts";
+import type { DraftProbeRow, ProbeRow, ProbeSnapshot } from "../src/audit/probe.ts";
 import { auditRejection } from "../src/audit/auditor.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { containing, objectWith } from "./helpers/matchers.ts";
@@ -137,7 +128,8 @@ async function reading(
   );
   const models = createModels();
   models.setProvider(faux.provider);
-  const log = join(scratch, `reading-${String(++readings)}.jsonl`);
+  readings += 1;
+  const log = join(scratch, `reading-${String(readings)}.jsonl`);
   const kept = files.map(({ path, text }) => ({ path, text, base64: Buffer.from(text).toString("base64") }));
   append(log, "verdict", {
     solve: "s-1",
@@ -316,7 +308,8 @@ describe("audit workspace staging and verify_dir file probes", () => {
         ? { kind: "pass" }
         : { kind: "fail", blocking: ["check-xlsx"] };
     };
-    const log = join(scratch, `binary-replay-${String(++readings)}.jsonl`);
+    readings += 1;
+    const log = join(scratch, `binary-replay-${String(readings)}.jsonl`);
     const recorded: { row: ProbeRow; snapshot?: ProbeSnapshot }[] = [];
     await inAuditWorkspace(
       {
@@ -335,7 +328,9 @@ describe("audit workspace staging and verify_dir file probes", () => {
           targets: [{ slot: TASK.taskId, task: TASK, answer: {}, files }],
           singleSlot: true,
           log,
-          onRow: (_task, row, snapshot) => recorded.push({ row, ...keyIfDefined("snapshot", snapshot) }),
+          onRow: (_task, row, snapshot) => {
+            recorded.push({ row, ...keyIfDefined("snapshot", snapshot) });
+          },
           used: () => recorded.length,
         });
         writeFileSync(join(ws.cwd, "work/deliverables/analysis.xlsx"), editedZip);
@@ -421,7 +416,12 @@ describe("audit workspace staging and verify_dir file probes", () => {
         let out = "";
         const ran = await ws.env.exec(
           "eng-demo",
-          { cwd: ws.cwd, onOutput: (chunk) => (out += chunk) },
+          {
+            cwd: ws.cwd,
+            onOutput: (chunk) => {
+              out += chunk;
+            },
+          },
           BACKGROUND_CONTEXT,
         );
         expect(ran.ok && out.trim()).toBe("engine-ok");
@@ -432,7 +432,8 @@ describe("audit workspace staging and verify_dir file probes", () => {
 
 describe("ruling reuse", () => {
   it("reuses same-check check-defect rulings across comparisons for the same task, checks, and contract while failing closed on overturns and excluding reused rows from agreement", async () => {
-    const log = join(scratch, `reading-reuse-${String(++readings)}.jsonl`);
+    readings += 1;
+    const log = join(scratch, `reading-reuse-${String(readings)}.jsonl`);
     const task: Task = { taskId: "t-reuse", family: "ledger", publicInput: { summary: false }, hidden: {} };
     const reg = (cond: ReturnType<typeof conditionOf>) => {
       const id = conditionId(cond);

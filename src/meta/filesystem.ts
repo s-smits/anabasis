@@ -108,7 +108,7 @@ export function replaceFile(path: string, content: string): void {
       try {
         renameSync(backup, path);
       } catch {
-        // SAFETY: best-effort restore of displaced directory when rename fails.
+        // Best-effort restore of displaced directory when rename fails.
       }
     }
     if (created) rmSync(temp, { force: true });

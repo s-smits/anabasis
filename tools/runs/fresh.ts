@@ -1,5 +1,7 @@
-import { type AntigravityAuthState, antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
-import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
+import type { AntigravityAuthState } from "#src/agent/backends/antigravity-auth.ts";
+import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import type { CodexAuthState } from "#src/agent/backends/codex-auth.ts";
 import { ANTIGRAVITY, CODEX } from "#src/agent/backends/models.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree } from "#src/meta/git.ts";
@@ -7,15 +9,8 @@ import { dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed } from "../campaign/campaign.ts";
-import {
-  type Host,
-  hostNamed,
-  hostsOf,
-  localClusterForRoot,
-  ownName,
-  rawLocalForRoot,
-  RUN_CAP,
-} from "./host-config.ts";
+import { hostNamed, hostsOf, localClusterForRoot, ownName, rawLocalForRoot, RUN_CAP } from "./host-config.ts";
+import type { Host } from "./host-config.ts";
 import { minuteLoads } from "./load.ts";
 import {
   allowedLogins,
@@ -31,7 +26,8 @@ import {
   tokenOf,
 } from "./logins.ts";
 import { launch } from "./manage.ts";
-import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
+import { payerOf, seatFlagsOf } from "./receipt.ts";
+import type { Live } from "./receipt.ts";
 import { everyRun, harnessesOf, HERE, Misused, ownArgs, preparedHost, publishedAt } from "./registry.ts";
 import { asked, localCatalogue, remoteRuns, verbOn } from "./snapshots.ts";
 
@@ -208,7 +204,7 @@ export async function freshLogin(
       throw new Error(`login ${requested} is at its live-run cap across the fleet`);
     }
     const [reading] = tokenOf(env, requested) === undefined ? [] : await read([requested], env);
-    if (reading !== undefined && "error" in reading && /messages HTTP 40[13]/.test(reading.error)) {
+    if (reading !== undefined && "error" in reading && /messages HTTP 40[13]/u.test(reading.error)) {
       throw new Error(`login ${requested} is refused by the provider: ${reading.error}`);
     }
     return requested;

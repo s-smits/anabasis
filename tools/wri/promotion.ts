@@ -1,6 +1,7 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { epochsOf as epochsRead, ORIGINS, type Origin, starterReads } from "#src/campaign/climb.ts";
+import { epochsOf as epochsRead, ORIGINS, starterReads } from "#src/campaign/climb.ts";
+import type { Origin } from "#src/campaign/climb.ts";
 import { validTotals } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import {
@@ -13,22 +14,22 @@ import {
   testOf,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import { smallestSteps } from "#src/kernel/size.ts";
 import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
-  type Compared,
   count,
   emit,
   emitIf,
   EXAM_END,
   fired,
-  type Index,
   items,
   measured,
   practiceOf,
@@ -37,8 +38,8 @@ import {
   tally,
   tallyOf,
   text,
-  type Trigger,
 } from "./folds.ts";
+import type { Compared, Index, Trigger } from "./folds.ts";
 
 const MOST_TASKS = 4096;
 const [CHOSEN, BEFORE, AFTER] = ORIGINS;
@@ -46,7 +47,7 @@ const UNITS = ["turns", "prompts", "cpu", "seconds"] as const;
 const WALL_DENIED_RE = /\b(?:Operation not permitted|EPERM|Read-only file system)\b/u;
 const BARE = 0.5;
 const SHARED_PATH =
-  /(?:^|[\s"'=:;(|&>])(\/(?:private\/)?(?:var\/)?tmp\/(?!ana-built-bash\/)[^\s"'\\;)|&<>*]+)/g;
+  /(?:^|[\s"'=:;(|&>])(?<part>\/(?:private\/)?(?:var\/)?tmp\/(?!ana-built-bash\/)[^\s"'\\;)|&<>*]+)/gu;
 const MOST_PATHS = 6;
 
 const largestOf = (scores: readonly number[], sign: 1 | -1) =>
@@ -88,7 +89,7 @@ export function sharedPaths({ args }: Call): string[] {
   return raw.includes("tmp/") ? [...raw.matchAll(SHARED_PATH)].map(([, path = ""]) => path) : [];
 }
 
-export const formatPValue = (p: number) => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
+export const formatPValue = (p: number): string => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
 
 export function formatTestSummary(tested: JsonValue | undefined): string {
   const record = asRecord(tested);
@@ -143,7 +144,7 @@ export function validOf(side: JsonValue | undefined) {
 export const formatValidityRate = (value: number | null): string =>
   value === null ? "unmeasured" : `${(value * 100).toFixed(0)}%`;
 
-export function epochsOf(events: readonly LogEvent[]) {
+export function epochsOf(events: readonly LogEvent[]): { at: number; until: number; data: JsonObject }[] {
   const promoted = eventsOf(events, "harness.promoted");
   return promoted.map(({ index, event }, pos) => ({
     at: index,

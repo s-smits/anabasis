@@ -34,12 +34,12 @@ export const VERDICTS = ["confirmed", "plausible", "refuted"] as const;
 
 const TUNER = ".claude/skills/promotion-tuner/scripts";
 const READING = ".claude/skills/comparison-reading/scripts";
-const HEADING = /^\*\*(\d+)\. (.+)\.\*\*$/;
-const TRIGGER = /`([A-Z][A-Z0-9 ,'-]+) \(lane (\d+)\)`/g;
-const OWNER_ROW = /^\| (`[^|]+) \|/;
-const LABEL = /^Label: `([a-z]+)`\.$/;
-const IMPORTANCE_LINE = /^Importance: (0(?:\.\d+)?|1)\.$/;
-const MARKS = /^Marks: (none|`[a-z-]+`(?:, `[a-z-]+`)*)\.$/;
+const HEADING = /^\*\*(?<num>\d+)\. (?<rest>.+)\.\*\*$/u;
+const TRIGGER = /`(?<part>[A-Z][A-Z0-9 ,'-]+) \(lane (?<num>\d+)\)`/gu;
+const OWNER_ROW = /^\| (?<part>`[^|]+) \|/u;
+const LABEL = /^Label: `(?<part>[a-z]+)`\.$/u;
+const IMPORTANCE_LINE = /^Importance: (?<part>0(?:\.\d+)?|1)\.$/u;
+const MARKS = /^Marks: (?<part>none|`[a-z-]+`(?:, `[a-z-]+`)*)\.$/u;
 const MARK_NAMES = new Set(["standing", "alone", "blind", "side-by-side"]);
 const FATES = ["repair", "carry", "operator", "none"] as const;
 const COLUMNS = ["id", "finding", "lanes", "standing", "owner", "importance", "verdict", "fate"] as const;
@@ -48,7 +48,7 @@ const NEW = "new";
 const PRIMARY = "primary";
 const VETTING = "vetting.md";
 const REGISTER = join(REFERENCES, "standing-findings.md");
-const DATED = /^(\d{4}-\d{2}-\d{2})-/u;
+const DATED = /^(?<part>\d{4}-\d{2}-\d{2})-/u;
 const FINDING = /lane\d+-[a-z]+\d+|\d+(?:\.\d+)?|primary/gu;
 const OUTCOMES = ["confirmed", "refuted", "not-observed", "pending"] as const;
 const OUTCOME_SYNONYMS = new Map<string, (typeof OUTCOMES)[number]>([
@@ -58,17 +58,17 @@ const OUTCOME_SYNONYMS = new Map<string, (typeof OUTCOMES)[number]>([
   ["not observed", "not-observed"],
 ]);
 const COUNTED_LINE = "Log events at resolution:";
-const COUNTED = /^Log events at resolution: (\d+)\.?$/mu;
+const COUNTED = /^Log events at resolution: (?<num>\d+)\.?$/mu;
 const OPPOSED = "Intentionally opposed";
-const PULL_LINE = /^[-*\s]*\*?\*?Pull requests?\*?\*?:\*?\*?\s*(.+)$/gmu;
+const PULL_LINE = /^[-*\s]*\*?\*?Pull requests?\*?\*?:\*?\*?\s*(?<rest>.+)$/gmu;
 const LEADING_PULLS = /^#\d+(?:\s*,\s*#\d+)*/u;
 
 const stripNonProse = (t: string) =>
   t.replaceAll(/<!--[\s\S]*?-->/gu, "").replaceAll(/^```[\s\S]*?^```/gmu, "");
 const stripTicks = (cell: string) => cell.replaceAll("`", "");
-const laneOf = (ref: string) => /^lane(\d+)-/u.exec(ref)?.[1] ?? ref.split(".")[0] ?? ref;
+const laneOf = (ref: string) => /^lane(?<num>\d+)-/u.exec(ref)?.[1] ?? ref.split(".")[0] ?? ref;
 export const plain = (cell = "") => cell.replaceAll(/[*`]/gu, "").trim();
-export const firstWord = (cell: string) => /^[a-z]+/u.exec(cell.toLowerCase())?.[0] ?? "";
+export const firstWord = (cell: string): string => /^[a-z]+/u.exec(cell.toLowerCase())?.[0] ?? "";
 export const catalogueText = (): string => readFileSync(join(REFERENCES, LANES_FILE), "utf8");
 
 export function section(markdown: string, heading: string): string {
@@ -117,7 +117,7 @@ export function lanesOf(markdown: string): Lane[] {
     if (marked === undefined) {
       throw new Error(`lane ${number} has no marks line`);
     }
-    const marks = new Set([...marked.matchAll(/`([a-z-]+)`/g)].map(([, m = ""]) => m));
+    const marks = new Set([...marked.matchAll(/`(?<part>[a-z-]+)`/gu)].map(([, m = ""]) => m));
     const unknown = [...marks].filter((m) => !MARK_NAMES.has(m));
     if (unknown.length > 0) {
       throw new Error(`lane ${number} carries unknown marks: ${unknown.join(", ")}`);
@@ -154,25 +154,25 @@ export function lanesOf(markdown: string): Lane[] {
 export const ownersOf = (markdown: string): string[] =>
   markdown.split("\n").flatMap((l) => {
     const cell = OWNER_ROW.exec(l)?.[1];
-    return cell === undefined ? [] : [...cell.matchAll(/`([^`]+)`/g)].flatMap(([, o]) => o ?? []);
+    return cell === undefined ? [] : [...cell.matchAll(/`(?<part>[^`]+)`/gu)].flatMap(([, o]) => o ?? []);
   });
 
-export function checkedStepsOf(names: readonly string[]): string[][] {
+export function checkedStepsOf(campaigns: readonly string[]): string[][] {
   return [
-    ...[...new Set(names.map(domainOf))].map((d) => [WRI, "backtrack", "--domain", d]),
-    ...[...new Set(names.map(packOf))].flatMap((p) => [
+    ...[...new Set(campaigns.map(domainOf))].map((d) => [WRI, "backtrack", "--domain", d]),
+    ...[...new Set(campaigns.map(packOf))].flatMap((p) => [
       [`${TUNER}/trend.ts`, "--pack", p],
       [`${TUNER}/table.ts`, "--name", p, "--rows", "promotions"],
       [`${READING}/starter-reads.ts`, "--all", "--name", p],
     ]),
-    ...names.map((n) => [`${TUNER}/replay.ts`, "--name", n, "--totals"]),
+    ...campaigns.map((n) => [`${TUNER}/replay.ts`, "--name", n, "--totals"]),
     [WRI, "findings"],
   ];
 }
 
-export function missingRecordSections(record: string, names: readonly string[]): string[][] {
+export function missingRecordSections(record: string, campaigns: readonly string[]): string[][] {
   const sections = record.split(/^## /mu).slice(1);
-  return checkedStepsOf(names).filter(
+  return checkedStepsOf(campaigns).filter(
     (words) =>
       !sections
         .filter((s) => (s.split("\n")[0] ?? "").includes(words.join(" ")))
@@ -189,11 +189,11 @@ export const recordStep = (owed: number, dir: string): string[] =>
 
 export function recordWith(
   record: string,
-  names: readonly string[],
+  campaigns: readonly string[],
   stand: () => string,
   run: (words: readonly string[]) => Ran,
-) {
-  const sections = missingRecordSections(record, names).map((words) => {
+): { text: string; failed: string[] } {
+  const sections = missingRecordSections(record, campaigns).map((words) => {
     const { exitCode, text } = run(words);
     return {
       words,
@@ -271,14 +271,13 @@ export function vettingFaults(
   const rows = tables.reduce((s, t) => s + t.rows.length, 0);
   const named = new Set(found.flatMap(({ lanes }) => lanes));
   const counts = new Map(
-    [...reports.matchAll(/^- lane (\d+): ok, [a-z ]+, (\d+) findings?,/gmu)].map(([, l = "", c]) => [
-      l,
-      Number(c),
-    ]),
+    [...reports.matchAll(/^- lane (?<num>\d+): ok, [a-z ]+, (?<num2>\d+) findings?,/gmu)].map(
+      ([, l = "", c]) => [l, Number(c)],
+    ),
   );
   const listed = [
     ...idsOf(reports),
-    ...[...reports.matchAll(/^ {2}- (\d+\.\d+), observation/gmu)].map(([, id = ""]) => id),
+    ...[...reports.matchAll(/^ {2}- (?<part>\d+\.\d+), observation/gmu)].map(([, id = ""]) => id),
   ].filter((id) => counts.has(laneOf(id)));
   const counted = [...counts].flatMap(([lane, n]) =>
     listed.some((id) => laneOf(id) === lane)
@@ -454,13 +453,16 @@ export function tablesOf(text: string): { header: string[]; rows: string[][] }[]
   return tables;
 }
 
-export const rowsOf = (text: string, head: string): string[][] =>
-  tablesOf(text)
+export function rowsOf(text: string, head: string): string[][] {
+  return tablesOf(text)
     .filter(({ header }) => header[0] === head)
     .flatMap(({ rows }) => rows.map((r) => r.map(stripTicks)))
     .filter(([f]) => f !== "");
+}
 
-export const idsOf = (text: string): string[] => rowsOf(text, "id").map(([id = ""]) => id);
+export function idsOf(text: string): string[] {
+  return rowsOf(text, "id").map(([id = ""]) => id);
+}
 
 export function outcomesOf(text: string): Map<string, string> {
   return new Map(
@@ -616,7 +618,10 @@ export function stillMissingOf(run: RunLedgers): string[] {
   ];
 }
 
-export function carryOf(predictions: string, parents: readonly Parent[]) {
+export function carryOf(
+  predictions: string,
+  parents: readonly Parent[],
+): { owed: string[]; missing: string[] } {
   const owed = parents.flatMap(({ name, predictions: p, outcomes, plan = "" }) => {
     const opposed = (sectionOf(plan, OPPOSED) ?? []).join("\n");
     return unconfirmedIds(idsOf(p), outcomes)
@@ -634,7 +639,7 @@ export function pullsOf(plan: string): number[] {
     if (/^none\b/iu.test(rest)) {
       continue;
     }
-    for (const [, digits] of (LEADING_PULLS.exec(rest)?.[0] ?? "").matchAll(/#(\d+)/gu)) {
+    for (const [, digits] of (LEADING_PULLS.exec(rest)?.[0] ?? "").matchAll(/#(?<num>\d+)/gu)) {
       const v = Number(digits);
       if (!nums.includes(v)) {
         nums.push(v);
@@ -647,11 +652,12 @@ export function pullsOf(plan: string): number[] {
 export const noPullOf = (plan: string): boolean =>
   [...stripNonProse(plan).matchAll(PULL_LINE)].some((m) => /^none\b.*\S/iu.test((m[1] ?? "").trim()));
 
-export const names = (text: string, token: string): boolean =>
-  new RegExp(
+export function names(text: string, token: string): boolean {
+  return new RegExp(
     `(?:^|[^\\w-])${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)}(?:[^\\w-]|$)`,
     "mu",
   ).test(stripNonProse(text));
+}
 
 const ledgerFolders = (root: string, dir: string) => [
   ...new Set([
@@ -743,7 +749,7 @@ export const launchForks = (deviations: string): string[] =>
 
 export function madeBy(plan: string, deviations: string, name: string): boolean {
   const pull = pullsOf(plan).at(-1) ?? null;
-  const fork = /forkedPR(\d+)(?!\d)/u.exec(name)?.[1];
+  const fork = /forkedPR(?<num>\d+)(?!\d)/u.exec(name)?.[1];
   return (
     (pull !== null && fork !== undefined && Number(fork) === pull) || launchForks(deviations).includes(name)
   );

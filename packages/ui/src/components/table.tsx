@@ -1,15 +1,14 @@
 import {
-  type ColumnDef,
-  type ColumnFiltersState,
   getCoreRowModel,
   getFacetedRowModel,
   getFilteredRowModel,
   getSortedRowModel,
-  type SortingState,
   useReactTable,
 } from "@tanstack/react-table";
+import type { ColumnDef, ColumnFiltersState, SortingState } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
-import { Fragment, type ReactNode, useMemo } from "react";
+import { Fragment, useMemo } from "react";
+import type { ReactNode } from "react";
 import { useKept } from "../route.ts";
 import { Filters, Search } from "../views/controls.tsx";
 import { Choose } from "./picker.tsx";
@@ -72,7 +71,7 @@ export function Table<Row>({
   after?: ReactNode;
   selected?: (row: Row) => boolean;
   sorted?: SortingState;
-}) {
+}): React.JSX.Element {
   const [sorting, setSorting] = useKept<SortingState>(`${label}.sort`, sorted);
   const [chosen, setChosen] = useKept<ColumnFiltersState>(`${label}.chosen`, []);
   const [query, setQuery] = useKept(`${label}.search`, "");

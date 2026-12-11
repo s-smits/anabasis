@@ -6,9 +6,11 @@ import { wakeMessage } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
-import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, read } from "../src/kernel/log.ts";
+import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { Ending } from "../src/kernel/solve.ts";
-import { isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isNumber, isString } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { condition, finish, propose, seat } from "./helpers/examiner-seat.ts";
@@ -165,7 +167,8 @@ describe("the tasks a writing session hears", () => {
       for (const fact of facts) expect(line).toContain(fact);
     }
     for (const { lines } of told.groups) {
-      for (const line of lines) expect(line).not.toMatch(/valid in (every|some|no) solve|not yet compared/u);
+      for (const line of lines)
+        expect(line).not.toMatch(/valid in (?:every|some|no) solve|not yet compared/u);
     }
     expect(block(told, "practice")).toEqual({ practice: "practice (fixture)" });
     expect(JSON.stringify(told)).not.toContain("refused (fixture)");

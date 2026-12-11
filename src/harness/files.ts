@@ -8,20 +8,22 @@ import {
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { join, relative } from "../meta/path.ts";
 import { hasWholeToken } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { portableGuide } from "./starter.ts";
 
-const INSTALLED = /(^|\/)(site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(\/|$)/;
-const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/;
-const SITE_DIR = /^(?:site|dist)-packages$/;
-const INTERPRETER_HOME = /\/lib\/python\d[\d.]*\//;
-const PYTHON_LIB = /^python\d[\d.]*$/;
-const METADATA = /\.(?:dist-info|egg-info)$/;
-const PAST_NAME = /(?:-[^/]*)?\.(?:dist-info|egg-info)$/;
-const WHEEL_LIBS = /(^|\/)[^/]+\.libs\//;
+const INSTALLED =
+  /(?:^|\/)(?:site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(?:\/|$)/u;
+const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
+const SITE_DIR = /^(?:site|dist)-packages$/u;
+const INTERPRETER_HOME = /\/lib\/python\d[\d.]*\//u;
+const PYTHON_LIB = /^python\d[\d.]*$/u;
+const METADATA = /\.(?:dist-info|egg-info)$/u;
+const PAST_NAME = /(?:-[^/]*)?\.(?:dist-info|egg-info)$/u;
+const WHEEL_LIBS = /(?:^|\/)[^/]+\.libs\//u;
 const MAX_WRITTEN_BYTES = 256 * 1024;
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const HOST_PATH_RE = /(?:\/Users\/|\/home\/|\/opt\/homebrew\/|\/private\/tmp\/|\/var\/folders\/|\.ana\/)/gu;
@@ -400,7 +402,7 @@ function quotedSpans(
 const LEAK_MIN_TOKEN = 6;
 const LEAK_PREFIX_CHARS = 8;
 const LEAK_IDENTIFIER = /\d|[_.:]|^.+\p{Lu}/u;
-const LEAK_HEX = /^[0-9a-f]{8,64}$/;
+const LEAK_HEX = /^[0-9a-f]{8,64}$/u;
 
 type LeakKind = "id" | "family" | "phrase" | "public" | "version";
 
@@ -476,7 +478,7 @@ function buildLeakIndex(
     }
   }
   const byPrefix = Map.groupBy(versions, ([version]) => version.slice(0, LEAK_PREFIX_CHARS));
-  const escaped = (name: string) => name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const escaped = (name: string) => name.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
   const bounded = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${body}(?![\\p{L}\\p{N}_-])`, "iu");
   const familyRules = [...families].map(([family, holders]) => ({
     family,

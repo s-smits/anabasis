@@ -75,7 +75,7 @@ describe.concurrent("fleet workflows", () => {
         ["fresh", "sample", "--model", "gpt", "--host", "here", ...extra, ...(yes ? ["--yes"] : [])],
         { CODEX_HOME: codexHome },
       );
-    const planned = (out: string) => /would make (\S+) at/.exec(out)?.[1];
+    const planned = (out: string) => /would make (?<part>\S+) at/u.exec(out)?.[1];
     const dryAblation = await fresh(false, ["--ablation"]);
     expect(dryAblation.code).toBe(0);
     expect(dryAblation.out).toContain("--ablation");

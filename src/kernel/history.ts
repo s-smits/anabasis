@@ -1,7 +1,10 @@
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, asString, isString } from "../meta/json-shape.ts";
+import type { JsonValue } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
-import { type FileManifest, manifestOf } from "./answer-files.ts";
-import { eventsOf, type LogEvent } from "./log.ts";
+import { manifestOf } from "./answer-files.ts";
+import type { FileManifest } from "./answer-files.ts";
+import { eventsOf } from "./log.ts";
+import type { LogEvent } from "./log.ts";
 import type { Task } from "./verify.ts";
 
 export const OPENING = "the opening exam";
@@ -36,9 +39,9 @@ export function proposalsOf(events: readonly LogEvent[]): Proposal[] {
     return [
       {
         version: data.version,
-        taskId: isString(data.taskId) ? data.taskId : null,
-        family: isString(family) ? family : null,
-        session: isString(data.session) ? data.session : null,
+        taskId: asString(data.taskId),
+        family: asString(family),
+        session: asString(data.session),
         task:
           task !== null && isString(task.taskId) && isString(task.family)
             ? {
@@ -54,10 +57,10 @@ export function proposalsOf(events: readonly LogEvent[]): Proposal[] {
   });
 }
 
-export const writersOf = (events: readonly LogEvent[]) =>
+export const writersOf = (events: readonly LogEvent[]): Map<string, string> =>
   new Map(proposalsOf(events).map(({ version, session }) => [version, session ?? OPENING]));
 
-export const familiesOf = (events: readonly LogEvent[]) =>
+export const familiesOf = (events: readonly LogEvent[]): Map<string, string | null> =>
   new Map(proposalsOf(events).map(({ version, family }) => [version, family]));
 
 export function familySizes(events: readonly LogEvent[], tasks: readonly string[]) {

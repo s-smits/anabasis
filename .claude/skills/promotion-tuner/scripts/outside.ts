@@ -2,13 +2,8 @@ import { MISSING, printed } from "#skills/main/print.ts";
 import type { Promotion, Run } from "#skills/main/runs.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
-import {
-  formatCriteria,
-  isCut,
-  readJudgedStore,
-  type SolverTier,
-  uniformRuntime,
-} from "#tools/runs/bench.ts";
+import { formatCriteria, isCut, readJudgedStore, uniformRuntime } from "#tools/runs/bench.ts";
+import type { SolverTier } from "#tools/runs/bench.ts";
 
 export interface Score {
   readonly arm: string;

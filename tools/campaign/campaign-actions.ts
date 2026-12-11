@@ -373,7 +373,8 @@ async function topUpForCompare(
     writing !== undefined &&
     ("needsTasks" in checked.named ||
       needsStarterCheck(checked.turn.events) ||
-      (!("refused" in checked.named) && comparisonsOf(checked.turn.events).length === 0) ||
+      checked.decided.move === "examine" ||
+      !("refused" in checked.named) ||
       poolOf(checked.turn.events).frontier.length <
         poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
   ) {
@@ -421,14 +422,10 @@ async function topUpForCompare(
   }
 }
 
-function practiceWaitNotice(
-  before: readonly LogEvent[],
-  after: readonly LogEvent[],
-  hadComparisonBefore: boolean,
-): string | null {
+function practiceWaitNotice(before: readonly LogEvent[], after: readonly LogEvent[]): string | null {
   const drained = practiceRan(after).length - practiceRan(before).length;
   const releasedAfter = taskSets(after).released.length;
-  const newTasks = hadComparisonBefore ? 0 : releasedAfter - taskSets(before).released.length;
+  const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
   if (drained <= 0 && newTasks <= 0) return null;
   if (drained > 0 && newTasks > 0) {
     return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited. Review them or call compare again to measure harness/ as it stands.`;
@@ -436,7 +433,7 @@ function practiceWaitNotice(
   if (drained > 0) {
     return "In-flight practice solves finished while compare waited. Review their results or call compare again to measure harness/ as it stands.";
   }
-  return `Examiner finished its opening batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
+  return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
@@ -529,7 +526,6 @@ async function runCompare(
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text("The campaign has been stopped by the host.");
   const beforeCompare = read(context.log, TRACE_KINDS);
-  const hadComparisonBefore = comparisonsOf(beforeCompare).length > 0;
   await bench.within(async () => {
     await topUpForCompare(context, bench, signal);
     await bench.practising;
@@ -562,7 +558,7 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    const waitingNotice = practiceWaitNotice(beforeCompare, turn.events, hadComparisonBefore);
+    const waitingNotice = practiceWaitNotice(beforeCompare, turn.events);
     if (waitingNotice !== null) return text(waitingNotice);
     if (pendingSignals(turn.events).some(({ word }) => word === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");

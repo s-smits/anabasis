@@ -265,7 +265,7 @@ describe("live-seat draft visibility", () => {
       "--examiner",
       "openai-codex/gpt-6.2-sol",
       "--examiner-effort",
-      "xhigh",
+      "high",
     ]);
     expect(
       resolveSeatArgs("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"], die),

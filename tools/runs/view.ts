@@ -16,12 +16,12 @@ import { writtenTasks } from "#src/kernel/history.ts";
 import { eachEvent, eventsOf, read as readEvents, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
-import { comparisonFloor } from "#src/kernel/size.ts";
+import { poweredFloor, SIZE } from "#src/kernel/size.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { gitText } from "#src/meta/git.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -126,6 +126,11 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
   ];
 }
 
+function safeLevel(raw: string): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : Number(DEFAULT_LEVEL);
+}
+
 export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Plan {
   const opening = openingOf(events);
   const term = (flag: "level" | "practice", fallback: string) =>
@@ -136,7 +141,7 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
       unprepared:
         (opening?.prompt === null || opening?.prompt === undefined) &&
         eventsOf(events, "task.proposed").length === 0,
-      level: Number(term("level", DEFAULT_LEVEL)),
+      level: safeLevel(term("level", DEFAULT_LEVEL)),
       target: values.target === undefined ? undefined : Number(values.target),
       pastStop: values["past-stop"],
       practice: Number(term("practice", DEFAULT_PRACTICE)),
@@ -204,7 +209,8 @@ export async function view(args: readonly string[]): Promise<void> {
 }
 
 function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {
-  let [checkerRead, gates, floor] = [false, 0, comparisonFloor(Number(DEFAULT_LEVEL))];
+  let [checkerRead, gates, level] = [false, 0, Number(DEFAULT_LEVEL)];
+  let target: number = SIZE.tasks;
   for (let at = 0; at < end; at += 1) {
     const event = events[at];
     if (event === undefined) continue;
@@ -212,12 +218,17 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     if (kind === "checker.read") checkerRead = true;
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
     else if (kind === "campaign.opened") {
-      const level = Number(openingOf([event])?.terms.level ?? DEFAULT_LEVEL);
-      if (Number.isFinite(level) && level > 0) floor = comparisonFloor(level);
+      level = safeLevel(openingOf([event])?.terms.level ?? DEFAULT_LEVEL);
+    } else if (kind === "campaign.setting" && isNumber(data.target) && data.target > 0) {
+      target = data.target;
     }
-    if (checkerRead && gates >= floor && /^(?:task|campaign)\./u.test(kind)) {
+    const floor = poweredFloor(level, target);
+    if (checkerRead && gates >= floor && /^(?:task|campaign|checker|contract)\./u.test(kind)) {
       const prefix = events.slice(0, at + 1);
-      if (refusals(supplyOf(prefix), compareRequestOf(planOn(prefix))).length === 0) return at;
+      const supply = supplyOf(prefix);
+      if (supply.held >= floor && refusals(supply, compareRequestOf(planOn(prefix))).length === 0) {
+        return at;
+      }
     }
   }
   return -1;

@@ -61,7 +61,12 @@ import {
 } from "../tools/wri/derive.ts";
 import { draftRows, grade } from "../tools/wri/drafted.ts";
 import { investigationIndex, synthesesByCampaign } from "../tools/wri/index.ts";
-import { epochSpendLines, executionRows, transferRows } from "../tools/wri/climb.ts";
+import {
+  epochSpendLines,
+  executionRows,
+  inheritedPracticeReleases,
+  transferRows,
+} from "../tools/wri/climb.ts";
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { gamingRows, nameRows, portabilityRows } from "../tools/wri/names.ts";
 import {
@@ -3100,5 +3105,49 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
+  });
+
+  it("tracks active promotion epochs in inheritedPracticeReleases across promotions and reverts", () => {
+    const at = "2026-12-10T00:00:00.000Z";
+    const base: LogEvent[] = [
+      { at, kind: "task.proposed", data: { version: "t-pre1" } },
+      { at, kind: "harness.promoted", data: { harness: "h1", from: "starter" } },
+      { at, kind: "task.proposed", data: { version: "t-mid" } },
+    ];
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+        { at, kind: "task.state", data: { version: "t-mid", state: "released" } },
+      ]),
+    ).toEqual(["t-pre1"]);
+
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "harness.reverted", data: { harness: "starter", from: "h1" } },
+        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+      ]),
+    ).toEqual([]);
+
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "harness.promoted", data: { harness: "h2", from: "h1" } },
+        { at, kind: "harness.reverted", data: { harness: "h1", from: "h2" } },
+        { at, kind: "task.state", data: { version: "t-mid", state: "released" } },
+        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+      ]),
+    ).toEqual(["t-pre1"]);
+
+    expect(
+      inheritedPracticeReleases([
+        ...base,
+        { at, kind: "harness.reverted", data: { harness: "starter", from: "h1" } },
+        { at, kind: "task.proposed", data: { version: "t-after-revert" } },
+        { at, kind: "harness.promoted", data: { harness: "h1", from: "starter" } },
+        { at, kind: "task.state", data: { version: "t-after-revert", state: "released" } },
+      ]),
+    ).toEqual(["t-after-revert"]);
   });
 });

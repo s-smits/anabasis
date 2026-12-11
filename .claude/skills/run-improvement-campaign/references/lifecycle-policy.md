@@ -30,7 +30,7 @@ Act on a recovered decision; ask only when none exists or two conflict. A clean 
 - **Newest fork:** tests the latest verified head; once a new fix is proved and the current fork has run `> 1h` on an older commit, pause after any in-flight comparison and fork fresh.
 - **Eviction order under caps:** (1) superseded by a stacked/landed fix; (2) stalled or broken; (3) middle performer. *Exempt:* newest fork on an unmeasured fix, sole live `jobstat` run (unless breaker tripped), and any run mid-comparison.
 - **Release proof bars** (mechanically enforced by `bun run land -- <top> --merge --tag vX.Y.Z --proof <run>...`; operator-only to waive via `--waive-proof "<why>"`):
-  - **Both families required:** Fresh runs at `top.headRefOid` on **both** `claude` (`Opus 5.5` `hhmm`) and `openai-codex` (`gpt-6.2-sol` `xxhh`), each with clean launch receipts (`dirty: false`), pure-family seats, `0` A/A false steps, `0` reverts, and `0` unadmitted instruments.
+  - **Both families required:** Fresh runs at `top.headRefOid` on **both** `claude` (`Opus 5.5` `hhmm`) and `openai-codex` (`gpt-6.2-sol` `hhmm`), each with clean launch receipts (`dirty: false`), pure-family seats, `0` A/A false steps, `0` reverts, and `0` unadmitted instruments.
   - *Patch (`0.x.y+1`):* `>= 1` confirmed promotion per family at `top` + 3 read-only landing reviewers.
   - *Minor (`0.x+1.0`):* `>= 2` confirmed promotions per family at `top` with mechanism events and a factor moving past inter-run spread + 3 read-only landing reviewers.
   - *Major (`1.0`):* `>= 6` confirmed promotions per family across `>= 2` domains + all v1.0 rows in `docs/plan.md`.

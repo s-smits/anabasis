@@ -194,7 +194,7 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(empty.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
   });
 
-  it("seats the standard gpt alias on gpt-6.2-sol with xxhh effort", async () => {
+  it("seats the standard gpt alias on gpt-6.2-sol with hhmm effort", async () => {
     const { seats } = await import("../tools/runs/fresh.ts");
     expect(seats("gpt", undefined)).toEqual({
       label: "gpt",
@@ -202,19 +202,19 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
         "--builder",
         "openai-codex/gpt-6.2-sol",
         "--builder-effort",
-        "xhigh",
+        "high",
         "--examiner",
         "openai-codex/gpt-6.2-sol",
         "--examiner-effort",
-        "xhigh",
+        "high",
         "--reviewer",
         "openai-codex/gpt-6.2-sol",
         "--reviewer-effort",
-        "high",
+        "medium",
         "--solver",
         "openai-codex/gpt-6.2-sol",
         "--solver-effort",
-        "high",
+        "medium",
       ],
     });
   });

@@ -69,7 +69,7 @@ uniformly — or pass explicit seat flags after `--` (never both).
 ## Codex (`gpt-6.2-sol`) seats
 
 The pi Codex backend (`openai-codex/gpt-6.2-sol`) runs through `live-seat.ts` with `--model gpt-6.2-sol`
-(or `--model gpt`, defaulting to `xxhh`, or `--effort high` for `hhhh` across all seats):
+(or `--model gpt`, defaulting to `hhmm`, or `--effort high` for `hhhh` across all seats):
 
 - **Auth (no `--login`):** Omit `--login` (Claude-only). `live-seat.ts start` checks
   `codexAuthStatus()` fail-closed before spawning and refuses expired/missing `~/.codex/auth.json`.

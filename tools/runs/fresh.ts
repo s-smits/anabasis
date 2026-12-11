@@ -74,7 +74,7 @@ const ANTIGRAVITY_STATES: readonly AntigravityAuthState[] = [
 const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
-  gpt: { id: "openai-codex/gpt-6.2-sol", effort: "xxhh" },
+  gpt: { id: "openai-codex/gpt-6.2-sol", effort: "hhmm" },
   agy: { id: "antigravity/gemini-4-neon", effort: "xxhh" },
   gemini: { id: "google/gemini-4-neon", effort: "xxhh" },
   local: { id: "local/inkling-2-mini", effort: "hhhh" },

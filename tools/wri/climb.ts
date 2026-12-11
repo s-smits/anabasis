@@ -28,7 +28,7 @@ import {
   waitedMs,
   waitsOf,
 } from "#src/kernel/meter.ts";
-import { AT_A_LIMIT } from "#src/kernel/reports.ts";
+import { activePromotionAt, AT_A_LIMIT } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import type { Call, Traced } from "#src/kernel/trace.ts";
@@ -255,17 +255,16 @@ export function climbText(campaigns: readonly Campaign[]): string {
 
 export function inheritedPracticeReleases(events: readonly LogEvent[]): string[] {
   const proposedAt = new Map<string, number>();
-  let lastPromo = -1;
   const inherited: string[] = [];
   for (const [i, { kind, data }] of events.entries()) {
     if (kind === "task.proposed" && isString(data.version) && !proposedAt.has(data.version)) {
       proposedAt.set(data.version, i);
-    } else if (kind === "harness.promoted") {
-      lastPromo = i;
-    } else if (kind === "task.state" && data.state === "released" && lastPromo >= 0) {
+    } else if (kind === "task.state" && data.state === "released") {
+      const activeAt = activePromotionAt(events.slice(0, i));
+      if (activeAt === null) continue;
       const v = text(data.version);
       const p = proposedAt.get(v);
-      if (p !== undefined && p < lastPromo) {
+      if (p !== undefined && p < activeAt) {
         inherited.push(v);
       }
     }

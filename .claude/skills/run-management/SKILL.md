@@ -34,7 +34,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
 
-`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS`, defaults to Opus in every seat (`--effort hhmm` Opus, `xxhh` Sonnet/`gpt`, `hhhh` else), `\$800` budget, and `20`-turn / `30`-min solve limits (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
+`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS`, defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and `20`-turn / `30`-min solve limits (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 - **Seats:** `--model a,b,c,d` names Builder, Examiner, Auditor, solver in order. Seat strictly the backend the operator named.
 - **Placement & env:** check `runs loadwatch --once` before `fresh`, `continue`, or `move`; launch sequentially. Pass `--env-file=<file>` (+ `--env-file=.env.runs` for `ANA_LOGINS`, `ANA_LOGIN_RUNS`, `ANA_LOGIN_SUBS`, `ANA_HOSTS`, `ANA_KEEP`); never print or copy env files.
 - **Provenance:** after launch, tag `git tag -f run/<first-9-sha> <commit> && git push origin run/<first-9-sha>`.

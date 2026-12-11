@@ -200,7 +200,7 @@ function collectJoinPaths(node: ts.CallExpression, out: string[]): void {
   if (parts.length > 0) out.push(parts.join("/"));
 }
 
-export function parseLiterals(file: string, source: string): ParsedLiterals {
+function parseLiterals(file: string, source: string): ParsedLiterals {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
   let spawns = false;
   const spawnLines = new Set<number>();
@@ -244,7 +244,7 @@ function mentionsPath(parsed: ParsedLiterals, target: string): boolean {
   return hit(target) || (dir !== "." && parsed.strings.includes(basename(target)) && hit(dir));
 }
 
-export function suiteSpawns(root: string, paths: readonly string[]): boolean {
+function suiteSpawns(root: string, paths: readonly string[]): boolean {
   const seen = new Set(
     paths.flatMap((p) => [
       p,

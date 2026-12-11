@@ -1,9 +1,9 @@
-import { existsSync } from "#src/meta/filesystem.ts";
-import { mainTree } from "#src/meta/git.ts";
+import { copyFileSync, existsSync, rmSync } from "#src/meta/filesystem.ts";
+import { gitMaybe, gitText, gitTextInEnv, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { hostname } from "#src/meta/os.ts";
+import { hostname, tmpdir } from "#src/meta/os.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
@@ -390,3 +390,41 @@ export const sshScript = (host: Host, script: string): string[] => [
 ];
 export const shellOn = (host: Host | undefined, script: string): string[] =>
   host === undefined ? ["/bin/sh", "-c", script] : sshScript(host, script);
+
+const SNAPSHOT_EPOCH = "2000-01-01T00:00:00Z";
+
+export function snapshotTree(root: string, label = "snapshot"): string {
+  const index = join(tmpdir(), `ana-snapshot-index-${String(runtimeProcess.pid)}-${crypto.randomUUID()}`);
+  const gitEnv = {
+    ...runtimeProcess.env,
+    GIT_INDEX_FILE: index,
+    GIT_AUTHOR_DATE: SNAPSHOT_EPOCH,
+    GIT_COMMITTER_DATE: SNAPSHOT_EPOCH,
+  };
+  const git = (...args: string[]): string => gitTextInEnv(root, gitEnv, ...args);
+  const identity = ["-c", `user.name=${label}`, "-c", "user.email=snapshot@anabasis.invalid"];
+  const head = gitMaybe(root, "rev-parse", "-q", "--verify", "HEAD^{commit}");
+  try {
+    const srcIndex = gitMaybe(root, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    if (srcIndex !== null && existsSync(srcIndex)) copyFileSync(srcIndex, index);
+    git(
+      "-c",
+      "advice.addEmbeddedRepo=false",
+      "add",
+      "-A",
+      "--",
+      ".",
+      ":(exclude,glob)**/.env",
+      ":(exclude,glob)**/.env.*",
+    );
+    const tree = git("write-tree");
+    if (head === null) return git(...identity, "commit-tree", tree, "-m", label);
+    if (tree === gitText(root, "rev-parse", `${head}^{tree}`)) return head;
+    const parents = gitText(root, "rev-parse", `${head}^@`)
+      .split("\n")
+      .flatMap((parent) => (parent === "" ? [] : ["-p", parent]));
+    return git(...identity, "commit-tree", tree, ...parents, "-m", label);
+  } finally {
+    rmSync(index, { force: true });
+  }
+}

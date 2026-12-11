@@ -33,12 +33,12 @@ export interface ProbeStep {
   readonly pattern: string | null;
 }
 
-export interface SuiteHit {
+interface SuiteHit {
   star: boolean;
   readonly byFile: Map<string, Set<string>>;
 }
 
-export interface SuiteProbe {
+interface SuiteProbe {
   readonly ok: boolean;
   readonly elapsed: number;
   readonly hits: Map<string, SuiteHit>;
@@ -67,7 +67,7 @@ const CHECK_CHILD = "src/kernel/check-child.ts";
 const MAX_NARROW_TESTS = 12;
 const MAX_CONCURRENT_PROBES = 2;
 
-export function buildTestPattern(labels: ReadonlySet<string>): string | null {
+function buildTestPattern(labels: ReadonlySet<string>): string | null {
   if (labels.size === 0 || labels.size > MAX_NARROW_TESTS) return null;
   const parts: string[] = [];
   for (const label of labels) {
@@ -82,7 +82,7 @@ export function buildTestPattern(labels: ReadonlySet<string>): string | null {
   return parts.length === 1 ? `^${parts[0] ?? ""}$` : `^(?:${parts.join("|")})$`;
 }
 
-export function isCheckChildReachable(realRoot: string, normFile: string): boolean {
+function isCheckChildReachable(realRoot: string, normFile: string): boolean {
   if (!existsSync(join(realRoot, CHECK_CHILD))) return false;
   return within(realRoot, CHECK_CHILD, Number.POSITIVE_INFINITY).has(normFile);
 }
@@ -212,7 +212,7 @@ function collectInserts(
   return { inserts, covered, fnOnlyModuleIds, hitGateLines };
 }
 
-export function instrumentForProbe(req: {
+function instrumentForProbe(req: {
   readonly src: string;
   readonly file: string;
   readonly indexedMutants: readonly (readonly [number, ProbeMutant])[];
@@ -374,7 +374,7 @@ plugin({
 });
 `;
 
-export function setupProbeContext(req: {
+function setupProbeContext(req: {
   readonly clone: string;
   readonly realRoot: string;
   readonly hitDir: string;

@@ -7,7 +7,7 @@ import {
   type WorkerSlot,
 } from "../.claude/skills/test-code-alignment/scripts/runner.ts";
 import { indexSuites, spawnerGatesFor } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
-import { verdict } from "../.claude/skills/test-code-alignment/scripts/remote.ts";
+import { verdict, workersFor } from "../.claude/skills/test-code-alignment/scripts/remote.ts";
 import {
   createStealHub,
   drainOwnerPool,
@@ -17,6 +17,7 @@ import {
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -32,6 +33,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, processAnswers } from "../src/meta/process.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
+import { snapshotTree } from "../tools/runs/host-config.ts";
 
 const SCRIPT = join(
   import.meta.dir,
@@ -550,6 +552,79 @@ describe("the mutation oracle", () => {
     expect(byLine.get(4)).toStrictEqual({ order: false, tag: false });
 
     expect([0, 0.25, 0.4, 0.7, 0.85, 0.95].map((b) => slotsForLoad(2, b))).toStrictEqual([6, 6, 4, 2, 1, 0]);
+    const cloneSrc = join(root, "clone-src");
+    mkdirSync(join(cloneSrc, "packages/ui/node_modules/pkg"), { recursive: true });
+    mkdirSync(join(cloneSrc, "docs/progress"), { recursive: true });
+    mkdirSync(join(cloneSrc, "sub"), { recursive: true });
+    writeFileSync(join(cloneSrc, ".gitignore"), "packages/ui/node_modules/\n/docs/progress/\n");
+    writeFileSync(join(cloneSrc, "packages/ui/keep.ts"), "export const kept = 1;\n");
+    writeFileSync(join(cloneSrc, "packages/ui/node_modules/pkg/index.js"), "module.exports = 1;\n");
+    writeFileSync(join(cloneSrc, "docs/progress/draft.md"), "ignored\n");
+    writeFileSync(join(cloneSrc, ".env"), "SECRET=1\n");
+    writeFileSync(join(cloneSrc, ".env.local"), "SECRET=2\n");
+    writeFileSync(join(cloneSrc, "sub/.env"), "SECRET=3\n");
+    gitText(cloneSrc, "init", "-q");
+    const initSnap = snapshotTree(cloneSrc, "init snapshot");
+    const initFiles = gitText(cloneSrc, "ls-tree", "-r", "--name-only", initSnap).split("\n");
+    expect(initFiles).toContain("packages/ui/keep.ts");
+    expect(initFiles).not.toContain(".env");
+    expect(initFiles).not.toContain(".env.local");
+    expect(initFiles).not.toContain("sub/.env");
+    gitText(cloneSrc, "add", ".gitignore", "packages/ui/keep.ts");
+    gitText(
+      cloneSrc,
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--no-verify",
+      "-q",
+      "-m",
+      "base",
+    );
+    const baseSha = gitText(cloneSrc, "rev-parse", "HEAD");
+    writeFileSync(join(cloneSrc, "packages/ui/second.ts"), "export const second = 1;\n");
+    gitText(cloneSrc, "add", "packages/ui/second.ts");
+    gitText(
+      cloneSrc,
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--no-verify",
+      "-q",
+      "-m",
+      "second",
+    );
+    const headSha = gitText(cloneSrc, "rev-parse", "HEAD");
+    expect(snapshotTree(cloneSrc, "clean snapshot")).toBe(headSha);
+    writeFileSync(join(cloneSrc, "packages/ui/extra.ts"), "export const extra = 2;\n");
+    const dirtySnap = snapshotTree(cloneSrc, "dirty snapshot");
+    expect(dirtySnap).not.toBe(headSha);
+    expect(gitText(cloneSrc, "rev-parse", `${dirtySnap}^`)).toBe(baseSha);
+    const dirtyFiles = gitText(cloneSrc, "ls-tree", "-r", "--name-only", dirtySnap).split("\n");
+    expect(dirtyFiles).toContain("packages/ui/extra.ts");
+    expect(dirtyFiles).not.toContain(".env");
+    const built = await workersFor(cloneSrc, {
+      fleet: false,
+      jobs: 1,
+      local: 1,
+      clones: join(root, "worker-clones"),
+    });
+    for (const dir of [
+      ...built.workers.map((w) => w.clone),
+      ...(built.baseClone === null ? [] : [built.baseClone]),
+    ]) {
+      expect(existsSync(join(dir, "packages/ui/keep.ts"))).toBe(true);
+      expect(existsSync(join(dir, "docs/progress"))).toBe(false);
+      expect(lstatSync(join(dir, "packages/ui/node_modules")).isSymbolicLink()).toBe(true);
+    }
     const spawnerTree = join(root, "spawner-route-tree");
     mkdirSync(join(spawnerTree, "src"), { recursive: true });
     mkdirSync(join(spawnerTree, "test"), { recursive: true });

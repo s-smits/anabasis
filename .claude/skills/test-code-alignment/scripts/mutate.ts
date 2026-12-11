@@ -8,7 +8,7 @@ import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { type Place, spread } from "#tools/runs/host-config.ts";
 import { closeProbeContext, initProbeFromBase, type ProbeMutant, probeSuite } from "./probe.ts";
-import { applyMutant, qualifyPlace, type RemoteHost, restoreMutant, verdict, workersFor } from "./remote.ts";
+import { applyMutant, type RemoteHost, restoreMutant, verdict, workersFor } from "./remote.ts";
 import {
   BATCH_SIZE,
   createTargetStore,
@@ -49,6 +49,7 @@ import {
   helpSteal,
   parallelFlags,
   poolHasWork,
+  qualifyPlace,
   type ReachMeta,
   runVerifyBatch,
   splitVerifyChunks,

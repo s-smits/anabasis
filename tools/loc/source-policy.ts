@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
-import { join } from "../../src/meta/path.ts";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "../../src/meta/filesystem.ts";
+import { gitMaybe, gitOutput } from "../../src/meta/git.ts";
+import { dirname, isAbsolute, join, relative, resolve } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { importsOf } from "../runtime/gate.ts";
 import sourcePolicy from "./source-policy.json" with { type: "json" };
@@ -105,7 +106,46 @@ export function breaches(
   );
 }
 
-function walkFiles(rel: string, base = "."): string[] {
+function isIgnoredPath(path: string, ignored: ReadonlySet<string>): boolean {
+  for (let cur = path; ; ) {
+    if (ignored.has(cur)) return true;
+    const parent = dirname(cur);
+    if (parent === cur) return ignored.has(".");
+    cur = parent;
+  }
+}
+
+function ignoredInRepo(top: string, rels: Iterable<string>): ReadonlySet<string> {
+  try {
+    const listed = gitOutput(
+      top,
+      "ls-files",
+      "-z",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--directory",
+      "--",
+      ...rels,
+    );
+    return new Set(
+      listed
+        .split("\0")
+        .filter((entry) => entry !== "")
+        .map((entry) => entry.replace(/\/+$/u, "")),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function walkFiles(
+  rel: string,
+  base = ".",
+  ignored: ReadonlySet<string> = new Set(),
+  topRel: string | null = null,
+): string[] {
+  if (topRel !== null && isIgnoredPath(topRel, ignored)) return [];
   const dir = base === "." ? rel : join(base, rel);
   let entries: string[];
   try {
@@ -116,12 +156,49 @@ function walkFiles(rel: string, base = "."): string[] {
   const files: string[] = [];
   for (const name of entries.toSorted()) {
     if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
+    const childTopRel = topRel === null ? null : topRel === "." ? name : join(topRel, name);
+    if (childTopRel !== null && isIgnoredPath(childTopRel, ignored)) continue;
     const childRel = join(rel, name);
     const full = base === "." ? childRel : join(base, childRel);
     if (!statSync(full).isDirectory()) files.push(childRel);
-    else if (!existsSync(join(full, ".git"))) files.push(...walkFiles(childRel, base));
+    else if (!existsSync(join(full, ".git"))) files.push(...walkFiles(childRel, base, ignored, childTopRel));
   }
   return files;
+}
+
+function walkRoots(roots: readonly string[], base = "."): string[] {
+  const real = (path: string): string => (existsSync(path) ? realpathSync(path) : resolve(path));
+  const under = (top: string, abs: string): string | null => {
+    const rel = relative(top, abs);
+    return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? null : rel || ".";
+  };
+  const baseTop = gitMaybe(base, "rev-parse", "--show-toplevel");
+  const realBase = baseTop === null ? null : real(baseTop);
+  const items = roots.flatMap((root) => {
+    const full = base === "." ? root : join(base, root);
+    if (!existsSync(full)) return [];
+    const abs = real(full);
+    const rawTop =
+      realBase !== null && under(realBase, abs) !== null
+        ? realBase
+        : gitMaybe(abs, "rev-parse", "--show-toplevel");
+    const top = rawTop === null ? null : real(rawTop);
+    const rel = top === null ? null : under(top, abs);
+    return top === null || rel === null ? [] : [{ root, top, rel }];
+  });
+  const ignoredByTop = new Map(
+    [...Map.groupBy(items, ({ top }) => top)].map(([top, group]) => [
+      top,
+      ignoredInRepo(top, new Set(group.map(({ rel }) => rel))),
+    ]),
+  );
+  const scopeByRoot = new Map(
+    items.map(({ root, top, rel }) => [root, { rel, ignored: ignoredByTop.get(top) ?? new Set<string>() }]),
+  );
+  return roots.flatMap((root) => {
+    const scope = scopeByRoot.get(root);
+    return scope === undefined ? walkFiles(root, base) : walkFiles(root, base, scope.ignored, scope.rel);
+  });
 }
 
 export function corpus(
@@ -130,11 +207,9 @@ export function corpus(
   base = ".",
 ): Map<string, string> {
   const files = new Map<string, string>();
-  for (const root of roots) {
-    for (const path of walkFiles(root, base)) {
-      if (suffixes.some((suffix) => path.endsWith(suffix))) {
-        files.set(path, readFileSync(base === "." ? path : join(base, path), "utf8"));
-      }
+  for (const path of walkRoots(roots, base)) {
+    if (suffixes.some((suffix) => path.endsWith(suffix))) {
+      files.set(path, readFileSync(base === "." ? path : join(base, path), "utf8"));
     }
   }
   return files;
@@ -215,20 +290,19 @@ function staleCopyLimits(read: (path: string) => string | null): SourcePolicyFin
 
 function sourcePolicyFindings(): SourcePolicyFinding[] {
   const cwd = runtimeProcess.cwd();
-  const paths = SOURCE_ROOTS.flatMap((root) => walkFiles(root));
+  const paths = walkRoots(SOURCE_ROOTS);
   const onDisk = new Set(paths);
   return [
     ...paths.flatMap((path) => sourceTextFindings(path, readFileSync(path, "utf8"))),
     ...(existsSync(AGENTS_MD) ? sourceTextFindings(AGENTS_MD, readFileSync(AGENTS_MD, "utf8")) : []),
     ...staleCopyLimits((path) => (onDisk.has(path) ? readFileSync(path, "utf8") : null)),
-    ...breaches(
-      [...PRODUCTION_ROOTS, SKILL_MAIN_ROOT].flatMap((root) => walkFiles(root)),
-      (file) => importsOf(cwd, file),
-    ).map(({ file, imported, root }) => ({
-      check: "dependency-direction" as const,
-      path: file,
-      detail: `imports ${imported} (${root})`,
-    })),
+    ...breaches(walkRoots([...PRODUCTION_ROOTS, SKILL_MAIN_ROOT]), (file) => importsOf(cwd, file)).map(
+      ({ file, imported, root }) => ({
+        check: "dependency-direction" as const,
+        path: file,
+        detail: `imports ${imported} (${root})`,
+      }),
+    ),
   ];
 }
 

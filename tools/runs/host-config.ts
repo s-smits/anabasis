@@ -253,7 +253,7 @@ function readEnvRuns(root: string, keys: readonly string[]): Record<string, stri
   );
 }
 
-function hostsFor(root: string): readonly Host[] {
+export function hostsFor(root: string): readonly Host[] {
   return (runtimeProcess.env.ANA_HOSTS ?? "") === ""
     ? hostsOf(readEnvRuns(root, ["ANA_HOSTS"]).ANA_HOSTS ?? "")
     : hostsOf();

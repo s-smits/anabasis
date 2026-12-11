@@ -2,6 +2,18 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { LEDGER } from "../.claude/skills/test-code-alignment/scripts/mutate.ts";
 import { planOf } from "../.claude/skills/test-code-alignment/scripts/nightly.ts";
 import {
+  createTargetStore,
+  slotsForLoad,
+  type WorkerSlot,
+} from "../.claude/skills/test-code-alignment/scripts/runner.ts";
+import { verdict } from "../.claude/skills/test-code-alignment/scripts/remote.ts";
+import {
+  createStealHub,
+  drainOwnerPool,
+  helpSteal,
+  type StealPool,
+} from "../.claude/skills/test-code-alignment/scripts/verify.ts";
+import {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -12,11 +24,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitText } from "../src/meta/git.ts";
+import { gitCaptured, gitText, gitTextInEnv } from "../src/meta/git.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, processAnswers } from "../src/meta/process.ts";
+import { runCaptured } from "../src/meta/subprocess.ts";
 
 const SCRIPT = join(
   import.meta.dir,
@@ -493,6 +506,148 @@ describe("the mutation oracle", () => {
       unrun: 0,
     });
     expect(rowsOf(liveOut)[0]?.killed).toStrictEqual({ lit: true });
+  }, 60_000);
+
+  it("narrows per-test probes, gates fnOnly constants, falls back on order-dependent tests, scales slots by load, and honours AbortSignal", async () => {
+    const tree = join(root, "probe-narrow-tree");
+    mkdirSync(tree);
+    writeFileSync(
+      join(tree, "m.ts"),
+      `${[
+        "const CAP = 5;",
+        "export const PUBLIC_TAG = 1;",
+        "export function above(x: number) { return x > CAP; }",
+        "export function unused(x: number) { return x < 0; }",
+      ].join("\n")}\n`,
+    );
+    const hitLog = join(root, "probe-order.log");
+    writeFileSync(
+      join(tree, "order.test.ts"),
+      `${[
+        'import { appendFileSync } from "node:fs";',
+        'import { expect, it } from "bun:test";',
+        'import { above } from "./m.ts";',
+        "let ready = false;",
+        `it("setup", () => { appendFileSync(${JSON.stringify(hitLog)}, "setup\\n"); ready = true; expect(ready).toBe(true); });`,
+        'it("uses above after setup", () => { expect(ready).toBe(true); expect(above(6)).toBe(true); expect(above(5)).toBe(false); });',
+      ].join("\n")}\n`,
+    );
+    writeFileSync(
+      join(tree, "tag.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { PUBLIC_TAG } from "./m.ts";\nit("reads public tag", () => expect(PUBLIC_TAG).toBe(1));\n',
+    );
+    const suites = join(root, "probe-narrow-suites.json");
+    writeFileSync(suites, JSON.stringify({ order: ["order.test.ts"], tag: ["tag.test.ts"] }));
+    const out = join(root, "probe-narrow.jsonl");
+    const run = runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "1");
+    expect(run.exitCode).toBe(0);
+    const byLine = new Map(rowsOf(out).map((r) => [r.line, r.killed]));
+    expect(byLine.get(1)).toStrictEqual({ order: true, tag: false });
+    expect(byLine.get(2)).toStrictEqual({ order: false, tag: true });
+    expect(byLine.get(3)).toStrictEqual({ order: true, tag: false });
+    expect(byLine.get(4)).toStrictEqual({ order: false, tag: false });
+
+    expect([0, 0.25, 0.4, 0.7, 0.85, 0.95].map((b) => slotsForLoad(2, b))).toStrictEqual([6, 6, 4, 2, 1, 0]);
+    const aborted = new AbortController();
+    aborted.abort();
+    const early = await runCaptured([capturedExecPath, "-e", "process.exit(0)"], { signal: aborted.signal });
+    expect(early.exitCode).toBeNull();
+    const mid = new AbortController();
+    setTimeout(() => mid.abort(), 100);
+    const stopped = await runCaptured([capturedExecPath, "-e", "await Bun.sleep(10_000)"], {
+      signal: mid.signal,
+    });
+    expect(stopped.exitCode).toBeNull();
+
+    gitText(tree, "init", "-q");
+    expect(gitTextInEnv(tree, { ...Bun.env }, "rev-parse", "--is-inside-work-tree")).toBe("true");
+    const cap = await gitCaptured(tree, ["rev-parse", "--is-inside-work-tree"]);
+    expect([cap.exitCode, cap.stdout.trim()]).toStrictEqual([0, "true"]);
+
+    const stealPlace = { remote: "r", slots: 2 };
+    const [ownerSeat, helperSeat]: [WorkerSlot, WorkerSlot] = [
+      { place: stealPlace, clone: tree, away: true, sameOs: true, remoteSlot: 0 },
+      { place: stealPlace, clone: tree, away: true, sameOs: true, remoteSlot: 1 },
+    ];
+    let ranSlow = 0;
+    const remoteStub = {
+      host: { name: "r", ssh: "r", tree, bun: capturedExecPath },
+      write: async () => true,
+      restore: async () => true,
+      run: async () => {
+        ranSlow += 1;
+        return { said: true as const, output: "\n 0 pass\n 1 fail\n" };
+      },
+      close: async () => {},
+    };
+    ownerSeat.remoteHost = remoteStub;
+    helperSeat.remoteHost = remoteStub;
+    const hub = createStealHub();
+    const controller = new AbortController();
+    const state = {
+      times: new Map<string, number | null>([["slow", 20_000]]),
+      coverage: new Map(),
+      pending: new Map(),
+      baseWorker: null,
+      unavailable: null,
+    };
+    const pool: StealPool = {
+      place: stealPlace,
+      state,
+      ctx: {
+        worker: ownerSeat,
+        base: null,
+        file: "m.ts",
+        fn: "above",
+        killed: { slow: null },
+        yields: new Map(),
+        settings: { stopAtKill: true, seconds: 10 },
+        runTarget: createTargetStore(tree, verdict),
+        spare: () => 1,
+        burst: () => 1,
+        remaining: () => 1,
+        unstarted: () => 0,
+        hasLiveLocal: () => true,
+        mutantSource: { text: "", original: "" },
+      },
+      meta: {
+        timings: new Map([["tag.test.ts", 20_000]]),
+        staticReach: new Map(),
+        spawners: new Set(),
+        totalSuites: 1,
+        sharedCov: new Map(),
+        sharedTimes: new Map(),
+        lazyDemand: new Map(),
+        probeCtx: null,
+      },
+      slowChunks: [[["slow", ["tag.test.ts"]]]],
+      fastChunks: [],
+      controller,
+      outcome: "survived",
+      activeHelpers: 0,
+      onFinish: () => {},
+    };
+    hub.pools.push(pool);
+    let done = false;
+    const livePlaces = new Set([stealPlace]);
+    await Promise.all([
+      helpSteal({ worker: helperSeat, place: stealPlace, hub, livePlaces, shouldContinue: () => !done }),
+      drainOwnerPool(
+        pool,
+        hub,
+        (res) => {
+          if (res !== "survived") {
+            pool.outcome = res;
+            controller.abort();
+          }
+        },
+        async () => {},
+      ).finally(() => {
+        done = true;
+        hub.notify();
+      }),
+    ]);
+    expect([pool.outcome, ranSlow, pool.slowChunks.length]).toStrictEqual(["killed", 1, 0]);
   }, 60_000);
 });
 

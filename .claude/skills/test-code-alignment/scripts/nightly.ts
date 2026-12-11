@@ -16,7 +16,6 @@ import { addedLines, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
-import { availableParallelism } from "#src/meta/os.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -322,7 +321,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
       const { unrun } = await runMutants(tree, jobs, {
         fleet: true,
         jobs: undefined,
-        local: localArg ?? Math.max(2, Math.floor(availableParallelism() / 2)),
+        local: localArg ?? undefined,
         stopAtKill: true,
         seconds: timeoutArg ?? 900,
         deadline,

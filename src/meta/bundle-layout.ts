@@ -16,8 +16,6 @@ export const CONTROLS_FILE = "correctness-model/controls.json";
 
 export const TOOLS_SPEC_FILE = "agent/tools-spec.json";
 
-export const GENERATED_TOOLS_FILE = "agent/tools.ts";
-
 export const TOOL_TREE_DIR = ".toolchain";
 
 export const TOOL_HOST_DIR = "host";

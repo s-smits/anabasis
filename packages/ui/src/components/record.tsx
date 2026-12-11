@@ -52,8 +52,6 @@ export function RecordView({
   if (value === null || value === undefined) return <span className="ana-note">Not recorded</span>;
   const group = Array.isArray(value) ? value : asRecord(value);
   if (group === null) {
-    // A leaf: JSON renders what `String(value)` would print as `[object Object]`, and a number reads
-    // the same either way.
     const shown = value === true ? "Yes" : "No";
     const leaf = isString(value) ? value : isBoolean(value) ? shown : JSON.stringify(value);
     return <span className="ana-record-value">{leaf}</span>;

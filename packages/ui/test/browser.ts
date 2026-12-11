@@ -1,12 +1,3 @@
-/**
- * The page in a real browser for the smoke tests (`browser-smoke.test.ts`): the fixture written
- * once a file, `serve.ts` started on it as the operator starts it, and Chrome driven by Playwright.
- * They run Chrome as installed (`channel: "chrome"`), or `ANA_UI_CHROME`, and a host without either
- * fails the launch rather than skipping. Assertions are Playwright's web-first ones, which retry,
- * so no test sleeps; its `expect` works under `bun:test` as it is. Every page records console
- * errors and warnings, uncaught exceptions and failed API answers, and a test ends by asserting
- * that list empty (`expectQuiet`).
- */
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium, errors, expect as web } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
@@ -28,7 +19,6 @@ export interface Served {
 export interface Opened {
   readonly page: Page;
   readonly context: BrowserContext;
-  /** Console errors and warnings, uncaught exceptions and failed API answers, in order. */
   readonly problems: string[];
 }
 
@@ -36,11 +26,7 @@ const PACKAGE = join(import.meta.dir, "..");
 const STARTED = /anabasis at (http:\/\/127\.0\.0\.1:\d+)\/\?token=([0-9a-f]+)/u;
 const START_MS = 20_000;
 const LAUNCHED = /<launched> pid=(\d+)/u;
-/** How long one load, click or other action may wait: at Playwright's own 30 s, two waits fill the
- *  test's 60 s and the stuck step names nothing; at 15 s it fails with its own message. */
 const ACTION_MS = 15_000;
-/** Playwright's web-first assertions, retried as long as an action may wait: its own `expect` gives
- *  up at 5 s, which `setDefaultTimeout` does not reach, and fails a loaded host's gate. */
 export const expect = web.configure({ timeout: ACTION_MS });
 const DESKTOP = { width: 1440, height: 1000 } as const;
 export const PHONE = { width: 390, height: 844 } as const;
@@ -71,8 +57,6 @@ export async function serveFixture(): Promise<Served> {
   }
 }
 
-/** The origin and the token of the line `serve.ts` prints at its start, within `START_MS`. Each
- *  read races that bound, so a server that prints nothing fails before Bun's 60 s hook timeout. */
 async function startLine(stdout: ReadableStream<Uint8Array>): Promise<[string, string]> {
   const reader = stdout.getReader();
   const decoder = new TextDecoder();
@@ -91,20 +75,12 @@ async function startLine(stdout: ReadableStream<Uint8Array>): Promise<[string, s
   throw new Error(`no start line within ${String(START_MS)} ms: ${text}`);
 }
 
-/** Chrome, headless unless `ANA_UI_HEADED=1` (with `ANA_UI_SLOW_MS` per action) asks for its window
- *  to watch one test; to see a run, record it headless (`ANA_UI_VIDEO`). A launch and its first
- *  context are bounded together at `within`, so two starts fit in Bun's 60 s hook. A stall is the
- *  browser's and no test's, and the test wrapper runs no failed file again
- *  (`tools/runtime/test-suite.ts`), so a stalled start is tried once more here, saying so. */
 export async function launchBrowser(within = START_MS, executable = Bun.env.ANA_UI_CHROME): Promise<Browser> {
   const browser = (await startChrome(within, executable)) ?? (await startChrome(within, executable));
   if (browser !== null) return browser;
   throw new Error(`Chrome stalled at its start twice, ${String(within)} ms each`);
 }
 
-/** Chrome once it has opened a context, or `null` where its start has not answered `within` ms of
- *  the launch. A stalled launch is ended with its process group, and a stalled first context closed
- *  without waiting on it. */
 async function startChrome(within: number, executable: string | undefined): Promise<Browser | null> {
   const options = {
     headless: Bun.env.ANA_UI_HEADED !== "1",
@@ -120,7 +96,6 @@ async function startChrome(within: number, executable: string | undefined): Prom
     )
     .catch(async (error: unknown) => {
       if (!(error instanceof errors.TimeoutError)) throw error;
-      // Under Bun, Playwright leaves the process of a launch it timed out running.
       await terminateAndReapProcessGroupId(Number(LAUNCHED.exec(error.message)?.[1]));
       return null;
     });
@@ -161,7 +136,6 @@ export async function openPage(
   return { page, context, problems };
 }
 
-/** What the page shows two frames from now: "settled", or why not. */
 export function drawn(page: Page): Promise<string> {
   return page.evaluate(async () => {
     await new Promise((resolve) => {
@@ -182,10 +156,6 @@ export function expectQuiet(opened: Opened): void {
   expect(opened.problems).toEqual([]);
 }
 
-/** Every answer the page reads from the API, its body kept as it passes, since a read the page
- *  cancels for a newer one keeps none to ask for later. A read still in flight when its page
- *  closes, or left between its arrival and its body, is no answer: under load its `socket hang up`
- *  would print outside any test and fail `bun run land`. */
 export async function keepAnswers(page: Page): Promise<string[]> {
   const answers: string[] = [];
   await page.route("**/api/**", async (route) => {

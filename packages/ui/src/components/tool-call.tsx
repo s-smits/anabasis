@@ -2,11 +2,6 @@ import type { ToolCall } from "../models.ts";
 import { Badge } from "./primitives.tsx";
 import { asRecord, isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
 
-// One tool call, numbered and named by its tool, opened in place to its arguments and result; Moves and
-// Tasks share it. The closed row carries the first line of what the call was given, so a session's
-// first commands take no click each.
-
-/** A call's arguments as a reader wants them: a shell command as it was typed, else the JSON. */
 function shownArguments(args: JsonValue): string {
   const command = asRecord(args)?.command;
   return isString(command) ? command : JSON.stringify(args, null, 2);

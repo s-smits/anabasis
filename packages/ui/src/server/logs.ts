@@ -1,15 +1,3 @@
-/**
- * Where the server finds its campaigns, and each log read once a change. By default it lists every
- * `.ana/d2/<name>/log.jsonl` in the repository's worktrees, as `bun run runs pulse` does (`runs`,
- * `tools/runs/registry.ts`); with `--repo <dir>`, those under that directory. A seed (`seed.json`
- * beside its log) is left out wherever it lies: it proves a path and no climb, and the campaign
- * command's own tests leave many. A log is read and folded again only where its size or
- * modification time moved (`stampOf`); the list keeps row facts alone (`campaigns.ts`), and only
- * the `KEEP` logs a detail endpoint read last keep their events, since keeping every log's events
- * would hold gigabytes. A log whose last line is torn is an append in flight, read without that
- * line (`logEvents`), and the answer says so; a log that cannot be read is an issue beside the
- * list.
- */
 import { LOG_FILE, read } from "../../../../src/kernel/log.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
@@ -70,11 +58,8 @@ interface Kept {
   readonly loaded: Loaded;
 }
 
-/** The campaigns found and the processes that write logs, kept this long: a listing runs `git
- *  worktree list`, `ps` and `lsof`. */
 const LOOK_MS = 2000;
 const NEWLINE = 0x0a;
-/** The logs whose events are kept: the page polls the one selected, and a few more cover a switch back. */
 const KEEP = 4;
 
 const kept = new Map<string, Kept>();
@@ -128,8 +113,6 @@ function inWorktrees(repo: string): Listed {
   }
 }
 
-/** Each run's key: its worktree's folder name and its own, with a short hash of the worktree's path
- *  where two worktrees share a folder name. */
 function keyed(found: readonly Run[]): Found[] {
   const labels = new Map<string, Set<string>>();
   for (const { tree } of found) {
@@ -152,8 +135,6 @@ export function campaignsFound(reading: Pick<Reading, "repo" | "trees" | "now">)
   return looked;
 }
 
-/** Whether a process writes `found`'s log (`writers`): `open` while one does, and null where the
- *  processes could not be listed. */
 export function writing(found: Found): Process | null {
   const now = Date.now();
   if (scanned === null || now - scanned.at >= LOOK_MS) {
@@ -161,7 +142,6 @@ export function writing(found: Found): Process | null {
     try {
       running = processes();
     } catch {
-      // Without `ps` or `lsof` no run reads as running; the list says so once (`campaigns.ts`).
       running = null;
     }
     scanned = { at: now, running };
@@ -190,8 +170,6 @@ export function stampOf(found: Found): string | null {
   }
 }
 
-/** `found`'s log, read again only where its size or time moved, and kept among the `KEEP` read last
- *  for a detail endpoint, never for the list alone. */
 export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded {
   const source = sourceOf(found);
   let size: number;

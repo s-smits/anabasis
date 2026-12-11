@@ -1,6 +1,3 @@
-// One Builder session on the faux provider: what it is given, what a practice returns and never
-// returns, the budget, the freeze and the record it leaves. A host write stands in for the walled
-// tools; one block runs under the real command wall where the OS supports it.
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   createAssistantMessageEventStream,
@@ -102,9 +99,6 @@ afterAll(() => {
 
 const clockless = (context: string) => context.replaceAll(/\d+:\d\d of 10:00 used/gu, "0:00 of 10:00 used");
 
-/** A scratch with the fixture harness as the parent, and a log in which v1 and v2 are released and
- *  v0 and v3 are held out. `endings` are what the practice solves end in, in order.
- *  With `tree`, the parent has an installed program. */
 async function setup(
   responses: FauxResponseStep[],
   endings: Ending[] = [],
@@ -641,7 +635,6 @@ describe.concurrent("a Builder session", () => {
     const moved = "The reference harness has changed since this conversation began.";
     expect(before).not.toContain(moved);
     expect(before).not.toContain("Under the reference harness (ffffffff)");
-    // 2.5 against the author's 1.25 is a gain of -0.5, and 1.5 one of -1/6 (`gainOver`).
     expect(before).toContain("interval width against the author's answer: 50 to 90% worse. Solves: s-1.");
     expect(before).not.toContain("1.25");
     expect(after).toContain("The reference harness is harness ffffffff.");
@@ -764,7 +757,6 @@ describe.concurrent("a Builder session", () => {
       s.walled,
     );
     const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
-    // Both distinct unmeasured digests receive the notice; the third finish on the same digest ends the session.
     expect(finishes).toHaveLength(3);
     expect(finishes[0]?.text).toContain("is unmeasured.");
     expect(finishes[1]?.text).toContain("is unmeasured.");
@@ -998,8 +990,6 @@ describe.concurrent("a Builder session", () => {
   });
 
   it("practises under the reference harness where asked, and is told the record of the harness that ran", async () => {
-    // The host hands the Builder no table of the reference; a solve under it comes back with its
-    // record.
     const s = await setup([
       edit,
       call("practice", { tasks: ["t-1"] }),
@@ -1016,8 +1006,6 @@ describe.concurrent("a Builder session", () => {
   });
 
   it("is told the practice record under the reference a promotion made, and nothing of a comparison's solve under it", async () => {
-    // A promotion inside a conversation makes the harness it froze the reference, whose record is the
-    // Builder's own solves before it.
     const s = await setup([
       edit,
       call("practice", { tasks: ["t-1"] }),
@@ -1097,9 +1085,6 @@ describe.concurrent("a Builder session", () => {
   });
 
   it("is told a band and never a measure, in a result and a record, and none where no author's answer is on record", async () => {
-    // A measure may depend on a practice task's hidden values, and a few of them to four digits let
-    // a Builder solve for those values, so no digit of a measure or of the author's reaches it.
-    // 0.1234567901234568 and 1234.567901234568 on v1, then a whole number of three digits and one of six on v2.
     const measures = [1 / 8.1, 10_000 / 8.1, 100, 123_456];
     const s = await setup(
       [
@@ -1129,8 +1114,6 @@ describe.concurrent("a Builder session", () => {
           const solve = `s-measured-${String(queue.length)}`;
           const condition = recordCondition(log, s.condition(task.version, harness));
           if (queue.length === measures.length) {
-            // A comparison's own solve of this task under this harness, valid and measured: it is
-            // the exam's, and the record below counts two solves and names two measures without it.
             append(log, SOLVE_STARTED, { solve: "g-1-v1", comparison: "g-1", condition, task: "t" });
             append(log, "verdict", {
               solve: "g-1-v1",
@@ -1153,7 +1136,6 @@ describe.concurrent("a Builder session", () => {
     const [first, second] = s
       .of(BUILD_CALL)
       .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
-    // Against the author's 0.8/8.1 the gains are -0.2 and about -0.9999 (`gainOver`).
     expect(first).toContain(
       "Measured the objective (cost) against the author's answer on record: 10 to 50% worse.",
     );
@@ -1356,14 +1338,10 @@ describe.concurrent("a Builder session", () => {
   });
 
   it("names each valid answer's band by the gain a comparison reads, at every band and either way", async () => {
-    // The band is `gainOver` against the author's answer, a share of the larger measure: level under
-    // the 1% floor (`GAP_FLOOR`), then edged at 10%, 50% and 90%, better or worse.
     const gains = [-0.95, -0.7, -0.3, -0.05, -0.005, 0.005, 0.05, 0.3, 0.7, 0.95];
     const bands = ["90% or more worse", "50 to 90% worse", "10 to 50% worse", "1 to 10% worse", "level"];
     const expected = [...bands, ...bands.toReversed().map((band) => band.replace("worse", "better"))];
     const author = 0.8 / 8.1;
-    // The measure `gain` better than the author's, as a share of the larger of the two: the measure is
-    // the larger where it is worse and lower is better, or better and higher is.
     const measureAt = (direction: "lower" | "higher", gain: number) =>
       (direction === "lower") === gain < 0 ? author / (1 - Math.abs(gain)) : author * (1 - Math.abs(gain));
     for (const direction of ["lower", "higher"] as const) {
@@ -1410,8 +1388,6 @@ describe.concurrent("a Builder session", () => {
   });
 
   it("is told where its answers stand against a released task's author's answer, and nothing of a held-out one's", async () => {
-    // A harness that answers alike in every solve still leaves room where its author's answer is
-    // better, so the Builder is told each of its answers against the author's.
     const objective = { ...CONTRACT, objective: { quantity: "cost", direction: "lower" as const } };
     const steps = [edit, call("practice", { tasks: ["t-1"] }), finish];
     const told = async (authored: readonly (readonly [string, number])[]) => {
@@ -1542,8 +1518,6 @@ describe.concurrent("a Builder session", () => {
     expect(existsSync(join(s.parent, ".toolchain", "bin", "greet"))).toBe(false);
     const trees = readdirSync(s.request.states).filter((name) => name.startsWith("tree-"));
     expect(trees).toHaveLength(2);
-    // A state goes where its campaign's folder goes, its tree beside it; linked by the tree's whole
-    // path, one moved with its campaign would open with no tree and under another digest.
     const moved = `${s.request.states}-moved`;
     renameSync(s.request.states, moved);
     const reopened = await openHarness(join(moved, s.ran[1]?.digest ?? ""));
@@ -1638,8 +1612,6 @@ describe.concurrent("a Builder session", () => {
     expect(kept).toMatchObject({ changed: true, ended: "crashed" });
     expect(tried.of("build.checkpoint")).toEqual([{ session: "b-1", harness: kept.harness }]);
     expect(crashedRun(read(tried.request.log)).count).toBe(0);
-    // A crash after an edit no solve ran keeps the state the practice solve ran, not the edit,
-    // which may be half done.
     const later = call(WRITE_FILE, { path: GUIDE_PATH, content: `${GUIDE}More.\n` });
     const edited = await setup([edit, call("practice", { tasks: ["t-1"] }), later, failed]);
     const ran = await session(edited.request, edited, edited.walled);
@@ -1799,15 +1771,7 @@ describe.concurrent("a Builder session", () => {
   });
 });
 
-// Rule 3: two campaigns alike in everything a Builder may know and different in everything it may not,
-// so a session over each must read the same bytes; canaries alone would prove only themselves.
 describe.concurrent("what crosses to the Builder", () => {
-  /** What a campaign keeps from its Builder: the check that refused an answer, the Referee's
-   *  reason, the hidden value of a held-out task and of a practice task (a practice solve's measure,
-   *  which may depend on it, crosses; the value does not), which held-out task the
-   *  comparison's new harness won, what the Examiner said of each task when it put it, and how the
-   *  reference did on a held-out task under a session-tagged solve (pre-v0.14 logs), and what the
-   *  verifier measured of a held-out answer under the objective (a practice answer's measure crosses). */
   interface Kept {
     readonly check: string;
     readonly reason: string;
@@ -1845,12 +1809,6 @@ describe.concurrent("what crosses to the Builder", () => {
   const FRESH = "f".repeat(64);
   const OBJECTIVE = { quantity: "cost", direction: "lower" } as const;
 
-  /**
-   * Everything a Builder reads in one session over a campaign that keeps `kept` from it: every
-   * context its model was sent and every file of its home, less the host's clock and the scratch's
-   * path, in which two runs differ. `leak` puts the check that refused into a practice solve's
-   * trace, which a Builder pages.
-   */
   async function everythingRead(kept: Kept, leak: "sealed" | "leaking" = "sealed"): Promise<string> {
     const stop = fauxAssistantMessage("I think that is enough.");
     const s = await setup(
@@ -2134,8 +2092,6 @@ describe.concurrent("what crosses to the Builder", () => {
     expect(one === other).toBe(true);
   }, 60_000);
 
-  // The nearest hostile case: a solve's trace that names the check that refused. No solver seat can do
-  // this; it stands in for any path that would put a held-out detail into a message.
   it("is not, once a held-out detail reaches one message", async () => {
     const [one, other] = [await everythingRead(ONE, "leaking"), await everythingRead(OTHER, "leaking")];
     expect(one === other).toBe(false);
@@ -2147,9 +2103,6 @@ describe.concurrent("what a practice solve used", () => {
   it("is its time of its limit, the model's turns, the tokens it read and wrote, its failed calls and the calls that ran each program, and nothing the log does not hold", async () => {
     const s = await setup([call("practice", { tasks: ["t-1", "t-2", "t-1"] }), finish], [], true);
     const limits = { ...LIMITS, wallSeconds: 480 };
-    // Each solve's own calls, as `read_trace` numbers them. The harness installs `hello`: a call
-    // runs it by name or by path, and a word that only holds the name runs nothing. The third
-    // solve has no call on record.
     const traced: readonly (readonly (readonly [string, string, boolean])[])[] = [
       [
         ["bash", "hello --fit data.csv", false],
@@ -2418,8 +2371,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const calls = s.of(BUILD_CALL).map(({ text: said }) => JSON.stringify(said));
     expect(calls[0]).toContain(CLOSED);
     expect(calls[0]).toContain("read:1");
-    // Outside the seat's root nothing is kept: Seatbelt refuses the write, and Bubblewrap lets it
-    // land in the command's own /tmp, which goes with the command.
     expect(existsSync(join(BUILT_COMMAND_SCRATCH_ROOT, "escape.txt"))).toBe(false);
     expect(calls[2]).toContain("irectory");
     expect(calls[4]).toContain("Multiply before you record.");
@@ -2446,8 +2397,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const states = kept.filter((name) => !name.startsWith("tree-"));
     expect(states).toEqual([built.harness ?? ""]);
     expect(kept).toHaveLength(2);
-    // And no copy of the tree is left that no state links: a check copies the tree all the same, and an
-    // unlinked copy wastes megabytes each time.
     const linked = states.map((state) => readlinkSync(join(request.states, state, ".toolchain")));
     for (const name of kept.filter((each) => each.startsWith("tree-"))) {
       expect(linked).toContain(join("..", name));

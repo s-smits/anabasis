@@ -1,5 +1,3 @@
-// shadcn ChartContainer, with its utility styles
-// expressed in the shared stylesheet used by the Bun app.
 import { type ComponentProps, useId } from "react";
 import { ResponsiveContainer } from "recharts";
 

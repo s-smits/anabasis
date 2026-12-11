@@ -1,8 +1,5 @@
 import type { CampaignRow } from "../models.ts";
 
-// Values that may not exist read as "not recorded", never a dash or `0`, so a missing fact reads apart
-// from a measured zero.
-
 const UNRECORDED = "not recorded";
 
 export function time(value: string | null): string {
@@ -19,7 +16,6 @@ export function time(value: string | null): string {
       }).format(date);
 }
 
-/** Money to the cent; an unrecorded cost stays unrecorded, never free. */
 export function money(value: number | null): string {
   return value === null ? UNRECORDED : `$${value.toFixed(2)}`;
 }
@@ -46,7 +42,6 @@ export function duration(startedAt: string, endedAt: string | null): string {
   return seconds((Date.parse(endedAt) - Date.parse(startedAt)) / 1000);
 }
 
-/** A chance or a share in whole percent, below ten to a tenth: a false-promotion rate of 0.4% is not none. */
 export function percent(value: number | null): string {
   if (value === null) return UNRECORDED;
   const shown = value * 100;
@@ -59,9 +54,6 @@ export function ago(value: string | null, now: number): string {
   return Number.isNaN(at) ? value : `${seconds(Math.max(0, now - at) / 1000)} ago`;
 }
 
-/** A campaign's state as the sidebar and its line say it. An open one says when it last wrote,
- *  since the log cannot say whether a process elsewhere still writes it: most have no process on
- *  this host, and some are copies of a peer's live campaign the gather job refreshes. */
 export function standing(row: Pick<CampaignRow, "status" | "ending" | "lastEventAt">, now: number): string {
   if (row.ending !== null) return `ended: ${row.ending.ending}`;
   return row.status === "running" ? "running" : `open, wrote ${ago(row.lastEventAt, now)}`;

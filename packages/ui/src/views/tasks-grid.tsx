@@ -17,14 +17,6 @@ import { useKept } from "../route.ts";
 import { Filters, Search } from "./controls.tsx";
 import { OUTCOMES } from "./outcome.ts";
 
-// Every task version against every comparison, columns in the order of the Campaign pane's bars, each
-// cell what the comparison came to on the task with each side's valid answers over its solves. A cell
-// is tinted from `outcome.ts` and says its outcome in a word, so the grid reads without colour; a task
-// fixed but left out of the tally says why, untinted. A cell the comparison did not fix is blank to the
-// eye and says why to a screen reader only (practice, a refused draft, or a held task not drawn), since
-// the row's note already names its state. The first column and the head stay put while the grid scrolls
-// in its card.
-
 const STATES = ["held", "released", "refused", "disputed"];
 export const STATE_WORDS = new Map<string, string>([
   ["held", "held-out"],
@@ -36,7 +28,6 @@ const UNSCORED_WORDS = new Map([
   ["released", "practice"],
   ["refused", "not in the exam"],
 ]);
-/** A cell's word: won, lost, tied or needs review; the tint tells the three ties apart. */
 const CELL_WORDS = {
   won: "won",
   lost: "lost",
@@ -74,7 +65,6 @@ function taskNote(row: TaskRow): string {
 
 function Cell({ cell, state }: { cell: TaskCell | TaskLeftOut | null; state: TaskRow["state"] }) {
   if (cell === null) {
-    // A held task the comparison did not draw keeps a faint dash, so that it reads apart from practice.
     const words = UNSCORED_WORDS.get(state);
     return (
       <td
@@ -125,8 +115,6 @@ export function TaskGridView({
   if (grid.rows.length === 0) {
     return <NoSignal title="No task yet">No task version has been proposed in this campaign</NoSignal>;
   }
-  // Each choice with the value a row holds for it, as in `table.tsx`: a choice offers what the search
-  // and the other choices leave, each with its count.
   const choices = [
     {
       name: "Pool",
@@ -151,7 +139,6 @@ export function TaskGridView({
       <Filters>
         <Search value={query} onChange={setQuery} placeholder="Search tasks by id or version" />
         {choices.map(({ name, every, value, set, of, words }) => {
-          // As in `table.tsx`, a choice every task answers alike stands only while it is set.
           if (value.length === 0 && new Set(grid.rows.map(of)).size < 2) return null;
           const left = leaving(name);
           const counts = choiceCounts(left, of);

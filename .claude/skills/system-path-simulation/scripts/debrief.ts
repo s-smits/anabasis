@@ -24,7 +24,7 @@ import { seats as seatFlags } from "#tools/runs/fresh.ts";
 import { loginEnv } from "#tools/runs/manage.ts";
 import { seatFlagsOf } from "#tools/runs/receipt.ts";
 import { BUILDER } from "#tools/runs/registry.ts";
-import { requireCodexReady } from "./seat-tools.ts";
+import { modelAlias, requireCodexReady } from "./seat-tools.ts";
 import { artifactSummary, toolLine, traceReadingOf } from "./trace-forks.ts";
 
 type DebriefSeatKind = "draft" | "exam" | "build" | "comparison" | "campaign";
@@ -81,8 +81,7 @@ function normalizeModel(raw: string): string {
     );
   }
   if (trimmed.includes("/")) return trimmed;
-  const alias = trimmed === "gpt-6.2-sol" ? "gpt" : trimmed;
-  const resolved = seatFlagsOf(seatFlags(alias, undefined).seated).builder;
+  const resolved = seatFlagsOf(seatFlags(modelAlias(trimmed), undefined).seated).builder;
   if (resolved === undefined) throw new Error(`could not resolve debrief model ${trimmed}`);
   return resolved;
 }
@@ -209,10 +208,10 @@ export function resolveDebriefSeat(input: {
   readonly folder: string;
   readonly events: readonly LogEvent[];
   readonly from: number;
-  readonly command?: readonly string[] | undefined;
-  readonly sessionFilter?: string | null | undefined;
-  readonly modelOverride?: string | null | undefined;
-  readonly effortOverride?: string | null | undefined;
+  readonly command?: readonly string[];
+  readonly sessionFilter?: string | null;
+  readonly modelOverride?: string | null;
+  readonly effortOverride?: string | null;
 }): DebriefSeat {
   const { folder, events, from, command = [], sessionFilter = null, modelOverride, effortOverride } = input;
   const stretch = events.slice(from);
@@ -299,7 +298,7 @@ export function buildTracePacket(input: {
   readonly events: readonly LogEvent[];
   readonly from: number;
   readonly session: string | null;
-  readonly summaryLines?: readonly string[] | undefined;
+  readonly summaryLines?: readonly string[];
 }): string {
   const { folder, events, from, session, summaryLines = [] } = input;
   const trace = traceReadingOf(folder, events, from, session);
@@ -349,7 +348,7 @@ export function debriefPrompt(input: {
   readonly seat: DebriefSeat;
   readonly target: string;
   readonly stopped: string;
-  readonly tracePacket?: string | null | undefined;
+  readonly tracePacket?: string | null;
 }): DebriefPrompt {
   const { seat, target, stopped, tracePacket = null } = input;
   const system =
@@ -440,15 +439,15 @@ interface DebriefInput {
   readonly from: number;
   readonly target: string;
   readonly stopped: string;
-  readonly command?: readonly string[] | undefined;
-  readonly sessionFilter?: string | null | undefined;
-  readonly modelOverride?: string | null | undefined;
-  readonly effortOverride?: string | null | undefined;
-  readonly login?: string | undefined;
-  readonly outPath?: string | null | undefined;
-  readonly dryRun?: boolean | undefined;
-  readonly summaryLines?: ((events: readonly LogEvent[], from: number) => readonly string[]) | undefined;
-  readonly runModel?: ((call: DebriefModelCall) => Promise<DebriefModelReply>) | undefined;
+  readonly command?: readonly string[];
+  readonly sessionFilter?: string | null;
+  readonly modelOverride?: string | null;
+  readonly effortOverride?: string | null;
+  readonly login?: string;
+  readonly outPath?: string | null;
+  readonly dryRun?: boolean;
+  readonly summaryLines?: (events: readonly LogEvent[], from: number) => readonly string[];
+  readonly runModel?: (call: DebriefModelCall) => Promise<DebriefModelReply>;
 }
 
 interface DebriefResult {
@@ -520,7 +519,7 @@ export async function runDebrief(input: DebriefInput): Promise<DebriefResult> {
     folder,
     events,
     from,
-    command,
+    ...(command === undefined ? {} : { command }),
     sessionFilter,
     modelOverride,
     effortOverride,
@@ -537,7 +536,7 @@ export async function runDebrief(input: DebriefInput): Promise<DebriefResult> {
           events,
           from,
           session: packetSession,
-          summaryLines: summaryLines?.(events, from),
+          ...(summaryLines === undefined ? {} : { summaryLines: summaryLines(events, from) }),
         })
       : null;
   const prompt = debriefPrompt({ seat, target: cleanTarget, stopped, tracePacket });

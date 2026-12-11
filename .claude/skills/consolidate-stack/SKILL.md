@@ -45,7 +45,7 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
 
 ## 5. Review, assemble & republish
 
-1. Run read-only per-group reviews on the operator's named backend (2 for `I0`–`I2`, 1 for `I3`; [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) only when Codex is named), verifying every finding at source.
+1. Run read-only per-group reviews on the operator's named backend (2 for `I0`–`I2`, 1 for `I3`), verifying every finding at source.
 2. Rebase/autosquash (`git branch consolidate/pre HEAD`; confirm `git diff consolidate/pre HEAD` empty) and run `git rebase --exec 'bun run typecheck && bun tools/loc/source-policy.ts' origin/main`.
 3. Pick the central survivor per group (prefer group-top PR in Mode A so `push.length === 0`), update title/labels/absorbed links/`"Not done"`, and replay higher sibling branches.
 4. Dry-run then publish atomically:
@@ -63,4 +63,3 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
 | Applying `H1`–`H11` cuts and complexity measurements inside Mode B groups | [simplify](../simplify/SKILL.md) (`stack-complexity.py`, `not-slop`, `ratchet.ts`) |
 | Rewriting a high-churn or multi-patch compartment cleanly from scratch | [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) (step 5) |
 | Keeping open stacks `<= 12` PRs with `1–2` disjoint overhauls per ablation | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
-| Running parallel Codex per-group reviews when operator names Codex | [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) |

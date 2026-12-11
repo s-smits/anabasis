@@ -1,5 +1,3 @@
-// The solver's role, durable tool descriptions, rules, duty, environment and guide, then the public
-// opening and files. The assertions hold the facts and the wall, rather than a vendor prompt copy.
 import { describe, expect, it } from "bun:test";
 import type { Contract } from "../src/kernel/contract.ts";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
@@ -165,10 +163,7 @@ describe("what a solve opens with", () => {
       ]) {
         expect(existsSync(stray)).toBe(false);
       }
-      // The JSON keeps every row as written: the files are a second form of it, not a cut.
       expect(JSON.parse(readFileSync(join(home, "public", "task.json"), "utf8"))).toEqual(listed);
-      // The first message names each written file instead of repeating it; any row not written
-      // as a file, the second row of one path included, stays as written.
       const opening: unknown = JSON.parse(firstTurn(listed).split("Public input:\n")[1] ?? "");
       const rows = listed.publicInput.files;
       expect(opening).toEqual({
@@ -187,7 +182,6 @@ describe("what a solve opens with", () => {
       });
       expect(firstTurn(listed)).not.toContain("region,units");
       expect(firstTurn(listed)).not.toContain("UEsDBA==");
-      // A public input whose `files` is no list has none, and its home no folder for them.
       const other = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-files-")));
       try {
         const none = { ...listed, publicInput: { files: { "a.csv": "x" } } };

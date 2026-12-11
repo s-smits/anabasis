@@ -11,11 +11,6 @@ import type {
 } from "../models.ts";
 import { OUTCOMES } from "./outcome.ts";
 
-// What the Campaign pane reads off its `CampaignReading` before it draws: the chart's slots, its axis
-// and the legend's outcome totals. Each reads only what the server sent, so the page and `bun run runs
-// view` agree as far as the contract does; the totals count a task once a comparison.
-
-/** The Starter's letter, which it holds by role (`namesOf`), and its name on the page. */
 const STARTER_LETTER = "A";
 export const STARTER_NAME = "Starter Pack";
 
@@ -24,8 +19,6 @@ export type Slot =
       readonly kind: "bar";
       readonly key: string;
       readonly bar: ComparisonBar;
-      /** What Recharts stacks: each outcome's count, absent at zero, and a comparison with no
-       *  report yet as one open column of its scored tasks. */
       readonly values: Partial<Record<Outcome | "open", number>>;
       readonly height: number;
     }
@@ -52,9 +45,6 @@ export function comparisonSlots(bars: readonly ComparisonBar[]): Slot[] {
   });
 }
 
-/** A count axis up to `top`: whole numbers from nought at one even step, the last at or above
- *  `top`, about five ticks at most. Recharts left to itself prints 7, 6, 4, 2, 0 on a column of
- *  seven. */
 export function countTicks(top: number): number[] {
   const step = STEPS.find((each) => top / each <= 5) ?? Math.ceil(top / 5);
   const last = Math.max(step, Math.ceil(top / step) * step);
@@ -85,7 +75,6 @@ export function tallyText(tally: Tally | null): string {
   return `${String(tally.wins)}–${String(tally.losses)}–${String(tally.ties)}`;
 }
 
-/** Wilcoxon signed-rank test p-value to three decimal places, or "no test". */
 export function pText(p: number | null): string {
   return p === null ? "no test" : `p ${p.toFixed(3)}`;
 }
@@ -125,9 +114,6 @@ export function carriedText(counts: Carried): string {
   return said.length === 0 ? "none" : said.join(", ");
 }
 
-/** A harness as the view, the closing report and promote.ts name it (`calledBy`): the Starter
- *  "Starter A", another its letter and digest's head, "B (f94de8ab)", an unnamed digest its head
- *  alone. Null is the Starter before any event names its digest. */
 export function digestText(digest: string | null, names: Readonly<Record<string, string>>): string {
   if (digest === null) return STARTER_NAME;
   const letter = names[digest];

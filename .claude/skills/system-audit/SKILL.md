@@ -36,7 +36,7 @@ Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales in `doc
 Every lens also emits uncapped **Does not make sense** items (`path:line`, anomaly, one verifiable sentence). Subsystems: `measurement`, `learning_loop`, `runtime_recovery`, `accumulated_capability`, `evaluation_grounding`, `factors`, `operator_surface`, `whole`.
 
 1. **Pin:** `git worktree add --detach ../anabasis-audit-<round> <commit>` and snapshot recent runs via `bun run runs summary` or `bun .claude/skills/promotion-tuner/scripts/table.ts --rows runs`.
-2. **Brief & run:** copy [references/brief.md](references/brief.md) to `<dir>/shared-instructions.md` (listing prior confirmed findings under **Assumed repaired**); run 3–6 read-only sessions (including `rethink`) on the operator's named backend ([codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) only when Codex is named). Give source and logs, never your hypothesis.
+2. **Brief & run:** copy [references/brief.md](references/brief.md) to `<dir>/shared-instructions.md` (listing prior confirmed findings under **Assumed repaired**); run 3–6 read-only sessions (including `rethink`) on the operator's named backend. Give source and logs, never your hypothesis.
 3. **Challenge & vet:** hand raw claims (reasoning stripped) to an independent read-only challenger; triage by first blocked v1.0 row; recount in `<dir>/vetting.md` (`confirmed` | `plausible` | `refuted`); report ranked findings, complexity deltas, and v1.0 status.
 
 ## When to combine or hand off
@@ -47,4 +47,3 @@ Every lens also emits uncapped **Does not make sense** items (`path:line`, anoma
 | Auditing seat boundaries, Rule 3 walls, or campaign loop / scoring owners | [design-and-seats](../design-and-seats/SKILL.md) · [campaign-mechanics](../campaign-mechanics/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) |
 | Sweeping archived logs to test whether a suspected flaw recurs empirically | [promotion-tuner](../promotion-tuner/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
 | Turning vetted `flaws` / `rethink` / `delete` findings into minimal owners & PRs | [commit-r](../commit-r/SKILL.md) / [simplify](../simplify/SKILL.md) → [stack-pr](../stack-pr/SKILL.md) |
-| Running parallel read-only audit lenses on Codex when operator names Codex | [codex-gpt-swarm](../codex-gpt-swarm/SKILL.md) |

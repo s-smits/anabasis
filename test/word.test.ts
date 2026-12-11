@@ -1,7 +1,3 @@
-// Each kind of operator word has one lifetime, owned by `src/campaign/signal.ts`: a stop, other tasks
-// and a total are pending until the event that acts on one names it, and a pause holds for its wait
-// and is answered by nothing, so `pendingSignals` lists no pause and no retired `cause` word left
-// as pending, and the host does not spell the pause's wait out for itself.
 import { describe, expect, it } from "bun:test";
 import {
   ABLATION_AFTER,
@@ -52,8 +48,6 @@ describe("an operator's word", () => {
   });
 
   it("is never pending as a pause or as a word no move reads, however long ago it was left", () => {
-    // An older log holds `cause`, a kind no writer leaves now: it stays readable, and the words around
-    // it read as ever.
     const left = [
       event("campaign.opened", {}),
       word({ word: "pause" }),
@@ -72,7 +66,6 @@ describe("an operator's word", () => {
     expect(paused(left, 0, START, minutes)).toBe(true);
     expect(paused(left, 0, held - 1, minutes)).toBe(true);
     expect(paused(left, 0, held, minutes)).toBe(false);
-    // A pause left before this process began was for the one it stopped.
     expect(paused(left, 2, START, minutes)).toBe(false);
     expect(paused([event("campaign.opened", {}), word({ word: "stop" })], 0, START, minutes)).toBe(false);
   });
@@ -86,10 +79,8 @@ describe("an operator's word", () => {
       event("harness.promoted", { harness: "h1" }),
       word({ word: PAUSE, why: "runs pause --after reported", after: "reported", base: 1 }, 1000),
     ];
-    // Before the starter comparison reports, the armed pause neither holds solves nor marks a dead run paused.
     expect(pauseSince(armed, 0)).toBeUndefined();
     expect(paused(armed, 0, START + 2000, minutes)).toBe(false);
-    // Once a non-starter comparison reports while the promotion is still unread against starter, still inactive.
     const unread = [
       ...armed,
       event("comparison.started", { session: "g-2", starter: "s" }, 5000),
@@ -97,7 +88,6 @@ describe("an operator's word", () => {
     ];
     expect(pauseSince(unread, 0)).toBeUndefined();
     expect(paused(unread, 0, START + 7000, minutes)).toBe(false);
-    // Once the starter comparison reports at +10s, a compare arriving 9s later (+19s) is held; after the stop window it expires.
     const reached = [
       ...unread,
       event("comparison.started", { session: "g-3", starter: "s" }, 8000),
@@ -128,12 +118,10 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-1", starter: "s" }, 2000),
       event("comparison.reported", { session: "g-1", old: "s", fresh: "h1", reading: "step" }, 300_000),
     ];
-    // Right after `comparison.reported` reads `step`, `unpromotedStep` prevents pausing before `harness.promoted`.
     expect(unpromotedStep(preArmed)).toBe(true);
     expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
 
-    // After promotion and starter confirmation 20 minutes later, the window starts at starter confirmation (1_500_000), not g-1 (300_000).
     const confirmed = [
       ...preArmed,
       event("harness.promoted", { harness: "h1" }, 301_000),
@@ -158,7 +146,6 @@ describe("an operator's word", () => {
     expect(paused(confirmed, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
     expect(pauseSince(confirmed, 0)?.data.after).toBe("reported");
 
-    // Self-stop inside an open Builder conversation keeps `pauseSince` intact so a keeper does not restart the run.
     const halted = [
       ...confirmed,
       event("build.call", { session: "b-2" }, 1_500_000 + PAUSE_STOP_WINDOW_MS + 500),

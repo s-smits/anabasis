@@ -3,10 +3,6 @@ import { createRoot } from "react-dom/client";
 import { useCampaign, useCampaigns } from "./live.ts";
 import { useRoute } from "./route.ts";
 import { selectionOf, Shell } from "./shell.tsx";
-/*
- * The design's four fonts (all OFL), bundled from @fontsource so the page makes no network request at
- * view time and renders the same on every machine, which a pixel comparison needs.
- */
 import "@fontsource/electrolize/400.css";
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/newsreader";
@@ -17,11 +13,6 @@ import "./observatory.css";
 import "./campaign.css";
 import "./panes.css";
 
-/*
- * A reload comes back where it was scrolled: the browser restores the position before the panes have
- * drawn their rows, so the page keeps it as left and scrolls back once the document is tall enough, for
- * at most two seconds. The browser's own restoring stays on for steps back inside the page.
- */
 const SCROLLED = "ana.scroll";
 try {
   const [search, y] = (globalThis.sessionStorage.getItem(SCROLLED) ?? "").split("\n");

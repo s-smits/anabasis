@@ -1,4 +1,3 @@
-// A task: the fail-closed package gate, publicInput.files contract, and task-state log fold.
 import { afterAll, describe, expect, it } from "bun:test";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -184,7 +183,6 @@ describe("the shape check", () => {
     expect(
       packageGate(CONTRACT, pkg({ publicInput: { from_file: "parts/in.csv", extra: 1 } })),
     ).toMatchObject({ outcome: "passed" });
-    // Exact INLINE_INPUT_BYTES boundary: exact limit passes, +1 byte refuses; publicInput.files strips body.
     expect(INLINE_INPUT_BYTES).toBe(65_536);
     const overhead = Buffer.byteLength(JSON.stringify({ d: "" }, null, 2), "utf8");
     const exact = { d: "x".repeat(INLINE_INPUT_BYTES - overhead) };

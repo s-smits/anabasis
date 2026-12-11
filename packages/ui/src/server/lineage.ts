@@ -1,13 +1,3 @@
-/**
- * The harnesses of a campaign as the page lays them out: the promotions between the bars, every
- * version from the starter on, and the dollars billed as moves ended. A promotion is where an epoch
- * begins (`epochsOf`); what the operator saw before it is `comparedAs` up to its place, as
- * `tools/campaign/promote.ts` showed, and its confirmation is its epoch's (`confirmed`). Its divider
- * stands after the last comparison begun before it (`barsIn`), so a cut comparison stands on the
- * side it ran on. A version is one a Builder session left, one its conversation froze
- * (`build.checkpoint`), or one the operator imported; frozen ones are kept, or a harness compared
- * and promoted inside one conversation would have no card.
- */
 import { comparedAs } from "../../../../src/kernel/reports.ts";
 import { billedAll, spendOf } from "../../../../src/kernel/meter.ts";
 import { passed } from "../../../../src/kernel/solves.ts";
@@ -22,8 +12,6 @@ interface Kept {
   readonly session: string | null;
   readonly at: string | null;
   readonly index: number;
-  /** Left by its session's end, frozen by its conversation for a comparison before the session
-   *  ended, or imported by the operator. */
   readonly by: "session" | "frozen" | "imported";
 }
 
@@ -34,8 +22,6 @@ export const promotionsIn = once((log): Promotion[] => {
   return epochsIn(log)
     .slice(1)
     .map(({ reference: harness, from: index, starter_tally: againstStarter, confirmed }) => {
-      // The reference before it and the operator's reason are fields of the event alone, which no fold
-      // reads.
       const data = events[index]?.data ?? {};
       return {
         harness,
@@ -52,9 +38,6 @@ export const promotionsIn = once((log): Promotion[] => {
     });
 });
 
-/** The harnesses kept, in the order kept, each once: a Builder session's from its handover, a
- *  frozen one from `build.checkpoint` and an imported one from `harness.imported`, which no fold
- *  reads. */
 function savedHarnessesIn(log: Log): Kept[] {
   const { events } = log;
   const sessions = movesIn(log).filter((move) => move.step === "builder");

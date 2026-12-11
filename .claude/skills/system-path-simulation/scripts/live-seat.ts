@@ -41,11 +41,11 @@ import { runTraceVerb } from "./trace-forks.ts";
 
 const USAGE = `usage:
   live-seat.ts start --tree <worktree> --name sim-<what> --out <prefix> --cap <dollars> --minutes <n>
-    [--login N] [--model opus|sonnet|gpt|gpt-6.2-sol|<provider>/<id>|<b>,<e>,<r>,<s>]
+    [--login N] [--model opus|sonnet|gpt|astra|gpt-6.2-sol|gpt-6.2-astra|<provider>/<id>|<b>,<e>,<r>,<s>]
     [--effort low|medium|high|xhigh|<lmhx x4>] [--debrief "<custom target>"] [--mention <text>]... -- <command> <its flags>
   live-seat.ts read --seat <prefix> | --log <path> --from <event> [--mention <text>]... [--json]
   live-seat.ts stop <prefix>...
-  live-seat.ts compare <prefix>... [--gates N]
+  live-seat.ts compare <prefix>...
   live-seat.ts calls [--role exam|draft|build|referee|solve|all] <log or campaign folder>...
   live-seat.ts forks <run or log> [--role draft|exam|build|all]
   live-seat.ts cut --from <run or dir> --tree <worktree> --name sim-<what> --session <id> --at-turn <k> [--json]
@@ -74,7 +74,6 @@ const OPTIONS = {
   role: "text",
   mention: "list",
   json: "flag",
-  gates: "int",
 } as const;
 
 const POLL_MS = 5000;
@@ -336,7 +335,7 @@ async function runPostStartDebrief(input: {
       command,
       target,
       stopped: stopLabel,
-      login,
+      ...keyIfDefined("login", login),
       outPath: debriefPath,
       summaryLines: (events, startFrom) => told(readingOf(events, startFrom, [])),
     });
@@ -517,13 +516,13 @@ async function debriefVerb(args: CommandArgs, rest: readonly string[]): Promise<
     ran = await runDebrief({
       log,
       from: stretch.from,
-      command: kept?.command,
+      ...keyIfDefined("command", kept?.command),
       target,
       stopped,
       sessionFilter: args.value("session"),
       modelOverride: args.value("model"),
       effortOverride: args.value("effort"),
-      login: args.value("login") ?? undefined,
+      ...keyIfDefined("login", args.value("login") ?? undefined),
       outPath,
       dryRun: args.flag("dry-run"),
       summaryLines: (events, startFrom) => told(readingOf(events, startFrom, [])),
@@ -553,7 +552,7 @@ async function main(args: CommandArgs): Promise<number> {
   const readSeat = (seat: string) => keptSeat(seat, args.die);
   if (verb === "start") return start(args, rest);
   if (verb === "stop") return stop(args, rest);
-  if (verb === "compare") return compareSeats(rest, args.int("gates"), readSeat, readingOf, args.die);
+  if (verb === "compare") return compareSeats(rest, readSeat, readingOf, args.die);
   if (verb === "calls" || verb === "forks" || verb === "cut" || verb === "trace") {
     return runTraceVerb(verb, args, rest, { cutOf, readSeat, stretch: () => stretchOf(args) });
   }

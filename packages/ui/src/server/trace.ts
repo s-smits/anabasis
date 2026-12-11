@@ -1,11 +1,3 @@
-/**
- * The solves, turns and calls the detail endpoints show, and what of them each tier may carry. A
- * solve is the kernel's join of its events and its condition (`solvesIn`, `conditionsOf`) with the
- * calls it made since its last start; its ruling is a person's label where a settled report holds
- * one, else the Referee's last finding, withheld where `rulingWithheld` says so. Turns and calls are
- * `traceOf`'s reading, the one the Builder's `read_trace` pages, with a call's result cut for the
- * default tier.
- */
 import { eventsOf } from "../../../../src/kernel/log.ts";
 import type { Ending } from "../../../../src/kernel/solve.ts";
 import { traceOf, type TraceRole } from "../../../../src/kernel/trace.ts";
@@ -19,7 +11,6 @@ import type { SolveRow, Tier, ToolCall, Turn } from "../models.ts";
 import { conditionsIn, type Log, once, practiceIn, rulingWithheld } from "./folds.ts";
 import { movesIn } from "./moves.ts";
 
-/** How much of a call's result an answer carries; the raw event is the exam tier's. */
 const RESULT_CHARS = 8000;
 const FAIL_KINDS = ["rejected", "wall-ended", "turns-ended", "context-ended", "no-answer"] as const;
 const NON_RESULTS = ["provider", "sandbox-crash", "killed", "moved-files", "check", "verifier"] as const;
@@ -30,8 +21,6 @@ const FLAGGED_WITHHELD = "withheld in the default tier: the reason may quote the
 
 export const examTier = (tier: Tier): boolean => tier === "exam";
 
-/** A logged ending as the kernel types it, or null where it holds none it can read; a reason naming
- *  a check or the verifier's view of an answer is the exam tier's. */
 function endingOf(ending: JsonObject | null, tier: Tier): Ending | null {
   if (ending === null) return null;
   const { outcome, kind, reason } = ending;
@@ -64,7 +53,6 @@ const findingsIn = once(
     ),
 );
 
-/** What stands of a solve's rejection, who said it and why; null where nobody has ruled. */
 export function rulingOf(
   log: Log,
   solve: string,
@@ -77,8 +65,6 @@ export function rulingOf(
   const normalized = normalizeRuling(finding?.ruling);
   const ruling = RULINGS.find((each) => each === normalized);
   if (finding === undefined || ruling === undefined) return null;
-  // The host rules what needs no reading and meters nothing; a reader's finding carries its probes'
-  // rows and what it billed (`referee`, `src/audit/auditor.ts`).
   return {
     ruling,
     by: Object.hasOwn(finding, "probeRows") ? "referee" : "host",
@@ -141,7 +127,6 @@ function traced(log: Log, role: TraceRole, id: string): { turns: Turn[]; calls: 
       tool,
       args,
       isError,
-      // An empty result reads as none, as the Builder's page of a call says it (`callText`).
       result: text === "" ? null : text.slice(0, RESULT_CHARS),
       truncated: text.length > RESULT_CHARS,
       ms,

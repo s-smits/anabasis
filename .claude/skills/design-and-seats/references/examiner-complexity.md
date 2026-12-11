@@ -18,7 +18,7 @@ Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/sc
 
 ## 3. Validate via prompt diff, paired seats & fresh campaigns
 
-Inspect exact prompt diffs via `live-seat.ts prompt` and run a blinded actor walkthrough (`live-seat.ts actor`) before any operator-approved paired live seats (`system-path-simulation/cases/live-seat.md`; `compare` at matched cuts and `--gates N` with matching `--reviewer` and `--reviewer-effort`). To compare power zones and supply on a fresh control/treatment campaign pair (`runs fresh ... --at <commit>` on the same domain, login, and host class):
+Inspect exact prompt diffs via `live-seat.ts prompt` and run a blinded actor walkthrough (`live-seat.ts actor`) before any operator-approved paired live seats (`system-path-simulation/cases/live-seat.md`; `compare` at matched cuts with matching `--reviewer` and `--reviewer-effort`). To compare power zones and supply on a fresh control/treatment campaign pair (`runs fresh ... --at <commit>` on the same domain, login, and host class):
 
 ```sh
 bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log or campaign name>...

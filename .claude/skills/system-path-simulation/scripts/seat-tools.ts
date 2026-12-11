@@ -73,6 +73,13 @@ const ACTOR_BRIEF = [
   "Stay strictly in character until told to step out of role for debrief.",
 ].join("\n");
 
+const MODEL_ALIASES = new Map<string, string>([
+  ["gpt-6.2-sol", "gpt"],
+  ["gpt-6.2-astra", "astra"],
+]);
+
+export const modelAlias = (part: string): string => MODEL_ALIASES.get(part) ?? part;
+
 const expandedSeats = (
   model: string,
   effort: string | null,
@@ -88,10 +95,7 @@ const expandedSeats = (
   if (command.some((one) => SEAT_FLAG_RE.test(one))) {
     return die("do not repeat seat flags after -- when passing --model or --effort");
   }
-  const normModel = model
-    .split(",")
-    .map((part) => (part === "gpt-6.2-sol" ? "gpt" : part))
-    .join(",");
+  const normModel = model.split(",").map(modelAlias).join(",");
   const normEffort =
     effort === null
       ? undefined
@@ -170,18 +174,8 @@ export function requireCodexReady(
   }
 }
 
-const admissionsFrom = (events: readonly LogEvent[], from: number) =>
-  events.flatMap((event, index) => (index >= from && event.kind === "task.gate" ? [index] : []));
-const cutAt = (events: readonly LogEvent[], from: number, limit: number | null) => {
-  const last = limit === null ? undefined : admissionsFrom(events, from)[limit - 1];
-  return last === undefined ? events : events.slice(0, last + 1);
-};
-const moneyPer = (billed: number, n: number, zero = "none") =>
-  n === 0 ? zero : `$${(billed / n).toFixed(2)}`;
-
 export function compareSeats(
   seats: readonly string[],
-  limit: number | null,
   readSeat: (seat: string) => KeptSeat,
   readOf: typeof readingOf,
   die: CommandArgs["die"],
@@ -189,7 +183,7 @@ export function compareSeats(
   if (seats.length < 2) die("name two seats' prefixes or more");
   const readings = seats.map((seat) => {
     const { log, from, commit } = readSeat(seat);
-    return { seat: basename(seat), commit, r: readOf(cutAt(read(log), from, limit), from, []) };
+    return { seat: basename(seat), commit, r: readOf(read(log), from, []) };
   });
   const row = (label: string, pick: (r: Reading) => number | string) => [
     label,
@@ -231,14 +225,12 @@ export function compareSeats(
           row("proposed", ({ proposed }) => proposed),
           ...counts("gate ", ({ gates }) => gates),
           row("held", ({ held }) => held),
-          row("per held", ({ held, billed }) => moneyPer(billed, held, "none held")),
         ]
       : []),
     ...(any(({ campaignEnded }) => campaignEnded.length > 0)
       ? [row("ended", ({ campaignEnded }) => campaignEnded.join(", ") || "none")]
       : []),
   ];
-  if (limit !== null) console.log(`each cut after its first ${plural(limit, "task admission")}`);
   console.log(printed(["seat", ...readings.map(({ seat }) => seat)], rows));
   return 0;
 }

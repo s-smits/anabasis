@@ -14,13 +14,6 @@ import { MovesPane } from "./views/moves.tsx";
 import { TasksPane } from "./views/tasks.tsx";
 import { useWaited } from "./waited.ts";
 
-// The page around the panes: the sidebar with its picker and panes, the tier and worktree line, the
-// selected pane and the inspector. It holds no data of its own: `App` in `main.tsx` reads the list and
-// the campaign and hands their answers here. A pane and the inspector are keyed by the campaign, so
-// nothing held for one campaign is asked of the next. While the campaign's answer is the previous
-// one's, the previous pane stays as drawn, inert and marked busy, until the page's patience runs out
-// (`waited.ts`): DESIGN.md keeps content until its replacement is ready.
-
 interface Selection {
   readonly project: string | null;
   readonly campaign: string | null;
@@ -31,9 +24,6 @@ interface Drawn {
   readonly navigation: Navigation;
 }
 
-/** The issues this browser dismissed, one `source: message` a line, so the warning that the server
- *  runs in another checkout does not stand over every pane; another worktree's issue names another
- *  source, so it shows. */
 const DISMISSED = "ana.dismissed";
 
 const PANES: Readonly<Record<Pane, ComponentType<PaneProps>>> = {
@@ -45,9 +35,6 @@ const PANES: Readonly<Record<Pane, ComponentType<PaneProps>>> = {
 
 const TIER_LABEL = { default: "default tier", exam: "exam side" } as const;
 
-/** The selection a route names, or the newest the list holds where it names none; a route naming a
- *  project alone selects its newest campaign. Before the list is read the route's campaign stands
- *  as it is, so a linked campaign is read at once. */
 export function selectionOf(list: CampaignList | null, route: Route): Selection {
   if (list === null) return { project: route.project, campaign: route.campaign };
   const rows = list.campaigns;
@@ -70,8 +57,6 @@ function Issues({ issues }: { issues: readonly Issue[] }) {
   });
 }
 
-/** The pane of one campaign's reading, with the tier and the issues above it. Memoised, so the
- *  previous campaign's pane, kept while the next is read, is not drawn again under the new route. */
 const CampaignView = memo(function CampaignView({
   reading,
   navigation,
@@ -103,7 +88,6 @@ function Page({
 }) {
   const fresh = reading.current ? reading.data : null;
   const [drawn, setDrawn] = useState<Drawn | null>(null);
-  // The last campaign drawn, kept in render as each fresh one arrives, so a switch has it to hold.
   if (fresh !== null && (drawn?.reading !== fresh || drawn.navigation !== navigation)) {
     setDrawn({ reading: fresh, navigation });
   }
@@ -196,7 +180,6 @@ export function Shell({
           <Page navigation={navigation} campaigns={campaigns} reading={reading} />
         </div>
       </main>
-      {/* Keyed by the campaign the route names, so that a switch remounts it once, not twice. */}
       <Inspector key={selection.campaign ?? ""} navigation={navigation} reading={shown} />
     </div>
   );

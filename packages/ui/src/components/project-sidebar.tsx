@@ -31,8 +31,6 @@ function shortName(row: CampaignRow): string {
     : row.name;
 }
 
-/** The campaigns grouped by project, in the list's order of projects, running ones first; each
- *  option says its state, last reading and, where its name repeats, its worktree. */
 function groupsOf(campaigns: readonly CampaignRow[], now: number) {
   const repeated = countBy(campaigns, (row) => row.name);
   const projects = [...new Set(campaigns.map((row) => row.project))];
@@ -80,8 +78,6 @@ export function ProjectSidebar({
   collapsed: boolean;
   onCollapse: () => void;
 }): React.JSX.Element {
-  // Memoised so that `Picker`'s own memo holds across a poll that changed nothing; the ages it says
-  // move with the list's poll.
   const groups = useMemo(() => groupsOf(campaigns ?? [], Date.now()), [campaigns]);
   const current = campaigns?.find((row) => row.key === campaign);
   const shown = useMemo(
@@ -131,7 +127,6 @@ export function ProjectSidebar({
         ))}
       </nav>
       <div className="ana-sidebar-footer">
-        {/* Collapsed, the label is hidden and the icon alone would leave the button unnamed. */}
         <button
           type="button"
           className="ana-collapse-button"

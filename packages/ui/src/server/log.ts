@@ -1,11 +1,3 @@
-/**
- * `GET /api/log?key=` and `GET /api/event?key=&index=`: the log as a timeline, one line a thing
- * that happened, and one event whole (exam tier only, refused by the router before this is asked).
- * A line is worded from what the default tier serves (`models.ts`); a session's or solve's turns,
- * calls and compactions are counted into its own line, from its start to its end. The author's
- * answer behind `task.feasible` is the exam side's, so its line says only that one is on record. A
- * verdict, a condition and a ruling have no line.
- */
 import type { LogEvent } from "../../../../src/kernel/log.ts";
 import type { TraceRole } from "../../../../src/kernel/trace.ts";
 import { asNumber, asString, isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
@@ -36,7 +28,6 @@ const SEAT_LABELS = new Map<string, string | null>(
     solve: null,
   } satisfies Record<TraceRole, string | null>),
 );
-/** The kinds a line leaves out: what a solve's ending or the exam side already says. */
 const UNSAID: ReadonlySet<string> = new Set([
   "verdict",
   "condition.recorded",
@@ -44,7 +35,6 @@ const UNSAID: ReadonlySet<string> = new Set([
   "referee.pair",
   "referee.brief",
 ]);
-/** Why the campaign waited, by a wait's `for` (`tools/campaign/campaign-terms.ts`, `src/solver/run.ts`). */
 const WAITS = new Map([
   ["provider", "for the provider's limit to reset"],
   ["network", "after the network failed a session"],
@@ -178,7 +168,6 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
   } satisfies Record<string, LineFormatter>),
 );
 
-/** A solve's ending in the words its badge uses (`endingOf`, `drill.tsx`). */
 function endingWords(ending: unknown): string {
   if (!isRecord(ending)) return "ended";
   if (ending.outcome === "pass") return "valid";
@@ -205,8 +194,6 @@ function handedOver(seat: string, data: LogEvent["data"]): string | null {
   );
 }
 
-/** The owner a turn, call or compaction counts into, and the line it opens: a session, solve or
- *  Referee reading. */
 function ownerOf(seat: string, data: LogEvent["data"]): string | null {
   if (seat === "solve") return isString(data.solve) ? `solve ${data.solve}` : null;
   if (seat === "referee") return isString(data.reader) ? `referee ${data.reader}` : null;
@@ -228,7 +215,6 @@ function finishLine(line: Open, seat: string, event: LogEvent): void {
   line.until = event.at;
 }
 
-/** Every line of the log, in the order its first event stands. */
 const linesIn = once(({ events }) => {
   const lines: Open[] = [];
   const open = new Map<string, Open>();

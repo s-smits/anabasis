@@ -1,9 +1,5 @@
 import { rmSync } from "../../src/meta/filesystem.ts";
 
-/**
- * Builds the static bundle into `dist/`. Campaign logs hold hidden values, so the bundle embeds no
- * log data or environment; the page reads everything from its API server.
- */
 rmSync("./dist", { recursive: true, force: true });
 const result = await Bun.build({
   entrypoints: ["./index.html"],

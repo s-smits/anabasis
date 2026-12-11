@@ -74,20 +74,20 @@ fi
 const loopScript = (seconds: number) =>
   String.raw`
 if [ -r /proc/stat ]; then
-  n=$(nproc)
-  snap() { read -r _ u ni s id io irq sirq st _ < /proc/stat; T=$((u+ni+s+id+io+irq+sirq+st)); I=$((id+io)); }
+  n=$(nproc); s=$(uname -s)
+  snap() { read -r _ u ni s0 id io irq sirq st _ < /proc/stat; T=$((u+ni+s0+id+io+irq+sirq+st)); I=$((id+io)); }
   snap; pT=$T; pI=$I; sleep 0.3
   while :; do
     snap; dt=$((T-pT)); di=$((I-pI)); pT=$T; pI=$I; [ "$dt" -gt 0 ] || dt=1
     read -r a b c _ < /proc/loadavg
-    printf '%s\n%s %s %s\n%s\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))"
+    printf '%s\n%s %s %s\n%s\n%s\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))" "$s"
     sleep @I@
   done
 else
-  n=$(sysctl -n hw.ncpu)
-  emit='$1 ~ /^[0-9]+$/ && ++k > 1 { print n; print $4 " " $5 " " $6; print $3; print "---"; fflush() }'
-  iostat -n0 -w 1 -c 2 | awk -v n="$n" "$emit"
-  iostat -n0 -w @W@ | awk -v n="$n" "$emit"
+  n=$(sysctl -n hw.ncpu); s=$(uname -s)
+  emit='$1 ~ /^[0-9]+$/ && ++k > 1 { print n; print $4 " " $5 " " $6; print $3; print s; print "---"; fflush() }'
+  iostat -n0 -w 1 -c 2 | awk -v n="$n" -v s="$s" "$emit"
+  iostat -n0 -w @W@ | awk -v n="$n" -v s="$s" "$emit"
 fi
 `
     .replaceAll("@I@", String(Math.max(seconds, 0.5)))
@@ -439,6 +439,20 @@ export async function minuteLoads(hosts: readonly (Host | undefined)[], waitMs: 
     share: load / cores,
     system,
   }));
+  const seen = new Set(order.map(({ label }) => label));
+  return { order, silent: watched.flatMap(({ label }) => (seen.has(label) ? [] : [label])) };
+}
+
+export async function liveLoads(hosts: readonly (Host | undefined)[], waitMs: number) {
+  const watched = watchersOf(hosts, loopScript(5), sampleOf);
+  await firstReadings(watched, 2000, waitMs);
+  const order = watched
+    .flatMap(({ label, host, state }) =>
+      isReading(state)
+        ? [{ label, host, busy: state.busy / 100, share: state.loads[0] / state.cores, system: state.system }]
+        : [],
+    )
+    .toSorted((a, b) => a.busy - b.busy || a.share - b.share);
   const seen = new Set(order.map(({ label }) => label));
   return { order, silent: watched.flatMap(({ label }) => (seen.has(label) ? [] : [label])) };
 }

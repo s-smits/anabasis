@@ -2,7 +2,7 @@ import { hostTool } from "./host-tool.ts";
 import { parseJsonAs } from "./json-runtime.ts";
 import { basename, dirname } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
-import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "./subprocess.ts";
+import { CAPTURE_MAX_BYTES, runCaptured, runTextSyncOrThrow } from "./subprocess.ts";
 
 export interface Worktree {
   readonly path: string;
@@ -12,6 +12,25 @@ export interface Worktree {
 
 export function gitOutput(repo: string, ...args: readonly string[]): string {
   return runTextSyncOrThrow([hostTool("git"), "-C", repo, ...args], { maxBuffer: CAPTURE_MAX_BYTES });
+}
+
+export function gitTextInEnv(
+  repo: string,
+  env: Readonly<Record<string, string | undefined>>,
+  ...args: readonly string[]
+): string {
+  return runTextSyncOrThrow([hostTool("git"), "-C", repo, ...args], {
+    env,
+    maxBuffer: CAPTURE_MAX_BYTES,
+  }).trim();
+}
+
+export function gitCaptured(
+  repo: string,
+  args: readonly string[],
+  opts: { readonly env?: Readonly<Record<string, string | undefined>>; readonly timeout?: number } = {},
+) {
+  return runCaptured([hostTool("git"), "-C", repo, ...args], opts);
 }
 
 export function gitText(repo: string, ...args: readonly string[]): string {

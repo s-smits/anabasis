@@ -9,6 +9,7 @@ import {
   createSlotRecorder,
   detailOf,
   lineOf,
+  liveLoads,
   loadHistory,
   type LoadRow,
   loadwatch,
@@ -246,4 +247,11 @@ test("CLI --history, --history --json, and -w 1h/24h render rolling, hourly, and
     "no load history yet",
   );
   await expect(loadwatch(["-w", "2h"], file)).rejects.toThrow("-w takes");
+
+  const live = await liveLoads([undefined], 5000);
+  expect(live.silent).toEqual([]);
+  expect(live.order).toHaveLength(1);
+  expect(live.order[0]?.busy).toBeGreaterThanOrEqual(0);
+  expect(live.order[0]?.busy).toBeLessThanOrEqual(1);
+  expect(live.order[0]?.system.length).toBeGreaterThan(0);
 });

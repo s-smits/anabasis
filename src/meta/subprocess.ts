@@ -210,8 +210,11 @@ function releaseGroup(id: number): void {
 
 export async function runCaptured(
   cmd: readonly string[],
-  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> = {},
+  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> & { readonly signal?: AbortSignal } = {},
 ): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string }> {
+  if (options.signal?.aborted === true) {
+    return { exitCode: null, signal: "ABORT", stdout: "", stderr: "" };
+  }
   try {
     const child = capturedSpawn([...cmd], {
       stdin: "ignore",
@@ -222,8 +225,13 @@ export async function runCaptured(
       ...keyIfDefined("env", options.env),
       ...keyIfDefined("timeout", options.timeout),
     });
+    const onAbort = (): void => {
+      killProcessGroup(child, "SIGTERM");
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
     holdGroup(child.pid);
     const exited = child.exited.then(async (code) => {
+      options.signal?.removeEventListener("abort", onAbort);
       await terminateAndReapProcessGroupId(child.pid);
       releaseGroup(child.pid);
       return code;

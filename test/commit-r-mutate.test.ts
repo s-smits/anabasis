@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
+import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
 import { planOf } from "../.claude/skills/test-code-alignment/scripts/nightly.ts";
 import {
   indexSuites,
@@ -16,7 +18,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitText, gitTextInEnv } from "../src/meta/git.ts";
+import { gitCaptured, gitText, gitTextInEnv } from "../src/meta/git.ts";
+import { hold, release } from "../src/meta/holder.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -853,11 +856,23 @@ describe("the nightly pass", () => {
     expect(readFileSync(join(state, head3, "report.md"), "utf8")).toContain(
       "No nearby test: `src/kernel/untested.ts`",
     );
+    expect(doneOf(state)).toStrictEqual({ commit: head2, full: head });
+
+    put(
+      "test/untested.test.ts",
+      'import { expect, it } from "bun:test";\nimport { orphan } from "../src/kernel/untested.ts";\nit("orphan", () => { expect(orphan(1)).toBe(true); expect(orphan(0)).toBe(false); });\n',
+    );
+    const head3b = commit("cover untested");
+    expect(runNightly(tree, state).exitCode).toBe(0);
+    expect(doneOf(state)).toStrictEqual({ commit: head3b, full: head });
+    rmSync(join(state, head3b, "report.md"));
+    expect(runNightly(tree, state).exitCode).toBe(0);
+    expect(existsSync(join(state, head3b, "report.md"))).toBe(true);
 
     put("src/extra.ts", "// comment only\nexport const zero = (x: number) => x === 0;\n");
     const head4 = commit("comment only");
     expect(runNightly(tree, state).exitCode).toBe(0);
-    expect(existsSync(join(state, head4, `src_extra.diff-${head3.slice(0, 9)}.jsonl`))).toBe(false);
+    expect(existsSync(join(state, head4, `src_extra.diff-${head3b.slice(0, 9)}.jsonl`))).toBe(false);
     expect(runNightly(tree, state, ["--diff", head]).exitCode).toBe(3);
     expect(existsSync(join(state, head4, `src_extra.diff-${head.slice(0, 9)}.jsonl`))).toBe(true);
     expect(doneOf(state)).toStrictEqual({ commit: head4, full: head });
@@ -869,6 +884,13 @@ describe("the nightly pass", () => {
       new Set(rowsOf(join(state, head4, "src_kernel_solve.jsonl")).map(({ line }) => line)),
     ).toStrictEqual(new Set([2, 3]));
     expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    put("src/kernel/size.ts", "export const untestedOwner = (x: number) => x > 0;\n");
+    commit("untested full owner");
+    const fullUntested = runNightly(tree, state, ["--full"]);
+    expect(fullUntested.exitCode).toBe(3);
+    expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    rmSync(join(tree, "src/kernel/size.ts"));
+    commit("drop untested full owner");
     const head4Rows = join(state, head4, "src_kernel_solve.jsonl");
     const marked = rowsOf(head4Rows).map((row) =>
       row.line === 2
@@ -1423,10 +1445,18 @@ describe("deterministic function reachability (reach.ts)", () => {
       join(verdictTree, "contradict.test.ts"),
       'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("exits non-zero despite 0 fail", () => { if (!flag(2)) { console.error("\\n 1 fail\\n 1 pass\\n 0 fail\\nRan 1 test across 1 file. [1.00ms]"); process.exit(1); } expect(true).toBe(true); });\n',
     );
+    writeFileSync(
+      join(verdictTree, "error-only.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("errors only with 0 tests ran", () => { if (!flag(2)) { console.error("\\n 0 pass\\n 0 fail\\n 1 error\\nRan 0 tests across 1 file. [1.00ms]"); process.exit(1); } expect(true).toBe(true); });\n',
+    );
     const verdictSuites = join(root, "verdict-suites.json");
     writeFileSync(
       verdictSuites,
-      JSON.stringify({ noisy: ["noisy-pass.test.ts"], contra: ["contradict.test.ts"] }),
+      JSON.stringify({
+        noisy: ["noisy-pass.test.ts"],
+        contra: ["contradict.test.ts"],
+        errOnly: ["error-only.test.ts"],
+      }),
     );
     const verdictOut = join(root, "verdict.jsonl");
     const verdictRun = runScript(
@@ -1444,5 +1474,335 @@ describe("deterministic function reachability (reach.ts)", () => {
     const verdictRows = rowsOf(verdictOut);
     expect(verdictRows.some((r) => r.killed.noisy === false)).toBe(true);
     expect(verdictRows.some((r) => r.killed.contra === null)).toBe(true);
+    expect(verdictRows.some((r) => r.killed.errOnly === null)).toBe(true);
+
+    expect([
+      parseBunVerdict(0, " 1 pass\n 0 fail\nRan 1 test across 1 file. [1ms]"),
+      parseBunVerdict(0, " 2 pass\n 0 fail\nRan 1 test across 1 file. [1ms]"),
+      parseBunVerdict(0, " 1 pass\n 0 fail\nRan 1 test across 0 files. [1ms]"),
+      parseBunVerdict(1, " 0 pass\n 0 fail\n 1 error\nRan 0 tests across 1 file. [1ms]"),
+      parseBunVerdict(1, " 0 pass\n 1 fail\nRan 0 tests across 1 file. [1ms]"),
+      parseBunVerdict(1, " 1 pass\n 0 fail\n 1 error\nRan 1 test across 1 file. [1ms]"),
+      parseBunVerdict(1, "Ran 0 tests across 1 file. [1ms]\nBailed out after 1 failure"),
+      parseBunVerdict(1, " 0 pass\n 1 fail\nRan 1 test across 1 file. [1ms]"),
+      parseBunVerdict(1, "Ran 1 test across 1 file. [1ms]\nBailed out after 1 failure"),
+    ]).toStrictEqual([false, null, null, null, null, null, null, true, true]);
+
+    const realTarget = join(root, "sym-target");
+    mkdirSync(realTarget, { recursive: true });
+    writeFileSync(join(realTarget, ".ana-mutate-clone"), "ana-mutate-clone\n");
+    writeFileSync(join(realTarget, "keep.txt"), "intact");
+    const symPrefix = join(root, "sym-clone");
+    symlinkSync(realTarget, `${symPrefix}.clone-0`);
+    const symRun = runScript(
+      "run",
+      safeTree,
+      "m.ts",
+      "--out",
+      join(root, "sym.jsonl"),
+      "--suites",
+      safeSuites,
+      "--clones",
+      symPrefix,
+      "--local",
+      "1",
+    );
+    expect(symRun.exitCode).not.toBe(0);
+    expect(symRun.stderr.toString()).toContain("symlink clone");
+    expect(readFileSync(join(realTarget, "keep.txt"), "utf8")).toBe("intact");
+
+    const parentRepo = join(root, "parent-repo");
+    mkdirSync(join(parentRepo, "sub.clone-0"), { recursive: true });
+    gitText(parentRepo, "init", "-q");
+    writeFileSync(join(parentRepo, "sub.clone-0", ".ana-mutate-clone"), "ana-mutate-clone\n");
+    writeFileSync(join(parentRepo, "sub.clone-0", "keep.txt"), "owned-by-parent");
+    const subRun = runScript(
+      "run",
+      safeTree,
+      "m.ts",
+      "--out",
+      join(root, "sub.jsonl"),
+      "--suites",
+      safeSuites,
+      "--clones",
+      join(parentRepo, "sub"),
+      "--local",
+      "1",
+    );
+    expect(subRun.exitCode).not.toBe(0);
+    expect(subRun.stderr.toString()).toContain("foreign git worktree");
+    expect(readFileSync(join(parentRepo, "sub.clone-0", "keep.txt"), "utf8")).toBe("owned-by-parent");
+
+    const heldPrefix = join(root, "held-clones");
+    const lockPath = `${heldPrefix}.lock`;
+    expect(hold(lockPath, "other-sweep")).toBe(true);
+    try {
+      const heldRun = runScript(
+        "run",
+        safeTree,
+        "m.ts",
+        "--out",
+        join(root, "held.jsonl"),
+        "--suites",
+        safeSuites,
+        "--clones",
+        heldPrefix,
+        "--local",
+        "1",
+      );
+      expect(heldRun.exitCode).not.toBe(0);
+      expect(heldRun.stderr.toString()).toContain("held by another mutation run");
+    } finally {
+      release(lockPath);
+    }
   });
+
+  it("streams batch-stdin results, isolates per-job baseline failures, reuses commit clones and LCOV baseline cache, schedules OS-affine fleet batches, and fails over unreachable hosts", async () => {
+    const batchTree = join(root, "fleet-batch-tree");
+    mkdirSync(batchTree, { recursive: true });
+    const baseRuns = join(root, "fleet-baseline-runs.txt");
+    writeFileSync(join(batchTree, "good.ts"), "export const ok = (x: number) => x > 1;\n");
+    writeFileSync(join(batchTree, "bad.ts"), "export const nope = (x: number) => x > 0;\n");
+    writeFileSync(
+      join(batchTree, "good.test.ts"),
+      `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { ok } from "./good.ts";\nit("ok", () => { appendFileSync(${JSON.stringify(baseRuns)}, "hit\\n"); expect([ok(1), ok(2)]).toEqual([false, true]); });\n`,
+    );
+    writeFileSync(
+      join(batchTree, "bad.test.ts"),
+      'import { expect, it } from "bun:test";\nit("fails", () => expect(1).toBe(2));\n',
+    );
+    gitText(batchTree, "init", "-q");
+    gitText(batchTree, "config", "user.email", "test@example.com");
+    gitText(batchTree, "config", "user.name", "Test");
+    gitText(batchTree, "add", ".");
+    gitText(batchTree, "commit", "-q", "-m", "init");
+    const commit = (await gitCaptured(batchTree, ["rev-parse", "HEAD"])).stdout.trim();
+    expect(commit).toMatch(/^[0-9a-f]{40}$/u);
+
+    const cacheFile = join(root, "fleet-baselines.json");
+    const clonesPrefix = join(root, "fleet-clones");
+    const runBatch = (jobs: readonly { file: string; suites: Record<string, string[]>; ids?: string[] }[]) =>
+      Bun.spawnSync(
+        [
+          capturedExecPath,
+          SCRIPT,
+          "run",
+          batchTree,
+          "--batch-stdin",
+          "--stream",
+          "--local",
+          "1",
+          "--clones",
+          clonesPrefix,
+          "--baseline-cache",
+          cacheFile,
+        ],
+        {
+          ...localPipe(),
+          stdin: new TextEncoder().encode(JSON.stringify({ commit, jobs })),
+        },
+      );
+    const first = runBatch([
+      { file: "bad.ts", suites: { bad: ["bad.test.ts"] } },
+      { file: "good.ts", suites: { good: ["good.test.ts"] }, ids: ["good.ts:35:> -> >="] },
+    ]);
+    expect(first.exitCode).toBe(0);
+    const firstLines = first.stdout.toString().trim().split("\n");
+    expect(firstLines.some((l) => l.startsWith("@BASELINE_FAIL bad.ts\t"))).toBe(true);
+    expect(firstLines.some((l) => l.startsWith("@RESULT ") && l.includes('"good.ts:35:> -> >="'))).toBe(true);
+    expect(firstLines.at(-1)).toMatch(/^@DONE 1 /u);
+    expect(readFileSync(join(`${clonesPrefix}.clone-0`, ".ana-mutate-clone"), "utf8").trim()).toBe(commit);
+    const hitsAfterFirst = readFileSync(baseRuns, "utf8").trim().split("\n").length;
+
+    writeFileSync(join(`${clonesPrefix}.clone-0`, "good.test.ts"), 'throw new Error("dirty");\n');
+    const second = runBatch([
+      { file: "good.ts", suites: { good: ["good.test.ts"] }, ids: ["good.ts:37:1 -> 2"] },
+    ]);
+    expect(second.exitCode).toBe(0);
+    expect(second.stdout.toString()).toContain('"good.ts:37:1 -> 2"');
+    const hitsAfterSecond = readFileSync(baseRuns, "utf8").trim().split("\n").length;
+    expect(hitsAfterSecond - hitsAfterFirst).toBe(1);
+
+    const jobOf = (file: string) => ({ file, out: "", suites: {} });
+    const q = [
+      {
+        mutant: { id: "lin-1", file: "src/sandbox/linux-bwrap.ts" },
+        job: jobOf("src/sandbox/linux-bwrap.ts"),
+      },
+      {
+        mutant: { id: "mac-1", file: "src/sandbox/darwin-seatbelt.ts" },
+        job: jobOf("src/sandbox/darwin-seatbelt.ts"),
+      },
+      { mutant: { id: "gen-1", file: "src/kernel/size.ts" }, job: jobOf("src/kernel/size.ts") },
+    ];
+    const macBatch = takeFleetBatch(
+      q,
+      { name: "here", system: "Darwin", workers: 2 },
+      4,
+      new Set(["here\0src/kernel/size.ts"]),
+      new Set(["Darwin", "Linux"]),
+    );
+    expect(macBatch.map((x) => x.mutant.id)).toEqual(["mac-1"]);
+    const linuxOnlyQ = [
+      {
+        mutant: { id: "lin-only", file: "src/sandbox/linux-bwrap.ts" },
+        job: jobOf("src/sandbox/linux-bwrap.ts"),
+      },
+    ];
+    expect(
+      takeFleetBatch(
+        linuxOnlyQ,
+        { name: "here", system: "Darwin", workers: 2 },
+        4,
+        new Set(),
+        new Set(["Darwin", "Linux"]),
+      ),
+    ).toEqual([]);
+    expect(
+      takeFleetBatch(
+        linuxOnlyQ,
+        { name: "here", system: "Darwin", workers: 2 },
+        4,
+        new Set(),
+        new Set(["Darwin"]),
+      ).map((x) => x.mutant.id),
+    ).toEqual(["lin-only"]);
+    const linuxBatch = takeFleetBatch(
+      q,
+      { name: "box", system: "Linux", workers: 2 },
+      4,
+      new Set(),
+      new Set(["Darwin", "Linux"]),
+    );
+    expect(linuxBatch.map((x) => x.mutant.id)).toEqual(["lin-1", "gen-1"]);
+
+    const byFile = new Map([["a.ts", { job: jobOf("a.ts"), ids: new Set(["a.ts:1:x"]) }]]);
+    const completed = new Set<string>();
+    const baselineFailed = new Set<string>();
+    expect(
+      handleStreamLine("@DONE bogus", byFile, { completed, baselineFailed, recordResult: () => {} }),
+    ).toBe(false);
+    expect(handleStreamLine("@DONE 1 0", byFile, { completed, baselineFailed, recordResult: () => {} })).toBe(
+      true,
+    );
+    const recorded: string[] = [];
+    handleStreamLine(
+      `@RESULT ${JSON.stringify({ id: "a.ts:999:unrequested", file: "a.ts", line: 1, label: "x", killed: { t: true } })}`,
+      byFile,
+      {
+        completed,
+        baselineFailed,
+        recordResult: (_j, r) => {
+          recorded.push(r.id);
+        },
+      },
+    );
+    handleStreamLine(
+      `@RESULT ${JSON.stringify({ id: "a.ts:1:x", file: "a.ts", line: 1, label: "x", killed: { t: "bad" } })}`,
+      byFile,
+      {
+        completed,
+        baselineFailed,
+        recordResult: (_j, r) => {
+          recorded.push(r.id);
+        },
+      },
+    );
+    expect([recorded, [...completed]]).toStrictEqual([[], []]);
+    expect(() =>
+      handleStreamLine(
+        `@RESULT ${JSON.stringify({ id: "a.ts:1:x", file: "a.ts", line: 1, label: "x", killed: { t: true } })}`,
+        byFile,
+        {
+          completed,
+          baselineFailed,
+          recordResult: () => {
+            throw new Error("disk full");
+          },
+        },
+      ),
+    ).toThrow("disk full");
+    expect([...completed]).toStrictEqual([]);
+
+    const mismatch = Bun.spawnSync(
+      [capturedExecPath, SCRIPT, "run", batchTree, "--batch-stdin", "--stream", "--local", "1"],
+      {
+        ...localPipe(),
+        stdin: new TextEncoder().encode(
+          JSON.stringify({
+            commit: "0000000000000000000000000000000000000000",
+            jobs: [{ file: "good.ts", suites: { good: ["good.test.ts"] } }],
+          }),
+        ),
+      },
+    );
+    expect(mismatch.exitCode).not.toBe(0);
+    expect(mismatch.stderr.toString()).toContain("batch commit mismatch");
+
+    const cachedRaw = asRecord(capturedJsonParse(readFileSync(cacheFile, "utf8")));
+    const cachedSuites = asRecord(cachedRaw?.suites);
+    expect(Object.keys(cachedSuites ?? {}).some((k) => k.startsWith("bad\0"))).toBe(false);
+    expect(Object.keys(cachedSuites ?? {})).toContain("good\0good.test.ts");
+    const aliasRun = runBatch([
+      { file: "good.ts", suites: { good: ["bad.test.ts"] }, ids: ["good.ts:35:> -> >="] },
+    ]);
+    expect(aliasRun.exitCode).toBe(0);
+    expect(aliasRun.stdout.toString()).toContain("@BASELINE_FAIL good.ts\t");
+
+    const fleetSuites = join(root, "fleet-failover-suites.json");
+    writeFileSync(fleetSuites, JSON.stringify({ good: ["good.test.ts"] }));
+    const fleetOut = join(root, "fleet-failover.jsonl");
+    const failover = Bun.spawnSync(
+      [
+        capturedExecPath,
+        SCRIPT,
+        "run",
+        batchTree,
+        "good.ts",
+        "--out",
+        fleetOut,
+        "--suites",
+        fleetSuites,
+        "--fleet",
+        "--local",
+        "1",
+        "--exclude",
+        "excluded-box",
+      ],
+      {
+        env: {
+          ...Bun.env,
+          ANA_CHECK_HOST: "auto",
+          ANA_HOSTS: JSON.stringify([
+            { name: "excluded-box", ssh: "invalid.invalid", tree: "~/x", bun: "bun" },
+          ]),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(failover.exitCode).toBe(0);
+    expect(failover.stderr.toString()).toContain("mutants run on here (1) at once");
+    expect(rowsOf(fleetOut).every((r) => r.killed.good === true)).toBe(true);
+
+    const noWorkers = Bun.spawnSync(
+      [
+        capturedExecPath,
+        SCRIPT,
+        "run",
+        batchTree,
+        "good.ts",
+        "--out",
+        join(root, "fleet-none.jsonl"),
+        "--suites",
+        fleetSuites,
+        "--fleet",
+        "--local",
+        "0",
+      ],
+      localPipe(),
+    );
+    expect(noWorkers.exitCode).not.toBe(0);
+    expect(noWorkers.stderr.toString()).toContain("no mutation workers available");
+  }, 60_000);
 });

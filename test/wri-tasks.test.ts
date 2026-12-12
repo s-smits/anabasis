@@ -51,7 +51,19 @@ append(log, "task.proposed", {
   task: task("x-1-003", { volume_L: 3, systems: ["Only practised"] }),
 });
 append(log, "comparison.started", { session: "g-1", tasks: ["a".repeat(64), "b".repeat(64)], retained: [] });
+append(log, "comparison.reported", {
+  session: "g-1",
+  reading: "no-step",
+  scored: { wins: 1, losses: 1, ties: 0 },
+  frontier: { of: ["a".repeat(64), "b".repeat(64)], differences: [100, -100] },
+});
 append(log, "comparison.started", { session: "g-2", tasks: ["b".repeat(64)], retained: ["b".repeat(64)] });
+append(log, "comparison.reported", {
+  session: "g-2",
+  reading: "no-step",
+  scored: { wins: 0, losses: 0, ties: 1 },
+  frontier: { of: ["b".repeat(64)], differences: [0] },
+});
 for (const version of ["b".repeat(64), "e".repeat(64)]) {
   append(log, "task.gate", { version, gate: 1, outcome: "passed" });
   append(log, "task.state", { version, state: "released" });
@@ -93,6 +105,12 @@ describe("the scored tasks", () => {
     });
     append(drafted, "task.proposed", { version: "d".repeat(64), taskId: "ex-001", family: "drafted family" });
     append(drafted, "comparison.started", { session: "g-1", tasks: ["d".repeat(64)], retained: [] });
+    append(drafted, "comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      scored: { wins: 0, losses: 0, ties: 1 },
+      frontier: { of: ["d".repeat(64)], differences: [0] },
+    });
     const { out } = tasksOf(drafted);
     expect(out).toContain("ex-001  written by the draft  scored in g-1");
     expect(out).toContain('"load":"DRAFT-INPUT"');
@@ -227,5 +245,48 @@ describe("the grade rows", () => {
     expect(body).not.toContain("s-3");
     const rows = tasksOf(screenedLog, "--rows").out.replace(/\n$/u, "").split("\n");
     expect(rows).toEqual(["task\tscreened\ts-1\t", `version\tscreened\t${FRESH}\t`]);
+
+    const emptyCases: readonly [string, JsonObject | null][] = [
+      ["open-unreported", null],
+      [
+        "capped-nothing",
+        { session: "g-1", reading: "not-scored", capped: true, scored: null, frontier: null, versions: [] },
+      ],
+      [
+        "screened-empty",
+        {
+          session: "g-1",
+          reading: "not-scored",
+          screened: true,
+          tasks: 2,
+          scored: null,
+          frontier: { of: [], differences: [] },
+          versions: [vScored, vDisputed],
+        },
+      ],
+    ];
+    for (const [slug, rep] of emptyCases) {
+      const emptyLog = join(dir, slug, "log.jsonl");
+      mkdirSync(join(dir, slug), { recursive: true });
+      for (const [version, taskId] of [
+        [vScored, "e-1"],
+        [vDisputed, "e-2"],
+        [vScreened, "e-3"],
+      ] as const) {
+        append(emptyLog, "task.proposed", { version, taskId, session: "x-1", task: task(taskId, TRIS) });
+        append(emptyLog, "task.gate", { version, gate: 1, outcome: "passed" });
+      }
+      append(emptyLog, "comparison.started", {
+        session: "g-1",
+        old: STARTER,
+        fresh: FRESH,
+        starter: STARTER,
+        screen: 2,
+        tasks: [vScored, vDisputed, vScreened],
+      });
+      if (rep !== null) append(emptyLog, "comparison.reported", rep);
+      expect(tasksOf(emptyLog).out).not.toContain("  scored in g-1");
+      expect(tasksOf(emptyLog, "--rows").out.trim()).toBe(`version\t${slug}\t${FRESH}`);
+    }
   });
 });

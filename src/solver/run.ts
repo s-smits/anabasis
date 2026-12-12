@@ -25,7 +25,8 @@ import { sandboxedEnv } from "../tools/env.ts";
 import { networkReach, runSandboxed, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
-import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
+import { type Harness, openHarness } from "../harness/open.ts";
+import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 

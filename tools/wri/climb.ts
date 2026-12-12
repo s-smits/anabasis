@@ -6,12 +6,13 @@ import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
   isSignificant,
+  type Paired,
   pointsOf,
+  type StepTest,
+  type Tally,
   testOf,
   wholePoints,
-  wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { Paired, Tally } from "#src/kernel/compare.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -27,8 +28,7 @@ import {
   waitedMs,
   waitsOf,
 } from "#src/kernel/meter.ts";
-import { activePromotionAt, AT_A_LIMIT } from "#src/kernel/reports.ts";
-import { taskSets } from "#src/kernel/task.ts";
+import { activePromotionAt, AT_A_LIMIT, releasedFamiliesOf } from "#src/kernel/reports.ts";
 import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
@@ -150,8 +150,8 @@ function rowOf({ name, events }: Campaign): string[] {
 
 export function safeguardTriggers(log: Index): Trigger[] {
   const reported = new Map(log.compared.map((c) => [c.session, c] as const));
-  const fmt = (ds: readonly number[]) =>
-    `${String(ds.filter((x) => x > 0).length)}-${String(ds.filter((x) => x < 0).length)} p ${formatPValue(wilcoxonP(ds))}`;
+  const fmt = (ds: readonly number[], method: StepTest) =>
+    `${String(ds.filter((x) => x > 0).length)}-${String(ds.filter((x) => x < 0).length)} p ${formatPValue(testOf(ds, method).p)}`;
   const measuredOf = (
     settled: readonly { tested: ReadonlySet<string | undefined>; pairs: readonly Paired[] }[],
     scoreOf: (p: Paired) => number,
@@ -164,16 +164,18 @@ export function safeguardTriggers(log: Index): Trigger[] {
   };
   const beyond = epochsOf(log.events).flatMap(({ data }) => {
     const rests = items(data.rests).flatMap((r) => reported.get(text(asRecord(r)?.comparison)) ?? []);
+    const method: StepTest =
+      rests.length > 0 && rests.every(({ test }) => test === "sign") ? "sign" : "wilcoxon";
     const [level, joined] = [count(rests[0]?.last.level), joinedTest(rests.map(({ last }) => last))];
-    if (rests.length === 0 || !isSignificant(joined, level)) {
+    if (rests.length === 0 || !isSignificant(joined, level, method)) {
       return [];
     }
     const settled = rests.map(({ last, pairs }) => ({ tested: new Set(testedOf(last).of), pairs: pairs() }));
     const valid = measuredOf(settled, (p) => wholePoints(pointsOf(p).validity));
-    return isSignificant(valid, level)
+    return isSignificant(valid, level, method)
       ? []
       : [
-          `${short(text(data.harness))} ${fmt(joined)} joined at level ${String(level)}, ${fmt(valid)} on validity alone, ${fmt(measuredOf(settled, differenceOf))} by the current score`,
+          `${short(text(data.harness))} ${fmt(joined, method)} joined at level ${String(level)}, ${fmt(valid, method)} on validity alone, ${fmt(measuredOf(settled, differenceOf), method)} by the current score`,
         ];
   });
   return emitIf(beyond.length > 0, "SAFEGUARD-9 PROMOTION BEYOND VALIDITY", beyond.join("; "));
@@ -279,10 +281,8 @@ export function transferRows(events: readonly LogEvent[]): string[] {
     const rep = events.findLastIndex(
       ({ kind, data }) => kind === "comparison.reported" && data.session === read.session,
     );
-    const practised = new Set(
-      taskSets(events.slice(0, promo === -1 ? (rep === -1 ? events.length : rep) : promo))
-        .released.map((v) => families.get(v))
-        .filter(isString),
+    const practised = releasedFamiliesOf(
+      events.slice(0, promo === -1 ? (rep === -1 ? events.length : rep) : promo),
     );
     const byCohort = new Map<TaskCohort, typeof EMPTY_CELL>();
     for (const cohort of TASK_COHORTS) {

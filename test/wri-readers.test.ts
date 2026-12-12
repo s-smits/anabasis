@@ -65,8 +65,10 @@ import {
   epochSpendLines,
   executionRows,
   inheritedPracticeReleases,
+  safeguardTriggers,
   transferRows,
 } from "../tools/wri/climb.ts";
+import { progressOf, promotionsOf, reportLine } from "../tools/runs/summary.ts";
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { gamingRows, nameRows, portabilityRows } from "../tools/wri/names.ts";
 import {
@@ -3283,5 +3285,75 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     expect(pairs).toContain("g-scr\tcandidate\tscreened\tv-scr-3");
     expect(pairs).toContain(", disputed 1, screened 1");
     expect(pairs).not.toContain("g-scr\tcandidate\tunpaired");
+
+    const aaDiffs = [10, 10, 10, 10, 10, 10, 10, 10, -500];
+    expect(
+      reportLine({ reading: "no-step", level: 0.02, noise: { differences: aaDiffs } }, "sign"),
+    ).toContain("A/A 8-1-0 false positive");
+    expect(
+      reportLine({ reading: "no-step", level: 0.02, noise: { differences: aaDiffs } }, "wilcoxon"),
+    ).not.toContain("false positive");
+
+    const firstVersion = versions[0] ?? "v-0";
+    const readerEvents: LogEvent[] = [
+      ...logEvents.map((ev) =>
+        ev.kind === COMPARISON_REPORTED && (ev.data.session === "g-sign" || ev.data.session === "g-wilc")
+          ? { ...ev, data: { ...ev.data, noise: { wins: 8, losses: 1, ties: 0, differences: aaDiffs } } }
+          : ev,
+      ),
+      {
+        at,
+        kind: "harness.promoted",
+        data: { harness: "h-new", from: "h-old", rests: [{ comparison: "g-sign" }] },
+      },
+      {
+        at,
+        kind: COMPARISON_STARTED,
+        data: {
+          session: "g-starter",
+          old: "h-new",
+          fresh: "h-old",
+          starter: "h-old",
+          tasks: [firstVersion],
+        },
+      },
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-starter",
+          old: "h-new",
+          fresh: "h-old",
+          starter: "h-old",
+          setting,
+          solves: 1,
+          tasks: 1,
+          level: 0.02,
+          frontier: { of: [firstVersion], differences: [-10] },
+          versions: [firstVersion],
+          scored: { wins: 0, losses: 1, ties: 0, differences: [-10] },
+          reading: "no-step",
+        },
+      },
+    ];
+    const readOut = overview(readerEvents).triggers;
+    expect(
+      readOut.find((t) => t.name === "SCORED SET MOVED" && t.detail.includes("g-scr:"))?.detail,
+    ).toContain("g-scr: 1 of 2 tasks");
+    const aaLines = readOut.filter((t) => t.name === "REFERENCE AGAINST ITSELF").map((t) => t.detail);
+    expect(aaLines.some((d) => d.includes("g-sign:") && d.includes("step where none can be"))).toBe(true);
+    expect(aaLines.some((d) => d.includes("g-wilc:") && d.includes("step where none can be"))).toBe(false);
+    expect(
+      safeguardTriggers(indexOf(readerEvents))
+        .map((t) => t.detail)
+        .join("\n"),
+    ).toContain("p 0.020");
+    expect(transferRows(readerEvents).join("\n")).not.toContain("practised 0-0-0");
+    const withRevert: LogEvent[] = [
+      ...readerEvents,
+      { at, kind: "harness.reverted", data: { harness: "h-old", from: "h-new" } },
+    ];
+    expect(promotionsOf(withRevert)).toHaveLength(0);
+    expect(progressOf({ live: false }, withRevert, Date.now()).promotions).toBe(0);
   });
 });

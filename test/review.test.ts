@@ -1543,10 +1543,7 @@ describe("adversarial draft audit", () => {
       sessionAudits: 0,
       prior: [],
       lastSummary: null,
-      auditedChecks: new Set(),
-      auditedItems: new Set(),
-      auditedRules: new Set(),
-      checksDigest: null,
+      instrumentDigest: null,
     });
   });
 });

@@ -1,20 +1,21 @@
 import { type Static, Type } from "typebox";
 import type { Control } from "../kernel/acceptance.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, contractHash, isWorkspaceContract } from "../kernel/contract.ts";
 import { append, type LogEvent } from "../kernel/log.ts";
 import {
   blockingOf,
   checkProgramVersion,
-  OBJECTIVE,
   objectiveOf,
   readBrief,
   scoresOf,
+  verifierToolsDigest,
 } from "../kernel/verify.ts";
-import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
+import type { Task, Verifier, VerifierTree, VerifyResult } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { isString } from "../meta/json-shape.ts";
+import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
@@ -73,9 +74,12 @@ export interface DraftAuditFinding {
 
 type PriorAudit = Pick<DraftAuditFinding, "findings" | "probes">;
 
-export function rubricItemIds(objective: Contract["objective"]): string[] {
-  if (objective === undefined) return [];
-  return objective.items === undefined ? [OBJECTIVE.id] : objective.items.map(({ id }) => id);
+export function draftInstrumentDigest(contract: Contract, tree: VerifierTree): string {
+  return hashJsonValue({
+    contract: contractHash(contract),
+    checks: checkProgramVersion(tree.checks),
+    tools: verifierToolsDigest(tree),
+  });
 }
 
 export function persistedDraftDefects(events: readonly LogEvent[], session?: string) {
@@ -83,36 +87,21 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
   let sessionAudits = 0;
   let prior: PriorAudit[] = [];
   let lastSummary: string | null = null;
-  let auditedChecks = new Set<string>();
-  let auditedItems = new Set<string>();
-  let auditedRules = new Set<string>();
-  let checksDigest: string | null = null;
+  let instrumentDigest: string | null = null;
   for (const { kind, data } of events) {
     if (kind === "exam.drafted" || (kind === "referee.draft" && data.verdict === "sound")) {
       audits = 0;
       sessionAudits = 0;
       prior = [];
       lastSummary = null;
-      auditedChecks = new Set();
-      auditedItems = new Set();
-      auditedRules = new Set();
-      checksDigest = null;
+      instrumentDigest = null;
       continue;
     }
     if (kind !== "referee.draft" || data.verdict !== "defects") continue;
     audits += 1;
     if (session === undefined || data.session === session) sessionAudits += 1;
     if (isString(data.summary)) lastSummary = data.summary;
-    if (isString(data.checksDigest)) checksDigest = data.checksDigest;
-    if (Array.isArray(data.auditedChecks)) {
-      for (const id of data.auditedChecks) if (isString(id)) auditedChecks.add(id);
-    }
-    if (Array.isArray(data.auditedItems)) {
-      for (const id of data.auditedItems) if (isString(id)) auditedItems.add(id);
-    }
-    if (Array.isArray(data.auditedRules)) {
-      for (const id of data.auditedRules) if (isString(id)) auditedRules.add(id);
-    }
+    instrumentDigest = asString(data.instrumentDigest);
     prior.push({
       // SAFETY: reviewDraft writes every referee.draft with its findings array.
       findings: data.findings as PriorAudit["findings"],
@@ -125,10 +114,7 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
     sessionAudits,
     prior,
     lastSummary,
-    auditedChecks,
-    auditedItems,
-    auditedRules,
-    checksDigest,
+    instrumentDigest,
   };
 }
 
@@ -438,12 +424,15 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
         probes: rows,
         ...keyIfDefined("error", err),
       };
+  const verifierTree: VerifierTree = target.sandbox?.engines ?? {
+    checks: target.checks,
+    tools: join(dirname(target.checks), "bundle", ".toolchain"),
+  };
   append(target.log, "referee.draft", {
     session: target.session,
     pass,
-    checksDigest: hashJsonValue(checkProgramVersion(target.checks)),
+    instrumentDigest: draftInstrumentDigest(target.contract, verifierTree),
     auditedChecks: readBrief(target.checks).truthChecks.map(({ id }) => id),
-    auditedItems: rubricItemIds(target.contract.objective),
     auditedRules: target.contract.rules.map(({ id }) => id),
     verdict: result.verdict,
     findings: result.findings,

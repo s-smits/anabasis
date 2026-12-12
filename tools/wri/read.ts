@@ -1,4 +1,5 @@
 import { resetOf } from "#src/agent/backends/claude.ts";
+import { executedTasks } from "#src/campaign/comparison.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { short } from "#src/campaign/move.ts";
 import { campaignOf, type CampaignStep, nextBound, openSteps } from "#src/campaign/summary.ts";
@@ -289,13 +290,13 @@ function harnessTriggers(log: Index, wonList: ReturnType<typeof wonOf>): Trigger
 
 function comparisonTriggers(log: Index): Trigger[] {
   const hosts = new Set([...log.conditions.values()].map((c) => c.host)).size;
-  const perComparison = log.compared.flatMap(({ session, own, began: start, last, scoring }) => {
+  const perComparison = log.compared.flatMap(({ session, own, test, began: start, last, scoring }) => {
     const aside = new Set(strings(own.aside));
     const open = scoring.filter(
       (s) => s.kind === "rejected" && aside.has(s.version) && log.stands.get(s.id) !== "solver-fail",
     );
     const underOld = open.filter((s) => s.harness === own.old).length;
-    const fixed = strings(log.events[start]?.data.tasks);
+    const fixed = executedTasks(log.events[start]?.data, last);
     const moved = fixed.filter((v) => !strings(last.versions).includes(v)).length;
     const seen = new Map<string, Set<string>>();
     for (const s of scoring.filter(
@@ -346,7 +347,7 @@ function comparisonTriggers(log: Index): Trigger[] {
         "REFERENCE AGAINST ITSELF",
         noise === null
           ? ""
-          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${isSignificant(scoresIn(last.noise), count(last.level)) ? ", which reads a step where none can be" : ""}`,
+          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${isSignificant(scoresIn(last.noise), count(last.level), test) ? ", which reads a step where none can be" : ""}`,
       ],
     ]);
   });
@@ -452,14 +453,19 @@ function reviewTriggers(log: Index): Trigger[] {
         `${plural(standing, "task")} left out of a comparison on a rejection no person has labelled`,
       ],
     ]),
-    ...log.compared.flatMap(({ session, own, last }) => {
+    ...log.compared.flatMap(({ session, own, test, last }) => {
       const level = count(own.level);
       const flipped = (v: JsonValue | undefined) => {
         const s = scoresIn(v);
-        return s.length === 0 ? null : testOf(s.map((one) => -one));
+        return s.length === 0
+          ? null
+          : testOf(
+              s.map((one) => -one),
+              test,
+            );
       };
       const sides = [
-        [tallyOf(own.counted), tallyOf(own.scored), ""],
+        [tallyOf(own.counted, test), tallyOf(own.scored, test), ""],
         ...(own.fresh === own.starter
           ? [[flipped(own.counted), flipped(own.scored), " for the reference"] as const]
           : []),

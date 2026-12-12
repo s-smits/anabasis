@@ -91,7 +91,7 @@ export interface StarterRead {
 
 const levelOf = ({ data }: ComparisonReport) => (isNumber(data.level) ? data.level : 0);
 
-function testsBySession(events: readonly LogEvent[]): Map<string, StepTest> {
+export function testsBySession(events: readonly LogEvent[]): Map<string, StepTest> {
   return new Map(
     eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
       isString(data.session) ? [[data.session, stepTestIn(data)] as const] : [],

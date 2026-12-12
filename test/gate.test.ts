@@ -596,6 +596,10 @@ describe("dual-family release proof gate", () => {
       readonly noPoweredAA?: boolean;
       readonly selectionOnly?: boolean;
       readonly unfrozen?: boolean;
+      readonly missingCheckerRead?: boolean;
+      readonly mismatchedCheckerRead?: boolean;
+      readonly despiteOverride?: boolean;
+      readonly efforts?: readonly [string, string, string, string];
       readonly reverted?: boolean;
       readonly unadmittedCheck?: boolean;
       readonly unadmittedJudge?: boolean;
@@ -604,7 +608,7 @@ describe("dual-family release proof gate", () => {
     mkdirSync(dir, { recursive: true });
     const log = join(dir, "log.jsonl");
     const model = opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol";
-    const eff = ["high", "high", "medium", "medium"];
+    const eff = opts.efforts ?? ["high", "high", "medium", "medium"];
     const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
     append(log, "campaign.opened", {
       project: opts.project ?? opts.domain ?? "buffer",
@@ -617,17 +621,19 @@ describe("dual-family release proof gate", () => {
       solver: { model, effort: eff[3] ?? "medium" },
     });
     if (opts.unfrozen !== true) {
-      append(log, "checker.read", {
-        contract: "c-hash",
-        checks: "k-hash",
-        faults: [],
-        rows: [
-          ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
-          ...(opts.unadmittedJudge === true ? [{ id: "j1", instrument: "judge" }] : []),
-        ],
-        admitted: [],
-        admittedJudge: [],
-      });
+      if (opts.missingCheckerRead !== true) {
+        append(log, "checker.read", {
+          contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
+          checks: "k-hash",
+          faults: [],
+          rows: [
+            ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
+            ...(opts.unadmittedJudge === true ? [{ id: "j1", instrument: "judge" }] : []),
+          ],
+          admitted: [],
+          admittedJudge: [],
+        });
+      }
       append(log, "contract.frozen", { contract: "c-hash", checks: "k-hash" });
     }
     const poweredAA = { differences: [1000, -1000, 1000, -1000, 1000, -1000] };
@@ -669,7 +675,16 @@ describe("dual-family release proof gate", () => {
           ...promo.terms,
         },
       });
-      pushEvent({ at: AT, kind: "harness.promoted", data: { harness: next, from: prev, rests: [] } });
+      pushEvent({
+        at: AT,
+        kind: "harness.promoted",
+        data: {
+          harness: next,
+          from: prev,
+          rests: [],
+          ...(opts.despiteOverride === true ? { despite: "operator override" } : {}),
+        },
+      });
       const tasks = Array.from({ length: 6 }, (_, i) => `c-${String(p)}-${String(i)}`);
       for (const version of tasks) {
         pushEvent({
@@ -827,6 +842,14 @@ describe("dual-family release proof gate", () => {
         ["reverted", { family: "claude", reverted: true }, /revert/u],
         ["unadmitted", { family: "claude", unadmittedCheck: true }, /unadmitted instrument/u],
         ["unadmitted-judge", { family: "claude", unadmittedJudge: true }, /unadmitted instrument/u],
+        ["missing-read", { family: "claude", missingCheckerRead: true }, /missing checker\.read/u],
+        ["mismatch-read", { family: "claude", mismatchedCheckerRead: true }, /missing checker\.read/u],
+        ["despite", { family: "claude", despiteOverride: true }, /0\/1 confirmed/u],
+        [
+          "wrong-effort",
+          { family: "claude", efforts: ["xhigh", "xhigh", "high", "high"] },
+          /seat efforts are xxhh, expected policy hhmm/u,
+        ],
       ];
       for (const [name, opts, pattern] of hostile) {
         const bad = writeProofRun(join(root, name), opts);

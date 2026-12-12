@@ -1,6 +1,10 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
-import type { DraftAuditCase, DraftAuditFinding } from "../src/audit/draft-audit.ts";
+import {
+  type DraftAuditCase,
+  type DraftAuditFinding,
+  draftInstrumentDigest,
+} from "../src/audit/draft-audit.ts";
 import { taskContentDigest } from "../src/audit/probe.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
@@ -40,6 +44,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
+  contractOf,
   draftReading,
   packControls,
   readPack,
@@ -137,9 +142,14 @@ const referee =
   (audit: (target: DraftAuditCase, reader: AuditorConfig) => DraftAuditFinding) =>
   async (reader: AuditorConfig, target: DraftAuditCase): Promise<DraftAuditFinding> => {
     const result = audit(target, reader);
+    const tree = target.sandbox?.engines ?? {
+      checks: target.checks,
+      tools: join(dirname(target.checks), "bundle", TOOL_TREE_DIR),
+    };
     append(target.log, "referee.draft", {
       session: target.session,
       pass: target.pass ?? 1,
+      instrumentDigest: draftInstrumentDigest(target.contract, tree),
       verdict: result.verdict,
       findings: result.findings,
       summary: result.summary,
@@ -172,6 +182,7 @@ const seedAudit = (
     readonly reason: string;
     readonly value?: string;
     readonly taskDigest?: string;
+    readonly instrumentDigest?: string;
     readonly findings?: readonly JsonObject[];
     readonly probeRows?: readonly JsonObject[];
   },
@@ -179,6 +190,7 @@ const seedAudit = (
   append(log, "referee.draft", {
     session: "d-1",
     pass,
+    ...keyIfDefined("instrumentDigest", spec.instrumentDigest),
     verdict: "defects",
     findings: spec.findings ?? [
       {
@@ -1273,9 +1285,14 @@ describe.concurrent("campaign draft lifecycle", () => {
     const restartName = `${STEM}-audit-restart`;
     const restartArgs = opened(restartName, false, REVIEWER);
     const restartLog = campaignLog(restartName);
-    seedAudit(restartLog, 1, { reason: "hole1 passed", value: "hole1" });
-    seedAudit(restartLog, 2, { reason: "hole2 passed", value: "hole2" });
-    seedAudit(restartLog, 3, { reason: "hole2 passed", value: "hole2" });
+    const stagedSound = stageExam(dirname(restartLog), SOUND);
+    const soundInstrument = draftInstrumentDigest(
+      contractOf(readPack(stagedSound.bundle).brief, SOUND.answerFormat),
+      { checks: stagedSound.checks, tools: join(stagedSound.bundle, TOOL_TREE_DIR) },
+    );
+    seedAudit(restartLog, 1, { reason: "hole1 passed", value: "hole1", instrumentDigest: soundInstrument });
+    seedAudit(restartLog, 2, { reason: "hole2 passed", value: "hole2", instrumentDigest: soundInstrument });
+    seedAudit(restartLog, 3, { reason: "hole2 passed", value: "hole2", instrumentDigest: soundInstrument });
     let restartAudits = 0;
     await draftCommand(
       [...restartArgs, "--session", "d-2", "--tries", "2"],
@@ -1288,16 +1305,42 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect([restartAudits, draftOf(read(restartLog))]).toEqual([0, SOUND]);
     expect(callTexts(restartLog).some((t) => t.includes("prior probe still reproduces"))).toBe(true);
 
-    const driftCases: readonly [string, Draft, RegExp][] = [
+    const legacyIdName = `${STEM}-audit-historical-no-digest`;
+    const legacyIdArgs = opened(legacyIdName, false, REVIEWER);
+    const legacyIdLog = campaignLog(legacyIdName);
+    for (const pass of [1, 2, 3]) seedAudit(legacyIdLog, pass, { reason: "hole1 passed", value: "hole1" });
+    let legacyIdAudits = 0;
+    await draftCommand(
+      [...legacyIdArgs, "--session", "d-2", "--tries", "1"],
+      putting(SOUND),
+      referee(() => {
+        legacyIdAudits += 1;
+        return SOUND_AUDIT;
+      }),
+    );
+    expect([legacyIdAudits, draftOf(read(legacyIdLog))]).toEqual([1, SOUND]);
+
+    const driftPattern = /exam instrument \(contract, checks, or verifier tools\) changed/u;
+    const driftCases: readonly [string, Draft][] = [
       [
         "changed-eval",
         {
           ...SOUND,
           evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "sneaky" };\n`,
         },
-        /evaluator checks changed after the last draft audit/u,
       ],
-      ["new-check", withExtraCheck, /new unaudited check\(s\).*check-nonempty/u],
+      [
+        "changed-schema",
+        {
+          ...SOUND,
+          answerFormat: {
+            type: "object",
+            properties: { answer: { type: "string", minLength: 1 } },
+            required: ["answer"],
+          },
+        },
+      ],
+      ["new-check", withExtraCheck],
       [
         "new-rule",
         {
@@ -1305,7 +1348,6 @@ describe.concurrent("campaign draft lifecycle", () => {
           rules: [...SOUND.rules, { id: "R2", statement: "Extra rule", source: "fixture" }],
           checks: SOUND.checks.map((c) => ({ ...c, rules: ["R2"] })),
         },
-        /new unaudited rule\(s\).*R2/u,
       ],
       [
         "new-item",
@@ -1319,10 +1361,9 @@ describe.concurrent("campaign draft lifecycle", () => {
           },
           evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };\nexport const scores = { quality: () => 0.8 };\n`,
         },
-        /new unaudited rubric item\(s\).*quality/u,
       ],
     ];
-    for (const [slug, drifted, pattern] of driftCases) {
+    for (const [slug, drifted] of driftCases) {
       const driftName = `${STEM}-audit-drift-${slug}`;
       const driftLog = campaignLog(driftName);
       const driftArgs = opened(driftName, false, REVIEWER);
@@ -1330,9 +1371,8 @@ describe.concurrent("campaign draft lifecycle", () => {
         append(driftLog, "referee.draft", {
           session: "d-1",
           pass,
-          checksDigest: "old-digest",
+          instrumentDigest: soundInstrument,
           auditedChecks: ["check-product"],
-          auditedItems: ["objective"],
           auditedRules: ["R1"],
           verdict: "defects",
           findings: [{ kind: "vacuous-pass", task: "ex-001", rule: "R1", probe: 1, reason: "hole1" }],
@@ -1346,9 +1386,69 @@ describe.concurrent("campaign draft lifecycle", () => {
         referee(() => SOUND_AUDIT),
       );
       expect(draftOf(read(driftLog))).toBeNull();
-      expect(callTexts(driftLog)[0]).toMatch(pattern);
+      expect(callTexts(driftLog)[0]).toMatch(driftPattern);
       expect(callTexts(driftLog)[0]).toContain("draft audit limit reached in this session");
     }
+
+    const engName = `${STEM}-audit-drift-staged-engine`;
+    const engLog = campaignLog(engName);
+    const engArgs = opened(engName, false, REVIEWER);
+    const engDraft: Draft = {
+      ...SOUND,
+      checks: [{ id: "check-product", rule: "R1", assertion: "via eng-probe", tools: ["eng-probe"] }],
+      evaluator:
+        'export const checks = { "check-product": async (req, rt) => (await rt.tools.run({ toolId: "eng-probe", stdin: `${req.publicTask.publicInput.base} ${req.artifact.answer}\\n` })).stdout.trim() === "OK" };\n',
+    };
+    const engHomeV1 = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-eng-v1-")));
+    mkdirSync(join(engHomeV1, TOOL_TREE_DIR, "bin"), { recursive: true });
+    const engV1Bin = join(engHomeV1, TOOL_TREE_DIR, "bin", "eng-probe");
+    writeFileSync(engV1Bin, '#!/bin/sh\nread -r b a; [ "$a" = "$((b * 6))" ] && echo OK || echo BAD\n');
+    chmodSync(engV1Bin, 0o755);
+    const stagedEngV1 = stageExam(dirname(engLog), engDraft, engHomeV1);
+    const engDigestV1 = draftInstrumentDigest(
+      contractOf(readPack(stagedEngV1.bundle).brief, engDraft.answerFormat),
+      { checks: stagedEngV1.checks, tools: join(stagedEngV1.bundle, TOOL_TREE_DIR) },
+    );
+    rmSync(engHomeV1, { recursive: true, force: true });
+    for (const pass of [1, 2, 3]) {
+      seedAudit(engLog, pass, { reason: "hole1", value: "hole1", instrumentDigest: engDigestV1 });
+    }
+    const engHomeV2 = join(dirname(engLog), "examiner-home");
+    mkdirSync(join(engHomeV2, TOOL_TREE_DIR, "bin"), { recursive: true });
+    const engV2Bin = join(engHomeV2, TOOL_TREE_DIR, "bin", "eng-probe");
+    writeFileSync(
+      engV2Bin,
+      '#!/bin/sh\n# v2 mutated engine\nread -r b a; [ "$a" = "$((b * 6))" ] && echo OK || echo BAD\n',
+    );
+    chmodSync(engV2Bin, 0o755);
+    const puttingEngV2: Session<"draft"> = (request, sandbox) =>
+      examine(
+        {
+          ...request,
+          ...scriptedModel([
+            ["draft_exam", draftArgs(engDraft)],
+            ["finish", { note: NOTE }],
+          ]),
+        },
+        sandbox,
+      );
+    await draftCommand(
+      [...engArgs, "--session", "d-1", "--tries", "1"],
+      puttingEngV2,
+      referee(() => SOUND_AUDIT),
+    );
+    expect(draftOf(read(engLog))).toBeNull();
+    expect(callTexts(engLog)[0]).toMatch(driftPattern);
+    let engReaudits = 0;
+    await draftCommand(
+      [...engArgs, "--session", "d-2", "--tries", "1"],
+      puttingEngV2,
+      referee(() => {
+        engReaudits += 1;
+        return SOUND_AUDIT;
+      }),
+    );
+    expect([engReaudits, draftOf(read(engLog))]).toEqual([1, engDraft]);
 
     const unreplayName = `${STEM}-audit-restart-unverified`;
     const unreplayArgs = opened(unreplayName, false, REVIEWER);
@@ -1476,10 +1576,35 @@ describe.concurrent("campaign draft lifecycle", () => {
     const supName = `${STEM}-audit-superseded`;
     const supArgs = opened(supName, false, REVIEWER);
     const supLog = campaignLog(supName);
-    seedAudit(supLog, 1, { reason: "stale pass 1", value: "hole1", taskDigest: dOld1 });
-    seedAudit(supLog, 2, { reason: "pass 2", value: "hole1", taskDigest: dRev1 });
-    seedAudit(supLog, 3, { reason: "pass 3", value: "hole2", taskDigest: dRev1 });
-    seedAudit(supLog, 4, { reason: "pass 4", value: "hole2", taskDigest: dRev1 });
+    const stagedRevSound = stageExam(dirname(supLog), revSound);
+    const revInstrument = draftInstrumentDigest(
+      contractOf(readPack(stagedRevSound.bundle).brief, revSound.answerFormat),
+      { checks: stagedRevSound.checks, tools: join(stagedRevSound.bundle, TOOL_TREE_DIR) },
+    );
+    seedAudit(supLog, 1, {
+      reason: "stale pass 1",
+      value: "hole1",
+      taskDigest: dOld1,
+      instrumentDigest: revInstrument,
+    });
+    seedAudit(supLog, 2, {
+      reason: "pass 2",
+      value: "hole1",
+      taskDigest: dRev1,
+      instrumentDigest: revInstrument,
+    });
+    seedAudit(supLog, 3, {
+      reason: "pass 3",
+      value: "hole2",
+      taskDigest: dRev1,
+      instrumentDigest: revInstrument,
+    });
+    seedAudit(supLog, 4, {
+      reason: "pass 4",
+      value: "hole2",
+      taskDigest: dRev1,
+      instrumentDigest: revInstrument,
+    });
     let supCalls = 0;
     await draftCommand(
       [...supArgs, "--session", "d-1", "--tries", "3"],

@@ -927,7 +927,17 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         "#!/bin/sh\necho 'env: missing-bin: No such file or directory' >&2\nexit 127\n",
       );
       chmodSync(badLaunch, 0o755);
-      const parityCases: readonly [string, string, string, "faulty" | "non-result", RegExp][] = [
+      const crlfTool = join(binDir, "emit-crlf");
+      writeFileSync(crlfTool, "#!/bin/sh\nprintf 'a\\r\\nb\\r\\n'\n");
+      chmodSync(crlfTool, 0o755);
+      const longName = "a".repeat(129);
+      const parityCases: readonly (readonly [
+        string,
+        string,
+        string,
+        "faulty" | "non-result" | "pass",
+        RegExp,
+      ])[] = [
         [
           "non-string-file",
           `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: { "a.txt": 123 } }); return true; } };\n`,
@@ -942,12 +952,50 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           "faulty",
           /tool file/u,
         ],
+        ...[".config", "a..b", "x y.txt", longName].map(
+          (name, idx) =>
+            [
+              `unsafe-seg-${String(idx)}`,
+              `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: { ${JSON.stringify(name)}: "hi" } }); return true; } };\n`,
+              `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": {${JSON.stringify(name)}: "hi"}})\n    return True\nCHECKS = {"check-ok": _c}\n`,
+              "faulty",
+              /tool file/u,
+            ] as const,
+        ),
+        [
+          "timeout-bool",
+          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", timeoutMs: true }); return true; } };\n`,
+          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "timeoutMs": True})\n    return True\nCHECKS = {"check-ok": _c}\n`,
+          "faulty",
+          /non-finite tool timeoutMs/u,
+        ],
+        [
+          "timeout-string",
+          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", timeoutMs: "10" }); return true; } };\n`,
+          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "timeoutMs": "10"})\n    return True\nCHECKS = {"check-ok": _c}\n`,
+          "faulty",
+          /non-finite tool timeoutMs/u,
+        ],
+        [
+          "files-null",
+          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: null }); return true; } };\n`,
+          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": None})\n    return True\nCHECKS = {"check-ok": _c}\n`,
+          "faulty",
+          /passed tool files as/u,
+        ],
         [
           "launch-127",
           `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "bad-launch" }); return r.exitCode === 0; } };\n`,
           `def _c(req, rt):\n    r = rt.tools.run({"toolId": "bad-launch"})\n    return r["exitCode"] == 0\nCHECKS = {"check-ok": _c}\n`,
           "non-result",
           /before its program ran/u,
+        ],
+        [
+          "crlf-raw",
+          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-crlf" }); return r.stdout === "a\\r\\nb\\r\\n"; } };\n`,
+          `def _c(req, rt):\n    r = rt.tools.run({"toolId": "emit-crlf"})\n    return r["stdout"] == "a\\r\\nb\\r\\n"\nCHECKS = {"check-ok": _c}\n`,
+          "pass",
+          /^$/u,
         ],
       ];
       for (const [slug, tsSrc, pySrc, wantKind, pattern] of parityCases) {
@@ -970,7 +1018,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
                     publicInputPaths: [],
                     artifactPaths: [],
                     hidden: "none",
-                    requiredToolIds: ["bad-launch"],
+                    requiredToolIds: ["bad-launch", "emit-crlf"],
                     evidence: { kind: "authored" },
                   },
                 },

@@ -9,7 +9,8 @@
  * and workspace escape needles (`peeked`).
  */
 import { stripHostOnly } from "#src/harness/files.ts";
-import { openHarness, treeContent } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/open.ts";
+import { treeContent } from "#src/meta/digest.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { read } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";

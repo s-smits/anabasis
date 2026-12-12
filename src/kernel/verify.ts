@@ -10,7 +10,7 @@ import {
   realpathSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { sha256OfFile } from "../meta/digest.ts";
+import { sha256OfFile, treeContent } from "../meta/digest.ts";
 import { jsonPathTokens } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import {
@@ -27,7 +27,7 @@ import { dirname, join, resolve } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { compareCodeUnits } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
@@ -271,6 +271,15 @@ export function pinnedEngines({ checks, tools }: VerifierTree): Engine[] {
     const external = toolsReal === null || !containsPath(realpathSync(resolved.path), toolsReal);
     return [{ name, path: resolved.path, sha256: resolved.sha256, external }];
   });
+}
+
+export function verifierToolsDigest({ checks, tools }: VerifierTree): string {
+  const engines = pinnedEngines({ checks, tools });
+  const hasTools = tools !== "" && existsSync(tools);
+  const tree = hasTools ? treeContent(tools) : [];
+  return (hasTools && existsSync(join(tools, HOST_TOOLS_FILE))) || engines.some(({ external }) => external)
+    ? hashJsonValue([tree, engines.map(({ name, sha256 }) => [name, sha256])])
+    : hashJsonValue(tree);
 }
 
 export function applicableTruthChecks(brief: Brief, task: { family: string }): BriefTruthCheck[] {

@@ -1,7 +1,14 @@
 import { climbReportData } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
-import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
+import {
+  isSignificant,
+  scoresIn,
+  type StepTest,
+  stepTestIn,
+  type Tally,
+  testOf,
+} from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { endingOf, lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
@@ -47,7 +54,7 @@ const sized = (value: unknown) => (Array.isArray(value) ? value.length : 0);
 const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
 
-function reportLine(data: JsonObject): string {
+export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)): string {
   const settled = asRecord(data.settled);
   const aside = sized(data.aside);
   const level = isNumber(data.level) ? data.level : 0.02;
@@ -58,7 +65,8 @@ function reportLine(data: JsonObject): string {
     head = `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
   } else if (aside > 0) {
     const counted = asRecord(data.counted);
-    const flips = data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level);
+    const flips =
+      data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level, method);
     head = `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
   } else {
     head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
@@ -67,8 +75,8 @@ function reportLine(data: JsonObject): string {
   const floor = comparisonFloor(level);
   const noise = asRecord(data.noise);
   const scores = Array.isArray(noise?.differences) ? scoresIn(noise) : undefined;
-  const aa = scores === undefined ? null : testOf(scores);
-  const clears = scores !== undefined && isSignificant(scores, level);
+  const aa = scores === undefined ? null : testOf(scores, method);
+  const clears = scores !== undefined && isSignificant(scores, level, method);
   const parts = [
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
@@ -142,7 +150,12 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
 
 export function promotionsOf(events: readonly LogEvent[]): Promotion[] {
   const { epochs, reads } = climbReportData(events);
-  return epochs.slice(1).map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
+  const standing: typeof epochs = [];
+  for (const epoch of epochs.slice(1)) {
+    if (epoch.reverted === true) standing.pop();
+    else standing.push(epoch);
+  }
+  return standing.map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
     const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
     return {
       digest: reference.slice(0, DIGEST_CHARS),

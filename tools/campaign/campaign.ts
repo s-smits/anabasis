@@ -14,7 +14,8 @@ import { DIGEST, namesOf } from "#src/campaign/names.ts";
 import { type Opening, openingOf } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { openHarness, treeContent } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/open.ts";
+import { treeContent } from "#src/meta/digest.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
 import { recordCondition, settingId } from "#src/kernel/condition.ts";
@@ -28,7 +29,7 @@ import { SIZE } from "#src/kernel/size.ts";
 import type { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
-import { checkProgramVersion, HOST_TOOLS_FILE, openVerifier, pinnedEngines } from "#src/kernel/verify.ts";
+import { checkProgramVersion, openVerifier, verifierToolsDigest } from "#src/kernel/verify.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import {
   cpSync,
@@ -269,11 +270,7 @@ function recordedUnder(given: {
   readonly limits: Limits;
 }) {
   const { contract, checks, tools, limits } = given;
-  const engines = pinnedEngines({ checks, tools });
-  const verifierTools =
-    existsSync(join(tools, HOST_TOOLS_FILE)) || engines.some(({ external }) => external)
-      ? hashJsonValue([treeContent(tools), engines.map(({ name, sha256 }) => [name, sha256])])
-      : hashJsonValue(treeContent(tools));
+  const verifierTools = verifierToolsDigest({ checks, tools });
   here ??= codeOf(REPO);
   const { runtime, host } = here;
   const settingOf = (by: Solver): Setting => ({

@@ -1,7 +1,13 @@
 import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
 import { type Condition, conditionsOf } from "#src/kernel/condition.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { unsolved as noneAnswered, type Paired, testOf } from "#src/kernel/compare.ts";
+import {
+  unsolved as noneAnswered,
+  type Paired,
+  type StepTest,
+  stepTestIn,
+  testOf,
+} from "#src/kernel/compare.ts";
 import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
 import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
@@ -224,6 +230,7 @@ type Split = NonNullable<Parameters<typeof pairsReported>[2]>;
 export interface Compared {
   readonly session: string;
   readonly own: JsonObject;
+  readonly test: StepTest;
   readonly began: number;
   readonly at: number;
   readonly last: JsonObject;
@@ -263,13 +270,13 @@ export const emitIf = (holds: boolean, name: TriggerName, detail: string): Trigg
 export const emit = (specs: readonly (readonly [boolean, TriggerName, string])[]): Trigger[] =>
   specs.flatMap(([holds, name, detail]) => (holds ? [fired(name, detail)] : []));
 
-export function tallyOf(tested: JsonValue | undefined) {
+export function tallyOf(tested: JsonValue | undefined, method: StepTest = "wilcoxon") {
   const record = asRecord(tested);
   if (record === null) {
     return null;
   }
   if (Array.isArray(record.unbilled)) {
-    return testOf(record.unbilled.filter(isNumber));
+    return testOf(record.unbilled.filter(isNumber), method);
   }
   return {
     wins: count(record.wins),
@@ -408,6 +415,7 @@ function comparedOf(events: readonly LogEvent[], log: Pick<Index, "solves" | "bu
   return lastReports(events).map(({ session, index: at, data: last }) => {
     const began = beganBy.get(session) ?? -1;
     const own = events[at]?.data ?? last;
+    const test = stepTestIn(events[began]?.data ?? own);
     const frozen = new Set(
       checkpoints.flatMap(({ index, event: { data } }) =>
         index < at && data.harness === own.fresh ? [data.session] : [],
@@ -435,7 +443,7 @@ function comparedOf(events: readonly LogEvent[], log: Pick<Index, "solves" | "bu
       folded.set(sides, found);
       return found;
     };
-    return { session, own, began, at, last, build, scoredSet, scoring, pairs };
+    return { session, own, test, began, at, last, build, scoredSet, scoring, pairs };
   });
 }
 

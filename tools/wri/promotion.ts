@@ -10,7 +10,6 @@ import {
   pointsOf,
   scoresIn,
   type StepTest,
-  stepTestIn,
   testOf,
   TIE_TOLERANCE,
 } from "#src/kernel/compare.ts";
@@ -213,7 +212,7 @@ function restTriggers(
   const joined = joinedTest(rests.map(({ last }) => last));
   const [wins, losses] = [joined.filter((o) => o > 0).length, joined.filter((o) => o < 0).length];
   const joinedMethod: StepTest =
-    rests.length > 0 && rests.every(({ own }) => stepTestIn(own) === "sign") ? "sign" : "wilcoxon";
+    rests.length > 0 && rests.every(({ test }) => test === "sign") ? "sign" : "wilcoxon";
   const together =
     rests.length < 2 || joined.length === 0
       ? ""
@@ -388,14 +387,13 @@ export function promotionTriggers(log: Index): Trigger[] {
   const reads = starterReads(log.events);
   const sumCohort = (c: TaskCohort) => summed(reads.map(({ cohorts }) => cohorts[c].whole));
   const afterSum = reads.length >= 2 ? sumCohort("post-promotion") : null;
-  const carriers = log.compared.flatMap(({ session, own, last }) => {
+  const carriers = log.compared.flatMap(({ session, test, last }) => {
     const unbilled = scoresIn(last.scored);
     if (text(last.reading) !== "step" || unbilled.length === 0) {
       return [];
     }
-    const method = stepTestIn(own);
-    const spare = spareOf(unbilled, count(last.level), method);
-    const ret = testOf(scoresIn(last.retained), method);
+    const spare = spareOf(unbilled, count(last.level), test);
+    const ret = testOf(scoresIn(last.retained), test);
     const won = Object.values(asRecord(last.families) ?? {})
       .map((f) => asRecord(asRecord(f)?.frontier))
       .filter((h) => count(h?.wins) + count(h?.losses) + count(h?.ties) > 0)

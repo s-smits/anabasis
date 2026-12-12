@@ -3,7 +3,7 @@ import { TOOL_TREE_DIR, TOOL_TREE_ENV } from "#src/meta/bundle-layout.ts";
 import { dirname, isAbsolute, join, normalize } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { textOr } from "#src/meta/text.ts";
-import { pathsUnder } from "./open.ts";
+import { pathsUnder } from "../meta/digest.ts";
 
 const MACOS_HOST_ROOT =
   /(?:^|[\s"'=:(]|-[IL])(\/(?:Users|opt\/homebrew|usr\/local\/Cellar|Library|Applications|Volumes|System|var\/folders|private\/(?:var|tmp))\/[^\s"'`:;)]*)/gu;

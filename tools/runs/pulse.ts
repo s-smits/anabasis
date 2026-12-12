@@ -1,3 +1,4 @@
+import { testsBySession } from "#src/campaign/climb.ts";
 import { type EventKind, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { endingOf } from "#src/kernel/reports.ts";
@@ -49,6 +50,7 @@ import {
   PROMOTED,
   promotionsOf,
   REPORTED,
+  reportLine,
   short,
   TRIGGER_AT,
   triggerOf,
@@ -234,10 +236,17 @@ export function pulse(
   const open = life.writing;
   const from = before?.lines ?? (log.at(-1)?.kind === ENDED ? log.length - 1 : log.length);
   const climb = climbAt(run.name, log, from);
+  const tests = testsBySession(log);
   const events = log.slice(from).map(({ kind, data }, nth) => {
     const climbed = climb.get(from + nth) ?? [];
+    const line =
+      kind === PROMOTED
+        ? (climbed[0] ?? null)
+        : kind === REPORTED
+          ? reportLine(data, isString(data.session) ? tests.get(data.session) : undefined)
+          : (EVENT_FORMATTERS[kind]?.(data) ?? null);
     return {
-      line: kind === PROMOTED ? (climbed[0] ?? null) : (EVENT_FORMATTERS[kind]?.(data) ?? null),
+      line,
       below: kind === PROMOTED ? climbed.slice(1) : climbed,
     };
   });

@@ -64,9 +64,19 @@ function scoredTasks(events: readonly LogEvent[]) {
       continue;
     }
     const report = reports.get(data.session);
-    const executed = executedTasks(data, report);
-    const reportedOf = report === undefined ? [] : testedOf(report).of.filter(isString);
-    const scored = reportedOf.length > 0 ? reportedOf : executed;
+    if (report === undefined) continue;
+    const emptyNothing =
+      report.scored === null && Array.isArray(report.versions) && report.versions.length === 0;
+    const executed = emptyNothing ? [] : executedTasks(data, report);
+    const reportedOf = testedOf(report).of.filter(isString);
+    const scored =
+      report.scored === null || asRecord(report.frontier) !== null
+        ? reportedOf
+        : reportedOf.length > 0
+          ? reportedOf
+          : Array.isArray(report.versions)
+            ? report.versions.filter(isString)
+            : executed;
     for (const v of scored) add(scoredIn, v, data.session);
     for (const v of executed) add(executedIn, v, data.session);
   }

@@ -3,6 +3,7 @@ import { openingOf } from "../../src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
 import { eventsOf, LOG_FILE, read } from "../../src/kernel/log.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
+import { isString } from "../../src/meta/json-shape.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
 import { plural } from "../../src/meta/text.ts";
 import { receipts } from "../runs/receipt.ts";
@@ -66,9 +67,11 @@ function inspectProof(
   if (opening === null || solver === null || solver === undefined) {
     return { reason: `${path}: missing campaign.opened solver record` };
   }
-  const seats = [opening.seats.builder, opening.seats.examiner, opening.seats.reviewer, solver].filter(
-    (seat): seat is NonNullable<typeof seat> => seat !== null,
-  );
+  const ordered = [opening.seats.builder, opening.seats.examiner, opening.seats.reviewer, solver];
+  if (ordered.some((seat) => seat === null)) {
+    return { reason: `${path}: missing seat record(s) in campaign.opened` };
+  }
+  const seats = ordered.filter((seat): seat is NonNullable<typeof seat> => seat !== null);
   const providers = [...new Set(seats.map((seat) => seat.model.split("/")[0] ?? ""))];
   if (providers.length !== 1) {
     return { reason: `${path}: mixed model providers (${providers.join(", ")}); each proof runs one family` };
@@ -79,8 +82,22 @@ function inspectProof(
       reason: `${path}: provider ${providers[0] ?? "unknown"} is not in ${PROOF_FAMILIES.join(", ")}`,
     };
   }
-  if (frozenChecker(events) === null) {
+  const efforts = seats.map((seat) => seat.effort[0] ?? "?").join("");
+  if (efforts !== "hhmm") {
+    return { reason: `${path}: seat efforts are ${efforts}, expected policy hhmm` };
+  }
+  const frozen = frozenChecker(events);
+  if (frozen === null) {
     return { reason: `${path}: exam checker was never frozen` };
+  }
+  const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
+  if (
+    reading === undefined ||
+    reading.contract !== frozen.contract ||
+    reading.checks !== frozen.checks ||
+    !Array.isArray(reading.rows)
+  ) {
+    return { reason: `${path}: missing checker.read matching the frozen exam checker` };
   }
   const badInstruments = [
     ...unadmitted(events, undefined, "author"),
@@ -98,8 +115,14 @@ function inspectProof(
   }
   const aaSteps = controls.filter((one) => one.step).length;
   if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
-  const confirmed = reads.filter((one) => one.confirmed && one.after === "gain").length;
-  const efforts = seats.map((seat) => seat.effort[0] ?? "?").join("");
+  const overridden = new Set(
+    eventsOf(events, "harness.promoted").flatMap(({ event: { data } }) =>
+      isString(data.harness) && data.despite !== undefined ? [data.harness] : [],
+    ),
+  );
+  const confirmed = reads.filter(
+    (one) => one.confirmed && one.after === "gain" && !overridden.has(one.reference),
+  ).length;
   return {
     proof: {
       family,

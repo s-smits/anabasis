@@ -20,7 +20,7 @@ import { compareCodeUnits } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { isBinPath, isLibraryPath, nonblankLines, ownFiles } from "./files.ts";
-import { pathsUnder } from "./open.ts";
+import { pathsUnder } from "../meta/digest.ts";
 
 const HEAD_BYTES = 4096;
 const NUL = String.fromCodePoint(0);

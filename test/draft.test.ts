@@ -43,6 +43,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
+import { runAccept } from "../tools/eval/accept.ts";
 import {
   contractOf,
   draftReading,
@@ -1598,10 +1599,10 @@ describe.concurrent("campaign draft lifecycle", () => {
     await draftCommand(
       [...legacyArgs, "--session", "d-2", "--tries", "1"],
       putting(legacyDraft),
-      async (_r, target) => {
+      referee((target) => {
         legacySeen.push({ pass: target.pass, prior: target.priorFindings });
         return SOUND_AUDIT;
-      },
+      }),
     );
     expect(legacySeen[0]?.pass).toBe(3);
     expect(legacySeen[0]?.prior?.[0]).toContain("replay failed:");
@@ -1834,5 +1835,59 @@ describe.concurrent("campaign draft lifecycle", () => {
       [...campaign.packages()].map(([, task]) => task),
     );
     expect([history.groups, history.metrics.tasks, history.reviews]).toEqual([[], [], null]);
+  });
+
+  it("refuses freezing an interrupted standing draft after tool drift until re-audited", async () => {
+    const name = `${STEM}-interrupted-freeze-drift`;
+    const log = campaignLog(name);
+    const args = opened(name, false, REVIEWER);
+    const staged = stageExam(dirname(log), SOUND);
+    const toolPath = join(staged.bundle, TOOL_TREE_DIR, "bin", "staged-tool");
+    mkdirSync(dirname(toolPath), { recursive: true });
+    writeFileSync(toolPath, "#!/bin/sh\necho v1\n");
+    const digestV1 = draftInstrumentDigest(contractOf(readPack(staged.bundle).brief, SOUND.answerFormat), {
+      checks: staged.checks,
+      tools: join(staged.bundle, TOOL_TREE_DIR),
+    });
+    append(log, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      instrumentDigest: digestV1,
+      verdict: "sound",
+      findings: [],
+      summary: "sound on v1",
+      probeRows: [],
+    });
+    append(log, "exam.drafted", {
+      session: "d-1",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(SOUND)),
+    });
+    writeFileSync(toolPath, "#!/bin/sh\necho v2\n");
+    const camp = await openCampaign(packNamed({ name }));
+    await expect(runAccept(camp, { freeze: true, authored: true })).rejects.toThrow(
+      /audited exam instrument differs/u,
+    );
+    expect(frozenChecker(read(log))).toBeNull();
+
+    writeFileSync(toolPath, "#!/bin/sh\necho v1\n");
+    const campBeforeDrift = await openCampaign(packNamed({ name }));
+    writeFileSync(toolPath, "#!/bin/sh\necho v3-after-open\n");
+    await expect(runAccept(campBeforeDrift, { freeze: true, authored: true })).rejects.toThrow(
+      /audited exam instrument differs/u,
+    );
+    expect(frozenChecker(read(log))).toBeNull();
+    writeFileSync(toolPath, "#!/bin/sh\necho v2\n");
+
+    let reaudited = 0;
+    await draftCommand(
+      [...args, "--session", "d-2", "--tries", "1"],
+      putting(SOUND),
+      referee(() => {
+        reaudited += 1;
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(reaudited).toBe(1);
+    expect(frozenChecker(read(log))).not.toBeNull();
   });
 });

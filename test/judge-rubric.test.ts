@@ -16,6 +16,7 @@ import {
   TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { priceKey } from "../src/kernel/meter.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -93,6 +94,7 @@ describe("the unified rubric", () => {
 
   it("refuses a reserved id and more judged items than a contract holds", () => {
     expect(rubricFaults(unit([judge("holistic")]))).toHaveLength(1);
+    expect(rubricFaults(unit([judge("objective")]))).toHaveLength(1);
     expect(
       rubricFaults(unit(Array.from({ length: CRITERION.perContract + 1 }, (_, i) => judge(`j${String(i)}`)))),
     ).toEqual([`objective.items holds at most ${String(CRITERION.perContract)} judged items`]);
@@ -220,6 +222,8 @@ describe("referee.pair extract telemetry", () => {
     );
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
     expect(pair?.extracts).toEqual({ files: 3, empty: 1, faults: 1, truncated: 1 });
+    expect(pair?.effort).toBe("low");
+    expect(pair?.model).toBe(priceKey(faux.getModel()));
     expect(Number.isFinite(pair?.judge)).toBe(true);
   });
 

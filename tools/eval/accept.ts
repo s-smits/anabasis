@@ -3,18 +3,21 @@ import { unaudited } from "#src/campaign/scheduler.ts";
 import {
   authoredFaults,
   type Checker,
+  checkerDigest,
   doNothingFaults,
   frozenChecker,
   isAuthoredInstrument,
   JUDGE,
   readChecker,
 } from "#src/kernel/acceptance.ts";
-import { hasJudge } from "#src/kernel/contract.ts";
+import { contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { append, read } from "#src/kernel/log.ts";
-import { OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
+import { checkProgramVersion, OBJECTIVE, readBrief, verifierToolsDigest } from "#src/kernel/verify.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
+import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "../campaign/campaign.ts";
 import { packControls, toolOnPath } from "../campaign/exam.ts";
@@ -90,7 +93,7 @@ export async function runAccept(
     readonly jobs?: number;
   },
 ): Promise<number> {
-  const { tasks, log, checker, contract, bundle } = campaign;
+  const { tasks, log, contract, bundle } = campaign;
   const brief = readBrief(campaign.checks);
   const admitted = new Set(opts.admit);
   const judgedIds = new Set(
@@ -115,8 +118,15 @@ export async function runAccept(
   ) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
   }
+  const liveChecker = (): Checker => ({
+    contract: contractHash(contract),
+    checks: hashJsonValue(checkProgramVersion(campaign.checks)),
+    tools: verifierToolsDigest({ checks: campaign.checks, tools: join(bundle, ".toolchain") }),
+  });
+  const beforeChecker = liveChecker();
   const despite = opts.despite?.trim() ?? "";
-  const auditError = opts.freeze === true && despite === "" ? unaudited(events) : null;
+  const auditError =
+    opts.freeze === true && despite === "" ? unaudited(events, checkerDigest(beforeChecker)) : null;
   if (auditError !== null) {
     throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
   }
@@ -130,7 +140,15 @@ export async function runAccept(
     width: opts.jobs ?? Number(OPTIONS.jobs.default),
     probes: false,
   });
-  const { faults, frozen } = keepReading(log, checker, reading, {
+  const afterChecker = liveChecker();
+  if (
+    opts.freeze === true &&
+    despite === "" &&
+    checkerDigest(afterChecker) !== checkerDigest(beforeChecker)
+  ) {
+    throw new Error("--freeze refused: exam instrument changed during checker read");
+  }
+  const { faults, frozen } = keepReading(log, afterChecker, reading, {
     admitted,
     authored: opts.authored === true,
     judge: opts.judge === true,
@@ -161,7 +179,7 @@ export async function runAccept(
   }
   if (frozen) {
     console.log(
-      `frozen${faults.length > 0 ? ` despite ${plural(faults.length, "fault")}` : ""}: contract ${checker.contract}, check program ${checker.checks}`,
+      `frozen${faults.length > 0 ? ` despite ${plural(faults.length, "fault")}` : ""}: contract ${afterChecker.contract}, check program ${afterChecker.checks}`,
     );
     return 0;
   }

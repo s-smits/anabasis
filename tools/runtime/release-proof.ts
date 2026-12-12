@@ -1,10 +1,14 @@
 import { climbReportData } from "../../src/campaign/climb.ts";
 import { openingOf } from "../../src/campaign/opening.ts";
-import { frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
-import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
-import { lastReports } from "../../src/kernel/reports.ts";
+import { isQualifyingStep, unaudited } from "../../src/campaign/scheduler.ts";
+import { comparisonsOf } from "../../src/campaign/state.ts";
+import { checkerDigest, frozenChecker, isKnownInstrument, unadmitted } from "../../src/kernel/acceptance.ts";
+import { codeObjective, type Objective } from "../../src/kernel/contract.ts";
+import { eventsOf, isReferenceChange, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
+import { OBJECTIVE } from "../../src/kernel/verify.ts";
 import { sha256 } from "../../src/meta/digest.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
+import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString } from "../../src/meta/json-shape.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
 import { plural } from "../../src/meta/text.ts";
@@ -52,6 +56,17 @@ function releaseBarOf(tag: string): { readonly minConfirmed: number; readonly mi
   return patch === 0 ? { minConfirmed: 2, minDomains: 1 } : { minConfirmed: 1, minDomains: 1 };
 }
 
+const START_EFFORTS: Readonly<Record<string, string>> = {
+  "build.started": POLICY_EFFORTS[0],
+  "draft.started": POLICY_EFFORTS[1],
+  "exam.started": POLICY_EFFORTS[1],
+};
+const REFEREE_AUDIT_KINDS: ReadonlySet<string> = new Set([
+  "referee.draft",
+  "referee.finding",
+  "referee.pair",
+]);
+
 function seatPolicyFault(
   path: string,
   events: readonly LogEvent[],
@@ -82,15 +97,18 @@ function seatPolicyFault(
     return { reason: `${path}: seat efforts are ${seen}, expected policy ${POLICY_EFFORTS.join("/")}` };
   }
   for (const { kind, data } of events) {
-    if (kind === "draft.started" || kind === "exam.started" || kind === "build.started") {
-      const m = asString(data.model);
-      if (m !== null && m !== expectedModel) {
-        return { reason: `${path}: executed ${kind} on ${m}, expected policy ${expectedModel}` };
+    const expectedStartEffort = START_EFFORTS[kind];
+    if (expectedStartEffort !== undefined) {
+      const [m, e] = [asString(data.model), asString(data.effort)];
+      if (m !== expectedModel || e !== expectedStartEffort) {
+        return {
+          reason: `${path}: executed ${kind} on ${m ?? "?"}/${e ?? "?"}, expected policy ${expectedModel}/${expectedStartEffort}`,
+        };
       }
     } else if (kind === "condition.recorded") {
       const cond = asRecord(data.condition);
       const [m, e] = [asString(cond?.model), asString(cond?.effort)];
-      if ((m !== null && m !== expectedModel) || (e !== null && e !== POLICY_EFFORTS[3])) {
+      if (m !== expectedModel || e !== POLICY_EFFORTS[3]) {
         return {
           reason: `${path}: executed solve condition ${m ?? "?"}/${e ?? "?"}, expected ${expectedModel}/${POLICY_EFFORTS[3]}`,
         };
@@ -100,36 +118,118 @@ function seatPolicyFault(
       if (rev !== null && rev !== expectedModel) {
         return { reason: `${path}: comparison judge ran ${rev}, expected policy ${expectedModel}` };
       }
+    } else if (REFEREE_AUDIT_KINDS.has(kind)) {
+      if (kind === "referee.finding" && !isString(data.reader) && !isString(data.model)) continue;
+      const [m, e] = [asString(data.model), asString(data.effort)];
+      if (m !== expectedModel || e !== POLICY_EFFORTS[2]) {
+        return {
+          reason: `${path}: executed ${kind} on ${m ?? "?"}/${e ?? "?"}, expected policy ${expectedModel}/${POLICY_EFFORTS[2]}`,
+        };
+      }
     }
   }
   return { family, model: expectedModel };
 }
 
+function declaredRowIds(draft: ReturnType<typeof asRecord>): string[] {
+  if (draft === null) return [];
+  const checkIds = Array.isArray(draft.checks)
+    ? draft.checks.flatMap((check) => {
+        const id = asString(asRecord(check)?.id);
+        return id !== null && id !== "" ? [id] : [];
+      })
+    : [];
+  const rawObj = asRecord(draft.objective);
+  const obj = rawObj === null ? undefined : parseJsonAs<Objective>(rawObj);
+  const judgedIds = (Array.isArray(obj?.items) ? obj.items : []).flatMap((item) =>
+    item.kind === "judge" ? [item.id] : [],
+  );
+  return [...checkIds, ...(codeObjective(obj) === undefined ? [] : [OBJECTIVE.id]), ...judgedIds];
+}
+
 function checkerProofFault(path: string, events: readonly LogEvent[]): string | null {
-  const frozenEvent = eventsOf(events, "contract.frozen").at(-1)?.event.data;
+  const frozenEntry = eventsOf(events, "contract.frozen").at(-1);
+  const frozenEvent = frozenEntry?.event.data;
   const frozen = frozenChecker(events);
-  if (frozen === null || frozenEvent === undefined) {
+  if (frozen === null || frozenEntry === undefined || frozenEvent === undefined) {
     return `${path}: exam checker was never frozen`;
+  }
+  const frozenAt = frozenEntry.index;
+  if (frozen.tools === undefined) {
+    return `${path}: frozen exam checker lacks verifier tools identity`;
   }
   if ((isNumber(frozenEvent.faults) && frozenEvent.faults > 0) || isString(frozenEvent.despite)) {
     return `${path}: contract was frozen despite faults`;
   }
-  const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
+  const readEntry = eventsOf(events, "checker.read").at(-1);
+  const reading = readEntry?.event.data;
+  const rows = Array.isArray(reading?.rows) ? reading.rows : [];
+  const rowIds = rows.flatMap((row) => {
+    const r = asRecord(row);
+    const [id, instrument] = [asString(r?.id), asString(r?.instrument)];
+    return id !== null && id !== "" && instrument !== null && isKnownInstrument(instrument) ? [id] : [];
+  });
+  const rowIdSet = new Set(rowIds);
+  const validRows = rows.length > 0 && rowIds.length === rows.length && rowIdSet.size === rows.length;
   if (
+    readEntry === undefined ||
+    readEntry.index > frozenAt ||
     reading === undefined ||
     reading.contract !== frozen.contract ||
     reading.checks !== frozen.checks ||
-    asString(reading.tools) !== (frozen.tools ?? null) ||
-    !Array.isArray(reading.rows) ||
-    reading.rows.length === 0 ||
-    !reading.rows.every((row) => {
-      const r = asRecord(row);
-      return isString(r?.id) && isString(r?.instrument);
-    }) ||
+    asString(reading.tools) !== frozen.tools ||
+    !validRows ||
     !Array.isArray(reading.faults) ||
     reading.faults.length > 0
   ) {
     return `${path}: missing fault-free checker.read matching the frozen exam checker`;
+  }
+  const draftedEntry = eventsOf(events, "exam.drafted").at(-1);
+  const draftSession = asString(draftedEntry?.event.data.session);
+  if (draftedEntry === undefined || draftSession === null || draftedEntry.index >= frozenAt) {
+    return `${path}: missing drafted exam session before contract.frozen`;
+  }
+  const declared = declaredRowIds(asRecord(draftedEntry.event.data.draft));
+  if (declared.length === 0) {
+    return `${path}: drafted exam declared no checks`;
+  }
+  const missingRows = declared.filter((id) => !rowIdSet.has(id));
+  if (missingRows.length > 0) {
+    return `${path}: checker.read omitted declared row(s): ${missingRows.join(", ")}`;
+  }
+  const auditFault = unaudited(events, checkerDigest(frozen), true);
+  if (auditFault !== null) {
+    return `${path}: ${auditFault}`;
+  }
+  const sessionAudits = eventsOf(events, "referee.draft").filter(
+    ({ event: { data } }) => data.session === draftSession,
+  );
+  const auditEntry =
+    sessionAudits.length > 0
+      ? sessionAudits.at(-1)
+      : eventsOf(events, "referee.draft").findLast(({ index }) => index < draftedEntry.index);
+  if (auditEntry === undefined || auditEntry.index >= frozenAt) {
+    return `${path}: independent draft audit did not precede contract.frozen`;
+  }
+  const earlyExecution = eventsOf(events, [
+    "comparison.started",
+    "build.started",
+    "solve.started",
+    "exam.started",
+  ]).find(({ index }) => index < frozenAt);
+  if (earlyExecution !== undefined) {
+    return `${path}: ${earlyExecution.event.kind} preceded contract.frozen`;
+  }
+  for (const {
+    event: { data },
+  } of eventsOf(events, "condition.recorded")) {
+    const cond = asRecord(data.condition);
+    if (asString(cond?.contract) !== frozen.contract) {
+      return `${path}: solve condition contract differs from frozen exam contract`;
+    }
+    if (asString(cond?.verifierTools) !== frozen.tools) {
+      return `${path}: solve condition verifierTools differs from frozen exam tools`;
+    }
   }
   const badInstruments = [
     ...unadmitted(events, undefined, "author"),
@@ -174,21 +274,35 @@ function inspectProof(
   }
   const aaSteps = controls.filter((one) => one.step).length;
   if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
-  const latestReadings = new Map(
-    lastReports(events).map(({ session, data }) => [session, asString(data.reading)]),
-  );
+  const comparisonsBySession = new Map(comparisonsOf(events).map((comp) => [comp.id, comp]));
+  const refChanges = events
+    .map(({ kind }, index) => (isReferenceChange(kind) ? index : -1))
+    .filter((index) => index >= 0);
   const validPromotions = new Set(
-    eventsOf(events, "harness.promoted").flatMap(({ event: { data } }) => {
-      if (!isString(data.harness) || data.despite !== undefined) return [];
+    eventsOf(events, "harness.promoted").flatMap(({ index: promoAt, event: { data } }) => {
+      const [harness, from] = [asString(data.harness), asString(data.from)];
+      if (harness === null || from === null || data.despite !== undefined) return [];
+      const prevRefAt = refChanges.findLast((at) => at < promoAt) ?? -1;
       const rests = Array.isArray(data.rests) ? data.rests : [];
-      const supported =
-        rests.length > 0 &&
-        rests.every((r) => latestReadings.get(asString(asRecord(r)?.comparison) ?? "") === "step");
-      return supported ? [data.harness] : [];
+      const supported = rests.some((entry) => {
+        const comp = comparisonsBySession.get(asString(asRecord(entry)?.comparison) ?? "");
+        if (comp?.report == null || comp.reported >= promoAt) return false;
+        return isQualifyingStep(
+          {
+            at: comp.at,
+            fresh: comp.fresh,
+            old: comp.old,
+            reading: asString(comp.report.reading),
+            screened: comp.report.screened === true,
+          },
+          { after: prevRefAt, before: promoAt, fresh: harness, old: from },
+        );
+      });
+      return supported ? [promoAt] : [];
     }),
   );
   const confirmed = reads.filter(
-    (one) => one.confirmed && one.after === "gain" && validPromotions.has(one.reference),
+    (one) => one.confirmed && one.after === "gain" && validPromotions.has(one.promotedAt),
   ).length;
   return {
     proof: {
@@ -246,6 +360,11 @@ export function checkReleaseProofs(input: {
         lines: [
           `release proof gate cleared for ${input.tag} (${PROOF_FAMILIES.join(" + ")}, >= ${String(bar.minConfirmed)} confirmed/family):`,
           ...valid.map((one) => `  ${one.summary}`),
+          ...(bar.minConfirmed >= 2
+            ? [
+                "  operator check (AGENTS.md §11): verify a reported factor moved past inter-run spread before tagging a minor/major release",
+              ]
+            : []),
         ],
         reasons: [],
       };

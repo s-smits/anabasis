@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { exactPracticeSummary } from "../src/builder/store.ts";
 import { practiceDue } from "../src/campaign/scheduler.ts";
 import { scored } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
@@ -102,6 +103,7 @@ function builderView(log: readonly LogEvent[]) {
     frontier: pool.frontier.length,
     owed: practiceDue(log, 1000, 0.1)?.to ?? null,
     released: releaseOrder(log, held, held.length, "seed").map(([version]) => version),
+    exactPractice: exactPracticeSummary(log, OTHER, REFERENCE),
   };
 }
 

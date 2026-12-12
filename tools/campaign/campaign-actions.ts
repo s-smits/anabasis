@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
-import { harnessNow, seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
+import { exactPracticeSummary, harnessNow, seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
@@ -505,21 +505,16 @@ async function settleCompare(
       examNote = await startBackgroundExaminer(context, bench, signal);
     }
   }
-  const comparedDigest = asString(
-    eventsOf(events, "comparison.started").findLast(({ event }) => event.data.session === session)?.event.data
-      .fresh,
-  );
-  const exactPractice =
-    comparedDigest === null
-      ? null
-      : endedSolves(practiceRan(events)).filter(
-          ({ under, ending }) => under.harness === comparedDigest && ending?.outcome !== "non-result",
-        ).length;
+  const startedData = eventsOf(events, "comparison.started").findLast(
+    ({ event }) => event.data.session === session,
+  )?.event.data;
+  const comparedDigest = asString(startedData?.fresh);
+  const comparedRef = asString(startedData?.old);
   return [
-    ...(comparedDigest === null || exactPractice === null
+    ...(comparedDigest === null
       ? []
       : [
-          `Compared harness ${short(comparedDigest)} (${plural(exactPractice, "practice solve")} on these exact bytes).`,
+          `Compared harness ${short(comparedDigest)} (${exactPracticeSummary(events, comparedDigest, comparedRef)}).`,
         ]),
     ...(tallied ? [] : ["The comparison has no tally yet."]),
     ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`]),

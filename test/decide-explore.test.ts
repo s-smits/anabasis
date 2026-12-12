@@ -130,12 +130,16 @@ function compared(
 }
 
 const READ = event("checker.read", { contract: "c", checks: "k", faults: [] });
+const FROZEN = event("contract.frozen", { contract: "c", checks: "k" });
 
 function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan): LogEvent[][] {
   const id = `s${String(events.length)}`;
   switch (move.move) {
     case "accept":
-      return [[READ], [event("checker.read", { contract: "c", checks: "k", faults: ["check-a: authored"] })]];
+      return [
+        [READ, FROZEN],
+        [event("checker.read", { contract: "c", checks: "k", faults: ["check-a: authored"] })],
+      ];
 
     case "examine": {
       const fresh = Array.from({ length: 6 }, (_, at) => `${id}t${String(at)}`);
@@ -307,7 +311,7 @@ function explore(start: readonly LogEvent[], plan: Plan, depth: number): State[]
   return seen;
 }
 
-const OPENED = [READ, ...Array.from({ length: 8 }, (_, at) => `v${String(at)}`).flatMap(heldOut)];
+const OPENED = [READ, FROZEN, ...Array.from({ length: 8 }, (_, at) => `v${String(at)}`).flatMap(heldOut)];
 const built = (harness: string) =>
   event("build.finished", { session: `b-${harness}`, harness, changed: true, ended: "finished" });
 const firstReading = (reading: Reading) =>
@@ -504,6 +508,7 @@ describe("the decision table, searched", () => {
     const { setting } = cond("w-1", STARTER);
     const promoted: LogEvent[] = [
       READ,
+      FROZEN,
       ...tasks.flatMap(heldOut),
       event("build.finished", { session: "b-1", harness: "h1", changed: true, ended: "finished" }),
       event("comparison.started", { session: "g-1", old: STARTER, fresh: "h1", starter: STARTER, setting }),

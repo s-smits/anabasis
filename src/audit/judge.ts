@@ -4,7 +4,7 @@ import type { Contract } from "../kernel/contract.ts";
 import { DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
 import { answerImages, extract, type Extracted, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
-import { sumSpent } from "../kernel/meter.ts";
+import { priceKey, sumSpent } from "../kernel/meter.ts";
 import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
@@ -298,6 +298,8 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     solve: given.first,
     old: given.second,
     reader: id,
+    model: priceKey(reader.model),
+    effort: reader.effort,
     extracts: {
       files: first.extracts.files + second.extracts.files,
       empty: first.extracts.empty + second.extracts.empty,

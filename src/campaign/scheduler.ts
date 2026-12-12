@@ -5,7 +5,7 @@ import { headroomStatus, INTERRUPTED, poolOf, releaseOrder } from "../kernel/rep
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
-import { isNumber, isString } from "../meta/json-shape.ts";
+import { asString, isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, tasksByEpoch } from "./climb.ts";
@@ -18,6 +18,7 @@ const SHORT_OF_TASKS = ["no-held", "held-short"] as const;
 const WANTS_TASKS = "need more evaluation tasks before comparing";
 const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
 export const DEFECTS_AFTER_FREEZE = "draft audit found defects after freeze";
+export const INSTRUMENT_MISMATCH = "audited exam instrument differs from current staged instrument";
 const wantsTasks = ({ refused }: CampaignState): boolean => SHORT_OF_TASKS.some((code) => refused.has(code));
 
 type CampaignState = ReturnType<typeof campaignState>;
@@ -182,8 +183,9 @@ function stop({ events, plan }: CampaignState): Move | null {
 function exam(state: CampaignState): Move | null {
   const { events, plan, supply, refused } = state;
   if (plan.prompted && draftOf(events) === null) return bound(state) ?? drafting(events);
-  if (refused.has("unread")) {
-    const error = unaudited(events);
+  if (supply.frozen) return null;
+  if (refused.has("unread") || supply.faults === 0) {
+    const error = unaudited(events, plan.currentInstrument);
     if (error !== null) {
       if (nonRetryableProvider(error)) {
         return end(
@@ -203,15 +205,26 @@ function exam(state: CampaignState): Move | null {
       }
       return {
         move: "draft",
-        why: "re-auditing the frozen draft after a retryable reviewer error",
+        why:
+          error === INSTRUMENT_MISMATCH
+            ? "re-auditing the standing draft after exam instrument drift"
+            : "re-auditing the frozen draft after a retryable reviewer error",
       };
+    }
+    if (!refused.has("unread") && plan.attended === true) {
+      return end(
+        "exam",
+        "checker audit passed with no faults and the exam is not frozen: freeze it via tools/eval/accept.ts --freeze before spending on solves",
+      );
     }
     return {
       move: "accept",
-      why: "checker has not been audited yet: running all control answers and the empty answer before spending on solves",
+      why: refused.has("unread")
+        ? "checker has not been audited yet: running all control answers and the empty answer before spending on solves"
+        : "checker read passed without freezing: completing freeze before spending on solves",
     };
   }
-  if (supply.faults === null || supply.faults === 0 || supply.frozen) return null;
+  if (supply.faults === null) return null;
   const admittedBefore = events.findLast(({ kind }) => kind === "checker.read")?.data.admitted;
   const newlyAdmitted = plan.admits.filter(
     (id) => !(Array.isArray(admittedBefore) && admittedBefore.includes(id)),
@@ -226,16 +239,38 @@ function exam(state: CampaignState): Move | null {
   );
 }
 
-export function unaudited(events: readonly LogEvent[]): string | null {
+export function unaudited(
+  events: readonly LogEvent[],
+  currentInstrument?: string,
+  requireAudit = false,
+): string | null {
   const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
   const session = events[draftedAt]?.data.session;
-  if (!isString(session)) return null;
+  if (!isString(session)) return requireAudit ? "missing drafted exam session" : null;
   const isDraftAudit = ({ kind, data }: LogEvent) => kind === "referee.draft" && data.session === session;
-  const last = events.findLast(isDraftAudit)?.data;
+  const sessionAudits = events.filter(isDraftAudit);
+  const last = sessionAudits.at(-1)?.data;
   if (isString(last?.error)) return last.error;
+  if (last?.verdict === "skipped") return isString(last.summary) ? last.summary : "draft audit skipped";
   const after = events.slice(draftedAt + 1).findLast(isDraftAudit)?.data;
-  if (after?.verdict === "skipped") return isString(after.summary) ? after.summary : "draft audit skipped";
   if (after?.verdict === "defects") return DEFECTS_AFTER_FREEZE;
+  if (currentInstrument !== undefined) {
+    const qualifying =
+      sessionAudits.length > 0
+        ? last
+        : events.slice(0, draftedAt).findLast(({ kind }) => kind === "referee.draft")?.data;
+    if (qualifying === undefined) {
+      return requireAudit ? "the drafted exam has no independent audit" : null;
+    }
+    if (isString(qualifying.error)) return qualifying.error;
+    if (qualifying.verdict === "skipped") {
+      return isString(qualifying.summary) ? qualifying.summary : "draft audit skipped";
+    }
+    if (requireAudit && qualifying.verdict !== "sound") {
+      return "the drafted exam's last independent audit did not return sound";
+    }
+    if (qualifying.instrumentDigest !== currentInstrument) return INSTRUMENT_MISMATCH;
+  }
   return null;
 }
 
@@ -387,18 +422,48 @@ function unfinished({ all }: CampaignState): Move | null {
       };
 }
 
+export function isQualifyingStep(
+  report: {
+    readonly at: number;
+    readonly fresh: string | null;
+    readonly old: string | null;
+    readonly reading: string | null;
+    readonly screened: boolean;
+  },
+  scope: {
+    readonly after: number;
+    readonly before?: number;
+    readonly fresh: string;
+    readonly old: string;
+  },
+): boolean {
+  return (
+    report.at > scope.after &&
+    (scope.before === undefined || report.at < scope.before) &&
+    report.fresh === scope.fresh &&
+    report.old === scope.old &&
+    report.reading === "step" &&
+    !report.screened
+  );
+}
+
 function readStep({ events, reports, reference, starter }: CampaignState, harness: string): boolean {
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   return (
     harness !== reference &&
     harness !== starter &&
-    reports.some(
-      ({ at, fresh, old, report }) =>
-        at > promotedAt &&
-        fresh === harness &&
-        old === reference &&
-        report.reading === "step" &&
-        report.screened !== true,
+    reference !== null &&
+    reports.some(({ at, fresh, old, report }) =>
+      isQualifyingStep(
+        {
+          at,
+          fresh,
+          old,
+          reading: asString(report.reading),
+          screened: report.screened === true,
+        },
+        { after: promotedAt, fresh: harness, old: reference },
+      ),
     )
   );
 }

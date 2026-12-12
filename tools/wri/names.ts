@@ -144,7 +144,7 @@ function objectiveClusters(
 ) {
   const rule =
     standing?.objective ?? log.compared.map((c) => objectiveRuleIn(c.own)).find((r) => r !== undefined);
-  const ceilKey = rule?.scale === "unit" ? (objectiveCeiling(rule, undefined)?.toPrecision(6) ?? null) : null;
+  const ceil = rule?.scale === "unit" ? (objectiveCeiling(rule, undefined) ?? null) : null;
   const [gaming, ceiling] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
   for (const s of valid) {
     const c = log.verdicts.get(s.id)?.checker;
@@ -152,7 +152,7 @@ function objectiveClusters(
     if (obj === null || !Number.isFinite(obj)) {
       continue;
     }
-    const map = obj.toPrecision(6) === ceilKey ? ceiling : gaming;
+    const map = ceil !== null && Math.abs(obj - ceil) <= 1e-5 ? ceiling : gaming;
     const key = `${short(s.harness)}@${obj.toPrecision(6)}`;
     map.set(key, (map.get(key) ?? new Set()).add(s.version));
   }

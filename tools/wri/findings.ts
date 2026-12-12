@@ -50,7 +50,7 @@ const VETTING = "vetting.md";
 const REGISTER = join(REFERENCES, "standing-findings.md");
 const DATED = /^(\d{4}-\d{2}-\d{2})-/u;
 const FINDING = /lane\d+-[a-z]+\d+|\d+(?:\.\d+)?|primary/gu;
-const OUTCOMES = ["confirmed", "refuted", "not-observed", "pending"] as const;
+const OUTCOMES = ["confirmed", "refuted", "inconclusive", "not-observed", "pending"] as const;
 const OUTCOME_SYNONYMS = new Map<string, (typeof OUTCOMES)[number]>([
   ["held", "confirmed"],
   ["falsified", "refuted"],

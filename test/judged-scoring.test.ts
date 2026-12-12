@@ -80,20 +80,30 @@ describe("valid-only judged pairing", () => {
 });
 
 describe("judged points", () => {
-  const pair: Paired = {
+  const equalPartial: Paired = {
     task: "t-1",
+    fresh: [true, true, false],
+    old: [true, true, false],
+    objective: { direction: "higher", scale: "unit", fresh: [0.6, 0.5, null], old: [0.4, 0.4, null] },
+  };
+  const unequalValid: Paired = {
+    task: "t-1u",
     fresh: [true, true],
     old: [true, false],
     objective: { direction: "higher", scale: "unit", fresh: [0.6, 0.5], old: [0.4, null] },
   };
-  it("reads a pair as before without votes, and scales its judged gains to the valid pairs it stands for", () => {
-    const legacy = pointsOf(pair);
-    expect(pointsOf({ ...pair, judged: { weights: { code: 1, judge: 1 }, votes: [] } })).toEqual(legacy);
+  it("reads equal-validity pairs as before without votes, scales judged gains to valid pairs, and zeroes objective on unequal validity", () => {
+    const legacy = pointsOf(equalPartial);
+    expect(pointsOf({ ...equalPartial, judged: { weights: { code: 1, judge: 1 }, votes: [] } })).toEqual(
+      legacy,
+    );
     const votes = [{ fresh: 1, old: 0, judge: 1, holistic: 0.5 }];
-    const judged = pointsOf({ ...pair, judged: { weights: { code: 1, judge: 1 }, votes } });
-    expect(judged.validity).toBe(legacy.validity);
+    const judged = pointsOf({ ...equalPartial, judged: { weights: { code: 1, judge: 1 }, votes } });
+    expect(judged.validity).toBe(0);
     const gain = judgedGain({ code: 1, judge: 1 }, 0.1, votes[0] ?? vote(0, 0));
-    expect(judged.objective).toBeCloseTo(gain * 2 * (1000 / 4), 9);
+    expect(judged.objective).toBeCloseTo(gain * 4 * (1000 / 9), 9);
+    const unequal = pointsOf({ ...unequalValid, judged: { weights: { code: 1, judge: 1 }, votes } });
+    expect(unequal).toEqual({ validity: 500, objective: 0 });
   });
 
   it("floors both code and judged gains at GAP_FLOOR so micro-noise scores zero while real gains count", () => {

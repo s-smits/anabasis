@@ -12,6 +12,7 @@ import {
   passesIn,
   reported,
   REPORTED,
+  screenedReading,
   startOf,
   toLabel,
   UNSETTLED,
@@ -85,14 +86,14 @@ export function settleReading(
     labels,
     Object.fromEntries(passes),
   );
+  const screened = last.screened === true;
   const effective =
-    last.screened === true && fixed.screen !== undefined
-      ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) }
-      : fixed;
-  const found =
+    screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
+  const raw =
     report.scored === null
       ? restopped(report, failed.events, effective, failed.labels)
       : compared(failed.events, effective, failed.labels);
+  const found = { ...raw, reading: screenedReading(raw.reading, screened) };
   const settled: Report = {
     old: report.old,
     fresh: report.fresh,

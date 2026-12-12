@@ -6,7 +6,7 @@ import { comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
-import { activePromotionAt, lastReports, poolOf } from "../kernel/reports.ts";
+import { activePromotionAt, lastReports, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
 import { EXAMINE_BATCH } from "../kernel/size.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
@@ -156,7 +156,17 @@ function tried(verdict: VerifyResult): string {
   return `The checks could not run: ${verdict.reason}`;
 }
 
-function refusalOf(contract: Contract, task: TaskPackage, planted: ReadonlySet<string>): string | null {
+const SKIP_NON_FAMILY = (kind: EventKind) => kind !== "task.proposed" && kind !== "task.state";
+
+function refusalOf(
+  contract: Contract,
+  task: TaskPackage,
+  planted: ReadonlySet<string>,
+  releasedFamilies: ReadonlySet<string>,
+): string | null {
+  if (task.family !== "" && releasedFamilies.has(task.family)) {
+    return `family "${task.family}" was already released for practice; held-out tasks must use a new family`;
+  }
   if (carries([task.publicInput, task.hidden], planted)) return PLANTED;
   const packaged = checkPackage(contract, task);
   return packaged.outcome === "refused" ? packaged.reason : null;
@@ -168,8 +178,9 @@ async function admitDraft(desk: Desk, instance: Task, signal: AbortSignal): Prom
   const task = request.pack(instance);
   const version = taskVersion(task);
   const { taskId, family, publicInput, hidden } = instance;
+  const releasedFamilies = releasedFamiliesOf(read(log, SKIP_NON_FAMILY));
   append(log, "task.proposed", { version, taskId, session, task: { taskId, family, publicInput, hidden } });
-  const reason = refusalOf(request.contract, task, desk.planted);
+  const reason = refusalOf(request.contract, task, desk.planted, releasedFamilies);
   const { answer, files } = desk.answered.get(contentOf(instance)) ?? {};
   const outcome = reason === null ? { outcome: "passed" } : { outcome: "refused", reason };
   append(log, TASK_ADMISSION, { version, gate: 1, ...outcome });
@@ -424,9 +435,13 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         const events = read(log, CALL_KINDS);
         const content = contentOf(candidate);
         const instance = heldAs(desk.request, events, candidate) ?? candidate;
-        const packaged = checkPackage(contract, desk.request.pack(instance));
-        const admission =
-          packaged.outcome === "passed" ? "" : `The gate would refuse this instance: ${packaged.reason}\n`;
+        const refused = refusalOf(
+          contract,
+          desk.request.pack(instance),
+          new Set(),
+          releasedFamiliesOf(events),
+        );
+        const admission = refused === null ? "" : `The gate would refuse this instance: ${refused}\n`;
         if (context.abortSignal?.aborted === true) throw new Error("The session has ended.");
         const unformed = answerFormatFault(contract.answerFormat, answer);
         if (unformed !== null) {

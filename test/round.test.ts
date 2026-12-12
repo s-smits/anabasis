@@ -3,8 +3,10 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
+  compared as compareLog,
   fixedIn,
   judgingLeft,
+  NO_LABELS,
   overlapOf,
   passesIn,
   predicted,
@@ -1788,6 +1790,17 @@ describe("a judged comparison", () => {
     };
   };
   const pairs = (log: string) => read(log).filter(({ kind }) => kind === "referee.pair").length;
+  const splitPairs = (log: string) => {
+    const events = read(log);
+    const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness] as const));
+    let [cross, aa] = [0, 0];
+    for (const { kind, data } of events) {
+      if (kind !== "referee.pair" || !isString(data.solve) || !isString(data.old)) continue;
+      if (harnessOf.get(data.solve) === harnessOf.get(data.old)) aa += 1;
+      else cross += 1;
+    }
+    return { cross, aa };
+  };
 
   it("reads a step that the judge alone carries, holds its A/A at zero, and locks its terms", async () => {
     const all: Table = () => PASS;
@@ -1923,7 +1936,8 @@ describe("a judged comparison", () => {
       judge: { ...judging(allSep.log, sepReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
     });
     expect(sepReport.reading).toBe("step");
-    expect(pairs(allSep.log)).toBe(0);
+    expect(splitPairs(allSep.log)).toEqual({ cross: 0, aa: HELD.length });
+    expect(sepReport.noise?.judging).toBe("measured");
 
     const futile = await setup([], (version, side) => ({
       ending: PASS,
@@ -1939,7 +1953,13 @@ describe("a judged comparison", () => {
       },
     });
     expect(futileReport.reading).toBe(NO_STEP);
-    expect(pairs(futile.log)).toBe(0);
+    expect(splitPairs(futile.log)).toEqual({ cross: 0, aa: HELD.length });
+    expect(futileReport.noise?.judging).toBe("measured");
+    const stripped = read(futile.log).filter(
+      (ev) => ev.kind !== "referee.pair" && ev.kind !== "comparison.reported",
+    );
+    const fSpec = fixedIn(stripped, "g-tiebreak-futile");
+    expect(fSpec === null ? null : compareLog(stripped, fSpec, NO_LABELS).noise?.judging).toBe("omitted");
 
     const starter = await setup([], (version, side) => ({
       ending: PASS,
@@ -2028,7 +2048,7 @@ describe("a judged comparison", () => {
       },
     });
     expect(sfReport.reading).toBe(NO_STEP);
-    expect(pairs(signFutile.log)).toBe(0);
+    expect(splitPairs(signFutile.log)).toEqual({ cross: 0, aa: HELD.length });
 
     const bigStep = await setup([], (version, side) => ({
       ending: PASS,
@@ -2060,7 +2080,7 @@ describe("a judged comparison", () => {
       },
     };
     await checkpoint(pStart);
-    expect(pairs(partial.log)).toBe(0);
+    expect(splitPairs(partial.log)).toEqual({ cross: 0, aa: HELD.length });
     const task = HELD[2];
     const pEvents = read(partial.log).filter((e) => e.kind !== "comparison.reported");
     const pSolves = ranUnder(pEvents).filter(
@@ -2108,7 +2128,7 @@ describe("a judged comparison", () => {
       judge: { ...judging(screened.log, scReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
     });
     expect(scReport.reading).toBe(NO_STEP);
-    expect(pairs(screened.log)).toBe(0);
+    expect(splitPairs(screened.log)).toEqual({ cross: 0, aa: nine.length });
 
     const alreadyWon = await setup([], (version, side) => ({
       ending: PASS,
@@ -2127,6 +2147,6 @@ describe("a judged comparison", () => {
       },
     });
     expect(awReport.reading).toBe("step");
-    expect(pairs(alreadyWon.log)).toBe(0);
+    expect(splitPairs(alreadyWon.log)).toEqual({ cross: 0, aa: nine.length });
   });
 });

@@ -798,6 +798,38 @@ describe("a session that writes tasks", () => {
     expect(examined.held).toEqual([s.versionOf("x-1-003", 2)]);
   });
 
+  it("refuses tasks proposed into any family previously released for practice and warns in try_answer", async () => {
+    const s = seat("write", [
+      call("try_answer", {
+        family: "closed-fam",
+        public_input: { base: 2 },
+        hidden: { seed: 1 },
+        answer: GOOD,
+      }),
+      call(PROPOSE, {
+        tasks: [
+          { family: "closed-fam", public_input: { base: 2 }, hidden: { seed: 1 } },
+          { family: "fresh-fam", public_input: { base: 3 }, hidden: { seed: 1 } },
+        ],
+      }),
+      finish,
+      finish,
+    ]);
+    append(s.log, PROPOSED, {
+      version: "v-prac",
+      taskId: "t-prac",
+      task: { taskId: "t-prac", family: "closed-fam", publicInput: {}, hidden: null },
+    });
+    append(s.log, TASK_ADMISSION, { version: "v-prac", gate: 1, outcome: "passed" });
+    append(s.log, "task.state", { version: "v-prac", state: "released" });
+    append(s.log, "task.state", { version: "v-prac", state: "disputed" });
+    const examined = await examine({ ...s.request, verify });
+    expect(s.of(CALLED)[0]?.text).toContain('family "closed-fam" was already released for practice');
+    expect(s.of(CALLED)[1]?.text).toContain('refused: family "closed-fam" was already released for practice');
+    expect(examined.refused).toHaveLength(1);
+    expect(examined.held).toHaveLength(1);
+  });
+
   it("writes a draft of this session into tasks/ once the gate has read it", async () => {
     const s = seat("write", []);
     append(s.log, "exam.started", { session: s.request.id });

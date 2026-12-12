@@ -92,6 +92,7 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
     const data = reportAt.get(index);
     return data !== undefined &&
       data.fresh !== data.starter &&
+      data.reading !== "not-scored" &&
       Array.isArray(data.versions) &&
       data.versions.length > 0 &&
       (data.reading === "step" || headroomStatus(data) === "open")

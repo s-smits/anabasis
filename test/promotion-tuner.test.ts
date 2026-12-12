@@ -120,16 +120,16 @@ it("credits a won task to the measure that carried it, the bill where a tree bef
   };
   const rescued: Paired = {
     task: "rescued",
-    old: [false, true, true, true],
+    old: [true, true, true, true],
     fresh: [true, true, true, true],
-    objective: { direction: "lower", old: [null, 1000, 1000, 1000], fresh: [4000, 4000, 4000, 4000] },
+    objective: { direction: "lower", old: [1000, 1000, 1000, 1000], fresh: [1200, 1200, 1200, 1200] },
     used: {
       old: Array.from({ length: 4 }, () => ({ billed: 2 })),
       fresh: Array.from({ length: 4 }, () => ({ billed: 1 })),
     },
   };
   const { validity, objective, bill } = tree.points(rescued);
-  expect([validity + objective + bill, validity + objective, validity].map(Math.sign)).toEqual([1, -1, 1]);
+  expect([validity + objective + bill, validity + objective, validity].map(Math.sign)).toEqual([1, -1, 0]);
   expect(own.points(rescued).bill).toBe(0);
   const won: Paired[] = CHEAP.map(({ task }) => ({
     task,

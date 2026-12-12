@@ -179,7 +179,7 @@ const proposing = (count: number, from = 0): readonly [string, JsonObject] => [
   "propose_tasks",
   {
     tasks: Array.from({ length: count }, (_, n) => ({
-      family: "fixture",
+      family: `written-${String(n + from)}`,
       public_input: { base: 2, rehearsal_copy: { of: "ex-001", n: n + from } },
       hidden: null,
     })),

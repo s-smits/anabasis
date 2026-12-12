@@ -7,8 +7,10 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
+import { stopRule } from "../src/campaign/admission.ts";
 import { fixedIn } from "../src/campaign/comparison.ts";
-import { checkpoint, SCREEN_TASKS } from "../src/campaign/round.ts";
+import { checkpoint, frontierOverlap, scoredSet, SCREEN_TASKS } from "../src/campaign/round.ts";
+import { nextAction } from "../src/campaign/scheduler.ts";
 import { settleReading } from "../src/campaign/settle.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
@@ -649,6 +651,124 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       });
       const resumed = await runCase(resumeId, (v, d) => d === "old" || (v !== "t-1" && v !== "t-2"));
       expect(new Set(resumed.seen).size).toBe(tasks.length);
+
+      const counterDir = join(root, "screen-settle-counterexample");
+      mkdirSync(counterDir, { recursive: true });
+      const cLog = join(counterDir, "log.jsonl");
+      const cTasks = Array.from({ length: 12 }, (_, i) => `k-${String(i + 1)}`);
+      append(cLog, "campaign.opened", { starter: "old", patience: 6 });
+      append(cLog, "checker.read", { contract: "c", checks: "k", faults: [] });
+      for (const version of cTasks) {
+        append(cLog, "task.proposed", { version, taskId: version, family: `fam-${version}` });
+        append(cLog, "task.gate", { version, gate: 1, outcome: "passed" });
+      }
+      const cCond = (version: string, digest: string) =>
+        recordCondition(cLog, {
+          task: version,
+          harness: digest,
+          contract: "c1",
+          model: "m",
+          effort: "low",
+          prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+          runtime: {},
+          compaction: "off",
+          solverTools: "s1",
+          verifierTools: "v1",
+          sandbox: "sb",
+          limits: {
+            wallSeconds: 60,
+            turns: 4,
+            shellDefaultSeconds: 10,
+            shellMaxSeconds: 10,
+            concurrency: 2,
+          },
+          host: "h1",
+          side: "test",
+        });
+      let seq = 0;
+      const lossRejIds: string[] = [];
+      const counter = await checkpoint({
+        log: cLog,
+        id: "g-counter",
+        old: { dir: counterDir, digest: "old" },
+        fresh: { dir: counterDir, digest: "cand" },
+        starter: { dir: counterDir, digest: "old" },
+        tasks: cTasks,
+        solves: 2,
+        level: 0.02,
+        defects: 3,
+        concurrency: 2,
+        setting,
+        screen: SCREEN_TASKS,
+        objective: { direction: "higher", scale: "unit" },
+        solve: async (version, harness, comparison) => {
+          seq += 1;
+          const sid = `cs-${String(seq)}`;
+          const cid = cCond(version, harness.digest);
+          append(cLog, "solve.started", { solve: sid, condition: cid, task: version, comparison });
+          const isLossTask = version === "k-8";
+          const isLossFresh = isLossTask && harness.digest === "cand" && seq % 2 === 0;
+          if (isLossFresh) lossRejIds.push(sid);
+          const ending = isLossFresh
+            ? ({ outcome: "fail", kind: "rejected" } as const)
+            : ({ outcome: "pass" } as const);
+          const measure = isLossTask ? 0.5 : harness.digest === "cand" ? 0.51 : 0.5;
+          append(cLog, "verdict", {
+            solve: sid,
+            task: version,
+            answer: {},
+            ...(isLossFresh ? { kind: "fail", blocking: ["c1"] } : { kind: "pass", objective: measure }),
+          });
+          append(cLog, "solve.finished", { solve: sid, ending, turns: 1, billed: 0.01 });
+          return { solve: sid, ending };
+        },
+        auditor: async (sid, version) => {
+          append(cLog, "referee.finding", { solve: sid, task: version, ruling: "solver-fail" });
+          return { ruling: "solver-fail", check: null, rule: "R1", field: "$", reason: "bad", probes: [1] };
+        },
+      });
+      expect(counter.reading).toBe("no-step");
+      const beforeSettle = read(cLog);
+      expect(campaignOf(beforeSettle).steps.find((s) => s.step === "comparison")?.tasks).toBe(SCREEN_TASKS);
+      const nextDraw = scoredSet(beforeSettle, 4, "h").tasks;
+      expect(nextDraw.every((t) => cTasks.slice(SCREEN_TASKS).includes(t))).toBe(true);
+      const overlap = frontierOverlap(beforeSettle, 12, "h", "old");
+      expect(overlap?.overlap).toBe(SCREEN_TASKS);
+      const settledCounter = settleReading(
+        cLog,
+        "g-counter",
+        new Map(lossRejIds.map((id) => [id, "check-defect" as const])),
+        new Map(),
+      );
+      expect(settledCounter.reading).toBe("not-scored");
+      expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.02);
+      const afterSettle = read(cLog);
+      expect(stopRule(afterSettle).sinceStep).toBe(0);
+      append(cLog, "build.finished", {
+        session: "b-1",
+        harness: "cand",
+        changed: true,
+        ended: "finished",
+      });
+      const plan = {
+        patience: 6,
+        unprepared: false,
+        practice: null,
+        starter: "old",
+        wanted: {
+          target: 12,
+          solves: 2,
+          level: 0.02,
+          builds: false,
+          cap: { dollars: 100, reserve: 1 },
+        },
+        pastStop: null,
+        prompted: false,
+        admits: [],
+        left: null,
+        promotions: null,
+      };
+      expect(nextAction(read(cLog), plan).move).not.toBe("promote");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

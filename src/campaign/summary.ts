@@ -21,7 +21,7 @@ import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-s
 import { countBy } from "../meta/tally.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/auditor.ts";
-import { fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
+import { executedTasks, fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
 
 type PracticeStanding =
   | { readonly standing: "open"; readonly under: null }
@@ -294,12 +294,17 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   const fresh = asString(start.fresh) ?? "";
   const ran = ranUnder(events, solves);
   const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
+  const executed = Array.isArray(start.tasks)
+    ? executedTasks(start, last?.data).length
+    : last?.data.screened === true && isNumber(last.data.tasks)
+      ? last.data.tasks
+      : count(start.tasks);
   return {
     step: "comparison",
     id,
     old,
     fresh,
-    tasks: Array.isArray(start.tasks) ? start.tasks.length : count(start.tasks),
+    tasks: executed,
     solves: count(start.solves),
     level: count(start.level),
     cap: asNumber(dollars),

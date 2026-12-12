@@ -14,7 +14,15 @@ import {
   splitMirroredAA,
 } from "./compare.ts";
 import type { DecidingFactor, Paired } from "./compare.ts";
-import { failWrongPasses, OPENING, proposalsOf, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
+import {
+  failWrongPasses,
+  familiesOf,
+  OPENING,
+  proposalsOf,
+  writersOf,
+  wrongPasses,
+  wrongPassesIn,
+} from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { effectiveRulings, passed, ranUnder, rejected } from "./solves.ts";
 import { validityConsistency } from "./size.ts";
@@ -329,12 +337,31 @@ function addReportReading(
   }
 }
 
+export function releasedFamiliesOf(events: readonly LogEvent[]): Set<string> {
+  const families = familiesOf(events);
+  const released = new Set<string>();
+  for (const { event } of eventsOf(events, "task.state")) {
+    if (event.data.state !== "released" || !isString(event.data.version)) continue;
+    const family = families.get(event.data.version);
+    if (isString(family) && family !== "") released.add(family);
+  }
+  return released;
+}
+
 export function poolOf(events: readonly LogEvent[]) {
   const { records, awaitingReview, held } = taskRecords(events);
   const prior = new Set(beforePromotion(events).held);
   const awaitingReviewSet = new Set(awaitingReview);
+  const families = familiesOf(events);
+  const releasedFamilies = releasedFamiliesOf(events);
+  const inReleasedFamily = (task: string) => {
+    const family = families.get(task);
+    return isString(family) && releasedFamilies.has(family);
+  };
   return {
-    frontier: held.filter((task) => !prior.has(task) && !awaitingReviewSet.has(task)),
+    frontier: held.filter(
+      (task) => !prior.has(task) && !awaitingReviewSet.has(task) && !inReleasedFamily(task),
+    ),
     awaitingReview,
     feasible: new Set(records.flatMap(({ version, validAnswer }) => (validAnswer ? [version] : []))),
     bests: new Map(records.flatMap(({ version, best }) => (best === null ? [] : [[version, best] as const]))),
@@ -400,43 +427,29 @@ export function releaseOrder(
   const poolSet = new Set(pool);
   const failedLimit = Math.floor(failed.length / 2);
   const failedAlreadyReleased = failed.filter((version) => releasedSet.has(version)).length;
-  const releasedFirst = failed
-    .filter((version) => poolSet.has(version))
-    .slice(0, Math.max(0, failedLimit - failedAlreadyReleased));
   const failedSet = new Set(failed);
-  const takenSet = new Set(releasedFirst);
-  const rest = pool.filter((version) => !takenSet.has(version) && !failedSet.has(version));
+  const rest = pool.filter((version) => !failedSet.has(version));
   const familyByVersion = new Map(proposalsOf(events).map(({ version, family }) => [version, family]));
   const familyOf = (version: string) => familyByVersion.get(version) ?? version;
   const membersByFamily = Map.groupBy(pool, familyOf);
   const chosen: string[] = [];
-  if (membersByFamily.size <= 1) {
-    chosen.push(
-      ...releasedFirst.slice(0, count),
-      ...draw(rest, Math.min(rest.length, Math.max(0, count - releasedFirst.length)), seed),
-    );
-  } else {
-    let failedReleased = failedAlreadyReleased;
-    const seenFamilies = new Set<string>();
-    const candidates = [
-      ...failed.filter((version) => poolSet.has(version)),
-      ...draw(rest, rest.length, seed),
-    ];
-    for (const version of candidates) {
-      const family = familyOf(version);
-      if (seenFamilies.has(family)) continue;
-      seenFamilies.add(family);
-      const members = membersByFamily.get(family) ?? [];
-      const famFailed = members.filter((member) => failedSet.has(member)).length;
-      if (
-        chosen.length + members.length > count ||
-        (famFailed > 0 && failedReleased + famFailed > failedLimit)
-      ) {
-        continue;
-      }
-      chosen.push(...members);
-      failedReleased += famFailed;
+  let failedReleased = failedAlreadyReleased;
+  const seenFamilies = new Set<string>();
+  const candidates = [...failed.filter((version) => poolSet.has(version)), ...draw(rest, rest.length, seed)];
+  for (const version of candidates) {
+    const family = familyOf(version);
+    if (seenFamilies.has(family)) continue;
+    seenFamilies.add(family);
+    const members = membersByFamily.get(family) ?? [];
+    const famFailed = members.filter((member) => failedSet.has(member)).length;
+    if (
+      chosen.length + members.length > count ||
+      (famFailed > 0 && failedReleased + famFailed > failedLimit)
+    ) {
+      continue;
     }
+    chosen.push(...members);
+    failedReleased += famFailed;
   }
   return chosen.map((version) => [
     version,

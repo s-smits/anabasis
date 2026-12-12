@@ -346,7 +346,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const flags = [...seeded(name, TASKS), "--practice", "2", "--target", "8", "--patience", "1"];
     const strayed: string[] = [];
     const written = [41, 42, 43, 44, 45, 46, 47, 48, 49, 50].map((base) => ({
-      family: "fixture",
+      family: `written-${String(base)}`,
       public_input: { base },
       hidden: null,
     }));

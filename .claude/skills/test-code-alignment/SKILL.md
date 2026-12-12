@@ -17,6 +17,8 @@ Two deterministic depths, sharing one delete-first workflow:
 ```sh
 # Depth 1: deterministic function reachability (test <-> code alignment)
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> [paths...] [--config <file>] [--diff <base>] [--suites <file>]... [--suites-map] [--unentered] [--json] [--timeout s]
+bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --orphan-tests [--json]
+bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --reverse [--json] [--timeout s]
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --save-lcov <scratch>/mac.lcov
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> [--lcov <scratch>/mac.lcov]...
 
@@ -40,6 +42,14 @@ Always judge mutants via `mutate.ts run --only` (never hand-edit tokens or layer
 - **`inline-arrow`:** single-line arrow/function expression (or block whose statements all sit on the signature line) inside an imported file where `FNH > 0` and no single capture reached `FNH === FNF` (Bun emits only file-level `FNF`/`FNH`, not per-function `FNDA`, so single-line callables cannot be upgraded by merging two partial captures). Listed under `inlineArrows` in `--json` for deterministic inspection.
 
 For whole-tree cross-OS sweeps, collect `--save-lcov` on macOS and Linux and pass repeatable `--lcov` flags so Darwin-only (Seatbelt) and Linux-only (Bubblewrap) functions resolve cleanly by deterministic set union (`reach-config.json` lists only pure-Bun UI suites without Chromium or `ui:deps`, so `--save-lcov` runs cleanly on both OSes).
+
+## Reverse reach and pruning
+
+Use `--orphan-tests` for a static audit of configured suites plus every suite in `test/` and `packages/ui/test/`. The import and spawn graph follows test helpers. Production includes configured roots, core, UI, tools and skills, excluding test paths and modules flagged as unused or test-only by `treeFindings`. Exit 1 means a disconnected suite or a helper under `test/helpers/` with no path from a connected suite. Suites reaching only tools or skills appear under `tooling`. Other suites reaching only excluded or out-of-scope files appear under `outside`. Both are informational. Review `blocks` at the reported lines. The TypeScript scan follows local declarations and assignments from `test`, `it` and `describe` calls, including modifiers. Computed paths, framework hooks and code outside those roots can escape this scan.
+
+Use `--reverse` to add isolated Bun LCOV for each configured suite, bounded by `ANA_TEST_WORKERS`. Each row counts distinct production file and line pairs with positive hits and how many only that suite hit. Uniqueness is relative to the configured run. A scratch preload ensures an import-free suite still writes LCOV. Exit 2 means invalid options or a failed capture. Combined LCOV cannot attribute lines to suites.
+
+Review zero-production rows for subprocesses and other execution boundaries first. For zero-unique rows, name the invariant and a surviving test that catches the same failure before pruning. Verify relevant mutants with and without the candidate. Shared lines alone say nothing about assertion strength. Keep independent wall, property, boundary and regression checks.
 
 ## Scoping and running fleet sweeps
 

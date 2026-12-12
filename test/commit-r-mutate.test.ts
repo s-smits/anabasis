@@ -942,6 +942,86 @@ describe("deterministic function reachability (reach.ts)", () => {
     });
   });
 
+  it("separates disconnected blocks and helpers from tooling, spawned children and shared lines", () => {
+    const tree = join(root, "reverse");
+    const put = (path: string, source: string) => {
+      mkdirSync(join(tree, dirname(path)), { recursive: true });
+      writeFileSync(join(tree, path), source);
+    };
+    const prelude = 'import {test,it,describe,expect} from "bun:test";\n';
+    put("src/main.ts", 'import "./live.ts"; import "../tools/task.ts"; import "../tools/cli.ts";');
+    put("src/dead.ts", "export const lost = 42;");
+    put("src/live.ts", "export const value = 42;\n");
+    put("tools/task.ts", "export const answer = 42;\n");
+    put("tools/cli.ts", 'import { value } from "../src/live.ts"; console.log(value);\n');
+    put("test/helpers/shared.ts", 'export { value } from "../../src/live.ts";');
+    put("test/helpers/runner.ts", 'import "../../src/live.ts";');
+    put("test/helpers/unused.ts", 'import "./unused.ts";');
+    const shared = `${prelude}import {value as sharedValue} from "./helpers/shared.ts";\nconst run=()=>sharedValue;\nit("live",()=>expect(run()).toBe(42));\n`;
+    put(
+      "test/a.test.ts",
+      `${shared}import * as ns from "../src/live.ts";\nconst { value: destructured } = ns;\nlet assigned = 0; ({ value: assigned } = ns);\nlet value = 0; ({ value } = ns);\nit("destructured",()=>expect(destructured + assigned + value).toBe(126));\nit("dynamic",async()=>{const { value: dyn } = await import("../src/live.ts"); expect(dyn).toBe(42);});\nit("src/live.ts",()=>expect(1).toBe(1));\ndescribe.concurrent("empty",()=>\ntest.each([true])("local",v=>expect(v).toBe(true)));`,
+    );
+    put("test/b.test.ts", shared);
+    put(
+      "test/c.test.ts",
+      `${prelude}test("child",()=>expect(Bun.spawnSync([process.execPath,"helpers/runner.ts"],{cwd:import.meta.dir}).exitCode).toBe(0));`,
+    );
+    put(
+      "test/d.test.ts",
+      `${prelude}import {answer} from "../tools/task.ts"; test("tool",()=>expect(answer).toBe(42));`,
+    );
+    put(
+      "test/e.test.ts",
+      `${prelude}const cmd = [process.execPath, "../tools/cli.ts"]; test("cross-dir",()=>expect(Bun.spawnSync({cmd,cwd:import.meta.dir}).exitCode).toBe(0));`,
+    );
+    put(
+      "test/f.test.ts",
+      `${prelude}const makeRepo = () => { const _unused = { "src/live.ts": 1 }; return "."; }; const git = (dir: string) => Bun.spawnSync(["true", dir], { stdin: new TextEncoder().encode("src/live.ts test/helpers/unused.ts") }); test("unrelated-spawn",()=>{ expect(git(makeRepo()).exitCode).toBe(0); expect(Bun.spawnSync({cmd:["true"],env:{FILE:"src/live.ts"}}).exitCode).toBe(0); });`,
+    );
+    put(
+      "packages/ui/test/lost.test.ts",
+      `${prelude}import type {value} from "../../../src/live.ts"; import {lost} from "../../../src/dead.ts"; it("alone",()=>expect(lost).toBe(42));`,
+    );
+    const audit = runReach(tree, "--reverse", "--json");
+    expect(audit.exitCode).toBe(1);
+    expect(capturedJsonParse(audit.stdout.toString())).toEqual({
+      suites: 7,
+      disconnected: ["packages/ui/test/lost.test.ts", "test/f.test.ts"],
+      tooling: ["test/d.test.ts"],
+      outside: [],
+      helpers: ["test/helpers/unused.ts"],
+      blocks: [
+        "packages/ui/test/lost.test.ts:2",
+        "test/a.test.ts:11",
+        "test/a.test.ts:12",
+        "test/a.test.ts:13",
+      ],
+      coverage: ["a", "b", "c", "d", "e", "f"].map((name) => ({
+        suite: `test/${name}.test.ts`,
+        lines: Number(name === "a" || name === "b" || name === "d"),
+        unique: Number(name === "d"),
+      })),
+    });
+    expect(runReach(tree, "--reverse", "--lcov", "merged").exitCode).toBe(2);
+
+    const escapeTree = join(root, "reverse-escape");
+    const outsideDir = join(root, "reverse-outside");
+    mkdirSync(join(escapeTree, "src"), { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(escapeTree, "src/live.ts"), "export const x = 1;\n");
+    writeFileSync(join(outsideDir, "evil.test.ts"), 'throw new Error("should not execute");\n');
+    symlinkSync(outsideDir, join(escapeTree, "test"));
+    expect(runReach(escapeTree, "--orphan-tests").exitCode).toBe(2);
+    expect(runReach(escapeTree, "--reverse").exitCode).toBe(2);
+
+    const emptyTree = join(root, "reverse-empty");
+    mkdirSync(join(emptyTree, "src"), { recursive: true });
+    writeFileSync(join(emptyTree, "src/live.ts"), "export const x = 1;\n");
+    expect(runReach(emptyTree, "--reverse", "--json").exitCode).toBe(2);
+    expect(runReach(emptyTree, "--orphan-tests", "--json").exitCode).toBe(2);
+  });
+
   it("classifies function shapes, merges LCOV unions, scopes spawn-only, enforces answered-reach.tsv, and handles symlinks and CLI errors", () => {
     const tree = join(root, "reach-tree");
     const treeLink = join(root, "reach-tree-link");
@@ -1031,8 +1111,9 @@ describe("deterministic function reachability (reach.ts)", () => {
         "  b.val = 1;",
         "  expect(oneLineHit() + blockArrowHit([1]) + multiExprHit(1) + braceLineArrow(1) + b.hit() + b.val + WORKER_TAG + fastDouble(2)).toBe(30);",
         "  expect(runChild()).toBe(0);",
-        '  const cli = Bun.spawnSync([process.execPath, "-e", "console.log(0)"]);',
-        '  expect(["tools/cross-cli.ts", "tools/plug/index.ts", cli.exitCode]).toEqual(["tools/cross-cli.ts", "tools/plug/index.ts", 0]);',
+        '  const cross = Bun.spawnSync([process.execPath, "tools/cross-cli.ts"]);',
+        '  const plug = Bun.spawnSync([process.execPath, "tools/plug/index.ts"]);',
+        "  expect([cross.exitCode, plug.exitCode]).toEqual([0, 0]);",
         "});",
       ].join("\n")}\n`,
     );

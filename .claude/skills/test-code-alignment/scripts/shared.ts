@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
+import { spawnPathLiterals } from "./reverse.ts";
 
 interface Mutant {
   readonly id: string;
@@ -45,6 +46,8 @@ interface ParsedLiterals {
   readonly spawnLines: ReadonlySet<number>;
   readonly strings: readonly string[];
   readonly joinedPaths: readonly string[];
+  readonly spawnStrings: readonly string[];
+  readonly spawnJoined: readonly string[];
   readonly codeChunks: readonly string[];
 }
 export interface SpawnerGate {
@@ -222,7 +225,16 @@ function parseLiterals(file: string, source: string): ParsedLiterals {
     ts.forEachChild(node, visit);
   };
   visit(tree);
-  return { spawns, spawnLines, strings, joinedPaths, codeChunks };
+  const spawnLit = spawns ? spawnPathLiterals(tree, SPAWN_CALL_RE) : { strings: [], joinedPaths: [] };
+  return {
+    spawns,
+    spawnLines,
+    strings,
+    joinedPaths,
+    spawnStrings: spawnLit.strings,
+    spawnJoined: spawnLit.joinedPaths,
+    codeChunks,
+  };
 }
 
 const hasTail = (list: readonly string[], needle: string) =>
@@ -238,11 +250,17 @@ function hasEmbeddedPath(text: string, needle: string): boolean {
   return false;
 }
 
-function mentionsPath(parsed: ParsedLiterals, target: string): boolean {
-  const hit = (needle: string) => hasTail(parsed.strings, needle) || hasTail(parsed.joinedPaths, needle);
+function mentionsIn(strings: readonly string[], joinedPaths: readonly string[], target: string): boolean {
+  const hit = (needle: string) => hasTail(strings, needle) || hasTail(joinedPaths, needle);
   const dir = dirname(target);
-  return hit(target) || (dir !== "." && parsed.strings.includes(basename(target)) && hit(dir));
+  return hit(target) || (dir !== "." && strings.includes(basename(target)) && hit(dir));
 }
+
+const mentionsPath = (parsed: ParsedLiterals, target: string): boolean =>
+  mentionsIn(parsed.strings, parsed.joinedPaths, target);
+
+const mentionsSpawnPath = (parsed: ParsedLiterals, target: string): boolean =>
+  mentionsIn(parsed.spawnStrings, parsed.spawnJoined, target);
 
 function suiteSpawns(root: string, paths: readonly string[]): boolean {
   const seen = new Set(
@@ -347,7 +365,10 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
       direct: tests.filter((s) => imported.get(s)?.has(file) === true),
       spawned: tests.filter((s) => {
         const lit = parsed.get(s);
-        return lit?.spawns === true && mentionsPath(lit, file);
+        return (
+          lit?.spawns === true &&
+          (mentionsSpawnPath(lit, file) || mentionsSpawnPath(lit, relative(dirname(s), file)))
+        );
       }),
     }),
     orderedFor: (owner: string, extras: readonly string[] = []): string[] => {

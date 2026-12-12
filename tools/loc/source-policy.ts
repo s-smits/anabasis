@@ -1,6 +1,14 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "../../src/meta/filesystem.ts";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "../../src/meta/filesystem.ts";
 import { gitMaybe, gitOutput } from "../../src/meta/git.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "../../src/meta/path.ts";
+import { containsPath } from "../../src/meta/path-containment.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { importsOf } from "../runtime/gate.ts";
 import sourcePolicy from "./source-policy.json" with { type: "json" };
@@ -144,11 +152,15 @@ function walkFiles(
   base = ".",
   ignored: ReadonlySet<string> = new Set(),
   topRel: string | null = null,
+  realBase?: string,
 ): string[] {
   if (topRel !== null && isIgnoredPath(topRel, ignored)) return [];
   const dir = base === "." ? rel : join(base, rel);
+  const anchor = base === "." && isAbsolute(rel) ? dir : base;
+  const rootReal = realBase ?? (existsSync(anchor) ? realpathSync(anchor) : resolve(anchor));
   let entries: string[];
   try {
+    if (!containsPath(realpathSync(dir), rootReal)) return [];
     entries = readdirSync(dir);
   } catch {
     return [];
@@ -160,8 +172,18 @@ function walkFiles(
     if (childTopRel !== null && isIgnoredPath(childTopRel, ignored)) continue;
     const childRel = join(rel, name);
     const full = base === "." ? childRel : join(base, childRel);
-    if (!statSync(full).isDirectory()) files.push(childRel);
-    else if (!existsSync(join(full, ".git"))) files.push(...walkFiles(childRel, base, ignored, childTopRel));
+    try {
+      const link = lstatSync(full);
+      if (link.isSymbolicLink() && (!existsSync(full) || !containsPath(realpathSync(full), rootReal))) {
+        continue;
+      }
+      if (!statSync(full).isDirectory()) files.push(childRel);
+      else if (!existsSync(join(full, ".git"))) {
+        files.push(...walkFiles(childRel, base, ignored, childTopRel, rootReal));
+      }
+    } catch {
+      continue;
+    }
   }
   return files;
 }

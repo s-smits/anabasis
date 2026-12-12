@@ -15,6 +15,7 @@ import { draftOf } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
+import { verifierToolsDigest } from "#src/kernel/verify.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -92,6 +93,33 @@ function auditLimitFaults(unverified: readonly string[], instrumentReason: strin
       ];
 }
 
+async function replayPriorAudits(
+  prior: ReturnType<typeof persistedDraftDefects>["prior"],
+  seen: DraftSeen,
+  log: string,
+): Promise<{
+  readonly stillBroken: readonly string[];
+  readonly verifiedFixed: readonly string[];
+  readonly unverified: readonly string[];
+}> {
+  const verifiedFixed: string[] = [];
+  const unverified: string[] = [];
+  for (const [index, entry] of prior.entries()) {
+    const replay = await replayDraftProbes(entry, {
+      contract: seen.contract,
+      verify: seen.verify,
+      tasks: seen.tasks,
+      controls: seen.controls,
+      log,
+      superseded: supersededBy(prior.slice(index + 1)),
+    });
+    if (replay.stillBroken.length > 0) return { stillBroken: replay.stillBroken, verifiedFixed, unverified };
+    verifiedFixed.push(...replay.verifiedFixed);
+    unverified.push(...replay.unverified);
+  }
+  return { stillBroken: [], verifiedFixed, unverified };
+}
+
 function draftAuditGate(given: {
   readonly session: string;
   readonly prompt: string;
@@ -108,21 +136,8 @@ function draftAuditGate(given: {
       read(given.log, TRACE_KINDS),
       given.session,
     );
-    const verifiedFixed: string[] = [];
-    const unverified: string[] = [];
-    for (const [index, entry] of prior.entries()) {
-      const replay = await replayDraftProbes(entry, {
-        contract: seen.contract,
-        verify: seen.verify,
-        tasks: seen.tasks,
-        controls: seen.controls,
-        log: given.log,
-        superseded: supersededBy(prior.slice(index + 1)),
-      });
-      if (replay.stillBroken.length > 0) return { faults: replay.stillBroken, notes: [] };
-      verifiedFixed.push(...replay.verifiedFixed);
-      unverified.push(...replay.unverified);
-    }
+    const replayed = await replayPriorAudits(prior, seen, given.log);
+    if (replayed.stillBroken.length > 0) return { faults: replayed.stillBroken, notes: [] };
     if (given.auditor === null || given.reader === null) return { faults: [], notes: [] };
     const currentInstrument = draftInstrumentDigest(seen.contract, {
       checks: seen.checks,
@@ -134,7 +149,7 @@ function draftAuditGate(given: {
         : instrumentDigest !== currentInstrument
           ? "exam instrument (contract, checks, or verifier tools) changed after the last draft audit and has not been reviewed"
           : null;
-    const limitFaults = auditLimitFaults(unverified, instrumentReason);
+    const limitFaults = auditLimitFaults(replayed.unverified, instrumentReason);
     if (sessionAudits >= MAX_AUDITS || (audits >= MAX_AUDITS && limitFaults.length === 0)) {
       return { faults: limitFaults, notes: [] };
     }
@@ -150,8 +165,8 @@ function draftAuditGate(given: {
         tasks: seen.tasks,
         controls: seen.controls,
         notes: [...seen.reading.notes],
-        priorFindings: unverified,
-        verifiedFixed,
+        priorFindings: replayed.unverified,
+        verifiedFixed: replayed.verifiedFixed,
         ...keyIfDefined(
           "previous",
           lastAudited === null
@@ -161,6 +176,7 @@ function draftAuditGate(given: {
                 contract: lastAudited.contract,
                 tasks: lastAudited.tasks,
                 summary: lastSummary,
+                toolsDigest: lastAudited.checker.tools,
               },
         ),
         log: given.log,
@@ -182,7 +198,24 @@ function draftAuditGate(given: {
         notes: [],
       };
     }
-    if (review.verdict !== "defects") return { faults: [], notes: [] };
+    if (review.verdict !== "defects") {
+      const afterInstrument = draftInstrumentDigest(seen.contract, {
+        checks: seen.checks,
+        tools: join(seen.bundle, ".toolchain"),
+      });
+      if (
+        afterInstrument !== currentInstrument ||
+        (review.instrumentDigest !== undefined && review.instrumentDigest !== afterInstrument)
+      ) {
+        return {
+          faults: [
+            "exam instrument (contract, checks, or verifier tools) changed during draft audit and must be re-audited",
+          ],
+          notes: [],
+        };
+      }
+      return { faults: [], notes: [] };
+    }
     lastAudited = seen;
     const left = Math.max(0, MAX_AUDITS - (sessionAudits + 1));
     return {
@@ -202,6 +235,12 @@ function finishDraft(log: string, id: string, last: DraftSeen | undefined): void
   const error = stood ? unaudited(after) : null;
   if (isRetryableAuditError(error)) throw auditFailure(error);
   if (!stood || error !== null || last === undefined) return;
+  const currentTools = verifierToolsDigest({ checks: last.checks, tools: join(last.bundle, ".toolchain") });
+  if (last.checker.tools !== currentTools) {
+    throw new Error(
+      "verifier tools changed after draft audit before freezing; re-audit the revised exam before freezing",
+    );
+  }
   const unattended = openingOf(after)?.attended !== true;
   keepReading(log, last.checker, last.reading, {
     admitted: new Set(),

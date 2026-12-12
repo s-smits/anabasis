@@ -18,6 +18,7 @@ import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
@@ -57,8 +58,11 @@ interface Settings {
 }
 
 const ANSWERED_SHARE = 0.1;
-const PASS_VERDICT = /\n *[1-9]\d* pass\b/u;
-const FAIL_VERDICT = /\n *[1-9]\d* fail\b|\nBailed out after [1-9]\d* failures?/u;
+const CLONE_MARKER = ".ana-mutate-clone";
+const BUN_TAIL_BAIL =
+  /(?:^|\n)Ran \d+ tests? across \d+ files?\. [^\n]+\nBailed out after [1-9]\d* failures?$/u;
+const BUN_TAIL_COUNTS =
+  /(?:^|\n) *(\d+) pass\n(?: *\d+ (?:skip|todo)\n)* *(\d+) fail(?:\n *(\d+) errors?)?(?:\n *\d+ expect\(\) calls)?\nRan (\d+) tests? across \d+ files?\. [^\n]+$/u;
 const GIT_COMMIT = [
   "-c",
   "user.email=mutate@local",
@@ -114,9 +118,19 @@ function prepareClones(root: string, clonesPrefix: string, count: number): strin
   const hasGit = gitMaybe(root, "rev-parse", "--absolute-git-dir") !== null;
   const clones = Array.from({ length: count }, (_, i) => `${clonesPrefix}.clone-${String(i)}`);
   for (const [i, clone] of clones.entries()) {
+    if (existsSync(clone) && !existsSync(join(clone, CLONE_MARKER))) {
+      throw new Error(`refusing to remove existing non-clone path: ${clone}`);
+    }
     rmSync(clone, { recursive: true, force: true });
-    if (i === 0) copyTree(root, clone, ignored, hasGit);
-    else if (clones[0] !== undefined) cpSync(clones[0], clone, { recursive: true, verbatimSymlinks: true });
+    if (i === 0) {
+      copyTree(root, clone, ignored, hasGit);
+      writeFileSync(join(clone, CLONE_MARKER), "ana-mutate-clone\n");
+      if (existsSync(join(clone, ".git", "info"))) {
+        appendFileSync(join(clone, ".git", "info", "exclude"), `${CLONE_MARKER}\n`);
+      }
+    } else if (clones[0] !== undefined) {
+      cpSync(clones[0], clone, { recursive: true, verbatimSymlinks: true });
+    }
   }
   for (const rel of ["node_modules", join("packages", "ui", "node_modules")]) {
     const target = resolve(root, rel);
@@ -127,6 +141,22 @@ function prepareClones(root: string, clonesPrefix: string, count: number): strin
     }
   }
   return clones;
+}
+
+function parseBunVerdict(exitCode: number | null, stderr: string): boolean | null {
+  if (exitCode === null) return null;
+  const tail = stderr.replaceAll("\r\n", "\n").trimEnd();
+  if (exitCode !== 0 && BUN_TAIL_BAIL.test(tail)) return true;
+  const counts = BUN_TAIL_COUNTS.exec(tail);
+  if (counts === null) return null;
+  const [pass, fail, errors, ran] = [
+    Number(counts[1]),
+    Number(counts[2]),
+    Number(counts[3] ?? "0"),
+    Number(counts[4]),
+  ];
+  if (exitCode === 0) return pass > 0 && fail === 0 && errors === 0 && ran > 0 ? false : null;
+  return fail > 0 || errors > 0 ? true : null;
 }
 
 async function runBunTest(
@@ -147,10 +177,7 @@ async function runBunTest(
       ...paths.map(exact),
     ];
     const ran = await runCaptured(argv, { cwd, env: cleanLocalTestEnv(runTmp), timeout: seconds * 1000 });
-    if (ran.exitCode === null) return null;
-    const out = ran.stdout + ran.stderr;
-    if (ran.exitCode === 0) return PASS_VERDICT.test(out) && !FAIL_VERDICT.test(out) ? false : null;
-    return FAIL_VERDICT.test(out) ? true : null;
+    return parseBunVerdict(ran.exitCode, ran.stderr);
   } finally {
     rmSync(runTmp, { recursive: true, force: true });
   }
@@ -229,10 +256,7 @@ function suitePlanOf(
       (ctx.gates.get(norm)?.length ?? 0) === 0
         ? ctx.lcov.get(name)?.get(norm)
         : undefined;
-    if (
-      cov !== undefined &&
-      (cov.lines.get(mutant.line) === 0 || (mutant.fnOnly && cov.lines.size > 0 && !cov.anyHit))
-    ) {
+    if (cov?.lines.get(mutant.line) === 0) {
       killed[name] = false;
     } else {
       runnable.push([name, paths]);
@@ -354,6 +378,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         if (item === undefined) return;
         const { mutant, job } = item;
         const norm = normRel(root, mutant.file, realRoot);
+        if (norm.startsWith("..") || !containsPath(resolve(realRoot, norm), realRoot)) {
+          throw new Error(`mutant file escapes worktree: ${mutant.file}`);
+        }
         const original = originals.get(norm) ?? readFileSync(join(realRoot, norm), "utf8");
         originals.set(norm, original);
         const { killed, runnable } = suitePlanOf(job, norm, mutant, {
@@ -372,6 +399,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
           stopAtKill: settings.stopAtKill,
         }).baselined;
         const targetPath = join(clone, norm);
+        if (!existsSync(targetPath) || !containsPath(realpathSync(targetPath), realpathSync(clone))) {
+          throw new Error(`mutant target escapes clone: ${mutant.file}`);
+        }
         writeFileSync(targetPath, original.slice(0, mutant.start) + mutant.text + original.slice(mutant.end));
         let timedOut = false;
         try {
@@ -399,6 +429,11 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
 }
 
 function report(args: CommandArgs, results: readonly string[]): number {
+  for (const file of results) {
+    if (!existsSync(file)) return args.die(`results file does not exist: ${file}`);
+  }
+  const before = args.value("before");
+  if (before !== null && !existsSync(before)) return args.die(`--before file does not exist: ${before}`);
   const [old, rows, sources, ids] = [
     args.value("old"),
     results.flatMap(resultsOf),
@@ -440,7 +475,6 @@ function report(args: CommandArgs, results: readonly string[]): number {
   for (const r of stale) {
     console.error(`ledger row matches no line of its file: ${r.split("\t").slice(0, 3).join("  ")}`);
   }
-  const before = args.value("before");
   const found = before === null ? 0 : resultsOf(before).filter((r) => verdictOf(r) !== "killed").length;
   const answers = rows.filter((r) => classify(r) === "answered").length;
   const overAnswered = before !== null && answers > found * ANSWERED_SHARE;

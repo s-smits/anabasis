@@ -133,10 +133,10 @@ function status(run: Run, log: readonly LogEvent[], stand: Standing, open: boole
   const running = open ? stand.running : 0;
   if (running > 0) said.push(`${String(running)} running`);
   if (unfinished > running) said.push(`${String(unfinished - running)} unfinished`);
-  const promoted = count(log, PROMOTED);
-  if (promoted > 0) {
-    const confirmed = promotionsOf(log).filter(({ read }) => read?.confirmed === true).length;
-    said.push(`${String(promoted)} promoted, ${String(confirmed)} confirmed`);
+  const promoted = promotionsOf(log);
+  if (promoted.length > 0) {
+    const confirmed = promoted.filter(({ read }) => read?.confirmed === true).length;
+    said.push(`${String(promoted.length)} promoted, ${String(confirmed)} confirmed`);
   }
   const last = log.at(-1);
   return [

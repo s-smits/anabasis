@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { recordCondition } from "../src/kernel/condition.ts";
 import { append } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -287,6 +288,36 @@ describe("the grade rows", () => {
       if (rep !== null) append(emptyLog, "comparison.reported", rep);
       expect(tasksOf(emptyLog).out).not.toContain("  scored in g-1");
       expect(tasksOf(emptyLog, "--rows").out.trim()).toBe(`version\t${slug}\t${FRESH}`);
+      if (slug === "capped-nothing") {
+        expect(tasksOf(emptyLog).out).not.toContain("  executed, not scored in g-1");
+        const cid = recordCondition(emptyLog, {
+          contract: "c",
+          harness: FRESH,
+          task: vDisputed,
+          model: "m",
+          effort: "low",
+          prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+          runtime: {},
+          compaction: "off",
+          solverTools: "t",
+          verifierTools: "v",
+          sandbox: "sb",
+          limits: {
+            wallSeconds: 10,
+            turns: 1,
+            shellDefaultSeconds: 5,
+            shellMaxSeconds: 5,
+            concurrency: 1,
+          },
+          host: "h",
+          side: "test",
+        });
+        append(emptyLog, "solve.started", { solve: "s-partial", condition: cid, comparison: "g-1" });
+        const partialOut = tasksOf(emptyLog).out;
+        expect(partialOut).toContain("e-2  written by x-1  executed, not scored in g-1");
+        expect(partialOut).not.toContain("e-1  written by x-1  executed");
+        expect(partialOut).not.toContain("e-3  written by x-1  executed");
+      }
     }
   });
 });

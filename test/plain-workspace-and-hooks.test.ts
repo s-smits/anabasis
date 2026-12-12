@@ -930,6 +930,9 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       const crlfTool = join(binDir, "emit-crlf");
       writeFileSync(crlfTool, "#!/bin/sh\nprintf 'a\\r\\nb\\r\\n'\n");
       chmodSync(crlfTool, 0o755);
+      const bomTool = join(binDir, "emit-bom");
+      writeFileSync(bomTool, "#!/bin/sh\nprintf '\\357\\273\\277A\\r\\n'\n");
+      chmodSync(bomTool, 0o755);
       const longName = "a".repeat(129);
       const parityCases: readonly (readonly [
         string,
@@ -997,6 +1000,13 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           "pass",
           /^$/u,
         ],
+        [
+          "utf8-bom",
+          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-bom" }); return r.stdout === "A\\r\\n"; } };\n`,
+          `def _c(req, rt):\n    r = rt.tools.run({"toolId": "emit-bom"})\n    return r["stdout"] == "A\\r\\n"\nCHECKS = {"check-ok": _c}\n`,
+          "pass",
+          /^$/u,
+        ],
       ];
       for (const [slug, tsSrc, pySrc, wantKind, pattern] of parityCases) {
         for (const [lang, file, src] of [
@@ -1018,7 +1028,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
                     publicInputPaths: [],
                     artifactPaths: [],
                     hidden: "none",
-                    requiredToolIds: ["bad-launch", "emit-crlf"],
+                    requiredToolIds: ["bad-launch", "emit-crlf", "emit-bom"],
                     evidence: { kind: "authored" },
                   },
                 },

@@ -91,9 +91,9 @@ export function sharedPaths({ args }: Call): string[] {
 
 export const formatPValue = (p: number): string => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
 
-export function formatTestSummary(tested: JsonValue | undefined): string {
+export function formatTestSummary(tested: JsonValue | undefined, method: StepTest = "wilcoxon"): string {
   const record = asRecord(tested);
-  const step = tallyOf(tested);
+  const step = tallyOf(tested, method);
   if (record === null || step === null) {
     return "not scored";
   }
@@ -173,15 +173,15 @@ export function spentTo(log: Index, from: number, to: number): string {
   return `${hours.toFixed(1)} h and $${billedBetween(events, from, to).toFixed(0)}`;
 }
 
-function formatSupporting(log: Index, { session, last }: Compared): string {
+function formatSupporting(log: Index, { session, last, test }: Compared): string {
   const noise =
     asRecord(last.noise) === null
       ? ""
-      : `, against the reference's own ${untied(last.noise)} (${formatTestSummary(last.noise)})`;
+      : `, against the reference's own ${untied(last.noise)} (${formatTestSummary(last.noise, test)})`;
   const budgets = items(last.budgets).flatMap((b) => {
     const r = asRecord(b);
     const u = UNITS.find((each) => isNumber(r?.[each]));
-    return r === null || u === undefined ? [] : [`${u} ${String(count(r[u]))} ${formatTestSummary(r)}`];
+    return r === null || u === undefined ? [] : [`${u} ${String(count(r[u]))} ${formatTestSummary(r, test)}`];
   });
   const solves = log.solves.filter((s) => s.comparison === session && measured(s));
   const loads = solves.flatMap(({ load }) => (load === null ? [] : [load]));
@@ -190,7 +190,7 @@ function formatSupporting(log: Index, { session, last }: Compared): string {
     loads.length === 0
       ? ""
       : `; load median ${(median(loads) ?? 0).toFixed(1)}${cores === null ? "" : ` on ${String(cores)} cores`}`;
-  return `${session} ${formatTestSummary(last.scored)} at level ${String(count(last.level))}, untied ${untied(last.scored)}${noise}${budgets.length > 0 ? `; by budget ${budgets.join(", ")}` : ""}${load}`;
+  return `${session} ${formatTestSummary(last.scored, test)} at level ${String(count(last.level))}, untied ${untied(last.scored)}${noise}${budgets.length > 0 ? `; by budget ${budgets.join(", ")}` : ""}${load}`;
 }
 
 function restTriggers(
@@ -258,7 +258,7 @@ function afterTrigger(
       within(index) ? [text(event.data.version)] : [],
     ),
   );
-  const byAge = (last: JsonObject) => {
+  const byAge = (last: JsonObject, method: StepTest) => {
     const ages = ["frontier", "retained"].flatMap((part) => {
       const r = asRecord(last[part]);
       const [tasks, scores] = [items(r?.of), scoresIn(r)];
@@ -268,16 +268,16 @@ function afterTrigger(
     });
     const fmt = (newer: boolean) => {
       const s = ages.filter((a) => a.newer === newer).map(({ score }) => score);
-      const step = tallyOf({ unbilled: s });
+      const step = tallyOf({ unbilled: s }, method);
       return step === null || s.length === 0 ? "none" : `${formatTally(step)} p ${formatPValue(step.p)}`;
     };
     return `; for the reference on tasks first drawn after the promotion ${fmt(true)}, before it ${fmt(false)}`;
   };
-  const read = ({ session, last }: Compared) => {
+  const read = ({ session, last, test }: Compared) => {
     const old = validOf(asRecord(last.valid)?.old);
     return last.fresh === starter && last.old === promoted
-      ? `control ${session}: the promoted harness valid on ${formatValidityRate(old.share)} of its solves of ${plural(old.tasks, "task")}, ${formatTestSummary(last.scored)}${byAge(last)}`
-      : `${session} ${short(text(last.fresh))} against ${last.old === promoted ? "the promoted harness" : short(text(last.old))} ${formatTestSummary(last.scored)}, ${text(last.reading)}, valid ${formatValidityRate(validOf(asRecord(last.valid)?.fresh).share)} against ${formatValidityRate(old.share)}`;
+      ? `control ${session}: the promoted harness valid on ${formatValidityRate(old.share)} of its solves of ${plural(old.tasks, "task")}, ${formatTestSummary(last.scored, test)}${byAge(last, test)}`
+      : `${session} ${short(text(last.fresh))} against ${last.old === promoted ? "the promoted harness" : short(text(last.old))} ${formatTestSummary(last.scored, test)}, ${text(last.reading)}, valid ${formatValidityRate(validOf(asRecord(last.valid)?.fresh).share)} against ${formatValidityRate(old.share)}`;
   };
   const reported = new Set(log.of("comparison.reported").map((r) => text(r.session)));
   const running = eventsOf(log.events, "comparison.started").flatMap(({ index, event: { data: s } }) =>

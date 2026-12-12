@@ -5,7 +5,7 @@ import {
   type DraftAuditFinding,
   draftInstrumentDigest,
 } from "../src/audit/draft-audit.ts";
-import { taskContentDigest } from "../src/audit/probe.ts";
+import { inAuditWorkspace, taskContentDigest } from "../src/audit/probe.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import {
@@ -17,12 +17,12 @@ import {
 } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
-import { authoredFaults } from "../src/kernel/acceptance.ts";
+import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { countedSolves, examinerSessions, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
-import { HOST_TOOLS_FILE, pinnedEngines, readBrief } from "../src/kernel/verify.ts";
+import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
 import {
@@ -1449,6 +1449,114 @@ describe.concurrent("campaign draft lifecycle", () => {
       }),
     );
     expect([engReaudits, draftOf(read(engLog))]).toEqual([1, engDraft]);
+    const engFrozen = frozenChecker(read(engLog));
+    expect(engFrozen?.tools).toMatch(/^[0-9a-f]{64}$/u);
+    const engStaged = stagedExamOf(engLog);
+    expect(engStaged).not.toBeNull();
+    if (engFrozen !== null && engStaged !== null) {
+      const stagedBin = join(engStaged.bundle, TOOL_TREE_DIR, "bin", "eng-probe");
+      writeFileSync(
+        stagedBin,
+        '#!/bin/sh\n# post-freeze mutation\nread -r b a; [ "$a" = "$((b * 6))" ] && echo OK || echo BAD\n',
+      );
+      chmodSync(stagedBin, 0o755);
+      const driftedTools = verifierToolsDigest({
+        checks: engStaged.checks,
+        tools: join(engStaged.bundle, TOOL_TREE_DIR),
+      });
+      expect(
+        departure(read(engLog), {
+          contract: engFrozen.contract,
+          checks: engFrozen.checks,
+          tools: driftedTools,
+        }),
+      ).toContain("verifier tools");
+    }
+
+    if (engStaged !== null) {
+      const engContract = contractOf(readPack(engStaged.bundle).brief, engDraft.answerFormat);
+      const diffText = await inAuditWorkspace(
+        {
+          id: "tool-diff-check",
+          checks: engStaged.checks,
+          contract: engContract,
+          targets: [],
+          singleSlot: false,
+          previous: {
+            checks: engStaged.checks,
+            contract: engContract,
+            tasks: [],
+            summary: "ok",
+            toolsDigest: "a".repeat(64),
+          },
+          toolsDigest: "b".repeat(64),
+        },
+        async (ws) => readFileSync(join(ws.cwd, "case", "changes.diff"), "utf8"),
+      );
+      expect(diffText).toContain("Changed verifier tools or external pinned engines");
+    }
+
+    const toctouName = `${STEM}-audit-toctou-engine`;
+    const toctouLog = campaignLog(toctouName);
+    const toctouArgs = opened(toctouName, false, REVIEWER);
+    const toctouHome = join(dirname(toctouLog), "examiner-home");
+    mkdirSync(join(toctouHome, TOOL_TREE_DIR, "bin"), { recursive: true });
+    const toctouBin = join(toctouHome, TOOL_TREE_DIR, "bin", "eng-probe");
+    writeFileSync(toctouBin, '#!/bin/sh\nread -r b a; [ "$a" = "$((b * 6))" ] && echo OK || echo BAD\n');
+    chmodSync(toctouBin, 0o755);
+    await draftCommand(
+      [...toctouArgs, "--session", "d-1", "--tries", "1"],
+      puttingEngV2,
+      referee((target) => {
+        const bin = join(target.sandbox?.engines?.tools ?? "", "bin", "eng-probe");
+        writeFileSync(
+          bin,
+          '#!/bin/sh\n# mid-audit mutation\nread -r b a; [ "$a" = "$((b * 6))" ] && echo OK || echo BAD\n',
+        );
+        chmodSync(bin, 0o755);
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(draftOf(read(toctouLog))).toBeNull();
+    expect(callTexts(toctouLog)[0]).toContain("changed during draft audit");
+
+    const skipName = `${STEM}-audit-skipped-cap`;
+    const skipLog = campaignLog(skipName);
+    const skipArgs = opened(skipName, false, REVIEWER);
+    let skipCalls = 0;
+    const multiTry: Session<"draft"> = (request, sandbox) =>
+      examine(
+        {
+          ...request,
+          ...scriptedModel([
+            ["draft_exam", draftArgs(SOUND)],
+            ["draft_exam", draftArgs(SOUND)],
+            ["draft_exam", draftArgs(SOUND)],
+            ["draft_exam", draftArgs(SOUND)],
+            ["finish", { note: NOTE }],
+          ]),
+        },
+        sandbox,
+      );
+    await draftCommand(
+      [...skipArgs, "--session", "d-1", "--tries", "4"],
+      multiTry,
+      async (_reader, target) => {
+        skipCalls += 1;
+        append(target.log, "referee.draft", {
+          session: target.session,
+          pass: target.pass ?? skipCalls,
+          verdict: "skipped",
+          summary: "no verdict returned",
+          findings: [],
+          probes: [],
+        });
+        return { verdict: "skipped", summary: "no verdict returned", findings: [], probes: [] };
+      },
+    );
+    expect(skipCalls).toBe(3);
+    expect(draftOf(read(skipLog))).toBeNull();
+    expect(callTexts(skipLog).join("\n")).toContain("draft audit limit reached in this session");
 
     const unreplayName = `${STEM}-audit-restart-unverified`;
     const unreplayArgs = opened(unreplayName, false, REVIEWER);

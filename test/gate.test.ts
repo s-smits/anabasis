@@ -10,6 +10,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
+import { asRecord, isString } from "../src/meta/json-shape.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
@@ -17,6 +19,7 @@ import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
+import { type Condition, conditionId, settingId } from "../src/kernel/condition.ts";
 import { append, type LogEvent } from "../src/kernel/log.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
@@ -585,6 +588,9 @@ describe("dual-family release proof gate", () => {
     dir: string,
     opts: {
       readonly family: "claude" | "openai-codex";
+      readonly modelOverride?: string;
+      readonly execSeatModel?: string;
+      readonly execJudgeModel?: string;
       readonly commit?: string;
       readonly dirty?: boolean;
       readonly seeded?: boolean;
@@ -598,7 +604,12 @@ describe("dual-family release proof gate", () => {
       readonly unfrozen?: boolean;
       readonly missingCheckerRead?: boolean;
       readonly mismatchedCheckerRead?: boolean;
+      readonly mismatchedCheckerTools?: boolean;
+      readonly emptyCheckerRows?: boolean;
+      readonly checkerFaults?: boolean;
+      readonly frozenFaults?: boolean;
       readonly despiteOverride?: boolean;
+      readonly overturnedRests?: boolean;
       readonly efforts?: readonly [string, string, string, string];
       readonly reverted?: boolean;
       readonly unadmittedCheck?: boolean;
@@ -607,7 +618,9 @@ describe("dual-family release proof gate", () => {
   ): string {
     mkdirSync(dir, { recursive: true });
     const log = join(dir, "log.jsonl");
-    const model = opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol";
+    const model =
+      opts.modelOverride ??
+      (opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol");
     const eff = opts.efforts ?? ["high", "high", "medium", "medium"];
     const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
     append(log, "campaign.opened", {
@@ -620,24 +633,69 @@ describe("dual-family release proof gate", () => {
       },
       solver: { model, effort: eff[3] ?? "medium" },
     });
+    if (opts.execSeatModel !== undefined) {
+      append(log, "build.started", { session: "b-1", model: opts.execSeatModel });
+    }
     if (opts.unfrozen !== true) {
       if (opts.missingCheckerRead !== true) {
         append(log, "checker.read", {
           contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
           checks: "k-hash",
-          faults: [],
-          rows: [
-            ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
-            ...(opts.unadmittedJudge === true ? [{ id: "j1", instrument: "judge" }] : []),
-          ],
+          tools: opts.mismatchedCheckerTools === true ? "other-t" : "t-hash",
+          faults: opts.checkerFaults === true ? ["bad check"] : [],
+          rows:
+            opts.emptyCheckerRows === true
+              ? []
+              : [
+                  { id: "c0", instrument: "pack" },
+                  ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
+                  ...(opts.unadmittedJudge === true ? [{ id: "j1", instrument: "judge" }] : []),
+                ],
           admitted: [],
           admittedJudge: [],
         });
       }
-      append(log, "contract.frozen", { contract: "c-hash", checks: "k-hash" });
+      append(log, "contract.frozen", {
+        contract: "c-hash",
+        checks: "k-hash",
+        tools: "t-hash",
+        ...(opts.frozenFaults === true ? { faults: 1 } : {}),
+      });
     }
     const poweredAA = { differences: [1000, -1000, 1000, -1000, 1000, -1000] };
-    const pushEvent = (e: LogEvent) => append(log, e.kind, e.data);
+    const idMap = new Map<string, string>();
+    let latestSetting: string | null = null;
+    const pushEvent = (e: LogEvent) => {
+      if (e.kind === "condition.recorded") {
+        const cond = asRecord(e.data.condition);
+        if (cond !== null && isString(e.data.id)) {
+          const nextCond = {
+            ...cond,
+            model,
+            effort: eff[3] ?? "medium",
+            prices: { [model]: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+          };
+          const typed = parseJsonAs<Condition>(nextCond);
+          const nextId = conditionId(typed);
+          latestSetting = settingId(typed);
+          idMap.set(e.data.id, nextId);
+          append(log, e.kind, { ...e.data, id: nextId, condition: nextCond });
+          return;
+        }
+      }
+      if ((e.kind === "solve.started" || e.kind === "solve.finished") && isString(e.data.condition)) {
+        const mapped = idMap.get(e.data.condition);
+        if (mapped !== undefined) {
+          append(log, e.kind, { ...e.data, condition: mapped });
+          return;
+        }
+      }
+      if (e.kind === "comparison.reported" && latestSetting !== null && isString(e.data.setting)) {
+        append(log, e.kind, { ...e.data, setting: latestSetting });
+        return;
+      }
+      append(log, e.kind, e.data);
+    };
     let prev = STARTER;
     for (let p = 1; p <= (opts.confirmed ?? 1); p += 1) {
       const next = String(p + 1).repeat(64);
@@ -652,7 +710,13 @@ describe("dual-family release proof gate", () => {
       pushEvent({
         at: AT,
         kind: "comparison.started",
-        data: { session: `g-${String(p)}a`, old: prev, fresh: next, starter: STARTER },
+        data: {
+          session: `g-${String(p)}a`,
+          old: prev,
+          fresh: next,
+          starter: STARTER,
+          ...(opts.execJudgeModel === undefined ? {} : { judge: { reviewer: opts.execJudgeModel } }),
+        },
       });
       for (const e of promo.events) pushEvent(e);
       pushEvent({
@@ -675,13 +739,30 @@ describe("dual-family release proof gate", () => {
           ...promo.terms,
         },
       });
+      if (opts.overturnedRests === true) {
+        pushEvent({
+          at: AT,
+          kind: "comparison.reported",
+          data: {
+            session: `g-${String(p)}a`,
+            old: prev,
+            fresh: next,
+            starter: STARTER,
+            reading: "no-step",
+            level: 0.02,
+            noise: poweredAA,
+            scored: {},
+            ...promo.terms,
+          },
+        });
+      }
       pushEvent({
         at: AT,
         kind: "harness.promoted",
         data: {
           harness: next,
           from: prev,
-          rests: [],
+          rests: [{ comparison: `g-${String(p)}a` }],
           ...(opts.despiteOverride === true ? { despite: "operator override" } : {}),
         },
       });
@@ -798,13 +879,19 @@ describe("dual-family release proof gate", () => {
         family: "claude",
         confirmed: 6,
         project: "buffer-run-a",
-        domain: "buffer prompt variant A",
+        domain: "buffer",
       });
       const claudeSixB = writeProofRun(join(root, "claude-six-b"), {
         family: "claude",
         confirmed: 6,
-        project: "buffer-run-b",
-        domain: "buffer prompt variant B",
+        project: "totally-different-project-name",
+        domain: "buffer",
+      });
+      const claudeSixTruss = writeProofRun(join(root, "claude-six-truss"), {
+        family: "claude",
+        confirmed: 6,
+        project: "truss-run-a",
+        domain: "truss",
       });
       const codexSixA = writeProofRun(join(root, "codex-six-a"), {
         family: "openai-codex",
@@ -829,12 +916,35 @@ describe("dual-family release proof gate", () => {
         ok: false,
         reasons: [expect.stringContaining("claude proofs cover 1 domain; v1.0.0 requires >= 2")],
       });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeSixA, claudeSixTruss, codexSixA, codexSixB],
+          waive: null,
+        }).ok,
+      ).toBe(true);
 
       const hostile: readonly [string, Parameters<typeof writeProofRun>[1], RegExp][] = [
         ["seeded", { family: "claude", seeded: true }, /seeded run/u],
         ["dirty", { family: "claude", dirty: true }, /uncommitted changes/u],
         ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/u],
         ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/u],
+        [
+          "wrong-model",
+          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.2-astra" },
+          /does not match policy/u,
+        ],
+        [
+          "exec-seat",
+          { family: "claude", execSeatModel: "claude/claude-sonnet-4-5" },
+          /executed build\.started on/u,
+        ],
+        [
+          "exec-judge",
+          { family: "claude", execJudgeModel: "claude/claude-sonnet-4-5" },
+          /comparison judge ran/u,
+        ],
         ["aa", { family: "claude", aaFalse: true }, /A\/A false step/u],
         ["no-aa", { family: "claude", noPoweredAA: true }, /no powered A\/A control/u],
         ["unfrozen", { family: "claude", unfrozen: true }, /never frozen/u],
@@ -842,13 +952,31 @@ describe("dual-family release proof gate", () => {
         ["reverted", { family: "claude", reverted: true }, /revert/u],
         ["unadmitted", { family: "claude", unadmittedCheck: true }, /unadmitted instrument/u],
         ["unadmitted-judge", { family: "claude", unadmittedJudge: true }, /unadmitted instrument/u],
-        ["missing-read", { family: "claude", missingCheckerRead: true }, /missing checker\.read/u],
-        ["mismatch-read", { family: "claude", mismatchedCheckerRead: true }, /missing checker\.read/u],
+        ["missing-read", { family: "claude", missingCheckerRead: true }, /missing fault-free checker\.read/u],
+        [
+          "mismatch-read",
+          { family: "claude", mismatchedCheckerRead: true },
+          /missing fault-free checker\.read/u,
+        ],
+        [
+          "mismatch-tools",
+          { family: "claude", mismatchedCheckerTools: true },
+          /missing fault-free checker\.read/u,
+        ],
+        ["empty-rows", { family: "claude", emptyCheckerRows: true }, /missing fault-free checker\.read/u],
+        ["checker-faults", { family: "claude", checkerFaults: true }, /missing fault-free checker\.read/u],
+        ["frozen-faults", { family: "claude", frozenFaults: true }, /frozen despite faults/u],
         ["despite", { family: "claude", despiteOverride: true }, /0\/1 confirmed/u],
+        ["overturned", { family: "claude", overturnedRests: true }, /0\/1 confirmed/u],
         [
           "wrong-effort",
           { family: "claude", efforts: ["xhigh", "xhigh", "high", "high"] },
-          /seat efforts are xxhh, expected policy hhmm/u,
+          /seat efforts are xhigh\/xhigh\/high\/high, expected policy high\/high\/medium\/medium/u,
+        ],
+        [
+          "bogus-effort",
+          { family: "claude", efforts: ["huge", "high", "medium", "medium"] },
+          /seat efforts are huge\/high\/medium\/medium, expected policy high\/high\/medium\/medium/u,
         ],
       ];
       for (const [name, opts, pattern] of hostile) {

@@ -78,7 +78,11 @@ function resolveSeat(input: {
   const prefersBuilder = sessionFilter === null && (command[0] ?? "").endsWith(BUILDER);
   let started = (prefersBuilder ? findStarted(stretch, "build.started") : undefined) ?? findStarted(stretch);
   if (started === undefined && sessionFilter !== null) {
-    if (!tracesIn(stretch).some(({ id }) => id === sessionFilter)) {
+    const owned = comparisonScope(events, sessionFilter);
+    const hasActivity =
+      tracesIn(stretch).some(({ id }) => owned.has(id)) ||
+      stretch.some(({ data }) => data.session === sessionFilter || data.comparison === sessionFilter);
+    if (!hasActivity) {
       throw new Error(`session ${sessionFilter} has no events after event ${String(from)}`);
     }
     started = findStarted(events);
@@ -87,6 +91,12 @@ function resolveSeat(input: {
   const session = asString(started?.data.session) ?? sessionFilter;
   const flags = seatFlagsOf(command);
   const openingSeats = openingOf(events)?.seats;
+  const turnModel =
+    sessionFilter === null
+      ? null
+      : (tracesIn(events).findLast(
+          (item): item is Turn => item.part === "turn" && item.id === sessionFilter && item.model !== null,
+        )?.model ?? null);
   const inferred =
     asString(started?.data.model) ??
     (seat === "draft" || seat === "exam"
@@ -95,10 +105,12 @@ function resolveSeat(input: {
         ? (flags.builder ?? openingSeats?.builder?.model ?? null)
         : seat === "comparison"
           ? (flags.reviewer ?? openingSeats?.reviewer?.model ?? null)
-          : (Object.values(flags).find(isString) ??
-            openingSeats?.builder?.model ??
-            openingSeats?.examiner?.model ??
-            null));
+          : sessionFilter !== null
+            ? turnModel
+            : (Object.values(flags).find(isString) ??
+              openingSeats?.builder?.model ??
+              openingSeats?.examiner?.model ??
+              null));
   const model = modelOverride !== null ? normalizeModel(modelOverride) : inferred;
   const effort = EFFORTS.find((level) => level === (effortOverride ?? "medium"));
   if (effort === undefined)
@@ -144,7 +156,7 @@ function tracePacketOf(req: {
         `--- ${turn.id} T${turn.turn === null ? "?" : String(turn.turn)} assistant text ---\n${boundText(turn.text.trim(), TURN_TEXT_BYTES).shown}`,
     );
   const reading = [
-    ...(scope === null || !isString(scope) ? summaryLines : []),
+    ...(scope === null ? summaryLines : []),
     ...(scope === null || isString(scope) ? artifactSummary(events, from, scope) : []),
   ];
   const traceBlock = [

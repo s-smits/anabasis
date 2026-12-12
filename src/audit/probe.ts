@@ -89,6 +89,7 @@ interface PriorDraftSnapshot {
   readonly contract: Contract;
   readonly tasks: readonly Task[];
   readonly summary: string | null;
+  readonly toolsDigest?: string | undefined;
 }
 
 interface AuditWorkspace {
@@ -243,7 +244,12 @@ function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue 
 
 function renderDraftDiff(
   prev: PriorDraftSnapshot,
-  curr: { readonly checks: string; readonly contract: Contract; readonly tasks: readonly Task[] },
+  curr: {
+    readonly checks: string;
+    readonly contract: Contract;
+    readonly tasks: readonly Task[];
+    readonly toolsDigest?: string | undefined;
+  },
 ): string {
   const readText = (dir: string, rel: string) =>
     existsSync(join(dir, rel)) ? readFileSync(join(dir, rel), "utf8") : "";
@@ -269,8 +275,20 @@ function renderDraftDiff(
     .filter((t) => prevDigests.get(t.taskId) !== taskContentDigest(t))
     .map((t) => t.taskId);
   if (changed.length > 0) patches.push(`Changed example tasks: ${changed.join(", ")}\n`);
+  if (
+    prev.toolsDigest !== undefined &&
+    curr.toolsDigest !== undefined &&
+    prev.toolsDigest !== curr.toolsDigest
+  ) {
+    patches.push(
+      "Changed verifier tools or external pinned engines (inspect staged .toolchain/ and declared tools)\n",
+    );
+  }
   const header = prev.summary === null ? "" : `Prior audit summary: ${prev.summary}\n\n`;
-  const body = patches.length === 0 ? "(no check, contract, or example task changes)\n" : patches.join("\n");
+  const body =
+    patches.length === 0
+      ? "(no check, contract, verifier tool, or example task changes)\n"
+      : patches.join("\n");
   const full = `${header}${body}`;
   return full.length > DIFF_MAX_CHARS ? `${full.slice(0, DIFF_MAX_CHARS)}\n... (truncated)\n` : full;
 }
@@ -283,9 +301,10 @@ function stageTargets(
     readonly targets: readonly AuditCaseTarget[];
     readonly singleSlot: boolean;
     readonly previous?: PriorDraftSnapshot | undefined;
+    readonly toolsDigest?: string | undefined;
   },
 ): void {
-  const { checks, contract, targets, singleSlot, previous } = given;
+  const { checks, contract, targets, singleSlot, previous, toolsDigest } = given;
   const workspace = isWorkspaceContract(contract);
   const caseDir = join(cwd, "case");
   mkdirSync(join(caseDir, "checks"), { recursive: true });
@@ -298,7 +317,7 @@ function stageTargets(
   if (previous !== undefined) {
     writeFileSync(
       join(caseDir, "changes.diff"),
-      renderDraftDiff(previous, { checks, contract, tasks: targets.map(({ task }) => task) }),
+      renderDraftDiff(previous, { checks, contract, tasks: targets.map(({ task }) => task), toolsDigest }),
     );
   }
   for (const target of targets) {
@@ -654,6 +673,7 @@ export async function inAuditWorkspace<T>(
     readonly targets: readonly AuditCaseTarget[];
     readonly singleSlot: boolean;
     readonly previous?: PriorDraftSnapshot | undefined;
+    readonly toolsDigest?: string | undefined;
     readonly sandbox?: ExaminerSandboxPolicy | undefined;
   },
   run: (workspace: AuditWorkspace) => Promise<T>,

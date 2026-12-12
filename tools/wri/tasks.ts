@@ -12,7 +12,7 @@ import {
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
-import { practiceRan } from "#src/kernel/solves.ts";
+import { practiceRan, ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -67,7 +67,13 @@ function scoredTasks(events: readonly LogEvent[]) {
     if (report === undefined) continue;
     const emptyNothing =
       report.scored === null && Array.isArray(report.versions) && report.versions.length === 0;
-    const executed = emptyNothing ? [] : executedTasks(data, report);
+    const executed = emptyNothing
+      ? [
+          ...new Set(
+            ranUnder(events, solvesIn(events, events.length, data.session)).map(({ under }) => under.task),
+          ),
+        ]
+      : executedTasks(data, report);
     const reportedOf = testedOf(report).of.filter(isString);
     const scored =
       report.scored === null || asRecord(report.frontier) !== null

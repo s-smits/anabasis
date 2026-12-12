@@ -1350,4 +1350,99 @@ describe("deterministic function reachability (reach.ts)", () => {
       2,
     );
   }, 60_000);
+
+  it("refuses unowned clones, symlink escapes, missing report files, incomplete LCOV pruning, and contradictory Bun summaries", () => {
+    const missing = runScript("report", join(root, "does-not-exist.jsonl"));
+    expect(missing.exitCode).not.toBe(0);
+    expect(missing.stderr.toString()).toContain("does not exist");
+
+    const safeTree = join(root, "safety-tree");
+    mkdirSync(safeTree);
+    writeFileSync(join(safeTree, "m.ts"), "export function above(x: number) { return x > 1; }\n");
+    writeFileSync(
+      join(safeTree, "m.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { above } from "./m.ts";\nit("above", () => expect([above(1), above(2)]).toEqual([false, true]));\n',
+    );
+    const safeSuites = join(root, "safety-suites.json");
+    writeFileSync(safeSuites, JSON.stringify({ m: ["m.test.ts"] }));
+    const unownedPrefix = join(root, "unowned");
+    const unownedDir = `${unownedPrefix}.clone-0`;
+    mkdirSync(unownedDir, { recursive: true });
+    writeFileSync(join(unownedDir, "keep.txt"), "precious");
+    const unownedRun = runScript(
+      "run",
+      safeTree,
+      "m.ts",
+      "--out",
+      join(root, "unowned.jsonl"),
+      "--suites",
+      safeSuites,
+      "--clones",
+      unownedPrefix,
+      "--local",
+      "1",
+    );
+    expect(unownedRun.exitCode).not.toBe(0);
+    expect(unownedRun.stderr.toString()).toContain("non-clone");
+    expect(readFileSync(join(unownedDir, "keep.txt"), "utf8")).toBe("precious");
+
+    const outsideTarget = join(root, "outside-secret.ts");
+    writeFileSync(outsideTarget, "export const secret = (x: number) => x > 1;\n");
+    const linkTree = join(root, "symlink-tree");
+    mkdirSync(linkTree);
+    symlinkSync(outsideTarget, join(linkTree, "linked.ts"));
+    writeFileSync(
+      join(linkTree, "linked.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { secret } from "./linked.ts";\nit("secret", () => expect(secret(2)).toBe(true));\n',
+    );
+    const linkSuites = join(root, "link-suites.json");
+    writeFileSync(linkSuites, JSON.stringify({ s: ["linked.test.ts"] }));
+    const linkRun = runScript(
+      "run",
+      linkTree,
+      "linked.ts",
+      "--out",
+      join(root, "link.jsonl"),
+      "--suites",
+      linkSuites,
+      "--local",
+      "1",
+    );
+    expect(linkRun.exitCode).not.toBe(0);
+    expect(linkRun.stderr.toString()).toMatch(/escapes (?:worktree|clone)/u);
+    expect(readFileSync(outsideTarget, "utf8")).toBe("export const secret = (x: number) => x > 1;\n");
+
+    const verdictTree = join(root, "verdict-tree");
+    mkdirSync(verdictTree);
+    writeFileSync(join(verdictTree, "v.ts"), "export const flag = (x: number) => x > 1;\n");
+    writeFileSync(
+      join(verdictTree, "noisy-pass.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("logs fake fail then passes", () => { console.error("\\n 1 fail\\n"); expect(flag(2)).toBe(true); });\n',
+    );
+    writeFileSync(
+      join(verdictTree, "contradict.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("exits non-zero despite 0 fail", () => { if (!flag(2)) { console.error("\\n 1 fail\\n 1 pass\\n 0 fail\\nRan 1 test across 1 file. [1.00ms]"); process.exit(1); } expect(true).toBe(true); });\n',
+    );
+    const verdictSuites = join(root, "verdict-suites.json");
+    writeFileSync(
+      verdictSuites,
+      JSON.stringify({ noisy: ["noisy-pass.test.ts"], contra: ["contradict.test.ts"] }),
+    );
+    const verdictOut = join(root, "verdict.jsonl");
+    const verdictRun = runScript(
+      "run",
+      verdictTree,
+      "v.ts",
+      "--out",
+      verdictOut,
+      "--suites",
+      verdictSuites,
+      "--local",
+      "1",
+    );
+    expect(verdictRun.exitCode).toBe(0);
+    const verdictRows = rowsOf(verdictOut);
+    expect(verdictRows.some((r) => r.killed.noisy === false)).toBe(true);
+    expect(verdictRows.some((r) => r.killed.contra === null)).toBe(true);
+  });
 });

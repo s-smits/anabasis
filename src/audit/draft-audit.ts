@@ -41,6 +41,7 @@ export interface DraftAuditCase {
     readonly contract: Contract;
     readonly tasks: readonly Task[];
     readonly summary: string | null;
+    readonly toolsDigest?: string | undefined;
   };
   readonly log: string;
   readonly sandbox?: ExaminerSandboxPolicy;
@@ -68,6 +69,7 @@ export interface DraftAuditFinding {
   readonly findings: readonly DraftDefect[];
   readonly summary: string;
   readonly probes: readonly DraftProbeRow[];
+  readonly instrumentDigest?: string;
   readonly error?: string;
   readonly environmentNotes?: readonly string[];
 }
@@ -95,6 +97,10 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
       prior = [];
       lastSummary = null;
       instrumentDigest = null;
+      continue;
+    }
+    if (kind === "referee.draft" && data.verdict === "skipped" && !isString(data.error)) {
+      if (session === undefined || data.session === session) sessionAudits += 1;
       continue;
     }
     if (kind !== "referee.draft" || data.verdict !== "defects") continue;
@@ -362,6 +368,10 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   }
   const rows: DraftProbeRow[] = [];
   const recorded: RecordedReview[] = [];
+  const verifierTree: VerifierTree = target.sandbox?.engines ?? {
+    checks: target.checks,
+    tools: join(dirname(target.checks), "bundle", ".toolchain"),
+  };
   const pass = target.pass ?? 1;
   const revision = target.previous !== undefined;
   const budget = revision ? PASS_BUDGET.revision : PASS_BUDGET.full;
@@ -384,6 +394,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
       }),
       singleSlot: false,
       previous: target.previous,
+      toolsDigest: verifierToolsDigest(verifierTree),
       sandbox: target.sandbox,
     },
     verify: target.verify,
@@ -415,23 +426,21 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   });
   const last = recorded.at(-1);
   const err = isString(meter.error) ? meter.error : undefined;
+  const recordedDigest = draftInstrumentDigest(target.contract, verifierTree);
   const result: DraftAuditFinding = last
-    ? { ...last, probes: rows }
+    ? { ...last, probes: rows, instrumentDigest: recordedDigest }
     : {
         verdict: "skipped",
         findings: [],
         summary: err === undefined ? "draft audit recorded no verdict" : `draft audit skipped: ${err}`,
         probes: rows,
+        instrumentDigest: recordedDigest,
         ...keyIfDefined("error", err),
       };
-  const verifierTree: VerifierTree = target.sandbox?.engines ?? {
-    checks: target.checks,
-    tools: join(dirname(target.checks), "bundle", ".toolchain"),
-  };
   append(target.log, "referee.draft", {
     session: target.session,
     pass,
-    instrumentDigest: draftInstrumentDigest(target.contract, verifierTree),
+    instrumentDigest: recordedDigest,
     auditedChecks: readBrief(target.checks).truthChecks.map(({ id }) => id),
     auditedRules: target.contract.rules.map(({ id }) => id),
     verdict: result.verdict,

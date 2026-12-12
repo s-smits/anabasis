@@ -76,14 +76,15 @@ export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)
   const noise = asRecord(data.noise);
   const scores = Array.isArray(noise?.differences) ? scoresIn(noise) : undefined;
   const aa = scores === undefined ? null : testOf(scores, method);
-  const clears = scores !== undefined && isSignificant(scores, level, method);
+  const omittedAa = noise?.judging === "omitted";
+  const clears = scores !== undefined && !omittedAa && isSignificant(scores, level, method);
   const parts = [
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
       : "",
     aa === null
       ? ""
-      : `A/A ${String(aa.wins)}-${String(aa.losses)}-${String(aa.ties)}${clears ? " false positive" : ""}`,
+      : `A/A ${String(aa.wins)}-${String(aa.losses)}-${String(aa.ties)}${clears ? " false positive" : omittedAa ? " (judging omitted)" : ""}`,
   ].filter(Boolean);
   const flag = clears || (isNumber(informative) && informative < floor);
   return `${flag ? head.replace(/^◆/u, "⚠") : head}${parts.map((p) => ` · ${p}`).join("")}`;
@@ -208,7 +209,7 @@ export function climbAt(name: string, log: readonly LogEvent[], from: number): M
   for (const {
     index: at,
     event: { kind },
-  } of eventsOf(log, [PROMOTED, REPORTED])) {
+  } of eventsOf(log, [PROMOTED, "harness.reverted", REPORTED])) {
     if (at < from) continue;
     before ??= promotionsOf(log.slice(0, at));
     if (kind === REPORTED && before.length === 0) continue;

@@ -504,6 +504,11 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     const e5 = promotedEvents(5);
     const l5 = pulse(run, e5, life, l4.seen, { now: OPENED + 5 * HOUR });
     expect(l5.said.join("\n")).toContain("⚠ investigation due, 5 promotions:");
+
+    const eReverted = [...e1, event(2, "harness.reverted", { harness: "0".repeat(8), from: "1".repeat(8) })];
+    expect(pulse(run, eReverted, life, undefined, { now: OPENED + 6 * HOUR }).status).not.toContain(
+      "1 promoted",
+    );
   });
 
   it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {

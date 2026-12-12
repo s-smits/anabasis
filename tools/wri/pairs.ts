@@ -607,8 +607,14 @@ function reportedScoreLines(
   const level = isNumber(data.level) ? data.level : SCORE_LEVEL;
   const head = `${session}: ${isString(data.reading) ? data.reading : NOT_RECORDED}, level ${String(level)}${isNumber(data.level) ? "" : " (not recorded; the default)"}`;
   const { differences, of } = testedOf(data);
+  const start = ctx.starts.findLast(({ index: at, event }) => at < index && event.data.session === session);
+  const cut = start?.index ?? index;
+  const method = stepTestIn(start?.event.data);
   if (data.scored === null || differences.length === 0) {
-    return [head, `  recorded: ${formatTestSummary(data.scored)}; no task scores recorded, so no recount`];
+    return [
+      head,
+      `  recorded: ${formatTestSummary(data.scored, method)}; no task scores recorded, so no recount`,
+    ];
   }
   const pairs = pairsReported(events, report);
   const byTask = new Map(pairs.map((p) => [p.task, p]));
@@ -626,9 +632,6 @@ function reportedScoreLines(
   const halves = pairsReported(events, report, "old");
   const noise = asRecord(data.noise)?.differences;
   const noted = Array.isArray(noise) ? noise.filter(isNumber) : [];
-  const start = ctx.starts.findLast(({ index: at, event }) => at < index && event.data.session === session);
-  const cut = start?.index ?? index;
-  const method = stepTestIn(start?.event.data);
   const step = isSignificant(recorded, level, method);
   const repeat = repeatLine(pairs, ctx.verdicts);
   const beatsAll = (p: Paired) =>
@@ -671,8 +674,8 @@ function reportedScoreLines(
     )} · objective ${talliedScores(
       tested.map((p) => wholePoints(pointsOf(p).objective)),
       method,
-    )} · A/A ${formatTestSummary(data.noise)}${step ? `; spare ${String(spare)} wins` : ""}`,
-    `  recorded: ${talliedScores(differences, method)} over ${String(differences.length)} tested tasks; the report's A/A ${formatTestSummary(data.noise)}`,
+    )} · A/A ${formatTestSummary(data.noise, method)}${step ? `; spare ${String(spare)} wins` : ""}`,
+    `  recorded: ${talliedScores(differences, method)} over ${String(differences.length)} tested tasks; the report's A/A ${formatTestSummary(data.noise, method)}`,
     `  recount: ${String(tested.filter((p, i) => differenceOf(p) !== recorded[i]).length)} of ${String(tested.length)} tasks matched by task (${String(unmatched)} unmatched) score otherwise in this tree than the report recorded; the recorded tally and the step lines read the record, the tallies by measure read the recount`,
     `  ${noted.length === halves.length ? `${String(halves.filter((p, i) => differenceOf(p) !== noted[i]).length)} of ${String(halves.length)} A/A scores differ from the report's, by position (its A/A names no task; a report written before the mirrored split ran on from task to task split otherwise, pairsReported)` : `the report's A/A holds ${String(noted.length)} scores and this tree's halves ${String(halves.length)}`}`,
     ...MEASURES.map(

@@ -296,7 +296,8 @@ function comparisonTriggers(log: Index): Trigger[] {
       (s) => s.kind === "rejected" && aside.has(s.version) && log.stands.get(s.id) !== "solver-fail",
     );
     const underOld = open.filter((s) => s.harness === own.old).length;
-    const fixed = executedTasks(log.events[start]?.data, last);
+    const emptyNothing = last.scored === null && Array.isArray(last.versions) && last.versions.length === 0;
+    const fixed = emptyNothing ? [] : executedTasks(log.events[start]?.data, last);
     const moved = fixed.filter((v) => !strings(last.versions).includes(v)).length;
     const seen = new Map<string, Set<string>>();
     for (const s of scoring.filter(
@@ -313,6 +314,7 @@ function comparisonTriggers(log: Index): Trigger[] {
     const tasks = count(scored?.wins) + count(scored?.losses) + count(scored?.ties);
     const lacking = items(last.short).length;
     const noise = tallyOf(last.noise);
+    const omittedAa = asRecord(last.noise)?.judging === "omitted";
     return emit([
       [
         moved > 0,
@@ -347,7 +349,7 @@ function comparisonTriggers(log: Index): Trigger[] {
         "REFERENCE AGAINST ITSELF",
         noise === null
           ? ""
-          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${isSignificant(scoresIn(last.noise), count(last.level), test) ? ", which reads a step where none can be" : ""}`,
+          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${omittedAa ? " (judging omitted)" : isSignificant(scoresIn(last.noise), count(last.level), test) ? ", which reads a step where none can be" : ""}`,
       ],
     ]);
   });

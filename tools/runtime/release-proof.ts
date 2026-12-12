@@ -1,9 +1,11 @@
 import { climbReportData } from "../../src/campaign/climb.ts";
 import { openingOf } from "../../src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
-import { eventsOf, LOG_FILE, read } from "../../src/kernel/log.ts";
+import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
+import { lastReports } from "../../src/kernel/reports.ts";
+import { sha256 } from "../../src/meta/digest.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
-import { isString } from "../../src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "../../src/meta/json-shape.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
 import { plural } from "../../src/meta/text.ts";
 import { receipts } from "../runs/receipt.ts";
@@ -12,6 +14,11 @@ import { short } from "./gate.ts";
 
 const PROOF_FAMILIES = ["claude", "openai-codex"] as const;
 type ProofFamily = (typeof PROOF_FAMILIES)[number];
+const POLICY_MODELS: Readonly<Record<ProofFamily, string>> = {
+  claude: "claude/claude-opus-5-5",
+  "openai-codex": "openai-codex/gpt-6.2-sol",
+};
+const POLICY_EFFORTS = ["high", "high", "medium", "medium"] as const;
 
 interface ProofSummary {
   readonly family: ProofFamily;
@@ -26,7 +33,9 @@ interface ReleaseProofCheck {
   readonly reasons: readonly string[];
 }
 
-function canonicalDomain(project: string | null, fallback: string): string {
+function canonicalDomain(prompt: string | null, project: string | null, fallback: string): string {
+  const cleanPrompt = prompt?.trim().replaceAll(/\s+/gu, " ") ?? "";
+  if (cleanPrompt !== "") return `prompt:${sha256(cleanPrompt).slice(0, 16)}`;
   const chosen = project !== null && project.trim() !== "" ? project : fallback;
   const raw = chosen.trim().toLowerCase();
   const stripped = raw.replace(
@@ -41,6 +50,92 @@ function releaseBarOf(tag: string): { readonly minConfirmed: number; readonly mi
   const [major, minor, patch] = [Number(maj), Number(min), Number(pat)];
   if (major >= 1 && minor === 0 && patch === 0) return { minConfirmed: 6, minDomains: 2 };
   return patch === 0 ? { minConfirmed: 2, minDomains: 1 } : { minConfirmed: 1, minDomains: 1 };
+}
+
+function seatPolicyFault(
+  path: string,
+  events: readonly LogEvent[],
+  opening: NonNullable<ReturnType<typeof openingOf>>,
+): { readonly reason: string } | { readonly family: ProofFamily; readonly model: string } {
+  const ordered = [opening.seats.builder, opening.seats.examiner, opening.seats.reviewer, opening.solver];
+  if (ordered.some((seat) => seat === null)) {
+    return { reason: `${path}: missing seat record(s) in campaign.opened` };
+  }
+  const seats = ordered.filter((seat): seat is NonNullable<typeof seat> => seat !== null);
+  const providers = [...new Set(seats.map((seat) => seat.model.split("/")[0] ?? ""))];
+  if (providers.length !== 1) {
+    return { reason: `${path}: mixed model providers (${providers.join(", ")}); each proof runs one family` };
+  }
+  const family = PROOF_FAMILIES.find((one) => one === providers[0]);
+  if (family === undefined) {
+    return {
+      reason: `${path}: provider ${providers[0] ?? "unknown"} is not in ${PROOF_FAMILIES.join(", ")}`,
+    };
+  }
+  const expectedModel = POLICY_MODELS[family];
+  const badModel = seats.find((seat) => seat.model !== expectedModel);
+  if (badModel !== undefined) {
+    return { reason: `${path}: seat model ${badModel.model} does not match policy ${expectedModel}` };
+  }
+  if (!seats.every((seat, i) => seat.effort === POLICY_EFFORTS[i])) {
+    const seen = seats.map((seat) => seat.effort).join("/");
+    return { reason: `${path}: seat efforts are ${seen}, expected policy ${POLICY_EFFORTS.join("/")}` };
+  }
+  for (const { kind, data } of events) {
+    if (kind === "draft.started" || kind === "exam.started" || kind === "build.started") {
+      const m = asString(data.model);
+      if (m !== null && m !== expectedModel) {
+        return { reason: `${path}: executed ${kind} on ${m}, expected policy ${expectedModel}` };
+      }
+    } else if (kind === "condition.recorded") {
+      const cond = asRecord(data.condition);
+      const [m, e] = [asString(cond?.model), asString(cond?.effort)];
+      if ((m !== null && m !== expectedModel) || (e !== null && e !== POLICY_EFFORTS[3])) {
+        return {
+          reason: `${path}: executed solve condition ${m ?? "?"}/${e ?? "?"}, expected ${expectedModel}/${POLICY_EFFORTS[3]}`,
+        };
+      }
+    } else if (kind === "comparison.started") {
+      const rev = asString(asRecord(data.judge)?.reviewer);
+      if (rev !== null && rev !== expectedModel) {
+        return { reason: `${path}: comparison judge ran ${rev}, expected policy ${expectedModel}` };
+      }
+    }
+  }
+  return { family, model: expectedModel };
+}
+
+function checkerProofFault(path: string, events: readonly LogEvent[]): string | null {
+  const frozenEvent = eventsOf(events, "contract.frozen").at(-1)?.event.data;
+  const frozen = frozenChecker(events);
+  if (frozen === null || frozenEvent === undefined) {
+    return `${path}: exam checker was never frozen`;
+  }
+  if ((isNumber(frozenEvent.faults) && frozenEvent.faults > 0) || isString(frozenEvent.despite)) {
+    return `${path}: contract was frozen despite faults`;
+  }
+  const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
+  if (
+    reading === undefined ||
+    reading.contract !== frozen.contract ||
+    reading.checks !== frozen.checks ||
+    asString(reading.tools) !== (frozen.tools ?? null) ||
+    !Array.isArray(reading.rows) ||
+    reading.rows.length === 0 ||
+    !reading.rows.every((row) => {
+      const r = asRecord(row);
+      return isString(r?.id) && isString(r?.instrument);
+    }) ||
+    !Array.isArray(reading.faults) ||
+    reading.faults.length > 0
+  ) {
+    return `${path}: missing fault-free checker.read matching the frozen exam checker`;
+  }
+  const badInstruments = [
+    ...unadmitted(events, undefined, "author"),
+    ...unadmitted(events, undefined, "judge"),
+  ];
+  return badInstruments.length > 0 ? `${path}: unadmitted instrument(s): ${badInstruments.join(", ")}` : null;
 }
 
 function inspectProof(
@@ -63,49 +158,13 @@ function inspectProof(
   }
   const events = read(log);
   const opening = openingOf(events);
-  const solver = opening?.solver;
-  if (opening === null || solver === null || solver === undefined) {
+  if (!opening?.solver) {
     return { reason: `${path}: missing campaign.opened solver record` };
   }
-  const ordered = [opening.seats.builder, opening.seats.examiner, opening.seats.reviewer, solver];
-  if (ordered.some((seat) => seat === null)) {
-    return { reason: `${path}: missing seat record(s) in campaign.opened` };
-  }
-  const seats = ordered.filter((seat): seat is NonNullable<typeof seat> => seat !== null);
-  const providers = [...new Set(seats.map((seat) => seat.model.split("/")[0] ?? ""))];
-  if (providers.length !== 1) {
-    return { reason: `${path}: mixed model providers (${providers.join(", ")}); each proof runs one family` };
-  }
-  const family = PROOF_FAMILIES.find((one) => one === providers[0]);
-  if (family === undefined) {
-    return {
-      reason: `${path}: provider ${providers[0] ?? "unknown"} is not in ${PROOF_FAMILIES.join(", ")}`,
-    };
-  }
-  const efforts = seats.map((seat) => seat.effort[0] ?? "?").join("");
-  if (efforts !== "hhmm") {
-    return { reason: `${path}: seat efforts are ${efforts}, expected policy hhmm` };
-  }
-  const frozen = frozenChecker(events);
-  if (frozen === null) {
-    return { reason: `${path}: exam checker was never frozen` };
-  }
-  const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
-  if (
-    reading === undefined ||
-    reading.contract !== frozen.contract ||
-    reading.checks !== frozen.checks ||
-    !Array.isArray(reading.rows)
-  ) {
-    return { reason: `${path}: missing checker.read matching the frozen exam checker` };
-  }
-  const badInstruments = [
-    ...unadmitted(events, undefined, "author"),
-    ...unadmitted(events, undefined, "judge"),
-  ];
-  if (badInstruments.length > 0) {
-    return { reason: `${path}: unadmitted instrument(s): ${badInstruments.join(", ")}` };
-  }
+  const seated = seatPolicyFault(path, events, opening);
+  if ("reason" in seated) return seated;
+  const checkerFault = checkerProofFault(path, events);
+  if (checkerFault !== null) return { reason: checkerFault };
   const reverts = eventsOf(events, "harness.reverted").length;
   if (reverts > 0) return { reason: `${path}: recorded ${plural(reverts, "revert")}` };
   const { controls, reads } = climbReportData(events);
@@ -115,20 +174,28 @@ function inspectProof(
   }
   const aaSteps = controls.filter((one) => one.step).length;
   if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
-  const overridden = new Set(
-    eventsOf(events, "harness.promoted").flatMap(({ event: { data } }) =>
-      isString(data.harness) && data.despite !== undefined ? [data.harness] : [],
-    ),
+  const latestReadings = new Map(
+    lastReports(events).map(({ session, data }) => [session, asString(data.reading)]),
+  );
+  const validPromotions = new Set(
+    eventsOf(events, "harness.promoted").flatMap(({ event: { data } }) => {
+      if (!isString(data.harness) || data.despite !== undefined) return [];
+      const rests = Array.isArray(data.rests) ? data.rests : [];
+      const supported =
+        rests.length > 0 &&
+        rests.every((r) => latestReadings.get(asString(asRecord(r)?.comparison) ?? "") === "step");
+      return supported ? [data.harness] : [];
+    }),
   );
   const confirmed = reads.filter(
-    (one) => one.confirmed && one.after === "gain" && !overridden.has(one.reference),
+    (one) => one.confirmed && one.after === "gain" && validPromotions.has(one.reference),
   ).length;
   return {
     proof: {
-      family,
+      family: seated.family,
       confirmed,
-      domain: canonicalDomain(opening.project, basename(dirname(log))),
-      summary: `${family} (${solver.model} ${efforts}): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
+      domain: canonicalDomain(opening.prompt, opening.project, basename(dirname(log))),
+      summary: `${seated.family} (${seated.model} hhmm): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
     },
   };
 }

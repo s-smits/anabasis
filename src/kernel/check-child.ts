@@ -143,7 +143,7 @@ const PY_BRIDGE = [
   "            stdin_raw = call.get('stdin')",
   "            stdin_bytes = None if stdin_raw is None else str(stdin_raw).encode('utf-8')",
   "            p = subprocess.run([cmd, *(call.get('args') or [])], cwd=tmp, input=stdin_bytes, capture_output=True, timeout=timeout, close_fds=True)",
-  "            out_s, err_s = p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace')",
+  "            out_s, err_s = p.stdout.decode('utf-8', 'replace').removeprefix('\\ufeff'), p.stderr.decode('utf-8', 'replace').removeprefix('\\ufeff')",
   "            if p.returncode < 0: return _lapse('crash', f'{tid} was ended by signal {-p.returncode}')",
   "            if _never_ran(p.returncode, out_s, err_s): return _lapse('protocol', f'{tid} exited {p.returncode} before its program ran: {err_s[-500:]}')",
   "            return {'nonResult': None, 'exitCode': p.returncode, 'stdout': out_s, 'stderr': err_s}",

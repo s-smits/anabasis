@@ -900,6 +900,7 @@ describe("live-seat draft visibility", () => {
       command: ["tools/campaign/checkpoint.ts", "--reviewer", "claude/claude-opus-5-5"],
       target: "Verify comparison runs cleanly",
       stopped: "ended by itself",
+      summaryLines: () => ["CAMPAIGN-WIDE-SENTINEL"],
       dryRun: true,
     });
     expect(compDry.seat.seat).toBe("comparison");
@@ -907,6 +908,31 @@ describe("live-seat draft visibility", () => {
     expect(compDry.prompt.opening).toContain("Solved task via CLI.");
     expect(compDry.prompt.opening).not.toContain("s-2");
     expect(compDry.prompt.opening).not.toContain("Solved second comparison.");
+    expect(compDry.prompt.opening).not.toContain("CAMPAIGN-WIDE-SENTINEL");
+
+    const postStartDry = await runDebrief({
+      log: compLog,
+      from: 2,
+      sessionFilter: "g-1",
+      command: ["tools/campaign/checkpoint.ts", "--reviewer", "claude/claude-opus-5-5"],
+      target: "Cut mid-comparison",
+      stopped: "ended by itself",
+      dryRun: true,
+    });
+    expect([postStartDry.seat.seat, postStartDry.seat.session]).toEqual(["comparison", "g-1"]);
+    expect(postStartDry.prompt.opening).toContain("s-1 T1: bash");
+
+    await expect(
+      runDebrief({
+        log: compLog,
+        from: 0,
+        sessionFilter: "s-1",
+        command: ["tools/campaign/harness-builder.ts", "--builder", "claude/claude-opus-5-5"],
+        target: "Refuse builder fallback on direct solve id",
+        stopped: "ended by itself",
+        dryRun: true,
+      }),
+    ).rejects.toThrow("could not infer debrief model");
 
     const codexCamp = join(tmp, "debrief-codex");
     mkdirSync(codexCamp, { recursive: true });

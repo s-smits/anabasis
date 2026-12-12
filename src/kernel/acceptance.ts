@@ -11,8 +11,9 @@
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { Pointer } from "typebox/value";
-import { asRecord, isNumber, isString, type JsonValue, typeName } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonValue, typeName } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
@@ -76,6 +77,7 @@ interface CheckReading {
 export interface Checker {
   readonly contract: string;
   readonly checks: string;
+  readonly tools?: string;
 }
 
 export interface Read {
@@ -615,9 +617,12 @@ export function unadmitted(
 // Acceptance Rule 9: once frozen, a campaign refuses contract or check-program drift.
 export function frozenChecker(events: readonly LogEvent[]): Checker | null {
   const data = eventsOf(events, "contract.frozen").at(-1)?.event.data;
-  return isString(data?.contract) && isString(data.checks)
-    ? { contract: data.contract, checks: data.checks }
-    : null;
+  if (!isString(data?.contract) || !isString(data.checks)) return null;
+  return {
+    contract: data.contract,
+    checks: data.checks,
+    ...keyIfDefined("tools", asString(data.tools) ?? undefined),
+  };
 }
 
 export function departure(events: readonly LogEvent[], own: Checker): string | null {
@@ -626,6 +631,10 @@ export function departure(events: readonly LogEvent[], own: Checker): string | n
   const moved = [
     ...when(frozen.contract !== own.contract, "contract"),
     ...when(frozen.checks !== own.checks, "check program"),
+    ...when(
+      frozen.tools !== undefined && own.tools !== undefined && frozen.tools !== own.tools,
+      "verifier tools",
+    ),
   ];
   return moved.length === 0
     ? null

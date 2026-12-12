@@ -68,7 +68,7 @@ import {
   safeguardTriggers,
   transferRows,
 } from "../tools/wri/climb.ts";
-import { progressOf, promotionsOf, reportLine } from "../tools/runs/summary.ts";
+import { climbAt, progressOf, promotionsOf, reportLine } from "../tools/runs/summary.ts";
 import { indexOf, practiceOf, TRIGGERS, unprobedEarned } from "../tools/wri/folds.ts";
 import { gamingRows, nameRows, portabilityRows } from "../tools/wri/names.ts";
 import {
@@ -81,7 +81,15 @@ import {
   sessionsOf,
 } from "../tools/wri/investigation.ts";
 import { pairRows, scoreRows, sideGap } from "../tools/wri/pairs.ts";
-import { equalMost, equalNeed, shortOf, spareOf, spentTo, untied } from "../tools/wri/promotion.ts";
+import {
+  equalMost,
+  equalNeed,
+  formatTestSummary,
+  shortOf,
+  spareOf,
+  spentTo,
+  untied,
+} from "../tools/wri/promotion.ts";
 import { madeOf } from "../tools/wri/trajectory.ts";
 import { overview } from "../tools/wri/read.ts";
 import { activeClockOf as clockOf } from "../src/kernel/meter.ts";
@@ -3293,6 +3301,18 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     expect(
       reportLine({ reading: "no-step", level: 0.02, noise: { differences: aaDiffs } }, "wilcoxon"),
     ).not.toContain("false positive");
+    const omittedLine = reportLine(
+      { reading: "no-step", level: 0.02, noise: { differences: aaDiffs, judging: "omitted" } },
+      "sign",
+    );
+    expect(omittedLine).toContain("(judging omitted)");
+    expect(omittedLine).not.toContain("false positive");
+    expect(formatTestSummary({ wins: 8, losses: 1, ties: 0, p: 0.02, unbilled: aaDiffs }, "sign")).toBe(
+      "8-1-0 p 0.020",
+    );
+    expect(
+      formatTestSummary({ wins: 8, losses: 1, ties: 0, p: 0.02, unbilled: aaDiffs }, "wilcoxon"),
+    ).toContain("without the bill 8-1-0 p 0.074");
 
     const firstVersion = versions[0] ?? "v-0";
     const readerEvents: LogEvent[] = [
@@ -3352,8 +3372,110 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     const withRevert: LogEvent[] = [
       ...readerEvents,
       { at, kind: "harness.reverted", data: { harness: "h-old", from: "h-new" } },
+      {
+        at,
+        kind: COMPARISON_STARTED,
+        data: {
+          session: "g-omitted",
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          test: "sign",
+          tasks: [firstVersion],
+        },
+      },
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-omitted",
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          setting,
+          solves: 1,
+          tasks: 1,
+          level: 0.02,
+          scored: null,
+          frontier: null,
+          versions: [],
+          noise: { wins: 8, losses: 1, ties: 0, differences: aaDiffs, judging: "omitted" },
+          reading: "not-scored",
+        },
+      },
     ];
+    const revTriggers = overview(withRevert).triggers;
+    expect(revTriggers.some((t) => t.name === "SCORED SET MOVED" && t.detail.includes("g-omitted:"))).toBe(
+      false,
+    );
+    const omittedTrigger = revTriggers.find(
+      (t) => t.name === "REFERENCE AGAINST ITSELF" && t.detail.includes("g-omitted:"),
+    );
+    expect(omittedTrigger?.detail).toContain("(judging omitted)");
+    expect(omittedTrigger?.detail).not.toContain("step where none can be");
     expect(promotionsOf(withRevert)).toHaveLength(0);
     expect(progressOf({ live: false }, withRevert, Date.now()).promotions).toBe(0);
+
+    const repromoSolves = roundSolves("g-repromo", ["h-a", "s-0"], {
+      "v-after-1": "PP FF",
+      "v-after-2": "PP FF",
+    });
+    const repromoEvents: LogEvent[] = [
+      { at, kind: "campaign.opened", data: { project: "p", starter: "s-0" } },
+      { at, kind: "harness.promoted", data: { harness: "h-a", from: "s-0" } },
+      { at, kind: "harness.reverted", data: { harness: "s-0", from: "h-a" } },
+      { at, kind: "task.proposed", data: { version: "v-prac-late", taskId: "tp", family: "fam-late" } },
+      { at, kind: "task.gate", data: { version: "v-prac-late", gate: 1, outcome: "passed" } },
+      { at, kind: "task.state", data: { version: "v-prac-late", state: "released" } },
+      { at, kind: "harness.promoted", data: { harness: "h-a", from: "s-0" } },
+      {
+        at,
+        kind: "task.proposed",
+        data: { version: "v-after-1", taskId: "ta1", family: "fam-late", session: "x-2" },
+      },
+      { at, kind: "task.gate", data: { version: "v-after-1", gate: 1, outcome: "passed" } },
+      {
+        at,
+        kind: "task.proposed",
+        data: { version: "v-after-2", taskId: "ta2", family: "fam-new", session: "x-2" },
+      },
+      { at, kind: "task.gate", data: { version: "v-after-2", gate: 1, outcome: "passed" } },
+      {
+        at,
+        kind: COMPARISON_STARTED,
+        data: {
+          session: "g-repromo",
+          old: "h-a",
+          fresh: "s-0",
+          starter: "s-0",
+          tasks: ["v-after-1", "v-after-2"],
+        },
+      },
+      ...repromoSolves.events,
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-repromo",
+          old: "h-a",
+          fresh: "s-0",
+          starter: "s-0",
+          tasks: 2,
+          level: 0.02,
+          frontier: { of: ["v-after-1", "v-after-2"], differences: [-10, -10] },
+          scored: { wins: 0, losses: 2, ties: 0, differences: [-10, -10] },
+          reading: "no-step",
+          ...repromoSolves.terms,
+        },
+      },
+    ];
+    const repromoXfer = transferRows(repromoEvents).join("\n");
+    expect(repromoXfer).toContain("1 unseen families");
+    expect(repromoXfer).toContain("after prac 1-0-0 (100%) vs unprac 1-0-0 (100%)");
+
+    const climbedAfterRevert = climbAt("demo", repromoEvents, 0);
+    expect(
+      [...climbedAfterRevert.values()].flat().filter((line) => line.includes("promotion 1, harness h-a")),
+    ).toHaveLength(2);
   });
 });

@@ -326,11 +326,15 @@ export async function openCampaign(args: CampaignArgs) {
   const { bundle, checks } = stageExam(dir, draft);
   const { brief, tasks } = readPack(bundle);
   const contract = contractOf(brief, draft.answerFormat);
-  const checker = { contract: contractHash(contract), checks: hashJsonValue(checkProgramVersion(checks)) };
+  const tools = join(bundle, ".toolchain");
+  const checker = {
+    contract: contractHash(contract),
+    checks: hashJsonValue(checkProgramVersion(checks)),
+    tools: verifierToolsDigest({ checks, tools }),
+  };
   const moved = departure(events, checker);
   if (moved !== null) throw new Error(`${log}: ${moved}`);
   const resources = sweepResources(brief);
-  const tools = join(bundle, ".toolchain");
   const trees = worktreesOf(REPO);
   const verify = openVerifier({ checks, tools, otherTrees: trees });
   const limits = args.limits ?? LIMITS;

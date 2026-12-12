@@ -126,8 +126,8 @@ function rowOf({ name, events }: Campaign): string[] {
     epoch === undefined ? "-" : spentTo(log, 0, epoch.at),
     rests
       .map(
-        ({ session, last }) =>
-          `${session} ${formatTestSummary(last.scored)}, ${untied(last.scored)}, ${untied(last.noise)}`,
+        ({ session, last, test }) =>
+          `${session} ${formatTestSummary(last.scored, test)}, ${untied(last.scored)}, ${untied(last.noise)}`,
       )
       .join("; ") || "none reported",
     rests
@@ -139,7 +139,10 @@ function rowOf({ name, events }: Campaign): string[] {
     epoch === undefined
       ? "-"
       : after
-          .map(({ session, last }) => `${session} ${formatTestSummary(last.scored)} ${text(last.reading)}`)
+          .map(
+            ({ session, last, test }) =>
+              `${session} ${formatTestSummary(last.scored, test)} ${text(last.reading)}`,
+          )
           .join("; ") || "none",
     scored === 0 ? "-" : `${String(room)} of ${String(scored)} scored tasks`,
     `${String(onValidity)} of ${String(stepped)}, ${String(epochsRead(events).filter(({ confirmed }) => confirmed === true).length)} confirmed`,
@@ -275,15 +278,14 @@ export function inheritedPracticeReleases(events: readonly LogEvent[]): string[]
 export function transferRows(events: readonly LogEvent[]): string[] {
   const [reads, families, log] = [starterReads(events), familiesOf(events), indexOf(events)];
   const splits = reads.map((read) => {
-    const promo = events.findIndex(
-      ({ kind, data }) => kind === "harness.promoted" && data.harness === read.reference,
-    );
     const rep = events.findLastIndex(
       ({ kind, data }) => kind === "comparison.reported" && data.session === read.session,
     );
-    const practised = releasedFamiliesOf(
-      events.slice(0, promo === -1 ? (rep === -1 ? events.length : rep) : promo),
+    const beforeRep = rep === -1 ? events : events.slice(0, rep);
+    const promo = beforeRep.findLastIndex(
+      ({ kind, data }) => kind === "harness.promoted" && data.harness === read.reference,
     );
+    const practised = releasedFamiliesOf(events.slice(0, promo === -1 ? beforeRep.length : promo));
     const byCohort = new Map<TaskCohort, typeof EMPTY_CELL>();
     for (const cohort of TASK_COHORTS) {
       const rows = read.rows.filter((r) => r.cohort === cohort);
@@ -305,7 +307,11 @@ export function transferRows(events: readonly LogEvent[]): string[] {
       read,
       byCohort,
       afterBatches: new Set(afterRows.map(({ writer }) => writer)).size,
-      afterFamilies: new Set(afterRows.map(({ task }) => families.get(task)).filter(isString)).size,
+      afterFamilies: new Set(
+        afterRows
+          .map(({ task }) => families.get(task))
+          .filter((family): family is string => isString(family) && !practised.has(family)),
+      ).size,
     };
   });
   const transfer =

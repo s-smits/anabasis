@@ -14,6 +14,7 @@ import {
   readBrief,
   resolveVerifierTool,
   type Task,
+  verifierToolsDigest,
 } from "#src/kernel/verify.ts";
 import {
   BRIEF_FILE,
@@ -316,7 +317,8 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
     const pack = readPack(bundle);
     const contract = contractOf(pack.brief, draft.answerFormat);
     const controls = packControls(bundle);
-    const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
+    const tools = join(bundle, ".toolchain");
+    const verify = openVerifier({ checks, tools });
     const brief = readBrief(checks);
     const reading = await readChecker({
       verify,
@@ -327,7 +329,11 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       found: toolOnPath(bundle),
       width,
     });
-    const checker = { contract: contractHash(contract), checks: hashJsonValue(checkProgramVersion(checks)) };
+    const checker = {
+      contract: contractHash(contract),
+      checks: hashJsonValue(checkProgramVersion(checks)),
+      tools: verifierToolsDigest({ checks, tools }),
+    };
     const faults: readonly string[] = reading.faults;
     return {
       faults,

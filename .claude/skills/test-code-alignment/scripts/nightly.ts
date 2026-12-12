@@ -15,13 +15,21 @@ import {
 import { addedLines, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { answeredBy, type Job, LEDGER, resultsOf, runMutants, verdictOf } from "./mutate.ts";
-import { indexSuites, mutantsOf, survivorClusters } from "./shared.ts";
+import { type Job, runMutants } from "./mutate.ts";
+import {
+  answeredBy,
+  indexSuites,
+  LEDGER,
+  mutantsOf,
+  resultsOf,
+  survivorClusters,
+  verdictOf,
+} from "./shared.ts";
 
 const CAMPAIGN_SUITES = ["test/harness-builder.test.ts", "test/campaign-kill.test.ts", "test/climb.test.ts"];
 const OWNERS = [
@@ -125,7 +133,11 @@ function carryForward(tree: string, state: string, head: string, earlier: Readon
     ]),
   );
   const wanted = job.ids ?? new Set(mutantsOf(tree, job.file).map(({ id }) => id));
-  const have = new Set(resultsOf(job.out).map(({ id }) => id));
+  const have = new Set(
+    resultsOf(job.out)
+      .filter((r) => verdictOf(r) !== "unread")
+      .map(({ id }) => id),
+  );
   const name = slug(job.file);
   for (const commit of earlier) {
     const dir = join(state, commit);
@@ -312,21 +324,17 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   for (const job of jobs) carryForward(tree, state, head, earlier, job);
   const [timeoutArg, localArg] = [args.int("timeout"), args.int("local")];
   if (timeoutArg !== null && timeoutArg <= 0) args.die(`--timeout must be positive: ${String(timeoutArg)}`);
-  if (localArg !== null && localArg < 0) args.die(`--local must be non-negative: ${String(localArg)}`);
-  const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
+  if (localArg !== null && localArg <= 0) args.die(`--local must be positive: ${String(localArg)}`);
   const deadline = deadlineOf(args.value("until"));
   let finished = jobs.length === 0;
   if (!finished && Date.now() < deadline) {
     try {
       const { unrun } = await runMutants(tree, jobs, {
-        fleet: true,
-        jobs: undefined,
         local: localArg ?? undefined,
         stopAtKill: true,
         seconds: timeoutArg ?? 900,
         deadline,
         clones: join(state, "clone"),
-        ...keysIf(exclude.size > 0, () => ({ exclude })),
       });
       finished = unrun === 0;
     } catch (error) {

@@ -146,7 +146,7 @@ export function parseLcov(root: string, texts: readonly string[]): Map<string, F
   return merged;
 }
 
-export function timingsOf(tree: string): ReadonlyMap<string, number> {
+function timingsOf(tree: string): ReadonlyMap<string, number> {
   const dirs = [tree];
   try {
     const main = mainTree(tree);
@@ -796,7 +796,14 @@ export interface Result {
 export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";
 export const linesOf = (path: string) =>
   existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
-export const resultsOf = (path: string) => linesOf(path).map((line) => parseJsonAs<Result>(line));
+export function resultsOf(path: string): Result[] {
+  const byId = new Map<string, Result>();
+  for (const line of linesOf(path)) {
+    const row = parseJsonAs<Result>(line);
+    byId.set(row.id, row);
+  }
+  return [...byId.values()];
+}
 
 export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" {
   const vs = Object.values(killed);

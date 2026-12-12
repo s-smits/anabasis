@@ -15,7 +15,7 @@ import {
 import { addedLines, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -316,7 +316,13 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
     head,
     args.flag("full") ? null : (resolved ?? fallback),
   );
-  if (base !== null && jobs.length + untested.length === 0 && pinned === null && stored === head) {
+  if (
+    base !== null &&
+    jobs.length + untested.length === 0 &&
+    pinned === null &&
+    stored === head &&
+    existsSync(reportPath)
+  ) {
     console.log(`${head.slice(0, 9)}: 0 diff mutants since ${base.slice(0, 9)}; ${reportPath}`);
     return 0;
   }
@@ -324,32 +330,33 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   for (const job of jobs) carryForward(tree, state, head, earlier, job);
   const [timeoutArg, localArg] = [args.int("timeout"), args.int("local")];
   if (timeoutArg !== null && timeoutArg <= 0) args.die(`--timeout must be positive: ${String(timeoutArg)}`);
-  if (localArg !== null && localArg <= 0) args.die(`--local must be positive: ${String(localArg)}`);
+  if (localArg !== null && localArg < 0) args.die(`--local must be non-negative: ${String(localArg)}`);
+  const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
   const deadline = deadlineOf(args.value("until"));
-  let finished = jobs.length === 0;
-  if (!finished && Date.now() < deadline) {
+  if (jobs.length > 0 && Date.now() < deadline) {
     try {
-      const { unrun } = await runMutants(tree, jobs, {
+      await runMutants(tree, jobs, {
+        fleet: true,
         local: localArg ?? undefined,
         stopAtKill: true,
         seconds: timeoutArg ?? 900,
         deadline,
         clones: join(state, "clone"),
+        ...keysIf(exclude.size > 0, () => ({ exclude })),
       });
-      finished = unrun === 0;
     } catch (error) {
       console.error(`nightly: ${errorMessage(error)}`);
     }
   }
-  const unfinished = finished
-    ? []
-    : jobs.flatMap(({ file, out, ids }) =>
-        resultsOf(out).length < (ids?.size ?? mutantsOf(tree, file).length) ? [file] : [],
-      );
+  const unfinished = jobs.flatMap(({ file, out, ids }) => {
+    const wanted = ids ?? new Set(mutantsOf(tree, file).map(({ id }) => id));
+    const got = new Set(resultsOf(out).map(({ id }) => id));
+    return [...wanted].some((id) => !got.has(id)) ? [file] : [];
+  });
   const complete = unfinished.length === 0;
   const prevFull = done?.full ?? null;
   const stats = writeReport({ tree, state, here, head, base, prevFull, jobs, untested, unfinished });
-  if (complete && stats.unread === 0 && pinned === null) {
+  if (complete && stats.unread === 0 && pinned === null && untested.length === 0) {
     writeFileSync(
       donePath,
       JSON.stringify({ commit: head, full: base === null ? head : (prevFull ?? base) }),
@@ -358,9 +365,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   console.log(
     `${head.slice(0, 9)}: ${String(stats.total)} mutants, ${String(stats.survived)} survived (${String(stats.added)} new), ${String(stats.unread)} unread; ${complete ? "complete" : "resumes next run"}; ${reportPath}`,
   );
-  return complete && stats.added === 0 && stats.unread === 0 && (base === null || untested.length === 0)
-    ? 0
-    : 3;
+  return complete && stats.added === 0 && stats.unread === 0 && untested.length === 0 ? 0 : 3;
 }
 
 if (import.meta.main) {

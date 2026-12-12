@@ -75,7 +75,7 @@ const ACTOR_BRIEF = [
 
 const MODEL_ALIASES = new Map<string, string>([
   ["gpt-6.2-sol", "gpt"],
-  ["gpt-6.2-astra", "astra"],
+  ["gpt-6.3-astra", "astra"],
 ]);
 
 export const modelAlias = (part: string): string => MODEL_ALIASES.get(part) ?? part;

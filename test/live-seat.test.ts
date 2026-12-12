@@ -281,9 +281,15 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(seats("astra", null, ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
       "--examiner",
-      "openai-codex/gpt-6.2-astra",
+      "openai-codex/gpt-6.3-astra",
       "--examiner-effort",
       "high",
+    ]);
+    expect(seats("gpt-6.3-astra", "medium", ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
+      "--examiner",
+      "openai-codex/gpt-6.3-astra",
+      "--examiner-effort",
+      "medium",
     ]);
     expect(seats("gpt-6.2-astra", "medium", ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
       "--examiner",
@@ -613,6 +619,69 @@ describe("live-seat draft visibility", () => {
       "--reviewer",
       "openai-codex/gpt-6.2-sol",
       "--reviewer-effort",
+      "high",
+    ]);
+    const legacyAstraSeed: LogEvent[] = [
+      {
+        at: "2026-12-09T09:59:00Z",
+        kind: "campaign.setting",
+        data: { solver: { model: "openai-codex/gpt-6.2-astra", effort: "medium" } },
+      },
+    ];
+    expect(
+      prepareSeatCommand({
+        model: "gpt-6.2-astra",
+        effort: null,
+        cap: 10,
+        command: ["tools/campaign/harness-builder.ts"],
+        events: legacyAstraSeed,
+        die,
+      }),
+    ).toEqual([
+      "tools/campaign/harness-builder.ts",
+      "--builder",
+      "openai-codex/gpt-6.2-astra",
+      "--builder-effort",
+      "high",
+      "--examiner",
+      "openai-codex/gpt-6.2-astra",
+      "--examiner-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-astra",
+      "--reviewer-effort",
+      "medium",
+      "--solver",
+      "openai-codex/gpt-6.2-astra",
+      "--solver-effort",
+      "medium",
+    ]);
+    expect(
+      prepareSeatCommand({
+        model: "openai-codex/gpt-6.2-astra",
+        effort: null,
+        cap: 10,
+        command: ["tools/campaign/harness-builder.ts"],
+        events: [],
+        die,
+      }),
+    ).toEqual([
+      "tools/campaign/harness-builder.ts",
+      "--builder",
+      "openai-codex/gpt-6.2-astra",
+      "--builder-effort",
+      "high",
+      "--examiner",
+      "openai-codex/gpt-6.2-astra",
+      "--examiner-effort",
+      "high",
+      "--reviewer",
+      "openai-codex/gpt-6.2-astra",
+      "--reviewer-effort",
+      "high",
+      "--solver",
+      "openai-codex/gpt-6.2-astra",
+      "--solver-effort",
       "high",
     ]);
     expect(

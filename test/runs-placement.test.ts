@@ -193,11 +193,11 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(empty.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
   });
 
-  it("seats the standard gpt and astra aliases on gpt-6.2-sol and gpt-6.2-astra with hhmm effort", async () => {
+  it("seats the standard gpt and astra aliases on gpt-6.2-sol and gpt-6.3-astra with hhmm effort", async () => {
     const { seats } = await import("../tools/runs/fresh.ts");
     for (const [alias, id] of [
       ["gpt", "openai-codex/gpt-6.2-sol"],
-      ["astra", "openai-codex/gpt-6.2-astra"],
+      ["astra", "openai-codex/gpt-6.3-astra"],
     ] as const) {
       expect(seats(alias, undefined)).toEqual({
         label: alias,

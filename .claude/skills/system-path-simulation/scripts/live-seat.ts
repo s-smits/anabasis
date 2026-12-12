@@ -41,7 +41,7 @@ import { runTraceVerb } from "./trace-forks.ts";
 
 const USAGE = `usage:
   live-seat.ts start --tree <worktree> --name sim-<what> --out <prefix> --cap <dollars> --minutes <n>
-    [--login N] [--model opus|sonnet|gpt|astra|gpt-6.2-sol|gpt-6.2-astra|<provider>/<id>|<b>,<e>,<r>,<s>]
+    [--login N] [--model opus|sonnet|gpt|astra|gpt-6.2-sol|gpt-6.3-astra|<provider>/<id>|<b>,<e>,<r>,<s>]
     [--effort low|medium|high|xhigh|<lmhx x4>] [--debrief "<custom target>"] [--mention <text>]... -- <command> <its flags>
   live-seat.ts read --seat <prefix> | --log <path> --from <event> [--mention <text>]... [--json]
   live-seat.ts stop <prefix>...

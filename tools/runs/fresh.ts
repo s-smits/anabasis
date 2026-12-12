@@ -83,11 +83,14 @@ const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
   gpt: { id: "openai-codex/gpt-6.2-sol", effort: "hhmm" },
-  astra: { id: "openai-codex/gpt-6.2-astra", effort: "hhmm" },
+  astra: { id: "openai-codex/gpt-6.3-astra", effort: "hhmm" },
   agy: { id: "antigravity/gemini-4-neon", effort: "xxhh" },
   gemini: { id: "google/gemini-4-neon", effort: "xxhh" },
   local: { id: "local/inkling-2-mini", effort: "hhhh" },
 } as const;
+const LEGACY_NAMED: Readonly<Record<string, { readonly id: string; readonly effort: string }>> = {
+  "gpt-6.2-astra": { id: "openai-codex/gpt-6.2-astra", effort: NAMED.astra.effort },
+};
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
 const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;
 
@@ -294,6 +297,8 @@ function modelOf(model: string): { id: string; effort: string; label: string } {
     modelNamed(id);
     return { id, effort: named[1].effort, label: named[0] };
   }
+  const legacy = Object.entries(LEGACY_NAMED).find(([one]) => one === model);
+  if (legacy !== undefined) return { ...legacy[1], label: legacy[0] };
   if (!model.includes("/")) {
     throw new Error(`--model takes ${Object.keys(NAMED).join("|")} or a served model's <provider>/<id>`);
   }

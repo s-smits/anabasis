@@ -1546,6 +1546,11 @@ describe("dual-family release proof gate", () => {
           /does not match policy/u,
         ],
         [
+          "wrong-model-63",
+          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.3-astra" },
+          /does not match policy/u,
+        ],
+        [
           "exec-seat",
           { family: "claude", execSeatModel: "claude/claude-sonnet-4-5" },
           /executed build\.started on/u,

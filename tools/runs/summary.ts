@@ -3,7 +3,7 @@ import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { endingOf } from "#src/kernel/reports.ts";
+import { endingOf, lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -221,12 +221,14 @@ export function progressOf<Run extends { readonly live: boolean }>(
   now: number,
 ): Run & Progress {
   const opened = Date.parse(events[0]?.at ?? "");
-  const reported = eventsOf(events, REPORTED);
+  const reported = lastReports(events);
+  const promoted = eventsOf(events, PROMOTED).length;
+  const reverted = eventsOf(events, "harness.reverted").length;
   return {
     ...seen,
-    promotions: eventsOf(events, PROMOTED).length,
+    promotions: Math.max(0, promoted - reverted),
     compared: reported.length,
-    allTied: reported.some(({ event: { data } }) => {
+    allTied: reported.some(({ data }) => {
       const scored = asRecord(data.scored);
       return data.reading !== "not-scored" && scored?.wins === 0 && scored.losses === 0;
     }),

@@ -28,7 +28,6 @@ import {
   readable,
   readNamed,
   waiters,
-  wholeLines,
 } from "#tools/runs/registry.ts";
 import type { Run, Running } from "#tools/runs/registry.ts";
 import {
@@ -277,13 +276,14 @@ function gatesOf(where: Where): Gate[] {
           ];
     }),
     gate("record", () => (record.length === 0 ? null : record)),
+    ...only(runs.flatMap((run) => outsideGate(where, run))),
     present(
       "synthesise",
       SYNTHESIS,
       "collect, render the prompt, and hand it to one session that writes synthesis.md",
       `${wri("collect")} && bun ${WRI} synthesis --out ${dir}`,
     ),
-    ...only(runs.flatMap((run) => [...runGates(where, run), ...outsideGate(where, run)])),
+    ...only(runs.flatMap((run) => runGates(where, run))),
     present(
       "vet",
       VETTING,
@@ -383,18 +383,14 @@ function logMetricsIn(among: readonly Run[], running: () => readonly Running[] =
     if (prev !== undefined) return prev;
     const run = among.find((each) => isCampaign(each) && each.name === name);
     looked ??= running();
+    const events = run === undefined ? null : held(run.path, logEvents);
     const res =
-      run === undefined
+      run === undefined || events === null
         ? { length: null, promotions: null }
-        : (() => {
-            const text = wholeLines(run.path);
-            const promoted = (text.match(/"kind":"harness\.promoted"/gu) ?? []).length;
-            const reverted = (text.match(/"kind":"harness\.reverted"/gu) ?? []).length;
-            return {
-              length: stillRunning(run, looked) ? null : text.split("\n").length - 1,
-              promotions: Math.max(0, promoted - reverted),
-            };
-          })();
+        : {
+            length: stillRunning(run, looked) ? null : events.length,
+            promotions: progressOf({ live: false }, events, 0).promotions,
+          };
     cache.set(name, res);
     return res;
   };
@@ -762,6 +758,22 @@ function ledgerViews(
   ];
 }
 
+function domainHistory(known: readonly Run[], domains: ReadonlySet<string>, now: number) {
+  const running = processes();
+  return known
+    .filter(
+      (r) => isCampaign(r) && r.seed !== true && !r.name.startsWith("test-") && domains.has(domainOf(r.name)),
+    )
+    .flatMap((run) => {
+      const events = held(run.path, logEvents);
+      if (events === null) return [];
+      const live = stillRunning(run, running);
+      const row = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
+      const opened = Date.parse(events[0]?.at ?? "");
+      return [{ row, opened: Number.isNaN(opened) ? 0 : opened }];
+    });
+}
+
 function main(args: CommandArgs): number {
   const repo = runtimeProcess.cwd();
   const [verb, dir] = args.positionals;
@@ -770,11 +782,12 @@ function main(args: CommandArgs): number {
   if (verb === "due") {
     const { shown, days, now, root } = standings(args, repo, known, args.positionals.slice(1));
     const allRecent = standings(args, repo, known, []).shown;
+    const activeDomains = new Set(allRecent.map(({ row }) => domainOf(row.name)));
     const head = gitMaybe(repo, "rev-parse", "HEAD") ?? "HEAD";
     for (const line of [
       ...dueLines(shown, changedAt, now, days),
-      ...domainBreakers(allRecent),
-      ...promptDriftIn(known, new Set(allRecent.map(({ row }) => domainOf(row.name)))),
+      ...domainBreakers(domainHistory(known, activeDomains, now)),
+      ...promptDriftIn(known, activeDomains),
       ...pendingOutsideReads(
         outsideOf(root),
         shown.map(({ row }) => row.name),

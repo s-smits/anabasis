@@ -57,7 +57,7 @@ const RULES_HEADING = "Hard rules";
 const TOOLS_HEADING = "Tools a lane runs";
 const VERDICTS = ["finding", "no finding", "could not read", "omitted"] as const;
 const PENDING = "pending";
-const RESOLUTIONS = ["confirmed", "refuted", "not-observed"] as const;
+const RESOLUTIONS = ["confirmed", "refuted", "inconclusive", "not-observed"] as const;
 type Resolution = (typeof RESOLUTIONS)[number];
 const RESOLUTION_SYNONYMS = new Map<string, Resolution>([
   ["held", "confirmed"],

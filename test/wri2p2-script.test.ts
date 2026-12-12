@@ -18,6 +18,7 @@ import {
   noPullOf,
   outcomesOf,
   pullsOf,
+  unresolvedOf,
 } from "#tools/wri/findings.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -49,7 +50,11 @@ const event = (hours: number, kind: LogEvent["kind"], data: JsonObject = {}): Lo
 });
 const opening = (hours = 0) => event(hours, "campaign.opened");
 const reported = (hours: number, wins: number, losses: number, ties: number, reading = "no-step") =>
-  event(hours, "comparison.reported", { reading, scored: { wins, losses, ties } });
+  event(hours, "comparison.reported", {
+    session: `g-${String(hours)}`,
+    reading,
+    scored: { wins, losses, ties },
+  });
 const promotedEvents = (count: number) => [
   opening(),
   ...Array.from({ length: count }, (_, idx) =>
@@ -86,6 +91,22 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
       reported(4, 2, 2, 4),
     ];
     expect(triggerOf(rowOf(live, fourNoStep, now))).toBe("4 comparisons with 0 promotions");
+    const settledAndReverted = [
+      opening(),
+      event(1, "comparison.reported", {
+        session: "g-1",
+        reading: "no-step",
+        scored: { wins: 2, losses: 1, ties: 5 },
+      }),
+      event(2, "comparison.reported", {
+        session: "g-1",
+        reading: "no-step",
+        scored: { wins: 2, losses: 1, ties: 5 },
+      }),
+      event(2, "harness.promoted", { harness: "1".repeat(8) }),
+      event(3, "harness.reverted", { harness: "0".repeat(8), from: "1".repeat(8) }),
+    ];
+    expect(rowOf(live, settledAndReverted, now)).toMatchObject({ compared: 1, promotions: 0 });
 
     const pausedLog = [
       opening(),
@@ -443,6 +464,17 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
       owed: ["parent-run:P1"],
       missing: ["parent-run:P1"],
     });
+    expect(
+      unresolvedOf(
+        {
+          predictions: "| id | group | claim |\n| --- | --- | --- |\n| P1 | first | spend <= $55 |\n",
+          outcomes: "| id | outcome |\n| --- | --- |\n| P1 | inconclusive ($66 between $55 and $75) |\n",
+          events: 10,
+        },
+        undefined,
+        "predictions.md",
+      ),
+    ).toEqual([]);
   });
 });
 

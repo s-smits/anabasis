@@ -593,15 +593,18 @@ describe("dual-family release proof gate", () => {
       readonly project?: string;
       readonly domain?: string;
       readonly aaFalse?: boolean;
+      readonly noPoweredAA?: boolean;
+      readonly selectionOnly?: boolean;
+      readonly unfrozen?: boolean;
       readonly reverted?: boolean;
       readonly unadmittedCheck?: boolean;
+      readonly unadmittedJudge?: boolean;
     },
   ): string {
     mkdirSync(dir, { recursive: true });
     const log = join(dir, "log.jsonl");
     const model = opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol";
-    const eff =
-      opts.family === "claude" ? ["high", "high", "medium", "medium"] : ["xhigh", "xhigh", "high", "high"];
+    const eff = ["high", "high", "medium", "medium"];
     const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
     append(log, "campaign.opened", {
       project: opts.project ?? opts.domain ?? "buffer",
@@ -609,13 +612,25 @@ describe("dual-family release proof gate", () => {
       seats: {
         builder: { model, effort: eff[0] ?? "high" },
         examiner: { model, effort: eff[1] ?? "high" },
-        reviewer: { model: revModel, effort: eff[2] ?? "high" },
+        reviewer: { model: revModel, effort: eff[2] ?? "medium" },
       },
-      solver: { model, effort: eff[3] ?? "high" },
+      solver: { model, effort: eff[3] ?? "medium" },
     });
-    if (opts.unadmittedCheck === true) {
-      append(log, "checker.read", { rows: [{ id: "c1", instrument: "author" }], admitted: [] });
+    if (opts.unfrozen !== true) {
+      append(log, "checker.read", {
+        contract: "c-hash",
+        checks: "k-hash",
+        faults: [],
+        rows: [
+          ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
+          ...(opts.unadmittedJudge === true ? [{ id: "j1", instrument: "judge" }] : []),
+        ],
+        admitted: [],
+        admittedJudge: [],
+      });
+      append(log, "contract.frozen", { contract: "c-hash", checks: "k-hash" });
     }
+    const poweredAA = { differences: [1000, -1000, 1000, -1000, 1000, -1000] };
     const pushEvent = (e: LogEvent) => append(log, e.kind, e.data);
     let prev = STARTER;
     for (let p = 1; p <= (opts.confirmed ?? 1); p += 1) {
@@ -644,7 +659,12 @@ describe("dual-family release proof gate", () => {
           starter: STARTER,
           reading: "step",
           level: 0.02,
-          noise: opts.aaFalse === true ? { differences: [1000, 1000, 1000, 1000, 1000, 1000] } : null,
+          noise:
+            opts.aaFalse === true
+              ? { differences: [1000, 1000, 1000, 1000, 1000, 1000] }
+              : opts.noPoweredAA === true
+                ? null
+                : poweredAA,
           scored: {},
           ...promo.terms,
         },
@@ -667,7 +687,9 @@ describe("dual-family release proof gate", () => {
       const conf = roundSolves(
         `g-${String(p)}s`,
         [next, STARTER],
-        Object.fromEntries(tasks.map((version) => [version, "PP FF"])),
+        Object.fromEntries(
+          tasks.map((version) => [version, opts.selectionOnly === true ? "PP PP" : "PP FF"]),
+        ),
       );
       pushEvent({
         at: AT,
@@ -748,7 +770,7 @@ describe("dual-family release proof gate", () => {
       });
       expect(patchOk.ok).toBe(true);
       expect(patchOk.lines.join("\n")).toContain("claude/claude-opus-5-5 hhmm");
-      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.2-sol xxhh");
+      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.2-sol hhmm");
 
       expect(
         checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeOne, codexOne], waive: null }).ok,
@@ -761,13 +783,13 @@ describe("dual-family release proof gate", () => {
         family: "claude",
         confirmed: 6,
         project: "buffer-run-a",
-        domain: "buffer",
+        domain: "buffer prompt variant A",
       });
       const claudeSixB = writeProofRun(join(root, "claude-six-b"), {
         family: "claude",
         confirmed: 6,
         project: "buffer-run-b",
-        domain: "buffer",
+        domain: "buffer prompt variant B",
       });
       const codexSixA = writeProofRun(join(root, "codex-six-a"), {
         family: "openai-codex",
@@ -799,8 +821,12 @@ describe("dual-family release proof gate", () => {
         ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/u],
         ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/u],
         ["aa", { family: "claude", aaFalse: true }, /A\/A false step/u],
+        ["no-aa", { family: "claude", noPoweredAA: true }, /no powered A\/A control/u],
+        ["unfrozen", { family: "claude", unfrozen: true }, /never frozen/u],
+        ["selection-only", { family: "claude", selectionOnly: true }, /0\/1 confirmed/u],
         ["reverted", { family: "claude", reverted: true }, /revert/u],
         ["unadmitted", { family: "claude", unadmittedCheck: true }, /unadmitted instrument/u],
+        ["unadmitted-judge", { family: "claude", unadmittedJudge: true }, /unadmitted instrument/u],
       ];
       for (const [name, opts, pattern] of hostile) {
         const bad = writeProofRun(join(root, name), opts);

@@ -917,6 +917,73 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       await put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT);
       expect(draftSession.counted().tries).toBe(1);
       expect(draftSession.done()).toBe("stands");
+
+      const toolTree = join(root, "tool-tree");
+      const binDir = join(toolTree, "bin");
+      mkdirSync(binDir, { recursive: true });
+      const badLaunch = join(binDir, "bad-launch");
+      writeFileSync(
+        badLaunch,
+        "#!/bin/sh\necho 'env: missing-bin: No such file or directory' >&2\nexit 127\n",
+      );
+      chmodSync(badLaunch, 0o755);
+      const parityCases: readonly [string, string, string, "faulty" | "non-result", RegExp][] = [
+        [
+          "non-string-file",
+          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: { "a.txt": 123 } }); return true; } };\n`,
+          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": {"a.txt": 123}})\n    return True\nCHECKS = {"check-ok": _c}\n`,
+          "faulty",
+          /non-string content for tool file/u,
+        ],
+        [
+          "unsafe-file",
+          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: { "../x": "hi" } }); return true; } };\n`,
+          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": {"../x": "hi"}})\n    return True\nCHECKS = {"check-ok": _c}\n`,
+          "faulty",
+          /tool file/u,
+        ],
+        [
+          "launch-127",
+          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "bad-launch" }); return r.exitCode === 0; } };\n`,
+          `def _c(req, rt):\n    r = rt.tools.run({"toolId": "bad-launch"})\n    return r["exitCode"] == 0\nCHECKS = {"check-ok": _c}\n`,
+          "non-result",
+          /before its program ran/u,
+        ],
+      ];
+      for (const [slug, tsSrc, pySrc, wantKind, pattern] of parityCases) {
+        for (const [lang, file, src] of [
+          ["ts", "evaluator.ts", tsSrc],
+          ["py", "evaluator.py", pySrc],
+        ] as const) {
+          const dir = join(root, `parity-${slug}-${lang}`);
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(
+            join(dir, "brief.json"),
+            JSON.stringify({
+              correctnessContract: "check-program/v1",
+              truthChecks: [
+                {
+                  id: "check-ok",
+                  citedDecisionIds: ["R1"],
+                  execution: {
+                    families: "all",
+                    publicInputPaths: [],
+                    artifactPaths: [],
+                    hidden: "none",
+                    requiredToolIds: ["bad-launch"],
+                    evidence: { kind: "authored" },
+                  },
+                },
+              ],
+            }),
+          );
+          writeFileSync(join(dir, file), src);
+          const verifyFn = openVerifier({ checks: dir, tools: toolTree });
+          const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
+          expect([slug, lang, res.kind]).toEqual([slug, lang, wantKind]);
+          expect("reason" in res ? res.reason : "").toMatch(pattern);
+        }
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

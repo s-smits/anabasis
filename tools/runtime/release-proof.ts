@@ -1,9 +1,9 @@
 import { climbReportData } from "../../src/campaign/climb.ts";
 import { openingOf } from "../../src/campaign/opening.ts";
-import { unadmitted } from "../../src/kernel/acceptance.ts";
+import { frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
 import { eventsOf, LOG_FILE, read } from "../../src/kernel/log.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
-import { dirname, join } from "../../src/meta/path.ts";
+import { basename, dirname, join } from "../../src/meta/path.ts";
 import { plural } from "../../src/meta/text.ts";
 import { receipts } from "../runs/receipt.ts";
 import { SEED_FILE } from "../runs/registry.ts";
@@ -23,6 +23,16 @@ interface ReleaseProofCheck {
   readonly ok: boolean;
   readonly lines: readonly string[];
   readonly reasons: readonly string[];
+}
+
+function canonicalDomain(project: string | null, fallback: string): string {
+  const chosen = project !== null && project.trim() !== "" ? project : fallback;
+  const raw = chosen.trim().toLowerCase();
+  const stripped = raw.replace(
+    /-(?:fresh|seeded|run|opus|codex|claude|gpt|forked|stacked|ablation|pr\d+).*$/u,
+    "",
+  );
+  return stripped === "" ? raw : stripped;
 }
 
 function releaseBarOf(tag: string): { readonly minConfirmed: number; readonly minDomains: number } {
@@ -69,22 +79,32 @@ function inspectProof(
       reason: `${path}: provider ${providers[0] ?? "unknown"} is not in ${PROOF_FAMILIES.join(", ")}`,
     };
   }
-  const badInstruments = unadmitted(events);
+  if (frozenChecker(events) === null) {
+    return { reason: `${path}: exam checker was never frozen` };
+  }
+  const badInstruments = [
+    ...unadmitted(events, undefined, "author"),
+    ...unadmitted(events, undefined, "judge"),
+  ];
   if (badInstruments.length > 0) {
     return { reason: `${path}: unadmitted instrument(s): ${badInstruments.join(", ")}` };
   }
   const reverts = eventsOf(events, "harness.reverted").length;
   if (reverts > 0) return { reason: `${path}: recorded ${plural(reverts, "revert")}` };
   const { controls, reads } = climbReportData(events);
+  const poweredControls = controls.filter((one) => one.able);
+  if (poweredControls.length === 0) {
+    return { reason: `${path}: no powered A/A control recorded` };
+  }
   const aaSteps = controls.filter((one) => one.step).length;
   if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
-  const confirmed = reads.filter((one) => one.confirmed).length;
+  const confirmed = reads.filter((one) => one.confirmed && one.after === "gain").length;
   const efforts = seats.map((seat) => seat.effort[0] ?? "?").join("");
   return {
     proof: {
       family,
       confirmed,
-      domain: opening.prompt ?? opening.project ?? path,
+      domain: canonicalDomain(opening.project, basename(dirname(log))),
       summary: `${family} (${solver.model} ${efforts}): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
     },
   };

@@ -116,6 +116,8 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   },
   "contract.frozen": (d) =>
     `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
+  "draft.started": (d) => `· draft ${word(d.session)} started on ${word(d.model)}`,
+  "draft.finished": (d) => `◆ draft ${word(d.session)} ended (${word(d.ended)})${cost(d)}`,
   "build.started": (d) => `· build ${word(d.session)} started on ${word(d.model)}`,
   "exam.started": (d) => `· exam ${word(d.session)} started on ${word(d.model)}`,
   "build.finished": (d) => {
@@ -142,9 +144,12 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     isString(d.for)
       ? `⚠ waited ${isNumber(d.ms) ? minutes(d.ms) : "?"} for ${d.for}${isString(d.until) ? ` until ${d.until}` : ""}`
       : null,
-  "referee.finding": (d) => `· Referee on ${word(d.task)}: ${short(d.reason)}`,
+  "referee.finding": (d) =>
+    d.ruling === "check-defect" || d.ruling === "unclear"
+      ? `⚠ Referee ruled ${word(d.ruling)} on ${word(d.task)}: ${short(d.reason)}`
+      : `· Referee on ${word(d.task)}: ${short(d.reason)}`,
   "referee.draft": (d) =>
-    `· Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
+    `${d.verdict === "sound" ? "◆" : "⚠"} Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
   "comparison.started": startLine,
   [REPORTED]: reportLine,
 };

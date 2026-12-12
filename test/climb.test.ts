@@ -12,7 +12,7 @@ import { nextAction } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/state.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
-import { type Condition, conditionId, settingId } from "../src/kernel/condition.ts";
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { GUIDE_FILE } from "../src/meta/bundle-layout.ts";
 import {
@@ -33,6 +33,7 @@ import { ANSWER_FILE } from "../src/tools/answer.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
+import { condition } from "./helpers/examiner-seat.ts";
 import { fixtureTasks, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 import { objectiveLog } from "./helpers/starter-chain.ts";
@@ -52,28 +53,6 @@ const folder = join(REPO, ".ana", "d2", NAME);
 
 const AT = "2026-10-10T00:00:00.000Z";
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
-const condition = (task: string, harness: string): Condition => ({
-  contract: "c1",
-  harness,
-  task,
-  model: "faux/solver",
-  effort: "medium",
-  prices: { "faux/solver": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-  runtime: {},
-  compaction: "off",
-  solverTools: harness,
-  verifierTools: "t1",
-  sandbox: "p1",
-  limits: {
-    wallSeconds: 600,
-    turns: 12,
-    shellDefaultSeconds: 30,
-    shellMaxSeconds: 60,
-    concurrency: 1,
-  },
-  host: "h",
-  side: "test",
-});
 const SETTING = settingId(condition("any", "any"));
 const heldOut = (version: string) => [
   event("task.proposed", { version, taskId: version }),

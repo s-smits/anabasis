@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
-  createAssistantMessageEventStream,
   createModels,
   fauxAssistantMessage,
   fauxProvider,
@@ -8,7 +7,6 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
 import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
@@ -43,6 +41,7 @@ import { keysIf } from "../src/meta/optional-key.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { storedZip } from "../src/meta/zip.ts";
+import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import type { AuditFinding } from "../src/audit/auditor.ts";
 import { publicResource, text, tool } from "../src/tools/answer.ts";
 import { openHarness } from "../src/harness/open.ts";
@@ -2258,42 +2257,10 @@ describe.concurrent("what a practice solve used", () => {
       [],
       true,
     );
-    let firstTurn = true;
     await session(
       {
         ...s.request,
-        models: (...given) => {
-          const baseModels = s.request.models(...given);
-          // SAFETY: inherited instance supplies every method; streamSimple attaches compaction diagnostics on turn 1.
-          const compactedModels = Object.create(baseModels) as typeof baseModels;
-          compactedModels.streamSimple = (...asked: Parameters<typeof baseModels.streamSimple>) => {
-            const streamed = createAssistantMessageEventStream();
-            (async () => {
-              for await (const event of baseModels.streamSimple(...asked)) {
-                if (event.type === "done" && firstTurn) {
-                  firstTurn = false;
-                  streamed.push({
-                    ...event,
-                    message: {
-                      ...event.message,
-                      diagnostics: [
-                        {
-                          type: CLAUDE_COMPACTED,
-                          timestamp: Date.now(),
-                          details: { tokensBefore: 1000, seconds: 1 },
-                        },
-                      ],
-                    },
-                  });
-                } else {
-                  streamed.push(event);
-                }
-              }
-            })().catch(() => undefined);
-            return streamed;
-          };
-          return compactedModels;
-        },
+        models: (...given) => withFirstTurnCompaction(s.request.models(...given)),
       },
       s,
       s.walled,

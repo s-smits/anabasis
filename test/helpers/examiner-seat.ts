@@ -1,7 +1,14 @@
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+  createAssistantMessageEventStream,
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
+import type { FauxResponseStep, Models } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { CLAUDE_COMPACTED } from "../../src/agent/backends/claude.ts";
 import type { AgentTool } from "../../src/agent/session.ts";
 import type { Draft } from "../../src/examiner/draft.ts";
 import type { ExamRequest } from "../../src/examiner/session.ts";
@@ -131,6 +138,39 @@ export const condition = (task: string, harness: string): Condition => ({
   host: "h",
   side: "test",
 });
+
+export function withFirstTurnCompaction<M extends Pick<Models, "streamSimple">>(baseModels: M): M {
+  let firstTurn = true;
+  // SAFETY: inherited instance supplies every method; streamSimple attaches compaction diagnostics on turn 1.
+  const compacted = Object.create(baseModels) as M;
+  compacted.streamSimple = (...asked: Parameters<Models["streamSimple"]>) => {
+    const streamed = createAssistantMessageEventStream();
+    (async () => {
+      for await (const event of baseModels.streamSimple(...asked)) {
+        if (event.type === "done" && firstTurn) {
+          firstTurn = false;
+          streamed.push({
+            ...event,
+            message: {
+              ...event.message,
+              diagnostics: [
+                {
+                  type: CLAUDE_COMPACTED,
+                  timestamp: Date.now(),
+                  details: { tokensBefore: 1000, seconds: 1 },
+                },
+              ],
+            },
+          });
+        } else {
+          streamed.push(event);
+        }
+      }
+    })().catch(() => undefined);
+    return streamed;
+  };
+  return compacted;
+}
 
 export function toolOf(opened: { readonly tools: readonly AgentTool[] }, named?: string): AgentTool {
   return present(

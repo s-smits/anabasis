@@ -190,4 +190,42 @@ describe("the grade rows", () => {
     ]);
     for (const banned of BLIND) expect(out).not.toMatch(banned);
   });
+
+  it("excludes unexecuted screened suffixes from scored tasks and --rows, and marks executed unscored tasks separately", () => {
+    const screenedLog = join(dir, "screened", "log.jsonl");
+    mkdirSync(join(dir, "screened"), { recursive: true });
+    const [vScored, vDisputed, vScreened] = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
+    for (const [version, taskId] of [
+      [vScored, "s-1"],
+      [vDisputed, "s-2"],
+      [vScreened, "s-3"],
+    ] as const) {
+      append(screenedLog, "task.proposed", { version, taskId, session: "x-1", task: task(taskId, TRIS) });
+      append(screenedLog, "task.gate", { version, gate: 1, outcome: "passed" });
+    }
+    append(screenedLog, "comparison.started", {
+      session: "g-1",
+      old: STARTER,
+      fresh: FRESH,
+      starter: STARTER,
+      screen: 2,
+      tasks: [vScored, vDisputed, vScreened],
+    });
+    append(screenedLog, "comparison.reported", {
+      session: "g-1",
+      old: STARTER,
+      fresh: FRESH,
+      screened: true,
+      tasks: 2,
+      disputed: [vDisputed],
+      frontier: { of: [vScored], differences: [-100] },
+      reading: "not-scored",
+    });
+    const body = tasksOf(screenedLog).out;
+    expect(body).toContain("s-1  written by x-1  scored in g-1");
+    expect(body).toContain("s-2  written by x-1  executed, not scored in g-1");
+    expect(body).not.toContain("s-3");
+    const rows = tasksOf(screenedLog, "--rows").out.replace(/\n$/u, "").split("\n");
+    expect(rows).toEqual(["task\tscreened\ts-1\t", `version\tscreened\t${FRESH}\t`]);
+  });
 });

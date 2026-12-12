@@ -61,14 +61,14 @@ export interface Measure {
   readonly counts: (runs: readonly Run[]) => string;
 }
 
-export interface Window {
+interface Window {
   readonly back: number;
   readonly from: number;
   readonly to: number;
   readonly runs: readonly Run[];
 }
 
-export interface Change {
+interface Change {
   readonly relative: number | null;
   readonly shift: Shift;
   readonly verdict:
@@ -281,23 +281,20 @@ function pooledLine(window: Window): string {
   return `${opened}, ${plural(window.runs.length, "run")}, ${plural(distinct("setting").length, "setting")}, ${distinct("release").join(", ")}`;
 }
 
-export function guardOf(
-  then: readonly Run[],
-  now: readonly Run[],
-  precomputed: ReadonlyMap<Measure, Change> | null = null,
-): { pattern: string; line: string } {
-  const read = [MEASURES.speed, MEASURES.confirmed, MEASURES.after].map((measure) => ({
-    measure,
-    change: precomputed?.get(measure) ?? changeOf(measure, then, now),
-  }));
+function guardOf(then: readonly Run[], now: readonly Run[], byMeasure: ReadonlyMap<Measure, Change>): string {
+  const read = [MEASURES.speed, MEASURES.confirmed, MEASURES.after].flatMap((measure) => {
+    const change = byMeasure.get(measure);
+    return change === undefined ? [] : [{ measure, change }];
+  });
   const [speed, ...held] = read.map(({ change }) => change);
-  if (speed?.verdict === "no value" || held.every(({ verdict }) => verdict === "no value")) {
-    return {
-      pattern: "not read",
-      line: "not read: a window holds no promotion the starter read, or no active hour.",
-    };
+  if (
+    speed === undefined ||
+    speed.verdict === "no value" ||
+    held.every(({ verdict }) => verdict === "no value")
+  ) {
+    return "not read: a window holds no promotion the starter read, or no active hour.";
   }
-  const faster = Math.sign(speed?.relative ?? 0);
+  const faster = Math.sign(speed.relative ?? 0);
   const signs = held.map(({ relative }) => Math.sign(relative ?? 0)).filter((sign) => sign !== 0);
   const holding = signs.every((sign) => sign === signs[0]) ? (signs[0] ?? 0) : 0;
   const pattern = faster === 0 || holding === 0 ? MIXED : faster === holding ? "together" : "apart";
@@ -309,10 +306,7 @@ export function guardOf(
     ({ measure, change }) =>
       `${measure.name} ${valued(measure, now)} against ${valued(measure, then)} (${changed(change)})`,
   );
-  return {
-    pattern,
-    line: `${pattern}: ${reading}${past ? "" : "; none of the three moved past the spread between runs, so the pattern is a lead only"}. ${told.join("; ")}.`,
-  };
+  return `${pattern}: ${reading}${past ? "" : "; none of the three moved past the spread between runs, so the pattern is a lead only"}. ${told.join("; ")}.`;
 }
 
 function packLines(
@@ -372,13 +366,13 @@ function packLines(
       printed(head, rows, format),
       "",
       ...earlier.map((then, nth) => {
-        const computed = new Map(LISTED.map((measure, at) => [measure, changes[at]?.[nth]] as const));
-        const kept = new Map(
-          [...computed].flatMap(([measure, change]) =>
-            change === undefined ? [] : [[measure, change] as const],
-          ),
+        const byMeasure = new Map(
+          LISTED.flatMap((measure, at) => {
+            const change = changes[at]?.[nth];
+            return change === undefined ? [] : [[measure, change] as const];
+          }),
         );
-        return `Climb vs confirmation (current vs ${labelOf(then)}): ${guardOf(then.runs, now.runs, kept).line}`;
+        return `Climb vs confirmation (current vs ${labelOf(then)}): ${guardOf(then.runs, now.runs, byMeasure)}`;
       }),
       "",
     ],

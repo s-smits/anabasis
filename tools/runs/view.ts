@@ -1,5 +1,5 @@
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
-import { epochsOf, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { climbReportData, starterIn } from "#src/campaign/climb.ts";
 import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
@@ -186,7 +186,7 @@ export async function view(args: readonly string[]): Promise<void> {
   const successor = eventsOf(events, "campaign.ended").at(-1)?.event.data.successor;
   const lines = viewLines(name, campaign, Date.now(), called);
   const open = openSteps(campaign.steps);
-  const reads = starterReads(events);
+  const climb = climbReportData(events);
   const { barLines, epochLine } = await import("../campaign/close.ts");
   const harnessLine = harnessSummaryRow(run.path, campaign, events, called);
   console.log(
@@ -196,8 +196,8 @@ export async function view(args: readonly string[]): Promise<void> {
       ...(isString(successor) ? [row("successor", successor)] : []),
       ...lines.slice(2),
       "Climb summary",
-      ...epochsOf(events).map((epoch) => `  ${epochLine(epoch, called, reads)}`),
-      ...barLines(events).map((bar) => `  ${bar}`),
+      ...climb.epochs.map((epoch) => `  ${epochLine(epoch, called, climb.reads)}`),
+      ...barLines(events, climb).map((bar) => `  ${bar}`),
       open.length === 0 ? "Next step" : `Next step (with ${open.join(", ")} still open)`,
       `  ${decidedLine(decidedOn(events, values))}`,
     ].join("\n"),

@@ -1,4 +1,4 @@
-import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { climbReportData } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
@@ -141,19 +141,17 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
 };
 
 export function promotionsOf(events: readonly LogEvent[]): Promotion[] {
-  const reads = starterReads(events);
-  return epochsOf(events)
-    .slice(1)
-    .map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
-      const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
-      return {
-        digest: reference.slice(0, DIGEST_CHARS),
-        read:
-          session === null || tally === null
-            ? null
-            : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
-      };
-    });
+  const { epochs, reads } = climbReportData(events);
+  return epochs.slice(1).map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
+    const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
+    return {
+      digest: reference.slice(0, DIGEST_CHARS),
+      read:
+        session === null || tally === null
+          ? null
+          : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
+    };
+  });
 }
 
 export function climbed(

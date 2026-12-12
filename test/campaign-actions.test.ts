@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { cohortSplitSummary } from "../src/campaign/climb.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import type { Plan } from "../src/campaign/state.ts";
-import { type Condition, conditionId } from "../src/kernel/condition.ts";
+import { conditionId } from "../src/kernel/condition.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { comparisonToolErrors } from "../src/kernel/trace.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
@@ -26,6 +26,8 @@ import {
   sharedOf,
   turnOf,
 } from "../tools/campaign/campaign-terms.ts";
+
+import { condition } from "./helpers/examiner-seat.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
 const AT_ONE = "2026-11-26T00:01:00.000Z";
@@ -383,28 +385,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
   });
 
   it("warns in campaign_status on thin frontier pools and zero-deliverable practice verdicts", () => {
-    const cond: Condition = {
-      contract: "c1",
-      harness: STARTER,
-      task: "t-1",
-      model: "faux/solver",
-      effort: "medium",
-      prices: { "faux/solver": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-      runtime: {},
-      compaction: "off",
-      solverTools: STARTER,
-      verifierTools: "t1",
-      sandbox: "p1",
-      limits: {
-        wallSeconds: 600,
-        turns: 12,
-        shellDefaultSeconds: 30,
-        shellMaxSeconds: 60,
-        concurrency: 1,
-      },
-      host: "h",
-      side: "test",
-    };
+    const cond = condition("t-1", STARTER);
     const cid = conditionId(cond);
     const events: LogEvent[] = [
       ev("exam.drafted", { session: "d-1", draft: { evaluator: "return req.files.length > 0;" } }),
@@ -553,30 +534,8 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       }),
     ).toBe("selection 6-1-0, post-promotion 1-5-2");
 
-    const baseCond = (harness: string): Condition => ({
-      contract: "c1",
-      harness,
-      task: "t-0",
-      model: "faux/solver",
-      effort: "medium",
-      prices: { "faux/solver": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-      runtime: {},
-      compaction: "off",
-      solverTools: harness,
-      verifierTools: "t1",
-      sandbox: "p1",
-      limits: {
-        wallSeconds: 600,
-        turns: 12,
-        shellDefaultSeconds: 30,
-        shellMaxSeconds: 60,
-        concurrency: 1,
-      },
-      host: "h",
-      side: "test",
-    });
-    const oldCond = baseCond(STARTER);
-    const freshCond = baseCond(H1);
+    const oldCond = condition("t-0", STARTER);
+    const freshCond = condition("t-0", H1);
     const oldId = conditionId(oldCond);
     const freshId = conditionId(freshCond);
     const events: LogEvent[] = [

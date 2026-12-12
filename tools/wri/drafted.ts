@@ -359,7 +359,7 @@ export async function grade(options: GradeOptions): Promise<number> {
     packRoots: [staged.bundle],
   });
   const judged = async (task: Task, answer: JsonValue, files?: readonly AnswerFile[]) => {
-    const fault = answerFormat === undefined ? null : answerFormatFault(answerFormat, answer);
+    const fault = answerFormatFault(answerFormat, answer);
     return fault === null ? spelled(await verify(task, answer, undefined, files)) : `fail format: ${fault}`;
   };
   const emit = options.emit ?? console.log;

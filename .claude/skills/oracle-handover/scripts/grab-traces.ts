@@ -90,7 +90,7 @@ export function parseSelector(text: string): Selector {
   };
 }
 
-export function pick(items: string, count: number): number[] {
+function pick(items: string, count: number): number[] {
   const out = new Set<number>();
   for (const raw of items.split(",")) {
     const item = raw.trim();
@@ -112,7 +112,7 @@ export function pick(items: string, count: number): number[] {
   return [...out];
 }
 
-export function groupsOf(events: readonly LogEvent[], seat: TraceRole, id: string | null): Group[] {
+function groupsOf(events: readonly LogEvent[], seat: TraceRole, id: string | null): Group[] {
   const own = tracesIn(events).filter(
     (each): each is Turn | Call =>
       each.part !== "compacted" &&

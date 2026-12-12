@@ -4,6 +4,7 @@ import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
 import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import type { Plan } from "./state.ts";
 
 export interface AgentConfig {
@@ -111,6 +112,7 @@ export function planOf(
     readonly pastStop?: string | undefined;
     readonly admits?: readonly string[] | undefined;
     readonly practice?: number | undefined;
+    readonly currentInstrument?: string | undefined;
   },
   opening: Opening | null = openingOf(events),
 ): Plan {
@@ -133,5 +135,7 @@ export function planOf(
     admits: [...new Set([...(beside.admits ?? []), ...autoAuthor, ...autoJudge])],
     practice: beside.practice ?? null,
     promotions: Number.isInteger(cap) && cap > 0 ? cap : null,
+    attended: opening?.attended === true,
+    ...keyIfDefined("currentInstrument", beside.currentInstrument),
   };
 }

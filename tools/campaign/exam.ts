@@ -86,8 +86,10 @@ export function checkProgram(bundle: string, to: string): string {
   return to;
 }
 
-export const readPack = (bundle: string): { brief: PackBrief; tasks: Task[] } => ({
-  brief: parseJsonAs<PackBrief>(readFileSync(join(bundle, BRIEF_FILE), "utf8")),
+export const readPack = (bundle: string, checks?: string): { brief: PackBrief; tasks: Task[] } => ({
+  brief: parseJsonAs<PackBrief>(
+    readFileSync(checks === undefined ? join(bundle, BRIEF_FILE) : join(checks, CHECK_BRIEF), "utf8"),
+  ),
   tasks: parseJsonAs<Task[]>(readFileSync(join(bundle, TASKS_FILE), "utf8")),
 });
 
@@ -202,13 +204,19 @@ export function stagedExamOf(log: string): Staged | null {
 function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
   const toolchain = join(bundle, TOOL_TREE_DIR);
   if (sourceHome !== undefined) {
-    rmSync(toolchain, { recursive: true, force: true });
     const homeTools = join(sourceHome, TOOL_TREE_DIR);
     const homeStat = lstatSync(homeTools, { throwIfNoEntry: false });
     if (homeStat !== undefined) {
       if (!homeStat.isDirectory()) {
         throw new Error(`${TOOL_TREE_DIR} in your drafting home must be a directory, not a file or symlink`);
       }
+      const homeBinStat = lstatSync(join(homeTools, "bin"), { throwIfNoEntry: false });
+      if (homeBinStat !== undefined && !homeBinStat.isDirectory()) {
+        throw new Error(".toolchain/bin in your drafting home must be a directory, not a file or symlink");
+      }
+    }
+    rmSync(toolchain, { recursive: true, force: true });
+    if (homeStat !== undefined) {
       cpSync(homeTools, toolchain, { recursive: true, verbatimSymlinks: true });
       refuseNamingHome(toolchain, sourceHome, TOOL_TREE_DIR);
     }
@@ -314,12 +322,22 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
     const { bundle, checks } = stageExam(dir, draft, sourceHome);
-    const pack = readPack(bundle);
-    const contract = contractOf(pack.brief, draft.answerFormat);
-    const controls = packControls(bundle);
     const tools = join(bundle, ".toolchain");
     const verify = openVerifier({ checks, tools });
+    const captured = verify.identity;
+    if (captured === undefined) throw new Error("verifier missing captured instrument identity");
+    const pack = readPack(bundle, checks);
+    const contract = contractOf(pack.brief, draft.answerFormat);
+    const controls = packControls(bundle);
+    const checker = {
+      contract: contractHash(contract),
+      checks: captured.checks,
+      tools: captured.tools,
+    };
     const brief = readBrief(checks);
+    if (hashJsonValue(checkProgramVersion(checks)) !== checker.checks) {
+      throw new Error("check program changed while opening verifier");
+    }
     const reading = await readChecker({
       verify,
       brief,
@@ -329,12 +347,13 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       found: toolOnPath(bundle),
       width,
     });
-    const checker = {
-      contract: contractHash(contract),
-      checks: hashJsonValue(checkProgramVersion(checks)),
-      tools: verifierToolsDigest({ checks, tools }),
-    };
-    const faults: readonly string[] = reading.faults;
+    const afterChecks = hashJsonValue(checkProgramVersion(checks));
+    const afterTools = verifierToolsDigest({ checks, tools });
+    const drift =
+      afterChecks !== checker.checks || afterTools !== checker.tools
+        ? ["exam instrument (contract, checks, or verifier tools) changed during checker read"]
+        : [];
+    const faults: readonly string[] = [...reading.faults, ...drift];
     return {
       faults,
       read: {

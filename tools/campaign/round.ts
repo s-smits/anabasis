@@ -9,10 +9,19 @@ import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
 import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
-import { JUDGE_STEP, scoresIn, testedSet, testOf, TIE_BREAK_STEP } from "#src/kernel/compare.ts";
-import type { JudgeWeights, ObjectiveRule } from "#src/kernel/compare.ts";
+import {
+  JUDGE_STEP,
+  type JudgeWeights,
+  type ObjectiveRule,
+  scoresIn,
+  type StepTest,
+  stepTestIn,
+  testedSet,
+  testOf,
+  TIE_BREAK_STEP,
+} from "#src/kernel/compare.ts";
 import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
@@ -284,11 +293,12 @@ export async function runCheckpoint(input: {
   stayAwake();
   const report = await checkpoint(request);
   const events = read(campaign.log, TRACE_KINDS);
+  const started = eventsOf(events, "comparison.started").findLast(({ event }) => event.data.session === id);
   const said = predicted(events, id);
   console.log(JSON.stringify(report, null, 2));
   console.log(JSON.stringify(stopRule(events), null, 2));
   for (const line of [
-    ...reportLines(report),
+    ...reportLines(report, stepTestIn(started?.event.data)),
     ...(said === null ? [] : [`predicted before the first solve: ${said}`, `read: ${report.reading}`]),
   ]) {
     console.log(line);
@@ -390,29 +400,35 @@ export async function runSession(input: {
 const rounded = (share: number) => String(Math.round(1000 * share) / 1000);
 const percent = (share: number) => `${String(Math.round(100 * share))}%`;
 
-function stepTestLines(test: Report["scored"] | Report["frontier"]): string[] {
+function stepTestLines(test: Report["scored"] | Report["frontier"], method: StepTest = "wilcoxon"): string[] {
   if (test?.falseRate === undefined) return [];
   const share = test.detectable ?? null;
-  const stepped = testOf(scoresIn(test));
+  const stepped = testOf(scoresIn(test), method);
   const untied = stepped.wins + stepped.losses;
+  const name = method === "sign" ? "sign" : "Wilcoxon signed-rank";
+  const weighting =
+    method === "sign" ? "each untied task counts equally" : "each untied task is weighted by its signed rank";
   return [
-    `paired sign-flip test over ${plural(untied + stepped.ties, "scored task")} (${String(untied)} untied): at 80% power this detects ${share === null ? "no share of them" : `a harness winning ${percent(share)} of them`}`,
+    `paired ${name} test over ${plural(untied + stepped.ties, "scored task")} (${String(untied)} untied): at 80% power this detects ${share === null ? "no share of them" : `a harness winning ${percent(share)} of them`}`,
     `at these margins, equal harnesses trigger a false step ${String(Math.round(1000 * test.falseRate) / 10)}% of the time (capped by alpha)`,
-    `p = ${rounded(stepped.p)}: each untied task is weighted by its score margin${stepped.losses === 0 && untied > 0 ? ` (when every untied task is won, p = 0.5^${String(untied)} = ${rounded(0.5 ** untied)})` : ""}`,
+    `p = ${rounded(stepped.p)}: ${weighting}${stepped.losses === 0 && untied > 0 ? ` (when every untied task is won, p = 0.5^${String(untied)} = ${rounded(0.5 ** untied)})` : ""}`,
   ];
 }
 
-export function reportLines({
-  valid,
-  objective,
-  scored = null,
-  frontier,
-  noise,
-  turns = null,
-  points = null,
-  ...apart
-}: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &
-  Partial<Pick<Report, "scored" | "turns" | "points" | Apart>>): string[] {
+export function reportLines(
+  {
+    valid,
+    objective,
+    scored = null,
+    frontier,
+    noise,
+    turns = null,
+    points = null,
+    ...apart
+  }: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &
+    Partial<Pick<Report, "scored" | "turns" | "points" | Apart>>,
+  method: StepTest = "wilcoxon",
+): string[] {
   if (valid === null) return [];
   const both = Object.values(turns ?? {}).flatMap(({ old, fresh }) =>
     old === null || fresh === null ? [] : [{ old, fresh }],
@@ -421,14 +437,18 @@ export function reportLines({
   const aa =
     noise === null
       ? []
-      : [
-          `reference A/A control (mirrored halves of reference solves across ${plural(noise.wins + noise.losses + noise.ties, "scored task")}, ${String(noise.wins + noise.losses)} untied):`,
-          `  tie share ${noise.wins + noise.losses + noise.ties === 0 ? "none" : percent(noise.ties / (noise.wins + noise.losses + noise.ties))}: fraction of tasks tied at half the rollouts per side`,
-          `  flip rate ${noise.flips === null ? "none" : percent(noise.flips)}: how often two reference solves of the same task disagree on validity`,
-          `  80% detectable shift: ${(noise.detectable ?? null) === null ? "none (too few untied tasks to power the A/A check)" : `detects a half winning ${percent(noise.detectable ?? 0)} of untied tasks at alpha`}`,
-        ];
+      : noise.judging === "omitted"
+        ? [
+            `reference A/A control (judging omitted; code-only across ${plural(noise.wins + noise.losses + noise.ties, "scored task")}, ${String(noise.wins + noise.losses)} untied; excluded from A/A false-positive rate)`,
+          ]
+        : [
+            `reference A/A control (mirrored halves of reference solves across ${plural(noise.wins + noise.losses + noise.ties, "scored task")}, ${String(noise.wins + noise.losses)} untied):`,
+            `  tie share ${noise.wins + noise.losses + noise.ties === 0 ? "none" : percent(noise.ties / (noise.wins + noise.losses + noise.ties))}: fraction of tasks tied at half the rollouts per side`,
+            `  flip rate ${noise.flips === null ? "none" : percent(noise.flips)}: how often two reference solves of the same task disagree on validity`,
+            `  80% detectable shift: ${(noise.detectable ?? null) === null ? "none (too few untied tasks to power the A/A check)" : `detects a half winning ${percent(noise.detectable ?? 0)} of untied tasks at alpha`}`,
+          ];
   return [
-    ...stepTestLines(testedSet(scored, frontier)),
+    ...stepTestLines(testedSet(scored, frontier), method),
     ...aa,
     ...accounted(apart),
     `each harness by itself, as how many tasks had ${valid.old.map((_, count) => String(count)).join(", ")} valid answers in ${String(valid.old.length - 1)} solves (a count of tasks a column, not a share):`,

@@ -40,9 +40,11 @@ const heldTasks = (count: number): LogEvent[] =>
 
 const checked = (faults: readonly string[] = []) =>
   ev(CHECKER_READ, { contract: "c", checks: "k", faults: [...faults] });
+const frozen = () => ev("contract.frozen", { contract: "c", checks: "k" });
 
 const stoppedLog = (extra: readonly LogEvent[] = []): LogEvent[] => [
   checked(),
+  frozen(),
   ...heldTasks(6),
   ev("build.checkpoint", { session: "b-1", harness: "h-1" }),
   ev("campaign.opened", { patience: 1 }),
@@ -81,17 +83,27 @@ describe("admission invariants", () => {
     expect(supplyOf([checked()]).frozen).toBe(false);
     expect(supplyOf([checked(), ev("contract.frozen", { contract: "c", checks: "k" })]).frozen).toBe(true);
 
-    const zeroSupply = supplyOf([checked()]);
+    const zeroSupply = supplyOf([checked(), frozen()]);
     expect(refusals(zeroSupply, WANTED).map(({ code }) => code)).toEqual(["no-held"]);
-    const oneSupply = supplyOf([checked(), ...heldTasks(1)]);
+    const unfrozenSupply = supplyOf([checked(), ...heldTasks(6)]);
+    expect(refusals(unfrozenSupply, WANTED).map(({ code }) => code)).toEqual(["unfrozen"]);
+    const oneSupply = supplyOf([checked(), frozen(), ...heldTasks(1)]);
     expect(refusals(oneSupply, WANTED).map(({ code }) => code)).toEqual(["held-short"]);
-    const fullSupply = supplyOf([checked(), ...heldTasks(6)]);
+    const fullSupply = supplyOf([checked(), frozen(), ...heldTasks(6)]);
     expect(refusals(fullSupply, WANTED)).toEqual([]);
   });
 
   it("enforces admitComparison refusals, alreadyStarted idempotence, stop.overridden once, and advisory notes", () => {
-    const baseEvents = [checked(), ...heldTasks(6)];
+    const baseEvents = [checked(), frozen(), ...heldTasks(6)];
     const baseLog = writeLog("comp-base", baseEvents);
+    expect(() =>
+      admitComparison(writeLog("comp-unfrozen", [checked(), ...heldTasks(6)]), {
+        id: "g-unfrozen",
+        wanted: WANTED,
+        seats: "paid",
+        own: () => {},
+      }),
+    ).toThrow("exam checker is not frozen");
     let owned = 0;
     expect(() =>
       admitComparison(baseLog, {
@@ -169,13 +181,14 @@ describe("admission invariants", () => {
     });
     expect(buildsReleased.some((n) => n.includes("no task is released"))).toBe(false);
 
-    const faultUnfrozen = admitComparison(writeLog("comp-fault", [checked(["f1"]), ...heldTasks(6)]), {
-      id: "g-f",
-      wanted: WANTED,
-      seats: "paid",
-      own: () => {},
-    });
-    expect(faultUnfrozen.some((n) => n.includes("fault(s)"))).toBe(true);
+    expect(() =>
+      admitComparison(writeLog("comp-fault", [checked(["f1"]), ...heldTasks(6)]), {
+        id: "g-f",
+        wanted: WANTED,
+        seats: "paid",
+        own: () => {},
+      }),
+    ).toThrow("exam checker is not frozen");
     const faultFrozen = admitComparison(
       writeLog("comp-frozen", [
         checked(["f1"]),
@@ -207,7 +220,16 @@ describe("admission invariants", () => {
   });
 
   it("enforces admitSession refusals and practice bounds", () => {
-    const unreadNoRel = writeLog("sess-unread-0", [...heldTasks(2)]);
+    const unfrozenSess = writeLog("sess-unfrozen", [checked(), ...heldTasks(2)]);
+    expect(() =>
+      admitSession(unfrozenSess, {
+        id: "s-unfrozen",
+        wanted: { cap: { dollars: 10, reserve: 2 } },
+        seats: "paid",
+      }),
+    ).toThrow("exam checker is not frozen");
+
+    const unreadNoRel = writeLog("sess-unread-0", [frozen(), ...heldTasks(2)]);
     expect(() => admitSession(unreadNoRel, { id: "s-0", wanted: { cap: null }, seats: "paid" })).toThrow(
       Refused,
     );
@@ -227,6 +249,7 @@ describe("admission invariants", () => {
     expect(exactPractice.some((n) => n.includes("practice solves"))).toBe(false);
 
     const unreadWithRel = writeLog("sess-unread-1", [
+      frozen(),
       ...heldTasks(2),
       ev(TASK_STATE, { version: "t-0", state: "released" }),
     ]);
@@ -240,6 +263,7 @@ describe("admission invariants", () => {
 
     const readWithRel = writeLog("sess-read-1", [
       checked(),
+      frozen(),
       ...heldTasks(2),
       ev(TASK_STATE, { version: "t-0", state: "released" }),
     ]);

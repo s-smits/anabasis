@@ -347,6 +347,23 @@ function capReached(
   return overCap || (left !== null && left.dollars < (running + 1) * unit(left.reserve));
 }
 
+export function capStopped(
+  events: readonly LogEvent[],
+  id: string,
+  cap: Cap | undefined,
+  shortCount: number,
+  judgingLeftCount: number,
+): boolean {
+  if (shortCount > 0 && capReached(events, id, cap, 0)) return true;
+  if (
+    judgingLeftCount > 0 &&
+    capReached(events, id, cap, Math.min(1, judgingLeftCount - 1), JUDGED_TASK_DOLLARS)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 async function judgeAll(
   request: CheckpointRequest,
   fixed: ComparisonSpec,
@@ -356,6 +373,7 @@ async function judgeAll(
     readonly open: (laneSize: number) => boolean;
     readonly going: () => boolean;
   },
+  scope: "all" | "mirrored" = "all",
 ): Promise<void> {
   const { judge, log, id, concurrency } = request;
   if (judge === undefined) return;
@@ -377,7 +395,7 @@ async function judgeAll(
     }
   };
   const active = (laneSize: number) => open(laneSize) && fatal === null && silent < SILENT;
-  const left = judgingLeft(read(log), fixed);
+  const left = judgingLeft(read(log), fixed, scope);
   for (let at = 0; at < left.length; at += width) {
     const lane = left.slice(at, at + width);
     if (!active(lane.length)) break;
@@ -387,7 +405,7 @@ async function judgeAll(
       ),
     );
   }
-  const still = going() ? judgingLeft(read(log), fixed) : [];
+  const still = going() ? judgingLeft(read(log), fixed, scope) : [];
   if (still.length > 0) {
     throw new Error(
       `the judge gave no vote on ${plural(still.length, "pair")}, so the comparison stops before its report: run it again and it goes on from its log (${faults.at(-1) ?? "no fault recorded"})`,
@@ -484,16 +502,22 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     await Promise.all(Array.from({ length: Math.max(1, request.concurrency) }, worker));
   };
   const ruleLeft = (stageFixed: ComparisonSpec = fixed) => ruleAll(request, stageFixed, { going, rule });
-  const judgeLeft = (stageFixed: ComparisonSpec = fixed) =>
-    judgeAll(request, stageFixed, {
-      kill,
-      faults,
-      open: (laneSize) => {
-        capped ||= going() && capReached(read(log), id, cap, Math.max(0, laneSize - 1), JUDGED_TASK_DOLLARS);
-        return going();
+  const judgeLeft = (stageFixed: ComparisonSpec = fixed, scope: "all" | "mirrored" = "all") =>
+    judgeAll(
+      request,
+      stageFixed,
+      {
+        kill,
+        faults,
+        open: (laneSize) => {
+          capped ||=
+            going() && capReached(read(log), id, cap, Math.max(0, laneSize - 1), JUDGED_TASK_DOLLARS);
+          return going();
+        },
+        going,
       },
-      going,
-    });
+      scope,
+    );
   const solveAll = async (tasks: readonly string[], screening = false): Promise<boolean> => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
     const had = Map.groupBy(
@@ -516,7 +540,14 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     killed();
     return going();
   };
-  return { solveAll, ruleLeft, faults, capped: () => capped };
+  const judgeMirrored = async (stageFixed: ComparisonSpec): Promise<boolean> => {
+    await judgeLeft(stageFixed, "mirrored");
+    if (kill.aborted) {
+      throw new Error("the comparison was killed; run it again and it goes on from its log");
+    }
+    return going();
+  };
+  return { solveAll, ruleLeft, judgeMirrored, faults, capped: () => capped };
 }
 
 function begin(request: CheckpointRequest): ComparisonSpec {
@@ -528,6 +559,7 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     setting: request.setting,
     solves: request.solves,
     level: request.level,
+    defects: request.defects,
     cap: request.cap === undefined ? null : { ...request.cap },
     ...keyIfDefined("prediction", request.prediction),
     ...keyIfDefined("screen", request.screen),
@@ -545,7 +577,12 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     append(log, STARTED, { session: id, ...terms, tasks: [...request.tasks] });
   } else {
     const moved = [...new Set([...Object.keys(terms), ...Object.keys(was)])]
-      .filter((name) => !UNCOMPARED.has(name) && !sameJsonValue(was[name], terms[name]))
+      .filter(
+        (name) =>
+          !UNCOMPARED.has(name) &&
+          !(name === "defects" && was.defects === undefined) &&
+          !sameJsonValue(was[name], terms[name]),
+      )
       .toSorted();
     if (moved.length > 0) {
       throw new Error(
@@ -623,15 +660,33 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
       !solvesUnder(read(log), fixed).some(({ under }) => !screenSet.has(under.task)) &&
       (await work.solveAll(screenTasks, true))
     ) {
+      const stage1Fixed = { ...fixed, tasks: screenTasks };
       const stage1Events = read(log);
-      const stage1 = compared(stage1Events, { ...fixed, tasks: screenTasks }, NO_LABELS);
+      const stage1 = compared(stage1Events, stage1Fixed, NO_LABELS);
       const { scored } = stage1;
       if (
         scored !== null &&
         scored.wins + scored.losses >= 2 &&
         scored.differences.reduce((total, one) => total + one, 0) < 0
       ) {
-        return finish(screenTasks, stage1Events, { ...stage1, reading: "no-step", settled: UNSETTLED }, true);
+        if (fixed.judge?.tieBreak === true && !(await work.judgeMirrored(stage1Fixed))) {
+          const stoppedEvents = read(log);
+          return finish(
+            screenTasks,
+            stoppedEvents,
+            stopped(stoppedEvents, stage1Fixed, work.capped() ? "not-scored" : "check-defects"),
+            true,
+          );
+        }
+        const finalEvents = fixed.judge?.tieBreak === true ? read(log) : stage1Events;
+        const finalStage1 =
+          fixed.judge?.tieBreak === true ? compared(finalEvents, stage1Fixed, NO_LABELS) : stage1;
+        return finish(
+          screenTasks,
+          finalEvents,
+          { ...finalStage1, reading: "no-step", settled: UNSETTLED },
+          true,
+        );
       }
     }
   }

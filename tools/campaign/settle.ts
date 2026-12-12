@@ -1,8 +1,8 @@
 import { passesIn, reported, swapped, toLabel, UNSETTLED } from "#src/campaign/comparison.ts";
 import { settleReading } from "#src/campaign/settle.ts";
-import { draw } from "#src/kernel/compare.ts";
+import { draw, stepTestIn } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { shownFiles } from "#src/kernel/answer-files.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { lastReports } from "#src/kernel/reports.ts";
@@ -147,9 +147,14 @@ export async function settleCommand(args: readonly string[]): Promise<number> {
   }
   const report = settleReading(campaign.log, session, rejections, passes);
   const after = read(campaign.log, TRACE_KINDS);
+  const started = eventsOf(after, "comparison.started").findLast(
+    ({ event }) => event.data.session === session,
+  );
   console.log(capturedJsonStringify(report, null, 2));
   console.log(capturedJsonStringify(stopRule(after), null, 2));
-  for (const line of [...reportLines(report), ...labelLines(after)]) console.log(line);
+  for (const line of [...reportLines(report, stepTestIn(started?.event.data)), ...labelLines(after)]) {
+    console.log(line);
+  }
   return 0;
 }
 

@@ -3,11 +3,13 @@ import { antigravityExecutable, servedByAntigravity } from "#src/agent/backends/
 import { backends } from "#src/agent/backends/models.ts";
 import { type AgentRun, runAgent, textsOf } from "#src/agent/session.ts";
 import { openingOf } from "#src/campaign/opening.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import { stepTestIn } from "#src/kernel/compare.ts";
+import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { lastReports } from "#src/kernel/reports.ts";
 import { ownersOf, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import { mkdirSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
 import { dirname } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
@@ -126,6 +128,28 @@ function comparisonScope(events: readonly LogEvent[], session: string): Readonly
   return ids;
 }
 
+function comparisonHostSummary(events: readonly LogEvent[], scope: ReadonlySet<string>): string[] {
+  const reports = lastReports(events, "all").filter(({ session }) => scope.has(session));
+  if (reports.length === 0) return [];
+  return reports.map(({ session, data }) => {
+    const start = eventsOf(events, "comparison.started").findLast(
+      ({ event }) => event.data.session === session,
+    )?.event.data;
+    const scored = asRecord(data.scored);
+    const noise = asRecord(data.noise);
+    const tally =
+      scored !== null && isNumber(scored.wins) && isNumber(scored.losses) && isNumber(scored.ties)
+        ? ` ${String(scored.wins)}-${String(scored.losses)}-${String(scored.ties)}${isNumber(scored.p) ? ` p=${scored.p.toFixed(4)}` : ""}`
+        : "";
+    const flags = [
+      ...(data.screened === true ? ["screened after stage 1"] : []),
+      ...(noise?.judging === "omitted" ? ["A/A judging omitted"] : []),
+      `test=${stepTestIn(start)}`,
+    ];
+    return `Host comparison ${session}: ${asString(data.reading) ?? "unknown"}${tally}${flags.length === 0 ? "" : ` (${flags.join(", ")})`}`;
+  });
+}
+
 function tracePacketOf(req: {
   readonly folder: string;
   readonly events: readonly LogEvent[];
@@ -157,7 +181,9 @@ function tracePacketOf(req: {
     );
   const reading = [
     ...(scope === null ? summaryLines : []),
-    ...(scope === null || isString(scope) ? artifactSummary(events, from, scope) : []),
+    ...(scope === null || isString(scope)
+      ? artifactSummary(events, from, scope)
+      : comparisonHostSummary(events, scope)),
   ];
   const traceBlock = [
     `${plural(trace.rows.length, "turn")}, ${plural(trace.totalErrors, "tool error")}, ${plural(trace.slowCalls.length, "slow call")} (>=30s), ended ${trace.endings.join(", ") || "none"}`,

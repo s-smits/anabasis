@@ -988,4 +988,70 @@ describe("the protocol's measured constants", () => {
       "a3",
     ]);
   });
+
+  it("rounds unit objective deltas symmetrically so identical arms score zero in every order and permutation", () => {
+    const boundaries = [
+      0,
+      0.5e-9,
+      1.5e-9,
+      TIE_TOLERANCE - 0.5e-9,
+      TIE_TOLERANCE,
+      TIE_TOLERANCE + 0.5e-9,
+      0.25,
+      0.5,
+      1,
+    ];
+    for (const direction of ["higher", "lower"] as const) {
+      const rule = { direction, scale: "unit" as const };
+      for (const a of boundaries) {
+        expect(Object.is(objectiveScoreDelta(rule, a, a), 0)).toBe(true);
+        for (const b of boundaries) {
+          expect(objectiveScoreDelta(rule, a, b)).toBe(-objectiveScoreDelta(rule, b, a) || 0);
+        }
+      }
+    }
+    const edge = [0, 0.0099999995] as const;
+    const perms = [edge, [edge[1], edge[0]] as const];
+    const equalPairs: Paired[] = [];
+    for (const direction of ["higher", "lower"] as const) {
+      for (const oldScores of perms) {
+        for (const freshScores of perms) {
+          const pair: Paired = {
+            task: "sym",
+            old: [true, true],
+            fresh: [true, true],
+            objective: { direction, scale: "unit", old: [...oldScores], fresh: [...freshScores] },
+          };
+          expect(Object.is(differenceOf(pair), 0)).toBe(true);
+          if (direction === "higher" && equalPairs.length < 6) equalPairs.push(pair);
+        }
+      }
+    }
+    const twenty: Paired[] = [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        task: `t-${String(i)}`,
+        old: [true, true],
+        fresh: [true, true],
+        objective: { direction: "higher" as const, scale: "unit" as const, old: [...edge], fresh: [...edge] },
+      })),
+      ...Array.from({ length: 14 }, (_, i) => ({
+        task: `tie-${String(i)}`,
+        old: [true, true],
+        fresh: [true, true],
+        objective: {
+          direction: "higher" as const,
+          scale: "unit" as const,
+          old: [0.5, 0.5],
+          fresh: [0.5, 0.5],
+        },
+      })),
+    ];
+    const tested = scored(twenty);
+    expect([tested.wins, tested.losses, tested.p, isSignificant(tested.differences, 0.02)]).toEqual([
+      0,
+      0,
+      1,
+      false,
+    ]);
+  });
 });

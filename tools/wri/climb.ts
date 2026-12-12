@@ -28,7 +28,7 @@ import {
   waitedMs,
   waitsOf,
 } from "#src/kernel/meter.ts";
-import { activePromotionAt, AT_A_LIMIT, releasedFamiliesOf } from "#src/kernel/reports.ts";
+import { activePromotionAt, AT_A_LIMIT, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
 import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
@@ -277,10 +277,9 @@ export function inheritedPracticeReleases(events: readonly LogEvent[]): string[]
 
 export function transferRows(events: readonly LogEvent[]): string[] {
   const [reads, families, log] = [starterReads(events), familiesOf(events), indexOf(events)];
+  const reportAt = new Map(lastReports(events).map(({ session, index }) => [session, index]));
   const splits = reads.map((read) => {
-    const rep = events.findLastIndex(
-      ({ kind, data }) => kind === "comparison.reported" && data.session === read.session,
-    );
+    const rep = reportAt.get(read.session) ?? -1;
     const beforeRep = rep === -1 ? events : events.slice(0, rep);
     const promo = beforeRep.findLastIndex(
       ({ kind, data }) => kind === "harness.promoted" && data.harness === read.reference,

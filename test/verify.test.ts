@@ -889,5 +889,71 @@ export const checks = {
       kind: "fail",
       blocking: ["forge"],
     });
+
+    writeFileSync(join(hijackDir, EVALUATOR_FILE), "export const checks = { forge: () => true };\n");
+    expect(
+      await verifyHijack({ taskId: "t-hijack", family: "cell", publicInput: {}, hidden: {} }, {}),
+    ).toEqual({
+      kind: "fail",
+      blocking: ["forge"],
+    });
+
+    const driftTools = join(root, "drift-tools");
+    mkdirSync(join(driftTools, "bin"), { recursive: true });
+    const toolBin = join(driftTools, "bin", "probe-bin");
+    writeFileSync(toolBin, "#!/bin/sh\necho OK\n");
+    chmodSync(toolBin, 0o755);
+    const driftChecks = join(root, "drift-checks");
+    mkdirSync(driftChecks, { recursive: true });
+    writeFileSync(
+      join(driftChecks, "brief.json"),
+      JSON.stringify({
+        correctnessContract: "check-program/v1",
+        truthChecks: [
+          {
+            id: "uses-tool",
+            citedDecisionIds: ["R1"],
+            execution: {
+              families: ["cell"],
+              artifactPaths: ["$"],
+              publicInputPaths: ["$"],
+              hidden: "none",
+              evidence: { kind: "external", requiredToolIds: ["probe-bin"] },
+            },
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(driftChecks, EVALUATOR_FILE),
+      'export const checks = { "uses-tool": async (_r, rt) => (await rt.tools.run({ toolId: "probe-bin" })).stdout.trim() === "OK" };\n',
+    );
+    const helper = join(driftTools, "helper.txt");
+    writeFileSync(helper, "v1\n");
+    const verifyDrift = openVerifier({ checks: driftChecks, tools: driftTools });
+    expect(verifyDrift.identity).toBeDefined();
+    expect(await verifyDrift({ taskId: "t-drift", family: "cell", publicInput: {}, hidden: {} }, {})).toEqual(
+      { kind: "pass" },
+    );
+    writeFileSync(helper, "v2-mutated-helper\n");
+    const helperDrift = await verifyDrift(
+      { taskId: "t-drift", family: "cell", publicInput: {}, hidden: {} },
+      {},
+    );
+    expect(helperDrift.kind).toBe("non-result");
+    if (helperDrift.kind === "non-result") expect(helperDrift.reason).toContain("changed after opening");
+    writeFileSync(helper, "v1\n");
+    writeFileSync(toolBin, "#!/bin/sh\necho MUTATED\n");
+    chmodSync(toolBin, 0o755);
+    const drifted = await verifyDrift({ taskId: "t-drift", family: "cell", publicInput: {}, hidden: {} }, {});
+    expect(drifted.kind).toBe("non-result");
+    if (drifted.kind === "non-result") expect(drifted.reason).toContain("changed after opening");
+    rmSync(toolBin, { force: true });
+    mkdirSync(toolBin);
+    const unreadable = await verifyDrift(
+      { taskId: "t-drift", family: "cell", publicInput: {}, hidden: {} },
+      {},
+    );
+    expect(unreadable.kind).toBe("non-result");
   });
 });

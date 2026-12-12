@@ -610,6 +610,7 @@ describe("a round", () => {
         setting: s.request.setting,
         solves: 2,
         level: 0.1,
+        defects: 3,
         cap: null,
         tasks: HELD,
       },
@@ -2148,5 +2149,37 @@ describe("a judged comparison", () => {
     });
     expect(awReport.reading).toBe("step");
     expect(splitPairs(alreadyWon.log)).toEqual({ cross: 0, aa: nine.length });
+
+    const twelveExtra = ["s6", "s7", "s8", "s9", "s10", "s11", "s12"];
+    const twelve = [...HELD, "s5", ...twelveExtra];
+    const adverseScreen = await setup([], (version, side, nth) => {
+      if (side === "fresh") return REJECTED;
+      if (version === twelve[7]) return { ending: PASS, objective: 0.5 };
+      const idx = twelve.indexOf(version);
+      const wantPass = idx % 2 === 0 ? nth === 1 : nth === 0;
+      return wantPass ? { ending: PASS, objective: 0.5 } : REJECTED;
+    });
+    for (const version of twelveExtra) {
+      append(adverseScreen.log, "task.proposed", { version, family: "f2" });
+      append(adverseScreen.log, "task.gate", passedPackageCheck(version));
+    }
+    const advReq = adverseScreen.paired("g-tiebreak-screen-stop");
+    const advReport = await checkpoint({
+      ...advReq,
+      tasks: twelve,
+      screen: 8,
+      level: 0.02,
+      auditor: referee(adverseScreen.log),
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(adverseScreen.log, advReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(advReport.reading).toBe(NO_STEP);
+    expect(advReport.versions).toHaveLength(8);
+    expect(splitPairs(adverseScreen.log)).toEqual({ cross: 0, aa: 1 });
+    expect(advReport.noise?.judging).toBe("measured");
+    expect(advReport.noise?.p ?? 1).toBeLessThanOrEqual(0.02);
   });
 });

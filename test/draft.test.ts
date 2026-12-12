@@ -43,6 +43,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
+import { runAccept } from "../tools/eval/accept.ts";
 import {
   contractOf,
   draftReading,
@@ -1204,12 +1205,12 @@ describe.concurrent("campaign draft lifecycle", () => {
         await draftCommand(
           [...opened(retried, false, REVIEWER), "--session", "d-1", "--tries", "2"],
           putting(SOUND, SOUND),
-          async () => {
+          referee(() => {
             calls += 1;
             return calls === 1
               ? { verdict: "skipped", findings: [], summary: "no verdict", probes: [] }
               : SOUND_AUDIT;
-          },
+          }),
         );
         expect([calls, draftOf(read(campaignLog(retried)))]).toEqual([2, SOUND]);
         const onlySkipped = `${STEM}-audit-skipped-only`;
@@ -1302,7 +1303,7 @@ describe.concurrent("campaign draft lifecycle", () => {
         return SOUND_AUDIT;
       }),
     );
-    expect([restartAudits, draftOf(read(restartLog))]).toEqual([0, SOUND]);
+    expect([restartAudits, draftOf(read(restartLog))]).toEqual([1, SOUND]);
     expect(callTexts(restartLog).some((t) => t.includes("prior probe still reproduces"))).toBe(true);
 
     const legacyIdName = `${STEM}-audit-historical-no-digest`;
@@ -1598,10 +1599,10 @@ describe.concurrent("campaign draft lifecycle", () => {
     await draftCommand(
       [...legacyArgs, "--session", "d-2", "--tries", "1"],
       putting(legacyDraft),
-      async (_r, target) => {
+      referee((target) => {
         legacySeen.push({ pass: target.pass, prior: target.priorFindings });
         return SOUND_AUDIT;
-      },
+      }),
     );
     expect(legacySeen[0]?.pass).toBe(3);
     expect(legacySeen[0]?.prior?.[0]).toContain("replay failed:");
@@ -1722,9 +1723,10 @@ describe.concurrent("campaign draft lifecycle", () => {
         return SOUND_AUDIT;
       }),
     );
-    expect([supCalls, draftOf(read(supLog))]).toEqual([0, revSound]);
-    expect(callTexts(supLog)[0]).toContain("draft audit limit reached in this session");
+    expect([supCalls, draftOf(read(supLog))]).toEqual([0, null]);
+    expect(callTexts(supLog)[0]).toContain("draft audit limit reached in this session without a sound audit");
     expect(callTexts(supLog)[1]).toContain("prior probe still reproduces");
+    expect(callTexts(supLog)[2]).toContain("draft audit limit reached in this session without a sound audit");
 
     const bypassCases: readonly [string, (log: string) => void, Draft, string, number][] = [
       [
@@ -1834,5 +1836,105 @@ describe.concurrent("campaign draft lifecycle", () => {
       [...campaign.packages()].map(([, task]) => task),
     );
     expect([history.groups, history.metrics.tasks, history.reviews]).toEqual([[], [], null]);
+  });
+
+  it("refuses freezing an interrupted standing draft after tool drift until re-audited", async () => {
+    const name = `${STEM}-interrupted-freeze-drift`;
+    const log = campaignLog(name);
+    const args = opened(name, false, REVIEWER);
+    const staged = stageExam(dirname(log), SOUND);
+    const toolPath = join(staged.bundle, TOOL_TREE_DIR, "bin", "staged-tool");
+    mkdirSync(dirname(toolPath), { recursive: true });
+    writeFileSync(toolPath, "#!/bin/sh\necho v1\n");
+    const digestV1 = draftInstrumentDigest(contractOf(readPack(staged.bundle).brief, SOUND.answerFormat), {
+      checks: staged.checks,
+      tools: join(staged.bundle, TOOL_TREE_DIR),
+    });
+    append(log, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      instrumentDigest: digestV1,
+      verdict: "sound",
+      findings: [],
+      summary: "sound on v1",
+      probeRows: [],
+    });
+    append(log, "exam.drafted", {
+      session: "d-1",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(SOUND)),
+    });
+    writeFileSync(toolPath, "#!/bin/sh\necho v2\n");
+    const camp = await openCampaign(packNamed({ name }));
+    await expect(runAccept(camp, { freeze: true, authored: true })).rejects.toThrow(
+      /audited exam instrument differs/u,
+    );
+    expect(frozenChecker(read(log))).toBeNull();
+
+    writeFileSync(toolPath, "#!/bin/sh\necho v1\n");
+    const campBeforeDrift = await openCampaign(packNamed({ name }));
+    writeFileSync(toolPath, "#!/bin/sh\necho v3-after-open\n");
+    await expect(runAccept(campBeforeDrift, { freeze: true, authored: true })).rejects.toThrow(
+      /exam instrument changed since verifier opened/u,
+    );
+    expect(frozenChecker(read(log))).toBeNull();
+    writeFileSync(toolPath, "#!/bin/sh\necho v2\n");
+
+    let reaudited = 0;
+    await draftCommand(
+      [...args, "--session", "d-2", "--tries", "1"],
+      putting(SOUND),
+      referee(() => {
+        reaudited += 1;
+        return SOUND_AUDIT;
+      }),
+    );
+    expect(reaudited).toBe(1);
+    expect(frozenChecker(read(log))).not.toBeNull();
+    expect(await runAccept(await openCampaign(packNamed({ name })), {})).toBe(0);
+    expect(read(log).findLast(({ kind }) => kind === "checker.read")?.data.faults).toEqual([]);
+    await expect(
+      draftCommand(
+        [...args, "--session", "d-3", "--tries", "1"],
+        putting(SOUND),
+        referee(() => SOUND_AUDIT),
+      ),
+    ).rejects.toThrow("already has a frozen exam");
+
+    const zeroAuditName = `${STEM}-freeze-zero-audit`;
+    const zeroAuditLog = campaignLog(zeroAuditName);
+    opened(zeroAuditName, false, REVIEWER);
+    stageExam(dirname(zeroAuditLog), SOUND);
+    append(zeroAuditLog, "exam.drafted", {
+      session: "d-1",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(SOUND)),
+    });
+    const zeroAuditCamp = await openCampaign(packNamed({ name: zeroAuditName }));
+    await expect(runAccept(zeroAuditCamp, { freeze: true, authored: true })).rejects.toThrow(
+      /no independent audit/u,
+    );
+    expect(frozenChecker(read(zeroAuditLog))).toBeNull();
+
+    const despiteName = `${STEM}-freeze-despite-provenance`;
+    const despiteLog = campaignLog(despiteName);
+    opened(despiteName, false, REVIEWER);
+    stageExam(dirname(despiteLog), SOUND);
+    append(despiteLog, "exam.drafted", {
+      session: "d-1",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(SOUND)),
+    });
+    append(despiteLog, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      instrumentDigest: "stale-digest",
+      verdict: "sound",
+      findings: [],
+      summary: "stale",
+      probeRows: [],
+    });
+    const despiteCamp = await openCampaign(packNamed({ name: despiteName }));
+    await runAccept(despiteCamp, { freeze: true, authored: true, despite: "operator waiver" });
+    expect(read(despiteLog).findLast(({ kind }) => kind === "contract.frozen")?.data.despite).toBe(
+      "operator waiver",
+    );
   });
 });

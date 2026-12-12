@@ -421,7 +421,7 @@ describe("firstComparisonDelay", () => {
       },
       ...(target === undefined ? [] : [{ at: at(0), kind: "campaign.setting" as const, data: { target } }]),
       { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
-      { at: at(2), kind: "contract.frozen" as const, data: {} },
+      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
       ...gatesAt.flatMap((minute, index) => {
         const version = `v-${String(index)}`;
         return [
@@ -469,7 +469,7 @@ describe("firstComparisonDelay", () => {
     const releasedBelowFloor = [
       { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
       { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
-      { at: at(2), kind: "contract.frozen" as const, data: {} },
+      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
       ...Array.from({ length: 15 }, (_, index) => {
         const version = `r-${String(index)}`;
         return [
@@ -506,7 +506,7 @@ describe("firstComparisonDelay", () => {
           { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
         ];
       }).flat(),
-      { at: at(90), kind: "contract.frozen" as const, data: {} },
+      { at: at(90), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
       { at: at(90), kind: "checker.read" as const, data: { faults: [] } },
       { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
     ];
@@ -517,7 +517,7 @@ describe("firstComparisonDelay", () => {
     const duringOpenExam = [
       { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
       { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
-      { at: at(2), kind: "contract.frozen" as const, data: {} },
+      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
       { at: at(3), kind: "exam.started" as const, data: { session: "x-1" } },
       ...Array.from({ length: 15 }, (_, index) => {
         const version = `x-${String(index)}`;

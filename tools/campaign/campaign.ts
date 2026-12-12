@@ -265,12 +265,10 @@ let here: ReturnType<typeof codeOf> | undefined;
 
 function recordedUnder(given: {
   readonly contract: Contract;
-  readonly checks: string;
-  readonly tools: string;
+  readonly verifierTools: string;
   readonly limits: Limits;
 }) {
-  const { contract, checks, tools, limits } = given;
-  const verifierTools = verifierToolsDigest({ checks, tools });
+  const { contract, verifierTools, limits } = given;
   here ??= codeOf(REPO);
   const { runtime, host } = here;
   const settingOf = (by: Solver): Setting => ({
@@ -324,21 +322,25 @@ export async function openCampaign(args: CampaignArgs) {
   const draft = draftOf(events);
   if (draft === null) throw new Error(`${log} holds no drafted exam`);
   const { bundle, checks } = stageExam(dir, draft);
-  const { brief, tasks } = readPack(bundle);
-  const contract = contractOf(brief, draft.answerFormat);
   const tools = join(bundle, ".toolchain");
+  const trees = worktreesOf(REPO);
+  const verify = openVerifier({ checks, tools, otherTrees: trees });
+  const captured = verify.identity;
+  const { brief, tasks } = readPack(bundle, checks);
+  if (captured !== undefined && hashJsonValue(checkProgramVersion(checks)) !== captured.checks) {
+    throw new Error(`${log}: check program changed while opening verifier`);
+  }
+  const contract = contractOf(brief, draft.answerFormat);
+  const resources = sweepResources(brief);
   const checker = {
     contract: contractHash(contract),
-    checks: hashJsonValue(checkProgramVersion(checks)),
-    tools: verifierToolsDigest({ checks, tools }),
+    checks: captured?.checks ?? hashJsonValue(checkProgramVersion(checks)),
+    tools: captured?.tools ?? verifierToolsDigest({ checks, tools }),
   };
   const moved = departure(events, checker);
   if (moved !== null) throw new Error(`${log}: ${moved}`);
-  const resources = sweepResources(brief);
-  const trees = worktreesOf(REPO);
-  const verify = openVerifier({ checks, tools, otherTrees: trees });
   const limits = args.limits ?? LIMITS;
-  const { conditionOf, setting } = recordedUnder({ contract, checks, tools, limits });
+  const { conditionOf, setting } = recordedUnder({ contract, verifierTools: checker.tools, limits });
   const pack = (task: Task): TaskPackage => packageOf(checks, task);
   const packages = (): Map<string, TaskPackage> =>
     new Map(

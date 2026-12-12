@@ -74,6 +74,7 @@ interface StarterRow {
 
 export interface StarterRead {
   readonly session: string;
+  readonly promotedAt: number;
   readonly reference: string;
   readonly starter: string;
   readonly stored: Tally;
@@ -437,6 +438,7 @@ function starterReadsFrom(
     return [
       {
         session: report.session,
+        promotedAt: epoch.from,
         reference: epoch.reference,
         starter: fresh,
         stored: tally,

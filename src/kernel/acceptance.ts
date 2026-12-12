@@ -14,7 +14,10 @@ import { Pointer } from "typebox/value";
 import { asRecord, asString, isNumber, isString, type JsonValue, typeName } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { basename, extname } from "../meta/path.ts";
+import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
+import { hashJsonValue } from "../meta/stable-json.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
@@ -41,8 +44,38 @@ export const AUTHOR = "author";
 export const DRAFT_TOOL = "draft:";
 export const HOST_TOOL = "host:";
 export const JUDGE = "judge";
+const PACK_TOOL_RE = /^[A-Za-z0-9._-]+$/u;
+export function isKnownInstrument(instrument: string): boolean {
+  if (instrument === AUTHOR || instrument === JUDGE) return true;
+  const parts = instrument.split(", ");
+  if (parts.length === 0) return false;
+  const kindOf = (part: string): "draft" | "host" | "pack" | null => {
+    if (part.startsWith(DRAFT_TOOL)) {
+      const name = part.slice(DRAFT_TOOL.length);
+      return isSafePathSegment(name) && PACK_TOOL_RE.test(name) ? "draft" : null;
+    }
+    if (part.startsWith(HOST_TOOL)) {
+      const name = part.slice(HOST_TOOL.length);
+      return isSafePathSegment(name) && PACK_TOOL_RE.test(name) ? "host" : null;
+    }
+    return part !== AUTHOR && part !== JUDGE && isSafePathSegment(part) && PACK_TOOL_RE.test(part)
+      ? "pack"
+      : null;
+  };
+  return parts.every((part) => kindOf(part) !== null);
+}
 export const isAuthoredInstrument = (instrument: string): boolean =>
-  instrument === AUTHOR || instrument.startsWith(DRAFT_TOOL) || instrument.startsWith(HOST_TOOL);
+  instrument === AUTHOR ||
+  !isKnownInstrument(instrument) ||
+  instrument.split(", ").some((part) => part.startsWith(DRAFT_TOOL) || part.startsWith(HOST_TOOL));
+
+export function checkerDigest(checker: Checker): string {
+  return hashJsonValue({
+    contract: checker.contract,
+    checks: checker.checks,
+    tools: checker.tools ?? null,
+  });
+}
 
 export interface Control {
   readonly taskId: string;
@@ -101,6 +134,8 @@ interface Probe {
   readonly task: Task;
   readonly files: readonly AnswerFile[] | undefined;
   readonly sameSchema?: boolean;
+  readonly side?: "before" | "after";
+  readonly base?: string;
 }
 
 function sameHiddenSchema(left: JsonValue | undefined, right: JsonValue | undefined): boolean {
@@ -202,6 +237,8 @@ interface Probed {
   readonly run: ControlAnswerRun;
   readonly verdict: VerifyResult;
   readonly sameSchema?: boolean;
+  readonly side?: "before" | "after";
+  readonly base?: string;
 }
 
 // Acceptance Rule 7: each passing baseline control must score strictly below its paired specialist
@@ -229,6 +266,75 @@ function baselineSensitivity(
     });
   });
   return { faults, pairs };
+}
+
+function decoyFile(dir: string, name: string): AnswerFile {
+  const body = "_ana_decoy_corrupt\n";
+  return { path: `${dir}/${name}`, base64: Buffer.from(body).toString("base64"), text: body };
+}
+
+function matchedDecoyBases(files: readonly AnswerFile[], dir: string): readonly string[] {
+  const existing = new Set(files.map(({ path }) => path));
+  return [...new Set(files.map(({ path }) => basename(path)))].filter(
+    (name) => !existing.has(`${dir}/${name}`),
+  );
+}
+
+const DECOY_DIR = { before: "00_ana_decoy", after: "zz_ana_decoy" } as const;
+const UNRELATED_DIR = { before: "00_ana_unrelated", after: "zz_ana_unrelated" } as const;
+
+function duplicateVariantsFor(files: readonly AnswerFile[]): readonly {
+  readonly side: "before" | "after";
+  readonly base: string;
+  readonly files: readonly AnswerFile[];
+}[] {
+  return (["before", "after"] as const).flatMap((side) =>
+    matchedDecoyBases(files, DECOY_DIR[side]).map((base) => {
+      const decoy = decoyFile(DECOY_DIR[side], base);
+      return { side, base, files: side === "before" ? [decoy, ...files] : [...files, decoy] };
+    }),
+  );
+}
+
+function matchedControlFilesFor(
+  files: readonly AnswerFile[],
+  side: "before" | "after",
+  base: string,
+  sameSide: boolean,
+): readonly AnswerFile[] {
+  const targetSide = sameSide ? side : side === "before" ? "after" : "before";
+  const extra = decoyFile(UNRELATED_DIR[targetSide], `extra_0${extname(base)}`);
+  return targetSide === "before" ? [extra, ...files] : [...files, extra];
+}
+
+function duplicateFileFaults(
+  duplicates: readonly Probed[],
+  unrelatedCheck: readonly Probed[],
+  gain: (run: ControlAnswerRun, verdict: VerifyResult) => number,
+): Finding[] {
+  const seen = new Set<string>();
+  return duplicates.flatMap(({ run, verdict, side, base }) => {
+    if (verdict.kind === "faulty" || side === undefined || base === undefined || seen.has(run.taskId)) {
+      return [];
+    }
+    if (verdict.kind !== "fail" && Math.abs(gain(run, verdict)) < TIE_TOLERANCE) return [];
+    const controls = unrelatedCheck.filter(
+      (one) => one.run === run && one.side === side && one.base === base,
+    );
+    const toleratesExtra = controls.some(
+      (control) =>
+        control.verdict.kind === "pass" && Math.abs(gain(control.run, control.verdict)) < TIE_TOLERANCE,
+    );
+    if (!toleratesExtra) return [];
+    seen.add(run.taskId);
+    const decoyDir = DECOY_DIR[side];
+    return [
+      {
+        key: `duplicate-file:${run.taskId}`,
+        text: `Accept control for ${run.taskId} failed or shifted by >= ${FLOOR} when an unrelated nested file with the same basename (${decoyDir}/${base}) was present. Fix: look up deliverables by exact canonical path rather than positional, suffix, or basename-map search.`,
+      },
+    ];
+  });
 }
 
 // Acceptance Rules 4-7: task-swap, hidden-swap, deliverable-strip, baseline separation, and rubric sensitivity probes.
@@ -262,10 +368,12 @@ async function probeReading(
   });
   const probed = async (probes: readonly Probe[]): Promise<Probed[]> =>
     (
-      await pooled(probes, width, async ({ run, task, files, sameSchema }) => ({
+      await pooled(probes, width, async ({ run, task, files, sameSchema, side, base }) => ({
         run,
         verdict: await given.verify(task, run.answer, undefined, files),
         ...(sameSchema === undefined ? {} : { sameSchema }),
+        ...(side === undefined ? {} : { side }),
+        ...(base === undefined ? {} : { base }),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
   const others = (run: ControlAnswerRun, as: (other: Task) => Task | null): Probe[] =>
@@ -275,8 +383,11 @@ async function probeReading(
     });
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
+  const duplicateProbes = filed.flatMap((run) =>
+    duplicateVariantsFor(run.files ?? []).map(({ side, base, files }) => probe(run, { files, side, base })),
+  );
 
-  const [swaps, hidden, stripped] = await Promise.all([
+  const [swaps, hidden, stripped, duplicates] = await Promise.all([
     // Rule 4: task-swap binding.
     probed(accepted.flatMap((run) => others(run, (other) => other))),
     // Rule 5: hidden-value sensitivity.
@@ -298,7 +409,33 @@ async function probeReading(
     ),
     // Rule 6: deliverable binding.
     probed(filed.map((run) => probe(run, { files: NO_FILES }))),
+    // Rule 6: nested duplicate-basename invariance (catches positional/suffix/basename-map lookup).
+    probed(duplicateProbes),
   ]);
+  const shiftedDupes = duplicates.filter(
+    ({ run, verdict, side, base }) =>
+      side !== undefined &&
+      base !== undefined &&
+      verdict.kind !== "faulty" &&
+      (verdict.kind === "fail" || Math.abs(gain(run, verdict)) >= TIE_TOLERANCE),
+  );
+  const unrelatedCheck =
+    shiftedDupes.length === 0
+      ? []
+      : await probed(
+          shiftedDupes.flatMap(({ run, side, base }) => {
+            const matchedSide = side ?? "before";
+            const matchedBase = base ?? "file";
+            return [true, false].map((sameSide) =>
+              probe(run, {
+                files: matchedControlFilesFor(run.files ?? [], matchedSide, matchedBase, sameSide),
+                side: matchedSide,
+                base: matchedBase,
+              }),
+            );
+          }),
+        );
+  const duplicateFaults = duplicateFileFaults(duplicates, unrelatedCheck, gain);
 
   const byRun = Map.groupBy(swaps, ({ run }) => run);
   const { faults: baseFaults, pairs: baselinePairs } = baselineSensitivity(brief, accepted, baselines);
@@ -324,6 +461,7 @@ async function probeReading(
   const probeFaults = faultyFindings([
     ["task-swap", swaps],
     ["stripped-files", stripped],
+    ["duplicate-file", duplicates],
     ["hidden-swap", sameSchemaHidden],
   ]);
   const probePassed = verdicts.some(({ kind }) => kind === "pass");
@@ -336,6 +474,7 @@ async function probeReading(
   return {
     faults: [
       ...probeFaults,
+      ...duplicateFaults,
       // Rule 7: baseline specialist separation.
       ...baseFaults,
       // Rule 4: accept control passes every other example task.
@@ -427,16 +566,15 @@ function acceptance(
 ): { readonly checks: readonly CheckReading[]; readonly faults: readonly string[] } {
   const graded = runs.map(({ task, verdicts: [verdict] }) => ({ task, verdict }));
   const toolInfo = (tools: readonly string[]) => {
-    const pack = tools.filter((tool) => found(tool) === true || found(tool) === "pack");
-    const staged = tools.filter((tool) => found(tool) === "draft");
-    const host = tools.filter((tool) => found(tool) === "host");
+    const unique = [...new Set(tools)];
+    const parts = [
+      ...unique.filter((tool) => found(tool) === true || found(tool) === "pack"),
+      ...unique.filter((tool) => found(tool) === "draft").map((tool) => `${DRAFT_TOOL}${tool}`),
+      ...unique.filter((tool) => found(tool) === "host").map((tool) => `${HOST_TOOL}${tool}`),
+    ];
     return {
-      instrument:
-        pack.join(", ") ||
-        staged.map((tool) => `${DRAFT_TOOL}${tool}`).join(", ") ||
-        host.map((tool) => `${HOST_TOOL}${tool}`).join(", ") ||
-        AUTHOR,
-      missing: tools.filter((tool) => found(tool) === false),
+      instrument: parts.join(", ") || AUTHOR,
+      missing: unique.filter((tool) => found(tool) === false),
     };
   };
   const applicable = new Map(
@@ -589,9 +727,11 @@ export function authoredFaults(checks: readonly CheckReading[], admitted: Readon
       isAuthoredInstrument(instrument) && !admitted.has(id),
       instrument === AUTHOR
         ? `${id} is decided by its author's own computation and no installed instrument: it stands on the operator's word alone (--admit ${id})`
-        : instrument.startsWith(HOST_TOOL)
-          ? `${id} runs host tool ${instrument.slice(HOST_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`
-          : `${id} runs Examiner-staged ${instrument.slice(DRAFT_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`,
+        : !isKnownInstrument(instrument)
+          ? `${id} names unrecognised instrument ${instrument}: it stands on the operator's word alone (--admit ${id})`
+          : instrument.startsWith(HOST_TOOL)
+            ? `${id} runs host tool ${instrument.slice(HOST_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`
+            : `${id} runs Examiner-staged ${instrument.slice(DRAFT_TOOL.length)} rather than a pack-pinned instrument: it stands on the operator's word alone (--admit ${id})`,
     ),
     ...when(
       instrument === JUDGE && !admitted.has(id),

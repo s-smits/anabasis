@@ -146,6 +146,11 @@ export function refusals(supply: Supply, wanted: CompareLimits) {
     ],
     ["unread", supply.faults === null, `${UNREAD}. Cannot run a comparison before the checker is audited`],
     [
+      "unfrozen",
+      supply.faults !== null && !supply.frozen,
+      "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves",
+    ],
+    [
       "cap-short",
       cap !== null && price !== null && cap.dollars < price,
       `budget cap of $${String(cap?.dollars.toFixed(2))} is below the estimated $${String(price?.toFixed(2))} needed for ${String(test)} comparison solves (based on mean spend so far): comparison would be cut short and unscored`,
@@ -202,6 +207,10 @@ function sessionAdmission(supply: Supply, wanted: SessionRequest): Admission {
       [
         supply.released > 0 && supply.faults === null,
         `${UNREAD}. A practice solve is judged by the same checks, and a Builder builds on what they reject`,
+      ],
+      [
+        !supply.frozen,
+        "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves",
       ],
       [stop.refuses, stop.why],
     ]),

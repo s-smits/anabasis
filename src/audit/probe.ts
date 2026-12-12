@@ -271,22 +271,24 @@ function renderDraftDiff(
     a === b ? [] : [createTwoFilesPatch(`prev/${rel}`, `curr/${rel}`, a, b)],
   );
   const prevDigests = new Map(prev.tasks.map((t) => [t.taskId, taskContentDigest(t)]));
+  const currIds = new Set(curr.tasks.map((t) => t.taskId));
   const changed = curr.tasks
     .filter((t) => prevDigests.get(t.taskId) !== taskContentDigest(t))
     .map((t) => t.taskId);
-  if (changed.length > 0) patches.push(`Changed example tasks: ${changed.join(", ")}\n`);
-  if (
-    prev.toolsDigest !== undefined &&
+  const removed = prev.tasks.filter((t) => !currIds.has(t.taskId)).map((t) => t.taskId);
+  const notices: string[] = [
+    ...(prev.summary === null ? [] : [`Prior audit summary: ${prev.summary}`]),
+    ...(prev.toolsDigest !== undefined &&
     curr.toolsDigest !== undefined &&
     prev.toolsDigest !== curr.toolsDigest
-  ) {
-    patches.push(
-      "Changed verifier tools or external pinned engines (inspect staged .toolchain/ and declared tools)\n",
-    );
-  }
-  const header = prev.summary === null ? "" : `Prior audit summary: ${prev.summary}\n\n`;
+      ? ["Changed verifier tools or external pinned engines (inspect staged .toolchain/ and declared tools)"]
+      : []),
+    ...(changed.length > 0 ? [`Changed example tasks: ${changed.join(", ")}`] : []),
+    ...(removed.length > 0 ? [`Removed example tasks: ${removed.join(", ")}`] : []),
+  ];
+  const header = notices.length === 0 ? "" : `${notices.join("\n")}\n\n`;
   const body =
-    patches.length === 0
+    patches.length === 0 && notices.length <= (prev.summary === null ? 0 : 1)
       ? "(no check, contract, verifier tool, or example task changes)\n"
       : patches.join("\n");
   const full = `${header}${body}`;

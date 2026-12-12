@@ -858,7 +858,7 @@ describe("live-seat draft visibility", () => {
     mkdirSync(compCamp, { recursive: true });
     const compLog = join(compCamp, "log.jsonl");
     append(compLog, "build.started", { session: "b-0", model: "claude/claude-opus-5-5" });
-    append(compLog, "comparison.started", { session: "g-1" });
+    append(compLog, "comparison.started", { session: "g-1", test: "wilcoxon" });
     append(compLog, "solve.started", { solve: "s-1", comparison: "g-1" });
     append(compLog, "solve.turn", { solve: "s-1", turn: 1, text: "Solved task via CLI." });
     append(compLog, "solve.call", {
@@ -870,6 +870,13 @@ describe("live-seat draft visibility", () => {
       ms: 400,
     });
     append(compLog, "solve.finished", { solve: "s-1", ending: { outcome: "pass" } });
+    append(compLog, "comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      screened: true,
+      scored: { wins: 2, losses: 2, ties: 4, p: 0.6875 },
+      noise: { judging: "omitted" },
+    });
     append(compLog, "comparison.started", { session: "g-2" });
     append(compLog, "solve.started", { solve: "s-2", comparison: "g-2" });
     append(compLog, "solve.turn", { solve: "s-2", turn: 1, text: "Solved second comparison." });
@@ -904,6 +911,9 @@ describe("live-seat draft visibility", () => {
       dryRun: true,
     });
     expect(compDry.seat.seat).toBe("comparison");
+    expect(compDry.prompt.opening).toContain(
+      "Host comparison g-1: no-step 2-2-4 p=0.6875 (screened after stage 1, A/A judging omitted, test=wilcoxon)",
+    );
     expect(compDry.prompt.opening).toContain("s-1 T1: bash");
     expect(compDry.prompt.opening).toContain("Solved task via CLI.");
     expect(compDry.prompt.opening).not.toContain("s-2");

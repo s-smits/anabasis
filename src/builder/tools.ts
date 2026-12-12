@@ -44,7 +44,14 @@ import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { budgetLeft } from "../campaign/opening.ts";
-import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
+import {
+  checkTool,
+  exactPracticeSummary,
+  type Freezing,
+  harnessNow,
+  type HarnessSnapshot,
+  snapshot,
+} from "./store.ts";
 import { measuredClause, replicateDivergence, sandboxNotice } from "./prompt.ts";
 import type { Listed, ModePrompts } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
@@ -548,12 +555,7 @@ function formatPracticeResults(
   const exactTag =
     candidateDigest === null
       ? ""
-      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${plural(
-          ended(practiceRan(events)).filter(
-            ({ under: cond, ending }) => cond.harness === candidateDigest && ending?.outcome !== "non-result",
-          ).length,
-          "practice solve",
-        )} on these exact bytes.\n`;
+      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${exactPracticeSummary(events, candidateDigest, bench.reference.harness.digest, bench.faulty)}.\n`;
   return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}${
     after > 0
       ? `${plural(after, "practice solve")} left.`

@@ -3,18 +3,22 @@ import { unaudited } from "#src/campaign/scheduler.ts";
 import {
   authoredFaults,
   type Checker,
+  checkerDigest,
   doNothingFaults,
   frozenChecker,
   isAuthoredInstrument,
   JUDGE,
   readChecker,
 } from "#src/kernel/acceptance.ts";
-import { hasJudge } from "#src/kernel/contract.ts";
-import { append, read } from "#src/kernel/log.ts";
-import { OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
+import { contractHash, hasJudge } from "#src/kernel/contract.ts";
+import { append, eventsOf, read } from "#src/kernel/log.ts";
+import { checkProgramVersion, OBJECTIVE, readBrief, verifierToolsDigest } from "#src/kernel/verify.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
+import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "../campaign/campaign.ts";
 import { packControls, toolOnPath } from "../campaign/exam.ts";
@@ -72,71 +76,21 @@ export function keepReading(
   if (frozen && frozenChecker(read(log)) === null) {
     append(log, "contract.frozen", {
       ...checker,
-      ...keysIf(faults.length > 0, () => ({ despite: word.despite, faults: faults.length })),
+      ...keyIfDefined("despite", word.despite !== "" ? word.despite : undefined),
+      ...keysIf(faults.length > 0, () => ({ faults: faults.length })),
       ...keyIfDefined("admitted", admitted.size > 0 ? [...admitted] : undefined),
     });
   }
   return { faults, frozen };
 }
 
-export async function runAccept(
-  campaign: Campaign,
-  opts: {
-    readonly admit?: readonly string[] | undefined;
-    readonly authored?: boolean;
-    readonly judge?: boolean;
-    readonly freeze?: boolean;
-    readonly despite?: string | undefined;
-    readonly jobs?: number;
-  },
-): Promise<number> {
-  const { tasks, log, checker, contract, bundle } = campaign;
-  const brief = readBrief(campaign.checks);
-  const admitted = new Set(opts.admit);
-  const judgedIds = new Set(
-    (brief.objective?.items ?? []).flatMap((item) => (item.kind === "judge" ? [item.id] : [])),
-  );
-  const unknown = [...admitted].filter(
-    (id) =>
-      !brief.truthChecks.some((check) => check.id === id) &&
-      (id !== OBJECTIVE.id || brief.objective === undefined) &&
-      !judgedIds.has(id),
-  );
-  if (unknown.length > 0) {
-    throw new Error(`--admit names ${unknown.join(", ")}, and the check program holds no such check`);
-  }
-  const events = read(log);
-  const reviewer = openingOf(events)?.seats.reviewer;
-  if (
-    (opts.judge === true || [...admitted].some((id) => judgedIds.has(id))) &&
-    hasJudge(contract.objective) &&
-    reviewer !== null &&
-    reviewer !== undefined
-  ) {
-    assertKnownReviewer(reviewer.model, "--admit-judge: ");
-  }
-  const despite = opts.despite?.trim() ?? "";
-  const auditError = opts.freeze === true && despite === "" ? unaudited(events) : null;
-  if (auditError !== null) {
-    throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
-  }
-  const reading = await readChecker({
-    verify: campaign.verify,
-    brief,
-    contract,
-    tasks,
-    controls: packControls(bundle),
-    found: toolOnPath(bundle),
-    width: opts.jobs ?? Number(OPTIONS.jobs.default),
-    probes: false,
-  });
-  const { faults, frozen } = keepReading(log, checker, reading, {
-    admitted,
-    authored: opts.authored === true,
-    judge: opts.judge === true,
-    freeze: opts.freeze === true,
-    despite,
-  });
+function printAcceptSummary(
+  reading: Reading,
+  faults: readonly string[],
+  afterChecker: Checker,
+  opts: { readonly freeze?: boolean },
+  frozen: boolean,
+): number {
   const { runs, checks, idle, unformed, rejected } = reading;
   console.log(`${String(runs.length)} controls twice`);
   if (unformed === null) {
@@ -161,11 +115,118 @@ export async function runAccept(
   }
   if (frozen) {
     console.log(
-      `frozen${faults.length > 0 ? ` despite ${plural(faults.length, "fault")}` : ""}: contract ${checker.contract}, check program ${checker.checks}`,
+      `frozen${faults.length > 0 ? ` despite ${plural(faults.length, "fault")}` : ""}: contract ${afterChecker.contract}, check program ${afterChecker.checks}`,
     );
     return 0;
   }
   return faults.length === 0 ? 0 : 1;
+}
+
+export async function runAccept(
+  campaign: Campaign,
+  opts: {
+    readonly admit?: readonly string[] | undefined;
+    readonly authored?: boolean;
+    readonly judge?: boolean;
+    readonly freeze?: boolean;
+    readonly despite?: string | undefined;
+    readonly jobs?: number;
+  },
+): Promise<number> {
+  const { tasks, log, contract, bundle } = campaign;
+  const brief = readBrief(campaign.checks);
+  const admitted = new Set(opts.admit);
+  const judgedIds = new Set(
+    (brief.objective?.items ?? []).flatMap((item) => (item.kind === "judge" ? [item.id] : [])),
+  );
+  const unknown = [...admitted].filter(
+    (id) =>
+      !brief.truthChecks.some((check) => check.id === id) &&
+      (id !== OBJECTIVE.id || brief.objective === undefined) &&
+      !judgedIds.has(id),
+  );
+  if (unknown.length > 0) {
+    throw new Error(`--admit names ${unknown.join(", ")}, and the check program holds no such check`);
+  }
+  const events = read(log);
+  const reviewer = openingOf(events)?.seats.reviewer;
+  if (
+    (opts.judge === true || [...admitted].some((id) => judgedIds.has(id))) &&
+    hasJudge(contract.objective) &&
+    reviewer !== null &&
+    reviewer !== undefined
+  ) {
+    assertKnownReviewer(reviewer.model, "--admit-judge: ");
+  }
+  const liveChecker = (): Checker => ({
+    contract: contractHash(contract),
+    checks: hashJsonValue(checkProgramVersion(campaign.checks)),
+    tools: verifierToolsDigest({ checks: campaign.checks, tools: join(bundle, ".toolchain") }),
+  });
+  const captured = campaign.verify.identity;
+  const openedChecker: Checker =
+    captured === undefined
+      ? campaign.checker
+      : { contract: contractHash(contract), checks: captured.checks, tools: captured.tools };
+  const beforeChecker = liveChecker();
+  const despite = opts.despite?.trim() ?? "";
+  if (
+    opts.freeze === true &&
+    despite === "" &&
+    checkerDigest(beforeChecker) !== checkerDigest(openedChecker)
+  ) {
+    throw new Error("--freeze refused: exam instrument changed since verifier opened");
+  }
+  const auditError =
+    opts.freeze === true && despite === ""
+      ? unaudited(events, checkerDigest(beforeChecker), reviewer !== null && reviewer !== undefined)
+      : null;
+  if (auditError !== null) {
+    throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
+  }
+  const frozenNow = frozenChecker(events);
+  const frozenAdmitted = eventsOf(events, "contract.frozen").at(-1)?.event.data.admitted;
+  if (
+    opts.freeze !== true &&
+    frozenNow !== null &&
+    checkerDigest(frozenNow) === checkerDigest(openedChecker) &&
+    Array.isArray(frozenAdmitted)
+  ) {
+    const known = new Set([
+      ...brief.truthChecks.map((check) => check.id),
+      ...(brief.objective === undefined ? [] : [OBJECTIVE.id]),
+      ...judgedIds,
+    ]);
+    for (const id of frozenAdmitted) {
+      if (isString(id) && known.has(id)) admitted.add(id);
+    }
+  }
+  const reading = await readChecker({
+    verify: campaign.verify,
+    brief,
+    contract,
+    tasks,
+    controls: packControls(bundle),
+    found: toolOnPath(bundle),
+    width: opts.jobs ?? Number(OPTIONS.jobs.default),
+    probes: false,
+  });
+  const afterChecker = liveChecker();
+  if (
+    opts.freeze === true &&
+    despite === "" &&
+    checkerDigest(afterChecker) !== checkerDigest(beforeChecker)
+  ) {
+    throw new Error("--freeze refused: exam instrument changed during checker read");
+  }
+  const { faults, frozen } = keepReading(log, openedChecker, reading, {
+    admitted,
+    authored: opts.authored === true,
+    judge: opts.judge === true,
+    freeze: opts.freeze === true,
+    despite,
+  });
+  return printAcceptSummary(reading, faults, afterChecker, opts, frozen);
 }
 
 async function acceptCommand(args: readonly string[]): Promise<number> {

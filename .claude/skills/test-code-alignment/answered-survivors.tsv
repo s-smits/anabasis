@@ -15,5 +15,5 @@ src/campaign/move.ts	*	const named = (harness: string) => (harness === "starter"
 tools/runs/pulse.ts	*	return read === null ? [] : [{ ...each, ...read }];	unit-only	look reads the live run registry and process table, which no test builds (its suites drive pulse per run); the guard drops a run whose log is gone between listing and reading
 src/kernel/compare.ts	> -> >=	if (binomialAtMost(hits, trials, mid) > BOUND_TAIL) lo = mid;	equivalent	40-halving bisection on [0, 1] converges within 2^-40 < 1e-12 under > or >=
 src/campaign/scheduler.ts	< -> <=	const passed = wrote ? lastGate < read : sessionInterrupted(event);	equivalent	lastGate is a task.gate or exam.finished index and read is a comparison.reported index, so the two are never equal
-src/campaign/scheduler.ts	> -> >=	at > promotedAt &&	equivalent	at is a comparison.reported index and promotedAt is a reference-change index, so the two are never equal
+src/campaign/scheduler.ts	> -> >=	report.at > scope.after &&	equivalent	at is a comparison.reported index and scope.after is a reference-change index, so the two are never equal
 src/kernel/extract.ts	*	const host = `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;	presentation	only picks the HostExtractorError wording between missing host binary and timeout signal; returning hostFault itself is unaffected

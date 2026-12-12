@@ -34,7 +34,7 @@ export const isWorkspaceContract = (contract: Pick<Contract, "answerFormat">): b
   contract.answerFormat === undefined;
 
 export const CRITERION = { least: 20, most: 220, perContract: 1 };
-const RESERVED_RUBRIC_IDS = new Set(["holistic"]);
+const RESERVED_RUBRIC_IDS = new Set(["holistic", "objective"]);
 
 export const hasJudge = (objective: Objective | undefined): boolean =>
   (objective?.items ?? []).some(({ kind }) => kind === "judge");

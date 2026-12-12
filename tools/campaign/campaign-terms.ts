@@ -9,7 +9,7 @@ import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from
 import { comparisonsOf, crashedRun, type Plan, sessionInterrupted } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
-import { frozenChecker } from "#src/kernel/acceptance.ts";
+import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
@@ -698,6 +698,7 @@ export function turnOf({ log, values, opening, seats, held, campaign }: TurnSour
         pastStop: values["past-stop"],
         admits: (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),
         practice: values.practice === undefined ? PRACTICE : Number(values.practice),
+        currentInstrument: campaign === null ? undefined : checkerDigest(campaign.checker),
       },
       opening,
     ),

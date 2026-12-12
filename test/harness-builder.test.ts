@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
+import { draftInstrumentDigest } from "../src/audit/draft-audit.ts";
 import { examine } from "../src/examiner/session.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { pendingSignals } from "../src/campaign/signal.ts";
@@ -23,12 +24,14 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import { flagsHelp, flagsOf, opened, type Seats } from "../tools/campaign/campaign-terms.ts";
 import { closeCommand } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import { importCommand } from "../tools/campaign/import.ts";
 import { packetOf, settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
+import { runAccept } from "../tools/eval/accept.ts";
 import { harnessesOf } from "../tools/runs/registry.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
 import {
@@ -379,6 +382,11 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       sleep: Bun.sleep,
     };
 
+    const awaitsFreeze = await harnessBuilder([...flags, "--hitl"], { ...seats, host });
+    expect(awaitsFreeze).toMatchObject({ move: "end", ending: "exam" });
+    expect(
+      await runAccept(await openCampaign(packNamed({ name })), { admit: ["check-product"], freeze: true }),
+    ).toBe(0);
     const waits = await harnessBuilder([...flags, "--hitl"], { ...seats, host });
     expect(waits).toMatchObject({ move: "promote" });
     const kept = read(join(REPO, ".ana", "d2", name, LOG_FILE));
@@ -1028,6 +1036,103 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       { word: "pause", after: "ablation", why: "--ablation (5 comparisons, 0 promotions)" },
     ]);
     expect(of(openName, "campaign.ended")).toEqual([]);
+  });
+
+  it("reopens campaign fresh after draft replacement so preparation validates the replacement exam", async () => {
+    const name = `${STEM}-reopen-after-draft`;
+    names.push(name);
+    const { exam: examA, examples: examplesA } = draftedOf(SMALL);
+    const replacedTasks = SMALL.map((task, idx) => ({
+      ...task,
+      family: `replaced-${String(idx + 1)}`,
+      publicInput: { base: 101 + idx },
+    }));
+    const { exam: examB, examples: examplesB } = draftedOf(replacedTasks);
+    const baseFlags = [
+      "--name",
+      name,
+      "--project",
+      PROJECT,
+      "--solver",
+      "claude/claude-opus-5-5",
+      "--reviewer",
+      "claude/claude-opus-5-5",
+      "--prompt",
+      "Multiplying a base by six, as a fixture.",
+      "--practice",
+      "2",
+      "--target",
+      "5",
+      "--level",
+      "0.125",
+    ];
+    await expect(
+      harnessBuilder([...baseFlags, "--moves", "1"], {
+        seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, examplesA, []),
+        draft: (request) => examine({ ...request, ...scripted([["draft_exam", examA]]) }),
+        audit: async (_reader, target) => {
+          append(target.log, "referee.draft", {
+            session: target.session,
+            pass: target.pass ?? 1,
+            error: "transient provider error",
+          });
+          return {
+            verdict: "skipped",
+            error: "transient provider error",
+            findings: [],
+            summary: "transient provider error",
+            probes: [],
+          };
+        },
+      }),
+    ).rejects.toThrow("transient provider error");
+    expect(of(name, "exam.drafted")).toHaveLength(1);
+    expect(of(name, "contract.frozen")).toEqual([]);
+
+    let auditCount = 0;
+    const seats: Seats = {
+      seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, examplesB, []),
+      draft: (request) => examine({ ...request, ...scripted([["draft_exam", examB]]) }),
+      audit: async (_reader, target) => {
+        auditCount += 1;
+        if (auditCount === 1) {
+          const finding = {
+            verdict: "defects" as const,
+            findings: [
+              { kind: "vacuous-pass" as const, task: "ex-001", rule: "R1", probe: 1, reason: "replace A" },
+            ],
+            summary: "replace A with B",
+            probes: [],
+          };
+          append(target.log, "referee.draft", {
+            session: target.session,
+            pass: target.pass ?? 1,
+            verdict: finding.verdict,
+            findings: finding.findings,
+            summary: finding.summary,
+            probeRows: [],
+          });
+          return finding;
+        }
+        append(target.log, "referee.draft", {
+          session: target.session,
+          pass: target.pass ?? 1,
+          ...(target.sandbox?.engines === undefined
+            ? {}
+            : { instrumentDigest: draftInstrumentDigest(target.contract, target.sandbox.engines) }),
+          verdict: "sound",
+          findings: [],
+          summary: "sound on B",
+          probeRows: [],
+        });
+        return { verdict: "sound", findings: [], summary: "sound on B", probes: [] };
+      },
+    };
+    await harnessBuilder(["--name", name, "--moves", "2"], seats);
+    expect(of(name, "exam.drafted")).toHaveLength(2);
+    expect(of(name, "contract.frozen")).toHaveLength(1);
+    const proposedFamilies = of(name, "task.proposed").map((d) => d.family);
+    expect(proposedFamilies).toEqual(replacedTasks.map(({ family }) => family));
   });
 });
 

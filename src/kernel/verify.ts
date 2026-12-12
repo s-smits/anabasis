@@ -10,7 +10,7 @@ import {
   realpathSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { sha256OfFile, treeContent } from "../meta/digest.ts";
+import { sha256, sha256OfFile, treeContent } from "../meta/digest.ts";
 import { jsonPathTokens } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import {
@@ -114,17 +114,23 @@ export type VerifyResult =
   | { readonly kind: "faulty"; readonly check: string; readonly reason: string }
   | { readonly kind: "non-result"; readonly reason: string };
 
-export type Verifier = (
+interface VerifierIdentity {
+  readonly checks: string;
+  readonly tools: string;
+}
+
+export type Verifier = ((
   task: Task,
   answer: JsonValue | undefined,
   signal?: AbortSignal,
   files?: readonly AnswerFile[],
-) => Promise<VerifyResult>;
+) => Promise<VerifyResult>) & { readonly identity?: VerifierIdentity };
 
 interface VerifySandbox {
   readonly tree: VerifierTree;
-  readonly program: readonly string[];
+  readonly program: readonly (readonly [string, Buffer])[];
   readonly toolMap: Readonly<Record<string, string>>;
+  readonly toolsDigest: string;
   readonly base: SolveIsolationPolicy | { readonly unsupported: string };
   readonly checkMs: number;
 }
@@ -278,7 +284,7 @@ export function verifierToolsDigest({ checks, tools }: VerifierTree): string {
   const hasTools = tools !== "" && existsSync(tools);
   const tree = hasTools ? treeContent(tools) : [];
   return (hasTools && existsSync(join(tools, HOST_TOOLS_FILE))) || engines.some(({ external }) => external)
-    ? hashJsonValue([tree, engines.map(({ name, sha256 }) => [name, sha256])])
+    ? hashJsonValue([tree, engines.map(({ name, sha256: digest }) => [name, digest])])
     : hashJsonValue(tree);
 }
 
@@ -379,8 +385,8 @@ export function checkProgramVersion(checks: string): Record<string, string> {
   );
 }
 
-export function readBrief(checks: string): Brief {
-  const brief = parseJsonAs<Brief>(readFileSync(join(checks, CHECK_BRIEF), "utf8"));
+function parseBrief(raw: string): Brief {
+  const brief = parseJsonAs<Brief>(raw);
   if (brief.truthChecks.some((check) => check.id === OBJECTIVE.id)) {
     throw new Error(`a check is named ${OBJECTIVE.id}, which names the objective`);
   }
@@ -390,6 +396,10 @@ export function readBrief(checks: string): Brief {
   );
   if (fault !== undefined) throw new Error(fault);
   return brief;
+}
+
+export function readBrief(checks: string): Brief {
+  return parseBrief(readFileSync(join(checks, CHECK_BRIEF), "utf8"));
 }
 
 export function engineReadRoots(
@@ -426,7 +436,15 @@ const stopVerdict = (
 
 export function openVerifier(given: VerifierTree & Closed): Verifier {
   const tree: VerifierTree = { checks: resolve(given.checks), tools: resolve(given.tools) };
-  const brief = readBrief(tree.checks);
+  const program = checkProgramFiles(tree.checks).map(
+    (file) => [file, readFileSync(join(tree.checks, file))] as const,
+  );
+  const briefEntry = program.find(([file]) => file === CHECK_BRIEF);
+  if (briefEntry === undefined) throw new Error(`check program missing ${CHECK_BRIEF}`);
+  const brief = parseBrief(briefEntry[1].toString("utf8"));
+  const checksDigest = hashJsonValue(
+    Object.fromEntries(program.map(([file, bytes]) => [file, sha256(bytes)])),
+  );
   const scored = codeObjective(brief.objective);
   const [firstTool, ...moreTools] = brief.objectiveTools ?? [];
   const objective: BriefTruthCheck | null =
@@ -435,15 +453,20 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       : firstTool === undefined
         ? OBJECTIVE
         : { ...OBJECTIVE, execution: { ...OBJECTIVE.execution, requiredToolIds: [firstTool, ...moreTools] } };
+  const toolsDigest = verifierToolsDigest(tree);
   const lookup = toolLookup(tree.tools);
   const resolvedTools = declaredTools(brief).flatMap((name) => {
     const resolved = resolveVerifierTool(tree.tools, name, lookup);
-    return resolved === null ? [] : [[name, resolved.path] as const];
+    return resolved === null ? [] : [[name, resolved.path, resolved.sha256] as const];
   });
+  if (verifierToolsDigest(tree) !== toolsDigest) {
+    throw new Error("verifier tools changed while opening verifier");
+  }
   const sandbox: VerifySandbox = {
     tree,
-    program: checkProgramFiles(tree.checks),
-    toolMap: Object.fromEntries(resolvedTools),
+    program,
+    toolMap: Object.fromEntries(resolvedTools.map(([name, path]) => [name, path])),
+    toolsDigest,
     base: solveIsolationPolicy({
       repoRoot: REPO,
       otherTrees: given.otherTrees ?? [],
@@ -459,7 +482,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     }),
     checkMs: given.checkMs ?? PER_CHECK_MS,
   };
-  return async (task, answer, signal, files) => {
+  const verifyFn: Verifier = async (task, answer, signal, files) => {
     if (answer === undefined) return { kind: "fail", blocking: [] };
     const request = {
       publicTask: task,
@@ -509,6 +532,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       }
     );
   };
+  return Object.assign(verifyFn, { identity: { checks: checksDigest, tools: toolsDigest } });
 }
 
 export async function decided(
@@ -634,6 +658,16 @@ function heldCheck(runningDir: string): string | null {
   return held?.checkId ?? null;
 }
 
+function toolsIntact(sandbox: VerifySandbox): string | null {
+  try {
+    return verifierToolsDigest(sandbox.tree) === sandbox.toolsDigest
+      ? null
+      : "verifier tools changed after opening";
+  } catch (error) {
+    return `verifier tools unreadable after opening: ${errorMessage(error)}`;
+  }
+}
+
 async function runCell(
   sandbox: VerifySandbox,
   run: {
@@ -649,6 +683,8 @@ async function runCell(
   const { base } = sandbox;
   if (signal?.aborted === true) return { nonResult: "the verifier was cancelled" };
   if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
+  const preDrift = toolsIntact(sandbox);
+  if (preDrift !== null) return { nonResult: preDrift };
   const root = hostScratch("cell-");
   const dirs = {
     root,
@@ -667,14 +703,16 @@ async function runCell(
     const runningDir = join(dirs.temp, ".ana-running");
     mkdirSync(runningDir, { recursive: true });
     const copy = join(dirs.staged, "program");
-    for (const file of sandbox.program) {
+    for (const [file, bytes] of sandbox.program) {
       mkdirSync(dirname(join(copy, file)), { recursive: true });
-      copyFileSync(join(sandbox.tree.checks, file), join(copy, file));
+      writeFileSync(join(copy, file), bytes);
     }
     const evalRoot = join(dirs.staged, "eval");
     const shared = stageSharedFiles(evalRoot, request);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
-    const programFile = sandbox.program.includes(EVALUATOR_PY_FILE) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
+    const programFile = sandbox.program.some(([file]) => file === EVALUATOR_PY_FILE)
+      ? EVALUATOR_PY_FILE
+      : EVALUATOR_FILE;
     const input: CellInput = {
       program: join(copy, programFile),
       sentinel,
@@ -721,6 +759,8 @@ async function runCell(
     ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }));
     const outcome = await Promise.race([finished, stopped.promise]);
     if ("nonResult" in outcome || "held" in outcome) return outcome;
+    const postDrift = toolsIntact(sandbox);
+    if (postDrift !== null) return { nonResult: postDrift };
     const { stdout, stderr, exitCode } = outcome;
     return (
       readCellOutput(stdout, sentinel, checks.length, objectiveScale, rubricItems) ?? {

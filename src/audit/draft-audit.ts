@@ -1,5 +1,5 @@
 import { type Static, Type } from "typebox";
-import type { Control } from "../kernel/acceptance.ts";
+import { checkerDigest, type Control } from "../kernel/acceptance.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective, type Contract, contractHash, isWorkspaceContract } from "../kernel/contract.ts";
 import { append, type LogEvent } from "../kernel/log.ts";
@@ -77,9 +77,9 @@ export interface DraftAuditFinding {
 type PriorAudit = Pick<DraftAuditFinding, "findings" | "probes">;
 
 export function draftInstrumentDigest(contract: Contract, tree: VerifierTree): string {
-  return hashJsonValue({
+  return checkerDigest({
     contract: contractHash(contract),
-    checks: checkProgramVersion(tree.checks),
+    checks: hashJsonValue(checkProgramVersion(tree.checks)),
     tools: verifierToolsDigest(tree),
   });
 }
@@ -375,6 +375,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const pass = target.pass ?? 1;
   const revision = target.previous !== undefined;
   const budget = revision ? PASS_BUDGET.revision : PASS_BUDGET.full;
+  const beforeDigest = draftInstrumentDigest(target.contract, verifierTree);
   const meter = await runWorkspaceAudit({
     workspace: {
       id: `draft-${target.session}-${String(pass)}`,
@@ -427,16 +428,25 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const last = recorded.at(-1);
   const err = isString(meter.error) ? meter.error : undefined;
   const recordedDigest = draftInstrumentDigest(target.contract, verifierTree);
-  const result: DraftAuditFinding = last
-    ? { ...last, probes: rows, instrumentDigest: recordedDigest }
-    : {
+  const mutated = recordedDigest !== beforeDigest;
+  const result: DraftAuditFinding = mutated
+    ? {
         verdict: "skipped",
         findings: [],
-        summary: err === undefined ? "draft audit recorded no verdict" : `draft audit skipped: ${err}`,
+        summary: "exam instrument changed during draft audit",
         probes: rows,
         instrumentDigest: recordedDigest,
-        ...keyIfDefined("error", err),
-      };
+      }
+    : last
+      ? { ...last, probes: rows, instrumentDigest: recordedDigest }
+      : {
+          verdict: "skipped",
+          findings: [],
+          summary: err === undefined ? "draft audit recorded no verdict" : `draft audit skipped: ${err}`,
+          probes: rows,
+          instrumentDigest: recordedDigest,
+          ...keyIfDefined("error", err),
+        };
   append(target.log, "referee.draft", {
     session: target.session,
     pass,
@@ -449,6 +459,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
     ...keyIfDefined("environmentNotes", result.environmentNotes),
     probeRows: rows,
     ...meter,
+    ...(mutated ? { error: null } : {}),
   });
   return result;
 }

@@ -786,6 +786,7 @@ describe("a campaign against its bars", () => {
     const base: LogEvent[] = [
       event("campaign.opened", { patience: 2 }),
       event("checker.read", { contract: "c", checks: "k", faults: [] }),
+      event("contract.frozen", { contract: "c", checks: "k" }),
       ...tasks6.flatMap(heldOut),
       event("build.finished", { session: "b-1", harness: "h1", changed: true, ended: "finished" }),
       ...report("g-1", "S", "h1", "step", [1, 1, 1, 1, 1, 0]),

@@ -519,13 +519,19 @@ function draftedFrom(args: DraftArgs): Draft {
         rule,
         ...keyIfDefined("rules", extra.length > 0 ? [...new Set(extra)] : undefined),
         assertion,
-        ...keyIfDefined("tools", checkTools !== undefined && checkTools.length > 0 ? checkTools : undefined),
+        ...keyIfDefined(
+          "tools",
+          checkTools !== undefined && checkTools.length > 0 ? [...new Set(checkTools)] : undefined,
+        ),
       };
     }),
     // SAFETY: `fromHome` has read a `from_file` object into the text its file holds before this runs.
     evaluator: args.evaluator as string,
     ...keyIfDefined("objective", objective),
-    ...keyIfDefined("objectiveTools", tools !== undefined && tools.length > 0 ? tools : undefined),
+    ...keyIfDefined(
+      "objectiveTools",
+      tools !== undefined && tools.length > 0 ? [...new Set(tools)] : undefined,
+    ),
     tasks: args.tasks.map(({ family, public_input, hidden }) => ({
       family,
       // SAFETY: draft_exam task public_input is a JSON value resolved by fromHome above.

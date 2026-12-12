@@ -1,5 +1,4 @@
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -19,7 +18,7 @@ import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedSpawn, processAnswers, runtimeProcess } from "#src/meta/process.ts";
 import { errorCode, errorMessage } from "#src/meta/runtime-values.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
-import { killProcessGroup, runCaptured, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import { killProcessGroup, runCaptured } from "#src/meta/subprocess.ts";
 import {
   benchesOf,
   checkHost,
@@ -30,6 +29,7 @@ import {
   quoted,
   RUNNER_SLOTS,
   shellPath,
+  snapshotTree,
   spread,
   sshCommand,
 } from "../../runs/host-config.ts";
@@ -48,8 +48,6 @@ const FORWARDED = [
 ];
 const EXIT = { usage: 2, unavailable: 69, noSlot: 75, interrupted: 130, noVerdict: 255 } as const;
 const TASK_SCRIPT = join(import.meta.dir, "task.sh");
-const EPOCH = "2000-01-01T00:00:00Z";
-const IDENTITY = ["-c", "user.name=Runner Snapshot", "-c", "user.email=runner@snapshot.invalid"];
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const LINUX_TESTS = /platform\s*[!=]==\s*"linux"|osIsolationSupport\(/u;
 const BUN_TIMES = "test/.test-timings.json";
@@ -301,46 +299,6 @@ async function slotAmong(
     }
     if (waited % 15 === 14) say(`waiting for a slot on ${named} (${String(waited + 1)}s)`);
     await Bun.sleep(1000);
-  }
-}
-
-function snapshot(root: string): string {
-  const index = join(tmpdir(), `ana-runner-index-${String(runtimeProcess.pid)}`);
-  const git = (...args: string[]): string =>
-    runTextSyncOrThrow([hostTool("git"), "-C", root, ...args], {
-      env: {
-        ...runtimeProcess.env,
-        GIT_INDEX_FILE: index,
-        GIT_AUTHOR_DATE: EPOCH,
-        GIT_COMMITTER_DATE: EPOCH,
-      },
-    }).trim();
-  const head = gitMaybe(root, "rev-parse", "-q", "--verify", "HEAD^{commit}");
-  try {
-    try {
-      copyFileSync(gitText(root, "rev-parse", "--path-format=absolute", "--git-path", "index"), index);
-    } catch {
-      // Fresh repository with no index yet.
-    }
-    git(
-      "-c",
-      "advice.addEmbeddedRepo=false",
-      "add",
-      "-A",
-      "--",
-      ".",
-      ":(exclude,glob)**/.env",
-      ":(exclude,glob)**/.env.*",
-    );
-    const tree = git("write-tree");
-    if (head === null) return git(...IDENTITY, "commit-tree", tree, "-m", "runner snapshot");
-    if (tree === gitText(root, "rev-parse", `${head}^{tree}`)) return head;
-    const parents = gitText(root, "rev-parse", `${head}^@`)
-      .split("\n")
-      .flatMap((parent) => (parent === "" ? [] : ["-p", parent]));
-    return git(...IDENTITY, "commit-tree", tree, ...parents, "-m", "runner snapshot");
-  } finally {
-    rmSync(index, { force: true });
   }
 }
 
@@ -725,7 +683,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const { places: rawPlaces, picked, linux } = await placesFor(shards);
   const places = picked && needsChrome(task) ? await filterChromePlaces(rawPlaces) : rawPlaces;
   let commit: string | null = null;
-  const commitOf = (): string => (commit ??= snapshot(root));
+  const commitOf = (): string => (commit ??= snapshotTree(root, "runner snapshot"));
   if (shards) return await sharded(job, places, linux, commitOf);
   let remaining = [...places];
   for (;;) {

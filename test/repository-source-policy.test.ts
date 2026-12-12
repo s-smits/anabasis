@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import {
@@ -43,6 +44,25 @@ describe("source policy", () => {
       writeFileSync(join(root, "worktrees", "agent-a", ".git"), "gitdir: elsewhere\n");
       writeFileSync(join(root, "worktrees", "agent-a", "src", "copy.ts"), "export const own = 1;\n");
       expect([...corpus([root], [".ts"]).keys()]).toEqual([join(root, "skills", "own.ts")]);
+
+      gitText(root, "init", "-q");
+      mkdirSync(join(root, "docs", "progress", "sub"), { recursive: true });
+      mkdirSync(join(root, "docs", "notes"), { recursive: true });
+      writeFileSync(join(root, ".gitignore"), "/docs/progress/\n*.ignored.md\n");
+      writeFileSync(join(root, "docs", "live.md"), "# live\n");
+      writeFileSync(join(root, "docs", "notes", "new.md"), "# untracked\n");
+      writeFileSync(join(root, "docs", "skip.ignored.md"), "# ignored file\n");
+      writeFileSync(join(root, "docs", "progress", "draft.md"), "# ignored dir\n");
+      writeFileSync(join(root, "docs", "progress", "sub", "nested.md"), "# ignored ancestor\n");
+      expect([...corpus(["docs"], [".md"], root).keys()]).toEqual(["docs/live.md", "docs/notes/new.md"]);
+      expect([...corpus(["docs/progress"], [".md"], root).keys()]).toEqual([]);
+      expect([...corpus(["./docs/progress", "docs/progress//"], [".md"], root).keys()]).toEqual([]);
+      expect([...corpus(["docs/progress/sub"], [".md"], root).keys()]).toEqual([]);
+      expect([...corpus(["sub"], [".md"], join(root, "docs", "progress")).keys()]).toEqual([]);
+      expect([...corpus([join(root, "docs")], [".md"]).keys()]).toEqual([
+        join(root, "docs", "live.md"),
+        join(root, "docs", "notes", "new.md"),
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

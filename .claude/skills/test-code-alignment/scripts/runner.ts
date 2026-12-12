@@ -1,13 +1,4 @@
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "#src/meta/filesystem.ts";
-import { gitMaybe } from "#src/meta/git.ts";
+import { existsSync, readFileSync, rmSync } from "#src/meta/filesystem.ts";
 import { availableParallelism } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -35,7 +26,7 @@ export interface TargetSuite {
 }
 export type SuiteCov = ReadonlyMap<string, { readonly unhit: ReadonlySet<number>; readonly anyHit: boolean }>;
 export type SuiteEntry = readonly [string, readonly string[]];
-export interface BaselineItem {
+interface BaselineItem {
   readonly entries: readonly SuiteEntry[];
   readonly cov: boolean;
 }
@@ -58,7 +49,7 @@ type VerdictOutcome = {
   readonly said: boolean | null | "elsewhere";
   readonly output: string;
 };
-export type RunVerdict = (
+type RunVerdict = (
   worker: WorkerSlot,
   paths: readonly string[],
   seconds: number,
@@ -92,41 +83,9 @@ const TEST_CALL_RE = /\b(?:it|test)(?:\.(?:only|skip|concurrent|todo|each))?\s*\
 const REGEX_META_RE = /[.*+?^${}()|[\]\\]/gu;
 const FAIL_LINE_RE = /^(?:\(fail\) |\(error\) |error:|# Unhandled error)/u;
 const FAIL_LABEL_RE = /^\(fail\) (?<label>.+?)(?: \[\d+(?:\.\d+)?m?s\])?$/u;
-export const [BATCH_SIZE, SLOW_SUITE_MS, BASE_BATCH_MS, UNKNOWN_EST_MS] = [8, 5000, 10_000, 2500];
+export const [BATCH_SIZE, SLOW_SUITE_MS] = [8, 5000];
+const [BASE_BATCH_MS, UNKNOWN_EST_MS] = [10_000, 2500];
 const [TARGET_MIN_MS, MAX_TARGETS, LOAD_WAIT_MS] = [250, 3, 5000];
-const GIT_COMMIT = [
-  "-c",
-  "user.email=mutate@local",
-  "-c",
-  "user.name=mutate",
-  "-c",
-  "commit.gpgsign=false",
-  "commit",
-  "--no-verify",
-  "-q",
-  "-m",
-  "clone",
-];
-
-export function copyClone(
-  root: string,
-  dest: string,
-  opts: { readonly ignored: ReadonlySet<string>; readonly gitDir: string | null; readonly away: boolean },
-) {
-  mkdirSync(dest, { recursive: true });
-  for (const name of readdirSync(root)) {
-    if (name === ".git") {
-      if (opts.away && opts.gitDir !== null) writeFileSync(join(dest, name), `gitdir: ${opts.gitDir}\n`);
-    } else if (!opts.ignored.has(name) && !opts.ignored.has(`${name}/`)) {
-      cpSync(join(root, name), join(dest, name), { recursive: true, verbatimSymlinks: true });
-    }
-  }
-  if (!opts.away && opts.gitDir !== null) {
-    gitMaybe(dest, "init", "-q");
-    gitMaybe(dest, "add", "-A");
-    gitMaybe(dest, ...GIT_COMMIT);
-  }
-}
 
 export function slotsForLoad(baseSlots: number, busy: number): number {
   if (busy <= 0.25) return Math.min(6, Math.max(4, baseSlots * 3));
@@ -268,23 +227,6 @@ export function packByMs<T>(
   }
   if (cur.length > 0) chunks.push(cur);
   return chunks;
-}
-
-export function shardByWeight<T>(items: readonly T[], weightOf: (item: T) => number, buckets: number): T[][] {
-  if (buckets <= 1 || items.length <= 1) return [[...items]];
-  const count = Math.min(buckets, items.length);
-  const out: T[][] = Array.from({ length: count }, () => []);
-  const loads = Array.from({ length: count }, () => 0);
-  const sorted = items.toSorted((a, b) => weightOf(b) - weightOf(a));
-  for (const item of sorted) {
-    let best = 0;
-    for (let i = 1; i < count; i += 1) {
-      if ((loads[i] ?? 0) < (loads[best] ?? 0)) best = i;
-    }
-    out[best]?.push(item);
-    loads[best] = (loads[best] ?? 0) + Math.max(100, weightOf(item));
-  }
-  return out.filter((group) => group.length > 0);
 }
 
 export async function runPool<T>(

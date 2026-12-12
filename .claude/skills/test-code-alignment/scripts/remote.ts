@@ -1,19 +1,20 @@
 import {
-  copyFileSync,
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { gitCaptured, gitMaybe, gitText, gitTextInEnv } from "#src/meta/git.ts";
+import { gitCaptured, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, isBoolean, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { join, resolve } from "#src/meta/path.ts";
+import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
 import { killProcessGroup, runCaptured } from "#src/meta/subprocess.ts";
@@ -22,29 +23,17 @@ import {
   type Host,
   NO_VERDICT,
   ownName,
-  type Place,
   placeEnv,
   quoted,
   shellPath,
+  snapshotTree,
   sshCommand,
 } from "#tools/runs/host-config.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
-import { type ProbeContext, probeLocalSeed } from "./probe.ts";
-import {
-  baselineItems,
-  copyClone,
-  fastestEntry,
-  type PlaceState,
-  resolvePlaces,
-  runBaselineItems,
-  seedEntries,
-  type SuiteCov,
-  type SuiteEntry,
-  type WorkerSlot,
-} from "./runner.ts";
+import { resolvePlaces, type WorkerSlot } from "./runner.ts";
 import { cleanLocalTestEnv } from "./shared.ts";
 
-export interface RemoteRunResult {
+interface RemoteRunResult {
   readonly said: boolean | null | "elsewhere";
   readonly output: string;
 }
@@ -63,15 +52,26 @@ export interface RemoteHost {
   readonly close: () => Promise<void>;
 }
 
-const EPOCH = "2000-01-01T00:00:00Z";
-const IDENTITY = ["-c", "user.name=Mutate Snapshot", "-c", "user.email=mutate@snapshot.invalid"];
 const VERDICT = /\n *\d+ (pass|fail)|\nBailed out after \d+ failures?/u;
 const MIN_FREE_KIB = 3 * 1024 * 1024;
 const READY_WAIT_MS = 60_000;
 const CACHE_DIR = ".cache/ana-mutate";
+const GIT_COMMIT = [
+  "-c",
+  "user.email=mutate@local",
+  "-c",
+  "user.name=mutate",
+  "-c",
+  "commit.gpgsign=false",
+  "commit",
+  "--no-verify",
+  "-q",
+  "-m",
+  "clone",
+];
 const exact = (p: string) => (/^\.{0,2}\//u.test(p) ? p : `./${p}`);
 
-export function pinnedBun(root: string): string {
+function pinnedBun(root: string): string {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return "";
   try {
@@ -83,39 +83,33 @@ export function pinnedBun(root: string): string {
   }
 }
 
-export function snapshotTree(root: string): string | null {
-  if (gitMaybe(root, "rev-parse", "--git-dir") === null) return null;
-  const index = join(tmpdir(), `ana-mutate-index-${String(runtimeProcess.pid)}-${crypto.randomUUID()}`);
-  const gitEnv = {
-    ...runtimeProcess.env,
-    GIT_INDEX_FILE: index,
-    GIT_AUTHOR_DATE: EPOCH,
-    GIT_COMMITTER_DATE: EPOCH,
+function copyClone(
+  root: string,
+  dest: string,
+  opts: { readonly ignored: ReadonlySet<string>; readonly gitDir: string | null; readonly away: boolean },
+) {
+  const base = resolve(root);
+  const prefix = `${base}/`;
+  const keep = (src: string): boolean => {
+    const rel = src.startsWith(prefix) ? src.slice(prefix.length) : "";
+    return rel === "" || (!opts.ignored.has(rel) && !opts.ignored.has(`${rel}/`));
   };
-  const git = (...args: string[]): string => gitTextInEnv(root, gitEnv, ...args);
-  const head = gitMaybe(root, "rev-parse", "-q", "--verify", "HEAD^{commit}");
-  try {
-    const srcIndex = gitMaybe(root, "rev-parse", "--path-format=absolute", "--git-path", "index");
-    if (srcIndex !== null && existsSync(srcIndex)) copyFileSync(srcIndex, index);
-    git(
-      "-c",
-      "advice.addEmbeddedRepo=false",
-      "add",
-      "-A",
-      "--",
-      ".",
-      ":(exclude,glob)**/.env",
-      ":(exclude,glob)**/.env.*",
-    );
-    const tree = git("write-tree");
-    if (head === null) return git(...IDENTITY, "commit-tree", tree, "-m", "mutate snapshot");
-    if (tree === gitText(root, "rev-parse", `${head}^{tree}`)) return head;
-    const parents = gitText(root, "rev-parse", `${head}^@`)
-      .split("\n")
-      .flatMap((parent) => (parent === "" ? [] : ["-p", parent]));
-    return git(...IDENTITY, "commit-tree", tree, ...parents, "-m", "mutate snapshot");
-  } finally {
-    rmSync(index, { force: true });
+  mkdirSync(dest, { recursive: true });
+  for (const name of readdirSync(base)) {
+    if (name === ".git") {
+      if (opts.away && opts.gitDir !== null) writeFileSync(join(dest, name), `gitdir: ${opts.gitDir}\n`);
+    } else if (!opts.ignored.has(name) && !opts.ignored.has(`${name}/`)) {
+      cpSync(join(base, name), join(dest, name), {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: keep,
+      });
+    }
+  }
+  if (!opts.away && opts.gitDir !== null) {
+    gitMaybe(dest, "init", "-q");
+    gitMaybe(dest, "add", "-A");
+    gitMaybe(dest, ...GIT_COMMIT);
   }
 }
 
@@ -537,9 +531,15 @@ export async function workersFor(
     "--exclude-standard",
     "--directory",
   );
-  const ignored = new Set(["node_modules", "node_modules/", ...(listedIgn ?? "").split("\0")]);
+  const ignored = new Set([
+    "node_modules",
+    "node_modules/",
+    "packages/ui/node_modules",
+    "packages/ui/node_modules/",
+    ...(listedIgn ?? "").split("\0").filter((entry) => entry !== ""),
+  ]);
   const gitDir = gitMaybe(root, "rev-parse", "--absolute-git-dir");
-  const commit = hostByName.size > 0 && gitDir !== null ? snapshotTree(root) : null;
+  const commit = hostByName.size > 0 && gitDir !== null ? snapshotTree(root, "mutate snapshot") : null;
   const pin = commit === null ? "" : pinnedBun(root);
   let template: string | null = null;
   const workers: WorkerSlot[] = places
@@ -570,12 +570,17 @@ export async function workersFor(
     if (template !== null) cpSync(template, baseClone, { recursive: true, verbatimSymlinks: true });
     else copyClone(root, baseClone, { ignored, gitDir, away: false });
   }
-  const modules = resolve(root, "node_modules");
-  if (existsSync(modules)) {
-    for (const w of workers) {
-      if (!w.away) symlinkSync(modules, join(w.clone, "node_modules"));
+  const localClones = [
+    ...workers.flatMap((w) => (w.away ? [] : [w.clone])),
+    ...(baseClone === null ? [] : [baseClone]),
+  ];
+  for (const rel of ["node_modules", join("packages", "ui", "node_modules")]) {
+    const target = resolve(root, rel);
+    if (!existsSync(target)) continue;
+    for (const clone of localClones) {
+      const link = join(clone, rel);
+      if (existsSync(dirname(link)) && !existsSync(link)) symlinkSync(target, link);
     }
-    if (baseClone !== null) symlinkSync(modules, join(baseClone, "node_modules"));
   }
   return { places, workers, baseClone, hostByName, commit, pin };
 }
@@ -622,201 +627,4 @@ export async function verdict(
   } finally {
     if (runTmp !== null) rmSync(runTmp, { recursive: true, force: true });
   }
-}
-
-async function attachRemoteSeats(req: {
-  readonly root: string;
-  readonly host: Host;
-  readonly seats: readonly WorkerSlot[];
-  readonly commit: string;
-  readonly pin: string;
-  readonly openRemotes: RemoteHost[];
-}): Promise<string | null> {
-  const { root, host, seats, commit, pin, openRemotes } = req;
-  const opened = await openRemoteHost({ root, host, slots: seats.length, commit, pin });
-  if ("error" in opened) return opened.error;
-  openRemotes.push(opened.remote);
-  for (const [i, seat] of seats.entries()) {
-    seat.remoteHost = opened.remote;
-    seat.remoteSlot = i;
-  }
-  return null;
-}
-
-function initPlaceState(away: boolean, sameOs: boolean, sharedBase: PlaceState | null): PlaceState {
-  if (!away && sharedBase !== null) return sharedBase;
-  if (sameOs && sharedBase !== null) {
-    return {
-      times: sharedBase.times,
-      coverage: sharedBase.coverage,
-      pending: sharedBase.pending,
-      baseWorker: sharedBase.baseWorker,
-      unavailable: null,
-    };
-  }
-  return {
-    times: new Map<string, number | null>(),
-    coverage: new Map<string, SuiteCov>(),
-    pending: new Map<string, Promise<void>>(),
-    baseWorker: null,
-    unavailable: null,
-  };
-}
-
-async function seedPlaceBaseline(req: {
-  readonly away: boolean;
-  readonly sameOs: boolean;
-  readonly lazy: boolean;
-  readonly sharedBase: PlaceState | null;
-  readonly state: PlaceState;
-  readonly seed: readonly SuiteEntry[];
-  readonly remainingSeed: readonly SuiteEntry[];
-  readonly all: readonly SuiteEntry[];
-  readonly seedSeats: readonly WorkerSlot[];
-  readonly suitesSize: number;
-  readonly seconds: number;
-  readonly meta: {
-    readonly timings: ReadonlyMap<string, number>;
-    readonly spawners: ReadonlySet<string>;
-    readonly sharedCov: Map<string, SuiteCov>;
-    readonly sharedTimes: Map<string, number | null>;
-  };
-}): Promise<string[]> {
-  const { away, sameOs, lazy, sharedBase, state, seed, remainingSeed, all, seedSeats, meta } = req;
-  const runOpts = {
-    seconds: req.seconds,
-    spawners: meta.spawners,
-    canRetry: req.suitesSize > 1,
-    runVerdict: verdict,
-    ...(!away ? { sharedCov: meta.sharedCov, sharedTimes: meta.sharedTimes } : {}),
-  };
-  const targetState: PlaceState =
-    away && sameOs && sharedBase !== null
-      ? { ...initPlaceState(true, false, null), baseWorker: sharedBase.baseWorker }
-      : state;
-  const { failed } =
-    remainingSeed.length === 0
-      ? { failed: [] }
-      : await runBaselineItems(
-          seedSeats,
-          baselineItems({
-            entries: remainingSeed,
-            clone: seedSeats[0]?.clone ?? "",
-            away,
-            timings: meta.timings,
-            spawners: meta.spawners,
-            forceSingle: !away && lazy,
-          }),
-          targetState,
-          runOpts,
-        );
-  if (targetState !== state) {
-    state.unavailable = targetState.unavailable;
-    for (const [k, v] of targetState.times) if (!state.times.has(k)) state.times.set(k, v);
-  }
-  const baseSeat = state.baseWorker;
-  if (lazy && !away && state.unavailable === null && failed.length === seed.length && baseSeat !== null) {
-    const rest = all.filter(([n]) => !state.times.has(n));
-    const retry = await runBaselineItems(
-      seedSeats,
-      baselineItems({
-        entries: rest,
-        clone: baseSeat.clone,
-        away: false,
-        timings: meta.timings,
-        spawners: meta.spawners,
-        forceSingle: false,
-      }),
-      state,
-      runOpts,
-    );
-    failed.push(...retry.failed);
-  }
-  return failed;
-}
-
-export async function qualifyPlace(req: {
-  readonly root: string;
-  readonly place: Place;
-  readonly placeSeats: readonly WorkerSlot[];
-  readonly sharedBase: PlaceState | null;
-  readonly localSlots: number;
-  readonly primaryRemote: boolean;
-  readonly suites: ReadonlyMap<string, readonly string[]>;
-  readonly settings: { readonly stopAtKill: boolean; readonly seconds: number };
-  readonly meta: {
-    readonly timings: ReadonlyMap<string, number>;
-    readonly spawners: ReadonlySet<string>;
-    readonly sharedCov: Map<string, SuiteCov>;
-    readonly sharedTimes: Map<string, number | null>;
-    readonly probeCtx: ProbeContext | null;
-  };
-  readonly states: Map<Place, PlaceState>;
-  readonly hostByName: ReadonlyMap<string, Host>;
-  readonly commit: string | null;
-  readonly pin: string;
-  readonly openRemotes: RemoteHost[];
-  readonly bgTasks: Promise<void>[];
-  readonly bgSignal?: AbortSignal | undefined;
-}): Promise<string | null> {
-  const { root, place, placeSeats, sharedBase, localSlots, suites, settings, meta, states } = req;
-  const [away, sameOs] = [placeSeats[0]?.away === true, placeSeats[0]?.sameOs === true];
-  const liveHost = place.remote === undefined ? undefined : req.hostByName.get(place.remote);
-  if (away && liveHost !== undefined && req.commit !== null) {
-    const err = await attachRemoteSeats({
-      root,
-      host: liveHost,
-      seats: placeSeats,
-      commit: req.commit,
-      pin: req.pin,
-      openRemotes: req.openRemotes,
-    });
-    if (err !== null) return err;
-  }
-  const state = initPlaceState(away, sameOs, sharedBase);
-  states.set(place, state);
-  const all = [...suites.entries()];
-  const lazy = settings.stopAtKill && suites.size > 4 && state.baseWorker !== null;
-  const seed = lazy
-    ? away && (localSlots > 0 || !req.primaryRemote)
-      ? fastestEntry(all, meta.timings)
-      : seedEntries(all, meta.timings, meta.spawners, Math.min(6, Math.max(4, placeSeats.length)))
-    : all;
-  const baseSeat = state.baseWorker;
-  const seedSeats =
-    !away && baseSeat !== null ? Array.from({ length: placeSeats.length }, () => baseSeat) : placeSeats;
-  const remainingSeed =
-    !away && meta.probeCtx !== null
-      ? await probeLocalSeed({
-          probeCtx: meta.probeCtx,
-          seed,
-          all,
-          lazy,
-          seats: placeSeats.length,
-          seconds: settings.seconds,
-          timings: meta.timings,
-          times: state.times,
-          sharedTimes: meta.sharedTimes,
-          bgTasks: req.bgTasks,
-          bgSignal: req.bgSignal,
-        })
-      : [...seed];
-  const failed = await seedPlaceBaseline({
-    away,
-    sameOs,
-    lazy,
-    sharedBase,
-    state,
-    seed,
-    remainingSeed,
-    all,
-    seedSeats,
-    suitesSize: suites.size,
-    seconds: settings.seconds,
-    meta,
-  });
-  if (state.unavailable !== null) return state.unavailable;
-  if (failed.length === (lazy && away ? seed.length : suites.size)) return failed[0] ?? null;
-  for (const why of failed) console.error(`${why}; ${place.remote ?? "here"} skips it`);
-  return null;
 }

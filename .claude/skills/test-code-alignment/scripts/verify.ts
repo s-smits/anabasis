@@ -1,13 +1,17 @@
-import type { Place } from "#tools/runs/host-config.ts";
-import { type ProbeContext, resolveProbePlan } from "./probe.ts";
-import { applyMutant, restoreMutant, verdict } from "./remote.ts";
+import type { Host, Place } from "#tools/runs/host-config.ts";
+import { type ProbeContext, probeLocalSeed, resolveProbePlan } from "./probe.ts";
+import { applyMutant, openRemoteHost, type RemoteHost, restoreMutant, verdict } from "./remote.ts";
 import {
+  baselineItems,
   type createTargetStore,
   ensureItemBaseline,
   estMsOf,
   failingTarget,
+  fastestEntry,
   packByMs,
   type PlaceState,
+  runBaselineItems,
+  seedEntries,
   type SuiteCov,
   type SuiteEntry,
   type TargetSuite,
@@ -474,4 +478,201 @@ export async function helpSteal(req: {
       pool.onFinish();
     }
   }
+}
+
+async function attachRemoteSeats(req: {
+  readonly root: string;
+  readonly host: Host;
+  readonly seats: readonly WorkerSlot[];
+  readonly commit: string;
+  readonly pin: string;
+  readonly openRemotes: RemoteHost[];
+}): Promise<string | null> {
+  const { root, host, seats, commit, pin, openRemotes } = req;
+  const opened = await openRemoteHost({ root, host, slots: seats.length, commit, pin });
+  if ("error" in opened) return opened.error;
+  openRemotes.push(opened.remote);
+  for (const [i, seat] of seats.entries()) {
+    seat.remoteHost = opened.remote;
+    seat.remoteSlot = i;
+  }
+  return null;
+}
+
+function initPlaceState(away: boolean, sameOs: boolean, sharedBase: PlaceState | null): PlaceState {
+  if (!away && sharedBase !== null) return sharedBase;
+  if (sameOs && sharedBase !== null) {
+    return {
+      times: sharedBase.times,
+      coverage: sharedBase.coverage,
+      pending: sharedBase.pending,
+      baseWorker: sharedBase.baseWorker,
+      unavailable: null,
+    };
+  }
+  return {
+    times: new Map<string, number | null>(),
+    coverage: new Map<string, SuiteCov>(),
+    pending: new Map<string, Promise<void>>(),
+    baseWorker: null,
+    unavailable: null,
+  };
+}
+
+async function seedPlaceBaseline(req: {
+  readonly away: boolean;
+  readonly sameOs: boolean;
+  readonly lazy: boolean;
+  readonly sharedBase: PlaceState | null;
+  readonly state: PlaceState;
+  readonly seed: readonly SuiteEntry[];
+  readonly remainingSeed: readonly SuiteEntry[];
+  readonly all: readonly SuiteEntry[];
+  readonly seedSeats: readonly WorkerSlot[];
+  readonly suitesSize: number;
+  readonly seconds: number;
+  readonly meta: {
+    readonly timings: ReadonlyMap<string, number>;
+    readonly spawners: ReadonlySet<string>;
+    readonly sharedCov: Map<string, SuiteCov>;
+    readonly sharedTimes: Map<string, number | null>;
+  };
+}): Promise<string[]> {
+  const { away, sameOs, lazy, sharedBase, state, seed, remainingSeed, all, seedSeats, meta } = req;
+  const runOpts = {
+    seconds: req.seconds,
+    spawners: meta.spawners,
+    canRetry: req.suitesSize > 1,
+    runVerdict: verdict,
+    ...(!away ? { sharedCov: meta.sharedCov, sharedTimes: meta.sharedTimes } : {}),
+  };
+  const targetState: PlaceState =
+    away && sameOs && sharedBase !== null
+      ? { ...initPlaceState(true, false, null), baseWorker: sharedBase.baseWorker }
+      : state;
+  const { failed } =
+    remainingSeed.length === 0
+      ? { failed: [] }
+      : await runBaselineItems(
+          seedSeats,
+          baselineItems({
+            entries: remainingSeed,
+            clone: seedSeats[0]?.clone ?? "",
+            away,
+            timings: meta.timings,
+            spawners: meta.spawners,
+            forceSingle: !away && lazy,
+          }),
+          targetState,
+          runOpts,
+        );
+  if (targetState !== state) {
+    state.unavailable = targetState.unavailable;
+    for (const [k, v] of targetState.times) if (!state.times.has(k)) state.times.set(k, v);
+  }
+  const baseSeat = state.baseWorker;
+  if (lazy && !away && state.unavailable === null && failed.length === seed.length && baseSeat !== null) {
+    const rest = all.filter(([n]) => !state.times.has(n));
+    const retry = await runBaselineItems(
+      seedSeats,
+      baselineItems({
+        entries: rest,
+        clone: baseSeat.clone,
+        away: false,
+        timings: meta.timings,
+        spawners: meta.spawners,
+        forceSingle: false,
+      }),
+      state,
+      runOpts,
+    );
+    failed.push(...retry.failed);
+  }
+  return failed;
+}
+
+export async function qualifyPlace(req: {
+  readonly root: string;
+  readonly place: Place;
+  readonly placeSeats: readonly WorkerSlot[];
+  readonly sharedBase: PlaceState | null;
+  readonly localSlots: number;
+  readonly primaryRemote: boolean;
+  readonly suites: ReadonlyMap<string, readonly string[]>;
+  readonly settings: { readonly stopAtKill: boolean; readonly seconds: number };
+  readonly meta: {
+    readonly timings: ReadonlyMap<string, number>;
+    readonly spawners: ReadonlySet<string>;
+    readonly sharedCov: Map<string, SuiteCov>;
+    readonly sharedTimes: Map<string, number | null>;
+    readonly probeCtx: ProbeContext | null;
+  };
+  readonly states: Map<Place, PlaceState>;
+  readonly hostByName: ReadonlyMap<string, Host>;
+  readonly commit: string | null;
+  readonly pin: string;
+  readonly openRemotes: RemoteHost[];
+  readonly bgTasks: Promise<void>[];
+  readonly bgSignal?: AbortSignal | undefined;
+}): Promise<string | null> {
+  const { root, place, placeSeats, sharedBase, localSlots, suites, settings, meta, states } = req;
+  const [away, sameOs] = [placeSeats[0]?.away === true, placeSeats[0]?.sameOs === true];
+  const liveHost = place.remote === undefined ? undefined : req.hostByName.get(place.remote);
+  if (away && liveHost !== undefined && req.commit !== null) {
+    const err = await attachRemoteSeats({
+      root,
+      host: liveHost,
+      seats: placeSeats,
+      commit: req.commit,
+      pin: req.pin,
+      openRemotes: req.openRemotes,
+    });
+    if (err !== null) return err;
+  }
+  const state = initPlaceState(away, sameOs, sharedBase);
+  states.set(place, state);
+  const all = [...suites.entries()];
+  const lazy = settings.stopAtKill && suites.size > 4 && state.baseWorker !== null;
+  const seed = lazy
+    ? away && (localSlots > 0 || !req.primaryRemote)
+      ? fastestEntry(all, meta.timings)
+      : seedEntries(all, meta.timings, meta.spawners, Math.min(6, Math.max(4, placeSeats.length)))
+    : all;
+  const baseSeat = state.baseWorker;
+  const seedSeats =
+    !away && baseSeat !== null ? Array.from({ length: placeSeats.length }, () => baseSeat) : placeSeats;
+  const remainingSeed =
+    !away && meta.probeCtx !== null
+      ? await probeLocalSeed({
+          probeCtx: meta.probeCtx,
+          seed,
+          all,
+          lazy,
+          seats: placeSeats.length,
+          seconds: settings.seconds,
+          timings: meta.timings,
+          times: state.times,
+          sharedTimes: meta.sharedTimes,
+          bgTasks: req.bgTasks,
+          bgSignal: req.bgSignal,
+        })
+      : [...seed];
+  const failed = await seedPlaceBaseline({
+    away,
+    sameOs,
+    lazy,
+    sharedBase,
+    state,
+    seed,
+    remainingSeed,
+    all,
+    seedSeats,
+    suitesSize: suites.size,
+    seconds: settings.seconds,
+    meta,
+  });
+  if (state.unavailable !== null) return state.unavailable;
+  if (failed.length === (lazy && away ? seed.length : suites.size)) return failed[0] ?? null;
+  for (const why of failed) console.error(`${why}; ${place.remote ?? "here"} skips it`);
+  return null;
 }

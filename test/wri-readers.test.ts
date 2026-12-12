@@ -2166,12 +2166,110 @@ describe("the hours between two events", () => {
   });
 
   it("reports judge length/swap bias, DOA/saturated redraws, disjoint epoch hours, and valid arm economy", () => {
-    const t0 = "2026-12-01T10:00:00.000Z";
-    const t1 = "2026-12-01T10:15:00.000Z";
-    const t2 = "2026-12-01T10:30:00.000Z";
+    const [t0, t1, t2] = ["2026-12-01T10:00:00.000Z", "2026-12-01T10:15:00.000Z", "2026-12-01T10:30:00.000Z"];
     const cOld = conditionOf("v-sat", "h-starter", { turns: 20 });
     const cNew = conditionOf("v-sat", "h-built", { turns: 20 });
     const [cidOld, cidNew] = [conditionId(cOld), conditionId(cNew)];
+    const pairPass = (spec: {
+      readonly n: number;
+      readonly start: string;
+      readonly end: string;
+      readonly oldBilled: number;
+      readonly newBilled: number;
+      readonly judge: number;
+      readonly judgeBilled: number;
+      readonly disagreed?: readonly string[];
+      readonly files?: readonly [number, number];
+    }): LogEvent[] => {
+      const [session, oldSolve, newSolve] = [
+        `g-${String(spec.n)}`,
+        `s-old-${String(spec.n)}`,
+        `s-new-${String(spec.n)}`,
+      ];
+      const fileOf = (bytes: number, fill: string) => [{ path: "r.md", bytes, sha256: fill.repeat(64) }];
+      return [
+        {
+          at: spec.start,
+          kind: COMPARISON_STARTED,
+          data: { session, old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
+        },
+        {
+          at: spec.start,
+          kind: SOLVE_STARTED,
+          data: { solve: oldSolve, comparison: session, condition: cidOld },
+        },
+        {
+          at: spec.end,
+          kind: SOLVE_FINISHED,
+          data: { solve: oldSolve, turns: 4, billed: spec.oldBilled, ending: { outcome: "pass" } },
+        },
+        {
+          at: spec.end,
+          kind: "verdict",
+          data: {
+            solve: oldSolve,
+            task: "v-sat",
+            kind: "pass",
+            objective: 1,
+            scores: { m: 1 },
+            ...(spec.files === undefined ? {} : { files: fileOf(spec.files[0], "a") }),
+          },
+        },
+        {
+          at: spec.start,
+          kind: SOLVE_STARTED,
+          data: { solve: newSolve, comparison: session, condition: cidNew },
+        },
+        {
+          at: spec.end,
+          kind: SOLVE_FINISHED,
+          data: { solve: newSolve, turns: 8, billed: spec.newBilled, ending: { outcome: "pass" } },
+        },
+        {
+          at: spec.end,
+          kind: "verdict",
+          data: {
+            solve: newSolve,
+            task: "v-sat",
+            kind: "pass",
+            objective: 1,
+            scores: { m: 1 },
+            ...(spec.files === undefined ? {} : { files: fileOf(spec.files[1], "b") }),
+          },
+        },
+        {
+          at: spec.end,
+          kind: "referee.pair",
+          data: {
+            comparison: session,
+            task: "t-1",
+            solve: newSolve,
+            old: oldSolve,
+            judge: spec.judge,
+            holistic: spec.judge,
+            criteria: { clarity: spec.judge },
+            disagreed: [...(spec.disagreed ?? [])],
+            billed: spec.judgeBilled,
+          },
+        },
+        {
+          at: spec.end,
+          kind: COMPARISON_REPORTED,
+          data: {
+            session,
+            old: "h-starter",
+            fresh: "h-built",
+            starter: "h-starter",
+            setting: settingId(cOld),
+            solves: 1,
+            scored: {},
+            objective: { direction: "higher", scale: "unit" },
+            reading: "no-step",
+            versions: ["v-sat"],
+          },
+        },
+      ];
+    };
     const logEvents: LogEvent[] = [
       { at: t0, kind: "campaign.opened", data: { starter: "h-starter", budget: 100 } },
       { at: t0, kind: CONDITION_RECORDED, data: { id: cidOld, condition: requireJsonValue(cOld) } },
@@ -2181,148 +2279,26 @@ describe("the hours between two events", () => {
       { at: t0, kind: "task.gate", data: { version: "v-sat", gate: 1, outcome: "passed" } },
       { at: t0, kind: "task.state", data: { version: "v-sat", state: "held" } },
       { at: t0, kind: "exam.finished", data: { session: "x-1", ended: "finished", held: ["v-sat"] } },
-      {
-        at: t0,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-1", old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
-      },
-      { at: t0, kind: SOLVE_STARTED, data: { solve: "s-old-1", comparison: "g-1", condition: cidOld } },
-      {
-        at: t1,
-        kind: SOLVE_FINISHED,
-        data: { solve: "s-old-1", turns: 4, billed: 0.2, ending: { outcome: "pass" } },
-      },
-      {
-        at: t1,
-        kind: "verdict",
-        data: {
-          solve: "s-old-1",
-          task: "v-sat",
-          kind: "pass",
-          objective: 1,
-          scores: { m: 1 },
-          files: [{ path: "r.md", bytes: 100, sha256: "a".repeat(64) }],
-        },
-      },
-      { at: t0, kind: SOLVE_STARTED, data: { solve: "s-new-1", comparison: "g-1", condition: cidNew } },
-      {
-        at: t1,
-        kind: SOLVE_FINISHED,
-        data: { solve: "s-new-1", turns: 8, billed: 0.4, ending: { outcome: "pass" } },
-      },
-      {
-        at: t1,
-        kind: "verdict",
-        data: {
-          solve: "s-new-1",
-          task: "v-sat",
-          kind: "pass",
-          objective: 1,
-          scores: { m: 1 },
-          files: [{ path: "r.md", bytes: 200, sha256: "b".repeat(64) }],
-        },
-      },
-      {
-        at: t1,
-        kind: "referee.pair",
-        data: {
-          comparison: "g-1",
-          task: "t-1",
-          solve: "s-new-1",
-          old: "s-old-1",
-          judge: 1,
-          holistic: 1,
-          criteria: { clarity: 1 },
-          disagreed: [],
-          billed: 0.5,
-        },
-      },
-      {
-        at: t1,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-1",
-          old: "h-starter",
-          fresh: "h-built",
-          starter: "h-starter",
-          setting: settingId(cOld),
-          solves: 1,
-          scored: {},
-          objective: { direction: "higher", scale: "unit" },
-          reading: "no-step",
-          versions: ["v-sat"],
-        },
-      },
-      {
-        at: t1,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-2", old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
-      },
-      { at: t1, kind: SOLVE_STARTED, data: { solve: "s-old-2", comparison: "g-2", condition: cidOld } },
-      {
-        at: t2,
-        kind: SOLVE_FINISHED,
-        data: { solve: "s-old-2", turns: 4, billed: 0.25, ending: { outcome: "pass" } },
-      },
-      {
-        at: t2,
-        kind: "verdict",
-        data: {
-          solve: "s-old-2",
-          task: "v-sat",
-          kind: "pass",
-          objective: 1,
-          scores: { m: 1 },
-        },
-      },
-      { at: t1, kind: SOLVE_STARTED, data: { solve: "s-new-2", comparison: "g-2", condition: cidNew } },
-      {
-        at: t2,
-        kind: SOLVE_FINISHED,
-        data: { solve: "s-new-2", turns: 8, billed: 0.35, ending: { outcome: "pass" } },
-      },
-      {
-        at: t2,
-        kind: "verdict",
-        data: {
-          solve: "s-new-2",
-          task: "v-sat",
-          kind: "pass",
-          objective: 1,
-          scores: { m: 1 },
-        },
-      },
-      {
-        at: t2,
-        kind: "referee.pair",
-        data: {
-          comparison: "g-2",
-          task: "t-1",
-          solve: "s-new-2",
-          old: "s-old-2",
-          judge: 0,
-          holistic: 0,
-          criteria: { clarity: 0 },
-          disagreed: ["clarity"],
-          billed: 0.6,
-        },
-      },
-      {
-        at: t2,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-2",
-          old: "h-starter",
-          fresh: "h-built",
-          starter: "h-starter",
-          setting: settingId(cOld),
-          solves: 1,
-          scored: {},
-          objective: { direction: "higher", scale: "unit" },
-          reading: "no-step",
-          versions: ["v-sat"],
-        },
-      },
+      ...pairPass({
+        n: 1,
+        start: t0,
+        end: t1,
+        oldBilled: 0.2,
+        newBilled: 0.4,
+        judge: 1,
+        judgeBilled: 0.5,
+        files: [100, 200],
+      }),
+      ...pairPass({
+        n: 2,
+        start: t1,
+        end: t2,
+        oldBilled: 0.25,
+        newBilled: 0.35,
+        judge: 0,
+        judgeBilled: 0.6,
+        disagreed: ["clarity"],
+      }),
     ];
     expect(scoreRows(logEvents).join("\n")).toContain("cross-arm longer-wins 1/1 (100.0%)");
     expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge bias (1 referee.pair votes):");
@@ -2341,64 +2317,7 @@ describe("the hours between two events", () => {
     );
     const abaRedrawEvents: LogEvent[] = [
       ...crossRefEvents,
-      {
-        at: t2,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-3", old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
-      },
-      { at: t2, kind: SOLVE_STARTED, data: { solve: "s-old-3", comparison: "g-3", condition: cidOld } },
-      {
-        at: t2,
-        kind: SOLVE_FINISHED,
-        data: { solve: "s-old-3", turns: 4, billed: 0.25, ending: { outcome: "pass" } },
-      },
-      {
-        at: t2,
-        kind: "verdict",
-        data: { solve: "s-old-3", task: "v-sat", kind: "pass", objective: 1, scores: { m: 1 } },
-      },
-      { at: t2, kind: SOLVE_STARTED, data: { solve: "s-new-3", comparison: "g-3", condition: cidNew } },
-      {
-        at: t2,
-        kind: SOLVE_FINISHED,
-        data: { solve: "s-new-3", turns: 8, billed: 0.35, ending: { outcome: "pass" } },
-      },
-      {
-        at: t2,
-        kind: "verdict",
-        data: { solve: "s-new-3", task: "v-sat", kind: "pass", objective: 1, scores: { m: 1 } },
-      },
-      {
-        at: t2,
-        kind: "referee.pair",
-        data: {
-          comparison: "g-3",
-          task: "t-1",
-          solve: "s-new-3",
-          old: "s-old-3",
-          judge: 0,
-          holistic: 0,
-          criteria: { clarity: 0 },
-          disagreed: [],
-          billed: 0.6,
-        },
-      },
-      {
-        at: t2,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-3",
-          old: "h-starter",
-          fresh: "h-built",
-          starter: "h-starter",
-          setting: settingId(cOld),
-          solves: 1,
-          scored: {},
-          objective: { direction: "higher", scale: "unit" },
-          reading: "no-step",
-          versions: ["v-sat"],
-        },
-      },
+      ...pairPass({ n: 3, start: t2, end: t2, oldBilled: 0.25, newBilled: 0.35, judge: 0, judgeBilled: 0.6 }),
     ];
     expect(aimRows(abaRedrawEvents).join("\n")).toContain(
       "saturated redraws: 1/3 draws (33.3%), billed $1.20 (solves $0.60, judge $0.60)",
@@ -3215,5 +3134,154 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         { at, kind: "task.state", data: { version: "t-after-revert", state: "released" } },
       ]),
     ).toEqual(["t-after-revert"]);
+  });
+
+  it("classifies screened suffix tasks distinctly in pairRows, respects registered stepTest in scoreRows, and retains disputed practice family exposure", () => {
+    const at = "2026-12-12T10:00:00.000Z";
+    const diffs = [10, 10, 10, 10, 10, 10, 10, 10, -500];
+    const versions = diffs.map((_, i) => `v-t${String(i + 1)}`);
+    const cond = (task: string, harness: string) => conditionOf(task, harness, { turns: 10 });
+    const setting = settingId(cond(versions[0] ?? "", "h-old"));
+    const buildComparison = (session: string, test: "sign" | "wilcoxon"): LogEvent[] => {
+      const out: LogEvent[] = [
+        {
+          at,
+          kind: COMPARISON_STARTED,
+          data: { session, old: "h-old", fresh: "h-new", starter: "h-old", test, tasks: versions },
+        },
+      ];
+      for (const [i, v] of versions.entries()) {
+        const [co, cn] = [cond(v, "h-old"), cond(v, "h-new")];
+        const [cidO, cidN] = [conditionId(co), conditionId(cn)];
+        const [so, sn] = [`${session}-o-${String(i)}`, `${session}-n-${String(i)}`];
+        const diff = diffs[i] ?? 0;
+        const [oObj, nObj] = diff > 0 ? [0.5, 0.51] : [0.5, 0];
+        out.push(
+          { at, kind: CONDITION_RECORDED, data: { id: cidO, condition: requireJsonValue(co) } },
+          { at, kind: CONDITION_RECORDED, data: { id: cidN, condition: requireJsonValue(cn) } },
+          { at, kind: SOLVE_STARTED, data: { solve: so, comparison: session, condition: cidO } },
+          {
+            at,
+            kind: SOLVE_FINISHED,
+            data: { solve: so, turns: 2, billed: 0.1, ending: { outcome: "pass" } },
+          },
+          { at, kind: "verdict", data: { solve: so, task: v, kind: "pass", objective: oObj } },
+          { at, kind: SOLVE_STARTED, data: { solve: sn, comparison: session, condition: cidN } },
+          {
+            at,
+            kind: SOLVE_FINISHED,
+            data: { solve: sn, turns: 2, billed: 0.1, ending: { outcome: "pass" } },
+          },
+          { at, kind: "verdict", data: { solve: sn, task: v, kind: "pass", objective: nObj } },
+        );
+      }
+      out.push({
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session,
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          setting,
+          solves: 1,
+          level: 0.02,
+          scored: { wins: 8, losses: 1, ties: 0, p: test === "sign" ? 0.01953125 : 0.07421875 },
+          frontier: { of: versions, differences: diffs },
+          versions,
+          objective: { direction: "higher", scale: "unit" },
+          reading: test === "sign" ? "step" : "no-step",
+        },
+      });
+      return out;
+    };
+    const [vScreen1, vScreen2, vScreen3] = ["v-scr-1", "v-scr-2", "v-scr-3"];
+    const [csO, csN] = [cond(vScreen1, "h-old"), cond(vScreen1, "h-new")];
+    const [csIdO, csIdN] = [conditionId(csO), conditionId(csN)];
+    const logEvents: LogEvent[] = [
+      { at, kind: "campaign.opened", data: { starter: "h-old", budget: 100 } },
+      { at, kind: "task.proposed", data: { version: "v-prac", taskId: "p-1", family: "shared-fam" } },
+      { at, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
+      { at, kind: "task.state", data: { version: "v-prac", state: "released" } },
+      { at, kind: "task.state", data: { version: "v-prac", state: "disputed" } },
+      ...versions.flatMap((v, i): LogEvent[] => [
+        {
+          at,
+          kind: "task.proposed",
+          data: {
+            version: v,
+            taskId: `t-${String(i + 1)}`,
+            family: i === 0 ? "shared-fam" : `fam-${String(i)}`,
+          },
+        },
+        { at, kind: "task.gate", data: { version: v, gate: 1, outcome: "passed" } },
+      ]),
+      ...[vScreen1, vScreen2, vScreen3].flatMap((v): LogEvent[] => [
+        { at, kind: "task.proposed", data: { version: v, taskId: v, family: `fam-${v}` } },
+        { at, kind: "task.gate", data: { version: v, gate: 1, outcome: "passed" } },
+      ]),
+      ...buildComparison("g-sign", "sign"),
+      ...buildComparison("g-wilc", "wilcoxon"),
+      {
+        at,
+        kind: COMPARISON_STARTED,
+        data: {
+          session: "g-scr",
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          screen: 2,
+          tasks: [vScreen1, vScreen2, vScreen3],
+        },
+      },
+      { at, kind: CONDITION_RECORDED, data: { id: csIdO, condition: requireJsonValue(csO) } },
+      { at, kind: CONDITION_RECORDED, data: { id: csIdN, condition: requireJsonValue(csN) } },
+      { at, kind: SOLVE_STARTED, data: { solve: "scr-o", comparison: "g-scr", condition: csIdO } },
+      {
+        at,
+        kind: SOLVE_FINISHED,
+        data: { solve: "scr-o", turns: 2, billed: 0.1, ending: { outcome: "pass" } },
+      },
+      { at, kind: "verdict", data: { solve: "scr-o", task: vScreen1, kind: "pass", objective: 0.5 } },
+      { at, kind: SOLVE_STARTED, data: { solve: "scr-n", comparison: "g-scr", condition: csIdN } },
+      {
+        at,
+        kind: SOLVE_FINISHED,
+        data: { solve: "scr-n", turns: 2, billed: 0.1, ending: { outcome: "pass" } },
+      },
+      { at, kind: "verdict", data: { solve: "scr-n", task: vScreen1, kind: "pass", objective: 0.4 } },
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-scr",
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          setting,
+          solves: 1,
+          tasks: 2,
+          screened: true,
+          disputed: [vScreen2],
+          frontier: { of: [vScreen1], differences: [-100] },
+          versions: [vScreen1],
+          objective: { direction: "higher", scale: "unit" },
+          reading: "not-scored",
+        },
+      },
+    ];
+    const scores = scoreRows(logEvents).join("\n");
+    const signBlock = scores.slice(scores.indexOf("g-sign:"), scores.indexOf("g-wilc:"));
+    const wilcBlock = scores.slice(scores.indexOf("g-wilc:"), scores.indexOf("g-scr:"));
+    expect(signBlock).toContain("spare 0 wins");
+    expect(signBlock).toContain("recorded: 8-1-0 p 0.020");
+    expect(signBlock).toContain("8 of 8 single removals lose the step");
+    expect(signBlock).toContain("a task of the family was practice before the start 1-0-0");
+    expect(wilcBlock).not.toContain("spare ");
+    expect(wilcBlock).toContain("recorded: 8-1-0 p 0.074");
+    const pairs = pairRows(logEvents).join("\n");
+    expect(pairs).toContain("g-scr\tcandidate\tscreened\tv-scr-3");
+    expect(pairs).toContain(", disputed 1, screened 1");
+    expect(pairs).not.toContain("g-scr\tcandidate\tunpaired");
   });
 });

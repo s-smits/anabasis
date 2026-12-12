@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
-import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { type Ask, examine } from "../src/examiner/session.ts";
@@ -45,6 +44,7 @@ import {
   sweep,
   toolOf,
   WALL,
+  withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
@@ -1252,36 +1252,7 @@ describe("one Examiner conversation across the host's asks", () => {
       { stopReason: "toolUse" },
     );
     const s = seat("write", [propose(2), propose(5), propose(3), multiFinishThenTrailing, finish]);
-    const baseModels = s.request.models();
-    // SAFETY: the inherited instance supplies every method; streamSimple alone attaches compaction diagnostics on turn 1.
-    const compactedModels = Object.create(baseModels) as typeof baseModels;
-    let firstTurn = true;
-    compactedModels.streamSimple = (...asked: Parameters<typeof baseModels.streamSimple>) => {
-      const streamed = createAssistantMessageEventStream();
-      (async () => {
-        for await (const event of baseModels.streamSimple(...asked)) {
-          if (event.type === "done" && firstTurn) {
-            firstTurn = false;
-            streamed.push({
-              ...event,
-              message: {
-                ...event.message,
-                diagnostics: [
-                  {
-                    type: CLAUDE_COMPACTED,
-                    timestamp: Date.now(),
-                    details: { tokensBefore: 1000, seconds: 1 },
-                  },
-                ],
-              },
-            });
-          } else {
-            streamed.push(event);
-          }
-        }
-      })().catch(() => undefined);
-      return streamed;
-    };
+    const compactedModels = withFirstTurnCompaction(s.request.models());
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 2, models: () => compactedModels }];
     await examine({
       ...s.request,

@@ -20,7 +20,7 @@ import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFl
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
-export interface Window {
+interface Window {
   readonly pct: number | null;
   readonly resetsAt: string | null;
   readonly status?: string;
@@ -578,11 +578,11 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
   if (tail.length > 0) console.log(tail.join("\n"));
 }
 
-export function resetOf(iso: string | null): number | null {
+function resetOf(iso: string | null): number | null {
   const at = iso === null ? Number.NaN : new Date(iso).getTime();
   return Number.isNaN(at) ? null : at;
 }
-export function windowOpen(w: Window): boolean {
+function windowOpen(w: Window): boolean {
   return (w.status ?? "allowed").startsWith("allowed") && (w.pct ?? 0) < 100;
 }
 
@@ -594,7 +594,7 @@ export function closedOf(reading: Reading): { until: number | null } | null {
   return { until: resets.includes(null) ? null : Math.max(...resets.flatMap((at) => at ?? [])) };
 }
 
-export function listedBy(
+function listedBy(
   readings: readonly Reading[],
   { open, closed }: { readonly open: boolean; readonly closed: boolean },
 ): readonly Reading[] {
@@ -657,7 +657,7 @@ export function noteReadings(readings: readonly Reading[], now = Date.now(), fil
   return remember(file, capturedJsonStringify(noted(closures(file), readings, now)));
 }
 
-export function spanOf(mins: number): string {
+function spanOf(mins: number): string {
   return mins >= 1440
     ? `${String(Math.floor(mins / 1440))}d${String(Math.floor((mins % 1440) / 60))}h`
     : `${String(Math.floor(mins / 60))}h${String(mins % 60).padStart(2, "0")}m`;

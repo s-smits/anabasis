@@ -168,7 +168,7 @@ const RESOURCES = {
   turns: ({ turns }: Solve) => turns,
   seconds: ({ seconds }: Solve) => seconds,
 } as const;
-export type Resource = keyof typeof RESOURCES;
+type Resource = keyof typeof RESOURCES;
 
 const CHOICES = {
   gain: ["share", "sign", "log"],
@@ -333,7 +333,7 @@ function scoreOf(task: Task, knobs: Knobs): number {
   return wholePoints(answers + (counts ? resources : 0));
 }
 
-export function ratioOf(tasks: readonly Task[], resource: Resource): number | null {
+function ratioOf(tasks: readonly Task[], resource: Resource): number | null {
   const pick = RESOURCES[resource];
   const usable = tasks.filter(({ old, fresh }) =>
     [...old, ...fresh].every((s) => s.valid && pick(s) !== null),

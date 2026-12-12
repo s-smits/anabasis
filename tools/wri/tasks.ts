@@ -1,6 +1,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
+import { executedTasks } from "#src/campaign/comparison.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import {
   isReferenceSaturated,
@@ -10,7 +11,7 @@ import {
 } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
-import { firstComparisonSaturation, poolOf } from "#src/kernel/reports.ts";
+import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
@@ -21,7 +22,17 @@ import { countBy, median } from "#src/meta/tally.ts";
 import { hasWholeToken } from "#src/meta/text.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { type Build, FILE_WRITERS, type Index, indexOf, practiceOf, type Solve, tally } from "./folds.ts";
+import {
+  type Build,
+  FILE_WRITERS,
+  type Index,
+  indexOf,
+  practiceOf,
+  type Solve,
+  strings,
+  tally,
+} from "./folds.ts";
+import { testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
 const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
@@ -43,19 +54,33 @@ export function proposedTasks(events: readonly LogEvent[]) {
 }
 
 function scoredTasks(events: readonly LogEvent[]) {
+  const reports = new Map(lastReports(events).map((r) => [r.session, r.data]));
   const scoredIn = new Map<string, string[]>();
+  const executedIn = new Map<string, string[]>();
+  const add = (map: Map<string, string[]>, version: string, session: string) =>
+    map.set(version, [...(map.get(version) ?? []), session]);
   for (const { kind, data } of events) {
     if (kind !== "comparison.started" || !isString(data.session) || !Array.isArray(data.tasks)) {
       continue;
     }
-    for (const v of data.tasks.filter(isString)) {
-      scoredIn.set(v, [...(scoredIn.get(v) ?? []), data.session]);
-    }
+    const report = reports.get(data.session);
+    const executed = executedTasks(data, report);
+    const reportedOf = report === undefined ? [] : testedOf(report).of.filter(isString);
+    const scored = reportedOf.length > 0 ? reportedOf : executed;
+    for (const v of scored) add(scoredIn, v, data.session);
+    for (const v of executed) add(executedIn, v, data.session);
   }
-  return proposedTasks(events).flatMap((t) => {
-    const sessions = scoredIn.get(t.version);
-    return sessions === undefined ? [] : [{ ...t, sessions }];
-  });
+  const proposed = proposedTasks(events);
+  return {
+    scored: proposed.flatMap((t) => {
+      const sessions = scoredIn.get(t.version);
+      return sessions === undefined ? [] : [{ ...t, sessions }];
+    }),
+    executedOnly: proposed.flatMap((t) => {
+      const sessions = executedIn.get(t.version);
+      return sessions === undefined || scoredIn.has(t.version) ? [] : [{ ...t, sessions }];
+    }),
+  };
 }
 
 const taskLines = (
@@ -115,13 +140,14 @@ export function inputPaths(publicInput: JsonValue | undefined): string {
 }
 
 function listed(events: readonly LogEvent[]) {
-  const scored = scoredTasks(events);
+  const { scored, executedOnly } = scoredTasks(events);
   const released = new Set(taskSets(events).released);
-  for (const { version } of scored) {
+  for (const { version } of [...scored, ...executedOnly]) {
     released.delete(version);
   }
   return [
     ...scored.map((task) => ({ task, where: `scored in ${task.sessions.join(", ")}` })),
+    ...executedOnly.map((task) => ({ task, where: `executed, not scored in ${task.sessions.join(", ")}` })),
     ...proposedTasks(events)
       .filter(({ version }) => released.has(version))
       .map((task) => ({ task, where: "practised, never scored" })),
@@ -149,12 +175,7 @@ function practiceCallMatcher(
 ) {
   const okCalls = calls.filter(({ isError }) => !isError);
   const pool = okCalls.length > 0 ? okCalls : calls;
-  const remaining = new Map(
-    pool.map((c) => {
-      const tasks = asRecord(c.args)?.tasks;
-      return [c.index, Array.isArray(tasks) ? tasks.filter(isString) : []] as const;
-    }),
-  );
+  const remaining = new Map(pool.map((c) => [c.index, strings(asRecord(c.args)?.tasks)] as const));
   const byRequest = new Map<string, BuildCall>();
   const baseOf = (id: string) => id.replace(/-\d+$/u, "");
   const sideExact = (c: BuildCall, s: Solve) => {
@@ -609,7 +630,7 @@ async function main(args: CommandArgs): Promise<number> {
     ].filter((d): d is string => isString(d) && d !== starter);
     console.log(
       [
-        ...scoredTasks(events).map(({ taskId, version }) => `task\t${name}\t${taskId ?? version}\t`),
+        ...scoredTasks(events).scored.map(({ taskId, version }) => `task\t${name}\t${taskId ?? version}\t`),
         ...versions.map((d) => `version\t${name}\t${d}\t`),
       ].join("\n"),
     );

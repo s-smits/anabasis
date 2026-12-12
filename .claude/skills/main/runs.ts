@@ -1,5 +1,5 @@
 import { backends } from "#src/agent/backends/models.ts";
-import { epochsOf, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { climbReportData, starterIn } from "#src/campaign/climb.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -187,8 +187,11 @@ function tallyOf(
   return `${numeral(scored.wins)}-${numeral(scored.losses)}-${numeral(scored.ties)}${p}`;
 }
 
-function heldOf(events: readonly LogEvent[], comparisons: ReturnType<typeof comparisonsOf>) {
-  const reads = starterReads(events);
+function heldOf(
+  events: readonly LogEvent[],
+  comparisons: ReturnType<typeof comparisonsOf>,
+  reads: ReturnType<typeof climbReportData>["reads"],
+) {
   const starter = starterIn(events);
   return {
     after: summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole)),
@@ -311,7 +314,7 @@ function runOf(
     Math.max(0, activeAt(to, from) - hours(overload(from, to)));
   const comparisons = comparisonsOf(events);
   const indexes = eventsOf(events, "harness.promoted").map(({ index }) => index);
-  const epochs = epochsOf(events);
+  const { epochs, reads: starter } = climbReportData(events);
   const promotions = indexes.map((at, nth): Promotion => {
     const built = epochs.find((epoch) => epoch.to === at);
     const opened = epochs.find((epoch) => epoch.from === at);
@@ -361,7 +364,7 @@ function runOf(
     dollars: billedBetween(events, 0),
     ...(meterOf === null ? { repriced: null, unpriced: null } : repricedOf(events, meterOf)),
     ...validityOf(validitySteps(events, comparisons), events),
-    ...heldOf(events, comparisons),
+    ...heldOf(events, comparisons, starter),
     reads: epochs.filter(
       ({ nth, reverted, starter_tally }) => nth > 1 && reverted !== true && starter_tally !== null,
     ).length,

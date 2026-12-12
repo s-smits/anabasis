@@ -165,10 +165,7 @@ function turnsOf(events: readonly LogEvent[], digest: string): string | null {
     : `${session}{${String(Math.min(...turns))}-${String(Math.max(...turns))}}`;
 }
 
-export async function versionsOf(
-  keeping: Keeping,
-  detail: "opened" | "named" = "opened",
-): Promise<Version[]> {
+async function versionsOf(keeping: Keeping, detail: "opened" | "named" = "opened"): Promise<Version[]> {
   const whole = detail === "opened";
   const events = read(keeping.log);
   const [{ steps, reference, latest }, starter] = [campaignOf(events), await starterDigest()];

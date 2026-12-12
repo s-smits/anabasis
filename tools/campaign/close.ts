@@ -148,8 +148,8 @@ function repeatLine(events: readonly LogEvent[], reports: readonly ComparisonRep
   return `- Rollout consistency: in ${plural(uniform.length, "comparison")} both arms had uniform validity across all rollouts per task, and in ${String(fully.length)} uniform objective scores as well${named}. Observational only.`;
 }
 
-export function barLines(events: readonly LogEvent[]): string[] {
-  const { reports, splits, controls, epochs, reads } = climbReportData(events);
+export function barLines(events: readonly LogEvent[], climb = climbReportData(events)): string[] {
+  const { reports, splits, controls, epochs, reads } = climb;
   const climbed = epochs.filter(({ nth, reverted }) => nth > 1 && reverted !== true);
   const reverts = epochs.filter(({ reverted }) => reverted === true).length;
   const confirmed = climbed.filter((epoch) => epoch.confirmed === true);

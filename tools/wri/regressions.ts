@@ -1,5 +1,5 @@
 import { formatTally } from "#skills/main/print.ts";
-import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { climbReportData } from "#src/campaign/climb.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
@@ -424,10 +424,11 @@ export function analyzeRegressions(
     })
     .toSorted((a, b) => a.delta - b.delta || a.task.localeCompare(b.task));
   const [builtTotal, baselineTotal] = [sumBy(pair.built, "points"), sumBy(pair.baseline, "points")];
-  const sr = starterReads(events).find((e) => e.reference === harness);
+  const { epochs, reads } = climbReportData(events);
+  const sr = reads.find((e) => e.reference === harness);
   const internalStarterSummary =
     sr === undefined
-      ? epochsOf(events).some((e) => e.promoted === harness)
+      ? epochs.some((e) => e.promoted === harness)
         ? "none recorded yet"
         : "not promoted in this log"
       : `${sr.session}: ${sr.confirmed ? "confirmed" : "unconfirmed"} (overall ${formatTally(sr.stored)}, post-promotion ${formatTally(sr.cohorts["post-promotion"].whole)}, ${sr.after})`;

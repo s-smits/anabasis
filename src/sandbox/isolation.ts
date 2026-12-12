@@ -202,10 +202,10 @@ function darwinCommandProfile(
     ...sbRule("allow file-read* file-read-metadata", "literal", manifests),
     ...sbRule("deny file-read* file-read-metadata file-write*", "subpath", closed),
     ...moveBlockingRules(base.deniedReadRoots),
-    ...sbRule("allow file-read* file-read-metadata", "subpath", scratchRoots),
+    ...sbRule("allow file-read* file-read-metadata", "subpath", [...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write*", "subpath", scratchRoots),
     ...sbRule("deny file-write*", "subpath", stagedRoots),
-    ...traversalMetadataRules(scratchRoots),
+    ...traversalMetadataRules([...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write*", "literal", [
       "/dev/stdout",
       "/dev/stderr",
@@ -227,7 +227,7 @@ export function commandIsolationPolicy(
   const shared = {
     mechanismPath: base.mechanismPath,
     network: base.network,
-    scratchRoots: canonicalRoots([dirs.root]),
+    scratchRoots: canonicalRoots([dirs.home, dirs.temp]),
     stagedRoots: canonicalRoots([dirs.staged]),
     environment: commandIsolationEnvironment(dirs),
   };
@@ -239,7 +239,9 @@ export function commandIsolationPolicy(
   return {
     ...shared,
     profile: null,
-    readAllowRoots: commandReadAllows(base, readDenies, dirs).roots,
+    readAllowRoots: [
+      ...new Set([...commandReadAllows(base, readDenies, dirs).roots, ...canonicalRoots([dirs.root])]),
+    ].toSorted(),
     readDenies,
   };
 }

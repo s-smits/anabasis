@@ -1924,5 +1924,209 @@ describe("a judged comparison", () => {
     });
     expect(sepReport.reading).toBe("step");
     expect(pairs(allSep.log)).toBe(0);
+
+    const futile = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const futileReq = futile.paired("g-tiebreak-futile");
+    const futileReport = await checkpoint({
+      ...futileReq,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(futile.log, futileReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(futileReport.reading).toBe(NO_STEP);
+    expect(pairs(futile.log)).toBe(0);
+
+    const starter = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.2 : 0.8) : 0.5,
+    }));
+    const stReq = starter.paired("g-tiebreak-starter");
+    const stReport = await checkpoint({
+      ...stReq,
+      old: stReq.fresh,
+      fresh: stReq.old,
+      starter: stReq.old,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judging(starter.log, stReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(stReport.reading).toBe(NO_STEP);
+    expect(pairs(starter.log)).toBe((HELD.length - 2) * 2 + HELD.length);
+
+    const rejected = await setup([], (version, side) => {
+      if (version === HELD[0] && side === "fresh") return REJECTED;
+      if (version === HELD[1]) return { ending: PASS, objective: side === "old" ? 0.8 : 0.2 };
+      return { ending: PASS, objective: 0.5 };
+    });
+    const rejReq = rejected.paired("g-tiebreak-rejected");
+    const rejReport = await checkpoint({
+      ...rejReq,
+      auditor: referee(rejected.log),
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(rejected.log, rejReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(rejReport.reading).toBe(NO_STEP);
+    expect(rejReport.aside).toEqual([]);
+    expect(pairs(rejected.log)).toBe((HELD.length - 2) * 2 + HELD.length);
+  });
+
+  it("keeps Wilcoxon non-monotone tieBreak states, stage-1 screening, sign/step/partial fail-opens, and already-won comparisons sound", async () => {
+    const extra = ["s6", "s7", "s8", "s9"];
+    const nine = [...HELD, "s5", ...extra];
+    const addExtra = (logPath: string) => {
+      for (const version of extra) {
+        append(logPath, "task.proposed", { version, family: "f2" });
+        append(logPath, "task.gate", passedPackageCheck(version));
+      }
+    };
+
+    const nonMonotone = await setup([], (version, side, nth) => {
+      if (version === nine[0]) return { ending: PASS, objective: side === "old" ? 0.611 : 0.5 };
+      if (nine.slice(1, 6).includes(version)) {
+        return {
+          ending: PASS,
+          objective: side === "fresh" ? (nth === 0 ? 0.51 : 0.5) : nth === 0 ? 0.5 : 0.505,
+        };
+      }
+      return { ending: PASS, objective: 0.5 };
+    });
+    addExtra(nonMonotone.log);
+    const nmReq = nonMonotone.paired("g-tiebreak-nonmono");
+    const nmReport = await checkpoint({
+      ...nmReq,
+      tasks: nine,
+      solves: 4,
+      level: 0.05,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(nonMonotone.log, nmReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(nmReport.reading).toBe(NO_STEP);
+    expect(pairs(nonMonotone.log)).toBe(3 * 4 + nine.length * 2);
+
+    const signFutile = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const sfReq = signFutile.paired("g-tiebreak-sign-futile");
+    const sfReport = await checkpoint({
+      ...sfReq,
+      test: "sign",
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(signFutile.log, sfReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(sfReport.reading).toBe(NO_STEP);
+    expect(pairs(signFutile.log)).toBe(0);
+
+    const bigStep = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const bsReq = bigStep.paired("g-tiebreak-big-step");
+    const bsReport = await checkpoint({
+      ...bsReq,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(bigStep.log, bsReq.fresh.digest),
+        weights: { code: 1, judge: 0, step: 0.005, tieBreak: true },
+      },
+    });
+    expect(bsReport.reading).toBe(NO_STEP);
+    expect(pairs(bigStep.log)).toBe((HELD.length - 2) * 2 + HELD.length);
+
+    const partial = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const pReq = partial.paired("g-tiebreak-partial");
+    const pStart = {
+      ...pReq,
+      objective: { direction: "higher" as const, scale: "unit" as const },
+      judge: {
+        ...judging(partial.log, pReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true as const },
+      },
+    };
+    await checkpoint(pStart);
+    expect(pairs(partial.log)).toBe(0);
+    const task = HELD[2];
+    const pEvents = read(partial.log).filter((e) => e.kind !== "comparison.reported");
+    const pSolves = ranUnder(pEvents).filter(
+      (s) => s.start.comparison === "g-tiebreak-partial" && s.under.task === task,
+    );
+    const freshSolve = pSolves.find((s) => s.under.harness === pReq.fresh.digest)?.id;
+    const oldSolve = pSolves.find((s) => s.under.harness === pReq.old.digest)?.id;
+    const pFixed = fixedIn(pEvents, "g-tiebreak-partial");
+    if (pFixed === null || task === undefined || freshSolve === undefined || oldSolve === undefined) {
+      throw new Error("missing partial fixed spec");
+    }
+    expect(judgingLeft(pEvents, pFixed)).toEqual([]);
+    const withOneVote = [
+      ...pEvents,
+      {
+        at: pEvents[0]?.at ?? "2026-01-01T00:00:00Z",
+        kind: "referee.pair" as const,
+        data: {
+          comparison: "g-tiebreak-partial",
+          task,
+          solve: freshSolve,
+          old: oldSolve,
+          judge: 1,
+          holistic: 1,
+        },
+      },
+    ];
+    expect(judgingLeft(withOneVote, pFixed).length).toBeGreaterThan(0);
+
+    const screened = await setup([], (version, side) => {
+      if (nine.slice(0, 3).includes(version)) {
+        return { ending: PASS, objective: side === "old" ? 0.2 : 0.8 };
+      }
+      if (version === nine[3]) return { ending: PASS, objective: 0.5 };
+      return { ending: PASS, objective: side === "old" ? 0.8 : 0.2 };
+    });
+    addExtra(screened.log);
+    const scReq = screened.paired("g-tiebreak-screen");
+    const scReport = await checkpoint({
+      ...scReq,
+      tasks: nine,
+      screen: 4,
+      level: 0.0625,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judging(screened.log, scReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(scReport.reading).toBe(NO_STEP);
+    expect(pairs(screened.log)).toBe(0);
+
+    const alreadyWon = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === nine[8] ? 0.5 : side === "old" ? 0.2 : 0.8,
+    }));
+    addExtra(alreadyWon.log);
+    const awReq = alreadyWon.paired("g-tiebreak-already-won");
+    const awReport = await checkpoint({
+      ...awReq,
+      tasks: nine,
+      level: 0.02,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(alreadyWon.log, awReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(awReport.reading).toBe("step");
+    expect(pairs(alreadyWon.log)).toBe(0);
   });
 });

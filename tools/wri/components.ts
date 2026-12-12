@@ -1,5 +1,5 @@
 import { starterIn } from "#src/campaign/climb.ts";
-import { PAUSE, pauseKindsOf, pausePointReached } from "#src/campaign/signal.ts";
+import { PAUSE, pauseKindsOf, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -478,13 +478,22 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     );
   const [pairBilled, draftBilled] = [billedSum(REFEREE_PAIR), billedSum("draft.finished")];
   const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
+  const pauseResets = events.flatMap((event, index) =>
+    event.kind === "campaign.opened" ||
+    event.kind === "campaign.ended" ||
+    (event.kind === "build.finished" && text(event.data.ended) === "stopped")
+      ? [index]
+      : [],
+  );
   const stopBounds = eventsOf(events, ["build.started", "campaign.move"]).map(({ index }) => index);
   const stoppedClean = (i: number, d: LogEvent["data"]) => {
-    if (text(d.ended) !== "stopped") {
-      return false;
-    }
+    if (text(d.ended) !== "stopped") return false;
     const b = stopBounds.find((at) => at > i) ?? events.length;
-    return campaignEnded.some((at) => at > i && at < b);
+    const reset = pauseResets.findLast((at) => at < i);
+    const since = reset === undefined ? 0 : reset + 1;
+    return (
+      campaignEnded.some((at) => at > i && at < b) || pauseSince(events.slice(0, i), since) !== undefined
+    );
   };
   const specs: readonly [string, EventKind, EventKind, (d: LogEvent["data"], i: number) => boolean][] = [
     ["draft", "draft.started", "draft.finished", (d) => !CLEAN_DRAFT_ENDS.has(text(d.ended))],

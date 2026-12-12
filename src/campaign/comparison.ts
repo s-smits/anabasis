@@ -3,6 +3,7 @@ import {
   type DecidingFactor,
   differenceOf,
   informative,
+  isSignificant,
   judgedPairs,
   judgeIn,
   type JudgeWeights,
@@ -20,6 +21,7 @@ import {
   type StepTest,
   type Tally,
   testOf,
+  TIE_BREAK_STEP,
   UNMEASURED,
   unsolved,
   wholePoints,
@@ -311,10 +313,49 @@ function mirroredPairs(events: readonly LogEvent[], fixed: ComparisonSpec, tasks
   return fixed.solves % 2 === 0 ? splitMirroredAA(events, tasks, spec, fixed.solves / 2).pairs : [];
 }
 
+function tieBreakCanDecide(pairs: readonly Paired[], fixed: ComparisonSpec): boolean {
+  const cap = Math.max(1, Math.round((fixed.judge?.step ?? TIE_BREAK_STEP) * 1000));
+  if (fixed.test !== "sign" && cap > 2) return true;
+  const settled: number[] = [];
+  let pending = 0;
+  for (const pair of pairs) {
+    if (needsTieBreak(pair) && pair.solves !== undefined && pair.judged !== undefined) {
+      if (pair.judged.votes.length > 0) return true;
+      pending += 1;
+    } else {
+      settled.push(differenceOf(pair));
+    }
+  }
+  if (pending === 0) return false;
+  const maxStep = fixed.test === "sign" ? 1 : cap;
+  const reachable = (wantStep: boolean) => {
+    const stepSign = wantStep ? 1 : -1;
+    const maxTwo = maxStep >= 2 ? pending : 0;
+    for (let n2 = 0; n2 <= maxTwo; n2 += 1) {
+      for (let n1 = 0; n1 <= pending - n2; n1 += 1) {
+        const trial = [...settled];
+        for (let i = 0; i < n2; i += 1) trial.push(stepSign * 2);
+        for (let i = 0; i < n1; i += 1) trial.push(stepSign);
+        if (isSignificant(trial, fixed.level, fixed.test) === wantStep) return true;
+      }
+    }
+    return false;
+  };
+  return reachable(true) && reachable(false);
+}
+
 export function judgingLeft(all: readonly LogEvent[], fixed: ComparisonSpec) {
   if (fixed.judge === undefined) return [];
   const events = asReported(all, fixed.id);
-  const { pairs } = coverageOf(events, fixed, NO_LABELS);
+  const { pairs, aside, short } = coverageOf(events, fixed, NO_LABELS);
+  const starterRead = fixed.fresh === fixed.starter && fixed.old !== fixed.starter;
+  const keepAll =
+    fixed.judge.tieBreak !== true ||
+    starterRead ||
+    short.length > 0 ||
+    aside.length > 0 ||
+    rejections(events, fixed, NO_LABELS).length > 0;
+  if (!keepAll && !tieBreakCanDecide(pairs, fixed)) return [];
   const includeAA = fixed.judge.tieBreak !== true || pairs.some(needsTieBreak);
   const asked = includeAA
     ? [

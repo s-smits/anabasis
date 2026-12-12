@@ -1190,6 +1190,62 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(byName("SEAT BOUNDARY ANOMALY")[0]?.detail).toContain(
       "pause overshoot: g-2 after pause(reported)",
     );
+    const cleanPauseLog: LogEvent[] = [
+      { at: AT, kind: "build.started", data: { session: "b-1" } },
+      { at: AT, kind: "campaign.word", data: { word: "pause", after: "ablation", why: "--ablation" } },
+      { at: AT, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: null } },
+    ];
+    expect(overview(cleanPauseLog).triggers.filter((t) => t.name === "SEAT BOUNDARY ANOMALY")).toEqual([]);
+    const reachedPauseLog: LogEvent[] = [
+      { at: AT, kind: "build.started", data: { session: "b-1" } },
+      { at: AT, kind: "campaign.word", data: { word: "pause", after: "reported", base: 0, why: "check" } },
+      { at: AT, kind: "comparison.reported", data: { session: "g-1", reading: "no-step" } },
+      { at: AT, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: null } },
+    ];
+    expect(overview(reachedPauseLog).triggers.filter((t) => t.name === "SEAT BOUNDARY ANOMALY")).toEqual([]);
+    const unreachedPauseLog: LogEvent[] = [
+      { at: AT, kind: "build.started", data: { session: "b-1" } },
+      { at: AT, kind: "campaign.word", data: { word: "pause", after: "reported", base: 1, why: "later" } },
+      { at: AT, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: null } },
+    ];
+    expect(
+      overview(unreachedPauseLog).triggers.find((t) => t.name === "SEAT BOUNDARY ANOMALY")?.detail,
+    ).toContain("builder 1");
+    const unpromptedStopLog: LogEvent[] = [
+      { at: AT, kind: "build.started", data: { session: "b-1" } },
+      { at: AT, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: null } },
+    ];
+    expect(
+      overview(unpromptedStopLog).triggers.find((t) => t.name === "SEAT BOUNDARY ANOMALY")?.detail,
+    ).toContain("builder 1");
+    const finishedPauseLog: LogEvent[] = [
+      { at: AT, kind: "build.started", data: { session: "b-1" } },
+      { at: AT, kind: "campaign.word", data: { word: "pause", after: "finished", base: 0, why: "wait" } },
+      { at: AT, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: null } },
+    ];
+    expect(
+      overview(finishedPauseLog).triggers.find((t) => t.name === "SEAT BOUNDARY ANOMALY")?.detail,
+    ).toContain("builder 1");
+    const stalePauseLog: LogEvent[] = [
+      { at: AT, kind: "build.started", data: { session: "b-1" } },
+      { at: AT, kind: "campaign.word", data: { word: "pause", after: "reported", base: 0, why: "first" } },
+      { at: AT, kind: "comparison.reported", data: { session: "g-1", reading: "no-step" } },
+      { at: AT, kind: "build.finished", data: { session: "b-1", ended: "stopped", broken: null } },
+      { at: AT, kind: "build.started", data: { session: "b-2" } },
+      { at: AT, kind: "build.finished", data: { session: "b-2", ended: "stopped", broken: null } },
+    ];
+    expect(
+      overview(stalePauseLog).triggers.find((t) => t.name === "SEAT BOUNDARY ANOMALY")?.detail,
+    ).toContain("builder 1");
+    const staleBeforeOpenLog: LogEvent[] = [
+      { at: AT, kind: "campaign.word", data: { word: "pause", after: "ablation", why: "old" } },
+      { at: AT, kind: "campaign.opened", data: { prompt: "p" } },
+      { at: AT, kind: "build.started", data: { session: "b-2" } },
+      { at: AT, kind: "build.finished", data: { session: "b-2", ended: "stopped", broken: null } },
+    ];
+    expect(
+      overview(staleBeforeOpenLog).triggers.find((t) => t.name === "SEAT BOUNDARY ANOMALY")?.detail,
+    ).toContain("builder 1");
     expect(byName("ROLE YIELD SKEW")[0]).toMatchObject({ lane: TRIGGERS["ROLE YIELD SKEW"] });
 
     const daText = draftAuditRows(compLog).join("\n");

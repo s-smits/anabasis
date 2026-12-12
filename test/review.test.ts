@@ -995,6 +995,9 @@ describe("adversarial draft audit", () => {
     };
     const crossSession = setup([
       callTool("read", { path: "case/t-1/original-extracted/book.xlsx.extracted.txt" }),
+      reviewCall({ verdict: "sound", findings: [], summary: "zero-probe sound must refuse" }),
+      callTool("write", { path: "work/t-1/extra.txt", content: "note\n" }),
+      verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "checked binary extract" }),
     ]);
     const crossRes = await reviewDraft(
@@ -1020,6 +1023,10 @@ describe("adversarial draft audit", () => {
       }),
     );
     expect(crossRes.verdict).toBe("sound");
+    expect(refusedIn(crossSession.log, "referee.draft.refused")).toHaveLength(1);
+    expect(refusedIn(crossSession.log, "referee.draft.refused")[0]?.data.why).toContain(
+      "at least one conclusive verify_dir probe",
+    );
     expect(crossSession.sent[0]).not.toContain("case/changes.diff");
     expect(crossSession.sent[0]).toContain("case/t-1/original-extracted/");
     expect(crossSession.sent[0]).toContain("case/t-1/baseline-extracted/");
@@ -1123,6 +1130,9 @@ describe("adversarial draft audit", () => {
       writeAnswer({ span: "x", members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
       badDefect({ kind: "check-defect", check: "span", probe: 1, reason: "string throws" }, "bad"),
+      reviewCall({ verdict: "sound", findings: [], summary: "no conclusive probe yet" }),
+      writeAnswer({ span: 11, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "unreachable" }),
     ]);
     const formRes = await reviewDraft(
@@ -1139,7 +1149,7 @@ describe("adversarial draft audit", () => {
       formRes.verdict,
       formRes.findings.length,
       refusedIn(formThrow.log, "referee.draft.refused").length,
-    ]).toEqual(["sound", 0, 1]);
+    ]).toEqual(["sound", 0, 2]);
 
     const itemVerify: Verifier = async (_t, a) => ({
       kind: "pass",
@@ -1528,7 +1538,16 @@ describe("adversarial draft audit", () => {
         },
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toEqual({ audits: 0, sessionAudits: 0, prior: [], lastSummary: null });
+    ).toEqual({
+      audits: 0,
+      sessionAudits: 0,
+      prior: [],
+      lastSummary: null,
+      auditedChecks: new Set(),
+      auditedItems: new Set(),
+      auditedRules: new Set(),
+      checksDigest: null,
+    });
   });
 });
 

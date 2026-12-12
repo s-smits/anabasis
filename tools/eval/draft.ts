@@ -6,6 +6,7 @@ import {
   persistedDraftDefects,
   replayDraftProbes,
   reviewDraft,
+  rubricItemIds,
 } from "#src/audit/draft-audit.ts";
 import type { DraftAuditCase, DraftAuditFinding } from "#src/audit/draft-audit.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
@@ -40,7 +41,7 @@ import { keepReading } from "./accept.ts";
 export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
-const MAX_AUDITS = 2;
+const MAX_AUDITS = 3;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -81,6 +82,34 @@ function supersededBy(later: ReturnType<typeof persistedDraftDefects>["prior"]) 
   return (taskId: string, digest: string) => probed.has(`${taskId}:${digest}`) || defected.has(taskId);
 }
 
+function auditLimitFaults(
+  unverified: readonly string[],
+  newChecks: readonly string[],
+  newItems: readonly string[],
+  newRules: readonly string[],
+  checksChanged: boolean,
+): readonly string[] {
+  const drift = [
+    ...unverified,
+    ...(newChecks.length > 0
+      ? [`new unaudited check(s) added after audit limit: ${newChecks.join(", ")}`]
+      : []),
+    ...(newItems.length > 0
+      ? [`new unaudited rubric item(s) added after audit limit: ${newItems.join(", ")}`]
+      : []),
+    ...(newRules.length > 0 ? [`new unaudited rule(s) added after audit limit: ${newRules.join(", ")}`] : []),
+    ...(checksChanged
+      ? ["evaluator checks changed after the last draft audit and have not been reviewed"]
+      : []),
+  ];
+  return drift.length === 0
+    ? []
+    : [
+        ...drift,
+        "draft audit limit reached in this session: finish this session so a fresh draft session can audit the revised instruments",
+      ];
+}
+
 function draftAuditGate(given: {
   readonly session: string;
   readonly prompt: string;
@@ -93,10 +122,16 @@ function draftAuditGate(given: {
     seen: DraftSeen,
     signal?: AbortSignal,
   ): Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }> => {
-    const { audits, sessionAudits, prior, lastSummary } = persistedDraftDefects(
-      read(given.log, TRACE_KINDS),
-      given.session,
-    );
+    const {
+      audits,
+      sessionAudits,
+      prior,
+      lastSummary,
+      auditedChecks,
+      auditedItems,
+      auditedRules,
+      checksDigest,
+    } = persistedDraftDefects(read(given.log, TRACE_KINDS), given.session);
     const verifiedFixed: string[] = [];
     const unverified: string[] = [];
     for (const [index, entry] of prior.entries()) {
@@ -113,17 +148,15 @@ function draftAuditGate(given: {
       unverified.push(...replay.unverified);
     }
     if (given.auditor === null || given.reader === null) return { faults: [], notes: [] };
-    if (sessionAudits >= MAX_AUDITS || (audits >= MAX_AUDITS && unverified.length === 0)) {
-      return {
-        faults:
-          unverified.length === 0
-            ? []
-            : [
-                ...unverified,
-                "draft audit limit reached in this session: restore the audited example task content so prior probes can replay, or finish this session",
-              ],
-        notes: [],
-      };
+    const itemIds = rubricItemIds(seen.contract.objective);
+    const ruleIds = seen.contract.rules.map(({ id }) => id);
+    const newChecks = auditedChecks.size === 0 ? [] : seen.checkIds.filter((id) => !auditedChecks.has(id));
+    const newItems = auditedItems.size === 0 ? [] : itemIds.filter((id) => !auditedItems.has(id));
+    const newRules = auditedRules.size === 0 ? [] : ruleIds.filter((id) => !auditedRules.has(id));
+    const checksChanged = checksDigest !== null && seen.checker.checks !== checksDigest;
+    const limitFaults = auditLimitFaults(unverified, newChecks, newItems, newRules, checksChanged);
+    if (sessionAudits >= MAX_AUDITS || (audits >= MAX_AUDITS && limitFaults.length === 0)) {
+      return { faults: limitFaults, notes: [] };
     }
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
@@ -176,8 +209,8 @@ function draftAuditGate(given: {
       faults: review.findings.map(formatDraftFinding),
       notes: [
         left === 0
-          ? "Final draft audit pass used in this session: keep audited example tasks (family, public_input, hidden) unchanged so prior defect probes replay mechanically and the draft can freeze."
-          : `Keep audited example tasks (family, public_input, hidden) unchanged unless a finding specifically requires editing them so prior defect probes replay mechanically (${String(left)} diff-only revision pass left in this session).`,
+          ? "Final draft audit pass used in this session: any further unaudited evaluator or instrument change will end this session without freezing."
+          : `Keep audited example tasks (family, public_input, hidden) unchanged unless a finding specifically requires editing them so prior defect probes replay mechanically (${String(left)} diff-only revision pass${left === 1 ? "" : "es"} left in this session).`,
       ],
     };
   };

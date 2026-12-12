@@ -1112,7 +1112,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(nextAction(read(campaignLog(capped)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
   });
 
-  it("enforces MAX_AUDITS=2, Pass 2 previous handoff, reviewer precedence, probe replay, and cross-session restarts", async () => {
+  it("enforces MAX_AUDITS=3, instrument coverage at cap, Pass 2 previous handoff, reviewer precedence, probe replay, and cross-session restarts", async () => {
     const holeOne: Draft = {
       ...SOUND,
       evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "hole1" || req.artifact.answer === "hole2" };\n`,
@@ -1222,12 +1222,14 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(seenPasses.map(({ effort, pass }) => [effort, pass])).toEqual([
       ["low", 1],
       ["low", 2],
+      ["low", 3],
     ]);
     expect(seenPasses[1]?.prior?.[0]).toContain("replay skipped:");
     const defectCalls = callTexts(campaignLog(defectName));
-    expect(defectCalls[0]).toContain("1 diff-only revision pass left in this session");
-    expect(defectCalls[1]).toContain("Final draft audit pass used in this session");
-    expect(defectCalls[2]).toContain("draft audit limit reached in this session");
+    expect(defectCalls[0]).toContain("2 diff-only revision passes left in this session");
+    expect(defectCalls[1]).toContain("1 diff-only revision pass left in this session");
+    expect(defectCalls[2]).toContain("Final draft audit pass used in this session");
+    expect(defectCalls[3]).toContain("draft audit limit reached in this session");
     expect(draftOf(read(campaignLog(defectName)))).toBeNull();
 
     expect(draftExpectsDeliverables(read(campaignLog(replayName)))).toBe(false);
@@ -1273,6 +1275,7 @@ describe.concurrent("campaign draft lifecycle", () => {
     const restartLog = campaignLog(restartName);
     seedAudit(restartLog, 1, { reason: "hole1 passed", value: "hole1" });
     seedAudit(restartLog, 2, { reason: "hole2 passed", value: "hole2" });
+    seedAudit(restartLog, 3, { reason: "hole2 passed", value: "hole2" });
     let restartAudits = 0;
     await draftCommand(
       [...restartArgs, "--session", "d-2", "--tries", "2"],
@@ -1284,6 +1287,68 @@ describe.concurrent("campaign draft lifecycle", () => {
     );
     expect([restartAudits, draftOf(read(restartLog))]).toEqual([0, SOUND]);
     expect(callTexts(restartLog).some((t) => t.includes("prior probe still reproduces"))).toBe(true);
+
+    const driftCases: readonly [string, Draft, RegExp][] = [
+      [
+        "changed-eval",
+        {
+          ...SOUND,
+          evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "sneaky" };\n`,
+        },
+        /evaluator checks changed after the last draft audit/u,
+      ],
+      ["new-check", withExtraCheck, /new unaudited check\(s\).*check-nonempty/u],
+      [
+        "new-rule",
+        {
+          ...SOUND,
+          rules: [...SOUND.rules, { id: "R2", statement: "Extra rule", source: "fixture" }],
+          checks: SOUND.checks.map((c) => ({ ...c, rules: ["R2"] })),
+        },
+        /new unaudited rule\(s\).*R2/u,
+      ],
+      [
+        "new-item",
+        {
+          ...SOUND,
+          objective: {
+            quantity: "score",
+            direction: "higher",
+            scale: "unit",
+            items: [{ id: "quality", weight: 1, kind: "code" }],
+          },
+          evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };\nexport const scores = { quality: () => 0.8 };\n`,
+        },
+        /new unaudited rubric item\(s\).*quality/u,
+      ],
+    ];
+    for (const [slug, drifted, pattern] of driftCases) {
+      const driftName = `${STEM}-audit-drift-${slug}`;
+      const driftLog = campaignLog(driftName);
+      const driftArgs = opened(driftName, false, REVIEWER);
+      for (const pass of [1, 2, 3]) {
+        append(driftLog, "referee.draft", {
+          session: "d-1",
+          pass,
+          checksDigest: "old-digest",
+          auditedChecks: ["check-product"],
+          auditedItems: ["objective"],
+          auditedRules: ["R1"],
+          verdict: "defects",
+          findings: [{ kind: "vacuous-pass", task: "ex-001", rule: "R1", probe: 1, reason: "hole1" }],
+          summary: "hole1",
+          probeRows: [probeRow("hole1")],
+        });
+      }
+      await draftCommand(
+        [...driftArgs, "--session", "d-1", "--tries", "1"],
+        putting(drifted),
+        referee(() => SOUND_AUDIT),
+      );
+      expect(draftOf(read(driftLog))).toBeNull();
+      expect(callTexts(driftLog)[0]).toMatch(pattern);
+      expect(callTexts(driftLog)[0]).toContain("draft audit limit reached in this session");
+    }
 
     const unreplayName = `${STEM}-audit-restart-unverified`;
     const unreplayArgs = opened(unreplayName, false, REVIEWER);

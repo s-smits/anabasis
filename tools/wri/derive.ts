@@ -55,7 +55,6 @@ interface Source {
 interface About {
   readonly name: string;
   readonly answers: string;
-  readonly embeds?: boolean;
 }
 
 type Reader =
@@ -260,13 +259,6 @@ export const READERS: readonly Reader[] = [
   inProc("nearness", "word 3-gram Jaccard overlap between each task and earlier ones", ({ events }) =>
     nearnessRows(events),
   ),
-  {
-    name: "semantics",
-    embeds: true,
-    answers:
-      "quantised CLS semantic clustering over tasks (centred novelty and cross-family clones), Auditor rulings (split and restated defects), and solver tool error modes by harness",
-    args: (log) => ["tools/wri/semantics.ts", log],
-  },
   inProc(
     "names",
     "where a kept harness's own files name a task or copy six words of its public input",
@@ -303,9 +295,6 @@ export function sourceOf(log: string, repo: string): Source {
       })()),
   };
 }
-
-export const readersFor = (noEmbed: boolean): readonly Reader[] =>
-  noEmbed ? READERS.filter((reader) => reader.embeds !== true) : READERS;
 
 export async function readerOutput(
   reader: Reader,

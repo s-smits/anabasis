@@ -28,7 +28,6 @@ import {
   overviewText,
   readerOutput,
   READERS,
-  readersFor,
   sourceOf,
 } from "./derive.ts";
 import { grade } from "./drafted.ts";
@@ -94,7 +93,6 @@ const { values, positionals } = parseArgs({
     all: { type: "boolean" },
     verbose: { type: "boolean" },
     force: { type: "boolean" },
-    "no-embed": { type: "boolean" },
     snapshot: { type: "boolean" },
     window: { type: "string" },
     until: { type: "string" },
@@ -131,10 +129,10 @@ function needed(name: "log" | "out"): string {
 }
 
 async function derived(logs: readonly string[]): Promise<{ done: Derived[]; line: string }> {
-  const [root, readers] = [derivedOf(REPO), readersFor(values["no-embed"] === true)];
+  const root = derivedOf(REPO);
   const done: Derived[] = [];
   for (const log of logs) {
-    done.push(await derive(log, { root, repo: REPO, force: values.force === true, readers }));
+    done.push(await derive(log, { root, repo: REPO, force: values.force === true, readers: READERS }));
   }
   return { done, line: derivedLine(done, root) };
 }

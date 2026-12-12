@@ -175,15 +175,7 @@ async function findingsPart(at: At, [folder = "", ...ids]: string[]): Promise<Pa
   };
 }
 
-const SUMMARY_READERS = new Set([
-  "rows",
-  "readings",
-  "scores",
-  "starter-reads",
-  "climb",
-  "pairs",
-  "semantics",
-]);
+const SUMMARY_READERS = new Set(["rows", "readings", "scores", "starter-reads", "climb", "pairs"]);
 
 const textOf = (value: JsonValue | undefined): string => (isString(value) ? value : "");
 

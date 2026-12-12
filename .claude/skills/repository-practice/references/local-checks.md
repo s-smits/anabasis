@@ -23,7 +23,7 @@ gh run list --limit 40
 ## Fleet check routing (`tools/runtime/router/`, installed via `router/install.ts`)
 
 - `bun run test|typecheck|lint|secrets|gate` and `bun test`: unset `ANA_CHECK_HOST` (`auto`) probes 1m load/core across local + `ANA_HOSTS` (`tools/runs/load.ts`, 5s timeout `ANA_RUNNER_PICK_WAIT`) and picks the least-loaded free slot (falling back to local). `ANA_CHECK_HOST=here` forces local; naming a host targets it directly. `ANA_CHECK_HOST=all` splits `test` into balanced chunks via `test/.test-timings.json` over hosts under `0.5` load/core.
-- `bun run land` and `test-code-alignment`'s `mutate.ts` with unset `ANA_CHECK_HOST` (`checkPlaces`), plus `mutate.ts --fleet` under any `ANA_CHECK_HOST` (`fleetPlaces`, `tools/runs/host-config.ts`), fan per-commit passes or mutants across all hosts up to each host's `checks` limit (default `2`) via `spread`, retrying no-verdict exits (`255`/`75`/`69` = `NO_VERDICT`) elsewhere.
+- `bun run land` with unset `ANA_CHECK_HOST` (`checkPlaces`, `tools/runs/host-config.ts`) fans per-commit passes across all hosts up to each host's `checks` limit (default `2`) via `spread`, retrying no-verdict exits (`255`/`75`/`69` = `NO_VERDICT`) elsewhere. `test-code-alignment`'s `mutate.ts` runs locally on `--local N` disposable clones.
 - Transfers working tree (including uncommitted edits) as one synthetic commit; slots reinstall only on lockfile or Bun pin changes; `runs retire` trashes slots idle `>= 7` days (`trashIdleSlots`).
 
 ## Placing a new check

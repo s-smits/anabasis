@@ -1,21 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { LEDGER } from "../.claude/skills/test-code-alignment/scripts/mutate.ts";
 import { planOf } from "../.claude/skills/test-code-alignment/scripts/nightly.ts";
 import {
-  createTargetStore,
-  slotsForLoad,
-  type WorkerSlot,
-} from "../.claude/skills/test-code-alignment/scripts/runner.ts";
-import { indexSuites, spawnerGatesFor } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
-import { verdict, workersFor } from "../.claude/skills/test-code-alignment/scripts/remote.ts";
+  indexSuites,
+  LEDGER,
+  spawnerGatesFor,
+} from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import {
-  createStealHub,
-  drainOwnerPool,
-  helpSteal,
-  type StealPool,
-} from "../.claude/skills/test-code-alignment/scripts/verify.ts";
-import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -26,7 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitCaptured, gitText, gitTextInEnv } from "../src/meta/git.ts";
+import { gitText, gitTextInEnv } from "../src/meta/git.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -512,8 +502,8 @@ describe("the mutation oracle", () => {
     expect(rowsOf(liveOut)[0]?.killed).toStrictEqual({ lit: true });
   }, 60_000);
 
-  it("narrows per-test probes, gates fnOnly constants, falls back on order-dependent tests, scales slots by load, and honours AbortSignal", async () => {
-    const tree = join(root, "probe-narrow-tree");
+  it("gates fnOnly constants, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
+    const tree = join(root, "fnonly-tree");
     mkdirSync(tree);
     writeFileSync(
       join(tree, "m.ts"),
@@ -524,40 +514,34 @@ describe("the mutation oracle", () => {
         "export function unused(x: number) { return x < 0; }",
       ].join("\n")}\n`,
     );
-    const hitLog = join(root, "probe-order.log");
     writeFileSync(
       join(tree, "order.test.ts"),
-      `${[
-        'import { appendFileSync } from "node:fs";',
-        'import { expect, it } from "bun:test";',
-        'import { above } from "./m.ts";',
-        "let ready = false;",
-        `it("setup", () => { appendFileSync(${JSON.stringify(hitLog)}, "setup\\n"); ready = true; expect(ready).toBe(true); });`,
-        'it("uses above after setup", () => { expect(ready).toBe(true); expect(above(6)).toBe(true); expect(above(5)).toBe(false); });',
-      ].join("\n")}\n`,
+      'import { expect, it } from "bun:test";\nimport { above } from "./m.ts";\nit("uses above", () => { expect(above(6)).toBe(true); expect(above(5)).toBe(false); });\n',
     );
     writeFileSync(
       join(tree, "tag.test.ts"),
       'import { expect, it } from "bun:test";\nimport { PUBLIC_TAG } from "./m.ts";\nit("reads public tag", () => expect(PUBLIC_TAG).toBe(1));\n',
     );
-    const suites = join(root, "probe-narrow-suites.json");
+    const suites = join(root, "fnonly-suites.json");
     writeFileSync(suites, JSON.stringify({ order: ["order.test.ts"], tag: ["tag.test.ts"] }));
-    const out = join(root, "probe-narrow.jsonl");
-    const run = runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "1");
-    expect(run.exitCode).toBe(0);
+    const out = join(root, "fnonly.jsonl");
+    expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "1").exitCode).toBe(0);
     const byLine = new Map(rowsOf(out).map((r) => [r.line, r.killed]));
     expect(byLine.get(1)).toStrictEqual({ order: true, tag: false });
     expect(byLine.get(2)).toStrictEqual({ order: false, tag: true });
     expect(byLine.get(3)).toStrictEqual({ order: true, tag: false });
     expect(byLine.get(4)).toStrictEqual({ order: false, tag: false });
 
-    expect([0, 0.25, 0.4, 0.7, 0.85, 0.95].map((b) => slotsForLoad(2, b))).toStrictEqual([6, 6, 4, 2, 1, 0]);
     const cloneSrc = join(root, "clone-src");
     mkdirSync(join(cloneSrc, "packages/ui/node_modules/pkg"), { recursive: true });
     mkdirSync(join(cloneSrc, "docs/progress"), { recursive: true });
     mkdirSync(join(cloneSrc, "sub"), { recursive: true });
     writeFileSync(join(cloneSrc, ".gitignore"), "packages/ui/node_modules/\n/docs/progress/\n");
-    writeFileSync(join(cloneSrc, "packages/ui/keep.ts"), "export const kept = 1;\n");
+    writeFileSync(join(cloneSrc, "packages/ui/keep.ts"), "export const kept = (x: number) => x > 1;\n");
+    writeFileSync(
+      join(cloneSrc, "packages/ui/keep.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { kept } from "./keep.ts";\nit("checks", () => expect([kept(1), kept(2)]).toEqual([false, true]));\n',
+    );
     writeFileSync(join(cloneSrc, "packages/ui/node_modules/pkg/index.js"), "module.exports = 1;\n");
     writeFileSync(join(cloneSrc, "docs/progress/draft.md"), "ignored\n");
     writeFileSync(join(cloneSrc, ".env"), "SECRET=1\n");
@@ -570,38 +554,27 @@ describe("the mutation oracle", () => {
     expect(initFiles).not.toContain(".env");
     expect(initFiles).not.toContain(".env.local");
     expect(initFiles).not.toContain("sub/.env");
-    gitText(cloneSrc, "add", ".gitignore", "packages/ui/keep.ts");
-    gitText(
-      cloneSrc,
-      "-c",
-      "user.name=test",
-      "-c",
-      "user.email=test@example.invalid",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "--no-verify",
-      "-q",
-      "-m",
-      "base",
-    );
+    gitText(cloneSrc, "add", ".gitignore", "packages/ui/keep.ts", "packages/ui/keep.test.ts");
+    const commitGit = (msg: string) =>
+      gitText(
+        cloneSrc,
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--no-verify",
+        "-q",
+        "-m",
+        msg,
+      );
+    commitGit("base");
     const baseSha = gitText(cloneSrc, "rev-parse", "HEAD");
     writeFileSync(join(cloneSrc, "packages/ui/second.ts"), "export const second = 1;\n");
     gitText(cloneSrc, "add", "packages/ui/second.ts");
-    gitText(
-      cloneSrc,
-      "-c",
-      "user.name=test",
-      "-c",
-      "user.email=test@example.invalid",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "--no-verify",
-      "-q",
-      "-m",
-      "second",
-    );
+    commitGit("second");
     const headSha = gitText(cloneSrc, "rev-parse", "HEAD");
     expect(snapshotTree(cloneSrc, "clean snapshot")).toBe(headSha);
     writeFileSync(join(cloneSrc, "packages/ui/extra.ts"), "export const extra = 2;\n");
@@ -611,20 +584,50 @@ describe("the mutation oracle", () => {
     const dirtyFiles = gitText(cloneSrc, "ls-tree", "-r", "--name-only", dirtySnap).split("\n");
     expect(dirtyFiles).toContain("packages/ui/extra.ts");
     expect(dirtyFiles).not.toContain(".env");
-    const built = await workersFor(cloneSrc, {
-      fleet: false,
-      jobs: 1,
-      local: 1,
-      clones: join(root, "worker-clones"),
-    });
-    for (const dir of [
-      ...built.workers.map((w) => w.clone),
-      ...(built.baseClone === null ? [] : [built.baseClone]),
-    ]) {
-      expect(existsSync(join(dir, "packages/ui/keep.ts"))).toBe(true);
-      expect(existsSync(join(dir, "docs/progress"))).toBe(false);
-      expect(lstatSync(join(dir, "packages/ui/node_modules")).isSymbolicLink()).toBe(true);
-    }
+
+    const untilSuites = join(root, "until-suites.json");
+    writeFileSync(untilSuites, JSON.stringify({ t: ["packages/ui/keep.test.ts"] }));
+    const shared = join(root, "local-shared");
+    const untilOut = join(root, "until-out.jsonl");
+    const past = new Date(Date.now() - 1000).toISOString();
+    const stoppedUntil = runScript(
+      "run",
+      cloneSrc,
+      "packages/ui/keep.ts",
+      "--out",
+      untilOut,
+      "--suites",
+      untilSuites,
+      "--local",
+      "1",
+      "--until",
+      past,
+      "--clones",
+      shared,
+    );
+    expect(stoppedUntil.exitCode).not.toBe(0);
+    expect(rowsOf(untilOut)).toEqual([]);
+    expect(stoppedUntil.stderr.toString()).toContain(`mutants left unrun at ${past}; run again`);
+    expect(existsSync(join(`${shared}.clone-0`, "packages/ui/keep.ts"))).toBe(true);
+    expect(existsSync(join(`${shared}.clone-0`, "docs/progress"))).toBe(false);
+    expect(lstatSync(join(`${shared}.clone-0`, "packages/ui/node_modules")).isSymbolicLink()).toBe(true);
+    writeFileSync(join(`${shared}.clone-0`, "packages/ui/keep.test.ts"), 'throw new Error("stale");\n');
+    const again = runScript(
+      "run",
+      cloneSrc,
+      "packages/ui/keep.ts",
+      "--out",
+      untilOut,
+      "--suites",
+      untilSuites,
+      "--local",
+      "1",
+      "--clones",
+      shared,
+    );
+    expect(again.exitCode).toBe(0);
+    expect(rowsOf(untilOut).every(({ killed }) => killed.t === true)).toBe(true);
+
     const spawnerTree = join(root, "spawner-route-tree");
     mkdirSync(join(spawnerTree, "src"), { recursive: true });
     mkdirSync(join(spawnerTree, "test"), { recursive: true });
@@ -643,332 +646,77 @@ describe("the mutation oracle", () => {
         .get("src/child.ts")
         ?.map((g) => [g.host, [...g.lines]]),
     ).toStrictEqual([["src/host.ts", [1]]]);
+
     const aborted = new AbortController();
     aborted.abort();
     const early = await runCaptured([capturedExecPath, "-e", "process.exit(0)"], { signal: aborted.signal });
     expect(early.exitCode).toBeNull();
     const mid = new AbortController();
     setTimeout(() => mid.abort(), 100);
-    const stopped = await runCaptured([capturedExecPath, "-e", "await Bun.sleep(10_000)"], {
+    const stoppedProc = await runCaptured([capturedExecPath, "-e", "await Bun.sleep(10_000)"], {
       signal: mid.signal,
     });
-    expect(stopped.exitCode).toBeNull();
+    expect(stoppedProc.exitCode).toBeNull();
+    expect(gitTextInEnv(cloneSrc, { ...Bun.env }, "rev-parse", "--is-inside-work-tree")).toBe("true");
 
-    gitText(tree, "init", "-q");
-    expect(gitTextInEnv(tree, { ...Bun.env }, "rev-parse", "--is-inside-work-tree")).toBe("true");
-    const cap = await gitCaptured(tree, ["rev-parse", "--is-inside-work-tree"]);
-    expect([cap.exitCode, cap.stdout.trim()]).toStrictEqual([0, "true"]);
-
-    const stealPlace = { remote: "r", slots: 2 };
-    const [ownerSeat, helperSeat]: [WorkerSlot, WorkerSlot] = [
-      { place: stealPlace, clone: tree, away: true, sameOs: true, remoteSlot: 0 },
-      { place: stealPlace, clone: tree, away: true, sameOs: true, remoteSlot: 1 },
-    ];
-    let ranSlow = 0;
-    const remoteStub = {
-      host: { name: "r", ssh: "r", tree, bun: capturedExecPath },
-      write: async () => true,
-      restore: async () => true,
-      run: async () => {
-        ranSlow += 1;
-        return { said: true as const, output: "\n 0 pass\n 1 fail\n" };
-      },
-      close: async () => {},
-    };
-    ownerSeat.remoteHost = remoteStub;
-    helperSeat.remoteHost = remoteStub;
-    const hub = createStealHub();
-    const controller = new AbortController();
-    const state = {
-      times: new Map<string, number | null>([["slow", 20_000]]),
-      coverage: new Map(),
-      pending: new Map(),
-      baseWorker: null,
-      unavailable: null,
-    };
-    const pool: StealPool = {
-      place: stealPlace,
-      state,
-      ctx: {
-        worker: ownerSeat,
-        base: null,
-        file: "m.ts",
-        fn: "above",
-        killed: { slow: null },
-        yields: new Map(),
-        settings: { stopAtKill: true, seconds: 10 },
-        runTarget: createTargetStore(tree, verdict),
-        spare: () => 1,
-        burst: () => 1,
-        remaining: () => 1,
-        unstarted: () => 0,
-        hasLiveLocal: () => true,
-        mutantSource: { text: "", original: "" },
-      },
-      meta: {
-        timings: new Map([["tag.test.ts", 20_000]]),
-        staticReach: new Map(),
-        spawners: new Set(),
-        totalSuites: 1,
-        sharedCov: new Map(),
-        sharedTimes: new Map(),
-        lazyDemand: new Map(),
-        probeCtx: null,
-      },
-      slowChunks: [[["slow", ["tag.test.ts"]]]],
-      fastChunks: [],
-      controller,
-      outcome: "survived",
-      activeHelpers: 0,
-      onFinish: () => {},
-    };
-    hub.pools.push(pool);
-    let done = false;
-    const livePlaces = new Set([stealPlace]);
-    await Promise.all([
-      helpSteal({ worker: helperSeat, place: stealPlace, hub, livePlaces, shouldContinue: () => !done }),
-      drainOwnerPool(
-        pool,
-        hub,
-        (res) => {
-          if (res !== "survived") {
-            pool.outcome = res;
-            controller.abort();
-          }
-        },
-        async () => {},
-      ).finally(() => {
-        done = true;
-        hub.notify();
+    const errTree = join(root, "false-kill-tree");
+    mkdirSync(errTree);
+    writeFileSync(join(errTree, "x.ts"), "export const flag = (n: number) => n > 1;\n");
+    writeFileSync(
+      join(errTree, "crash.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("passes then crashes on mutant", () => { expect(true).toBe(true); if (!flag(2)) process.exit(2); });\n',
+    );
+    writeFileSync(
+      join(errTree, "exitcode.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("prints pass then exits non-zero", () => { expect(true).toBe(true); if (!flag(2)) process.exitCode = 1; });\n',
+    );
+    writeFileSync(
+      join(errTree, "missing-lcov.test.ts"),
+      'import { readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("static import unexecuted at baseline", async () => { if (Number("0") > 1) await import("./x.ts"); expect(readFileSync("./x.ts", "utf8")).toContain("n > 1"); });\n',
+    );
+    const errSuites = join(root, "err-suites.json");
+    writeFileSync(
+      errSuites,
+      JSON.stringify({
+        crash: ["crash.test.ts"],
+        exitcode: ["exitcode.test.ts"],
+        missingLcov: ["missing-lcov.test.ts"],
       }),
-    ]);
-    expect([pool.outcome, ranSlow, pool.slowChunks.length]).toStrictEqual(["killed", 1, 0]);
-  }, 60_000);
-});
-
-const RUNNER = String.raw`#!/bin/sh
-[ "$1" = test ] && [ -z "$ANA_RUNNER_ACTIVE" ] || exec "$ANA_REAL_BUN" "$@"
-host=$ANA_CHECK_HOST
-ran=$(grep -c "^$host " "$ANA_FAKE_LOG")
-printf '%s %s %s %s\n' "$host" "$ANA_RUNNER_SPARE_HELD" "$ANA_RUNNER_WALL" "$PWD" >> "$ANA_FAKE_LOG"
-case " $ANA_FAKE_DOWN " in *" $host "*) exit 255 ;; esac
-case " $ANA_FAKE_BROKEN " in *" $host "*) printf '\n 0 pass\n 1 fail\n'; exit 1 ;; esac
-[ "$host" != "$ANA_FAKE_FADES" ] || [ "$ran" -lt "$ANA_FAKE_FADE_AFTER" ] || exit 75
-ANA_RUNNER_ACTIVE=1 exec "$ANA_REAL_BUN" "$@"
-`;
-
-describe.concurrent("the mutation oracle over check hosts", () => {
-  const tree = join(root, "fleet-tree");
-  mkdirSync(join(tree, "node_modules"), { recursive: true });
-  writeFileSync(join(tree, "node_modules", "marker"), "");
-  writeFileSync(
-    join(tree, "a.ts"),
-    'export const above = (x: number) => x > 1;\nexport const label = (x: number) => (x > 5 ? "big" : "small");\n',
-  );
-  writeFileSync(
-    join(tree, "a.test.ts"),
-    'import { expect, it } from "bun:test";\nimport { above } from "./a.ts";\nit("is above past its bound", () => expect([above(1), above(2)]).toEqual([false, true]));\n',
-  );
-  const suites = join(root, "fleet-suites.json");
-  writeFileSync(suites, JSON.stringify({ t: ["a.test.ts"] }));
-  const bin = join(root, "fleet-bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "bun"), RUNNER);
-  chmodSync(join(bin, "bun"), 0o755);
-  const host = (name: string, checks?: number) => ({
-    name,
-    ssh: name,
-    tree: "/srv/tree",
-    bun: "bun",
-    checks,
-  });
-  const hosts = (...list: ReturnType<typeof host>[]) => JSON.stringify(list);
-
-  const fleet = (
-    name: string,
-    env: Readonly<Record<string, string | undefined>>,
-    extra: readonly string[] = [],
-  ) => {
-    const out = join(root, `${name}.jsonl`);
-    const log = join(root, `${name}.log`);
-    if (!existsSync(log)) writeFileSync(log, "");
-    const given = { ...Bun.env, PATH: `${bin}:${Bun.env.PATH ?? ""}`, ANA_REAL_BUN: capturedExecPath };
-    const strip = new Set(["ANA_CHECK_HOST", "ANA_RUNNER_ACTIVE", "ANA_RUNNER_SPARE_HELD", "ANA_HOP"]);
-    const merged: Record<string, string | undefined> = Object.fromEntries(
-      Object.entries({ ...given, ANA_FAKE_LOG: log, ...env }).filter(
-        ([key]) => !strip.has(key) || key in env,
-      ),
     );
-    const run = Bun.spawnSync(
-      [
-        capturedExecPath,
-        SCRIPT,
-        "run",
-        tree,
-        "a.ts",
-        "--out",
-        out,
-        "--suites",
-        suites,
-        "--timeout",
-        "30",
-        ...extra,
-      ],
-      {
-        env: Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)),
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+    const errOut = join(root, "err-out.jsonl");
+    expect(
+      runScript("run", errTree, "x.ts", "--out", errOut, "--suites", errSuites, "--local", "1").exitCode,
+    ).toBe(0);
+    const byMutant = Object.fromEntries(rowsOf(errOut).map(({ label, killed }) => [label, killed]));
+    expect(byMutant["1 -> 2"]).toStrictEqual({ crash: null, exitcode: null, missingLcov: true });
+    const unreadOut = join(root, "retry-unread.jsonl");
+    writeFileSync(
+      unreadOut,
+      `${JSON.stringify({ id: "x.ts:39:1 -> 2", file: "x.ts", line: 1, label: "1 -> 2", killed: { missingLcov: null } })}\n`,
     );
-    const rows = rowsOf(out);
-    const sent = readFileSync(log, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const [place = "", spare = "", wall = "", cwd = ""] = line.split(" ");
-        return { place, spare, wall, cwd };
-      });
-    return {
-      status: run.exitCode,
-      stdout: run.stdout.toString(),
-      stderr: run.stderr.toString(),
-      out,
-      rows,
-      sent,
-    };
-  };
-  const verdicts = (rows: readonly Row[]) => Object.fromEntries(rows.map(({ id, killed }) => [id, killed]));
-  const here = (() => {
-    const run = fleet("fleet-here", { ANA_CHECK_HOST: "here", ANA_HOSTS: hosts(host("a")) });
-    expect(run.status).toBe(0);
-    expect(run.sent).toEqual([]);
-    expect(existsSync(join(`${run.out}.clone-0`, "node_modules", "marker"))).toBe(true);
-    return verdicts(run.rows);
-  })();
-
-  it("reads every mutant over the hosts as this machine does, sparing a host that fails the suites unmutated and one that gives no verdict", () => {
-    expect(Object.values(here).map(({ t }) => t)).toContain(true);
-    expect(Object.values(here).map(({ t }) => t)).toContain(false);
-    const run = fleet("fleet-spread", {
-      ANA_HOSTS: hosts(host("a", 2), host("b", 1), host("d", 1)),
-      ANA_FAKE_BROKEN: "b",
-      ANA_FAKE_DOWN: "d",
-    });
-    expect(run.status).toBe(0);
-    expect(run.stderr).toContain("mutants run on a (2), b (1), d (1) at once");
-    expect(run.stderr).toContain(
-      'baseline suite "t" did not pass unmutated (failed) on b; it takes no mutants',
+    const retrySuites = join(root, "retry-suites.json");
+    writeFileSync(retrySuites, JSON.stringify({ missingLcov: ["missing-lcov.test.ts"] }));
+    const retryRun = runScript(
+      "run",
+      errTree,
+      "x.ts",
+      "--out",
+      unreadOut,
+      "--suites",
+      retrySuites,
+      "--only",
+      (() => {
+        const p = join(root, "retry-only.txt");
+        writeFileSync(p, "x.ts:39:1 -> 2\n");
+        return p;
+      })(),
+      "--local",
+      "1",
     );
-    expect(run.stderr).toContain(
-      'baseline suite "t" did not pass unmutated (no verdict) on d; it takes no mutants',
+    expect(retryRun.exitCode).toBe(0);
+    expect(runScript("report", unreadOut).stdout.toString().trim()).toBe(
+      "file  killed  answered  survived  unread\nx.ts  1  0  0  0",
     );
-    expect(verdicts(run.rows)).toStrictEqual(here);
-    expect(run.rows.length).toBe(Object.keys(here).length);
-    const on = (place: string) => run.sent.filter((one) => one.place === place);
-    expect([on("b").length, on("d").length]).toEqual([1, 1]);
-    expect(on("a").length).toBe(1 + Object.keys(here).length);
-    expect(new Set(on("a").map(({ cwd }) => cwd)).size).toBe(2);
-    expect(new Set(run.sent.map(({ spare, wall }) => `${spare} ${wall}`))).toStrictEqual(new Set(["1 30"]));
-    for (const { cwd } of run.sent) expect(existsSync(join(cwd, "node_modules"))).toBe(false);
-  }, 60_000);
-
-  it("spreads over the listed hosts under --fleet, honours --exclude, and keeps ANA_CHECK_HOST to one place", () => {
-    const env = { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts(host("a", 2), host("b", 1)) };
-    const pinned = fleet("fleet-pinned", env);
-    const spread = fleet("fleet-flag", env, ["--fleet"]);
-    const excluded = fleet("fleet-exclude", env, ["--fleet", "--exclude", "b"]);
-    expect([pinned.status, spread.status, excluded.status]).toEqual([0, 0, 0]);
-    expect(new Set(pinned.sent.map(({ place }) => place))).toStrictEqual(new Set(["all"]));
-    expect(spread.stderr).toContain("mutants run on a (2), b (1) at once");
-    expect(new Set(spread.sent.map(({ place }) => place))).toStrictEqual(new Set(["a", "b"]));
-    expect(new Set(excluded.sent.map(({ place }) => place))).toStrictEqual(new Set(["a"]));
-    expect([verdicts(pinned.rows), verdicts(spread.rows), verdicts(excluded.rows)]).toStrictEqual([
-      here,
-      here,
-      here,
-    ]);
-  }, 60_000);
-
-  it("puts a mutant back where its host stops answering, and the host left reads it beside one down from the start", () => {
-    const run = fleet("fleet-fades", {
-      ANA_HOSTS: hosts(host("a", 1), host("e", 1), host("d", 1)),
-      ANA_FAKE_FADES: "e",
-      ANA_FAKE_FADE_AFTER: "1",
-      ANA_FAKE_DOWN: "d",
-    });
-    expect(run.status).toBe(0);
-    expect(run.stderr).toContain('baseline suite "t" did not pass unmutated (no verdict) on d');
-    expect(run.stderr).toContain("e gave no verdict, so takes no more mutants");
-    expect(verdicts(run.rows)).toStrictEqual(here);
-    expect(run.rows.length).toBe(Object.keys(here).length);
-  }, 60_000);
-
-  it("leaves the mutants no host read for a rerun, which reads them and no other", () => {
-    const first = fleet("fleet-rerun", {
-      ANA_HOSTS: hosts(host("e", 1)),
-      ANA_FAKE_FADES: "e",
-      ANA_FAKE_FADE_AFTER: "3",
-    });
-    expect(first.status).not.toBe(0);
-    expect(first.rows.length).toBe(2);
-    const left = Object.keys(here).length - 2;
-    expect(first.stderr).toContain(
-      `${String(left)} mutants left unrun, since no place gave a verdict; run again`,
-    );
-    const again = fleet("fleet-rerun", { ANA_HOSTS: hosts(host("e", 1)) });
-    expect(again.status).toBe(0);
-    expect(again.stdout).toContain(`${String(left)} mutants run, 2 held before`);
-    expect(verdicts(again.rows)).toStrictEqual(here);
-    expect(again.rows.length).toBe(Object.keys(here).length);
-  }, 60_000);
-
-  it("takes no mutant past --until, and a rerun reads them over shared copies it refreshes from the tree", () => {
-    const shared = join(root, "fleet-shared");
-    const past = new Date(Date.now() - 1000).toISOString();
-    const stopped = fleet("fleet-until", { ANA_HOSTS: hosts(host("a", 1)) }, [
-      "--until",
-      past,
-      "--clones",
-      shared,
-    ]);
-    expect(stopped.status).not.toBe(0);
-    expect(stopped.rows).toEqual([]);
-    expect(stopped.stderr).toContain(
-      `${String(Object.keys(here).length)} mutants left unrun at ${past}; run again`,
-    );
-    writeFileSync(join(`${shared}.clone-0`, "a.test.ts"), 'throw new Error("stale");\n');
-    const again = fleet("fleet-until", { ANA_HOSTS: hosts(host("a", 1)) }, ["--clones", shared]);
-    expect(again.status).toBe(0);
-    expect(verdicts(again.rows)).toStrictEqual(here);
-    expect(new Set(again.sent.map(({ cwd }) => cwd))).toStrictEqual(new Set([`${shared}.clone-0`]));
-  }, 60_000);
-
-  it("runs nothing where no host passes the suites unmutated", () => {
-    const run = fleet("fleet-broken", { ANA_HOSTS: hosts(host("b", 2)), ANA_FAKE_BROKEN: "b" });
-    expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain('baseline suite "t" did not pass unmutated (failed) on b');
-    expect(existsSync(run.out)).toBe(false);
-    expect(run.sent.length).toBe(1);
-  }, 60_000);
-
-  it("runs at the one place an explicit ANA_CHECK_HOST names, without sparing held hosts, whatever the list holds", () => {
-    const run = fleet("fleet-named", {
-      ANA_CHECK_HOST: "a",
-      ANA_HOSTS: hosts(host("a", 1), host("b", 1)),
-      ANA_FAKE_BROKEN: "b",
-    });
-    expect(run.status).toBe(0);
-    expect(run.stderr).not.toContain("mutants run on");
-    expect(verdicts(run.rows)).toStrictEqual(here);
-    expect(new Set(run.sent.map(({ place, spare }) => `${place}:${spare}`))).toStrictEqual(new Set(["a:"]));
-  }, 60_000);
-
-  it("refuses a host list it cannot read, before it runs anything", () => {
-    const run = fleet("fleet-unread", { ANA_HOSTS: "[{" });
-    expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain("ANA_HOSTS is not JSON");
-    expect(run.stderr).toContain("ANA_CHECK_HOST=here without --fleet runs every suite on this machine");
-    expect(run.sent).toEqual([]);
   }, 60_000);
 });
 

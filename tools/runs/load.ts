@@ -443,20 +443,6 @@ export async function minuteLoads(hosts: readonly (Host | undefined)[], waitMs: 
   return { order, silent: watched.flatMap(({ label }) => (seen.has(label) ? [] : [label])) };
 }
 
-export async function liveLoads(hosts: readonly (Host | undefined)[], waitMs: number) {
-  const watched = watchersOf(hosts, loopScript(5), sampleOf);
-  await firstReadings(watched, 2000, waitMs);
-  const order = watched
-    .flatMap(({ label, host, state }) =>
-      isReading(state)
-        ? [{ label, host, busy: state.busy / 100, share: state.loads[0] / state.cores, system: state.system }]
-        : [],
-    )
-    .toSorted((a, b) => a.busy - b.busy || a.share - b.share);
-  const seen = new Set(order.map(({ label }) => label));
-  return { order, silent: watched.flatMap(({ label }) => (seen.has(label) ? [] : [label])) };
-}
-
 function historyPath(file?: string): string | null {
   if (file !== undefined) return file;
   try {

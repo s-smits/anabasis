@@ -545,7 +545,16 @@ function formatPracticeResults(
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
   const after = practiceLeft(bench, events);
-  return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${
+  const exactTag =
+    candidateDigest === null
+      ? ""
+      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${plural(
+          ended(practiceRan(events)).filter(
+            ({ under: cond, ending }) => cond.harness === candidateDigest && ending?.outcome !== "non-result",
+          ).length,
+          "practice solve",
+        )} on these exact bytes.\n`;
+  return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}${
     after > 0
       ? `${plural(after, "practice solve")} left.`
       : "No practice solve is left: what you change from here on is measured without a solve having run it."

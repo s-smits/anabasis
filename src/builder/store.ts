@@ -404,6 +404,9 @@ function checkSummary(
   const mentions = namedTaskIds(info.written, bench.tasks);
   const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
+  const exactPractice = ended(practiceRan(events)).filter(
+    ({ under, ending }) => under.harness === harness.digest && ending?.outcome !== "non-result",
+  ).length;
   const guideLines = info.size?.guide ?? 0;
   return [
     "The harness opens.",
@@ -433,6 +436,7 @@ function checkSummary(
       : []),
     ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
     ...leaks,
+    `Digest: ${harness.digest.slice(0, 8)} (${plural(exactPractice, "practice solve")} on these exact bytes).`,
   ].join("\n");
 }
 

@@ -22,7 +22,7 @@ import { promoted as lastPromoted, maxStalledRoundsOf, poolOf } from "#src/kerne
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -505,7 +505,22 @@ async function settleCompare(
       examNote = await startBackgroundExaminer(context, bench, signal);
     }
   }
+  const comparedDigest = asString(
+    eventsOf(events, "comparison.started").findLast(({ event }) => event.data.session === session)?.event.data
+      .fresh,
+  );
+  const exactPractice =
+    comparedDigest === null
+      ? null
+      : endedSolves(practiceRan(events)).filter(
+          ({ under, ending }) => under.harness === comparedDigest && ending?.outcome !== "non-result",
+        ).length;
   return [
+    ...(comparedDigest === null || exactPractice === null
+      ? []
+      : [
+          `Compared harness ${short(comparedDigest)} (${plural(exactPractice, "practice solve")} on these exact bytes).`,
+        ]),
     ...(tallied ? [] : ["The comparison has no tally yet."]),
     ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`]),
     ...(isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||

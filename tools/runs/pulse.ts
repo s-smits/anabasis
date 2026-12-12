@@ -373,7 +373,6 @@ export async function watch(args: readonly string[]): Promise<void> {
       here: { type: "boolean", default: false },
       ack: { type: "string" },
       "no-readers": { type: "boolean", default: false },
-      "no-embed": { type: "boolean", default: false },
     },
   });
   const every = values.every === undefined ? null : Number(values.every);

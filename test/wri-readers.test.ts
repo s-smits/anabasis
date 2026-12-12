@@ -56,7 +56,6 @@ import {
   folderOf,
   readerOutput,
   READERS,
-  readersFor,
   sourceOf,
 } from "../tools/wri/derive.ts";
 import { draftRows, grade } from "../tools/wri/drafted.ts";
@@ -2696,7 +2695,7 @@ describe("the hours between two events", () => {
           cores: 4,
         }),
       );
-      const sourceReader = readersFor(true).find(({ name }) => name === "source");
+      const sourceReader = READERS.find(({ name }) => name === "source");
       expect(sourceReader).toBeDefined();
       if (sourceReader !== undefined) {
         const out = await readerOutput(sourceReader, sourceOf(logPath, snap));

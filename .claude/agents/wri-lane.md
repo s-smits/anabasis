@@ -17,6 +17,6 @@ You run one read-only WRI session named by your task line (lane prompts or synth
 
 - `tools/wri/lane-guard.ts` permits writes only to `.ana/wri/<investigation>/lanes/NN-report.md`, `synthesis.md`, `cross-domain.md`, or temp dirs via Write/Edit (never shell redirects), and blocks spend, lifecycle commands, primary WRI steps, `.env*`, and non-read commands inside campaign dirs.
 - Validate each lane report with `bun tools/wri/wri.ts report --out <dir> --lanes <N>` before moving on.
-- Prefer derived readers and `tools/wri/log.ts` (`solve.<col>` joins); read large files in slices (`offset`/`limit`, `grep -n`).
+- Prefer derived readers; read large files in slices (`offset`/`limit`, `grep -n`).
 - Verify counts from primary sources (triggers only point where to look) and trace `Cause:` to the owning code/prompt.
 - Reply with one line per written report (path and verdict) only.

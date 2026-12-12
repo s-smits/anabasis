@@ -22,12 +22,12 @@ bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> [--lcov <scratch>
 
 # Depth 2: mutation testing (branch-level proof on Tier 1 owners & commit-r step 5)
 bun .claude/skills/test-code-alignment/scripts/mutate.ts list <copy> <files...>
-bun .claude/skills/test-code-alignment/scripts/mutate.ts run <copy> <files...> --out <scratch>/kills.jsonl --suites <suites.json> [--local N] [--only <ids>] --stop-at-kill --timeout 120
+bun .claude/skills/test-code-alignment/scripts/mutate.ts run <copy> <files...> --out <scratch>/kills.jsonl --suites <suites.json> [--fleet] [--exclude <host>]... [--local N] [--only <ids>] --stop-at-kill --timeout 120
 bun .claude/skills/test-code-alignment/scripts/mutate.ts report <scratch>/kills.jsonl [--old old] [--before <pass.jsonl>] [--survivors | --clusters]
-bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--full] [--local N]
+bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--full] [--local N] [--exclude <host>]...
 ```
 
-Always judge mutants via `mutate.ts run --only` (never hand-edit tokens or layer result files by hand). Sweeps run locally on disposable clones (`--local N`), never in GitHub Actions.
+Always judge mutants via `mutate.ts run --only` (never hand-edit tokens or layer result files by hand). Sweeps run locally (`--local N`) or across the fleet (`--fleet`, default in `nightly.ts`, fanning guided dynamic batches to every healthy non-excluded host in `ANA_HOSTS` with per-commit clone reuse and cached LCOV baselines), never in GitHub Actions.
 
 ## Depth 1: Function reachability (`reach.ts`, `reach-config.json`, `answered-reach.tsv`)
 
@@ -113,7 +113,7 @@ Judge every survivor on whether a real failure mode, simplification, or missing 
 ## Rot & process hygiene
 
 - **Stale IDs & ledger rows:** mutant IDs encode `<file>:<byteOffset>:<label>`; edits above a line shift IDs (`stale --only IDs` warning → rerun on current tree). If `test/commit-r-mutate.test.ts` fails unmutated baseline (`null`), update or prune moved lines in `answered-survivors.tsv` / `answered-reach.tsv` first.
-- **Execution:** `mutate.ts` fans mutants across `--local N` disposable local clones (default `min(4, cores/2)`); every suite runs an unmutated baseline first (`null` on failing baseline). `nightly.ts` advances `done.json` only at zero `unread`; exit `3` signals open survivors/untested diffs.
+- **Execution:** `mutate.ts` runs mutants locally across `--local N` disposable clones (default `min(4, cores/2)`), or across the fleet (`--fleet`, default in `nightly.ts`) by pushing one clean snapshot per host (`fleet.ts`), skipping benchmark-held or stalled hosts, and streaming guided dynamic batches with per-commit clone reuse and cached LCOV baselines so SSH drops or single-host baseline failures requeue immediately onto healthy hosts. `nightly.ts` advances `done.json` only at zero `unread`; exit `3` signals open survivors/untested diffs.
 - **Processes & copies:** each mutant runs in its own reaped process group (give test children `stdio: "ignore"` and stop them inside the test, since `--bail` skips `afterAll`; never kill by pattern). Initialise `<copy>` as git repo for git/`treeFault` tests, lower multi-minute timeouts on `<copy>`, and use `cp -cRp` clones for filesystem-mutating code.
 
 ## When to combine or hand off

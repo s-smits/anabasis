@@ -15,11 +15,12 @@ import {
 import { addedLines, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
+import { isCompleteResult } from "./fleet.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import {
   answeredBy,
@@ -133,9 +134,10 @@ function carryForward(tree: string, state: string, head: string, earlier: Readon
     ]),
   );
   const wanted = job.ids ?? new Set(mutantsOf(tree, job.file).map(({ id }) => id));
+  const suites = Object.keys(job.suites);
   const have = new Set(
     resultsOf(job.out)
-      .filter((r) => verdictOf(r) !== "unread")
+      .filter((r) => verdictOf(r) !== "unread" && isCompleteResult(r, suites, true))
       .map(({ id }) => id),
   );
   const name = slug(job.file);
@@ -152,7 +154,14 @@ function carryForward(tree: string, state: string, head: string, earlier: Readon
       .filter((f) => f === `${name}.jsonl` || (f.startsWith(`${name}.diff-`) && f.endsWith(".jsonl")))
       .flatMap((f) => resultsOf(join(dir, f)));
     for (const row of rows) {
-      if (!wanted.has(row.id) || have.has(row.id) || verdictOf(row) === "unread") continue;
+      if (
+        !wanted.has(row.id) ||
+        have.has(row.id) ||
+        verdictOf(row) === "unread" ||
+        !isCompleteResult(row, suites, true)
+      ) {
+        continue;
+      }
       have.add(row.id);
       appendFileSync(job.out, `${JSON.stringify(row)}\n`);
     }
@@ -291,9 +300,20 @@ function readDone(path: string) {
   }
 }
 
+function restoreDirtyOutputs(preRun: ReadonlyMap<string, string | null>): void {
+  for (const [outPath, prior] of preRun) {
+    if (prior === null) rmSync(outPath, { force: true });
+    else writeFileSync(outPath, prior);
+  }
+}
+
 async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   const [tree, state] = [realpathSync(resolve(rawTree)), args.required("state")];
   const head = gitMaybe(tree, "rev-parse", "HEAD") ?? args.die(`${tree} is not a git tree`);
+  const status = gitMaybe(tree, "status", "--porcelain");
+  if (status === null || status !== "") {
+    args.die(`refusing dirty working tree at ${tree}; commit or clean changes before running nightly`);
+  }
   const pinned = args.value("diff");
   if (pinned !== null && args.flag("full")) args.die("--diff and --full cannot be combined");
   const resolved =
@@ -316,40 +336,62 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
     head,
     args.flag("full") ? null : (resolved ?? fallback),
   );
-  if (base !== null && jobs.length + untested.length === 0 && pinned === null && stored === head) {
+  if (
+    base !== null &&
+    jobs.length + untested.length === 0 &&
+    pinned === null &&
+    stored === head &&
+    existsSync(reportPath)
+  ) {
     console.log(`${head.slice(0, 9)}: 0 diff mutants since ${base.slice(0, 9)}; ${reportPath}`);
     return 0;
   }
   const earlier = new Set([done?.commit, done?.full].filter(isString));
   for (const job of jobs) carryForward(tree, state, head, earlier, job);
+  const preRun = new Map(
+    jobs.map((job) => [job.out, existsSync(job.out) ? readFileSync(job.out, "utf8") : null] as const),
+  );
   const [timeoutArg, localArg] = [args.int("timeout"), args.int("local")];
   if (timeoutArg !== null && timeoutArg <= 0) args.die(`--timeout must be positive: ${String(timeoutArg)}`);
-  if (localArg !== null && localArg <= 0) args.die(`--local must be positive: ${String(localArg)}`);
+  if (localArg !== null && localArg < 0) args.die(`--local must be non-negative: ${String(localArg)}`);
+  const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
   const deadline = deadlineOf(args.value("until"));
-  let finished = jobs.length === 0;
-  if (!finished && Date.now() < deadline) {
+  if (jobs.length > 0 && Date.now() < deadline) {
     try {
-      const { unrun } = await runMutants(tree, jobs, {
+      await runMutants(tree, jobs, {
+        fleet: true,
         local: localArg ?? undefined,
         stopAtKill: true,
         seconds: timeoutArg ?? 900,
         deadline,
         clones: join(state, "clone"),
+        ...keysIf(exclude.size > 0, () => ({ exclude })),
       });
-      finished = unrun === 0;
     } catch (error) {
       console.error(`nightly: ${errorMessage(error)}`);
     }
   }
-  const unfinished = finished
-    ? []
-    : jobs.flatMap(({ file, out, ids }) =>
-        resultsOf(out).length < (ids?.size ?? mutantsOf(tree, file).length) ? [file] : [],
-      );
+  const cleanHead =
+    gitMaybe(tree, "rev-parse", "HEAD") === head && gitMaybe(tree, "status", "--porcelain") === "";
+  if (!cleanHead) {
+    restoreDirtyOutputs(preRun);
+    console.error(`nightly: working tree or HEAD changed during run at ${tree}; discarding dirty rows`);
+    return 3;
+  }
+  const unfinished = jobs.flatMap(({ file, out, ids, suites }) => {
+    const wanted = ids ?? new Set(mutantsOf(tree, file).map(({ id }) => id));
+    const suiteNames = Object.keys(suites);
+    const got = new Set(
+      resultsOf(out)
+        .filter((row) => verdictOf(row) !== "unread" && isCompleteResult(row, suiteNames, true))
+        .map(({ id }) => id),
+    );
+    return [...wanted].some((id) => !got.has(id)) ? [file] : [];
+  });
   const complete = unfinished.length === 0;
   const prevFull = done?.full ?? null;
   const stats = writeReport({ tree, state, here, head, base, prevFull, jobs, untested, unfinished });
-  if (complete && stats.unread === 0 && pinned === null) {
+  if (complete && stats.unread === 0 && pinned === null && untested.length === 0) {
     writeFileSync(
       donePath,
       JSON.stringify({ commit: head, full: base === null ? head : (prevFull ?? base) }),
@@ -358,9 +400,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   console.log(
     `${head.slice(0, 9)}: ${String(stats.total)} mutants, ${String(stats.survived)} survived (${String(stats.added)} new), ${String(stats.unread)} unread; ${complete ? "complete" : "resumes next run"}; ${reportPath}`,
   );
-  return complete && stats.added === 0 && stats.unread === 0 && (base === null || untested.length === 0)
-    ? 0
-    : 3;
+  return complete && stats.added === 0 && stats.unread === 0 && untested.length === 0 ? 0 : 3;
 }
 
 if (import.meta.main) {

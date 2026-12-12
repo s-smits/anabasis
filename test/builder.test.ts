@@ -707,7 +707,11 @@ describe.concurrent("a Builder session", () => {
     expect(secondCandPractice).toContain(
       "Paired vs reference across 2 repeated tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
     );
+    expect(secondCandPractice).toMatch(/Harness [0-9a-f]{8}: 4 practice solves on these exact bytes\./u);
     expect(underRefPractice).toContain("Harness/ as last practised vs reference: ahead.");
+    expect(underRefPractice).toMatch(
+      /Last practised harness [0-9a-f]{8}: 4 practice solves on these exact bytes\./u,
+    );
     expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/u);
   });
 
@@ -2348,6 +2352,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[8]).toContain(
       String.raw`The harness opens.\nPrograms: greet, hello, real.\nGuide: 2 lines.\nPractice and comparisons refuse it: it ties .toolchain/lib/inspect.py to this campaign.`,
     );
+    expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
     expect(calls[9]).toContain(String.raw`42\n`);
     expect(calls[9]).toContain(String.raw`/home\n# The Built Harness`);

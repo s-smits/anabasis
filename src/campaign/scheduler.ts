@@ -394,7 +394,11 @@ function readStep({ events, reports, reference, starter }: CampaignState, harnes
     harness !== starter &&
     reports.some(
       ({ at, fresh, old, report }) =>
-        at > promotedAt && fresh === harness && old === reference && report.reading === "step",
+        at > promotedAt &&
+        fresh === harness &&
+        old === reference &&
+        report.reading === "step" &&
+        report.screened !== true,
     )
   );
 }

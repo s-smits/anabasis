@@ -294,7 +294,7 @@ function controlsIn(
 ) {
   return reports.flatMap((each) => {
     const aaControl = asRecord(each.data.noise);
-    if (!Array.isArray(aaControl?.differences)) return [];
+    if (!Array.isArray(aaControl?.differences) || aaControl.judging === "omitted") return [];
     const own = controlOf(
       each.index,
       levelOf(each),

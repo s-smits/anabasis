@@ -20,6 +20,7 @@ import {
   CHECK_DEFECT,
   compared,
   coverageOf,
+  executedTasks,
   fixedIn,
   judgingLeft,
   NO_LABELS,
@@ -101,9 +102,11 @@ export function scoredSet(
   const isScoredStart = ({ kind, data }: LogEvent) => kind === STARTED && data.ladder !== true;
   const began = events.findLastIndex(isScoredStart);
   const since = new Set(tasksByEpoch(events.slice(began + 1)).flat());
+  const reportsBySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
   const drawCounts = new Map<string, number>();
   for (const { data } of events.filter(isScoredStart)) {
-    for (const version of Array.isArray(data.tasks) ? data.tasks.filter(isString) : []) {
+    const report = isString(data.session) ? reportsBySession.get(data.session) : undefined;
+    for (const version of executedTasks(data, report)) {
       drawCounts.set(version, (drawCounts.get(version) ?? 0) + 1);
     }
   }
@@ -167,7 +170,7 @@ export function frontierOverlap(
   const priorStart = events.findLast(
     ({ kind, data }) => kind === STARTED && data.session === prior.session,
   )?.data;
-  const priorTasks = Array.isArray(priorStart?.tasks) ? priorStart.tasks.filter(isString) : [];
+  const priorTasks = executedTasks(priorStart, prior.data);
   const priorRetained = new Set(
     Array.isArray(priorStart?.retained) ? priorStart.retained.filter(isString) : [],
   );

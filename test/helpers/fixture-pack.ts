@@ -24,7 +24,7 @@ export type Step =
 
 export interface FixtureTask {
   readonly taskId: string;
-  readonly family: "fixture";
+  readonly family: string;
   readonly publicInput: { readonly base: number };
   readonly hidden: null;
 }
@@ -32,7 +32,7 @@ export interface FixtureTask {
 export const fixtureTasks = (count: number): FixtureTask[] =>
   Array.from({ length: count }, (_, index) => ({
     taskId: exampleId(index),
-    family: "fixture",
+    family: `fixture-${String(index + 1)}`,
     publicInput: { base: index + 2 },
     hidden: null,
   }));

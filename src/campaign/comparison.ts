@@ -29,7 +29,7 @@ import {
 import { settingId } from "../kernel/condition.ts";
 import { failWrongPasses, familiesOf, wrongPasses } from "../kernel/history.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
-import { poolOf } from "../kernel/reports.ts";
+import { lastReports, poolOf } from "../kernel/reports.ts";
 import { countedSolves, passed, ranUnder, rejected, rulingsOf, solvesIn } from "../kernel/solves.ts";
 import type { Solve } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
@@ -73,6 +73,7 @@ export interface Report {
     | (Tested & {
         readonly flips: number | null;
         readonly detectable?: number | null;
+        readonly judging?: "none" | "measured" | "omitted";
       })
     | null;
   readonly counted: Tested | null;
@@ -344,6 +345,17 @@ function tieBreakCanDecide(pairs: readonly Paired[], fixed: ComparisonSpec): boo
   return reachable(true) && reachable(false);
 }
 
+export function executedTasks(start: JsonObject | undefined, report?: JsonObject): string[] {
+  const tasks = Array.isArray(start?.tasks) ? start.tasks.filter(isString) : [];
+  if (report?.screened !== true) return tasks;
+  const limit = isNumber(start?.screen) ? start.screen : isNumber(report.tasks) ? report.tasks : tasks.length;
+  return tasks.slice(0, limit);
+}
+
+export function screenedReading(reading: Reading, screened: boolean): Reading {
+  return screened && reading === "step" ? "not-scored" : reading;
+}
+
 export function judgingLeft(all: readonly LogEvent[], fixed: ComparisonSpec) {
   if (fixed.judge === undefined) return [];
   const events = asReported(all, fixed.id);
@@ -355,18 +367,15 @@ export function judgingLeft(all: readonly LogEvent[], fixed: ComparisonSpec) {
     short.length > 0 ||
     aside.length > 0 ||
     rejections(events, fixed, NO_LABELS).length > 0;
-  if (!keepAll && !tieBreakCanDecide(pairs, fixed)) return [];
-  const includeAA = fixed.judge.tieBreak !== true || pairs.some(needsTieBreak);
-  const asked = includeAA
-    ? [
-        ...pairs,
-        ...mirroredPairs(
-          events,
-          fixed,
-          pairs.map(({ task }) => task),
-        ),
-      ]
-    : pairs;
+  const candidate = keepAll || tieBreakCanDecide(pairs, fixed) ? pairs : [];
+  const asked = [
+    ...candidate,
+    ...mirroredPairs(
+      events,
+      fixed,
+      pairs.map(({ task }) => task),
+    ),
+  ];
   return asked.flatMap((pair) => {
     const { task, fresh, old, solves, judged } = pair;
     if (solves === undefined || judged === undefined) return [];
@@ -402,10 +411,25 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     );
   const mirroredOf = (halves: readonly Paired[]) => {
     const aa = scored(halves, fixed.test);
+    const omitted =
+      fixed.judge !== undefined &&
+      halves.some(
+        (pair) =>
+          pair.judged?.votes.length === 0 &&
+          (pair.judged.weights.tieBreak === true
+            ? needsTieBreak(pair)
+            : pair.fresh.some(Boolean) && pair.old.some(Boolean)),
+      );
     return {
       ...aa,
       flips: replicateFlipRate(halves),
       detectable: minDetectableWinRate(aa.differences, fixed.level, fixed.test),
+      judging:
+        fixed.judge === undefined
+          ? ("none" as const)
+          : omitted
+            ? ("omitted" as const)
+            : ("measured" as const),
     };
   };
   const mirrored = fixed.solves % 2 === 0 ? mirroredOf(againstItself()) : null;
@@ -491,7 +515,8 @@ export function overlapOf(events: readonly LogEvent[], fixed: ComparisonSpec) {
       index < began && data.old === fixed.old && kindOf(data.fresh) === kindOf(fixed.fresh),
   )?.event;
   if (before === undefined || !isString(before.data.session)) return null;
-  const drawnThen = new Set(Array.isArray(before.data.tasks) ? before.data.tasks.filter(isString) : []);
+  const priorReport = lastReports(events).find(({ session }) => session === before.data.session)?.data;
+  const drawnThen = new Set(executedTasks(before.data, priorReport));
   return { with: before.data.session, tasks: fixed.tasks.filter((task) => drawnThen.has(task)) };
 }
 
@@ -526,11 +551,15 @@ export function swapped(
       ? { ...event, data: { ...event.data, ending: { outcome: "pass" } } }
       : event,
   );
-  const found = compared(swappedIn, fixed, failed.labels);
+  const last = eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data;
+  const screened = last?.screened === true;
+  const effective =
+    screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
+  const found = compared(swappedIn, effective, failed.labels);
   return {
     decided: original.reading,
-    unlabelled: compared(own, fixed, NO_LABELS).reading,
-    swapped: found.reading,
+    unlabelled: screenedReading(compared(own, effective, NO_LABELS).reading, screened),
+    swapped: screenedReading(found.reading, screened),
     scored: found.scored,
   };
 }

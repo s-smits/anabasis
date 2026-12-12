@@ -559,7 +559,7 @@ describe("Examiner review projection (read_reviews)", () => {
     const allLines = told.groups.flatMap((group) => group.lines);
     expect(allLines.find((line) => line.startsWith("prac "))).toBe("prac (fixture)");
     expect(told.reviews).toBe(
-      "Reported reviews in reviews.json (newest first): 8 pairs (1 swap-disagreed, 1 holistic-opposed).",
+      "Reported reviews in reviews.json (newest first): 8 pairs (1 swap-disagreed, 1 holistic-opposed).\nReleased practice families (permanently closed to new held-out tasks): fixture.",
     );
     expect(reviewInventoryLine([])).toBeNull();
   });

@@ -487,15 +487,21 @@ describe("report folds over ladder reports, checkpoints, references and release 
         },
       },
     ];
-    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 1, "seed")).toEqual([
+    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 1, "seed")).toEqual([]);
+    const distinctFamLog: LogEvent[] = singleFamLog.map((entry) =>
+      entry.kind === "task.proposed"
+        ? { ...entry, data: { ...entry.data, family: entry.data.version ?? "" } }
+        : entry,
+    );
+    expect(releaseOrder(distinctFamLog, ["sf1", "sf2", "sf3"], 1, "seed")).toEqual([
       ["sf1", ": the reference harness failed it in the last comparison, and it is"],
     ]);
-    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 3, "seed").find(([v]) => v === "sf3")?.[1]).toBe(
-      ":",
-    );
+    expect(
+      releaseOrder(distinctFamLog, ["sf1", "sf2", "sf3"], 3, "seed").find(([v]) => v === "sf3")?.[1],
+    ).toBe(":");
     expect(
       releaseOrder(
-        [...singleFamLog, event("task.state", { version: "sf1", state: "released" })],
+        [...distinctFamLog, event("task.state", { version: "sf1", state: "released" })],
         ["sf2", "sf3"],
         2,
         "seed",

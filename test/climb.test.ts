@@ -857,7 +857,13 @@ describe("a campaign against its bars", () => {
         event(REPORTED, {
           session: "g-o",
           level: 0.1,
-          noise: { differences: [1, -1], flips: 0 },
+          noise: { differences: [1, -1], flips: 0, judging: "measured" },
+          valid: { old: [0, 2, 0] },
+        }),
+        event(REPORTED, {
+          session: "g-omitted",
+          level: 0.1,
+          noise: { differences: [1, 1, 1, 1, 1, 1], flips: 0, judging: "omitted" },
           valid: { old: [0, 2, 0] },
         }),
       ]).controls.map(({ slice }) => slice),

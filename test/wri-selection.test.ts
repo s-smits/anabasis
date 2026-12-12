@@ -162,7 +162,7 @@ describe("a starter read on the tasks no step chose", () => {
     const valWin = () => ({ outcomes: "PP FF", oldObj: [10, 10], freshObj: [10, 10] });
     const valLoss = () => ({ outcomes: "FF PP", oldObj: [10, 10], freshObj: [10, 10] });
     const afterValTasks = Array.from({ length: 7 }, (_, i) => `a-val-${String(i + 1)}`);
-    const mixMargin = Math.round(0.5 * 1000 - 0.25 * 1000);
+    const mixMargin = Math.round(0.5 * 1000);
     const objLog: LogEvent[] = [
       ...gate("open-0"),
       ...comparison("g-1", [STARTER, NEW], { "open-0": "FF PP" }, "step"),

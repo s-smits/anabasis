@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
+import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignState, type Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
+import { taskHistory } from "../src/examiner/record.ts";
 import { minUnanimousTasks } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
@@ -15,6 +17,7 @@ import {
   latestBuilt,
   poolOf,
   referenceOf,
+  releasedFamiliesOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
@@ -1021,7 +1024,7 @@ describe("the decision table, searched", () => {
             distinct: new Set(order).size === order.length,
             fits: order.length <= room,
             pooled: order.every((version) => pool.includes(version)),
-            torn: several ? torn : [],
+            torn,
             holdsHalf: failedTaken <= failedLimit,
           }).toEqual({
             label,
@@ -1070,5 +1073,59 @@ describe("the decision table, searched", () => {
         "seed",
       ),
     ).toHaveLength(1);
+  });
+
+  it("enforces permanent whole-family practice separation across release, re-authoring, retirement, promotion, and reversion", () => {
+    const taskEv = (version: string, family: string): LogEvent[] => [
+      { at: AT, kind: "task.proposed", data: { version, taskId: version, family } },
+      { at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+    ];
+    const base: LogEvent[] = [
+      { at: AT, kind: "campaign.opened", data: { starter: STARTER } },
+      ...taskEv("a1", "fam-a"),
+      ...taskEv("a2", "fam-a"),
+      ...taskEv("b1", "fam-b"),
+      ...taskEv("b2", "fam-b"),
+    ];
+    expect(releaseOrder(base, ["a1", "a2"], 1, "seed")).toEqual([]);
+    const released: LogEvent[] = [
+      ...base,
+      { at: AT, kind: "task.state", data: { version: "a1", state: "released" } },
+      { at: AT, kind: "task.state", data: { version: "a2", state: "released" } },
+    ];
+    expect([...releasedFamiliesOf(released)]).toEqual(["fam-a"]);
+
+    const reauthored: LogEvent[] = [...released, ...taskEv("a3", "fam-a"), ...taskEv("c1", "fam-c")];
+    expect(poolOf(reauthored).frontier).toEqual(["b1", "b2", "c1"]);
+    expect(scoredSet(reauthored, 10, "c-hash").tasks).not.toContain("a3");
+    const hist = taskHistory(reauthored, [
+      { taskId: "a1", family: "fam-a" },
+      { taskId: "b1", family: "fam-b" },
+    ]);
+    expect(hist.metrics.releasedFamilies).toEqual(["fam-a"]);
+    expect(hist.reviews).toContain("fam-a");
+
+    const retiredAndPromoted: LogEvent[] = [
+      ...reauthored,
+      { at: AT, kind: "task.state", data: { version: "a1", state: "disputed" } },
+      { at: AT, kind: "task.state", data: { version: "a2", state: "disputed" } },
+      { at: AT, kind: PROMOTED_EVENT, data: { harness: "h1", from: STARTER } },
+      ...taskEv("a4", "fam-a"),
+      ...taskEv("d1", "fam-d"),
+    ];
+    expect([...releasedFamiliesOf(retiredAndPromoted)]).toEqual(["fam-a"]);
+    expect(poolOf(retiredAndPromoted).frontier).toEqual(["d1"]);
+
+    const reverted: LogEvent[] = [
+      ...retiredAndPromoted,
+      { at: AT, kind: REVERTED_EVENT, data: { harness: STARTER, from: "h1" } },
+      ...taskEv("a5", "fam-a"),
+      ...taskEv("e1", "fam-e"),
+    ];
+    expect([...releasedFamiliesOf(reverted)]).toEqual(["fam-a"]);
+    expect(poolOf(reverted).frontier).not.toContain("a3");
+    expect(poolOf(reverted).frontier).not.toContain("a4");
+    expect(poolOf(reverted).frontier).not.toContain("a5");
+    expect(poolOf(reverted).frontier).toContain("e1");
   });
 });

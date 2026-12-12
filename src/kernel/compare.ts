@@ -461,6 +461,7 @@ function scoreComponents(pair: Paired) {
   const [freshValid, oldValid] = [validCount(pair.fresh), validCount(pair.old)];
   const each = POINTS_SCALE / (pair.fresh.length * pair.old.length);
   const validity = (freshValid * pair.old.length - oldValid * pair.fresh.length) * each;
+  if (validity !== 0) return { validity, objective: 0, judged: null };
   const { weights, votes = [] } = pair.judged ?? {};
   const tieBreak = weights?.tieBreak === true;
   if (weights !== undefined && votes.length > 0 && (!tieBreak || isZeroGain(codeGainTotal(pair)))) {

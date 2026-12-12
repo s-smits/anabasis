@@ -436,12 +436,54 @@ describe("a task's score", () => {
     }
   });
 
-  it("ranks a task one side alone answered validly above every task the objective alone decides", () => {
+  it("ranks a task one side alone answered validly above every task the objective alone decides, and never lets objective cancel or reverse unequal validity", () => {
     const byObjective = every.filter((pair) => pointsOf(pair).validity === 0).map(differenceOf);
     const byValidity = every
       .filter((pair) => pair.fresh.every(Boolean) && !pair.old.some(Boolean))
       .map(differenceOf);
     expect(Math.min(...byValidity)).toBeGreaterThan(Math.max(...byObjective));
+    for (const solves of [1, 2, 3, 4]) {
+      for (const oldValid of lists(solves)) {
+        for (const freshValid of lists(solves)) {
+          const oldCount = oldValid.filter(Boolean).length;
+          const freshCount = freshValid.filter(Boolean).length;
+          if (oldCount === freshCount) continue;
+          const pair: Paired = {
+            task: "t-lex",
+            old: oldValid,
+            fresh: freshValid,
+            objective: {
+              direction: "higher",
+              scale: "unit",
+              old: oldValid.map((v) => (v ? 1 : null)),
+              fresh: freshValid.map((v) => (v ? 0 : null)),
+            },
+          };
+          const pts = pointsOf(pair);
+          expect(pts.objective).toBe(0);
+          expect(Math.sign(differenceOf(pair))).toBe(Math.sign(freshCount - oldCount));
+          expect(decidedBy(pair)).toBe("validity");
+        }
+      }
+    }
+    for (const [solves, expected] of [
+      [2, 500],
+      [3, 333],
+      [4, 250],
+    ] as const) {
+      const pair: Paired = {
+        task: "t-astra",
+        fresh: Array.from({ length: solves }, () => true),
+        old: Array.from({ length: solves }, (_, i) => i > 0),
+        objective: {
+          direction: "higher",
+          scale: "unit",
+          fresh: Array.from({ length: solves }, () => 0),
+          old: Array.from({ length: solves }, (_, i) => (i > 0 ? 1 : null)),
+        },
+      };
+      expect(differenceOf(pair)).toBe(expected);
+    }
   });
 });
 
@@ -912,7 +954,7 @@ describe("the protocol's measured constants", () => {
       ev("campaign.opened", { starter: "h0" }),
       ...tasks.flatMap((t) => [condEv(t, "h0")[1], condEv(t, "h1")[1]]),
       ...tasks.flatMap((version) => [
-        ev("task.proposed", { version, family: "f" }),
+        ev("task.proposed", { version, family: version }),
         ev("task.gate", { version, gate: 1, outcome: "passed" }),
         ev("task.state", { version, state: "held" }),
       ]),
@@ -932,5 +974,18 @@ describe("the protocol's measured constants", () => {
       picked.filter((v) => v.startsWith("f")).length,
       picked.filter((v) => v.startsWith("p")).length,
     ]).toEqual([1, 2]);
+    const oneFamilyLog: LogEvent[] = [
+      ev("campaign.opened", { starter: "h0" }),
+      ...["a1", "a2", "a3"].flatMap((version) => [
+        ev("task.proposed", { version, family: "solo" }),
+        ev("task.gate", { version, gate: 1, outcome: "passed" }),
+      ]),
+    ];
+    expect(releaseOrder(oneFamilyLog, ["a1", "a2", "a3"], 2, "seed")).toEqual([]);
+    expect(releaseOrder(oneFamilyLog, ["a1", "a2", "a3"], 3, "seed").map(([v]) => v)).toEqual([
+      "a1",
+      "a2",
+      "a3",
+    ]);
   });
 });

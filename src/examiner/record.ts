@@ -15,6 +15,7 @@ import {
   pairsReported,
   poolOf,
   referenceOf,
+  releasedFamiliesOf,
 } from "../kernel/reports.ts";
 import type { ComparisonReport, Outcome, TaskOutcome } from "../kernel/reports.ts";
 import { effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
@@ -535,6 +536,12 @@ function supplyHealthLines(
       `Held-pool family concentration: ${conc.topFamily} holds ${String(conc.top)}/${String(conc.total)} held tasks across ${String(conc.distinct)} ${conc.distinct === 1 ? "family" : "families"}.`,
     );
   }
+  const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
+  if (releasedFamilies.length > 0) {
+    lines.push(
+      `Released practice families (permanently closed to new held-out tasks): ${releasedFamilies.join(", ")}.`,
+    );
+  }
   return lines;
 }
 
@@ -584,6 +591,7 @@ export interface HistoryView {
     readonly activeFrontier: number;
     readonly turnBudget: number | null;
     readonly summary: string | null;
+    readonly releasedFamilies: readonly string[];
     readonly tasks: readonly JsonObject[];
   };
   readonly groups: readonly { readonly heading: string; readonly lines: readonly string[] }[];
@@ -670,6 +678,7 @@ export function taskHistory(
         activeFrontier: pool.frontier.length,
         turnBudget: budget ?? null,
         summary: latestComparison,
+        releasedFamilies: [...releasedFamiliesOf(events)].toSorted(),
         tasks: collected.metricRows,
       },
       groups: Object.values(BLOCKS).flatMap((heading): { heading: string; lines: string[] }[] => {

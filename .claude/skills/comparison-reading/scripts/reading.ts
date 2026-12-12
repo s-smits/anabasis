@@ -61,7 +61,9 @@ interface Row {
   readonly unbilled: Tested | null;
   readonly frontier: Tested | null;
   readonly retained: Tested | typeof UNMEASURED | null;
-  readonly aa: (Tally & { readonly flips: number | null; readonly step: boolean }) | null;
+  readonly aa:
+    | (Tally & { readonly flips: number | null; readonly omitted: boolean; readonly step: boolean })
+    | null;
   readonly reverse: number | null;
   readonly margin: { readonly spare: number } | { readonly short: number | null } | null;
   readonly need: {
@@ -153,7 +155,11 @@ function rowOf(
         : {
             ...noiseTested,
             flips: asNumber(noiseSet.flips),
-            step: isSignificant(numbers(noiseSet.unbilled) ?? noiseDiffs, at, method),
+            omitted: noiseSet.judging === "omitted",
+            step:
+              noiseSet.judging === "omitted"
+                ? false
+                : isSignificant(numbers(noiseSet.unbilled) ?? noiseDiffs, at, method),
           },
     reverse: scores.length === 0 ? null : pFor(scores.map((o) => -o)),
     margin:
@@ -286,7 +292,9 @@ function rowLines(row: Row, called: Called): string[] {
         ]),
     aa === null
       ? "  A/A: not recorded"
-      : `  A/A ${formatTally(aa)}${aa.wins + aa.losses === 0 && aa.ties > 0 ? " (all tasks tied)" : ""}, flip rate ${percent(aa.flips)}, ${aa.step ? "false positive" : "no false positive"}`,
+      : aa.omitted
+        ? `  A/A: judging omitted (code-only ${formatTally(aa)}, excluded from A/A rate)`
+        : `  A/A ${formatTally(aa)}${aa.wins + aa.losses === 0 && aa.ties > 0 ? " (all tasks tied)" : ""}, flip rate ${percent(aa.flips)}, ${aa.step ? "false positive" : "no false positive"}`,
     ...(reverse === null || need === null
       ? []
       : [
@@ -326,7 +334,7 @@ if (import.meta.main) {
         for (const { name, path } of await namedLogs(args.positionals)) {
           for (const { session, kind, epoch, reading, zone: z, aa } of rowsOf(read(path), null, null)) {
             if (z === null) continue;
-            const aaUntied = aa === null ? null : aa.wins + aa.losses;
+            const aaUntied = aa === null || aa.omitted ? null : aa.wins + aa.losses;
             console.log(
               [
                 name,

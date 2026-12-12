@@ -5,6 +5,8 @@ import {
   departure,
   doNothingFaults,
   HOST_TOOL,
+  isAuthoredInstrument,
+  isKnownInstrument,
   JUDGE,
   readChecker,
   unadmitted,
@@ -484,8 +486,10 @@ const OK_CHECK: Brief["truthChecks"][number] = {
 };
 const IDS = [1, 2, 3] as const;
 const idOf = (task: Task) => Number(asRecord(task.publicInput)?.id);
-const fileText = (files: readonly AnswerFile[] | undefined) =>
-  files?.[0] === undefined ? null : Buffer.from(files[0].base64, "base64").toString();
+const fileText = (files: readonly AnswerFile[] | undefined) => {
+  const hit = files?.find((f) => f.path === "table.csv");
+  return hit === undefined ? null : Buffer.from(hit.base64, "base64").toString();
+};
 
 describe("what the probes find each input does (probeReading)", () => {
   const TABLE = "x\n1\n";
@@ -1150,5 +1154,110 @@ describe("seeded property invariants", () => {
         expect(out.rejected).toEqual([]);
       }
     }
+  });
+
+  it("catches positional, suffix, basename-map, and multi-file duplicate lookups without false-faulting strict or extension-sweeping checks", async () => {
+    const file: AnswerFile = { path: "recipe.json", base64: btoa('{"ok":true}'), text: '{"ok":true}' };
+    const csv: AnswerFile = { path: "summary.csv", base64: btoa("k,v\n1,2\n"), text: "k,v\n1,2\n" };
+    const base = {
+      brief: {
+        correctnessContract: "check-program/v1" as const,
+        objective: { quantity: "score", direction: "higher" as const },
+        truthChecks: [OK_CHECK],
+      },
+      contract: { conventions: "", rules: [], scope: "" },
+      tasks: [
+        { taskId: "ex-1", family: "f", publicInput: { id: 1 }, hidden: { k: 1 } },
+        { taskId: "ex-2", family: "f", publicInput: { id: 2 }, hidden: { k: 2 } },
+      ],
+      controls: [
+        { taskId: "ex-1", answer: { id: 1 }, files: [file, csv], refusedBy: null },
+        { taskId: "ex-2", answer: { id: 2 }, files: [file, csv], refusedBy: null },
+        { taskId: "ex-1", answer: { id: 0 }, files: [], refusedBy: "ok" },
+      ],
+      found: () => true,
+      width: 2,
+    };
+    for (const badVerify of [
+      async (task, answer, _s, files) => {
+        const picked = files?.[0];
+        return asRecord(answer)?.id === idOf(task) && picked?.text === '{"ok":true}'
+          ? { kind: "pass", objective: 0.9 }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+      async (task, answer, _s, files) => {
+        const picked = files?.at(-1);
+        return asRecord(answer)?.id === idOf(task) && picked?.text === "k,v\n1,2\n"
+          ? { kind: "pass", objective: 0.9 }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+      async (task, answer, _s, files) => {
+        const picked = files?.find((f) => f.path.endsWith("summary.csv"));
+        return asRecord(answer)?.id === idOf(task) && picked?.text === "k,v\n1,2\n"
+          ? { kind: "pass", objective: 0.9 }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+      async (task, answer, _s, files) => {
+        const byBase = Object.fromEntries((files ?? []).map((f) => [f.path.split("/").at(-1) ?? "", f]));
+        return asRecord(answer)?.id === idOf(task) && byBase["recipe.json"]?.text === '{"ok":true}'
+          ? { kind: "pass", objective: 0.9 }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+    ] satisfies readonly Verifier[]) {
+      const res = await readChecker({ ...base, verify: badVerify });
+      expect(res.faults.some((f) => f.startsWith("[duplicate-file:ex-1]"))).toBe(true);
+    }
+
+    for (const goodVerify of [
+      async (task, answer, _s, files) => {
+        const picked = files?.find((f) => f.path === "recipe.json");
+        return asRecord(answer)?.id === idOf(task) && picked?.text === '{"ok":true}'
+          ? { kind: "pass", objective: 0.9 }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+      async (task, answer, _s, files) => {
+        const ok =
+          asRecord(answer)?.id === idOf(task) &&
+          (files?.length ?? 0) <= 4 &&
+          files?.some((f) => f.path === "recipe.json" && f.text === '{"ok":true}') === true;
+        return ok ? { kind: "pass", objective: 0.9 } : { kind: "fail", blocking: ["ok"] };
+      },
+      async (task, answer, _s, files) => {
+        const ok =
+          asRecord(answer)?.id === idOf(task) &&
+          files?.length === 2 &&
+          files.some((f) => f.path === "recipe.json" && f.text === '{"ok":true}');
+        return ok ? { kind: "pass", objective: 0.9 } : { kind: "fail", blocking: ["ok"] };
+      },
+      async (task, answer, _s, files) => {
+        const allJsonValid = (files ?? [])
+          .filter((f) => f.path.endsWith(".json"))
+          .every((f) => {
+            try {
+              JSON.parse(f.text ?? "");
+              return true;
+            } catch {
+              return false;
+            }
+          });
+        const picked = files?.find((f) => f.path === "recipe.json");
+        return asRecord(answer)?.id === idOf(task) && allJsonValid && picked?.text === '{"ok":true}'
+          ? { kind: "pass", objective: 0.9 }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+    ] satisfies readonly Verifier[]) {
+      const res = await readChecker({ ...base, verify: goodVerify });
+      expect(res.faults.some((f) => f.startsWith("[duplicate-file:"))).toBe(false);
+    }
+
+    expect(isKnownInstrument("pack, draft:evil")).toBe(false);
+    expect(isKnownInstrument("pack, judge")).toBe(false);
+    expect(isAuthoredInstrument("pack, draft:evil")).toBe(true);
+    expect(
+      authoredFaults(
+        [{ id: "c1", instrument: "custom:foo", missing: [], passed: 1, refused: 1, named: 1, caught: 1 }],
+        new Set(),
+      )[0],
+    ).toContain("names unrecognised instrument custom:foo");
   });
 });

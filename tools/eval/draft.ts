@@ -10,12 +10,12 @@ import {
 } from "#src/audit/draft-audit.ts";
 import type { DraftAuditCase, DraftAuditFinding } from "#src/audit/draft-audit.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
-import { DEFECTS_AFTER_FREEZE, unaudited } from "#src/campaign/scheduler.ts";
+import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
+import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { verifierToolsDigest } from "#src/kernel/verify.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -232,15 +232,27 @@ function draftAuditGate(given: {
 function finishDraft(log: string, id: string, last: DraftSeen | undefined): void {
   const after = read(log);
   const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
-  const error = stood ? unaudited(after) : null;
-  if (isRetryableAuditError(error)) throw auditFailure(error);
-  if (!stood || error !== null || last === undefined) return;
-  const currentTools = verifierToolsDigest({ checks: last.checks, tools: join(last.bundle, ".toolchain") });
-  if (last.checker.tools !== currentTools) {
+  const currentInstrument =
+    last === undefined
+      ? undefined
+      : draftInstrumentDigest(last.contract, {
+          checks: last.checks,
+          tools: join(last.bundle, ".toolchain"),
+        });
+  const error = stood ? unaudited(after, currentInstrument) : null;
+  if (
+    stood &&
+    last !== undefined &&
+    (currentInstrument === undefined ||
+      checkerDigest(last.checker) !== currentInstrument ||
+      error === INSTRUMENT_MISMATCH)
+  ) {
     throw new Error(
-      "verifier tools changed after draft audit before freezing; re-audit the revised exam before freezing",
+      "exam instrument (contract, checks, or verifier tools) changed after draft audit before freezing; re-audit the revised exam before freezing",
     );
   }
+  if (isRetryableAuditError(error)) throw auditFailure(error);
+  if (!stood || error !== null || last === undefined) return;
   const unattended = openingOf(after)?.attended !== true;
   keepReading(log, last.checker, last.reading, {
     admitted: new Set(),
@@ -262,11 +274,16 @@ async function recoverStandingDraft(given: {
   const { log, events, prompt, jobs, auditor, reader } = given;
   const standing = draftOf(events);
   const priorSession = events.findLast(({ kind }) => kind === "exam.drafted")?.data.session;
-  if (standing === null || !isRetryableAuditError(unaudited(events)) || !isString(priorSession)) {
+  if (standing === null || !isString(priorSession) || frozenChecker(events) !== null) {
     return null;
   }
+  const preliminary = unaudited(events);
+  if (preliminary !== null && !isRetryableAuditError(preliminary)) return null;
   const { faults, read: seen } = await draftReading(dirname(log), standing, jobs);
   if (faults.length > 0 || seen === undefined) return null;
+  const currentInstrument = checkerDigest(seen.checker);
+  const needed = unaudited(events, currentInstrument);
+  if (!isRetryableAuditError(needed) && needed !== INSTRUMENT_MISMATCH) return null;
   const { faults: auditFaults } = await draftAuditGate({
     session: priorSession,
     prompt,
@@ -274,7 +291,7 @@ async function recoverStandingDraft(given: {
     auditor,
     reader,
   })(seen);
-  const afterError = unaudited(read(log));
+  const afterError = unaudited(read(log), currentInstrument);
   if (isRetryableAuditError(afterError)) throw auditFailure(afterError);
   if (afterError !== null && afterError !== DEFECTS_AFTER_FREEZE) {
     const crashed: Examined = { ended: "crashed", puts: 0, held: [], refused: [] };

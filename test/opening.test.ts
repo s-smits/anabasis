@@ -43,6 +43,7 @@ describe("what a campaign runs by", () => {
       prompted: false,
       admits: [],
       promotions: null,
+      attended: false,
     });
   });
 

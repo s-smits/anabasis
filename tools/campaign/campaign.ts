@@ -265,12 +265,10 @@ let here: ReturnType<typeof codeOf> | undefined;
 
 function recordedUnder(given: {
   readonly contract: Contract;
-  readonly checks: string;
-  readonly tools: string;
+  readonly verifierTools: string;
   readonly limits: Limits;
 }) {
-  const { contract, checks, tools, limits } = given;
-  const verifierTools = verifierToolsDigest({ checks, tools });
+  const { contract, verifierTools, limits } = given;
   here ??= codeOf(REPO);
   const { runtime, host } = here;
   const settingOf = (by: Solver): Setting => ({
@@ -338,7 +336,7 @@ export async function openCampaign(args: CampaignArgs) {
   const trees = worktreesOf(REPO);
   const verify = openVerifier({ checks, tools, otherTrees: trees });
   const limits = args.limits ?? LIMITS;
-  const { conditionOf, setting } = recordedUnder({ contract, checks, tools, limits });
+  const { conditionOf, setting } = recordedUnder({ contract, verifierTools: checker.tools, limits });
   const pack = (task: Task): TaskPackage => packageOf(checks, task);
   const packages = (): Map<string, TaskPackage> =>
     new Map(

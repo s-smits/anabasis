@@ -8,6 +8,7 @@ import type { JsonObject } from "../src/meta/json-shape.ts";
 const AT = "2026-11-26T00:00:00.000Z";
 const STARTER = "starter-h";
 const CHECKED: LogEvent = { at: AT, kind: "checker.read", data: { contract: "c", checks: "k", faults: [] } };
+const FROZEN: LogEvent = { at: AT, kind: "contract.frozen", data: { contract: "c", checks: "k" } };
 const PLAN: Plan = {
   patience: 2,
   unprepared: false,
@@ -57,7 +58,7 @@ const compared = (
 
 describe("scheduler decision boundaries", () => {
   it("answers stop at its own index, enforces reserve strictly below, and pins row precedence", () => {
-    const base = [CHECKED, ...manyHeld("t", 8), released("t-0")];
+    const base = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0")];
     const stopIdx = base.length;
     const stopped = nextAction([...base, ev("campaign.word", { word: "stop", why: "halt" })], PLAN);
     expect(stopped).toMatchObject({ move: "end", ending: "operator", answers: [stopIdx] });
@@ -90,12 +91,13 @@ describe("scheduler decision boundaries", () => {
 
     const tasksOverUnfinished = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 2),
       checkpoint("b-1", "h-1"),
       ev("comparison.started", { session: "g-open", old: STARTER, fresh: "h-1", starter: STARTER }),
     ];
     expect(nextAction(tasksOverUnfinished, { ...PLAN, practice: 1 })).toMatchObject({ move: "prepare" });
-    expect(nextAction([CHECKED, ...manyHeld("t", 1)], PLAN)).toMatchObject({ move: "examine" });
+    expect(nextAction([CHECKED, FROZEN, ...manyHeld("t", 1)], PLAN)).toMatchObject({ move: "examine" });
 
     const unfinishedOverStep = [
       ...base,
@@ -137,6 +139,7 @@ describe("scheduler decision boundaries", () => {
 
     const zeroTasksAfterCompare = [
       CHECKED,
+      FROZEN,
       ...held("t-1"),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomBoth() }),
@@ -145,6 +148,7 @@ describe("scheduler decision boundaries", () => {
     expect(nextAction(zeroTasksAfterCompare, PLAN)).toMatchObject({ move: "examine" });
     const equalHeldAndReleased = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 2),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -173,6 +177,24 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(unaudited(draftedLog)).toBeNull();
     expect(unaudited([...draftedLog, ev("referee.draft", { session: "d-2", verdict: "sound" })])).toBeNull();
+    expect(
+      unaudited(
+        [
+          ...draftedLog,
+          ev("referee.draft", { session: "d-2", verdict: "sound", instrumentDigest: "inst-a" }),
+        ],
+        "inst-a",
+      ),
+    ).toBeNull();
+    expect(
+      unaudited(
+        [
+          ...draftedLog,
+          ev("referee.draft", { session: "d-2", verdict: "sound", instrumentDigest: "inst-a" }),
+        ],
+        "inst-b",
+      ),
+    ).toBe("audited exam instrument differs from current staged instrument");
     expect(unaudited([...draftedLog, ev("referee.draft", { session: "d-1", error: "other" })])).toBeNull();
     expect(unaudited([...draftedLog, ev("referee.draft", { session: "d-2", error: "new error" })])).toBe(
       "new error",
@@ -197,7 +219,57 @@ describe("scheduler decision boundaries", () => {
         }),
         ev("exam.drafted", { session: "d-2" }),
       ]),
+    ).toBe("draft audit recorded no verdict");
+    expect(
+      unaudited([
+        ev("referee.draft", {
+          session: "d-2",
+          verdict: "skipped",
+          summary: "draft audit recorded no verdict",
+        }),
+        ev("referee.draft", {
+          session: "d-2",
+          verdict: "sound",
+          instrumentDigest: "inst-a",
+        }),
+        ev("exam.drafted", { session: "d-2" }),
+      ]),
     ).toBeNull();
+    expect(unaudited([], "inst-a", true)).toBe("missing drafted exam session");
+    const replayLog = [
+      ev("referee.draft", { session: "d-1", verdict: "sound", instrumentDigest: "inst-a" }),
+      ev("exam.drafted", { session: "d-2" }),
+    ];
+    expect(unaudited(replayLog, "inst-a", true)).toBeNull();
+    expect(unaudited(replayLog, "inst-b", true)).toBe(
+      "audited exam instrument differs from current staged instrument",
+    );
+    expect(
+      unaudited(
+        [
+          ev("referee.draft", { session: "d-1", verdict: "defects", instrumentDigest: "inst-a" }),
+          ev("exam.drafted", { session: "d-2" }),
+        ],
+        "inst-a",
+        true,
+      ),
+    ).toContain("did not return sound");
+    expect(nextAction([CHECKED, ...manyHeld("t", 8)], PLAN)).toMatchObject({ move: "accept" });
+    expect(nextAction([CHECKED, ...manyHeld("t", 8)], { ...PLAN, attended: true })).toMatchObject({
+      move: "end",
+      ending: "exam",
+    });
+    expect(
+      nextAction(
+        [
+          ev("referee.draft", { session: "d-1", verdict: "sound", instrumentDigest: "inst-a" }),
+          ev("exam.drafted", { session: "d-1" }),
+          CHECKED,
+          ...manyHeld("t", 8),
+        ],
+        { ...PLAN, currentInstrument: "inst-b" },
+      ),
+    ).toMatchObject({ move: "draft" });
     expect([poweredFloor(0.02, 20), poweredFloor(0.02, 12), poweredFloor(0.02, 6)]).toEqual([15, 12, 8]);
     expect(
       nextAction(
@@ -275,6 +347,7 @@ describe("scheduler decision boundaries", () => {
     ).toMatchObject({ move: "end", ending: "exam" });
     const tooWideFamilies = [
       CHECKED,
+      FROZEN,
       ...["a1", "a2", "b1", "b2"].flatMap((version) => [
         ev("task.proposed", { version, family: version[0] ?? "f" }),
         ev("task.gate", { version, gate: 1, outcome: "passed" }),
@@ -284,7 +357,7 @@ describe("scheduler decision boundaries", () => {
   });
 
   it("tracks stalledRounds across reference switches, pre-comparison gates, order, and wantsTasks patience", () => {
-    const base = [CHECKED, ...manyHeld("t", 8), released("t-0")];
+    const base = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0")];
     const earlierRef = [
       ...base,
       checkpoint("b-1", "h-1"),
@@ -332,6 +405,7 @@ describe("scheduler decision boundaries", () => {
 
     const shortWithPatienceSpent = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 3),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -345,50 +419,54 @@ describe("scheduler decision boundaries", () => {
   });
 
   it("sizes tasksToAskFor uniformly up to EXAMINE_BATCH (20) and checks practiceDue bounds", () => {
-    const noTasks = [CHECKED];
+    const noTasks = [CHECKED, FROZEN];
     expect(
       tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 }),
     ).toBe(19);
     expect(
-      tasksToAskFor([CHECKED, ...manyHeld("t", 2), released("t-0")], {
+      tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 2), released("t-0")], {
         ...PLAN,
         wanted: { target: 20, level: 0.02, solves: 2 },
         practice: 6,
       }),
     ).toBe(19);
     expect(
-      tasksToAskFor([CHECKED, ...manyHeld("t", 5)], {
+      tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 5)], {
         ...PLAN,
         wanted: { target: 8, level: 0.1, solves: 2 },
         practice: null,
       }),
     ).toBe(4);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(7);
+    expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(7);
     expect(
-      tasksToAskFor([CHECKED, ...manyHeld("t", 6)], {
+      tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 6)], {
         ...PLAN,
         wanted: { target: 6, level: 0.02, solves: 2 },
         practice: null,
       }),
     ).toBe(6);
     expect(
-      nextAction([CHECKED, ...manyHeld("t", 6)], {
+      nextAction([CHECKED, FROZEN, ...manyHeld("t", 6)], {
         ...PLAN,
         wanted: { target: 6, level: 0.02, solves: 2 },
         practice: null,
       }),
     ).toMatchObject({ code: "tasks", move: "examine" });
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 5)], PLAN)).toBe(5);
+    expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 5)], PLAN)).toBe(5);
     expect(
-      tasksToAskFor([CHECKED, ...manyHeld("t", 12), released("t-0"), released("t-1"), released("t-2")], {
-        ...PLAN,
-        wanted: { target: 20, level: 0.02, solves: 2 },
-        practice: 6,
-      }),
+      tasksToAskFor(
+        [CHECKED, FROZEN, ...manyHeld("t", 12), released("t-0"), released("t-1"), released("t-2")],
+        {
+          ...PLAN,
+          wanted: { target: 20, level: 0.02, solves: 2 },
+          practice: 6,
+        },
+      ),
     ).toBe(9);
-    expect(tasksToAskFor([CHECKED, ...manyHeld("t", 10)], PLAN)).toBe(20);
+    expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 10)], PLAN)).toBe(20);
     const comparedUnpromoted = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -399,6 +477,7 @@ describe("scheduler decision boundaries", () => {
     ).toBe(20);
     const afterPromo = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -424,6 +503,7 @@ describe("scheduler decision boundaries", () => {
     ).toBe(8);
     const underSuppliedPromo = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 12),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -476,6 +556,7 @@ describe("scheduler decision boundaries", () => {
 
     const exactSweepLog = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       released("t-0"),
       ev("task.proposed", { version: "a-edge" }),
@@ -499,6 +580,7 @@ describe("scheduler decision boundaries", () => {
     ).toMatchObject({ move: "compare", fresh: "latest" });
     const oneShortAfterCompare = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 7),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -512,6 +594,7 @@ describe("scheduler decision boundaries", () => {
 
     const interruptedExamAfterPromo = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -524,6 +607,7 @@ describe("scheduler decision boundaries", () => {
 
     const notScoredStarter = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       released("t-0"),
       checkpoint("b-1", "h-1"),
@@ -538,10 +622,11 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(nextAction(notScoredStarter, PLAN)).toMatchObject({ move: "compare", fresh: "starter" });
 
-    expect(practiceDue([CHECKED, ...manyHeld("t", 8)], null, 0.1)).toBeNull();
-    expect(practiceDue([CHECKED, ...manyHeld("t", 4)], 3, 0.1)?.to).toBe(1);
+    expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 8)], null, 0.1)).toBeNull();
+    expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 4)], 3, 0.1)?.to).toBe(1);
     const disputedOpening = [
       CHECKED,
+      FROZEN,
       ...manyHeld("ex", 1),
       released("ex-0"),
       ev("task.state", { version: "ex-0", state: "disputed" }),
@@ -552,6 +637,7 @@ describe("scheduler decision boundaries", () => {
       practiceDue(
         [
           CHECKED,
+          FROZEN,
           ...manyHeld("ex", 1),
           released("ex-0"),
           ev("task.state", { version: "ex-0", state: "disputed" }),
@@ -569,6 +655,7 @@ describe("scheduler decision boundaries", () => {
     });
     const afterPromoTasks = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 12),
       checkpoint("b-1", "h-1"),
       ...compared("g-0", STARTER, "h-1", "step", { level: 0.1 }),
@@ -591,6 +678,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(alreadyOneReleased, 3, 0.1)?.to).toBe(3);
     const poweredFifteen = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 16),
       released("t-0"),
       ...compared("g-1", STARTER, "h-1", "no-step", { level: 0.02, versions: ["t-1"] }),
@@ -600,7 +688,7 @@ describe("scheduler decision boundaries", () => {
   });
 
   it("covers earlier pending promotions, fresh-side noRoom, post-revert build and baseline, not-scored recompare, and practiceDue nonFrontier", () => {
-    const base = [CHECKED, ...manyHeld("t", 8), released("t-0")];
+    const base = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0")];
     const earlierStep = [
       ...base,
       checkpoint("b-1", "h-1"),
@@ -660,6 +748,7 @@ describe("scheduler decision boundaries", () => {
 
     const dupReport = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 12),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "no-step"),
@@ -689,6 +778,7 @@ describe("scheduler decision boundaries", () => {
     ];
     const nonFrontierRelease = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 2),
       checkpoint("b-1", "h-1"),
       ...confirmedH1,
@@ -698,6 +788,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(nonFrontierRelease, 3, 0.1)).toBeNull();
     const postSinceNewRelease = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 2),
       checkpoint("b-1", "h-1"),
       ...confirmedH1,
@@ -707,10 +798,17 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(practiceDue(postSinceNewRelease, 3, 0.1)?.to).toBe(3);
 
-    const postPromoSevenNew = [CHECKED, ...manyHeld("t", 8), checkpoint("b-1", "h-1"), ...confirmedH1];
+    const postPromoSevenNew = [
+      CHECKED,
+      FROZEN,
+      ...manyHeld("t", 8),
+      checkpoint("b-1", "h-1"),
+      ...confirmedH1,
+    ];
     expect(practiceDue(postPromoSevenNew, 3, 0.1)?.to).toBe(1);
     const afterReleaseBaseline = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       ...manyHeld("b", 8),
       released("t-0"),
@@ -721,6 +819,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(afterReleaseBaseline, 3, 0.1)?.to).toBe(2);
     const gatedRightAfterRelease = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       ...manyHeld("b", 8),
       ev("task.proposed", { version: "c-0" }),
@@ -733,6 +832,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(gatedRightAfterRelease, 3, 0.1)?.to).toBe(3);
     const releasedAfterReading = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       ...manyHeld("b", 8),
       released("t-0"),
@@ -744,6 +844,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(releasedAfterReading, 3, 0.1)?.to).toBe(3);
     const revertedToStarterZeroBaseline = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
@@ -753,6 +854,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(revertedToStarterZeroBaseline, 3, 0.1)).toBeNull();
     const revertedAfterWrittenEpoch = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
@@ -771,6 +873,7 @@ describe("scheduler decision boundaries", () => {
     ).toBeNull();
     const releasedInsideRevertedEpoch = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
@@ -782,6 +885,7 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(releasedInsideRevertedEpoch, 3, 0.1)).toBeNull();
     const revertedToConfirmedH1 = [
       CHECKED,
+      FROZEN,
       ...manyHeld("t", 8),
       checkpoint("b-1", "h-1"),
       ...confirmedH1,
@@ -800,7 +904,7 @@ describe("scheduler decision boundaries", () => {
   });
 
   it("ends on the exam after a check-defects reading, over every tail of up to four Examiner sessions", () => {
-    const defectLog = [CHECKED, ...manyHeld("t", 8), released("t-0"), checkpoint("b-1", "h-1")];
+    const defectLog = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0"), checkpoint("b-1", "h-1")];
     const reading = compared("g-1", STARTER, "h-1", "check-defects");
     const endings = ["finished", "killed"] as const;
     const tailsOf = (length: number): (typeof endings)[number][][] =>
@@ -859,7 +963,7 @@ describe("scheduler decision boundaries", () => {
       nextAction(enoughRoomAt002, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 } }),
     ).toMatchObject({ code: "build", move: "build" });
     expect(
-      tasksToAskFor([CHECKED, ...manyHeld("t", 4)], {
+      tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 4)], {
         ...PLAN,
         wanted: { ...PLAN.wanted, target: 20, level: 0.1 },
       }),
@@ -869,6 +973,7 @@ describe("scheduler decision boundaries", () => {
       practiceDue(
         [
           CHECKED,
+          FROZEN,
           ...manyHeld("t", 12),
           ...compared("g-1", STARTER, "h-1", "no-step"),
           released("t-0"),
@@ -882,6 +987,7 @@ describe("scheduler decision boundaries", () => {
       practiceDue(
         [
           CHECKED,
+          FROZEN,
           ...manyHeld("t", 6),
           checkpoint("b-1", "h-1"),
           ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),

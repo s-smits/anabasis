@@ -13,6 +13,8 @@ export interface Plan {
   readonly admits: readonly string[];
   readonly left: { readonly dollars: number; readonly reserve: number } | null;
   readonly promotions: number | null;
+  readonly attended?: boolean;
+  readonly currentInstrument?: string;
 }
 
 type Compared = {

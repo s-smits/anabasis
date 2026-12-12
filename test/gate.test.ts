@@ -19,6 +19,7 @@ import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
+import { checkerDigest } from "../src/kernel/acceptance.ts";
 import { type Condition, conditionId, settingId } from "../src/kernel/condition.ts";
 import { append, type LogEvent } from "../src/kernel/log.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
@@ -578,44 +579,104 @@ describe("the tests a change is near", () => {
   });
 });
 
+interface ProofRunOpts {
+  readonly family: "claude" | "openai-codex";
+  readonly modelOverride?: string;
+  readonly execSeatModel?: string;
+  readonly execSeatEffort?: string;
+  readonly execRefereeEffort?: string;
+  readonly execFindingEffort?: string;
+  readonly execJudgeModel?: string;
+  readonly commit?: string;
+  readonly dirty?: boolean;
+  readonly seeded?: boolean;
+  readonly mixedReviewer?: boolean;
+  readonly confirmed?: number;
+  readonly project?: string;
+  readonly domain?: string;
+  readonly aaFalse?: boolean;
+  readonly noPoweredAA?: boolean;
+  readonly selectionOnly?: boolean;
+  readonly unfrozen?: boolean;
+  readonly missingFrozenTools?: boolean;
+  readonly missingCheckerRead?: boolean;
+  readonly mismatchedCheckerRead?: boolean;
+  readonly mismatchedCheckerTools?: boolean;
+  readonly mismatchedConditionTools?: boolean;
+  readonly mismatchedDraftAudit?: boolean;
+  readonly zeroDraftAudit?: boolean;
+  readonly unknownInstrument?: boolean;
+  readonly emptyCheckerRows?: boolean;
+  readonly checkerFaults?: boolean;
+  readonly missingDraft?: boolean;
+  readonly omittedDeclaredCheck?: boolean;
+  readonly lateFreeze?: boolean;
+  readonly mismatchedConditionContract?: boolean;
+  readonly repromoteA?: "override" | "supported";
+  readonly frozenFaults?: boolean;
+  readonly despiteOverride?: boolean;
+  readonly overturnedRests?: boolean;
+  readonly priorNoStepBeforeStep?: boolean;
+  readonly screenedStepOnly?: boolean;
+  readonly efforts?: readonly [string, string, string, string];
+  readonly reverted?: boolean;
+  readonly unadmittedCheck?: boolean;
+  readonly unadmittedJudge?: boolean;
+}
+
+function appendDraftAndChecker(log: string, opts: ProofRunOpts, model: string, revEffort: string): void {
+  const validDigest = checkerDigest({ contract: "c-hash", checks: "k-hash", tools: "t-hash" });
+  if (opts.missingDraft !== true) {
+    if (opts.zeroDraftAudit !== true) {
+      append(log, "referee.draft", {
+        session: "d-1",
+        verdict: "sound",
+        instrumentDigest: opts.mismatchedDraftAudit === true ? "stale-instrument-digest" : validDigest,
+        model,
+        effort: revEffort,
+      });
+    }
+    append(log, "exam.drafted", {
+      session: "d-1",
+      draft: {
+        checks: opts.omittedDeclaredCheck === true ? [{ id: "c0" }, { id: "c-missing" }] : [{ id: "c0" }],
+      },
+    });
+  }
+  if (opts.unfrozen === true || opts.lateFreeze === true) return;
+  if (opts.missingCheckerRead !== true) {
+    append(log, "checker.read", {
+      contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
+      checks: "k-hash",
+      tools: opts.mismatchedCheckerTools === true ? "other-t" : "t-hash",
+      faults: opts.checkerFaults === true ? ["bad check"] : [],
+      rows:
+        opts.emptyCheckerRows === true
+          ? []
+          : [
+              { id: "c0", instrument: opts.unknownInstrument === true ? "custom:foo" : "pack" },
+              ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
+              ...(opts.unadmittedJudge === true ? [{ id: "j1", instrument: "judge" }] : []),
+            ],
+      admitted: [],
+      admittedJudge: [],
+    });
+  }
+  append(log, "contract.frozen", {
+    contract: "c-hash",
+    checks: "k-hash",
+    ...(opts.missingFrozenTools === true ? {} : { tools: "t-hash" }),
+    ...(opts.frozenFaults === true ? { faults: 1 } : {}),
+  });
+}
+
 describe("dual-family release proof gate", () => {
   const HEAD = "a".repeat(40);
   const OTHER = "b".repeat(40);
   const STARTER = "1".repeat(64);
   const AT = "2026-12-09T00:00:00.000Z";
 
-  function writeProofRun(
-    dir: string,
-    opts: {
-      readonly family: "claude" | "openai-codex";
-      readonly modelOverride?: string;
-      readonly execSeatModel?: string;
-      readonly execJudgeModel?: string;
-      readonly commit?: string;
-      readonly dirty?: boolean;
-      readonly seeded?: boolean;
-      readonly mixedReviewer?: boolean;
-      readonly confirmed?: number;
-      readonly project?: string;
-      readonly domain?: string;
-      readonly aaFalse?: boolean;
-      readonly noPoweredAA?: boolean;
-      readonly selectionOnly?: boolean;
-      readonly unfrozen?: boolean;
-      readonly missingCheckerRead?: boolean;
-      readonly mismatchedCheckerRead?: boolean;
-      readonly mismatchedCheckerTools?: boolean;
-      readonly emptyCheckerRows?: boolean;
-      readonly checkerFaults?: boolean;
-      readonly frozenFaults?: boolean;
-      readonly despiteOverride?: boolean;
-      readonly overturnedRests?: boolean;
-      readonly efforts?: readonly [string, string, string, string];
-      readonly reverted?: boolean;
-      readonly unadmittedCheck?: boolean;
-      readonly unadmittedJudge?: boolean;
-    },
-  ): string {
+  function writeProofRun(dir: string, opts: ProofRunOpts): string {
     mkdirSync(dir, { recursive: true });
     const log = join(dir, "log.jsonl");
     const model =
@@ -633,35 +694,26 @@ describe("dual-family release proof gate", () => {
       },
       solver: { model, effort: eff[3] ?? "medium" },
     });
-    if (opts.execSeatModel !== undefined) {
-      append(log, "build.started", { session: "b-1", model: opts.execSeatModel });
-    }
-    if (opts.unfrozen !== true) {
-      if (opts.missingCheckerRead !== true) {
-        append(log, "checker.read", {
-          contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
-          checks: "k-hash",
-          tools: opts.mismatchedCheckerTools === true ? "other-t" : "t-hash",
-          faults: opts.checkerFaults === true ? ["bad check"] : [],
-          rows:
-            opts.emptyCheckerRows === true
-              ? []
-              : [
-                  { id: "c0", instrument: "pack" },
-                  ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
-                  ...(opts.unadmittedJudge === true ? [{ id: "j1", instrument: "judge" }] : []),
-                ],
-          admitted: [],
-          admittedJudge: [],
-        });
-      }
-      append(log, "contract.frozen", {
-        contract: "c-hash",
-        checks: "k-hash",
-        tools: "t-hash",
-        ...(opts.frozenFaults === true ? { faults: 1 } : {}),
+    appendDraftAndChecker(log, opts, model, eff[2] ?? "medium");
+    if (opts.execSeatModel !== undefined || opts.execSeatEffort !== undefined) {
+      append(log, "build.started", {
+        session: "b-1",
+        model: opts.execSeatModel ?? model,
+        effort: opts.execSeatEffort ?? eff[0] ?? "high",
       });
     }
+    if (opts.execRefereeEffort !== undefined) {
+      append(log, "referee.pair", { session: "g-1a", model, effort: opts.execRefereeEffort });
+    }
+    if (opts.execFindingEffort !== undefined) {
+      append(log, "referee.finding", {
+        solve: "s-1",
+        reader: "r-1",
+        model,
+        effort: opts.execFindingEffort,
+      });
+    }
+    append(log, "referee.finding", { solve: "s-shortcut", ruling: "solver-fail" });
     const poweredAA = { differences: [1000, -1000, 1000, -1000, 1000, -1000] };
     const idMap = new Map<string, string>();
     let latestSetting: string | null = null;
@@ -671,8 +723,10 @@ describe("dual-family release proof gate", () => {
         if (cond !== null && isString(e.data.id)) {
           const nextCond = {
             ...cond,
+            contract: opts.mismatchedConditionContract === true ? "other-c" : "c-hash",
             model,
             effort: eff[3] ?? "medium",
+            verifierTools: opts.mismatchedConditionTools === true ? "stale-t" : "t-hash",
             prices: { [model]: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
           };
           const typed = parseJsonAs<Condition>(nextCond);
@@ -719,6 +773,23 @@ describe("dual-family release proof gate", () => {
         },
       });
       for (const e of promo.events) pushEvent(e);
+      if (opts.priorNoStepBeforeStep === true) {
+        pushEvent({
+          at: AT,
+          kind: "comparison.reported",
+          data: {
+            session: `g-${String(p)}z`,
+            old: prev,
+            fresh: next,
+            starter: STARTER,
+            reading: "no-step",
+            level: 0.02,
+            noise: poweredAA,
+            scored: {},
+            ...promo.terms,
+          },
+        });
+      }
       pushEvent({
         at: AT,
         kind: "comparison.reported",
@@ -728,6 +799,7 @@ describe("dual-family release proof gate", () => {
           fresh: next,
           starter: STARTER,
           reading: "step",
+          ...(opts.screenedStepOnly === true ? { screened: true } : {}),
           level: 0.02,
           noise:
             opts.aaFalse === true
@@ -762,7 +834,10 @@ describe("dual-family release proof gate", () => {
         data: {
           harness: next,
           from: prev,
-          rests: [{ comparison: `g-${String(p)}a` }],
+          rests: [
+            ...(opts.priorNoStepBeforeStep === true ? [{ comparison: `g-${String(p)}z` }] : []),
+            { comparison: `g-${String(p)}a` },
+          ],
           ...(opts.despiteOverride === true ? { despite: "operator override" } : {}),
         },
       });
@@ -809,6 +884,109 @@ describe("dual-family release proof gate", () => {
         },
       });
       prev = next;
+    }
+    if (opts.repromoteA !== undefined) {
+      const digestA = "2".repeat(64);
+      const digestB = "3".repeat(64);
+      pushEvent({
+        at: AT,
+        kind: "harness.promoted",
+        data: { harness: digestB, from: digestA, rests: [], despite: "operator override" },
+      });
+      if (opts.repromoteA === "supported") {
+        const t = "p-re";
+        pushEvent({
+          at: AT,
+          kind: "task.proposed",
+          data: { version: t, taskId: t, task: { taskId: t, family: "f", publicInput: {}, hidden: null } },
+        });
+        pushEvent({ at: AT, kind: "task.gate", data: { version: t, gate: 1, outcome: "passed" } });
+        const stepBack = roundSolves("g-re-a", [digestB, digestA], { [t]: "FF PP" });
+        pushEvent({
+          at: AT,
+          kind: "comparison.started",
+          data: { session: "g-re-a", old: digestB, fresh: digestA, starter: STARTER },
+        });
+        for (const e of stepBack.events) pushEvent(e);
+        pushEvent({
+          at: AT,
+          kind: "comparison.reported",
+          data: {
+            session: "g-re-a",
+            old: digestB,
+            fresh: digestA,
+            starter: STARTER,
+            reading: "step",
+            level: 0.02,
+            noise: poweredAA,
+            scored: {},
+            ...stepBack.terms,
+          },
+        });
+        pushEvent({
+          at: AT,
+          kind: "harness.promoted",
+          data: { harness: digestA, from: digestB, rests: [{ comparison: "g-re-a" }] },
+        });
+      } else {
+        pushEvent({
+          at: AT,
+          kind: "harness.promoted",
+          data: { harness: digestA, from: digestB, rests: [], despite: "operator override" },
+        });
+      }
+      const reTasks = Array.from({ length: 6 }, (_, i) => `c-re-${String(i)}`);
+      for (const version of reTasks) {
+        pushEvent({
+          at: AT,
+          kind: "task.proposed",
+          data: {
+            version,
+            taskId: version,
+            session: "x-re",
+            task: { taskId: version, family: "f", publicInput: {}, hidden: null },
+          },
+        });
+        pushEvent({ at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } });
+      }
+      const reConf = roundSolves(
+        "g-re-s",
+        [digestA, STARTER],
+        Object.fromEntries(reTasks.map((version) => [version, "PP FF"])),
+      );
+      pushEvent({
+        at: AT,
+        kind: "comparison.started",
+        data: { session: "g-re-s", old: digestA, fresh: STARTER, starter: STARTER },
+      });
+      for (const e of reConf.events) pushEvent(e);
+      pushEvent({
+        at: AT,
+        kind: "comparison.reported",
+        data: {
+          session: "g-re-s",
+          old: digestA,
+          fresh: STARTER,
+          starter: STARTER,
+          reading: "no-step",
+          level: 0.02,
+          noise: null,
+          scored: { differences: reTasks.map(() => -600) },
+          ...reConf.terms,
+        },
+      });
+    }
+    if (opts.lateFreeze === true) {
+      append(log, "checker.read", {
+        contract: "c-hash",
+        checks: "k-hash",
+        tools: "t-hash",
+        faults: [],
+        rows: [{ id: "c0", instrument: "pack" }],
+        admitted: [],
+        admittedJudge: [],
+      });
+      append(log, "contract.frozen", { contract: "c-hash", checks: "k-hash", tools: "t-hash" });
     }
     if (opts.reverted === true) pushEvent({ at: AT, kind: "harness.reverted", data: { harness: STARTER } });
     if (opts.seeded === true) writeFileSync(join(dir, SEED_FILE), JSON.stringify({ from: "old", events: 1 }));
@@ -968,6 +1146,55 @@ describe("dual-family release proof gate", () => {
         ["frozen-faults", { family: "claude", frozenFaults: true }, /frozen despite faults/u],
         ["despite", { family: "claude", despiteOverride: true }, /0\/1 confirmed/u],
         ["overturned", { family: "claude", overturnedRests: true }, /0\/1 confirmed/u],
+        ["screened-step", { family: "claude", screenedStepOnly: true }, /0\/1 confirmed/u],
+        [
+          "exec-seat-effort",
+          { family: "claude", execSeatEffort: "medium" },
+          /executed build\.started on .*\/medium, expected policy .*\/high/u,
+        ],
+        [
+          "exec-referee-effort",
+          { family: "claude", execRefereeEffort: "high" },
+          /executed referee\.pair on .*\/high, expected policy .*\/medium/u,
+        ],
+        [
+          "exec-finding-effort",
+          { family: "claude", execFindingEffort: "high" },
+          /executed referee\.finding on .*\/high, expected policy .*\/medium/u,
+        ],
+        [
+          "missing-frozen-tools",
+          { family: "claude", missingFrozenTools: true },
+          /lacks verifier tools identity/u,
+        ],
+        [
+          "mismatch-cond-tools",
+          { family: "claude", mismatchedConditionTools: true },
+          /condition verifierTools differs/u,
+        ],
+        [
+          "unknown-instrument",
+          { family: "claude", unknownInstrument: true },
+          /missing fault-free checker\.read/u,
+        ],
+        ["missing-draft", { family: "claude", missingDraft: true }, /missing drafted exam session/u],
+        [
+          "mismatch-cond-contract",
+          { family: "claude", mismatchedConditionContract: true },
+          /condition contract differs/u,
+        ],
+        [
+          "omitted-declared-check",
+          { family: "claude", omittedDeclaredCheck: true },
+          /omitted declared row\(s\): c-missing/u,
+        ],
+        ["late-freeze", { family: "claude", lateFreeze: true }, /preceded contract\.frozen/u],
+        [
+          "mismatched-draft-audit",
+          { family: "claude", mismatchedDraftAudit: true },
+          /audited exam instrument differs/u,
+        ],
+        ["zero-draft-audit", { family: "claude", zeroDraftAudit: true }, /no independent audit/u],
         [
           "wrong-effort",
           { family: "claude", efforts: ["xhigh", "xhigh", "high", "high"] },
@@ -979,6 +1206,47 @@ describe("dual-family release proof gate", () => {
           /seat efforts are huge\/high\/medium\/medium, expected policy high\/high\/medium\/medium/u,
         ],
       ];
+      const priorNoStepOk = writeProofRun(join(root, "prior-no-step-ok"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+        priorNoStepBeforeStep: true,
+      });
+      expect(
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [priorNoStepOk, codexOne], waive: null })
+          .ok,
+      ).toBe(true);
+      const repromoOverride = writeProofRun(join(root, "repromo-override"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+        repromoteA: "override",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v0.16.0",
+          headSha: HEAD,
+          proofs: [repromoOverride, codexTwo],
+          waive: null,
+        }),
+      ).toMatchObject({
+        ok: false,
+        reasons: [expect.stringContaining("claude proof reached 1/2 confirmed promotions")],
+      });
+      const repromoSupported = writeProofRun(join(root, "repromo-supported"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+        repromoteA: "supported",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v0.16.0",
+          headSha: HEAD,
+          proofs: [repromoSupported, codexTwo],
+          waive: null,
+        }).ok,
+      ).toBe(true);
       for (const [name, opts, pattern] of hostile) {
         const bad = writeProofRun(join(root, name), opts);
         const res = checkReleaseProofs({

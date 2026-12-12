@@ -20,6 +20,7 @@ import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { reportLines } from "../tools/campaign/round.ts";
 import { stageExam } from "../tools/campaign/exam.ts";
 import { HOST_TOOLS_FILE } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
@@ -3476,5 +3477,55 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     expect(
       [...climbedAfterRevert.values()].flat().filter((line) => line.includes("promotion 1, harness h-a")),
     ).toHaveLength(2);
+
+    const omittedNoiseEvents: LogEvent[] = [
+      ...repromoEvents.slice(0, -1),
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-repromo",
+          old: "h-a",
+          fresh: "s-0",
+          starter: "s-0",
+          tasks: 2,
+          level: 0.02,
+          frontier: { of: ["v-after-1", "v-after-2"], differences: [-10, -10] },
+          scored: { wins: 0, losses: 2, ties: 0, differences: [-10, -10] },
+          noise: { judging: "omitted", wins: 1, losses: 0, ties: 1, differences: [10, 0] },
+          reading: "no-step",
+          ...repromoSolves.terms,
+        },
+      },
+    ];
+    expect(scoreRows(omittedNoiseEvents).join("\n")).toContain("judging omitted; code-only");
+    expect(
+      pairRows(omittedNoiseEvents)
+        .filter((line) => !line.startsWith("=="))
+        .every((line) => !line.includes("\toutside\t") && !line.includes("\tinside\t")),
+    ).toBe(true);
+
+    const signLines = reportLines(
+      {
+        valid: { old: [0, 0, 7], fresh: [0, 0, 7], informative: { old: 0, fresh: 0 } },
+        objective: null,
+        scored: {
+          wins: 6,
+          losses: 1,
+          ties: 0,
+          p: 0.0625,
+          unsolved: 0,
+          differences: [2, 2, 2, 2, 2, 2, -1],
+          falseRate: 0.02,
+          detectable: 0.9,
+        },
+        frontier: null,
+        noise: null,
+      },
+      "sign",
+    ).join("\n");
+    expect(signLines).toContain("paired sign test");
+    expect(signLines).toContain("p = 0.063");
+    expect(signLines).not.toContain("Wilcoxon");
   });
 });

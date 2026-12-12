@@ -949,9 +949,10 @@ describe("adversarial draft audit", () => {
         verifiedFixed: ["vacuous-pass on t-1, probe #1: fixed"],
         previous: {
           checks: pass2.checks,
-          contract: { ...CONTRACT, conventions: "Old units." },
-          tasks: [TASK],
+          contract: { ...CONTRACT, conventions: `Old units.\n${"x".repeat(25_000)}` },
+          tasks: [TASK, { ...TASK, taskId: "t-removed" }],
           summary: "prior pass found hole",
+          toolsDigest: "old-tools-digest",
         },
         verify: async (task, answer, signal, files) => {
           const rawFiles = asRecord(task.publicInput)?.files;
@@ -968,11 +969,40 @@ describe("adversarial draft audit", () => {
     expect(pass2.sent[0]).not.toContain(bigTail);
     expect(pass2.sent[0]?.length ?? 0).toBeLessThan(8000);
     expect(pass2.sent[1]).toContain("Prior audit summary: prior pass found hole");
-    expect(pass2.sent[1]).toContain("Old units.");
+    expect(pass2.sent[1]).toContain("Changed verifier tools");
     expect(pass2.sent[1]).toContain("Changed example tasks: t-1");
+    expect(pass2.sent[1]).toContain("Removed example tasks: t-removed");
+    expect(pass2.sent[1]).toContain("Old units.");
+    expect(pass2.sent[1]).toContain("... (truncated)");
     expect(pass2.sent[1]).toContain("extra");
     expect(pass2.sent[1]).toContain(bigTail);
     expect(verifiedInputLen).toBe(bigCsv.length);
+
+    const toctou = setup([
+      writeAnswer({ span: -1, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
+      reviewCall({ verdict: "sound", findings: [], summary: "looked fine" }),
+    ]);
+    append(toctou.log, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      findings: [{ kind: "vacuous-pass", task: "t-1", rule: "R1", probe: 1, reason: "prior hole" }],
+      summary: "prior hole",
+      probeRows: [],
+    });
+    const toctouRes = await reviewDraft(
+      toctou.reader,
+      toctou.draftCase({
+        verify: async (task, answer, signal, files) => {
+          writeFileSync(join(toctou.checks, "mutated.txt"), "changed mid-audit\n");
+          return vacuousVerify(task, answer, signal, files);
+        },
+      }),
+    );
+    expect(toctouRes.verdict).toBe("skipped");
+    expect(toctouRes.summary).toContain("changed during draft audit");
+    expect(persistedDraftDefects(read(toctou.log), "d-1").prior).toHaveLength(1);
     expect(
       read(pass2.log).some(
         ({ kind, data }) =>

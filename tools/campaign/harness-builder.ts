@@ -545,6 +545,7 @@ export async function harnessBuilder(
         return decided;
       }
       last = await runMade(decided, turn, log, from, setting);
+      if (decided.move === "draft") campaign = null;
       made += 1;
     }
   });

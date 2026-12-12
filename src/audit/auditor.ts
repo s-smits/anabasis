@@ -530,6 +530,7 @@ export async function runAuditSession(given: {
       return {
         reader: id,
         model: priceKey(reader.model),
+        effort: reader.effort,
         walled: deadline.aborted,
         error,
         ...sumSpent(totals),

@@ -3,7 +3,8 @@ import type { AgentTool } from "../agent/session.ts";
 import { callPrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { type LogEvent, read } from "../kernel/log.ts";
-import { ended, practiceRan } from "../kernel/solves.ts";
+import { effectiveRulings, ended, isExcludedRejection, passed, practiceRan } from "../kernel/solves.ts";
+import { taskStates } from "../kernel/task.ts";
 import { traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
@@ -268,6 +269,7 @@ interface Checkable extends Freezing {
   readonly request: { readonly states: string; readonly log: string; readonly contract: Contract };
   readonly reference: HarnessSnapshot;
   readonly tasks: readonly { readonly task: PublicTask }[];
+  readonly faulty?: ReadonlySet<string>;
 }
 
 function programUsageLine(
@@ -404,9 +406,12 @@ function checkSummary(
   const mentions = namedTaskIds(info.written, bench.tasks);
   const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
-  const exactPractice = ended(practiceRan(events)).filter(
-    ({ under, ending }) => under.harness === harness.digest && ending?.outcome !== "non-result",
-  ).length;
+  const exactSummary = exactPracticeSummary(
+    events,
+    harness.digest,
+    bench.reference.harness.digest,
+    bench.faulty,
+  );
   const guideLines = info.size?.guide ?? 0;
   return [
     "The harness opens.",
@@ -436,8 +441,55 @@ function checkSummary(
       : []),
     ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
     ...leaks,
-    `Digest: ${harness.digest.slice(0, 8)} (${plural(exactPractice, "practice solve")} on these exact bytes).`,
+    `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
   ].join("\n");
+}
+
+export function exactPracticeSummary(
+  events: readonly LogEvent[],
+  digest: string,
+  referenceDigest: string | null = null,
+  faulty?: ReadonlySet<string>,
+): string {
+  const stands = effectiveRulings(events);
+  const states = taskStates(events);
+  const candByTask = new Map<string, number>();
+  const refByTask = new Map<string, number>();
+  let solves = 0;
+  let excluded = 0;
+  for (const solve of ended(practiceRan(events))) {
+    const h = solve.under.harness;
+    if (h !== digest && h !== referenceDigest) continue;
+    if (solve.ending?.outcome === "non-result") continue;
+    if (isExcludedRejection(events, solve, stands) || passed(solve) === null) {
+      if (h === digest) excluded += 1;
+      continue;
+    }
+    if (h === digest) {
+      solves += 1;
+      candByTask.set(solve.under.task, (candByTask.get(solve.under.task) ?? 0) + 1);
+    } else if (h === referenceDigest) {
+      refByTask.set(solve.under.task, (refByTask.get(solve.under.task) ?? 0) + 1);
+    }
+  }
+  const total = solves + excluded;
+  if (total === 0) return "0 practice solves on these exact bytes";
+  const replicated =
+    referenceDigest !== null && referenceDigest !== digest
+      ? [...candByTask.entries()].filter(
+          ([task, count]) =>
+            count >= 2 &&
+            states.get(task) !== "disputed" &&
+            faulty?.has(task) !== true &&
+            (refByTask.get(task) ?? 0) >= 2,
+        ).length
+      : null;
+  const parts = [
+    `${plural(solves, "practice solve")} across ${plural(candByTask.size, "task")}`,
+    ...(replicated === null ? [] : [`${plural(replicated, "replicated pair")} vs reference`]),
+    ...(excluded === 0 ? [] : [`${String(excluded)} excluded`]),
+  ];
+  return `${parts.join(", ")} on these exact bytes`;
 }
 
 const BIN_SMOKE_ERR_RE =

@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import { crashedRun } from "../src/campaign/state.ts";
 import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
 import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
-import { HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
+import { exactPracticeSummary, HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
 import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
@@ -702,15 +702,20 @@ describe.concurrent("a Builder session", () => {
     expect(firstCandPractice).toContain(
       "Paired vs reference: no repeated pairs yet (2 tasks with under 2 solves per arm excluded); reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
     );
+    expect(firstCandPractice).toMatch(
+      /Harness [0-9a-f]{8}: 2 practice solves across 2 tasks, 0 replicated pairs vs reference on these exact bytes\./u,
+    );
     expect(secondCandPractice).toContain("Paired vs reference: ahead.");
     expect(secondCandPractice).toContain("Paired vs reference: behind.");
     expect(secondCandPractice).toContain(
       "Paired vs reference across 2 repeated tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
     );
-    expect(secondCandPractice).toMatch(/Harness [0-9a-f]{8}: 4 practice solves on these exact bytes\./u);
+    expect(secondCandPractice).toMatch(
+      /Harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
+    );
     expect(underRefPractice).toContain("Harness/ as last practised vs reference: ahead.");
     expect(underRefPractice).toMatch(
-      /Last practised harness [0-9a-f]{8}: 4 practice solves on these exact bytes\./u,
+      /Last practised harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
     );
     expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/u);
   });
@@ -3009,5 +3014,29 @@ describe("harness file checks and practice task mentions", () => {
     );
     expect(queuedSolves).toBe(1);
     expect(skippedAfterFinish.of(BUILD_FINISHED)[0]).toMatchObject({ ended: "finished", practiceSolves: 1 });
+
+    const refCond = skippedAfterFinish.condition("v-fault", "ref-h");
+    const candCond = skippedAfterFinish.condition("v-fault", "cand-h");
+    const refId = recordCondition(skippedAfterFinish.request.log, refCond);
+    const candId = recordCondition(skippedAfterFinish.request.log, candCond);
+    const at = "2026-12-12T00:00:00.000Z";
+    const mkSolve = (id: string, cond: string) => [
+      { at, kind: "solve.started" as const, data: { solve: id, condition: cond, task: "t-fault" } },
+      { at, kind: "solve.finished" as const, data: { solve: id, ending: { outcome: "pass" } } },
+    ];
+    const condEvents = read(skippedAfterFinish.request.log).filter(
+      ({ kind, data }) => kind === "condition.recorded" && (data.id === refId || data.id === candId),
+    );
+    const faultyLog = [
+      ...condEvents,
+      ...mkSolve("r-1", refId),
+      ...mkSolve("r-2", refId),
+      ...mkSolve("k-1", candId),
+      ...mkSolve("k-2", candId),
+    ];
+    expect(exactPracticeSummary(faultyLog, "cand-h", "ref-h")).toContain("1 replicated pair vs reference");
+    expect(exactPracticeSummary(faultyLog, "cand-h", "ref-h", new Set(["v-fault"]))).toContain(
+      "0 replicated pairs vs reference",
+    );
   });
 });

@@ -123,8 +123,9 @@ export type Verifier = (
 
 interface VerifySandbox {
   readonly tree: VerifierTree;
-  readonly program: readonly string[];
+  readonly program: readonly (readonly [string, Buffer])[];
   readonly toolMap: Readonly<Record<string, string>>;
+  readonly toolHashes: readonly (readonly [string, string, string])[];
   readonly base: SolveIsolationPolicy | { readonly unsupported: string };
   readonly checkMs: number;
 }
@@ -438,12 +439,15 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   const lookup = toolLookup(tree.tools);
   const resolvedTools = declaredTools(brief).flatMap((name) => {
     const resolved = resolveVerifierTool(tree.tools, name, lookup);
-    return resolved === null ? [] : [[name, resolved.path] as const];
+    return resolved === null ? [] : [[name, resolved.path, resolved.sha256] as const];
   });
   const sandbox: VerifySandbox = {
     tree,
-    program: checkProgramFiles(tree.checks),
-    toolMap: Object.fromEntries(resolvedTools),
+    program: checkProgramFiles(tree.checks).map(
+      (file) => [file, readFileSync(join(tree.checks, file))] as const,
+    ),
+    toolMap: Object.fromEntries(resolvedTools.map(([name, path]) => [name, path])),
+    toolHashes: resolvedTools,
     base: solveIsolationPolicy({
       repoRoot: REPO,
       otherTrees: given.otherTrees ?? [],
@@ -649,6 +653,11 @@ async function runCell(
   const { base } = sandbox;
   if (signal?.aborted === true) return { nonResult: "the verifier was cancelled" };
   if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
+  for (const [name, path, sha] of sandbox.toolHashes) {
+    if (!existsSync(path) || sha256OfFile(realpathSync(path)) !== sha) {
+      return { nonResult: `verifier tool ${name} changed after opening` };
+    }
+  }
   const root = hostScratch("cell-");
   const dirs = {
     root,
@@ -667,14 +676,16 @@ async function runCell(
     const runningDir = join(dirs.temp, ".ana-running");
     mkdirSync(runningDir, { recursive: true });
     const copy = join(dirs.staged, "program");
-    for (const file of sandbox.program) {
+    for (const [file, bytes] of sandbox.program) {
       mkdirSync(dirname(join(copy, file)), { recursive: true });
-      copyFileSync(join(sandbox.tree.checks, file), join(copy, file));
+      writeFileSync(join(copy, file), bytes);
     }
     const evalRoot = join(dirs.staged, "eval");
     const shared = stageSharedFiles(evalRoot, request);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
-    const programFile = sandbox.program.includes(EVALUATOR_PY_FILE) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
+    const programFile = sandbox.program.some(([file]) => file === EVALUATOR_PY_FILE)
+      ? EVALUATOR_PY_FILE
+      : EVALUATOR_FILE;
     const input: CellInput = {
       program: join(copy, programFile),
       sentinel,

@@ -155,8 +155,8 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     ),
     loadwatch: v(
       (a) => import("./load.ts").then((m) => m.loadwatch(a)),
-      "each machine's CPU, load and history (--history; --json streams CPU and GPU)",
-      "bun run runs loadwatch [<seconds>] [--once | -s|--short [-w 1m|5m|15m] | -w 1h|24h|7d | --history [--json] | --json]",
+      "one-shot fleet load for host placement (1m/5m/15m or --json)",
+      "bun run runs loadwatch [--once | -s|--short [-w 1m|5m|15m] | --json]",
     ),
   },
   "handover and simulation": {

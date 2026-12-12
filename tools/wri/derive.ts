@@ -248,8 +248,8 @@ export const READERS: readonly Reader[] = [
   ),
   inProc(
     "calls",
-    "per harness, side and program: calling solves, calls, errors and non-zero exits",
-    ({ events }) => callRows(events),
+    "per harness, side and program: calling solves, calls, errors, non-zero exits, and shipped toolset utilization (ok vs error-only/help-flag-only/unobserved programs, solo/compound errors, hooks, docs, ad-hoc scripting)",
+    ({ log, events }) => callRows(events, join(dirname(log), "states")),
   ),
   inProc(
     "epoch-spend",

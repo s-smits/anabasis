@@ -37,6 +37,7 @@ import { percent, plural, printed } from "#src/meta/text.ts";
 import { validityOf } from "#tools/campaign/close.ts";
 import { count, emitIf, indexOf, items, measured, practiceOf, TEST, text } from "./folds.ts";
 import type { Index, Solve, Trigger } from "./folds.ts";
+import { toolsetCollector } from "./names.ts";
 import {
   epochsOf,
   formatPValue,
@@ -582,12 +583,11 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
   ];
 }
 
-const CALL_NONZERO = /Command exited with code [1-9]\d*\s*$/u;
 const CALL_SIDE_RANK = new Map(
   ["practice", "candidate", "reference", "control", "examiner", "other"].map((s, i) => [s, i]),
 );
 
-export function callRows(events: readonly LogEvent[]): string[] {
+export function callRows(events: readonly LogEvent[], statesDir?: string): string[] {
   const index = indexOf(events);
   const sides = new Map(
     eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
@@ -610,6 +610,8 @@ export function callRows(events: readonly LogEvent[]): string[] {
   const endOf = (s: Solve) =>
     s.outcome === "pass" ? "pass" : ["fail", "flagged"].includes(s.outcome ?? "") ? "fail" : "non-result";
   const solves = new Map(index.solves.map((s) => [s.id, s]));
+  const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
+  const toolset = toolsetCollector(harnesses, statesDir);
   const rows = new Map<string, { solves: Set<string>; calls: number; erred: number; nonzero: number }>();
   let [unattributed, bash] = [0, 0];
   for (const c of index.traces) {
@@ -617,6 +619,8 @@ export function callRows(events: readonly LogEvent[]): string[] {
     const s = solves.get(c.id);
     if (s === undefined) continue;
     const ran = callPrograms(c);
+    const nonzero = NONZERO.test(c.text);
+    toolset?.observe(c, s, ran, nonzero);
     unattributed += ran.unattributed;
     bash += c.tool === "bash" ? 1 : 0;
     for (const prog of new Set(ran.programs)) {
@@ -625,12 +629,11 @@ export function callRows(events: readonly LogEvent[]): string[] {
       r.solves.add(c.id);
       r.calls += 1;
       r.erred += c.isError ? 1 : 0;
-      r.nonzero += CALL_NONZERO.test(c.text) ? 1 : 0;
+      r.nonzero += nonzero ? 1 : 0;
       rows.set(key, r);
     }
   }
   const under = Map.groupBy(index.solves, (s) => `${s.harness}\0${sideOf(s)}`);
-  const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
   const lines = [...rows]
     .toSorted(([a, ra], [b, rb]) => {
       const [h1 = "", s1 = "", p1 = ""] = a.split("\0");
@@ -666,5 +669,6 @@ export function callRows(events: readonly LogEvent[]): string[] {
     "harness\tside\tsolves\tprogram\tcalling\tcalls\terred\tnonzero\tpass/fail/non-result",
     ...(lines.length === 0 ? ["no solve call on record passes the filters"] : lines),
     `${String(unattributed)} shell segments in ${String(bash)} bash calls named no program the text shows (a variable or a quoted word), counted under none`,
+    ...(toolset?.rows(index, sideOf) ?? []),
   ];
 }

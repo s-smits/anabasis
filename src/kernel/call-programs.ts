@@ -52,8 +52,15 @@ const DIGIT_START = /^\d/u;
 const SPACE_CHARS: ReadonlySet<string> = new Set([" ", "\t", "\r", "\f", "\v"]);
 const BREAK_CHARS: ReadonlySet<string> = new Set(["\n", ";", "|", "&", "(", ")", "`"]);
 
+const HELP_FLAGS: ReadonlySet<string> = new Set(["--help", "-h"]);
+const COMMAND_LOOKUP_FLAG = /^-[vV]$/u;
+
 interface CallPrograms {
   readonly programs: readonly string[];
+  readonly helpOnly: readonly string[];
+  readonly interpreted: readonly string[];
+  readonly unshipped: readonly string[];
+  readonly compound: boolean;
   readonly unattributed: number;
 }
 
@@ -137,7 +144,9 @@ function afterPrefixes(words: readonly Word[]): number {
     if (prefix === undefined || !PREFIXES.has(prefix)) return at;
     at += 1;
     while (/^[-]|^\w+=/u.test(words[at]?.text ?? "")) {
-      at += prefix === "timeout" && TIMEOUT_VALUE_FLAGS.has(words[at]?.text ?? "") ? 2 : 1;
+      const flag = words[at]?.text ?? "";
+      if (prefix === "command" && COMMAND_LOOKUP_FLAG.test(flag)) return -1;
+      at += prefix === "timeout" && TIMEOUT_VALUE_FLAGS.has(flag) ? 2 : 1;
     }
     if (prefix === "timeout" && DIGIT_START.test(words[at]?.text ?? "")) at += 1;
   }
@@ -147,47 +156,154 @@ function afterPrefixes(words: readonly Word[]): number {
 const firstTarget = (words: readonly Word[], skip = "") =>
   words.find(({ text }) => !text.startsWith("-") && text !== skip);
 
-function segmentPrograms(all: readonly Word[]): readonly string[] | null {
+interface SegmentResult {
+  readonly programs: readonly string[];
+  readonly helpOnly: readonly string[];
+  readonly interpreted: readonly string[];
+  readonly unshipped: readonly string[];
+  readonly compound: boolean;
+}
+
+const seg = (
+  programs: readonly string[],
+  extra: Partial<Omit<SegmentResult, "programs">> = {},
+): SegmentResult => ({
+  programs,
+  helpOnly: [],
+  interpreted: [],
+  unshipped: [],
+  compound: false,
+  ...extra,
+});
+const EMPTY_SEGMENT = seg([]);
+const isShippedPath = (path: string): boolean => path.includes(".toolchain/") || path.includes("$");
+const isWorkspaceRelative = (path: string): boolean =>
+  (path.startsWith("./") || (!path.startsWith("/") && !path.startsWith("$") && path.includes("/"))) &&
+  !path.includes(".toolchain/");
+
+function hasHelpFlag(words: readonly Word[]): boolean {
+  for (const { text } of words) {
+    if (text === "--") return false;
+    if (HELP_FLAGS.has(text)) return true;
+  }
+  return false;
+}
+
+function interpreterSegment(program: string, rest: readonly Word[]): SegmentResult {
+  let at = 0;
+  while (at < rest.length) {
+    const text = rest[at]?.text;
+    if (text === undefined) break;
+    if (text === "--") {
+      at += 1;
+      break;
+    }
+    if (text === "-m" && rest[at + 1] !== undefined) {
+      const target = named(rest[at + 1], program);
+      const help = hasHelpFlag(rest.slice(at + 2));
+      return seg([target], {
+        helpOnly: help ? [target] : [],
+        interpreted: help ? [] : [program],
+        unshipped: [target],
+      });
+    }
+    if (text === "-c" || text === "-e") return seg([program], { interpreted: [program] });
+    if (!text.startsWith("-") && text !== "run") break;
+    at += 1;
+  }
+  const targetWord = rest[at];
+  if (targetWord === undefined) {
+    const help = hasHelpFlag(rest);
+    return seg([program], { helpOnly: help ? [program] : [], interpreted: help ? [] : [program] });
+  }
+  const target = named(targetWord, program);
+  const help = hasHelpFlag(rest.slice(at + 1));
+  return seg([target], {
+    helpOnly: help ? [target] : [],
+    interpreted: help ? [] : [targetWord.text],
+    unshipped: isShippedPath(targetWord.text) ? [] : [target],
+  });
+}
+
+function segmentPrograms(all: readonly Word[]): SegmentResult | null {
   const words = withoutRedirections(all);
   const at = afterPrefixes(words);
   const first = words[at];
-  if (first === undefined) return [];
+  if (first === undefined) return EMPTY_SEGMENT;
   const validHead = first.quoted
     ? VAR_PATH.test(first.text)
     : PROGRAM_WORD.test(first.text) || VAR_PATH.test(first.text);
   if (!validHead) return null;
   const program = base(first.text);
-  if (NO_PROGRAM.has(program)) return [];
+  if (NO_PROGRAM.has(program)) return EMPTY_SEGMENT;
   if (!NAME.test(program)) return null;
   const rest = words.slice(at + 1);
   if (SHELLS.has(program)) {
     const inline = rest.findIndex(({ text, quoted }) => !quoted && INLINE_FLAG.test(text));
     const body = inline === -1 ? undefined : rest[inline + 1];
-    return body === undefined ? [named(firstTarget(rest), program)] : programsIn(body.text).programs;
+    if (body !== undefined) {
+      const nested = programsIn(body.text);
+      return { ...nested, compound: nested.compound || nested.unattributed > 0 };
+    }
+    const targetWord = firstTarget(rest);
+    const target = named(targetWord, program);
+    const help = hasHelpFlag(rest);
+    return seg([target], {
+      helpOnly: help ? [target] : [],
+      interpreted: help ? [] : [targetWord?.text ?? program],
+      unshipped: targetWord !== undefined && !isShippedPath(targetWord.text) ? [target] : [],
+    });
   }
-  if (INTERPRETER.test(program)) {
-    const module = rest.findIndex(({ text }) => text === "-m");
-    if (module !== -1 && rest[module + 1] !== undefined) return [named(rest[module + 1], program)];
-    if (rest.some(({ text }) => text === "-c" || text === "-e")) return [program];
-    return [named(firstTarget(rest, "run"), program)];
-  }
-  return [program];
+  if (INTERPRETER.test(program)) return interpreterSegment(program, rest);
+  const help = hasHelpFlag(rest);
+  const local = isWorkspaceRelative(first.text);
+  return seg([program], {
+    helpOnly: help ? [program] : [],
+    interpreted: !help && local ? [first.text] : [],
+    unshipped: local ? [program] : [],
+  });
 }
 
 function programsIn(command: string): CallPrograms {
   const programs: string[] = [];
+  const [substantive, helped, direct, unshipped, interpreted] = [
+    new Set<string>(),
+    new Set<string>(),
+    new Set<string>(),
+    new Set<string>(),
+    new Set<string>(),
+  ];
   let unattributed = 0;
   const body = command.includes("<<") ? command.replaceAll(HEREDOC, "$3") : command;
-  for (const segment of segmentsOf(body)) {
+  const segments = segmentsOf(body);
+  let compound = segments.length > 1;
+  for (const segment of segments) {
     const found = segmentPrograms(segment);
     if (found === null) unattributed += 1;
-    else programs.push(...found);
+    else {
+      compound ||= found.compound;
+      programs.push(...found.programs);
+      const helpSet = new Set(found.helpOnly);
+      const unshippedSet = new Set(found.unshipped);
+      for (const prog of found.programs) {
+        (helpSet.has(prog) ? helped : substantive).add(prog);
+        (unshippedSet.has(prog) ? unshipped : direct).add(prog);
+      }
+      for (const prog of found.interpreted) interpreted.add(prog);
+    }
   }
-  return { programs, unattributed };
+  return {
+    programs,
+    helpOnly: [...helped].filter((prog) => !substantive.has(prog)),
+    interpreted: [...interpreted],
+    unshipped: [...unshipped].filter((prog) => !direct.has(prog)),
+    compound,
+    unattributed,
+  };
 }
 
 export function callPrograms(call: { readonly tool: string; readonly args: JsonValue }): CallPrograms {
-  if (call.tool !== "bash") return { programs: [call.tool], unattributed: 0 };
+  if (call.tool !== "bash") return { ...seg([call.tool]), unattributed: 0 };
   const command = asRecord(call.args)?.command;
-  return isString(command) ? programsIn(command) : { programs: [], unattributed: 1 };
+  return isString(command) ? programsIn(command) : { ...EMPTY_SEGMENT, unattributed: 1 };
 }

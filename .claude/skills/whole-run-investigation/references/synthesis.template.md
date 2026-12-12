@@ -43,7 +43,7 @@ Read every `ok` report including `## Checked`. List `omitted`, `missing`, or `in
 2. **Binding constraint & next move:** single highest-leverage blocker to confirmed promotions per $100 with one falsifiable count prediction.
 3. **Merged findings table:** `finding | lanes | standing | campaigns | owner | evidence | outcome` (`patch` | `decision` | `prediction` | `drop`; `patch` requires recounting `Reverses if:` from logs).
 4. **Conflicts resolved:** settle lane disagreements from logs or state the distinguishing observation.
-5. **Build plan:** start with **Protected components (do not oversteer)**, then disjoint file clusters for `patch` rows (`pack/` stays `decision`).
+5. **Build plan:** start with **Protected components (do not oversteer)**, carry forward Lane 5's Built Harness toolset utilisation (`ok/shipped`, `error-only`/`unobserved` tools, practice-vs-held-out retention, hooks, docs) and pre-inspection capability census (`k/m` full + partial + trace-backed missed generalizable automatisms, or `unmeasured`), then disjoint file clusters for `patch` rows (`pack/` stays `decision`).
 6. **Operator decisions & predictions:** items requiring operator authority plus falsifiable predictions tied to each `patch`.
 7. **Operator questions:** `Scorecard:` tally + table `id | status | answer | lanes | evidence` for `Q1`–`Q8`.
 8. **Appendix: log examples:** `finding | lane | problem | log line | potential solution` (at most 3 verified rows per finding; no protected quotes).

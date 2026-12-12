@@ -97,7 +97,11 @@ Marks: `standing`.
 
 Starts from `HARNESS CHANGED (lane 5)`, `BROKEN AT END (lane 5)`, `MEASURED AN EARLIER STATE (lane 5)`, `TOOLS EDITED (lane 5)`, `NEVER CHECKED (lane 5)`, `TOOLS CALLED (lane 5)`, `TOOL CALLS ERRED (lane 5)`, `BUILT HARNESS FOR EXPORT (lane 5)`, `WINS (lane 5)`, `WIN AT A SMALL WALL SHARE (lane 5)`, `ANSWER FROM A PROGRAM (lane 5)`, `NO PRACTICE (lane 5)`, `FINAL BYTES NEVER PRACTISED (lane 5)`, `PRACTICE FAILS (lane 5)`, `PRACTICE CONCENTRATION (lane 5)`, and `PRE-PROMOTION PRACTICE RELEASED (lane 5)`, and is standing.
 
-Inspect harness diffs (`harness-versions.ts --diff <d>`) before reading outcome summaries, judging task reach on the 0–7 scale:
+Read `versions.txt`, `calls.txt`, `portability.txt`, `practice.txt`, `transfer.txt`, `pairs.txt`, `execution.txt`, `rejections.txt`, `names.txt`, and `regressions.txt`.
+
+First—*before* inspecting harness implementation files (`harness-versions.ts --diff <d>`)—build the **pre-inspection capability census** from public domain requirements and sampled passing/failing solver work (`calls.txt`, `pairs.txt`, `execution.txt`, `rejections.txt`, `grab-traces.ts`): enumerate distinct, reusable domain capabilities justified by recurring solver work (defining input/output boundaries and feasibility from available engines, existing patterns, or repeated successful manual methods, and excluding shortcuts relying on hidden values, task identities, or private evaluator behaviour).
+
+Next, inspect harness diffs (`harness-versions.ts --diff <d>`) before reading outcome summaries, judging task reach on the 0–7 scale:
 - 0: one lookup, or a direct transform of the input;
 - 1: a routine method applied once;
 - 2: a few standard steps, one constraint at a time;
@@ -107,7 +111,11 @@ Inspect harness diffs (`harness-versions.ts --diff <d>`) before reading outcome 
 - 6: work a specialist gets wrong on a first pass;
 - 7: the field's edge, where no published method fits whole.
 
-Read `versions.txt`, `calls.txt`, `portability.txt`, `practice.txt`, `transfer.txt`, `names.txt`, and `regressions.txt`. Check whether Builder installed and wrapped real domain OSS engines and reusable workspace tools under `.toolchain/` (rather than campaign-coupled scripts or guide bloat), whether winning solves actually solve tasks *through* `.toolchain/bin` programs, separate wins vs lags (skipping ties) into **protect**, **unblock**, and **prune**, verify export portability and concise `BUILT_AGENTS.md`, confirm the Builder practised final bytes and saw only coarse `bandOf` bands, and flag any seat-prompt contradiction that visibly altered a move. Route to `harness/guide`, `harness/tools`, `harness/tool-tree`, `builder-prompt`, `examiner-prompt`, `host`, or `operator`.
+Check whether Builder installed and wrapped real domain OSS engines and reusable workspace tools under `.toolchain/` (rather than campaign-coupled scripts or guide bloat), and answer both toolset questions from `calls.txt`'s `toolset:` summary plus sampled solver traces (`grab-traces.ts`):
+- **Proper toolset use:** separate observed invocation, successful enclosing-call evidence (`ok`), `error-only` programs, `help-flag-only` probes, `unobserved` programs, practice-vs-held-out retention, `before_submit` nudges (noting 0 nudges never proves an idle hook), confirmed `.toolchain/docs/` reads vs bash references, and whether concise `BUILT_AGENTS.md` steers solvers accurately; always inspect implicated traces before diagnosing a broken CLI from compound-call errors.
+- **Toolset exhaustiveness (census classification):** classify every pre-inspection capability in a compact table (`Capability | Feasibility | Demand (solves & families) | Coverage (full/partial/missing/unresolved) | Consequence | Reverses if`), counting capabilities independently of executable count and counting implemented-but-poorly-used capabilities as built while reporting their utilisation defect separately. Report coverage as `k/m` full (+ partial separately) with explicit assumptions behind `m` (or `unmeasured` when `m` cannot be defended), naming each material missed automatism with observed solve/family counts and falsifier.
+
+Separate wins vs lags (skipping ties) into **protect**, **unblock**, and **prune**, verify export portability, confirm the Builder practised final bytes and saw only coarse `bandOf` bands, and flag any seat-prompt contradiction that visibly altered a move. Route to `harness/guide`, `harness/tools`, `harness/tool-tree`, `builder-prompt`, `examiner-prompt`, `host`, or `operator`.
 
 **6. Evaluation wall, sandbox parity, solver execution and continuity.**
 

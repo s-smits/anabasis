@@ -90,15 +90,9 @@ function readConfig(root: string, customPath: string | null): ReachConfig {
     return relative(root, target).replaceAll("\\", "/");
   };
   const file = customPath === null ? join(root, CONFIG_FILE) : resolve(customPath);
-  if (!existsSync(file) || !statSync(file).isFile()) {
-    if (customPath !== null) throw new Error(`reach config is not a readable file: ${customPath}`);
-    return {
-      roots: FALLBACK_CONFIG.roots.map(rel),
-      exclude: [],
-      suites: FALLBACK_CONFIG.suites.map(rel),
-    };
-  }
-  const parsed = capturedJsonParse(readFileSync(file, "utf8"));
+  const present = existsSync(file) && statSync(file).isFile();
+  if (!present && customPath !== null) throw new Error(`reach config is not a readable file: ${customPath}`);
+  const parsed = present ? capturedJsonParse(readFileSync(file, "utf8")) : FALLBACK_CONFIG;
   if (!Value.Check(REACH_CONFIG, parsed)) throw new Error(`invalid reach config: ${file}`);
   return {
     roots: parsed.roots.map(rel),

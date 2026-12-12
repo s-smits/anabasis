@@ -3,7 +3,7 @@ import { lastReports, referenceOf } from "../kernel/reports.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { asNumber, isNumber, isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, needsRevert, needsStarterCheck, starterIn } from "./climb.ts";
+import { epochsOf, starterAction, starterIn } from "./climb.ts";
 
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
@@ -44,34 +44,42 @@ export function pauseKindsOf(after: string): readonly EventKind[] {
 export const pauseCountOf = (events: readonly LogEvent[], kinds: readonly EventKind[]): number =>
   kinds.reduce((sum, kind) => sum + eventsOf(events, kind).length, 0);
 
-export function unpromotedStep(events: readonly LogEvent[]): boolean {
+export function pendingAfterReport(events: readonly LogEvent[]): string[] {
   const reports = lastReports(events);
   const reference = referenceOf(events);
-  if (reference === null) return false;
   const starter = starterIn(events) ?? reports.map(({ data }) => data.starter).find(isString) ?? null;
-  const since = epochsOf(events).at(-1)?.from ?? 0;
-  return reports.some(
-    ({ index, data }) =>
-      index >= since &&
-      data.old === reference &&
-      isString(data.fresh) &&
-      data.fresh !== reference &&
-      data.fresh !== starter &&
-      data.reading === "step",
-  );
+  const last = epochsOf(events).at(-1);
+  const since = last?.from ?? 0;
+  const pending = [];
+  if (
+    reference !== null &&
+    reports.some(
+      ({ index, data }) =>
+        index >= since &&
+        data.old === reference &&
+        isString(data.fresh) &&
+        data.fresh !== reference &&
+        data.fresh !== starter &&
+        data.reading === "step",
+    )
+  )
+    pending.push("the promotion of a reported step");
+  const action = starterAction(last);
+  if (action === "check") pending.push("a starter comparison that tallies a task under the newest promotion");
+  if (action === "revert") pending.push("the revert of an unconfirmed promotion");
+  return pending;
 }
 
 export function pausePointReached(events: readonly LogEvent[], after: string, base: number): boolean {
   if (pauseCountOf(events, pauseKindsOf(after)) <= base) return false;
-  if (after !== "reported") return true;
-  return !unpromotedStep(events) && !needsStarterCheck(events) && !needsRevert(events);
+  return after !== "reported" || pendingAfterReport(events).length === 0;
 }
 
 export function ablationPause(events: readonly LogEvent[]): string | null {
   const already = events.some(
     ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
   );
-  if (already || unpromotedStep(events) || needsStarterCheck(events) || needsRevert(events)) return null;
+  if (already || pendingAfterReport(events).length > 0) return null;
   const compared = lastReports(events).length;
   const promoted = Math.max(
     0,

@@ -14,6 +14,16 @@ const ARRAY_SPAWNS = new Set([
 ]);
 const TWO_ARG_SPAWNS = new Set(["execFileSync", "execTextSync", "spawnTextSync"]);
 
+const SPAWN_CALLS = new Set([
+  ...ARRAY_SPAWNS,
+  ...TWO_ARG_SPAWNS,
+  "runScript",
+  "runScriptAsync",
+  "capturedExecPath",
+  "child_process",
+]);
+export const SPAWN_HINT_RE = new RegExp(`\\b(?:${[...SPAWN_CALLS].join("|")})\\b`, "u");
+
 function registration(node: ts.CallExpression) {
   if (ts.isCallExpression(node.parent) && node.parent.expression === node) return false;
   let head = node.expression;
@@ -22,13 +32,13 @@ function registration(node: ts.CallExpression) {
 }
 
 const staticStr = (node: ts.Node): string | null =>
-  (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && !node.text.includes("\n")
-    ? node.text
-    : null;
+  ts.isStringLiteralLike(node) && !node.text.includes("\n") ? node.text : null;
+
+const calleeName = (expr: ts.Expression): string | null =>
+  ts.isIdentifier(expr) ? expr.text : ts.isPropertyAccessExpression(expr) ? expr.name.text : null;
 
 function collectJoinArgPaths(node: ts.CallExpression, out: string[]): void {
-  const expr = node.expression;
-  const name = ts.isPropertyAccessExpression(expr) ? expr.name.text : ts.isIdentifier(expr) ? expr.text : "";
+  const name = calleeName(node.expression);
   if (name !== "join" && name !== "resolve") return;
   let parts: string[] = [];
   for (const arg of node.arguments) {
@@ -41,9 +51,6 @@ function collectJoinArgPaths(node: ts.CallExpression, out: string[]): void {
   }
   if (parts.length > 0) out.push(parts.join("/"));
 }
-
-const calleeName = (expr: ts.Expression): string | null =>
-  ts.isIdentifier(expr) ? expr.text : ts.isPropertyAccessExpression(expr) ? expr.name.text : null;
 
 function singleFileChecker(tree: ts.SourceFile): ts.TypeChecker {
   const host: ts.CompilerHost = {
@@ -98,7 +105,46 @@ function enclosingFnSymbol(param: ts.ParameterDeclaration, checker: ts.TypeCheck
   return undefined;
 }
 
-export function spawnPathLiterals(tree: ts.SourceFile, spawnCallRe: RegExp) {
+export function parseLiterals(file: string, source: string) {
+  const tree = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  let spawns = false;
+  const spawnLines = new Set<number>();
+  const [strings, joinedPaths, codeChunks]: [string[], string[], string[]] = [[], [], []];
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    if (ts.isIdentifier(node) && SPAWN_CALLS.has(node.text)) spawns = true;
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
+      codeChunks.push(node.text);
+      if (staticStr(node) !== null) strings.push(node.text);
+    } else if (ts.isCallExpression(node)) {
+      collectJoinArgPaths(node, joinedPaths);
+      const callee = calleeName(node.expression);
+      if (callee !== null && SPAWN_CALLS.has(callee)) {
+        spawnLines.add(tree.getLineAndCharacterOfPosition(node.expression.getStart(tree)).line + 1);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  const spawnLit = spawns ? spawnPathLiterals(tree) : { strings: [], joinedPaths: [] };
+  return {
+    spawns,
+    spawnLines,
+    strings,
+    joinedPaths,
+    spawnStrings: spawnLit.strings,
+    spawnJoined: spawnLit.joinedPaths,
+    codeChunks,
+  };
+}
+
+function spawnPathLiterals(tree: ts.SourceFile) {
   const checker = singleFileChecker(tree);
   const callsByFn = new Map<ts.Symbol, ts.CallExpression[]>();
   const writesBySym = new Map<ts.Symbol, ts.Expression[]>();
@@ -106,7 +152,7 @@ export function spawnPathLiterals(tree: ts.SourceFile, spawnCallRe: RegExp) {
   const index = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const name = calleeName(node.expression);
-      if (name !== null && spawnCallRe.test(name)) spawnExprs.push(...commandArgsOf(node, name));
+      if (name !== null && SPAWN_CALLS.has(name)) spawnExprs.push(...commandArgsOf(node, name));
       if (ts.isIdentifier(node.expression)) {
         const sym = checker.getSymbolAtLocation(node.expression);
         if (sym !== undefined) callsByFn.set(sym, [...(callsByFn.get(sym) ?? []), node]);

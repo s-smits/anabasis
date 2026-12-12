@@ -277,6 +277,13 @@ function setsOf(
   return { frontier, retained: UNMEASURED, families };
 }
 
+const pairScope = ({ id, setting, objective, judge }: ComparisonSpec) => ({
+  comparison: id,
+  setting,
+  objective,
+  judge,
+});
+
 export function coverageOf(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
   const events = asReported(all, fixed.id);
   const { states, held: heldList } = taskSets(events);
@@ -286,14 +293,7 @@ export function coverageOf(all: readonly LogEvent[], fixed: ComparisonSpec, labe
   const open = new Set(
     rejections(events, fixed, labels).flatMap(({ task, ruling }) => (ruling === SOLVER_FAIL ? [] : [task])),
   );
-  const sides = {
-    old: fixed.old,
-    fresh: fixed.fresh,
-    setting: fixed.setting,
-    comparison: fixed.id,
-    objective: fixed.objective,
-    judge: fixed.judge,
-  };
+  const sides = { ...pairScope(fixed), old: fixed.old, fresh: fixed.fresh };
   const first = pairArms(events, live, sides, fixed.solves);
   return {
     short: first.short,
@@ -304,15 +304,15 @@ export function coverageOf(all: readonly LogEvent[], fixed: ComparisonSpec, labe
   };
 }
 
-function mirroredPairs(events: readonly LogEvent[], fixed: ComparisonSpec, tasks: readonly string[]) {
-  const spec = {
-    harness: fixed.old,
-    setting: fixed.setting,
-    comparison: fixed.id,
-    objective: fixed.objective,
-    judge: fixed.judge,
-  };
-  return fixed.solves % 2 === 0 ? splitMirroredAA(events, tasks, spec, fixed.solves / 2).pairs : [];
+function mirroredPairs(events: readonly LogEvent[], fixed: ComparisonSpec, pairs: readonly Paired[]) {
+  if (fixed.solves % 2 !== 0) return [];
+  const spec = { ...pairScope(fixed), harness: fixed.old };
+  return splitMirroredAA(
+    events,
+    pairs.map(({ task }) => task),
+    spec,
+    fixed.solves / 2,
+  ).pairs;
 }
 
 function tieBreakCanDecide(pairs: readonly Paired[], fixed: ComparisonSpec): boolean {
@@ -385,14 +385,7 @@ export function judgingLeft(
     aside.length > 0 ||
     rejections(events, fixed, NO_LABELS).length > 0;
   const candidate = scope === "mirrored" ? [] : keepAll || tieBreakCanDecide(pairs, fixed) ? pairs : [];
-  const asked = [
-    ...candidate,
-    ...mirroredPairs(
-      events,
-      fixed,
-      pairs.map(({ task }) => task),
-    ),
-  ];
+  const asked = [...candidate, ...mirroredPairs(events, fixed, pairs)];
   return asked.flatMap((pair) => missingVotes(fixed.id, pair));
 }
 
@@ -408,14 +401,6 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
   const aside = coverage.aside.filter(scorable);
   const tested = scored(pairs, fixed.test);
   const sets = setsOf(all, fixed, pairs, aside, tested);
-  const againstItself = () =>
-    kept(
-      mirroredPairs(
-        events,
-        fixed,
-        pairs.map(({ task }) => task),
-      ),
-    );
   const mirroredOf = (halves: readonly Paired[]) => {
     const aa = scored(halves, fixed.test);
     const omitted =
@@ -432,7 +417,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
             : ("measured" as const),
     };
   };
-  const mirrored = fixed.solves % 2 === 0 ? mirroredOf(againstItself()) : null;
+  const mirrored = fixed.solves % 2 === 0 ? mirroredOf(kept(mirroredPairs(events, fixed, pairs))) : null;
   const stepped = tested.p <= fixed.level;
   const reading: Reading = pairs.length === 0 ? "not-scored" : stepped ? "step" : "no-step";
   const solves = pairs.length === 0 ? [] : solvesIn(events);

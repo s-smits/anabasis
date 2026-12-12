@@ -1,6 +1,6 @@
 import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { epochsOf, needsRevert, needsStarterCheck } from "#src/campaign/climb.ts";
+import { epochsOf } from "#src/campaign/climb.ts";
 import {
   PAUSE,
   pauseCountOf,
@@ -8,7 +8,7 @@ import {
   pausePointReached,
   pauseSince,
   pauseWaitMs,
-  unpromotedStep,
+  pendingAfterReport,
 } from "#src/campaign/signal.ts";
 import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
@@ -273,12 +273,7 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
   return [
     ...more,
-    ...held(after === "reported" && unpromotedStep(events), "the promotion of a reported step"),
-    ...held(
-      after === "reported" && needsStarterCheck(events),
-      "a starter comparison that tallies a task under the newest promotion",
-    ),
-    ...held(after === "reported" && needsRevert(events), "the revert of an unconfirmed promotion"),
+    ...(after === "reported" ? pendingAfterReport(events) : []),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),

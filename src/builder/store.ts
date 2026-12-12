@@ -272,17 +272,49 @@ interface Checkable extends Freezing {
   readonly faulty?: ReadonlySet<string>;
 }
 
+type PracticeRecord = { readonly solves: string[]; passed: number };
+
+export function practiceRecords(
+  events: readonly LogEvent[],
+  focus?: { readonly digest: string; readonly referenceDigest: string | null },
+): {
+  readonly records: Map<string, Map<string, PracticeRecord>>;
+  readonly excluded: number;
+} {
+  const stands = effectiveRulings(events);
+  const records = new Map<string, Map<string, PracticeRecord>>();
+  let excluded = 0;
+  for (const solve of ended(practiceRan(events))) {
+    const { harness, task } = solve.under;
+    if (focus !== undefined && harness !== focus.digest && harness !== focus.referenceDigest) continue;
+    if (solve.ending?.outcome === "non-result") continue;
+    const pass = passed(solve);
+    if (isExcludedRejection(events, solve, stands) || pass === null) {
+      if (harness === focus?.digest) excluded += 1;
+      continue;
+    }
+    const forTask = records.get(task) ?? new Map<string, PracticeRecord>();
+    records.set(task, forTask);
+    const held = forTask.get(harness) ?? { solves: [], passed: 0 };
+    held.solves.push(solve.id);
+    if (pass) held.passed += 1;
+    forTask.set(harness, held);
+  }
+  return { records, excluded };
+}
+
+const practiceRuns = (events: readonly LogEvent[], reference: string) =>
+  ended(practiceRan(events)).filter(
+    ({ under, ending }) => under.harness !== reference && ending?.outcome !== "non-result",
+  );
+
 function programUsageLine(
   events: readonly LogEvent[],
   states: string,
-  reference: string,
+  ran: ReturnType<typeof practiceRuns>,
   programs: readonly string[],
 ): string[] {
-  if (programs.length === 0) return [];
-  const ran = ended(practiceRan(events)).filter(
-    ({ under, ending }) => under.harness !== reference && ending?.outcome !== "non-result",
-  );
-  if (ran.length === 0) return [];
+  if (programs.length === 0 || ran.length === 0) return [];
   const runs = ran.map(({ id, under }) => {
     const { calls } = traceOf(events, "solve", id);
     return {
@@ -341,15 +373,12 @@ function formatForeign(tree: string | null): string[] {
 function hookLine(
   events: readonly LogEvent[],
   states: string,
-  reference: string,
+  runs: ReturnType<typeof practiceRuns>,
   hook: string | null,
 ): string[] {
   if (hook === null) return [];
-  const ran = ended(practiceRan(events)).filter(
-    ({ under, ending }) =>
-      under.harness !== reference &&
-      ending?.outcome !== "non-result" &&
-      beforeSubmitHook(join(states, under.harness, TOOL_TREE_DIR)) !== null,
+  const ran = runs.filter(
+    ({ under }) => beforeSubmitHook(join(states, under.harness, TOOL_TREE_DIR)) !== null,
   );
   if (ran.length === 0) return ["Hooks: before_submit."];
   const nudged = ran.filter(({ id }) =>
@@ -412,13 +441,15 @@ function checkSummary(
     bench.reference.harness.digest,
     bench.faulty,
   );
+  const runs =
+    hook === null && programs.length === 0 ? [] : practiceRuns(events, bench.reference.harness.digest);
   const guideLines = info.size?.guide ?? 0;
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
-    ...hookLine(events, bench.request.states, bench.reference.harness.digest, hook),
+    ...hookLine(events, bench.request.states, runs, hook),
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
-    ...programUsageLine(events, bench.request.states, bench.reference.harness.digest, programs),
+    ...programUsageLine(events, bench.request.states, runs, programs),
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(guideLines, "line")}${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
@@ -451,42 +482,30 @@ export function exactPracticeSummary(
   referenceDigest: string | null = null,
   faulty?: ReadonlySet<string>,
 ): string {
-  const stands = effectiveRulings(events);
+  const { records, excluded } = practiceRecords(events, { digest, referenceDigest });
   const states = taskStates(events);
-  const candByTask = new Map<string, number>();
-  const refByTask = new Map<string, number>();
+  const compare = referenceDigest !== null && referenceDigest !== digest;
   let solves = 0;
-  let excluded = 0;
-  for (const solve of ended(practiceRan(events))) {
-    const h = solve.under.harness;
-    if (h !== digest && h !== referenceDigest) continue;
-    if (solve.ending?.outcome === "non-result") continue;
-    if (isExcludedRejection(events, solve, stands) || passed(solve) === null) {
-      if (h === digest) excluded += 1;
-      continue;
-    }
-    if (h === digest) {
-      solves += 1;
-      candByTask.set(solve.under.task, (candByTask.get(solve.under.task) ?? 0) + 1);
-    } else if (h === referenceDigest) {
-      refByTask.set(solve.under.task, (refByTask.get(solve.under.task) ?? 0) + 1);
-    }
+  let tasks = 0;
+  let replicated = 0;
+  for (const [task, byHarness] of records) {
+    const candidate = byHarness.get(digest);
+    if (candidate === undefined) continue;
+    tasks += 1;
+    solves += candidate.solves.length;
+    if (
+      compare &&
+      candidate.solves.length >= 2 &&
+      states.get(task) !== "disputed" &&
+      faulty?.has(task) !== true &&
+      (byHarness.get(referenceDigest)?.solves.length ?? 0) >= 2
+    )
+      replicated += 1;
   }
-  const total = solves + excluded;
-  if (total === 0) return "0 practice solves on these exact bytes";
-  const replicated =
-    referenceDigest !== null && referenceDigest !== digest
-      ? [...candByTask.entries()].filter(
-          ([task, count]) =>
-            count >= 2 &&
-            states.get(task) !== "disputed" &&
-            faulty?.has(task) !== true &&
-            (refByTask.get(task) ?? 0) >= 2,
-        ).length
-      : null;
+  if (solves + excluded === 0) return "0 practice solves on these exact bytes";
   const parts = [
-    `${plural(solves, "practice solve")} across ${plural(candByTask.size, "task")}`,
-    ...(replicated === null ? [] : [`${plural(replicated, "replicated pair")} vs reference`]),
+    `${plural(solves, "practice solve")} across ${plural(tasks, "task")}`,
+    ...(compare ? [`${plural(replicated, "replicated pair")} vs reference`] : []),
     ...(excluded === 0 ? [] : [`${String(excluded)} excluded`]),
   ];
   return `${parts.join(", ")} on these exact bytes`;

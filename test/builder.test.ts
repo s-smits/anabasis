@@ -10,8 +10,8 @@ import { Type } from "typebox";
 import { crashedRun } from "../src/campaign/state.ts";
 import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
 import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
-import { exactPracticeSummary, HOME_TOOL_TREE, snapshot } from "../src/builder/store.ts";
-import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft, recordsOf } from "../src/builder/tools.ts";
+import { exactPracticeSummary, HOME_TOOL_TREE, practiceRecords, snapshot } from "../src/builder/store.ts";
+import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -515,8 +515,8 @@ describe.concurrent("a Builder session", () => {
       "finish",
     ]);
     expect(
-      recordsOf(s.events())
-        .get("v1")
+      practiceRecords(s.events())
+        .records.get("v1")
         ?.get(built.harness ?? ""),
     ).toEqual({ solves: ["s-3"], passed: 0 });
   });
@@ -836,9 +836,9 @@ describe.concurrent("a Builder session", () => {
       expect(calls[1]?.text).toContain("ending: rejection set aside");
       expect(calls[2]?.text).not.toContain("- s-3,");
       const defect = ruling === "check-defect";
-      expect(recordsOf(s.events()).get("v2")?.get(s.digest) ?? { solves: [], passed: 0 }).toEqual(
-        defect ? { solves: [], passed: 0 } : { solves: ["s-4"], passed: 1 },
-      );
+      expect(
+        practiceRecords(s.events()).records.get("v2")?.get(s.digest) ?? { solves: [], passed: 0 },
+      ).toEqual(defect ? { solves: [], passed: 0 } : { solves: ["s-4"], passed: 1 });
       expect(s.sent.join("\n")).not.toContain(CHECK);
       expect(s.sent.join("\n")).not.toContain(REASON);
       expect(JSON.stringify(calls[3]?.text ?? null).includes("t-2 is no longer a practice task")).toBe(

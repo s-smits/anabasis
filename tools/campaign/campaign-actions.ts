@@ -764,8 +764,8 @@ export function formatCampaignStatus(
   writing: string | undefined,
   now?: string,
 ): string {
-  const sets = taskSets(turn.events);
-  const frontier = poolOf(turn.events).frontier.length;
+  const pool = poolOf(turn.events);
+  const frontier = pool.frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
   const idle = idleOf(turn.events) - 1;
   const starterNotice =
@@ -788,7 +788,7 @@ export function formatCampaignStatus(
         : "Last comparison left too little scoring headroom for the reference; Examiner writes fresh tasks automatically.";
   const missingFiles = deliverableNotice(turn.events);
   return [
-    `Campaign facts: ${plural(sets.held.length, "held-out task")}, ${plural(sets.released.length, "practice task")}.`,
+    `Campaign facts: ${plural(pool.held, "held-out task")}, ${plural(pool.released, "practice task")}.`,
     ...(starterNotice === null ? [] : [starterNotice]),
     ...(thinPool === null ? [] : [thinPool]),
     ...(lowHeadroom === null ? [] : [lowHeadroom]),
@@ -799,7 +799,7 @@ export function formatCampaignStatus(
           `Campaign budget: ${turn.plan.left.dollars.toFixed(2)} dollars left; ${String(turn.plan.left.reserve)} reserved for a solve.`,
         ]),
     tallies.length === 0
-      ? `No comparison has a tally yet.${firstFacts(turn.plan, sets.released.length)}`
+      ? `No comparison has a tally yet.${firstFacts(turn.plan, pool.released)}`
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
     ...examinedLines(turn.events, writing, now),
     ...spentLines(turn),

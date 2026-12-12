@@ -14,15 +14,7 @@ import {
   splitMirroredAA,
 } from "./compare.ts";
 import type { DecidingFactor, Paired } from "./compare.ts";
-import {
-  failWrongPasses,
-  familiesOf,
-  OPENING,
-  proposalsOf,
-  writersOf,
-  wrongPasses,
-  wrongPassesIn,
-} from "./history.ts";
+import { failWrongPasses, familiesOf, OPENING, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { effectiveRulings, passed, ranUnder, rejected } from "./solves.ts";
 import { validityConsistency } from "./size.ts";
@@ -337,8 +329,7 @@ function addReportReading(
   }
 }
 
-export function releasedFamiliesOf(events: readonly LogEvent[]): Set<string> {
-  const families = familiesOf(events);
+export function releasedFamiliesOf(events: readonly LogEvent[], families = familiesOf(events)): Set<string> {
   const released = new Set<string>();
   for (const { event } of eventsOf(events, "task.state")) {
     if (event.data.state !== "released" || !isString(event.data.version)) continue;
@@ -349,16 +340,18 @@ export function releasedFamiliesOf(events: readonly LogEvent[]): Set<string> {
 }
 
 export function poolOf(events: readonly LogEvent[]) {
-  const { records, awaitingReview, held } = taskRecords(events);
+  const { records, awaitingReview, held, released } = taskRecords(events);
   const prior = new Set(beforePromotion(events).held);
   const awaitingReviewSet = new Set(awaitingReview);
   const families = familiesOf(events);
-  const releasedFamilies = releasedFamiliesOf(events);
+  const releasedFamilies = releasedFamiliesOf(events, families);
   const inReleasedFamily = (task: string) => {
     const family = families.get(task);
     return isString(family) && releasedFamilies.has(family);
   };
   return {
+    held: held.length,
+    released: released.length,
     frontier: held.filter(
       (task) => !prior.has(task) && !awaitingReviewSet.has(task) && !inReleasedFamily(task),
     ),
@@ -429,7 +422,7 @@ export function releaseOrder(
   const failedAlreadyReleased = failed.filter((version) => releasedSet.has(version)).length;
   const failedSet = new Set(failed);
   const rest = pool.filter((version) => !failedSet.has(version));
-  const familyByVersion = new Map(proposalsOf(events).map(({ version, family }) => [version, family]));
+  const familyByVersion = familiesOf(events);
   const familyOf = (version: string) => familyByVersion.get(version) ?? version;
   const membersByFamily = Map.groupBy(pool, familyOf);
   const chosen: string[] = [];

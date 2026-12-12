@@ -102,25 +102,22 @@ async function runBaselineGroup(
 ): Promise<void> {
   if (group.length === 0 || Date.now() >= settings.deadline) return;
   const solo = group.length === 1;
-  const allPaths = group.flatMap(([, paths]) => paths);
   const covDir = withCov ? mkdtempSync(join(tmpdir(), "ana-mutate-lcov-")) : null;
   const flags = covDir === null ? [] : ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${covDir}`];
   const t0 = Date.now();
-  let ok = false;
   try {
-    const budget = Math.min(
-      settings.seconds,
-      Math.max(1, Math.ceil((settings.deadline - Date.now()) / 1000)),
-    );
     const { said } = await runBunTest(
       clone,
-      allPaths,
-      budget,
-      solo ? ctx.maxConcurrency : Math.max(ctx.maxConcurrency, 4),
-      { flags, signal: settings.signal, expectedFiles: allPaths.length, grouped: !solo },
+      group,
+      {
+        maxConcurrency: ctx.maxConcurrency,
+        seconds: settings.seconds,
+        deadline: settings.deadline,
+        signal: settings.signal,
+      },
+      flags,
     );
     if (said === false) {
-      ok = true;
       const perSuite = Math.max(1, Math.ceil((Date.now() - t0) / group.length));
       const info = covDir === null ? "" : join(covDir, "lcov.info");
       const parsed = info !== "" && existsSync(info) ? parseLcov(clone, [readFileSync(info, "utf8")]) : null;
@@ -141,15 +138,16 @@ async function runBaselineGroup(
         ctx.baselines.times.set(name, perSuite);
         if (covForSuite !== null) ctx.baselines.lcov.set(name, covForSuite);
       }
-    } else if (solo && group[0] !== undefined) {
+      return;
+    }
+    if (solo && group[0] !== undefined) {
       ctx.baselines.failed.set(group[0][0], said === true ? "failed" : "no verdict");
+      return;
     }
   } finally {
     if (covDir !== null) rmSync(covDir, { recursive: true, force: true });
   }
-  if (!ok && !solo) {
-    for (const entry of group) await runBaselineGroup(ctx, clone, [entry], withCov, settings);
-  }
+  for (const entry of group) await runBaselineGroup(ctx, clone, [entry], withCov, settings);
 }
 
 async function baselineWave(

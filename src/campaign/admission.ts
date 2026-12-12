@@ -10,7 +10,6 @@ import {
 } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
 import { comparisonFloor, sizeLines } from "../kernel/size.ts";
-import { taskSets } from "../kernel/task.ts";
 import { isNumber } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 
@@ -69,11 +68,11 @@ export function billedRate(solves: ReturnType<typeof ended>): number | null {
 }
 
 export function supplyOf(events: readonly LogEvent[]): Supply {
-  const { frontier } = poolOf(events);
+  const { frontier, released } = poolOf(events);
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
   return {
     held: frontier.length,
-    released: taskSets(events).released.length,
+    released,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
     billed: billedRate(ended(countedSolves(events))),

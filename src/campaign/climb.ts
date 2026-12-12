@@ -107,17 +107,19 @@ const makeSlice = (index: number, harness: string, reverted = false) => {
 
 function epochSlices(events: readonly LogEvent[], reports: readonly ComparisonReport[] = []) {
   const reportAt = new Map(reports.map((report) => [report.index, report]));
-  const slices = [makeSlice(0, "starter")];
+  let current = makeSlice(0, "starter");
+  const slices = [current];
   for (const [at, { kind, data }] of events.entries()) {
     if (isReferenceChange(kind) && isString(data.harness)) {
-      slices.push(makeSlice(at, data.harness, kind === "harness.reverted"));
+      current = makeSlice(at, data.harness, kind === "harness.reverted");
+      slices.push(current);
     } else if (kind === "task.gate" && heldAtGate(data.outcome) && isString(data.version)) {
-      slices.at(-1)?.tasks.push(data.version);
+      current.tasks.push(data.version);
     } else if (kind.startsWith("build.") && isString(data.session)) {
-      slices.at(-1)?.sessions.add(data.session);
+      current.sessions.add(data.session);
     } else if (kind === "comparison.reported") {
       const report = reportAt.get(at);
-      if (report !== undefined) slices.at(-1)?.reports.push(report);
+      if (report !== undefined) current.reports.push(report);
     }
   }
   return slices;
@@ -134,25 +136,14 @@ export function starterIn(events: readonly LogEvent[]): string | null {
 export const epochsOf = (events: readonly LogEvent[]): Epoch[] =>
   epochsWithReports(events, lastReports(events)).map(({ epoch }) => epoch);
 
-export function needsStarterCheck(events: readonly LogEvent[]): boolean {
-  const last = epochsOf(events).at(-1);
-  return (
-    last !== undefined &&
-    last.reference !== "starter" &&
-    last.starter_tally === null &&
-    last.confirmed !== true
-  );
+export function starterAction(last: Epoch | undefined): "check" | "revert" | null {
+  if (last === undefined || last.reference === "starter" || last.confirmed === true) return null;
+  if (last.starter_tally === null) return "check";
+  return last.confirmed === false ? "revert" : null;
 }
 
-export function needsRevert(events: readonly LogEvent[]): boolean {
-  const last = epochsOf(events).at(-1);
-  return (
-    last !== undefined &&
-    last.reference !== "starter" &&
-    last.starter_tally !== null &&
-    last.confirmed === false
-  );
-}
+export const needsStarterCheck = (events: readonly LogEvent[]) =>
+  starterAction(epochsOf(events).at(-1)) === "check";
 
 function epochsWithReports(
   events: readonly LogEvent[],

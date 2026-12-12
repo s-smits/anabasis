@@ -10,9 +10,9 @@ import {
   pausePointReached,
   pauseSince,
   pauseWaitMs,
+  pendingAfterReport,
   pendingSignals,
   SIGNAL_KINDS,
-  unpromotedStep,
 } from "../src/campaign/signal.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -118,7 +118,7 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-1", starter: "s" }, 2000),
       event("comparison.reported", { session: "g-1", old: "s", fresh: "h1", reading: "step" }, 300_000),
     ];
-    expect(unpromotedStep(preArmed)).toBe(true);
+    expect(pendingAfterReport(preArmed)).toEqual(["the promotion of a reported step"]);
     expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
 
@@ -139,7 +139,7 @@ describe("an operator's word", () => {
         1_500_000,
       ),
     ];
-    expect(unpromotedStep(confirmed)).toBe(false);
+    expect(pendingAfterReport(confirmed)).toEqual([]);
     expect(pausePointReached(confirmed, "reported", 0)).toBe(true);
     expect(paused(confirmed, 0, START + 1_510_000, minutes)).toBe(true);
     expect(paused(confirmed, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);

@@ -64,18 +64,31 @@ export function parseBunVerdict(
   return fail > 0 && pass + skipped + fail <= ran ? true : null;
 }
 
+type SuiteGroup = readonly (readonly [string, readonly string[]])[];
+interface TestLimits {
+  readonly maxConcurrency: number;
+  readonly seconds: number;
+  readonly deadline: number;
+  readonly signal?: AbortSignal | undefined;
+  readonly times?: ReadonlyMap<string, number>;
+}
+
 export async function runBunTest(
   cwd: string,
-  paths: readonly string[],
-  seconds: number,
-  maxConcurrency: number,
-  opts: {
-    readonly flags?: readonly string[];
-    readonly signal?: AbortSignal | undefined;
-    readonly expectedFiles?: number | undefined;
-    readonly grouped?: boolean | undefined;
-  } = {},
-): Promise<{ readonly said: boolean | null; readonly stderr: string }> {
+  group: SuiteGroup,
+  limits: TestLimits,
+  flags: readonly string[] = [],
+) {
+  const grouped = group.length > 1;
+  const paths = group.flatMap(([, files]) => files);
+  const maxConcurrency = grouped ? Math.max(limits.maxConcurrency, 4) : limits.maxConcurrency;
+  const remaining = Math.max(1, Math.ceil((limits.deadline - Date.now()) / 1000));
+  const estimate = group.reduce((sum, [name]) => sum + (limits.times?.get(name) ?? 0), 0);
+  const seconds = Math.min(
+    limits.seconds,
+    remaining,
+    limits.times === undefined ? Infinity : 30 + Math.ceil(estimate / 100),
+  );
   const runTmp = mkdtempSync(join(tmpdir(), "ana-mutate-tmp-"));
   try {
     const argv = [
@@ -84,17 +97,17 @@ export async function runBunTest(
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
       `--timeout=${String(PER_TEST_WALL_MS)}`,
-      ...(opts.flags ?? []),
+      ...flags,
       ...paths.map(exactPath),
     ];
     const ran = await runCaptured(argv, {
       cwd,
       env: cleanLocalTestEnv(runTmp),
       timeout: seconds * 1000,
-      ...keyIfDefined("signal", opts.signal),
+      ...keyIfDefined("signal", limits.signal),
     });
     return {
-      said: parseBunVerdict(ran.exitCode, ran.stderr, opts.expectedFiles, opts.grouped),
+      said: parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped),
       stderr: ran.stderr,
     };
   } finally {
@@ -102,30 +115,23 @@ export async function runBunTest(
   }
 }
 
-export async function runOrderedSuites(req: {
-  readonly clone: string;
-  readonly ordered: readonly (readonly [string, readonly string[]])[];
-  readonly killed: Record<string, boolean | null>;
-  readonly times: ReadonlyMap<string, number>;
-  readonly maxConcurrency: number;
-  readonly stopAtKill: boolean;
-  readonly seconds: number;
-  readonly deadline: number;
-  readonly signal?: AbortSignal | undefined;
-  readonly soloHead: number;
-  readonly waveSize: number;
-  readonly onVerdict: (suite: string, killed: boolean) => void;
-}): Promise<boolean> {
-  const runSolo = async (entries: readonly (readonly [string, readonly string[]])[]) => {
-    for (const [name, paths] of entries) {
+export async function runOrderedSuites(
+  req: TestLimits & {
+    readonly clone: string;
+    readonly ordered: SuiteGroup;
+    readonly killed: Record<string, boolean | null>;
+    readonly times: ReadonlyMap<string, number>;
+    readonly stopAtKill: boolean;
+    readonly soloHead: number;
+    readonly waveSize: number;
+    readonly onVerdict: (suite: string, killed: boolean) => void;
+  },
+): Promise<boolean> {
+  const runSolo = async (entries: SuiteGroup) => {
+    for (const entry of entries) {
       if (Date.now() >= req.deadline) return "deadline" as const;
-      const remaining = Math.max(1, Math.ceil((req.deadline - Date.now()) / 1000));
-      const budget = Math.min(req.seconds, remaining, 30 + Math.ceil((req.times.get(name) ?? 0) / 100));
-      const { said } = await runBunTest(req.clone, paths, budget, req.maxConcurrency, {
-        signal: req.signal,
-        expectedFiles: paths.length,
-        grouped: false,
-      });
+      const [name] = entry;
+      const { said } = await runBunTest(req.clone, [entry], req);
       if (req.signal?.aborted === true) return "deadline" as const;
       req.killed[name] = said;
       if (said !== null) req.onVerdict(name, said);
@@ -145,15 +151,7 @@ export async function runOrderedSuites(req: {
       if (step !== "next") return step === "deadline";
       continue;
     }
-    const allPaths = chunk.flatMap(([, paths]) => paths);
-    const remaining = Math.max(1, Math.ceil((req.deadline - Date.now()) / 1000));
-    const est = chunk.reduce((sum, [name]) => sum + (req.times.get(name) ?? 0), 0);
-    const budget = Math.min(req.seconds, remaining, 30 + Math.ceil(est / 100));
-    const { said, stderr } = await runBunTest(req.clone, allPaths, budget, Math.max(req.maxConcurrency, 4), {
-      signal: req.signal,
-      expectedFiles: allPaths.length,
-      grouped: true,
-    });
+    const { said, stderr } = await runBunTest(req.clone, chunk, req);
     if (req.signal?.aborted === true) return true;
     if (said === false) {
       for (const [name] of chunk) {

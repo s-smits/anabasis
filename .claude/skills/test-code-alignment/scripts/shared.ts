@@ -6,7 +6,7 @@ import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
-import { spawnPathLiterals } from "./reverse.ts";
+import { parseLiterals, SPAWN_HINT_RE } from "./reverse.ts";
 
 interface Mutant {
   readonly id: string;
@@ -41,24 +41,12 @@ export interface FileCoverage {
   anyHit: boolean;
   allHit: boolean;
 }
-interface ParsedLiterals {
-  readonly spawns: boolean;
-  readonly spawnLines: ReadonlySet<number>;
-  readonly strings: readonly string[];
-  readonly joinedPaths: readonly string[];
-  readonly spawnStrings: readonly string[];
-  readonly spawnJoined: readonly string[];
-  readonly codeChunks: readonly string[];
-}
+type ParsedLiterals = ReturnType<typeof parseLiterals>;
 export interface SpawnerGate {
   readonly host: string;
   readonly lines: ReadonlySet<number>;
 }
 
-const SPAWN_CALL_RE =
-  /^(?:spawn|spawnSync|capturedSpawn|runSync|runCaptured|runTextSync|runTextSyncOrThrow|runTextOrThrow|execFileSync|execTextSync|spawnTextSync|runScript|runScriptAsync|capturedExecPath|child_process)$/u;
-const SPAWN_HINT_RE =
-  /\b(?:spawn|spawnSync|capturedSpawn|runSync|runCaptured|runTextSync|runTextSyncOrThrow|runTextOrThrow|execFileSync|execTextSync|spawnTextSync|runScript|runScriptAsync|capturedExecPath|child_process)\b/u;
 const DA_RE = /^DA:(?<line>\d+),(?<hits>\d+)(?:,|$)/u;
 const FN_COUNT_RE = /^FN(?<kind>[FH]):(?<count>\d+)$/u;
 const SWAPS: Readonly<Record<string, string>> = {
@@ -170,71 +158,6 @@ function timingsOf(tree: string): ReadonlyMap<string, number> {
     }
   }
   return out;
-}
-
-const literalText = (node: ts.Node): string | null =>
-  ts.isStringLiteral(node) ||
-  ts.isNoSubstitutionTemplateLiteral(node) ||
-  ts.isTemplateHead(node) ||
-  ts.isTemplateMiddle(node) ||
-  ts.isTemplateTail(node)
-    ? node.text
-    : null;
-
-const staticString = (node: ts.Node): string | null =>
-  (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && !node.text.includes("\n")
-    ? node.text
-    : null;
-
-function collectJoinPaths(node: ts.CallExpression, out: string[]): void {
-  const expr = node.expression;
-  const name = ts.isPropertyAccessExpression(expr) ? expr.name.text : ts.isIdentifier(expr) ? expr.text : "";
-  if (name !== "join" && name !== "resolve") return;
-  let parts: string[] = [];
-  for (const arg of node.arguments) {
-    const lit = staticString(arg);
-    if (lit !== null) {
-      parts.push(lit);
-    } else if (parts.length > 0) {
-      out.push(parts.join("/"));
-      parts = [];
-    }
-  }
-  if (parts.length > 0) out.push(parts.join("/"));
-}
-
-function parseLiterals(file: string, source: string): ParsedLiterals {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
-  let spawns = false;
-  const spawnLines = new Set<number>();
-  const [strings, joinedPaths, codeChunks]: [string[], string[], string[]] = [[], [], []];
-  const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
-    if (ts.isIdentifier(node) && SPAWN_CALL_RE.test(node.text)) spawns = true;
-    const text = literalText(node);
-    if (text !== null) {
-      codeChunks.push(text);
-      if (staticString(node) !== null) strings.push(text);
-    } else if (ts.isCallExpression(node)) {
-      collectJoinPaths(node, joinedPaths);
-      const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
-      if (ts.isIdentifier(callee) && SPAWN_CALL_RE.test(callee.text)) {
-        spawnLines.add(tree.getLineAndCharacterOfPosition(node.expression.getStart(tree)).line + 1);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(tree);
-  const spawnLit = spawns ? spawnPathLiterals(tree, SPAWN_CALL_RE) : { strings: [], joinedPaths: [] };
-  return {
-    spawns,
-    spawnLines,
-    strings,
-    joinedPaths,
-    spawnStrings: spawnLit.strings,
-    spawnJoined: spawnLit.joinedPaths,
-    codeChunks,
-  };
 }
 
 const hasTail = (list: readonly string[], needle: string) =>

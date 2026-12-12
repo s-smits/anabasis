@@ -1,5 +1,4 @@
 import { PASS_LABELS, RULINGS } from "../../src/audit/agreement.ts";
-import type { Ruling } from "../../src/audit/auditor.ts";
 import { climbReportData, postPromotionOutcome } from "../../src/campaign/climb.ts";
 import {
   CHECK_DEFECT,
@@ -21,7 +20,6 @@ import {
 import { openingOf } from "../../src/campaign/opening.ts";
 import { capStopped } from "../../src/campaign/round.ts";
 import { isQualifyingStep, unaudited } from "../../src/campaign/scheduler.ts";
-import { comparisonsOf } from "../../src/campaign/state.ts";
 import {
   AUTHOR,
   checkerDigest,
@@ -32,9 +30,9 @@ import {
   JUDGE,
   unadmitted,
 } from "../../src/kernel/acceptance.ts";
-import { isSignificant, scoresIn, type StepTest } from "../../src/kernel/compare.ts";
+import { isSignificant, scoresIn } from "../../src/kernel/compare.ts";
 import { codeObjective, type Objective } from "../../src/kernel/contract.ts";
-import { eventsOf, isReferenceChange, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
+import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
 import { type Cap, capHolds, type ComparisonReport, lastReports } from "../../src/kernel/reports.ts";
 import { ranUnder } from "../../src/kernel/solves.ts";
 import { taskStates } from "../../src/kernel/task.ts";
@@ -91,16 +89,15 @@ function releaseBarOf(tag: string): { readonly minConfirmed: number; readonly mi
   return patch === 0 ? { minConfirmed: 2, minDomains: 1 } : { minConfirmed: 1, minDomains: 1 };
 }
 
-const START_EFFORTS: Readonly<Record<string, string>> = {
+const EXECUTION_EFFORTS: Readonly<Record<string, string>> = {
   "build.started": POLICY_EFFORTS[0],
   "draft.started": POLICY_EFFORTS[1],
   "exam.started": POLICY_EFFORTS[1],
+  "referee.draft": POLICY_EFFORTS[2],
+  "referee.finding": POLICY_EFFORTS[2],
+  "referee.pair": POLICY_EFFORTS[2],
+  "condition.recorded": POLICY_EFFORTS[3],
 };
-const REFEREE_AUDIT_KINDS: ReadonlySet<string> = new Set([
-  "referee.draft",
-  "referee.finding",
-  "referee.pair",
-]);
 
 function seatPolicyFault(
   path: string,
@@ -108,10 +105,9 @@ function seatPolicyFault(
   opening: NonNullable<ReturnType<typeof openingOf>>,
 ): { readonly reason: string } | { readonly family: ProofFamily; readonly model: string } {
   const ordered = [opening.seats.builder, opening.seats.examiner, opening.seats.reviewer, opening.solver];
-  if (ordered.some((seat) => seat === null)) {
+  const seats = ordered.filter((seat) => seat !== null);
+  if (seats.length !== ordered.length)
     return { reason: `${path}: missing seat record(s) in campaign.opened` };
-  }
-  const seats = ordered.filter((seat): seat is NonNullable<typeof seat> => seat !== null);
   const providers = [...new Set(seats.map((seat) => seat.model.split("/")[0] ?? ""))];
   if (providers.length !== 1) {
     return { reason: `${path}: mixed model providers (${providers.join(", ")}); each proof runs one family` };
@@ -131,102 +127,75 @@ function seatPolicyFault(
     const seen = seats.map((seat) => seat.effort).join("/");
     return { reason: `${path}: seat efforts are ${seen}, expected policy ${POLICY_EFFORTS.join("/")}` };
   }
-  const policyMismatch = (what: string, m: string | null, e: string | null, want: string) =>
-    m !== expectedModel || e !== want
-      ? {
-          reason: `${path}: executed ${what} on ${m ?? "?"}/${e ?? "?"}, expected policy ${expectedModel}/${want}`,
-        }
-      : null;
   for (const { kind, data } of events) {
-    const expectedStartEffort = START_EFFORTS[kind];
-    if (expectedStartEffort !== undefined) {
-      const bad = policyMismatch(kind, asString(data.model), asString(data.effort), expectedStartEffort);
-      if (bad !== null) return bad;
-    } else if (kind === "condition.recorded") {
-      const cond = asRecord(data.condition);
-      const bad = policyMismatch(
-        "solve condition",
-        asString(cond?.model),
-        asString(cond?.effort),
-        POLICY_EFFORTS[3],
-      );
-      if (bad !== null) return bad;
-    } else if (kind === "comparison.started") {
+    if (kind === "comparison.started") {
       const rev = asString(asRecord(data.judge)?.reviewer);
       if (rev !== null && rev !== expectedModel) {
         return { reason: `${path}: comparison judge ran ${rev}, expected policy ${expectedModel}` };
       }
-    } else if (REFEREE_AUDIT_KINDS.has(kind)) {
-      if (kind === "referee.finding" && !isString(data.reader) && !isString(data.model)) continue;
-      const bad = policyMismatch(kind, asString(data.model), asString(data.effort), POLICY_EFFORTS[2]);
-      if (bad !== null) return bad;
+      continue;
+    }
+    const want = EXECUTION_EFFORTS[kind];
+    if (want === undefined) continue;
+    if (kind === "referee.finding" && !isString(data.reader) && !isString(data.model)) continue;
+    const seat = kind === "condition.recorded" ? asRecord(data.condition) : data;
+    const model = asString(seat?.model);
+    const effort = asString(seat?.effort);
+    if (model !== expectedModel || effort !== want) {
+      const what = kind === "condition.recorded" ? "solve condition" : kind;
+      return {
+        reason: `${path}: executed ${what} on ${model ?? "?"}/${effort ?? "?"}, expected policy ${expectedModel}/${want}`,
+      };
     }
   }
   return { family, model: expectedModel };
 }
 
-type RowSpec = { readonly kind: "judge" } | { readonly kind: "authored"; readonly tools: readonly string[] };
+type RowSpec = typeof JUDGE | readonly string[];
 
-function declaredRows(draft: ReturnType<typeof asRecord>): Map<string, RowSpec> {
+function declaredRows(draft: JsonObject | null): Map<string, RowSpec> {
   const specs = new Map<string, RowSpec>();
   if (draft === null) return specs;
-  if (Array.isArray(draft.checks)) {
-    for (const check of draft.checks) {
-      const rec = asRecord(check);
-      const id = asString(rec?.id);
-      if (id === null || id === "") continue;
-      const tools = Array.isArray(rec?.tools) ? rec.tools.filter(isString) : [];
-      specs.set(id, { kind: "authored", tools });
-    }
+  const tools = (raw: unknown) => (Array.isArray(raw) ? raw.filter(isString) : []);
+  for (const check of Array.isArray(draft.checks) ? draft.checks : []) {
+    const rec = asRecord(check);
+    if (isString(rec?.id) && rec.id !== "") specs.set(rec.id, tools(rec.tools));
   }
   const rawObj = asRecord(draft.objective);
   const obj = rawObj === null ? undefined : parseJsonAs<Objective>(rawObj);
-  if (codeObjective(obj) !== undefined) {
-    const tools = Array.isArray(draft.objectiveTools) ? draft.objectiveTools.filter(isString) : [];
-    specs.set(OBJECTIVE.id, { kind: "authored", tools });
-  }
+  if (codeObjective(obj) !== undefined) specs.set(OBJECTIVE.id, tools(draft.objectiveTools));
   for (const item of Array.isArray(obj?.items) ? obj.items : []) {
-    if (item.kind === "judge") specs.set(item.id, { kind: "judge" });
+    if (item.kind === "judge") specs.set(item.id, JUDGE);
   }
   return specs;
 }
 
 function instrumentMatchesSpec(instrument: string, spec: RowSpec): boolean {
-  if (!isKnownInstrument(instrument)) return false;
-  if (spec.kind === "judge") return instrument === JUDGE;
-  if (spec.tools.length === 0) return instrument === AUTHOR;
-  if (instrument === AUTHOR) return false;
-  const declared = new Set(spec.tools);
-  const seen = new Set<string>();
+  if (spec === JUDGE) return instrument === JUDGE;
+  if (spec.length === 0) return instrument === AUTHOR;
+  const missing = new Set(spec);
   for (const part of instrument.split(", ")) {
-    const name = part.startsWith(DRAFT_TOOL)
-      ? part.slice(DRAFT_TOOL.length)
-      : part.startsWith(HOST_TOOL)
-        ? part.slice(HOST_TOOL.length)
-        : null;
-    if (name === null || !declared.has(name) || seen.has(name)) return false;
-    seen.add(name);
+    const prefix = [DRAFT_TOOL, HOST_TOOL].find((one) => part.startsWith(one));
+    if (prefix === undefined || !missing.delete(part.slice(prefix.length))) return false;
   }
-  return seen.size === declared.size;
+  return missing.size === 0;
 }
 
 function parseCheckerRows(raw: unknown): Map<string, string> | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
-  const parsed = raw.flatMap((row) => {
-    const r = asRecord(row);
-    const [id, instrument] = [asString(r?.id), asString(r?.instrument)];
-    return id !== null && id !== "" && instrument !== null && isKnownInstrument(instrument)
-      ? [[id, instrument] as const]
-      : [];
-  });
-  const map = new Map(parsed);
-  return parsed.length === raw.length && map.size === raw.length ? map : null;
+  const rows = new Map<string, string>();
+  for (const row of raw) {
+    const { id, instrument } = asRecord(row) ?? {};
+    if (!isString(id) || id === "" || !isString(instrument) || !isKnownInstrument(instrument)) return null;
+    rows.set(id, instrument);
+  }
+  return rows.size === raw.length ? rows : null;
 }
 
 function checkerRowFault(
   path: string,
   rowMap: ReadonlyMap<string, string>,
-  draft: ReturnType<typeof asRecord>,
+  draft: JsonObject | null,
 ): string | null {
   const declared = declaredRows(draft);
   if (declared.size === 0) return `${path}: drafted exam declared no checks`;
@@ -245,12 +214,12 @@ function checkerRowFault(
 
 function checkerProofFault(path: string, events: readonly LogEvent[]): string | null {
   const frozenEntry = eventsOf(events, "contract.frozen").at(-1);
-  const frozenEvent = frozenEntry?.event.data;
   const frozen = frozenChecker(events);
-  if (frozen === null || frozenEntry === undefined || frozenEvent === undefined) {
+  if (frozen === null || frozenEntry === undefined) {
     return `${path}: exam checker was never frozen`;
   }
   const frozenAt = frozenEntry.index;
+  const frozenEvent = frozenEntry.event.data;
   if (frozen.tools === undefined) {
     return `${path}: frozen exam checker lacks verifier tools identity`;
   }
@@ -259,22 +228,23 @@ function checkerProofFault(path: string, events: readonly LogEvent[]): string | 
   }
   const allReads = eventsOf(events, "checker.read");
   const readEntry = allReads.findLast(({ index }) => index <= frozenAt);
-  const reading = readEntry?.event.data;
-  const rowMap = parseCheckerRows(reading?.rows);
+  const rowMap = parseCheckerRows(readEntry?.event.data.rows);
   const matchesFrozen = (data: JsonObject) =>
     data.contract === frozen.contract &&
     data.checks === frozen.checks &&
     asString(data.tools) === frozen.tools &&
     Array.isArray(data.faults) &&
     data.faults.length === 0;
-  if (readEntry === undefined || reading === undefined || rowMap === null || !matchesFrozen(reading)) {
+  if (readEntry === undefined || rowMap === null || !matchesFrozen(readEntry.event.data)) {
     return `${path}: missing fault-free checker.read matching the frozen exam checker`;
   }
-  for (const { event } of allReads.filter(({ index }) => index > frozenAt)) {
+  for (const { index, event } of allReads) {
+    if (index <= frozenAt) continue;
+    const { data } = event;
     if (
-      !matchesFrozen(event.data) ||
-      parseCheckerRows(event.data.rows) === null ||
-      !sameJsonValue(reading.rows, event.data.rows)
+      !matchesFrozen(data) ||
+      parseCheckerRows(data.rows) === null ||
+      !sameJsonValue(readEntry.event.data.rows, data.rows)
     ) {
       return `${path}: contradictory checker.read recorded after contract.frozen`;
     }
@@ -324,25 +294,15 @@ function checkerProofFault(path: string, events: readonly LogEvent[]): string | 
   return badInstruments.length > 0 ? `${path}: unadmitted instrument(s): ${badInstruments.join(", ")}` : null;
 }
 
-const sameList = <T>(raw: unknown, expected: readonly T[], guard: (value: unknown) => value is T) =>
-  Array.isArray(raw) &&
-  raw.length === expected.length &&
-  raw.every((value, index) => guard(value) && value === expected[index]);
-const sameNumbers = (raw: unknown, expected: readonly number[]) => sameList(raw, expected, isNumber);
-const sameStrings = (raw: unknown, expected: readonly string[]) => sameList(raw, expected, isString);
-
-interface SettledReplay {
-  readonly events: readonly LogEvent[];
-  readonly labels: ReadonlyMap<string, Ruling>;
-  readonly rawLabels: ReadonlyMap<string, Ruling>;
-  readonly passes: JsonObject;
+function sameList(raw: unknown, expected: readonly (string | number)[]): boolean {
+  return (
+    Array.isArray(raw) &&
+    raw.length === expected.length &&
+    raw.every((value, index) => value === expected[index])
+  );
 }
 
-function settledInput(
-  path: string,
-  events: readonly LogEvent[],
-  report: ComparisonReport,
-): { readonly reason: string } | SettledReplay {
+function settledInput(path: string, events: readonly LogEvent[], report: ComparisonReport) {
   const rawSettled = report.data.settled;
   if (rawSettled === undefined || rawSettled === null || rawSettled === UNSETTLED) {
     return { events, labels: NO_LABELS, rawLabels: NO_LABELS, passes: {} };
@@ -357,7 +317,7 @@ function settledInput(
   const { aside, others } = toLabel(events, report.session);
   const knownRejections = new Set([...aside, ...others]);
   const validPasses = new Set(passesIn(events, report.session));
-  const labelMap = new Map<string, Ruling>();
+  const labelMap = new Map<string, (typeof RULINGS)[number]>();
   for (const [solve, raw] of Object.entries(labelsObj)) {
     const ruling = RULINGS.find((one) => one === raw);
     if (ruling === undefined || !knownRejections.has(solve)) {
@@ -379,8 +339,7 @@ function settledInput(
       return { reason: `${path}: comparison ${report.session} check-defect settlement left task undisputed` };
     }
   }
-  const failed = wrongAsFailed(events, labelMap, passesObj);
-  return { events: failed.events, labels: failed.labels, rawLabels: labelMap, passes: passesObj };
+  return { ...wrongAsFailed(events, labelMap, passesObj), rawLabels: labelMap, passes: passesObj };
 }
 
 function screenProofFault(
@@ -398,11 +357,8 @@ function screenProofFault(
   if (solvesUnder(boundary, fixed).some(({ under }) => !screenSet.has(under.task))) {
     return `${path}: comparison ${report.session} claimed Stage 1 screening despite executed Stage 2 solves`;
   }
-  const firstIdx =
-    eventsOf(boundary, "comparison.reported").find(({ event }) => event.data.session === report.session)
-      ?.index ?? boundary.length - 1;
   const stage1 = compared(
-    boundary.slice(0, firstIdx + 1),
+    boundary.slice(0, report.index + 1),
     { ...fixed, tasks: screenTasks },
     NO_LABELS,
   ).scored;
@@ -425,7 +381,7 @@ function stoppedProofFault(
   report: ComparisonReport,
   effective: ComparisonSpec,
   orig: { readonly events: readonly LogEvent[]; readonly cap: Cap | undefined },
-  settled: SettledReplay,
+  settled: { readonly events: readonly LogEvent[]; readonly labels: typeof NO_LABELS },
 ): string | null {
   const { session, data } = report;
   if (data.reading !== "not-scored" && data.reading !== "check-defects") {
@@ -436,7 +392,6 @@ function stoppedProofFault(
   }
   const origCov = coverageOf(orig.events, effective, NO_LABELS);
   const origJudgingLeft = judgingLeft(orig.events, effective, data.screened === true ? "mirrored" : "all");
-  const origUnfinished = origCov.short.length > 0 || origJudgingLeft.length > 0;
   const origDefects = new Set([
     ...origCov.disputed,
     ...rejections(orig.events, effective, NO_LABELS).flatMap(({ task, ruling }) =>
@@ -450,7 +405,6 @@ function stoppedProofFault(
   const validCause =
     data.reading === "not-scored"
       ? data.capped === true &&
-        origUnfinished &&
         capStopped(orig.events, session, orig.cap, origCov.short.length, origJudgingLeft.length)
       : origDefects.size > allowance;
   const cov = coverageOf(settled.events, effective, settled.labels);
@@ -459,9 +413,9 @@ function stoppedProofFault(
   if (
     !validCause ||
     (data.noise !== null && data.noise !== undefined) ||
-    !sameStrings(data.versions, []) ||
-    !sameStrings(data.short, cov.short) ||
-    !sameStrings(data.aside, expectedAside)
+    !sameList(data.versions, []) ||
+    !sameList(data.short, cov.short) ||
+    !sameList(data.aside, expectedAside)
   ) {
     return `${path}: comparison ${session} recorded an invalid stopped comparison report`;
   }
@@ -486,25 +440,25 @@ function noiseProofFault(
   if (rebuiltNoise.judging === "omitted") {
     return `${path}: comparison ${session} omitted mirrored A/A judging; release proofs require complete A/A controls`;
   }
-  const judgingOk =
-    noise.judging === undefined ? rebuiltNoise.judging === "none" : noise.judging === rebuiltNoise.judging;
+  const { judging = "none" } = noise;
   if (
-    !judgingOk ||
-    !sameNumbers(noise.differences, rebuiltNoise.differences) ||
-    !sameNumbers(scoresIn(noise), rebuiltNoise.differences)
+    judging !== rebuiltNoise.judging ||
+    !sameList(noise.differences, rebuiltNoise.differences) ||
+    !sameList(scoresIn(noise), rebuiltNoise.differences)
   ) {
     return `${path}: comparison ${session} recorded A/A differences that disagree with mirrored reference solves`;
   }
   return null;
 }
 
-interface CurrentReading {
+interface CurrentReading extends Pick<ComparisonSpec, "old" | "fresh" | "level" | "test"> {
+  readonly at: number;
+  readonly reported: number;
   readonly reading: string;
-  readonly starterConfirmed: boolean;
+  readonly screened: boolean;
+  readonly stillStep: boolean;
   readonly versions: readonly string[];
-  readonly differences: readonly number[];
-  readonly level: number;
-  readonly test: StepTest | undefined;
+  readonly margins: readonly number[];
 }
 
 function preregistrationFault(
@@ -512,6 +466,7 @@ function preregistrationFault(
   report: ComparisonReport,
   start: JsonObject,
   fixed: ComparisonSpec,
+  cap: Cap | undefined | null,
 ): string | null {
   if (
     !Array.isArray(start.tasks) ||
@@ -524,17 +479,12 @@ function preregistrationFault(
     fixed.level >= 1 ||
     (start.defects !== undefined &&
       (!isNumber(start.defects) || !Number.isInteger(start.defects) || start.defects < 0)) ||
-    capFrom(start.cap) === null
+    cap === null
   ) {
     return `${path}: comparison ${report.session} preregistered invalid task versions or test terms`;
   }
-  if (
-    report.data.level !== fixed.level ||
-    report.data.old !== fixed.old ||
-    report.data.fresh !== fixed.fresh ||
-    report.data.setting !== fixed.setting ||
-    report.data.solves !== fixed.solves
-  ) {
+  const terms = ["level", "old", "fresh", "setting", "solves"] as const;
+  if (terms.some((key) => report.data[key] !== fixed[key])) {
     return `${path}: comparison ${report.session} report terms disagree with preregistered comparison.started`;
   }
   return null;
@@ -592,20 +542,20 @@ function comparisonProofFault(
         reason: `${path}: comparison ${report.session} ran solves or judging before comparison.started`,
       };
     }
-    const termFault = preregistrationFault(path, report, start, fixed);
-    if (termFault !== null) return { reason: termFault };
-    const screenFault = screenProofFault(path, report, atReport, fixed);
-    if (screenFault !== null) return { reason: screenFault };
+    const cap = capFrom(start.cap);
+    const fault =
+      preregistrationFault(path, report, start, fixed, cap) ??
+      screenProofFault(path, report, atReport, fixed);
+    if (fault !== null) return { reason: fault };
     const effective = { ...fixed, tasks: executedTasks(start, report.data) };
     const settled = settledInput(path, atReport, report);
-    if ("reason" in settled) return settled;
+    if (settled.reason !== undefined) return { reason: settled.reason };
     if (report.data.scored === null) {
-      const cap = capFrom(start.cap);
       const stopFault = stoppedProofFault(
         path,
         report,
         effective,
-        { events: events.slice(0, report.index + 1), cap: cap === null ? undefined : cap },
+        { events: events.slice(0, report.index + 1), cap: cap ?? undefined },
         settled,
       );
       if (stopFault !== null) return { reason: stopFault };
@@ -613,7 +563,7 @@ function comparisonProofFault(
     }
     const rebuilt = compared(settled.events, effective, settled.labels);
     const expectedReading = screenedReading(rebuilt.reading, report.data.screened === true);
-    if (!sameStrings(report.data.versions, rebuilt.versions)) {
+    if (!sameList(report.data.versions, rebuilt.versions)) {
       return {
         reason: `${path}: comparison ${report.session} recorded task versions that disagree with eligible solves`,
       };
@@ -626,8 +576,8 @@ function comparisonProofFault(
     const scoredRec = asRecord(report.data.scored);
     if (
       scoredRec === null ||
-      !sameNumbers(scoredRec.differences, rebuilt.scored.differences) ||
-      (scoredRec.unbilled !== undefined && !sameNumbers(scoredRec.unbilled, rebuilt.scored.differences))
+      !sameList(scoredRec.differences, rebuilt.scored.differences) ||
+      (scoredRec.unbilled !== undefined && !sameList(scoredRec.unbilled, rebuilt.scored.differences))
     ) {
       return {
         reason: `${path}: comparison ${report.session} recorded scored differences that disagree with eligible solves`,
@@ -638,18 +588,17 @@ function comparisonProofFault(
     const nowFailed = wrongAsFailed(events, settled.rawLabels, settled.passes);
     const now = compared(nowFailed.events, effective, nowFailed.labels);
     current.set(report.session, {
-      reading: screenedReading(now.reading, report.data.screened === true),
-      starterConfirmed:
-        now.versions.length > 0 &&
-        isSignificant(
-          now.scored.differences.map((one) => -one),
-          fixed.level,
-          fixed.test,
-        ),
-      versions: now.versions,
-      differences: now.scored.differences,
+      at: startEntry.index,
+      reported: report.index,
+      old: fixed.old,
+      fresh: fixed.fresh,
       level: fixed.level,
       test: fixed.test,
+      reading: expectedReading,
+      screened: report.data.screened === true,
+      stillStep: now.reading === "step",
+      versions: now.versions,
+      margins: now.scored.differences.map((one) => -one),
     });
   }
   return { current };
@@ -688,59 +637,36 @@ function inspectProof(
   const reverts = eventsOf(events, "harness.reverted").length;
   if (reverts > 0) return { reason: `${path}: recorded ${plural(reverts, "revert")}` };
   const { controls, reads } = climbReportData(events);
-  const poweredControls = controls.filter((one) => one.able);
-  if (poweredControls.length === 0) {
+  if (!controls.some((one) => one.able)) {
     return { reason: `${path}: no powered A/A control recorded` };
   }
   const aaSteps = controls.filter((one) => one.step).length;
   if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
-  const comparisonsBySession = new Map(comparisonsOf(events).map((comp) => [comp.id, comp]));
-  const refChanges = events
-    .map(({ kind }, index) => (isReferenceChange(kind) ? index : -1))
-    .filter((index) => index >= 0);
-  const validPromotions = new Set(
-    eventsOf(events, "harness.promoted").flatMap(({ index: promoAt, event: { data } }) => {
-      const [harness, from] = [asString(data.harness), asString(data.from)];
-      if (harness === null || from === null || data.despite !== undefined) return [];
-      const prevRefAt = refChanges.findLast((at) => at < promoAt) ?? -1;
-      const rests = Array.isArray(data.rests) ? data.rests : [];
-      const supported = rests.some((entry) => {
-        const comp = comparisonsBySession.get(asString(asRecord(entry)?.comparison) ?? "");
-        if (comp?.report == null || comp.reported >= promoAt) return false;
-        return (
-          current.get(comp.id)?.reading === "step" &&
-          isQualifyingStep(
-            {
-              at: comp.at,
-              fresh: comp.fresh,
-              old: comp.old,
-              reading: asString(comp.report.reading),
-              screened: comp.report.screened === true,
-            },
-            { after: prevRefAt, before: promoAt, fresh: harness, old: from },
-          )
-        );
-      });
-      return supported ? [promoAt] : [];
-    }),
-  );
+  const validPromotions = new Set<number>();
+  const promotions = eventsOf(events, "harness.promoted");
+  for (const [i, { index, event }] of promotions.entries()) {
+    const { harness, from, rests, despite } = event.data;
+    if (!isString(harness) || !isString(from) || despite !== undefined || !Array.isArray(rests)) continue;
+    const scope = { after: promotions[i - 1]?.index ?? -1, before: index, fresh: harness, old: from };
+    const supported = rests.some((entry) => {
+      const comp = current.get(asString(asRecord(entry)?.comparison) ?? "");
+      if (comp === undefined || !comp.stillStep || comp.reported >= index) return false;
+      return isQualifyingStep(comp, scope);
+    });
+    if (supported) validPromotions.add(index);
+  }
   const confirmed = reads.filter((one) => {
     const cur = current.get(one.session);
-    if (
-      !one.confirmed ||
-      one.after !== "gain" ||
-      !validPromotions.has(one.promotedAt) ||
-      cur?.starterConfirmed !== true
-    ) {
+    if (!one.confirmed || one.after !== "gain" || !validPromotions.has(one.promotedAt) || cur === undefined) {
       return false;
     }
+    const { level, test } = cur;
+    if (cur.versions.length === 0 || !isSignificant(cur.margins, level, test)) return false;
     const postPromo = new Set(
       one.rows.filter((row) => row.cohort === "post-promotion").map((row) => row.task),
     );
-    const curAfter = cur.differences
-      .filter((_, index) => postPromo.has(cur.versions[index] ?? ""))
-      .map((diff) => -diff);
-    return postPromotionOutcome(curAfter, cur.level, cur.test) === "gain";
+    const curAfter = cur.margins.filter((_, index) => postPromo.has(cur.versions[index] ?? ""));
+    return postPromotionOutcome(curAfter, level, test) === "gain";
   }).length;
   return {
     proof: {

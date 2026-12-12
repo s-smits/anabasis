@@ -151,29 +151,49 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
 
 const STEER = { type: "input", whenBusy: "steer", whenIdle: "reject" } as const;
 
-function steerSender(
-  submit: (content: string) => Promise<void>,
-  record: (text: string, refused: boolean) => void,
-) {
-  return async (content: string) => {
-    const [sent] = await Promise.allSettled([submit(content)]);
-    record(content, sent?.status === "rejected");
-  };
-}
-
-const providerSessionId = (spec: AgentSpec): string =>
-  servedByClaude(spec.model.provider) ? spec.id : (spec.cacheSessionId ?? spec.id);
-
-export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
-  if (servedByAntigravity(spec.model.provider)) return runAntigravity(spec);
+function sessionFor(spec: AgentSpec) {
   const home = spec.home ?? hostScratch("claude-cli-agent-");
   const meter = sessionMeter(spec.model);
   const stops = spec.stops.filter((stop) => stop !== undefined);
   const done = new AbortController();
   const shutdown = AbortSignal.any([...stops, done.signal]);
+  const sink =
+    spec.trace === undefined
+      ? undefined
+      : traceSink(spec.trace.log, spec.trace.of, spec.trace.as ?? spec.id, () => spec.turns.length);
+  const models = () => {
+    const catalogue = spec.models(home, shutdown, spec.cwd, spec.id);
+    meter.catalogue(catalogue);
+    return catalogue;
+  };
+  return { home, meter, stops, done, shutdown, sink, models };
+}
+
+export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
+  const session = sessionFor(spec);
+  const { home, meter, stops, done, shutdown, sink } = session;
+  try {
+    if (!servedByAntigravity(spec.model.provider)) return await runDurable(spec, session);
+    return await runAntigravitySeat({
+      seat: spec,
+      workDir: spec.cwd ?? home,
+      shutdown,
+      stops,
+      meter,
+      sink,
+      options: antigravityOptionsOf(session.models()),
+    });
+  } finally {
+    done.abort();
+    if (spec.home === undefined) await releaseRoot(home);
+  }
+}
+
+async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
+  const { meter, stops, done, shutdown, sink } = session;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
-  const frame = sessionHooks(spec, halt.resolve, meter, { shutdown, steer: () => sendSteer });
+  const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
   const compactions = compactionTrace(({ spent, ...event }) => {
     spec.onCompact?.();
     if (spec.trace === undefined) return;
@@ -197,12 +217,10 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
         hooks: [...frame.hooks, hook(CompactionTask, { beforeCompact: frame.before }), compactions.hook],
       }),
     );
-    const models = spec.models(home, shutdown, spec.cwd, spec.id);
-    meter.catalogue(models);
     harness = await Harness.open(
       new MemoryStorage(),
       {
-        models,
+        models: session.models(),
         registry,
         env: () => spec.env,
         settings: {
@@ -232,12 +250,20 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
     const conversation = await harness.root(BACKGROUND_CONTEXT, {
       agent: { model: { provider: spec.model.provider, modelId: spec.model.id }, thinkingLevel: spec.effort },
       init: async (tx, id) => {
-        (await tx.doc(ProviderDoc, id)).sessionId = providerSessionId(spec);
+        (await tx.doc(ProviderDoc, id)).sessionId = servedByClaude(spec.model.provider)
+          ? spec.id
+          : (spec.cacheSessionId ?? spec.id);
       },
     });
-    sendSteer = steerSender(async (content) => {
-      await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);
-    }, frame.steer);
+    sendSteer = async (content) => {
+      try {
+        await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);
+      } catch {
+        sink?.steer(content, true);
+        return;
+      }
+      sink?.steer(content, false);
+    };
     spec.steer?.(sendSteer);
     if (!shutdown.aborted) {
       const input = await conversation.submit({ type: "input", content: spec.opening }, BACKGROUND_CONTEXT);
@@ -261,12 +287,7 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
     frame.flushRetried();
     shutdown.removeEventListener("abort", wakeOnStop);
   }
-  let ledger: Awaited<ReturnType<typeof claudeLedger>>;
-  try {
-    ledger = await claudeLedger(spec.id);
-  } finally {
-    if (spec.home === undefined) await releaseRoot(home);
-  }
+  const ledger = await claudeLedger(spec.id);
   const cut = stops.some((stop) => stop.aborted);
   const last = spec.turns.at(-1);
   return {
@@ -280,47 +301,23 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
   };
 }
 
-async function runAntigravity(spec: AgentSpec): Promise<AgentRun> {
-  const home = spec.home ?? hostScratch("claude-cli-agent-");
-  const meter = sessionMeter(spec.model);
-  const stops = spec.stops.filter((stop) => stop !== undefined);
-  const done = new AbortController();
-  const shutdown = AbortSignal.any([...stops, done.signal]);
-  const models = spec.models(home, shutdown, spec.cwd, spec.id);
-  meter.catalogue(models);
-  const sink =
-    spec.trace === undefined
-      ? undefined
-      : traceSink(spec.trace.log, spec.trace.of, spec.trace.as ?? spec.id, () => spec.turns.length);
-  try {
-    return await runAntigravitySeat({
-      seat: spec,
-      workDir: spec.cwd ?? home,
-      shutdown,
-      stops,
-      meter,
-      sink,
-      options: antigravityOptionsOf(models),
-    });
-  } finally {
-    done.abort();
-    if (spec.home === undefined) await releaseRoot(home);
-  }
+async function fence(context: Context, halt: () => void): Promise<never> {
+  halt();
+  const signal = context.abortSignal;
+  if (signal === undefined) throw new Error("durable supplied no invocation signal");
+  await new Promise<void>((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+  throw new Error("the session round ended");
 }
 
 function sessionHooks(
   spec: AgentSpec,
   halt: () => void,
-  meter: ReturnType<typeof sessionMeter>,
-  control: {
-    readonly shutdown: AbortSignal;
-    readonly steer: () => ((content: string) => Promise<void>) | undefined;
-  },
+  { meter, shutdown, sink }: ReturnType<typeof sessionFor>,
+  steer: () => ((content: string) => Promise<void>) | undefined,
 ) {
-  const sink =
-    spec.trace === undefined
-      ? undefined
-      : traceSink(spec.trace.log, spec.trace.of, spec.trace.as ?? spec.id, () => spec.turns.length);
   const tools = toolHooks(spec, sink);
   const retry = retryPolicy(spec.model.provider);
   const retried: string[] = [];
@@ -336,35 +333,23 @@ function sessionHooks(
     },
   };
   const over = () => spec.over?.() === true || (spec.most !== undefined && spec.turns.length >= spec.most);
-  const fence = async (context: Context): Promise<never> => {
-    halt();
-    const signal = context.abortSignal;
-    if (signal === undefined) throw new Error("durable supplied no invocation signal");
-    await new Promise<void>((resolve) => {
-      if (signal.aborted) resolve();
-      else signal.addEventListener("abort", () => resolve(), { once: true });
-    });
-    throw new Error("the session round ended");
-  };
   const before = async (
     _event: { readonly messages: readonly Message[] },
     _api: HookApi,
     context: Context,
   ): Promise<undefined> => {
     try {
-      if (over()) return await fence(context);
+      if (over()) return await fence(context, halt);
       await spec.before?.();
       return undefined;
     } catch (error) {
       if (context.abortSignal?.aborted === true) throw error;
       frame.fail(error);
-      return await fence(context);
+      return await fence(context, halt);
     }
   };
   return Object.assign(frame, {
-    over,
     before,
-    steer: (text: string, refused: boolean) => sink?.steer(text, refused),
     committed: tools.committed,
     flushRetried: () => {
       if (lastRetried === null || retried.length === 0) return;
@@ -402,24 +387,24 @@ function sessionHooks(
             lastRetried = null;
             retried.length = 0;
             spec.onTurn?.(message);
-            if (message.stopReason === "error" && over()) await fence(context);
+            if (message.stopReason === "error" && over()) await fence(context, halt);
           } catch (error) {
             if (context.abortSignal?.aborted === true) throw error;
             frame.fail(error);
-            await fence(context);
+            await fence(context, halt);
           }
         },
         afterTools: async (_assistant, _results, _api, context) => {
           try {
             const wake = await spec.afterTools?.();
-            if (wake !== undefined && wake !== null && !control.shutdown.aborted) {
-              await control.steer()?.(wake);
+            if (wake !== undefined && wake !== null && !shutdown.aborted) {
+              await steer()?.(wake);
             }
-            if (over()) await fence(context);
+            if (over()) await fence(context, halt);
           } catch (error) {
             if (context.abortSignal?.aborted === true) throw error;
             frame.fail(error);
-            await fence(context);
+            await fence(context, halt);
           }
         },
         onYield: async (_message, _api, context) => {
@@ -431,7 +416,7 @@ function sessionHooks(
               : { kind: "continue", continue: nextPrompt };
           } catch (error) {
             frame.fail(error);
-            await fence(context);
+            await fence(context, halt);
           }
         },
       }),

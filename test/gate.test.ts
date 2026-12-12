@@ -904,25 +904,9 @@ describe("dual-family release proof gate", () => {
           return;
         }
       }
-      if ((e.kind === "solve.started" || e.kind === "solve.finished") && isString(e.data.condition)) {
-        const mapped = idMap.get(e.data.condition);
-        if (mapped !== undefined) {
-          emit(e.kind, { ...e.data, condition: mapped });
-          if (
-            e.kind === "solve.finished" &&
-            opts.unadjudicated !== true &&
-            isString(e.data.solve) &&
-            asRecord(e.data.ending)?.kind === "rejected"
-          ) {
-            emit("referee.finding", {
-              solve: e.data.solve,
-              ruling: "solver-fail",
-              model,
-              effort: eff[2] ?? "medium",
-            });
-          }
-          return;
-        }
+      if (e.kind === "solve.started" && isString(e.data.condition)) {
+        emit(e.kind, { ...e.data, condition: idMap.get(e.data.condition) ?? e.data.condition });
+        return;
       }
       if (e.kind === "solve.finished") {
         emit(e.kind, e.data);
@@ -950,71 +934,83 @@ describe("dual-family release proof gate", () => {
       }
       emit(e.kind, e.data);
     };
-    const emitComparison = (spec: {
+    interface FixtureComparison {
       readonly session: string;
       readonly pair: readonly [string, string];
       readonly tasks: readonly string[];
       readonly outcomes: Readonly<Record<string, string>>;
-      readonly reportExtra?: JsonObject;
       readonly startExtra?: JsonObject;
+      readonly solves?: number;
       readonly lateStart?: boolean;
       readonly dupStart?: boolean;
-    }) => {
-      const built = roundSolves(spec.session, spec.pair, spec.outcomes);
-      const conds = built.events.filter((ev) => ev.kind === "condition.recorded");
-      const rest = built.events.filter((ev) => ev.kind !== "condition.recorded");
-      for (const ev of conds) pushEvent(ev);
-      const startEvent: LogEvent = {
+    }
+    const startComparison = (spec: FixtureComparison) => {
+      const {
+        session,
+        pair: [old, fresh],
+        tasks,
+        outcomes,
+        startExtra,
+      } = spec;
+      const { terms, events } = roundSolves(session, spec.pair, outcomes);
+      for (const ev of events) if (ev.kind === "condition.recorded") pushEvent(ev);
+      const common = {
+        session,
+        old,
+        fresh,
+        starter: STARTER,
+        level: 0.02,
+        setting: terms.setting,
+        solves: spec.solves ?? terms.solves,
+      };
+      const start: LogEvent = {
         at: AT,
         kind: "comparison.started",
-        data: {
-          session: spec.session,
-          old: spec.pair[0],
-          fresh: spec.pair[1],
-          starter: STARTER,
-          setting: built.terms.setting,
-          solves: built.terms.solves,
-          level: 0.02,
-          tasks: [...spec.tasks],
-          ...spec.startExtra,
-        },
+        data: { ...common, tasks, ...startExtra },
       };
-      if (spec.lateStart !== true) {
-        pushEvent(startEvent);
-        if (spec.dupStart === true) pushEvent(startEvent);
-      }
-      for (const ev of rest) pushEvent(ev);
-      if (spec.lateStart === true) pushEvent(startEvent);
-      const fixed = fixedIn(recorded, spec.session);
-      const folded = fixed === null ? null : compared(recorded, fixed, NO_LABELS);
-      pushEvent({
+      const rest = events.filter((ev) => ev.kind !== "condition.recorded");
+      if (spec.lateStart === true) for (const ev of rest) pushEvent(ev);
+      pushEvent(start);
+      if (spec.dupStart === true) pushEvent(start);
+      return {
+        pending: spec.lateStart === true ? [] : rest,
+        report: { ...terms, ...common, settled: UNSETTLED },
+      };
+    };
+    const scoredReport = (
+      report: ReturnType<typeof startComparison>["report"],
+      extra?: JsonObject,
+    ): LogEvent => {
+      const fixed = fixedIn(recorded, report.session);
+      if (fixed === null) throw new Error("missing fixture comparison terms");
+      const {
+        reading,
+        versions,
+        short: missing,
+        aside,
+        scored,
+        noise,
+      } = compared(recorded, fixed, NO_LABELS);
+      return {
         at: AT,
         kind: "comparison.reported",
         data: {
-          session: spec.session,
-          old: spec.pair[0],
-          fresh: spec.pair[1],
-          starter: STARTER,
-          level: 0.02,
-          settled: UNSETTLED,
-          ...built.terms,
-          ...(folded === null
-            ? {}
-            : {
-                reading: folded.reading,
-                versions: [...folded.versions],
-                short: [...folded.short],
-                aside: [...folded.aside],
-                scored: { differences: [...folded.scored.differences] },
-                noise:
-                  folded.noise === null
-                    ? null
-                    : { differences: [...folded.noise.differences], judging: folded.noise.judging },
-              }),
-          ...spec.reportExtra,
+          ...report,
+          reading,
+          versions,
+          short: missing,
+          aside,
+          scored: { differences: scored.differences },
+          noise: noise === null ? null : { differences: noise.differences, judging: noise.judging },
+          ...extra,
         },
-      });
-      return built;
+      };
+    };
+    const emitComparison = (spec: FixtureComparison & { readonly reportExtra?: JsonObject }) => {
+      const { pending, report } = startComparison(spec);
+      for (const ev of pending) pushEvent(ev);
+      pushEvent(scoredReport(report, spec.reportExtra));
+      return report;
     };
     const emitTasks = (versions: readonly string[], session?: string) => {
       for (const version of versions) {
@@ -1096,25 +1092,15 @@ describe("dual-family release proof gate", () => {
       ) {
         const capTasks = Array.from({ length: 6 }, (_, i) => `cap-${String(i)}`);
         emitTasks(capTasks, "x-cap");
-        const built = roundSolves("g-cap", [prev, "9".repeat(64)], { [capTasks[0] ?? "cap-0"]: "PF PP" });
-        for (const ev of built.events.filter((e) => e.kind === "condition.recorded")) pushEvent(ev);
-        pushEvent({
-          at: AT,
-          kind: "comparison.started",
-          data: {
-            session: "g-cap",
-            old: prev,
-            fresh: "9".repeat(64),
-            starter: STARTER,
-            setting: built.terms.setting,
-            solves: built.terms.solves,
-            level: 0.02,
-            cap: opts.cappedTail === true ? { dollars: 12, reserve: 3 } : { dollars: 1000, reserve: 3 },
-            tasks: capTasks,
-          },
+        const { pending, report } = startComparison({
+          session: "g-cap",
+          pair: [prev, "9".repeat(64)],
+          tasks: capTasks,
+          outcomes: { [capTasks[0] ?? "cap-0"]: "PF PP" },
+          startExtra: { cap: { dollars: opts.cappedTail === true ? 12 : 1000, reserve: 3 } },
         });
         let billedOnce = false;
-        for (const ev of built.events.filter((e) => e.kind !== "condition.recorded")) {
+        for (const ev of pending) {
           if (ev.kind === "solve.finished" && !billedOnce) {
             billedOnce = true;
             pushEvent({ ...ev, data: { ...ev.data, billed: 10 } });
@@ -1122,51 +1108,13 @@ describe("dual-family release proof gate", () => {
             pushEvent(ev);
           }
         }
-        const firstScored =
-          opts.overwrittenWithStopped === undefined
-            ? null
-            : (() => {
-                const fixed = fixedIn(recorded, "g-cap");
-                const folded = fixed === null ? null : compared(recorded, fixed, NO_LABELS);
-                return {
-                  at: AT,
-                  kind: "comparison.reported" as const,
-                  data: {
-                    session: "g-cap",
-                    old: prev,
-                    fresh: "9".repeat(64),
-                    starter: STARTER,
-                    level: 0.02,
-                    settled: UNSETTLED,
-                    ...built.terms,
-                    ...(folded === null
-                      ? {}
-                      : {
-                          reading: folded.reading,
-                          versions: [...folded.versions],
-                          short: [...folded.short],
-                          aside: [...folded.aside],
-                          scored: { differences: [...folded.scored.differences] },
-                          noise:
-                            folded.noise === null
-                              ? null
-                              : { differences: [...folded.noise.differences], judging: folded.noise.judging },
-                        }),
-                  },
-                };
-              })();
+        const firstScored = opts.overwrittenWithStopped === undefined ? null : scoredReport(report);
         if (firstScored !== null) pushEvent(firstScored);
         pushEvent({
           at: AT,
           kind: "comparison.reported",
           data: {
-            session: "g-cap",
-            old: prev,
-            fresh: "9".repeat(64),
-            starter: STARTER,
-            level: 0.02,
-            settled: UNSETTLED,
-            ...built.terms,
+            ...report,
             reading: "not-scored",
             capped: opts.fabricatedBrokenStop !== true,
             ...(opts.fabricatedBrokenStop === true ? { broken: "synthetic-stop" } : {}),
@@ -1182,43 +1130,14 @@ describe("dual-family release proof gate", () => {
       if (opts.ladderHideAA === true || opts.supersededLadder === true) {
         const lTasks = Array.from({ length: 6 }, (_, i) => `lad-${String(i)}`);
         emitTasks(lTasks, "x-lad");
-        const built = emitComparison({
+        const report = emitComparison({
           session: "g-lad",
           pair: [prev, "8".repeat(64)],
           tasks: lTasks,
           outcomes: promoOutcomes(lTasks, opts.ladderHideAA === true),
           reportExtra: { ladder: true },
         });
-        if (opts.supersededLadder === true) {
-          const fixed = fixedIn(recorded, "g-lad");
-          const folded = fixed === null ? null : compared(recorded, fixed, NO_LABELS);
-          pushEvent({
-            at: AT,
-            kind: "comparison.reported",
-            data: {
-              session: "g-lad",
-              old: prev,
-              fresh: "8".repeat(64),
-              starter: STARTER,
-              level: 0.02,
-              settled: UNSETTLED,
-              ...built.terms,
-              ...(folded === null
-                ? {}
-                : {
-                    reading: folded.reading,
-                    versions: [...folded.versions],
-                    short: [...folded.short],
-                    aside: [...folded.aside],
-                    scored: { differences: [...folded.scored.differences] },
-                    noise:
-                      folded.noise === null
-                        ? null
-                        : { differences: [...folded.noise.differences], judging: folded.noise.judging },
-                  }),
-            },
-          });
-        }
+        if (opts.supersededLadder === true) pushEvent(scoredReport(report));
       }
       if (opts.fakeStage1Screen === true || opts.genuineStage1Screen === true) {
         const sTasks = Array.from({ length: 16 }, (_, i) => `scr-${String(i)}`);
@@ -1238,22 +1157,15 @@ describe("dual-family release proof gate", () => {
           tasks: sTasks,
           outcomes,
           startExtra: { screen: 8 },
-          reportExtra:
-            opts.fakeStage1Screen === true
-              ? {
-                  screened: true,
-                  reading: "no-step",
-                  versions: firstEight,
-                  scored: { differences: firstEight.map(() => 0) },
-                  noise: { differences: firstEight.map(() => 0), judging: "none" },
-                }
-              : {
-                  screened: true,
-                  reading: "no-step",
-                  versions: firstEight,
-                  scored: { differences: firstEight.map((_, i) => (i < 2 ? -1000 : 0)) },
-                  noise: { differences: firstEight.map(() => 0), judging: "none" },
-                },
+          reportExtra: {
+            screened: true,
+            reading: "no-step",
+            versions: firstEight,
+            scored: {
+              differences: firstEight.map((_, i) => (opts.fakeStage1Screen !== true && i < 2 ? -1000 : 0)),
+            },
+            noise: { differences: firstEight.map(() => 0), judging: "none" },
+          },
         });
       }
       if (opts.unclearForgedStop !== undefined) {
@@ -1263,26 +1175,14 @@ describe("dual-family release proof gate", () => {
           [uTasks[0] ?? "unc-0"]: "PF PP",
           ...promoOutcomes(uTasks.slice(1), true),
         };
-        const built = roundSolves("g-unc", [prev, "6".repeat(64)], outcomes);
-        const conds = built.events.filter((ev) => ev.kind === "condition.recorded");
-        const rest = built.events.filter((ev) => ev.kind !== "condition.recorded");
-        for (const ev of conds) pushEvent(ev);
-        pushEvent({
-          at: AT,
-          kind: "comparison.started",
-          data: {
-            session: "g-unc",
-            old: prev,
-            fresh: "6".repeat(64),
-            starter: STARTER,
-            setting: built.terms.setting,
-            solves: built.terms.solves,
-            level: 0.02,
-            tasks: uTasks,
-          },
+        const { pending, report } = startComparison({
+          session: "g-unc",
+          pair: [prev, "6".repeat(64)],
+          tasks: uTasks,
+          outcomes,
         });
         let markedUnclear = false;
-        for (const ev of rest) {
+        for (const ev of pending) {
           pushEvent(ev);
           if (
             !markedUnclear &&
@@ -1303,13 +1203,7 @@ describe("dual-family release proof gate", () => {
           at: AT,
           kind: "comparison.reported",
           data: {
-            session: "g-unc",
-            old: prev,
-            fresh: "6".repeat(64),
-            starter: STARTER,
-            level: 0.02,
-            settled: UNSETTLED,
-            ...built.terms,
+            ...report,
             reading: opts.unclearForgedStop === "capped" ? "not-scored" : "check-defects",
             capped: opts.unclearForgedStop === "capped",
             scored: null,
@@ -1344,25 +1238,15 @@ describe("dual-family release proof gate", () => {
           ...Object.fromEntries(dTasks.slice(0, defectCount).map((v) => [v, "PF PP"])),
           ...promoOutcomes(dTasks.slice(defectCount), opts.defectStopTail === "below-allowance"),
         };
-        const built = roundSolves("g-def", [prev, "4".repeat(64)], outcomes);
-        for (const ev of built.events.filter((e) => e.kind === "condition.recorded")) pushEvent(ev);
-        pushEvent({
-          at: AT,
-          kind: "comparison.started",
-          data: {
-            session: "g-def",
-            old: prev,
-            fresh: "4".repeat(64),
-            starter: STARTER,
-            setting: built.terms.setting,
-            solves: built.terms.solves,
-            level: 0.02,
-            defects: 3,
-            tasks: dTasks,
-          },
+        const { pending, report } = startComparison({
+          session: "g-def",
+          pair: [prev, "4".repeat(64)],
+          tasks: dTasks,
+          outcomes,
+          startExtra: { defects: 3 },
         });
         const defectSet = new Set(dTasks.slice(0, defectCount));
-        for (const ev of built.events.filter((e) => e.kind !== "condition.recorded")) {
+        for (const ev of pending) {
           pushEvent(ev);
           if (ev.kind === "solve.finished" && isString(ev.data.solve)) {
             const ran = ranUnder(recorded).find((s) => s.id === ev.data.solve);
@@ -1384,13 +1268,7 @@ describe("dual-family release proof gate", () => {
           at: AT,
           kind: "comparison.reported",
           data: {
-            session: "g-def",
-            old: prev,
-            fresh: "4".repeat(64),
-            starter: STARTER,
-            level: 0.02,
-            settled: UNSETTLED,
-            ...built.terms,
+            ...report,
             reading: "check-defects",
             capped: false,
             scored: null,
@@ -1417,33 +1295,25 @@ describe("dual-family release proof gate", () => {
       const four = opts.omittedMixedAA !== "zero";
       const mTasks = Array.from({ length: four ? 8 : 6 }, (_, i) => `mix-${String(i)}`);
       emitTasks(mTasks, "x-mix");
-      const built = roundSolves(
-        "g-mix",
-        [prev, "a".repeat(64)],
-        Object.fromEntries(mTasks.map((v) => [v, four ? "PPPP PPPP" : "PP PP"])),
-      );
-      for (const ev of built.events.filter((e) => e.kind === "condition.recorded")) pushEvent(ev);
-      pushEvent({
-        at: AT,
-        kind: "comparison.started",
-        data: {
-          session: "g-mix",
-          old: prev,
-          fresh: "a".repeat(64),
-          starter: STARTER,
-          setting: latestSetting ?? built.terms.setting,
-          solves: built.terms.solves,
-          level: 0.02,
-          tasks: mTasks,
+      const { pending, report } = startComparison({
+        session: "g-mix",
+        pair: [prev, "a".repeat(64)],
+        tasks: mTasks,
+        solves: four ? 4 : 2,
+        outcomes: Object.fromEntries(mTasks.map((v) => [v, four ? "PPPP PPPP" : "PP PP"])),
+        startExtra: {
           objective: { direction: "higher", scale: "unit" },
           judge: { weights: { code: 1, judge: 0, tieBreak: true }, reviewer: model },
         },
       });
-      for (const ev of built.events.filter((e) => e.kind !== "condition.recorded")) pushEvent(ev);
-      const fixed = fixedIn(recorded, "g-mix");
-      if (four && fixed !== null) {
+      for (const ev of pending) pushEvent(ev);
+      if (four) {
+        const fixed = fixedIn(recorded, report.session);
+        if (fixed === null) throw new Error("missing mixed comparison terms");
         const left = judgingLeft(recorded, fixed, "mirrored");
-        const cast = opts.omittedMixedAA === "partial4" ? left.slice(0, -1) : left;
+        expect(left).toHaveLength(16);
+        const partial = opts.omittedMixedAA === "partial4";
+        const cast = partial ? left.slice(0, -1) : left;
         for (const { first, second: other } of cast) {
           emit("referee.pair", {
             comparison: "g-mix",
@@ -1455,35 +1325,9 @@ describe("dual-family release proof gate", () => {
             effort: eff[2] ?? "medium",
           });
         }
+        expect(judgingLeft(recorded, fixed, "mirrored")).toHaveLength(partial ? 1 : 0);
       }
-      const folded = fixed === null ? null : compared(recorded, fixed, NO_LABELS);
-      pushEvent({
-        at: AT,
-        kind: "comparison.reported",
-        data: {
-          session: "g-mix",
-          old: prev,
-          fresh: "a".repeat(64),
-          starter: STARTER,
-          level: 0.02,
-          settled: UNSETTLED,
-          ...built.terms,
-          setting: latestSetting ?? built.terms.setting,
-          ...(folded === null
-            ? {}
-            : {
-                reading: folded.reading,
-                versions: [...folded.versions],
-                short: [...folded.short],
-                aside: [...folded.aside],
-                scored: { differences: [...folded.scored.differences] },
-                noise:
-                  folded.noise === null
-                    ? null
-                    : { differences: [...folded.noise.differences], judging: folded.noise.judging },
-              }),
-        },
-      });
+      pushEvent(scoredReport(report));
     };
     emitExtraTail();
     emitMixedAaTail();

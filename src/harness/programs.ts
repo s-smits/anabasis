@@ -17,9 +17,9 @@ import {
 import { containsPath } from "../meta/path-containment.ts";
 import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import { plural } from "../meta/text.ts";
+import { nonblankLines, plural } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { isBinPath, isLibraryPath, nonblankLines, ownFiles } from "./files.ts";
+import { isBinPath, isLibraryPath, ownFiles } from "./files.ts";
 import { pathsUnder } from "../meta/digest.ts";
 
 const HEAD_BYTES = 4096;
@@ -67,18 +67,19 @@ function canRun(path: string): boolean {
   }
 }
 
-function programsAt(toolTree: string | null): { name: string; at: string }[] {
+function programsAt(toolTree: string | null) {
   const found = new Map<string, string>();
   for (const dir of toolTree === null ? [] : toolTreeSearchDirs(toolTree)) {
     for (const name of readdirSync(dir).toSorted(compareCodeUnits)) {
-      if (!found.has(name) && canRun(join(dir, name))) found.set(name, join(dir, name));
+      const path = join(dir, name);
+      if (!found.has(name) && canRun(path)) found.set(name, path);
     }
   }
-  return [...found].map(([name, at]) => ({ name, at }));
+  return found;
 }
 
 export function installedPrograms(toolTree: string | null): string[] {
-  return programsAt(toolTree).map(({ name }) => name);
+  return [...programsAt(toolTree).keys()];
 }
 
 export function beforeSubmitHook(toolTree: string | null): string | null {
@@ -152,53 +153,40 @@ const SKIP_LIB_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 
 export function programsOf(toolTree: string | null): Program[] {
   const found = programsAt(toolTree);
-  const tree = toolTree === null || found.length === 0 ? "" : realpathSync(toolTree);
-  const libFiles = new Map<string, readonly string[]>();
-  const parentDirs = new Map<string, readonly string[]>();
-  const dirsIn = (parent: string) => {
-    let dirs = parentDirs.get(parent);
-    if (dirs === undefined) {
-      try {
-        const listed =
-          statSync(parent, { throwIfNoEntry: false })?.isDirectory() === true
-            ? readdirSync(parent)
-                .filter(
-                  (entry) =>
-                    !entry.startsWith(".") && !SKIP_LIB_DIR.test(entry) && isLibraryPath(`${entry}/x`),
-                )
-                .toSorted((a, b) => (a === "lib" ? -1 : b === "lib" ? 1 : compareCodeUnits(a, b)))
-            : ["lib"];
-        dirs = listed;
-      } catch {
-        dirs = ["lib"];
-      }
-      parentDirs.set(parent, dirs);
+  if (toolTree === null || found.size === 0) return [];
+  const tree = realpathSync(toolTree);
+  const directories = new Map<string, readonly string[]>();
+  const files = new Map<string, readonly string[]>();
+  const listing = (dir: string, kind: "dirs" | "files") => {
+    const cache = kind === "dirs" ? directories : files;
+    const cached = cache.get(dir);
+    if (cached !== undefined) return cached;
+    let names: string[];
+    try {
+      const entries = readdirSync(dir);
+      names =
+        kind === "dirs"
+          ? entries
+              .filter(
+                (entry) => !entry.startsWith(".") && !SKIP_LIB_DIR.test(entry) && isLibraryPath(`${entry}/x`),
+              )
+              .toSorted((a, b) => (a === "lib" ? -1 : b === "lib" ? 1 : compareCodeUnits(a, b)))
+          : entries.toSorted(compareCodeUnits);
+    } catch {
+      names = kind === "dirs" ? ["lib"] : [];
     }
-    return dirs;
+    cache.set(dir, names);
+    return names;
   };
-  const filesIn = (lib: string) => {
-    let entries = libFiles.get(lib);
-    if (entries === undefined) {
-      try {
-        entries =
-          statSync(lib, { throwIfNoEntry: false })?.isDirectory() === true
-            ? readdirSync(lib).toSorted(compareCodeUnits)
-            : [];
-      } catch {
-        entries = [];
-      }
-      libFiles.set(lib, entries);
-    }
-    return entries;
-  };
-  return found.map(({ name, at }) => {
+  return [...found].map(([name, at]) => {
     const parent = dirname(dirname(at));
     let account = accountAt(at, tree);
-    for (const dir of dirsIn(parent)) {
-      if (account !== null) break;
+    if (account !== null) return { name, at, account };
+    for (const dir of listing(parent, "dirs")) {
       const lib = join(parent, dir);
-      const beside = filesIn(lib).find((file) => file.replaceAll("_", "-").startsWith(`${name}.`));
+      const beside = listing(lib, "files").find((file) => file.replaceAll("_", "-").startsWith(`${name}.`));
       if (beside !== undefined) account = accountAt(join(lib, beside), tree);
+      if (account !== null) break;
     }
     return { name, at, account };
   });

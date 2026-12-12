@@ -354,14 +354,11 @@ export function capStopped(
   shortCount: number,
   judgingLeftCount: number,
 ): boolean {
-  if (shortCount > 0 && capReached(events, id, cap, 0)) return true;
-  if (
-    judgingLeftCount > 0 &&
-    capReached(events, id, cap, Math.min(1, judgingLeftCount - 1), JUDGED_TASK_DOLLARS)
-  ) {
-    return true;
-  }
-  return false;
+  return (
+    (shortCount > 0 && capReached(events, id, cap, 0)) ||
+    (judgingLeftCount > 0 &&
+      capReached(events, id, cap, Math.min(1, judgingLeftCount - 1), JUDGED_TASK_DOLLARS))
+  );
 }
 
 async function judgeAll(

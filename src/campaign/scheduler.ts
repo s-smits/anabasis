@@ -8,7 +8,7 @@ import { taskSets } from "../kernel/task.ts";
 import { asString, isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, needsStarterCheck, tasksByEpoch } from "./climb.ts";
+import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
 import { openingOf } from "./opening.ts";
 import { campaignState, crashedRun, heldOut, type Plan, sessionEnded, sessionInterrupted } from "./state.ts";
 import { type Ending, type ScheduledAction, short } from "./move.ts";
@@ -466,22 +466,14 @@ function readStep({ events, reports, reference, starter }: CampaignState, harnes
 function unconfirmedRevert({ events, reference, starter }: CampaignState): Move | null {
   const epochs = epochsOf(events);
   const current = epochs.at(-1);
-  if (
-    current?.starter_tally === null ||
-    current?.starter_tally === undefined ||
-    current.confirmed !== false ||
-    reference === null ||
-    starter === null
-  ) {
-    return null;
-  }
+  if (starterAction(current) !== "revert" || reference === null || starter === null) return null;
   const target =
     epochs.findLast((epoch) => epoch.confirmed === true && epoch.reference !== reference)?.reference ??
     starter;
   return {
     move: "revert",
     harness: target,
-    why: `promoted harness ${short(reference)} did not beat the Starter Pack on fresh tasks in ${current.starter_read ?? "its Starter Pack check"}: reverting reference to ${target === starter ? "the Starter Pack" : short(target)}`,
+    why: `promoted harness ${short(reference)} did not beat the Starter Pack on fresh tasks in ${current?.starter_read ?? "its Starter Pack check"}: reverting reference to ${target === starter ? "the Starter Pack" : short(target)}`,
   };
 }
 
@@ -623,22 +615,23 @@ export function practiceDue(
   readonly picked: readonly (readonly [string, string])[];
 } | null {
   if (practice === null) return null;
-  const current = epochsOf(events).at(-1);
-  if (current !== undefined && current.reference !== "starter" && current.confirmed !== true) return null;
+  if (starterAction(epochsOf(events).at(-1)) !== null) return null;
   const sets = taskSets(events);
   const released = sets.released.length;
   const seen = new Set<unknown>();
   let since = -1;
+  let promotedAt = -1;
   for (const [at, { kind, data }] of events.entries()) {
-    if (isReferenceChange(kind)) since = at;
-    else if (kind === "comparison.reported" && !seen.has(data.session)) {
+    if (isReferenceChange(kind)) {
+      since = at;
+      promotedAt = at;
+    } else if (kind === "comparison.reported" && !seen.has(data.session)) {
       seen.add(data.session);
       since = at;
     }
   }
   const releases = releasedSince(events, since, sets.released);
   const count = releases.length;
-  const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   let nonFrontier = 0;
   if (count !== 0) {
     const beforeSince = events.slice(0, since + 1);

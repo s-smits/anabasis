@@ -18,7 +18,6 @@ import { answerImages, extract, type Extracted, formatDeliveredFiles, headOf } f
 import { billedParts } from "../kernel/meter.ts";
 import {
   effectiveRulings,
-  ended,
   isExcludedRejection,
   passed,
   practiceRan,
@@ -50,6 +49,7 @@ import {
   type Freezing,
   harnessNow,
   type HarnessSnapshot,
+  practiceRecords,
   snapshot,
 } from "./store.ts";
 import { measuredClause, replicateDivergence, sandboxNotice } from "./prompt.ts";
@@ -85,13 +85,8 @@ interface Against {
   readonly codeItems: readonly string[];
 }
 
-interface PracticeRecord {
-  readonly solves: string[];
-  passed: number;
-}
-
 interface FoldedPractice {
-  readonly records: ReadonlyMap<string, ReadonlyMap<string, PracticeRecord>>;
+  readonly records: ReturnType<typeof practiceRecords>["records"];
   readonly verdicts: ReturnType<typeof verdictsOf>;
   readonly solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number]>;
 }
@@ -170,29 +165,12 @@ function measuredText(
   return `${overall}${itemBandsText(against, scoresOf(checker))}`;
 }
 
-export function recordsOf(events: readonly LogEvent[]): Map<string, Map<string, PracticeRecord>> {
-  const stands = effectiveRulings(events);
-  const byTask = new Map<string, Map<string, PracticeRecord>>();
-  for (const solve of ended(practiceRan(events))) {
-    if (isExcludedRejection(events, solve, stands)) continue;
-    const pass = passed(solve);
-    if (pass === null) continue;
-    const forTask = byTask.get(solve.under.task) ?? new Map<string, PracticeRecord>();
-    byTask.set(solve.under.task, forTask);
-    const held = forTask.get(solve.under.harness) ?? { solves: [], passed: 0 };
-    held.solves.push(solve.id);
-    if (pass) held.passed += 1;
-    forTask.set(solve.under.harness, held);
-  }
-  return byTask;
-}
-
 export function hasPractice(
   bench: Pick<Bench, "tasks">,
   events: readonly LogEvent[],
   harness: string,
 ): boolean {
-  const records = recordsOf(events);
+  const { records } = practiceRecords(events);
   return bench.tasks.some(({ version }) => (records.get(version)?.get(harness)?.solves.length ?? 0) > 0);
 }
 
@@ -294,7 +272,7 @@ export function listedPractice(
 ): Listed[] {
   const states = taskStates(events);
   const verdicts = verdictsOf(events);
-  const records = recordsOf(events);
+  const { records } = practiceRecords(events);
   const againstFor = againstOf(events, contract);
   return tasks.map(({ version, task }) => {
     const kept = records.get(version)?.get(parent) ?? EMPTY_RECORD;
@@ -514,7 +492,7 @@ function formatPracticeResults(
   const againstFor = againstOf(events, request.contract);
   const stands = effectiveRulings(events);
   const solves = new Map(solvesIn(events).map((s) => [s.id, s]));
-  const folded = { records: recordsOf(events), verdicts: verdictsOf(events), solves };
+  const folded = { records: practiceRecords(events).records, verdicts: verdictsOf(events), solves };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const codeRule = codeObjective(request.contract.objective);

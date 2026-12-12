@@ -1,23 +1,15 @@
 import { type Static, Type } from "typebox";
-import { checkerDigest, type Control } from "../kernel/acceptance.ts";
+import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { codeObjective, type Contract, contractHash, isWorkspaceContract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { append, type LogEvent } from "../kernel/log.ts";
-import {
-  blockingOf,
-  checkProgramVersion,
-  objectiveOf,
-  readBrief,
-  scoresOf,
-  verifierToolsDigest,
-} from "../kernel/verify.ts";
+import { blockingOf, objectiveOf, readBrief, scoresOf } from "../kernel/verify.ts";
 import type { Task, Verifier, VerifierTree, VerifyResult } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { conclusive, formedOnly, replayProbeRow, taskContentDigest, throwsIn } from "./probe.ts";
@@ -77,35 +69,23 @@ export interface DraftAuditFinding {
 type PriorAudit = Pick<DraftAuditFinding, "findings" | "probes">;
 
 export function draftInstrumentDigest(contract: Contract, tree: VerifierTree): string {
-  return checkerDigest({
-    contract: contractHash(contract),
-    checks: hashJsonValue(checkProgramVersion(tree.checks)),
-    tools: verifierToolsDigest(tree),
-  });
+  return checkerDigest(liveChecker(contract, tree));
 }
 
 export function persistedDraftDefects(events: readonly LogEvent[], session?: string) {
-  let audits = 0;
+  const reset = events.findLastIndex(
+    ({ kind, data }) => kind === "exam.drafted" || (kind === "referee.draft" && data.verdict === "sound"),
+  );
   let sessionAudits = 0;
-  let prior: PriorAudit[] = [];
+  const prior: PriorAudit[] = [];
   let lastSummary: string | null = null;
   let instrumentDigest: string | null = null;
-  for (const { kind, data } of events) {
-    if (kind === "exam.drafted" || (kind === "referee.draft" && data.verdict === "sound")) {
-      audits = 0;
-      sessionAudits = 0;
-      prior = [];
-      lastSummary = null;
-      instrumentDigest = null;
-      continue;
-    }
-    if (kind === "referee.draft" && data.verdict === "skipped" && !isString(data.error)) {
-      if (session === undefined || data.session === session) sessionAudits += 1;
-      continue;
-    }
-    if (kind !== "referee.draft" || data.verdict !== "defects") continue;
-    audits += 1;
+  for (const { kind, data } of events.slice(reset + 1)) {
+    if (kind !== "referee.draft") continue;
+    const skipped = data.verdict === "skipped" && !isString(data.error);
+    if (data.verdict !== "defects" && !skipped) continue;
     if (session === undefined || data.session === session) sessionAudits += 1;
+    if (skipped) continue;
     if (isString(data.summary)) lastSummary = data.summary;
     instrumentDigest = asString(data.instrumentDigest);
     prior.push({
@@ -115,13 +95,7 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
       probes: data.probeRows as PriorAudit["probes"],
     });
   }
-  return {
-    audits,
-    sessionAudits,
-    prior,
-    lastSummary,
-    instrumentDigest,
-  };
+  return { audits: prior.length, sessionAudits, prior, lastSummary, instrumentDigest };
 }
 
 const PASS_BUDGET = {
@@ -277,15 +251,7 @@ function packet(
   const workspace = isWorkspaceContract(target.contract);
   const section = (heading: string, rows: readonly string[] | undefined) =>
     rows !== undefined && rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
-  const describeExample = ({
-    task,
-    control,
-    baseline,
-  }: {
-    readonly task: Task;
-    readonly control: Control;
-    readonly baseline?: Control;
-  }): string => {
+  const describeExample = ({ task, control, baseline }: (typeof examples)[number]): string => {
     const parts = [
       `family ${task.family}`,
       `deliverables: ${(control.files ?? []).map(({ path }) => path).join(", ") || "none"}`,
@@ -375,27 +341,25 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const pass = target.pass ?? 1;
   const revision = target.previous !== undefined;
   const budget = revision ? PASS_BUDGET.revision : PASS_BUDGET.full;
-  const beforeDigest = draftInstrumentDigest(target.contract, verifierTree);
+  const before = liveChecker(target.contract, verifierTree);
+  const beforeDigest = checkerDigest(before);
   const meter = await runWorkspaceAudit({
     workspace: {
       id: `draft-${target.session}-${String(pass)}`,
       checks: target.checks,
       contract: target.contract,
-      targets: examples.map(({ task, control }) => {
-        const base = baselines.get(task.taskId);
-        return {
-          slot: task.taskId,
-          task,
-          answer: control.answer,
-          files: control.files ?? [],
-          ...(base === undefined
-            ? {}
-            : { extras: { baseline: { answer: base.answer, files: base.files ?? [] } } }),
-        };
-      }),
+      targets: examples.map(({ task, control, baseline }) => ({
+        slot: task.taskId,
+        task,
+        answer: control.answer,
+        files: control.files ?? [],
+        ...(baseline === undefined
+          ? {}
+          : { extras: { baseline: { answer: baseline.answer, files: baseline.files ?? [] } } }),
+      })),
       singleSlot: false,
       previous: target.previous,
-      toolsDigest: verifierToolsDigest(verifierTree),
+      toolsDigest: before.tools,
       sandbox: target.sandbox,
     },
     verify: target.verify,
@@ -429,24 +393,19 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const err = isString(meter.error) ? meter.error : undefined;
   const recordedDigest = draftInstrumentDigest(target.contract, verifierTree);
   const mutated = recordedDigest !== beforeDigest;
-  const result: DraftAuditFinding = mutated
+  const review: Omit<DraftAuditFinding, "probes" | "instrumentDigest"> = mutated
     ? {
         verdict: "skipped",
         findings: [],
         summary: "exam instrument changed during draft audit",
-        probes: rows,
-        instrumentDigest: recordedDigest,
       }
-    : last
-      ? { ...last, probes: rows, instrumentDigest: recordedDigest }
-      : {
-          verdict: "skipped",
-          findings: [],
-          summary: err === undefined ? "draft audit recorded no verdict" : `draft audit skipped: ${err}`,
-          probes: rows,
-          instrumentDigest: recordedDigest,
-          ...keyIfDefined("error", err),
-        };
+    : (last ?? {
+        verdict: "skipped",
+        findings: [],
+        summary: err === undefined ? "draft audit recorded no verdict" : `draft audit skipped: ${err}`,
+        ...keyIfDefined("error", err),
+      });
+  const result = { ...review, probes: rows, instrumentDigest: recordedDigest };
   append(target.log, "referee.draft", {
     session: target.session,
     pass,

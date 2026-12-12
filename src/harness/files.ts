@@ -10,7 +10,7 @@ import {
 } from "../meta/filesystem.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, relative } from "../meta/path.ts";
-import { hasWholeToken } from "../meta/text.ts";
+import { hasWholeToken, nonblankLines } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { portableGuide } from "./starter.ts";
 
@@ -67,9 +67,6 @@ interface TaskStrings {
 }
 
 type MetadataMarks = ReadonlyMap<string, { readonly site: string; readonly name: string }>;
-
-export const nonblankLines = (body: string): number =>
-  body.split("\n").filter((line) => line.trim() !== "").length;
 
 function resolved(path: string): string {
   const kept: string[] = [];

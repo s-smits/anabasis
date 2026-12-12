@@ -3,7 +3,6 @@ import {
   AUTHOR,
   authoredFaults,
   departure,
-  doNothingFaults,
   HOST_TOOL,
   isAuthoredInstrument,
   isKnownInstrument,
@@ -1147,9 +1146,7 @@ describe("seeded property invariants", () => {
       );
       if (out.unformed === null) {
         expect(out.rejected).toHaveLength(2);
-        expect(doNothingFaults(out.rejected)).toHaveLength(
-          out.rejected.filter(({ verdict }) => verdict.kind !== "fail").length,
-        );
+        expect(out.idleRejections).toBe(out.rejected.filter(({ verdict }) => verdict.kind === "fail").length);
       } else {
         expect(out.rejected).toEqual([]);
       }

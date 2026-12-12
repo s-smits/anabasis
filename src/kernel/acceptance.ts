@@ -21,11 +21,19 @@ import { hashJsonValue } from "../meta/stable-json.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
-import { answerFormatFault, codeObjective, hasJudge, isWorkspaceContract } from "./contract.ts";
-import type { Contract } from "./contract.ts";
+import {
+  answerFormatFault,
+  codeObjective,
+  type Contract,
+  contractHash,
+  hasJudge,
+  isWorkspaceContract,
+} from "./contract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import {
   applicableTruthChecks,
+  type Brief,
+  checkProgramVersion,
   decided,
   decides,
   faultyOf,
@@ -35,8 +43,12 @@ import {
   requiredToolsOf,
   scoresOf,
   spelled,
+  type Task,
+  type Verifier,
+  verifierToolsDigest,
+  type VerifierTree,
+  type VerifyResult,
 } from "./verify.ts";
-import type { Brief, Task, Verifier, VerifyResult } from "./verify.ts";
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
@@ -47,27 +59,25 @@ export const JUDGE = "judge";
 const PACK_TOOL_RE = /^[A-Za-z0-9._-]+$/u;
 export function isKnownInstrument(instrument: string): boolean {
   if (instrument === AUTHOR || instrument === JUDGE) return true;
-  const parts = instrument.split(", ");
-  if (parts.length === 0) return false;
-  const kindOf = (part: string): "draft" | "host" | "pack" | null => {
-    if (part.startsWith(DRAFT_TOOL)) {
-      const name = part.slice(DRAFT_TOOL.length);
-      return isSafePathSegment(name) && PACK_TOOL_RE.test(name) ? "draft" : null;
-    }
-    if (part.startsWith(HOST_TOOL)) {
-      const name = part.slice(HOST_TOOL.length);
-      return isSafePathSegment(name) && PACK_TOOL_RE.test(name) ? "host" : null;
-    }
-    return part !== AUTHOR && part !== JUDGE && isSafePathSegment(part) && PACK_TOOL_RE.test(part)
-      ? "pack"
-      : null;
-  };
-  return parts.every((part) => kindOf(part) !== null);
+  return instrument.split(", ").every((part) => {
+    if (part === AUTHOR || part === JUDGE) return false;
+    const prefix = [DRAFT_TOOL, HOST_TOOL].find((one) => part.startsWith(one));
+    const name = prefix === undefined ? part : part.slice(prefix.length);
+    return isSafePathSegment(name) && PACK_TOOL_RE.test(name);
+  });
 }
 export const isAuthoredInstrument = (instrument: string): boolean =>
   instrument === AUTHOR ||
   !isKnownInstrument(instrument) ||
   instrument.split(", ").some((part) => part.startsWith(DRAFT_TOOL) || part.startsWith(HOST_TOOL));
+
+export function liveChecker(contract: Contract, tree: VerifierTree) {
+  return {
+    contract: contractHash(contract),
+    checks: hashJsonValue(checkProgramVersion(tree.checks)),
+    tools: verifierToolsDigest(tree),
+  };
+}
 
 export function checkerDigest(checker: Checker): string {
   return hashJsonValue({
@@ -233,13 +243,8 @@ function flatRubricNotes(brief: Brief, groups: readonly (readonly VerifyResult[]
   });
 }
 
-interface Probed {
-  readonly run: ControlAnswerRun;
-  readonly verdict: VerifyResult;
-  readonly sameSchema?: boolean;
-  readonly side?: "before" | "after";
-  readonly base?: string;
-}
+type Probed = Omit<Probe, "task" | "files"> & { readonly verdict: VerifyResult };
+type Gain = (run: ControlAnswerRun, verdict: VerifyResult) => number;
 
 // Acceptance Rule 7: each passing baseline control must score strictly below its paired specialist
 // accept control by at least TIE_TOLERANCE on the code objective.
@@ -310,7 +315,7 @@ function matchedControlFilesFor(
 function duplicateFileFaults(
   duplicates: readonly Probed[],
   unrelatedCheck: readonly Probed[],
-  gain: (run: ControlAnswerRun, verdict: VerifyResult) => number,
+  gain: Gain,
 ): Finding[] {
   const seen = new Set<string>();
   return duplicates.flatMap(({ run, verdict, side, base }) => {
@@ -337,29 +342,8 @@ function duplicateFileFaults(
   });
 }
 
-// Acceptance Rules 4-7: task-swap, hidden-swap, deliverable-strip, baseline separation, and rubric sensitivity probes.
-async function probeReading(
-  given: Read,
-  runs: readonly ControlAnswerRun[],
-): Promise<{ readonly faults: readonly Finding[]; readonly notes: readonly Finding[] }> {
-  const { tasks, brief, width } = given;
-  const rule = brief.objective ?? { direction: "higher" };
-  const judged = hasJudge(brief.objective);
-  const accepted = runs.filter(
-    ({ refusedBy, baseline, verdicts: [first] }) =>
-      refusedBy === null && baseline !== true && first.kind === "pass",
-  );
-  const baselines = runs.filter(
-    ({ refusedBy, baseline, verdicts: [first] }) =>
-      refusedBy === null && baseline === true && first.kind === "pass",
-  );
-  const ownOf = ({ verdicts: [own] }: ControlAnswerRun) => own;
-  const gain = (run: ControlAnswerRun, verdict: VerifyResult) =>
-    verdict.kind === "pass"
-      ? objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(ownOf(run)))
-      : Number.NEGATIVE_INFINITY;
-  const blind = (results: readonly Probed[]) =>
-    results.length > 0 && results.every(({ run, verdict }) => Math.abs(gain(run, verdict)) < TIE_TOLERANCE);
+async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], gain: Gain) {
+  const { tasks, width } = given;
   const probe = (run: ControlAnswerRun, over: Omit<Partial<Probe>, "run"> = {}): Probe => ({
     run,
     task: run.task,
@@ -368,34 +352,27 @@ async function probeReading(
   });
   const probed = async (probes: readonly Probe[]): Promise<Probed[]> =>
     (
-      await pooled(probes, width, async ({ run, task, files, sameSchema, side, base }) => ({
-        run,
-        verdict: await given.verify(task, run.answer, undefined, files),
-        ...(sameSchema === undefined ? {} : { sameSchema }),
-        ...(side === undefined ? {} : { side }),
-        ...(base === undefined ? {} : { base }),
+      await pooled(probes, width, async ({ task, files, ...input }) => ({
+        ...input,
+        verdict: await given.verify(task, input.run.answer, undefined, files),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
-  const others = (run: ControlAnswerRun, as: (other: Task) => Task | null): Probe[] =>
-    tasks.flatMap((other) => {
-      const task = other.taskId === run.taskId ? null : as(other);
-      return task === null ? [] : [probe(run, { task })];
-    });
+  const others = (run: ControlAnswerRun) => tasks.filter((other) => other.taskId !== run.taskId);
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
   const duplicateProbes = filed.flatMap((run) =>
-    duplicateVariantsFor(run.files ?? []).map(({ side, base, files }) => probe(run, { files, side, base })),
+    duplicateVariantsFor(run.files ?? []).map((variant) => probe(run, variant)),
   );
 
   const [swaps, hidden, stripped, duplicates] = await Promise.all([
     // Rule 4: task-swap binding.
-    probed(accepted.flatMap((run) => others(run, (other) => other))),
+    probed(accepted.flatMap((run) => others(run).map((task) => probe(run, { task })))),
     // Rule 5: hidden-value sensitivity.
     probed(
       tasks.every(({ hidden: one }) => one !== null)
         ? accepted.flatMap((run) =>
-            tasks.flatMap((other) =>
-              other.taskId === run.taskId || hiddenOf(other) === hiddenOf(run.task)
+            others(run).flatMap((other) =>
+              hiddenOf(other) === hiddenOf(run.task)
                 ? []
                 : [
                     probe(run, {
@@ -412,31 +389,46 @@ async function probeReading(
     // Rule 6: nested duplicate-basename invariance (catches positional/suffix/basename-map lookup).
     probed(duplicateProbes),
   ]);
-  const shiftedDupes = duplicates.filter(
-    ({ run, verdict, side, base }) =>
-      side !== undefined &&
-      base !== undefined &&
-      verdict.kind !== "faulty" &&
-      (verdict.kind === "fail" || Math.abs(gain(run, verdict)) >= TIE_TOLERANCE),
-  );
-  const unrelatedCheck =
-    shiftedDupes.length === 0
-      ? []
-      : await probed(
-          shiftedDupes.flatMap(({ run, side, base }) => {
-            const matchedSide = side ?? "before";
-            const matchedBase = base ?? "file";
-            return [true, false].map((sameSide) =>
-              probe(run, {
-                files: matchedControlFilesFor(run.files ?? [], matchedSide, matchedBase, sameSide),
-                side: matchedSide,
-                base: matchedBase,
-              }),
-            );
-          }),
-        );
-  const duplicateFaults = duplicateFileFaults(duplicates, unrelatedCheck, gain);
+  const controls = duplicates.flatMap(({ run, verdict, side, base }) => {
+    if (side === undefined || base === undefined || verdict.kind === "faulty") return [];
+    const shifted = verdict.kind === "fail" || Math.abs(gain(run, verdict)) >= TIE_TOLERANCE;
+    if (!shifted) return [];
+    return [true, false].map((sameSide) =>
+      probe(run, { files: matchedControlFilesFor(run.files ?? [], side, base, sameSide), side, base }),
+    );
+  });
+  const unrelated = controls.length === 0 ? [] : await probed(controls);
+  return {
+    swaps,
+    hidden,
+    stripped,
+    duplicates,
+    duplicateFaults: duplicateFileFaults(duplicates, unrelated, gain),
+  };
+}
 
+// Acceptance Rules 4-7: task-swap, hidden-swap, deliverable-strip, baseline separation, and rubric sensitivity probes.
+async function probeReading(
+  given: Read,
+  runs: readonly ControlAnswerRun[],
+): Promise<{ readonly faults: readonly Finding[]; readonly notes: readonly Finding[] }> {
+  const { brief } = given;
+  const rule = brief.objective ?? { direction: "higher" };
+  const judged = hasJudge(brief.objective);
+  const passing = Map.groupBy(
+    runs.filter(({ refusedBy, verdicts: [first] }) => refusedBy === null && first.kind === "pass"),
+    ({ baseline }) => baseline === true,
+  );
+  const accepted = passing.get(false) ?? [];
+  const baselines = passing.get(true) ?? [];
+  const ownOf = ({ verdicts: [own] }: ControlAnswerRun) => own;
+  const gain = (run: ControlAnswerRun, verdict: VerifyResult) =>
+    verdict.kind === "pass"
+      ? objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(ownOf(run)))
+      : Number.NEGATIVE_INFINITY;
+  const blind = (results: readonly Probed[]) =>
+    results.length > 0 && results.every(({ run, verdict }) => Math.abs(gain(run, verdict)) < TIE_TOLERANCE);
+  const { swaps, hidden, stripped, duplicates, duplicateFaults } = await runProbes(given, accepted, gain);
   const byRun = Map.groupBy(swaps, ({ run }) => run);
   const { faults: baseFaults, pairs: baselinePairs } = baselineSensitivity(brief, accepted, baselines);
   const verdicts = [swaps, hidden, stripped].flat().map(({ verdict }) => verdict);
@@ -522,7 +514,7 @@ async function probeReading(
 }
 
 // Acceptance Rule 3: minimal schema-valid answer must fail every example task.
-export function doNothingFaults(idle: readonly Idle[]): string[] {
+function doNothingFaults(idle: readonly Idle[]): string[] {
   return idle.flatMap(({ taskId, verdict }) =>
     when(
       verdict.kind !== "fail",
@@ -695,17 +687,14 @@ export async function readChecker(given: Read) {
           verdict: await decided(verify, task, idle),
         }))
       : [];
+  const idleFaults = doNothingFaults(rejected);
   const { checks, faults } = acceptance(brief, byId, runs, given.found);
   const probed = given.probes === false ? { faults: [], notes: [] } : await probeReading(given, runs);
   const tagged = ({ key, text }: Finding) => `[${key}] ${text}`;
   return {
     runs,
     checks,
-    faults: [
-      ...faults,
-      ...(unformed === null ? doNothingFaults(rejected) : []),
-      ...probed.faults.map(tagged),
-    ],
+    faults: [...faults, ...idleFaults, ...probed.faults.map(tagged)],
     notes: [
       ...when(
         unformed !== null,
@@ -717,6 +706,7 @@ export async function readChecker(given: Read) {
     idle,
     unformed,
     rejected,
+    idleRejections: rejected.length - idleFaults.length,
   };
 }
 

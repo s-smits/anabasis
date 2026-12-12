@@ -204,7 +204,7 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
   if (!listed.ok) {
     return state.rootMode && listed.error.code === "permission_denied" ? null : listed.error.message;
   }
-  const entries = listed.value.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const entries = listed.value.toSorted((a, b) => compareCodeUnits(a.name, b.name));
   for (const { name, kind, size } of entries) {
     if (state.rootMode && skipRootEntry(prefix, name, state.workspace)) continue;
     if (name.includes("\\")) return `${name} holds a backslash, which no deliverable path may`;

@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
+import { nonblankLines } from "../src/meta/text.ts";
 import {
   AGENTS_MD_BYTE_CEILING,
   breaches,
   corpus,
-  countNonBlank,
   directionChecked,
   NEW_FILE_CEILING,
   NEW_FUNCTION_CEILING,
@@ -80,7 +80,7 @@ describe("source policy", () => {
     const hashed = scanTokens('const c = /##/;\nfunction after() { seen("late"); }\n');
     expect(hashed.calls.has("seen")).toBe(true);
     expect(hashed.literals.has("late")).toBe(true);
-    expect(countNonBlank("a\n\n  \nb\n")).toBe(2);
+    expect(nonblankLines("a\n\n  \nb\n")).toBe(2);
   });
 
   it("enforces helper-tree and security-layer boundaries", () => {

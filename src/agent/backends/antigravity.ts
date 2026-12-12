@@ -18,14 +18,13 @@ import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type {
   ToolDiagnostic,
   ToolExecutionApi,
-  ToolExecutionResult,
   ToolHookCall,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { Spent } from "../../kernel/meter.ts";
+import type { sessionMeter } from "../../kernel/meter.ts";
 import {
   existsSync,
   mkdirSync,
@@ -43,7 +42,7 @@ import { errorMessage } from "../../meta/runtime-values.ts";
 import { decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { toolTreeEnv, toolTreeSearchDirs } from "../../sandbox/isolation.ts";
-import type { AgentRun, AgentSpec } from "../session.ts";
+import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   ANTIGRAVITY_PROVIDER,
   antigravityAuthStatus,
@@ -90,18 +89,8 @@ interface AntigravitySeatContext {
   readonly workDir: string;
   readonly shutdown: AbortSignal;
   readonly stops: readonly AbortSignal[];
-  readonly meter: {
-    readonly turn: (turn: AssistantMessage) => number;
-    readonly spent: (turns: readonly AssistantMessage[], backend: null) => Spent;
-  };
-  readonly sink?:
-    | {
-        readonly beforeTool: (call: ToolHookCall) => void;
-        readonly afterTool: (call: ToolHookCall, result: ToolExecutionResult) => void;
-        readonly steer: (text: string, refused: boolean) => void;
-        readonly turn: (message: AssistantMessage, retried?: readonly string[]) => void;
-      }
-    | undefined;
+  readonly meter: Pick<ReturnType<typeof sessionMeter>, "turn" | "spent">;
+  readonly sink: ReturnType<typeof traceSink> | undefined;
   readonly options: AntigravityOptions;
 }
 
@@ -606,31 +595,26 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   const status = asString(result.status) ?? "ERROR";
   const total = parseUsage(result.usage);
   const residual = total === null ? null : diffUsage(total, state.recorded);
-  if (status !== "SUCCESS") {
-    const raw = asString(result.error);
+  if (status !== "SUCCESS" || !state.turnRecorded) {
     const turn = emptyTurn(seat.model, state.servedModel);
-    turn.stopReason = run.stops.some((stop) => stop.aborted) ? "aborted" : "error";
-    turn.errorMessage = annotateLimitReset(
-      hasText(raw) ? raw : `Antigravity CLI ended with status ${status}`,
-      seat.model.id,
-      state.executable,
-    );
+    if (status === "SUCCESS") {
+      const text = asString(result.response) ?? "";
+      if (text !== "") turn.content.push({ type: "text", text });
+    } else {
+      const raw = asString(result.error);
+      turn.stopReason = run.stops.some((stop) => stop.aborted) ? "aborted" : "error";
+      turn.errorMessage = annotateLimitReset(
+        hasText(raw) ? raw : `Antigravity CLI ended with status ${status}`,
+        seat.model.id,
+        state.executable,
+      );
+    }
     if (residual !== null) {
       addUsage(state.recorded, residual);
       turn.usage = residual;
     }
     recordTurn(state, turn);
-    return false;
-  }
-  if (!state.turnRecorded) {
-    const turn = emptyTurn(seat.model, state.servedModel);
-    const text = asString(result.response) ?? "";
-    if (text !== "") turn.content.push({ type: "text", text });
-    if (residual !== null) {
-      addUsage(state.recorded, residual);
-      turn.usage = residual;
-    }
-    recordTurn(state, turn);
+    if (status !== "SUCCESS") return false;
   } else if (residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0) {
     const last = seat.turns.at(-1);
     if (last !== undefined) {
@@ -640,9 +624,10 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
     }
   }
   state.turnRecorded = false;
-  const wake = state.over() || run.shutdown.aborted ? null : await seat.afterTools?.();
-  const nextPrompt = wake ?? (state.over() || run.shutdown.aborted ? null : await seat.next?.());
-  if (nextPrompt === undefined || nextPrompt === null || state.over() || run.shutdown.aborted) {
+  const stopped = () => state.over() || run.shutdown.aborted;
+  const wake = stopped() ? null : await seat.afterTools?.();
+  const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
+  if (nextPrompt === undefined || nextPrompt === null || stopped()) {
     await state.endStdin();
     return false;
   }
@@ -720,15 +705,13 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         .then((text) => text.trim())
         .catch(() => "");
       reader = createLineReader(proc.stdout);
+      const { stdin } = proc;
       const writePrompt = async (content: string) => {
-        if (proc === undefined) throw new Error("Antigravity CLI process is not running");
-        await Promise.resolve(
-          proc.stdin.write(`${capturedJsonStringify({ event: "user", message: { content } })}\n`),
-        );
-        await proc.stdin.flush();
+        await stdin.write(`${capturedJsonStringify({ event: "user", message: { content } })}\n`);
+        await stdin.flush();
       };
       seat.steer?.(async (content) => {
-        if (proc === undefined || run.shutdown.aborted) return run.sink?.steer(content, true);
+        if (run.shutdown.aborted) return run.sink?.steer(content, true);
         try {
           await writePrompt(content);
           run.sink?.steer(content, false);

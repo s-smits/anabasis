@@ -10,17 +10,10 @@ import { gitMaybe, gitOutput } from "../../src/meta/git.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "../../src/meta/path.ts";
 import { containsPath } from "../../src/meta/path-containment.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
+import { nonblankLines } from "../../src/meta/text.ts";
 import { importsOf } from "../runtime/gate.ts";
 import sourcePolicy from "./source-policy.json" with { type: "json" };
 import { scanTokens } from "./token-facts.ts";
-
-export function countNonBlank(text: string): number {
-  let n = 0;
-  for (const line of text.split("\n")) {
-    if (line.trim() !== "") n += 1;
-  }
-  return n;
-}
 
 export const NEW_FILE_CEILING = 800;
 export const NEW_FUNCTION_CEILING = 115;
@@ -34,28 +27,17 @@ const SKILL_MAIN = `${SKILL_MAIN_ROOT}/`;
 const HELPER_ROOTS = [".claude/", "tools/wri/", "studies/", "test/"] as const;
 const CHECK_CHILD = "src/kernel/check-child.ts";
 const META_LAYER = "src/meta/";
+const EXAM = ["src/examiner/", "src/audit/"];
+const BUILD_AND_EXAM = ["src/builder/", ...EXAM, "src/campaign/"];
+const CAMPAIGN = [...BUILD_AND_EXAM, "src/solver/"];
 const LAYER_FORBIDDEN: readonly (readonly [string, readonly string[]])[] = [
-  ["src/kernel/", ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/"]],
-  ["src/sandbox/", ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/"]],
-  ["src/solver/", ["src/builder/", "src/examiner/", "src/audit/", "src/campaign/"]],
-  ["src/tools/", ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/"]],
-  ["src/builder/", ["src/examiner/", "src/audit/"]],
-  [
-    "src/harness/",
-    [
-      "src/builder/",
-      "src/examiner/",
-      "src/audit/",
-      "src/solver/",
-      "src/campaign/",
-      "src/agent/",
-      "src/kernel/",
-    ],
-  ],
-  [
-    "src/agent/",
-    ["src/builder/", "src/examiner/", "src/audit/", "src/solver/", "src/campaign/", "src/harness/"],
-  ],
+  ["src/kernel/", CAMPAIGN],
+  ["src/sandbox/", CAMPAIGN],
+  ["src/solver/", BUILD_AND_EXAM],
+  ["src/tools/", CAMPAIGN],
+  ["src/builder/", EXAM],
+  ["src/harness/", [...CAMPAIGN, "src/agent/", "src/kernel/"]],
+  ["src/agent/", [...CAMPAIGN, "src/harness/"]],
 ];
 const SOURCE_EXT = /\.[cm]?[jt]sx?$/u;
 const PACKAGE_TEST = /^packages\/[^/]+\/test\//u;
@@ -168,7 +150,7 @@ function walkFiles(
   const files: string[] = [];
   for (const name of entries.toSorted()) {
     if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
-    const childTopRel = topRel === null ? null : topRel === "." ? name : join(topRel, name);
+    const childTopRel = topRel === null ? null : join(topRel, name);
     if (childTopRel !== null && isIgnoredPath(childTopRel, ignored)) continue;
     const childRel = join(rel, name);
     const full = base === "." ? childRel : join(base, childRel);
@@ -190,10 +172,6 @@ function walkFiles(
 
 function walkRoots(roots: readonly string[], base = "."): string[] {
   const real = (path: string): string => (existsSync(path) ? realpathSync(path) : resolve(path));
-  const under = (top: string, abs: string): string | null => {
-    const rel = relative(top, abs);
-    return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? null : rel || ".";
-  };
   const baseTop = gitMaybe(base, "rev-parse", "--show-toplevel");
   const realBase = baseTop === null ? null : real(baseTop);
   const items = roots.flatMap((root) => {
@@ -201,22 +179,17 @@ function walkRoots(roots: readonly string[], base = "."): string[] {
     if (!existsSync(full)) return [];
     const abs = real(full);
     const rawTop =
-      realBase !== null && under(realBase, abs) !== null
+      !isAbsolute(root) && realBase !== null && containsPath(abs, realBase)
         ? realBase
         : gitMaybe(abs, "rev-parse", "--show-toplevel");
     const top = rawTop === null ? null : real(rawTop);
-    const rel = top === null ? null : under(top, abs);
-    return top === null || rel === null ? [] : [{ root, top, rel }];
+    return top !== null && containsPath(abs, top) ? [{ root, top, rel: relative(top, abs) || "." }] : [];
   });
-  const ignoredByTop = new Map(
-    [...Map.groupBy(items, ({ top }) => top)].map(([top, group]) => [
-      top,
-      ignoredInRepo(top, new Set(group.map(({ rel }) => rel))),
-    ]),
-  );
-  const scopeByRoot = new Map(
-    items.map(({ root, top, rel }) => [root, { rel, ignored: ignoredByTop.get(top) ?? new Set<string>() }]),
-  );
+  const scopeByRoot = new Map<string, { rel: string; ignored: ReadonlySet<string> }>();
+  for (const [top, group] of Map.groupBy(items, (item) => item.top)) {
+    const ignored = ignoredInRepo(top, new Set(group.map(({ rel }) => rel)));
+    for (const { root, rel } of group) scopeByRoot.set(root, { rel, ignored });
+  }
   return roots.flatMap((root) => {
     const scope = scopeByRoot.get(root);
     return scope === undefined ? walkFiles(root, base) : walkFiles(root, base, scope.ignored, scope.rel);
@@ -250,7 +223,7 @@ function sizeFindings(path: string, text: string, copiedLimit?: number): SourceP
     }
   }
   const fileLimit = copiedLimit ?? NEW_FILE_CEILING;
-  const lines = countNonBlank(text);
+  const lines = nonblankLines(text);
   if (lines > fileLimit && !(copiedLimit === undefined && path.endsWith(".md"))) {
     findings.push({ check: "file-size", path, detail: `${lines} nonblank lines exceeds ${fileLimit}` });
   }
@@ -303,7 +276,7 @@ function staleCopyLimits(read: (path: string) => string | null): SourcePolicyFin
           {
             check: "stale-copy-limit",
             path,
-            detail: `${countNonBlank(text)} nonblank lines and no function over ${NEW_FUNCTION_CEILING}: the ceiling exempts nothing`,
+            detail: `${nonblankLines(text)} nonblank lines and no function over ${NEW_FUNCTION_CEILING}: the ceiling exempts nothing`,
           },
         ]
       : [];

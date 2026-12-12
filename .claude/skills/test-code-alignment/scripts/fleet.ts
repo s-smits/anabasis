@@ -234,28 +234,20 @@ export function takeFleetBatch<J extends FleetJob>(
   );
   const picked: FleetTask<J>[] = [];
   const primaryFile = queue[firstIdx]?.job.file;
-  for (let i = 0; i < queue.length && picked.length < cap; ) {
-    const item = queue[i];
-    if (item === undefined) break;
-    if (item.job.file === primaryFile && canTake(item)) {
-      picked.push(item);
-      queue.splice(i, 1);
-    } else {
-      i += 1;
-    }
-  }
-  if (picked.length < 8) {
+  const take = (sameFile: boolean) => {
     for (let i = 0; i < queue.length && picked.length < cap; ) {
       const item = queue[i];
       if (item === undefined) break;
-      if (canTake(item)) {
+      if ((!sameFile || item.job.file === primaryFile) && canTake(item)) {
         picked.push(item);
         queue.splice(i, 1);
       } else {
         i += 1;
       }
     }
-  }
+  };
+  take(true);
+  if (picked.length < 8) take(false);
   return picked;
 }
 
@@ -285,6 +277,16 @@ export function isCompleteResult(
   return expectedSuites.every((suite) => Object.hasOwn(result.killed, suite));
 }
 
+interface StreamState<J extends FleetJob> {
+  readonly completed: Set<string>;
+  readonly baselineFailed: Set<string>;
+  readonly resultFiles?: Set<string>;
+  readonly stopAtKill: boolean;
+  readonly recordResult: (job: J, result: Result) => void;
+  doneCounts?: { readonly tested: number; readonly unrun: number } | undefined;
+  protocolError?: boolean | undefined;
+}
+
 export function handleStreamLine<J extends FleetJob>(
   line: string,
   byFile: ReadonlyMap<
@@ -294,15 +296,7 @@ export function handleStreamLine<J extends FleetJob>(
       readonly mutants: ReadonlyMap<string, { readonly line: number; readonly label: string }>;
     }
   >,
-  state: {
-    readonly completed: Set<string>;
-    readonly baselineFailed: Set<string>;
-    readonly resultFiles?: Set<string>;
-    readonly stopAtKill: boolean;
-    readonly recordResult: (job: J, result: Result) => void;
-    doneCounts?: { readonly tested: number; readonly unrun: number } | undefined;
-    protocolError?: boolean | undefined;
-  },
+  state: StreamState<J>,
 ): boolean {
   if (line === DONE_PREFIX || line.startsWith(`${DONE_PREFIX} `) || line.startsWith(`${DONE_PREFIX}\t`)) {
     const doneMatch = DONE_LINE.exec(line);
@@ -366,11 +360,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   readonly seconds: number;
   readonly deadline: number;
   readonly recordResult: (job: J, result: Result) => void;
-}): Promise<{
-  readonly completed: ReadonlySet<string>;
-  readonly baselineFailed: ReadonlySet<string>;
-  readonly ok: boolean;
-}> {
+}) {
   const { worker, batch, stopAtKill, seconds, deadline, recordResult } = req;
   const byFile = new Map<
     string,
@@ -420,19 +410,10 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   const pending: { readonly job: J; readonly result: Result }[] = [];
   const completed = new Set<string>();
   const baselineFailed = new Set<string>();
-  const resultFiles = new Set<string>();
-  const streamState: {
-    readonly completed: Set<string>;
-    readonly baselineFailed: Set<string>;
-    readonly resultFiles: Set<string>;
-    readonly stopAtKill: boolean;
-    readonly recordResult: (job: J, result: Result) => void;
-    doneCounts?: { readonly tested: number; readonly unrun: number } | undefined;
-    protocolError?: boolean | undefined;
-  } = {
+  const streamState: StreamState<J> = {
     completed,
     baselineFailed,
-    resultFiles,
+    resultFiles: new Set(),
     stopAtKill,
     recordResult: (job, result) => {
       pending.push({ job, result });
@@ -475,7 +456,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
       if (!sawDone && errText.trim() !== "") {
         console.error(`${worker.name}: ${errText.trim().split("\n")[0] ?? ""}`);
       }
-      return { completed: new Set(), baselineFailed: new Set(), ok: false };
+      return { completed: new Set<string>(), baselineFailed: new Set<string>(), ok: false };
     }
     for (const { job, result } of pending) recordResult(job, result);
     return { completed, baselineFailed, ok: true };
@@ -504,31 +485,22 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   const workers: Worker[] =
     localWorkers > 0 ? [{ kind: "local", name: "here", system: localSystem, workers: localWorkers }] : [];
   const remotes: RemoteWorker[] = [];
-  const allowRemote =
+  const candidates =
     Date.now() < deadline &&
     (checkHost()?.trim() ?? "") !== "here" &&
-    gitMaybe(root, "rev-parse", "--git-dir") !== null;
-  if (allowRemote) {
-    const candidates = hostsFor(root).filter(
-      (host) => !(exclude?.has(host.name) === true || exclude?.has(host.ssh) === true),
+    gitMaybe(root, "rev-parse", "--git-dir") !== null
+      ? hostsFor(root).filter((host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true)
+      : [];
+  if (candidates.length > 0) {
+    const commit = snapshotTree(root, "mutate snapshot");
+    const pin = pinnedBun(root);
+    const benches = benchesForRoot(root);
+    const runTag = `${ownName()}-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`;
+    const ready = await Promise.all(
+      candidates.map((host) => prepareRemote({ host, root, commit, pin, benches, runTag })),
     );
-    if (candidates.length > 0) {
-      const [commit, pin, benches] = [
-        snapshotTree(root, "mutate snapshot"),
-        pinnedBun(root),
-        benchesForRoot(root),
-      ];
-      const runTag = `${ownName()}-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`;
-      const ready = await Promise.all(
-        candidates.map((host) => prepareRemote({ host, root, commit, pin, benches, runTag })),
-      );
-      for (const remote of ready) {
-        if (remote !== null) {
-          remotes.push(remote);
-          workers.push(remote);
-        }
-      }
-    }
+    remotes.push(...ready.filter((remote) => remote !== null));
+    workers.push(...remotes);
   }
   if (workers.length === 0) {
     throw new Error("no mutation workers available (all hosts unavailable or excluded)");

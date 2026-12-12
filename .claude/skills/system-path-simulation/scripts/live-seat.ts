@@ -342,7 +342,7 @@ async function runPostStartDebrief(input: {
       summaryLines: (events, startFrom) => told(readingOf(events, startFrom, [])),
     });
     const note = ran.crash === null ? "" : ` [crash: ${ran.crash}]`;
-    console.log(`debrief (${ran.seat.mode}, $${ran.billed.toFixed(2)})${note}: ${debriefPath}`);
+    console.log(`debrief ($${ran.billed.toFixed(2)})${note}: ${debriefPath}`);
   } catch (error) {
     const msg = errorMessage(error);
     writeFileSync(debriefPath, `# Post-simulation debrief failed\n\n${msg}\n`);
@@ -535,7 +535,7 @@ async function debriefVerb(args: CommandArgs, rest: readonly string[]): Promise<
   if (args.flag("dry-run")) {
     console.log(
       [
-        `debrief dry-run: seat ${ran.seat.seat}${ran.seat.session === null ? "" : ` (${ran.seat.session})`}, model ${ran.seat.model ?? "?"}, effort ${ran.seat.effort}, mode ${ran.seat.mode} (${ran.seat.reason})`,
+        `debrief dry-run: seat ${ran.seat.seat}${ran.seat.session === null ? "" : ` (${ran.seat.session})`}, model ${ran.seat.model ?? "?"}, effort ${ran.seat.effort}`,
         `=== SYSTEM\n${ran.prompt.system}`,
         `=== OPENING\n${ran.prompt.opening}`,
       ].join("\n\n"),
@@ -543,7 +543,7 @@ async function debriefVerb(args: CommandArgs, rest: readonly string[]): Promise<
     return 0;
   }
   if (ran.outPath !== null) {
-    console.log(`debrief (${ran.seat.mode}, $${ran.billed.toFixed(2)}): ${ran.outPath}`);
+    console.log(`debrief ($${ran.billed.toFixed(2)}): ${ran.outPath}`);
   }
   if (ran.markdown !== null) console.log(ran.markdown);
   return ran.crash === null ? 0 : 1;

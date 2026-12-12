@@ -290,8 +290,10 @@ export function traceReadingOf(
   folder: string,
   events: readonly LogEvent[],
   from: number,
-  sessionFilter: string | null = null,
+  sessionFilter: string | ReadonlySet<string> | null = null,
 ) {
+  const matches = (id: string) =>
+    sessionFilter === null || (isString(sessionFilter) ? id === sessionFilter : sessionFilter.has(id));
   const stretch = events.slice(from);
   const traces = tracesIn(stretch);
   const load = transcriptLoader(folder);
@@ -319,9 +321,7 @@ export function traceReadingOf(
   let totalErrors = 0;
   const perSession = new Map<string, number>();
   const rows = traces
-    .filter(
-      (item): item is Turn => item.part === "turn" && (sessionFilter === null || item.id === sessionFilter),
-    )
+    .filter((item): item is Turn => item.part === "turn" && matches(item.id))
     .map((turn) => {
       const index = (perSession.get(turn.id) ?? 0) + 1;
       perSession.set(turn.id, index);
@@ -365,7 +365,7 @@ export function traceReadingOf(
     (kind === "draft.finished" || kind === "exam.finished" || kind === "build.finished") &&
     isString(data.session) &&
     isString(data.ended) &&
-    (sessionFilter === null || data.session === sessionFilter)
+    matches(data.session)
       ? [`${data.session}:${data.ended}`]
       : [],
   );

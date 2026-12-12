@@ -264,6 +264,31 @@ describe("the solve isolation's policy", () => {
     },
     60_000,
   );
+
+  it("refuses writes beside $HOME in the solve root while keeping $HOME, $TMPDIR, and read-only staged usable", async () => {
+    await inSeat(workRepo(), [], async (wall, run) => {
+      writeFileSync(join(wall.dirs.staged, "fixture.txt"), "STAGED_OK\n");
+      const out = await run(
+        [
+          `printf ok > "$HOME/in-home.txt" && echo home-ok`,
+          `printf ok > "$TMPDIR/in-tmp.txt" && echo tmp-ok`,
+          `cat "${join(wall.dirs.staged, "fixture.txt")}"`,
+          `(printf leak > "${join(wall.dirs.staged, "leak.txt")}") 2>/dev/null && echo staged-wrote || echo staged-denied`,
+          `(mkdir -p ../output || printf leak > ../escape.txt) 2>/dev/null && echo parent-wrote || echo parent-denied`,
+        ].join("\n"),
+      );
+      expect(out.trim().split("\n")).toEqual([
+        "home-ok",
+        "tmp-ok",
+        "STAGED_OK",
+        "staged-denied",
+        "parent-denied",
+      ]);
+      expect(existsSync(join(wall.dirs.staged, "leak.txt"))).toBe(false);
+      expect(existsSync(join(wall.dirs.root, "output"))).toBe(false);
+      expect(existsSync(join(wall.dirs.root, "escape.txt"))).toBe(false);
+    });
+  }, 60_000);
 });
 
 describe("the wall's probe", () => {
@@ -313,8 +338,8 @@ describe("the rename guard", () => {
     const canary = join(repoRoot, "canary.txt");
     writeFileSync(canary, "LINKED-CANARY\n");
     await inSeat(repoRoot, [], async (wall, run) => {
-      expect(statSync(canary).dev).toBe(statSync(wall.dirs.root).dev);
-      const [linked, cloned] = [join(wall.dirs.root, "linked.txt"), join(wall.dirs.root, "cloned.txt")];
+      expect(statSync(canary).dev).toBe(statSync(wall.dirs.home).dev);
+      const [linked, cloned] = [join(wall.dirs.home, "linked.txt"), join(wall.dirs.home, "cloned.txt")];
       const output = await run(
         `echo started; ln ${canary} ${linked} 2>&1; cat ${linked} 2>&1; cp -c ${canary} ${cloned} 2>&1; cat ${cloned} 2>&1; true`,
       );
@@ -329,8 +354,8 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
     const repoRoot = workRepo();
     writeFileSync(join(repoRoot, "secret.txt"), "OPEN-CANARY\n");
     await inSeat(repoRoot, [], async (wall, run) => {
-      const app = join(wall.dirs.root, "Probe.app");
-      const leak = join(wall.dirs.root, "leak.txt");
+      const app = join(wall.dirs.home, "Probe.app");
+      const leak = join(wall.dirs.home, "leak.txt");
       mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
       writeFileSync(
         join(app, "Contents", "MacOS", "Probe"),

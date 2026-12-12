@@ -682,7 +682,7 @@ async function runCell(
     const policy = commandIsolationPolicy(base, { ...dirs, toolTree: sandbox.tree.tools });
     const process = capturedSpawn({
       cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), [capturedExecPath, CHECK_CHILD]),
-      cwd: root,
+      cwd: dirs.home,
       env: policy.environment,
       detached: true,
       stdin: new TextEncoder().encode(capturedJsonStringify(input)),

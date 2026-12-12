@@ -491,7 +491,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
       },
       going,
     });
-  const solveAll = async (tasks: readonly string[]): Promise<boolean> => {
+  const solveAll = async (tasks: readonly string[], screening = false): Promise<boolean> => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
     const had = Map.groupBy(
       solvesUnder(read(log), fixed).filter(({ counts: own }) => own),
@@ -507,7 +507,9 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     killed();
     quiet.tail();
     await ruleLeft(stageFixed);
-    await judgeLeft(stageFixed);
+    if (!screening || fixed.judge?.tieBreak !== true) {
+      await judgeLeft(stageFixed);
+    }
     killed();
     return going();
   };
@@ -616,7 +618,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
     const screenSet = new Set(screenTasks);
     if (
       !solvesUnder(read(log), fixed).some(({ under }) => !screenSet.has(under.task)) &&
-      (await work.solveAll(screenTasks))
+      (await work.solveAll(screenTasks, true))
     ) {
       const stage1Events = read(log);
       const stage1 = compared(stage1Events, { ...fixed, tasks: screenTasks }, NO_LABELS);

@@ -65,6 +65,7 @@ interface Mode {
   readonly kind: "exam" | "draft";
   readonly system: string;
   readonly opening: string;
+  readonly compacted?: () => string;
   readonly started: JsonObject;
   readonly tools: readonly AgentTool[];
   readonly enters: string;
@@ -242,7 +243,9 @@ async function examining(
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
       const putsLeft = Math.max(0, current.limits.puts - mode.result().puts);
       const putsUnit = mode.kind === "draft" ? "draft" : "proposal";
-      const opening = compacted ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.opening}` : "";
+      const opening = compacted
+        ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
+        : "";
       compacted = false;
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };

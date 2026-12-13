@@ -464,7 +464,7 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
     if (said === null) {
       return line === "" ||
         line.endsWith("put to the gate in this session.") ||
-        line.startsWith("Target not yet met;") ||
+        line.startsWith("Target not yet met.") ||
         line.startsWith("Draft limit reached ")
         ? []
         : [["", "", null]];
@@ -638,7 +638,7 @@ describe("a session that writes tasks", () => {
 
     const partial = seat("write", [propose(2), finish]);
     await examine({ ...partial.request, wanted: 5 });
-    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met;");
+    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met.");
     expect(JSON.stringify(partial.of(CALLED)[0])).not.toContain("of 5");
 
     const capped = seat("write", [propose(2), finish]);
@@ -1292,7 +1292,9 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(existsSync(join(keep, "tasks", "pending.json"))).toBe(true);
     const homeTexts = withHome.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     expect(homeTexts[0]).toContain(cue);
-    expect(homeTexts[0]).toContain("## Frozen Contract");
+    expect(homeTexts[0]).toContain("Ask x-compact: 0 held out, 0 of 4 drafts put to the gate.");
+    expect(homeTexts[0]).toContain("opening.md, reviews.json, metrics.json, and tasks/<id>.json");
+    expect(homeTexts[0]).not.toContain("## Frozen Contract");
     expect(homeTexts[1]).toContain("held out.");
     expect(readFileSync(join(keep, "opening.md"), "utf8")).toContain("## Frozen Contract");
   });

@@ -257,7 +257,7 @@ function proposeTool(desk: Desk): AgentTool {
         if (!supplied(desk)) {
           const next = spent(desk)
             ? "Draft limit reached for this session. Call finish."
-            : "Target not yet met; keep proposing verified batches until the host reports Target met.";
+            : "Target not yet met.";
           return text(`${said}\n\n${next}`);
         }
         desk.wrapUp = WRAP_UP_TURNS;
@@ -535,8 +535,9 @@ export function writing(
       budget: asked.budget,
     });
     syncExamHome(home, asked, events, { history, opening, hostTasks });
-    return { opening, wake: history.wake ?? history };
+    return { opening, wake: history.wake ?? history, refused: history.refused };
   };
+  let askSince: number | undefined;
   let told = openedOn(request, before).opening;
   const desk: Desk = {
     request,
@@ -562,6 +563,27 @@ export function writing(
     get opening(): string {
       return told;
     },
+    ...(home === undefined
+      ? {}
+      : {
+          compacted: () => {
+            const events = read(desk.request.log, OPENING_KINDS);
+            const { opening, wake, refused } = openedOn(desk.request, events, askSince);
+            told = opening;
+            return [
+              `Ask ${desk.request.id}: ${String(desk.held.length)} held out, ${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate.`,
+              wake.latestComparison,
+              wake.reviews,
+              wake.promoted,
+              refused.length === 0
+                ? null
+                : `Unresolved refused drafts:\n${refused.map((line) => `- ${line}`).join("\n")}`,
+              "Full frozen contract and exam files are current in your home: opening.md, reviews.json, metrics.json, and tasks/<id>.json.",
+            ]
+              .filter(isString)
+              .join("\n\n");
+          },
+        }),
     get started() {
       const asked = desk.request;
       return {
@@ -598,6 +620,7 @@ export function writing(
       });
       const events = read(next.log, OPENING_KINDS);
       const since = events.findLastIndex(({ kind }) => kind === "exam.started");
+      askSince = since;
       const { opening, wake } = openedOn(next, events, since);
       told = opening;
       return wakeMessage(wake, next.limits);

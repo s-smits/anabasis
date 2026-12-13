@@ -105,7 +105,43 @@ interface RegressionReport {
   readonly cohorts: readonly RuntimeCohort[];
 }
 
-const T_ONE_SIDED_90 = [3.078, 1.886, 1.638, 1.533, 1.476, 1.44, 1.415, 1.397, 1.383, 1.372];
+const T_ONE_SIDED_90 = [
+  3.0777, 1.8856, 1.6377, 1.5332, 1.4759, 1.4398, 1.4149, 1.3968, 1.383, 1.3722, 1.3634, 1.3562, 1.3502,
+  1.345, 1.3406, 1.3368, 1.3334, 1.3304, 1.3277, 1.3253, 1.3232, 1.3212, 1.3195, 1.3178, 1.3163, 1.315,
+  1.3137, 1.3125, 1.3114, 1.3104,
+];
+const Z_90 = 1.2815515655446004;
+
+function oneSidedT90(k: number): number {
+  const df = k - 1;
+  const exact = T_ONE_SIDED_90[df - 1];
+  if (exact !== undefined) return exact;
+  return Z_90 + (Z_90 ** 3 + Z_90) / (4 * df) + (5 * Z_90 ** 5 + 16 * Z_90 ** 3 + 3 * Z_90) / (96 * df * df);
+}
+
+export function baselineBand(values: readonly number[]) {
+  const k = values.length;
+  if (k === 0) {
+    return { k: 0, mean: null, sd: null, se: null, range: null, halfWidth: null, lower: null, upper: null };
+  }
+  const mean = values.reduce((s, v) => s + v, 0) / k;
+  const range: readonly [number, number] = [Math.min(...values), Math.max(...values)];
+  if (k < 2) {
+    return { k, mean, sd: null, se: null, range, halfWidth: null, lower: null, upper: null };
+  }
+  const sd = Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / (k - 1));
+  const halfWidth = oneSidedT90(k) * sd * Math.sqrt(1 + 1 / k);
+  return {
+    k,
+    mean,
+    sd,
+    se: sd / Math.sqrt(k),
+    range,
+    halfWidth,
+    lower: mean - halfWidth,
+    upper: mean + halfWidth,
+  };
+}
 const UNKNOWN = "?/?";
 const sumBy = (recs: readonly BenchRecord[], k: "points" | "total" | "solveUsd" | "judgeUsd") =>
   recs.reduce((s, r) => s + r[k], 0);
@@ -113,7 +149,7 @@ const rangeOf = (v: readonly number[]): readonly [number, number] | null =>
   v.length > 0 ? [Math.min(...v), Math.max(...v)] : null;
 const signed = (v: number) => (v > 0 ? `+${String(v)}` : String(v));
 
-function tallyPaired(built: readonly BenchRecord[], base: readonly BenchRecord[]) {
+export function tallyPaired(built: readonly BenchRecord[], base: readonly BenchRecord[]) {
   let [wins, losses, ties] = [0, 0, 0];
   for (const [i, b] of built.entries()) {
     const a = base[i];
@@ -140,13 +176,11 @@ function cohortVerdict(
   if (target === undefined) {
     return null;
   }
-  const k = baselines.length;
-  if (k < 2) {
-    return `insufficient-baseline (k=${String(k)} same-runtime ${tier}; direction only)`;
+  const band = baselineBand(baselines);
+  if (band.k < 2 || band.mean === null || band.sd === null || band.halfWidth === null) {
+    return `insufficient-baseline (k=${String(band.k)} same-runtime ${tier}; direction only)`;
   }
-  const mean = baselines.reduce((s, v) => s + v, 0) / k;
-  const sd = Math.sqrt(baselines.reduce((s, v) => s + (v - mean) ** 2, 0) / (k - 1));
-  const w = (T_ONE_SIDED_90[k - 2] ?? 1.282) * sd * Math.sqrt(1 + 1 / k);
+  const { k, mean, sd, halfWidth: w } = band;
   const label = `${tier} band ${(mean - w).toFixed(1)}–${(mean + w).toFixed(1)} (k=${String(k)}, mean ${mean.toFixed(1)}, s ${sd.toFixed(1)}, one-sided 10%)`;
   if (target.uncutBuilt > mean + w) {
     return `above ${label}`;

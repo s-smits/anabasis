@@ -223,6 +223,36 @@ export function wholeLines(path: string): string {
   return text.slice(0, text.lastIndexOf("\n") + 1);
 }
 
+export const campaignOriginKey = (openedAt: string, project: string | null): string | null =>
+  openedAt === "" ? null : `${openedAt}\0${project ?? ""}`;
+
+function compareScores(a: readonly number[], b: readonly number[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export function keepBestOrigin<T extends { readonly name: string; readonly score: readonly number[] }>(
+  byOrigin: Map<string, T>,
+  key: string,
+  item: T,
+): T | null {
+  const prev = byOrigin.get(key);
+  if (prev === undefined) {
+    byOrigin.set(key, item);
+    return null;
+  }
+  const cmp = compareScores(item.score, prev.score);
+  if (cmp > 0 || (cmp === 0 && item.name < prev.name)) {
+    byOrigin.set(key, item);
+    return prev;
+  }
+  return item;
+}
+
 export function promptOpeningOf(
   path: string,
 ): { readonly opened: number; readonly promptHash: string } | null {

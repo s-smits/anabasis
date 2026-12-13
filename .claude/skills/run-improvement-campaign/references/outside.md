@@ -6,7 +6,7 @@ For OS-port, runtime-parity, and workspace-coupling diagnosis, see [eval-regress
 
 ## Trigger and ledger
 
-At least one live slot stays on `jobstat` (unless its domain circuit breaker is tripped). Whenever a `jobstat` run rests or ends with `>= 1` retained promotion, run one native `pi-durable` `runs bench <run>` read per digest against `bareSolver` (`--arm pi:base`, never a second hand-started wrapper sitting):
+At least one live slot stays on `jobstat` (unless its domain circuit breaker or unresolved prompt drift is active). Whenever a `jobstat` run rests or ends with `>= 1` retained promotion, run one native `pi-durable` `runs bench <run>` read per digest against `bareSolver` (`--arm pi:base`, never a second hand-started wrapper sitting):
 
 ```sh
 bun run runs bench <campaign> [--as <label>] [--harness <digest>] [--login N] [--wait] --yes

@@ -154,8 +154,11 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   [REPORTED]: reportLine,
 };
 
-export function promotionsOf(events: readonly LogEvent[]): Promotion[] {
-  const { epochs, reads } = climbReportData(events);
+export function promotionsOf(
+  events: readonly LogEvent[],
+  climb: ReturnType<typeof climbReportData> = climbReportData(events),
+): Promotion[] {
+  const { epochs, reads } = climb;
   const standing: typeof epochs = [];
   for (const epoch of epochs.slice(1)) {
     if (epoch.reverted === true) standing.pop();

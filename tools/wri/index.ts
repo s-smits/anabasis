@@ -15,6 +15,20 @@ import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
 
+interface InvestigationEntry {
+  readonly folder: string;
+  readonly date: string | null;
+  readonly campaigns: readonly string[];
+  readonly logs: readonly string[];
+  readonly multiCampaign: boolean;
+  readonly summary: string | null;
+  readonly constraint: string | null;
+  readonly findings: Readonly<Record<string, number>> | null;
+  readonly vetting: Readonly<Record<string, number>> | null;
+  readonly files: readonly string[];
+  readonly parsed: string;
+}
+
 export interface SynthesisRef {
   readonly folder: string;
   readonly date: string | null;
@@ -89,7 +103,7 @@ function counted(counts: Readonly<Record<string, number>> | null): string {
         .join(", ");
 }
 
-function entryOf(root: string, folder: string) {
+function entryOf(root: string, folder: string): InvestigationEntry {
   const dir = join(root, folder);
   const names = readdirSync(dir).toSorted((a, b) => compareCodeUnits(basename(b, ".md"), basename(a, ".md")));
   const summary = STAND_INS.flatMap((re) => names.find((n) => re.test(n)) ?? [])[0] ?? null;
@@ -153,6 +167,7 @@ function entryOf(root: string, folder: string) {
     folder,
     date: dateOf(folder),
     campaigns: [...new Set(logs.map(campaignName))],
+    logs,
     multiCampaign: logs.length > 1,
     summary,
     constraint,
@@ -185,14 +200,19 @@ export function synthesesByCampaign(root: string): Map<string, SynthesisRef> {
   return found;
 }
 
+export function investigationEntries(root: string): InvestigationEntry[] {
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .filter((n) => !n.startsWith(".") && n !== INDEX && isDir(join(root, n)))
+    .map((f) => entryOf(root, f))
+    .toSorted((a, b) => compareCodeUnits(b.date ?? "", a.date ?? "") || compareCodeUnits(b.folder, a.folder));
+}
+
 export function investigationIndex(
   root: string,
   { runs, now }: { readonly runs: readonly Run[]; readonly now: number },
 ) {
-  const folders = readdirSync(root).filter((n) => n !== INDEX && isDir(join(root, n)));
-  const entries = folders
-    .map((f) => entryOf(root, f))
-    .toSorted((a, b) => compareCodeUnits(b.date ?? "", a.date ?? "") || compareCodeUnits(b.folder, a.folder));
+  const entries = investigationEntries(root);
   const parsed = countBy(entries, ({ parsed: p }) => p);
   const formatCampaigns = (campaigns: readonly string[]) =>
     campaigns.length === 0

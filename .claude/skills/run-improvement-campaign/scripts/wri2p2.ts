@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName, lastAt } from "#skills/main/logs.ts";
+import { openingOf as campaignOpeningOf } from "#src/campaign/opening.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import {
   existsSync,
@@ -19,9 +20,12 @@ import { CODE_TREES } from "#tools/campaign/campaign.ts";
 import { envRunsFile } from "#tools/runs/host-config.ts";
 import { lastLaunch, stillRunning } from "#tools/runs/receipt.ts";
 import {
+  campaignOriginKey,
   domainOf,
+  everyRun,
   HERE,
   isCampaign,
+  keepBestOrigin,
   logEvents,
   processes,
   promptOpeningOf,
@@ -411,11 +415,11 @@ const knownIn = (repo: string, known: readonly Run[], running: () => readonly Ru
   };
 };
 
-function held<T>(path: string, reader: (path: string) => T): T | null {
+function held<T>(path: string, reader: (path: string) => T, lenient = false): T | null {
   try {
     return reader(path);
   } catch (cause) {
-    if (existsSync(path)) throw cause;
+    if (!lenient && existsSync(path)) throw cause;
     return null;
   }
 }
@@ -505,34 +509,8 @@ export function promptDriftWarnings(runs: readonly PromptRecord[]): string[] {
     });
 }
 
-function promptDriftIn(known: readonly Run[], domains: ReadonlySet<string>): string[] {
-  if (domains.size === 0) return [];
-  const candidates = known.filter(
-    (r) =>
-      isCampaign(r) &&
-      r.seed !== true &&
-      !r.name.startsWith("test-") &&
-      !r.name.startsWith("sim-") &&
-      domains.has(domainOf(r.name)),
-  );
-  const { promotionsOf } = logMetricsIn(candidates, () => []);
-  const byDomain = Map.groupBy(
-    candidates.flatMap((r) => {
-      const head = held(r.path, promptOpeningOf);
-      return head === null ? [] : [{ name: r.name, ...head }];
-    }),
-    ({ name }) => domainOf(name),
-  );
-  const records: PromptRecord[] = [];
-  for (const items of byDomain.values()) {
-    for (const item of items.toSorted((a, b) => b.opened - a.opened)) {
-      const promotions = promotionsOf(item.name) ?? 0;
-      records.push({ ...item, promotions });
-      if (promotions > 0) break;
-    }
-  }
-  return promptDriftWarnings(records);
-}
+const isAlertRun = (r: Run, domains: ReadonlySet<string>) =>
+  isCampaign(r) && r.seed !== true && !r.name.startsWith("test-") && domains.has(domainOf(r.name));
 
 export function domainBreakers(standing: readonly Pick<Standing, "row" | "opened">[]): string[] {
   const byDomain = Map.groupBy(
@@ -661,12 +639,9 @@ export function dueLines(
 function changedAt(dir: string): number {
   const entries = (f: string) => (existsSync(f) ? readdirSync(f).map((e) => join(f, e)) : []);
   return Math.max(
-    ...[dir, ...entries(dir), ...entries(join(dir, "lanes"))].flatMap((path) => {
-      try {
-        return [statSync(path).mtimeMs];
-      } catch {
-        return [];
-      }
+    ...[dir, ...entries(dir), ...entries(join(dir, "lanes"))].flatMap((p) => {
+      const s = statSync(p, { throwIfNoEntry: false });
+      return s === undefined ? [] : [s.mtimeMs];
     }),
   );
 }
@@ -699,9 +674,8 @@ function open(args: CommandArgs, repo: string): number {
   if (runs.length === 0) args.die(USAGE);
   for (const name of runs) readNamed(name, repo);
   const [root, hosts] = [wriRoot(repo), envRunsFile(repo)];
-  const out = resolve(
-    args.value("out") ?? join(root, `${new Date().toISOString().slice(0, 10)}-${runs.join("+")}`),
-  );
+  const day = new Date().toISOString().slice(0, 10);
+  const out = resolve(args.value("out") ?? join(root, `${day}-${runs.join("+")}`));
   mkdirSync(out, { recursive: true });
   writeFileSync(
     join(out, MARKER),
@@ -710,9 +684,7 @@ function open(args: CommandArgs, repo: string): number {
   const env = existsSync(hosts) ? [`--env-file=${hosts}`] : [];
   const started = runSync(
     [capturedExecPath, ...env, WRI, "start", "--log", runs.join(","), "--out", out, "--snapshot"],
-    {
-      cwd: repo,
-    },
+    { cwd: repo },
   );
   runtimeProcess.stdout.write(started.stdout);
   runtimeProcess.stderr.write(started.stderr);
@@ -758,40 +730,71 @@ function ledgerViews(
   ];
 }
 
-function domainHistory(known: readonly Run[], domains: ReadonlySet<string>, now: number) {
-  const running = processes();
-  return known
-    .filter(
-      (r) => isCampaign(r) && r.seed !== true && !r.name.startsWith("test-") && domains.has(domainOf(r.name)),
-    )
-    .flatMap((run) => {
-      const events = held(run.path, logEvents);
-      if (events === null) return [];
-      const live = stillRunning(run, running);
-      const row = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
-      const opened = Date.parse(events[0]?.at ?? "");
-      return [{ row, opened: Number.isNaN(opened) ? 0 : opened }];
+export function domainAlerts(
+  known: readonly Run[],
+  domains: ReadonlySet<string>,
+  now: number,
+  running: readonly Running[] | null = processes(),
+  lenient = false,
+): string[] {
+  const byOrigin = new Map<
+    string,
+    Pick<Standing, "row" | "opened"> & {
+      readonly name: string;
+      readonly promptHash: string | null;
+      readonly score: readonly number[];
+    }
+  >();
+  for (const run of known) {
+    if (!isAlertRun(run, domains)) continue;
+    const events = held(run.path, logEvents, lenient);
+    if (events === null) continue;
+    const proj = campaignOpeningOf(events)?.project ?? null;
+    if (proj !== null && domainOf(proj) !== domainOf(run.name)) continue;
+    const live = running === null ? true : stillRunning(run, running);
+    const raw = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
+    const row = running === null ? { ...raw, live: raw.ending === null && raw.ablationPaused !== true } : raw;
+    const openEv = events.find(({ kind }) => kind === "campaign.opened");
+    const opened = Date.parse(openEv?.at ?? events[0]?.at ?? "");
+    const key = (openEv === undefined ? null : campaignOriginKey(openEv.at, proj)) ?? run.path;
+    const promptHash = held(run.path, promptOpeningOf, lenient)?.promptHash ?? null;
+    const lastMs = Date.parse(events.at(-1)?.at ?? "");
+    keepBestOrigin(byOrigin, key, {
+      row,
+      opened: Number.isNaN(opened) ? 0 : opened,
+      name: row.name,
+      promptHash,
+      score: [events.length, Number.isNaN(lastMs) ? 0 : lastMs],
     });
+  }
+  const unique = [...byOrigin.values()];
+  const drift = unique
+    .filter(({ row }) => !row.name.startsWith("sim-"))
+    .map(({ row, opened, promptHash }) => ({
+      name: row.name,
+      opened,
+      promotions: row.promotions,
+      promptHash,
+    }));
+  return [...domainBreakers(unique), ...promptDriftWarnings(drift)];
 }
 
 function main(args: CommandArgs): number {
-  const repo = runtimeProcess.cwd();
-  const [verb, dir] = args.positionals;
+  const [repo, [verb, dir]] = [runtimeProcess.cwd(), args.positionals];
   if (verb === "open") return open(args, repo);
   const known = readable(repo);
   if (verb === "due") {
+    const allRuns = everyRun(repo);
     const { shown, days, now, root } = standings(args, repo, known, args.positionals.slice(1));
-    const allRecent = standings(args, repo, known, []).shown;
-    const activeDomains = new Set(allRecent.map(({ row }) => domainOf(row.name)));
+    const activeDomains = new Set(
+      standings(args, repo, allRuns, []).shown.map(({ row }) => domainOf(row.name)),
+    );
     const head = gitMaybe(repo, "rev-parse", "HEAD") ?? "HEAD";
+    const namesShown = shown.map(({ row }) => row.name);
     for (const line of [
       ...dueLines(shown, changedAt, now, days),
-      ...domainBreakers(domainHistory(known, activeDomains, now)),
-      ...promptDriftIn(known, activeDomains),
-      ...pendingOutsideReads(
-        outsideOf(root),
-        shown.map(({ row }) => row.name),
-      ),
+      ...domainAlerts(allRuns, activeDomains, now),
+      ...pendingOutsideReads(outsideOf(root), namesShown),
       ...shown.filter(({ row }) => row.live).map((each) => unmeasured(repo, head, each)),
     ]) {
       console.log(line);
@@ -813,11 +816,11 @@ function main(args: CommandArgs): number {
   }
   if (dir === undefined) args.die(USAGE);
   const iteration = knownIn(repo, known);
-  const lines =
+  const out =
     verb === "next"
       ? nextOf(resolve(dir), iteration)
       : ledgerViews(resolve(dir), iteration.root, iteration.lengthOf, iteration.liveOf);
-  for (const line of lines) console.log(line);
+  for (const line of out) console.log(line);
   return 0;
 }
 

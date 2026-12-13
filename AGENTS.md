@@ -5,7 +5,7 @@ Repository invariants and map; read the owning skill before editing or answering
 | Scope | Read first | Related skills | Verify with |
 | --- | --- | --- | --- |
 | Agents, prompts, sandbox, starter | `design-and-seats` (§1–3) | `system-path-simulation`, `system-audit` | `seat-view.ts`, sandbox tests |
-| Campaign loop, admission, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `campaign-checkup`, `run-improvement-campaign`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
+| Campaign loop, admission, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `campaign-checkup`, `run-improvement-campaign`, `anti-regression`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
 | Comparisons, scoring, sampling, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner`, `comparison-review`, `campaign-checkup` | `promotion-tuner` replay |
 | Commits, PRs, checks, claims, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `commit-r`, `test-code-alignment` | `bun run gate`, `preflight.ts` |
 
@@ -154,7 +154,7 @@ Use pinned Bun (`package.json`), keep hooks on, run `bun run test -- <paths>` wh
 
 ### The stack and pull requests
 
-Releases land a full stack via `land --merge --tag vX.Y.Z`, enforcing fresh `--proof` logs at `top` for **both** Claude and Codex (`0` A/A steps, `0` reverts, `0` unadmitted instruments; patch `0.x.y+1`: ≥1 confirmed promo/family; minor `0.x+1.0`: ≥2/family + factor shift; major `1.0`: ≥6 across ≥2 domains) plus 3 reviewers—waivable only via operator `--waive-proof "<why>"`. Compare by commit (`runs source`), not version. Consolidate before release (`consolidate-stack`): compartment rewrites at top over adjacent folds.
+Releases land a full stack via `land --merge --tag vX.Y.Z`, enforcing fresh `--proof` logs at `top` for **both** Claude and Codex (`0` A/A steps, `0` reverts, `0` unadmitted instruments; patch `0.x.y+1`: ≥1 confirmed promo/family; minor `0.x+1.0`: ≥2/family + factor shift; major `1.0`: ≥6 across ≥2 domains)—waivable only via operator `--waive-proof "<why>"`—paired with a pre-tag settled `buffer` canary check (`anti-regression`) and 3 reviewers. Compare by commit (`runs source`), not version. Consolidate before release (`consolidate-stack`): compartment rewrites at top over adjacent folds.
 
 Run `stack-pr` (`scripts/stack.ts`) before branching/pushing: extend owning PR or stack a draft (`land -- <top> --sanitize`, `--from` needs approval); one worktree/PR, no `git stash`, every commit passes checks; never edit another session's PR/worktree/run (replaying unchanged on restack is fine); push only your branch (`--force-with-lease`), verify remote, leave merging to operator. Label PRs by category (`CATEGORIES`, `land.ts`) and `I0`–`I3`; no title prefixes.
 

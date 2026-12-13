@@ -31,6 +31,7 @@ Run only the tiers needed for the question:
 | Finding from checkup | Combine with / hand off to |
 | --- | --- |
 | Live run needs pause, continue, login rotation, move, or `runs bench` | [run-management](../run-management/SKILL.md) (stop/new spend waits on `AGENTS.md` §3) |
+| Need one-shot regression view against baseline, last 5 WRIs, JobBench, or release proofs | [anti-regression](../anti-regression/SKILL.md) (`snapshot.ts`) |
 | Harness is guide-bloated, exam-coupled, or unused by solvers | [design-and-seats](../design-and-seats/SKILL.md) (`harness-versions.ts --diff`, `seat-view.ts`) |
 | Promotion reported or unseen `after` split looks weak | [comparison-reading](../comparison-reading/SKILL.md) (`starter-reads.ts --tasks`, `size.ts --draw`) |
 | External `runs bench` or cross-arm contrast needs unbiased diagnosis | [comparison-review](../comparison-review/SKILL.md) (sealed half-split + blind reading) |

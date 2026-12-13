@@ -208,7 +208,7 @@ const promotionRows = (runs: readonly Run[]) =>
     ]),
   );
 
-const releaseRows = (runs: readonly Run[]) =>
+export const releaseRows = (runs: readonly Run[]) =>
   [...Map.groupBy(runs, ({ release }) => release), ["every release", runs] as const].map(([release, own]) => [
     release,
     String(own.length),

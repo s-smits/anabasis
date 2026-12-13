@@ -33,7 +33,8 @@ Derive truth directly from `.ana/d2/*/log.jsonl`, `gh pr list`, `wri2p2.ts due`,
   ```
   Auto-pauses cleanly (`after: "ablation"`) after **2 confirmed promotions** (once the owed starter read settles) or **4 comparisons**, whichever comes first, waking `until.ts` and surfacing in `wri2p2.ts due`. Continuing past the cadence (e.g. a **long run** up to 5 promotions) requires named prediction IDs in `deviations.md` and `runs continue <name> --yes` ([lifecycle-policy.md](references/lifecycle-policy.md)).
 - **Domain circuit breaker & prompt-drift check:** when **`>= 2` consecutive finished or ablation-paused runs** (`>= 6` combined comparisons, excluding `environment`/`exam` aborts) finish at **`0` promotions** on one domain, `wri2p2.ts due` raises `breaker · <domain>` (and `prompt-drift · <domain>` whenever a domain's newest run prompt hash differs from its newest promoted run). **Halt further launches on that domain** until a fresh-context, unanchored audit of frozen inputs (prompt hash against transferring archive runs, drafted rubric shape, and external transfer) settles the cause and either a structural `commit-r` overhaul passes a bounded live micro-simulation or the operator decides a §3 change.
-- **Outside reads (`jobstat`):** keep one slot on `jobstat` unless its breaker is tripped. Whenever a `jobstat` run rests with `>= 1` retained promotion and no scored file in `data/bench/jobbench/scored/`, queue `bun run runs bench <run>` ([references/outside.md](references/outside.md), [eval-regressions.md](../whole-run-investigation/references/eval-regressions.md)).
+- **Frontier cadence & anti-regression canary ([anti-regression](../anti-regression/SKILL.md)):** optimise primarily for `jobstat` → JobBench transfer at a steady-state **`2:1` (`jobstat:buffer`)** planning cadence (`1:1` during shared scoring, supply, or scheduler overhauls; **`0:1`** whenever `breaker · jobstat` or unresolved `prompt-drift · jobstat` is active). Require a fresh, settled, measurement-valid `buffer` canary at the exact release head before every version tag (reported per solver family; reuse a qualifying release proof whenever it is `buffer`).
+- **Outside reads (`jobstat`):** keep one slot on `jobstat` unless its breaker or unresolved prompt drift is active. Whenever a `jobstat` run rests with `>= 1` retained promotion and no scored file in `data/bench/jobbench/scored/`, queue `bun run runs bench <run>` ([references/outside.md](references/outside.md), [eval-regressions.md](../whole-run-investigation/references/eval-regressions.md), [anti-regression](../anti-regression/SKILL.md) §3).
 
 ## 3. WRI2P2 investigation & adversarial vetting
 
@@ -50,12 +51,14 @@ bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts ledger <dir>
 
 ## 4. Fearless Keep-or-Revert protocol (run BEFORE planning new work)
 
+Run [anti-regression](../anti-regression/SKILL.md) (`bun .claude/skills/anti-regression/scripts/snapshot.ts --log <run> --baseline <locked-baseline>`) before deciding Keep-or-Revert: reconcile the last 5 WRI syntheses, matched active-hour counts (`activeClockOf`), unseen `written-after` splits, release A/A honesty, and JobBench partitions, and account for every applicable regression in `plan.md`.
+
 Lock a **Baseline** in `plan.md` (commit SHA, `git complexity` prod/test nonblank lines, matched-domain reference counts). Before writing new code, test each overhaul PR against precondition-free revert bars (unmet precondition = **FAIL / REVERT**):
 
 | Axis | Hard **REVERT** trigger on the tested PR |
 | --- | --- |
 | **No upside / bloat** | No measured gain on target factor, OR neutral outcome with `> +50` net prod lines |
-| **Climb** | Drops `promos/comp` below baseline on a climbing domain, hits `0/4` where baseline climbs `>= 50%`, or `> 2x` slower to promo 1 with no transfer gain |
+| **Climb** | Drops retained `promos/comp` (after reverts) below baseline on a climbing domain, hits `0/4` where baseline climbs `>= 50%`, or `> 2x` slower to promo 1 with no transfer gain |
 | **Transfer & wall** | `written-after` starter revert (`< 60%` win share) where baseline confirmed `>= 75%`, any Rule 3 wall leak, or powered A/A false step from a scoring/draw change |
 | **Supply & draft** | `exam` abort (`0` freeze), draft-audit deadlock, `< poweredFloor` (`15`) draws from batch sizing, packaging break, or `firstComparisonDoa` rising `> +15 pp` |
 | **Economy** | `$/comp` or active `h/comp` rising `> 1.5x` baseline |
@@ -82,13 +85,14 @@ Rank confirmed non-§3 findings from `vetting.md` by owning compartment and tier
 
 Prove every behavioural change via [system-path-simulation](../system-path-simulation/SKILL.md) before launching a full `--ablation` campaign (`U3`: replays + `gate`; `U0`/`U1`: real-input archive oracle + counterfactual replay + `rehearse` + wall tests + `mutate.ts` + walkthrough; iterative model loops: add `live-seat.ts prompt` diff + operator-approved bounded seeded sims `<= \$15–\$50`).
 
-After passing simulation: run `bun run land -- <top> --sanitize`, dry-run `runs fresh <pack> --ablation --as forkedPR<top>`, write `.ana/wri/predictions/<run>.md`, launch with `--ablation --yes` under operator authority, and arm an event-driven wake (`until.ts` + smart hook). Report Supply plus the four factors (`AGENTS.md` §1) at pass open and close.
+After passing simulation: run `bun run land -- <top> --sanitize`, reread [anti-regression](../anti-regression/SKILL.md) (`snapshot.ts`) alongside `wri2p2.ts due` to confirm breakers, cadence (`0:1`, `1:1`, or `2:1`), and carried findings, dry-run `runs fresh <pack> --ablation --as forkedPR<top>`, write `.ana/wri/predictions/<run>.md` with the regression falsifier, launch with `--ablation --yes` under operator authority, and arm an event-driven wake (`until.ts` + smart hook). Report Supply plus the four factors (`AGENTS.md` §1) at pass open and close.
 
 ## When to combine or hand off
 
 | Scenario | Combine with / hand off to |
 | --- | --- |
 | Fast mid-run health, harness-footprint, or stage-transition check before pausing | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `runs view`) |
+| Single-shot anti-regression overview (last 5 WRIs, `runs` population, matched active-hour delta, JobBench partitions, release proofs) | [anti-regression](../anti-regression/SKILL.md) (`snapshot.ts`) |
 | Executing the 6-lane audit + `vetting.md` once an ablation pauses or ends | [whole-run-investigation](../whole-run-investigation/SKILL.md) (`wri2p2.ts open`) |
 | Operating fleet launches, pauses, login rotations, or `runs bench` | [run-management](../run-management/SKILL.md) (`bun run runs fresh --ablation`) |
 | Auditing unseen `after` starter reads and off-policy archive replays before Keep-or-Revert | [comparison-reading](../comparison-reading/SKILL.md) + [promotion-tuner](../promotion-tuner/SKILL.md) |

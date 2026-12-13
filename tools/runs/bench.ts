@@ -61,8 +61,11 @@ export interface BenchRecord {
   readonly seconds: number;
   readonly cutCount: number;
   readonly cutUnknown: boolean;
+  readonly cutKnown: boolean;
   readonly peekedCount: number;
+  readonly peekedKnown: boolean;
   readonly delivered: boolean;
+  readonly deliveredKnown: boolean;
   readonly campaign: string | null;
   readonly buildOf: string | null;
 }
@@ -616,8 +619,11 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
     seconds: isNumber(raw.seconds) ? raw.seconds : 0,
     cutCount: Array.isArray(raw.cut) ? raw.cut.length : 0,
     cutUnknown: raw.cut === null,
+    cutKnown: Array.isArray(raw.cut) || raw.cut === null,
     peekedCount: Array.isArray(raw.peeked) ? raw.peeked.length : 0,
+    peekedKnown: Array.isArray(raw.peeked),
     delivered: isBoolean(raw.delivered) ? raw.delivered : true,
+    deliveredKnown: isBoolean(raw.delivered),
     campaign: campaignNameOf(buildOf),
     buildOf,
   };

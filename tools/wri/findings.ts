@@ -210,6 +210,7 @@ export function recordWith(
 
 interface Finding {
   readonly id: string;
+  readonly finding: string;
   readonly verdict: (typeof VERDICTS)[number];
   readonly lanes: readonly string[];
   readonly standing: string;
@@ -218,7 +219,7 @@ interface Finding {
   readonly fate: string;
 }
 
-function findingsIn(vetting: string): Finding[] {
+export function findingsIn(vetting: string): Finding[] {
   return tablesOf(vetting).flatMap(({ header, rows }) => {
     const cols = header.map(plain);
     const at = (n: string) => cols.indexOf(n);
@@ -234,6 +235,7 @@ function findingsIn(vetting: string): Finding[] {
         : [
             {
               id: `vet-${id}`,
+              finding: cell(row, "finding"),
               verdict,
               lanes: cell(row, "lanes").toLowerCase().match(FINDING) ?? [],
               standing: cell(row, "standing"),
@@ -255,6 +257,34 @@ export const standingLines = (register = readFileSync(REGISTER, "utf8")): string
     .map(([key = "", finding = ""]) => `- \`${key}\`: ${finding}`)
     .join("\n");
 
+const LANE_LINE = /^- lane (\d+): ([a-z]+)(.*)$/gmu;
+const OK_COUNT = /^, [a-z ]+, (\d+) findings?,/u;
+
+export function reportCoverageFaults(reports: string): string[] {
+  const lanes = [...reports.matchAll(LANE_LINE)].map(([, lane = "", state = "", rest = ""]) => ({
+    lane,
+    state,
+    count: state === "ok" ? (OK_COUNT.exec(rest)?.[1] ?? null) : null,
+  }));
+  if (lanes.length === 0) {
+    return ["reports.md has no recognisable lane summary rows (lane coverage unverified)"];
+  }
+  const incomplete = lanes.filter(({ state }) => state !== "ok");
+  const badCounts = lanes.filter(({ state, count }) => state === "ok" && count === null);
+  return [
+    ...(incomplete.length === 0
+      ? []
+      : [
+          `reports.md has incomplete lanes: ${incomplete.map(({ lane, state }) => `lane ${lane} (${state})`).join(", ")}`,
+        ]),
+    ...(badCounts.length === 0
+      ? []
+      : [
+          `reports.md has malformed finding count on lane(s) ${badCounts.map(({ lane }) => lane).join(", ")}`,
+        ]),
+  ];
+}
+
 export function vettingFaults(
   vetting: string,
   reports: string,
@@ -271,15 +301,25 @@ export function vettingFaults(
   const rows = tables.reduce((s, t) => s + t.rows.length, 0);
   const named = new Set(found.flatMap(({ lanes }) => lanes));
   const counts = new Map(
-    [...reports.matchAll(/^- lane (\d+): ok, [a-z ]+, (\d+) findings?,/gmu)].map(([, l = "", c]) => [
-      l,
-      Number(c),
-    ]),
+    [...reports.matchAll(LANE_LINE)].flatMap(([, l = "", state = "", rest = ""]) => {
+      const c = state === "ok" ? OK_COUNT.exec(rest)?.[1] : undefined;
+      return c === undefined ? [] : [[l, Number(c)] as const];
+    }),
   );
-  const listed = [
+  const hasTable = tablesOf(reports).some(({ header }) => plain(header[0] ?? "") === "id");
+  const allListed = [
     ...idsOf(reports),
     ...[...reports.matchAll(/^ {2}- (\d+\.\d+), observation/gmu)].map(([, id = ""]) => id),
-  ].filter((id) => counts.has(laneOf(id)));
+  ];
+  const dupListed = [...new Set(allListed.filter((id, i) => allListed.indexOf(id) !== i))];
+  const orphaned = [...new Set(allListed.filter((id) => !counts.has(laneOf(id))))];
+  const listed = allListed.filter((id) => counts.has(laneOf(id)));
+  const mismatched = [...counts].flatMap(([lane, n]) => {
+    const shown = listed.filter((id) => laneOf(id) === lane).length;
+    return (hasTable ? shown !== n : shown > 0 && shown !== n)
+      ? [`lane ${lane} declares ${String(n)} findings but reports.md lists ${String(shown)}`]
+      : [];
+  });
   const counted = [...counts].flatMap(([lane, n]) =>
     listed.some((id) => laneOf(id) === lane)
       ? []
@@ -304,6 +344,11 @@ export function vettingFaults(
           : [`no fate (${FATES.join(", ")})`]),
       ].map((fault) => `${f.id}: ${fault}`),
     ),
+    ...(dupListed.length === 0 ? [] : [`reports.md lists duplicate finding ids: ${dupListed.join(", ")}`]),
+    ...(orphaned.length === 0
+      ? []
+      : [`reports.md lists findings without an ok lane summary: ${orphaned.join(", ")}`]),
+    ...mismatched,
     ...(unnamed.length === 0 ? [] : [`no row names the lane findings ${unnamed.join(", ")}`]),
   ];
 }

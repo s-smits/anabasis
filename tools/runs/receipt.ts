@@ -11,6 +11,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
@@ -18,6 +19,7 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
@@ -134,15 +136,31 @@ export function writeReceipt(log: string, session: string, receipt: Receipt): vo
   writeFileSync(join(dirname(log), `launch-${session}.json`), `${capturedJsonStringify(receipt, null, 2)}\n`);
 }
 
+const ISO_UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z$/u;
+
+export function parseReceiptTimestamp(raw: unknown): number | null {
+  if (!isString(raw)) return null;
+  const match = ISO_UTC.exec(raw);
+  if (match === null) return null;
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return null;
+  const head = `${match[1] ?? ""}-${match[2] ?? ""}-${match[3] ?? ""}T${match[4] ?? ""}:${match[5] ?? ""}:${match[6] ?? ""}`;
+  return new Date(ms).toISOString().startsWith(head) ? ms : null;
+}
+
 export function receipts(log: string): (Receipt & { readonly session: string })[] {
   const folder = dirname(log);
   if (!existsSync(folder)) return [];
+  const canonFolder = realpathSync(folder);
   return readdirSync(folder)
     .flatMap((file) => {
       const session = RECEIPT.exec(file)?.[1];
-      return session === undefined
-        ? []
-        : [{ ...parseJsonAs<Receipt>(readFileSync(join(folder, file), "utf8")), session }];
+      if (session === undefined) return [];
+      const full = join(folder, file);
+      if (!containsPath(realpathSync(full), canonFolder)) {
+        throw new Error(`${full} escapes ${folder}`);
+      }
+      return [{ ...parseJsonAs<Receipt>(readFileSync(full, "utf8")), session }];
     })
     .toSorted((a, b) => compareCodeUnits(a.at, b.at) || runOf(a.session) - runOf(b.session));
 }

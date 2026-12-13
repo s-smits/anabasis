@@ -40,11 +40,19 @@ import { OBJECTIVE } from "../../src/kernel/verify.ts";
 import { sha256 } from "../../src/meta/digest.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, type JsonObject } from "../../src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isBoolean,
+  isNumber,
+  isString,
+  type JsonObject,
+} from "../../src/meta/json-shape.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
+import { errorMessage } from "../../src/meta/runtime-values.ts";
 import { sameJsonValue } from "../../src/meta/stable-json.ts";
 import { plural } from "../../src/meta/text.ts";
-import { receipts } from "../runs/receipt.ts";
+import { parseReceiptTimestamp, receipts } from "../runs/receipt.ts";
 import { SEED_FILE } from "../runs/registry.ts";
 import { short } from "./gate.ts";
 
@@ -604,25 +612,39 @@ function comparisonProofFault(
   return { current };
 }
 
-function inspectProof(
-  path: string,
-  headSha: string,
-): { readonly reason: string } | { readonly proof: ProofSummary } {
+export function inspectRunIntegrity(path: string, headSha: string) {
   const log = path.endsWith(LOG_FILE) ? path : join(path, LOG_FILE);
   if (!existsSync(log)) return { reason: `${path}: missing ${LOG_FILE}` };
   if (existsSync(join(dirname(log), SEED_FILE))) {
     return { reason: `${path}: seeded run (${SEED_FILE} present); release proofs require fresh runs` };
   }
-  const launches = receipts(log);
+  let launches: ReturnType<typeof receipts>;
+  try {
+    launches = receipts(log);
+  } catch (error) {
+    return { reason: `${path}: unreadable launch receipt (${errorMessage(error)})` };
+  }
   if (launches.length === 0) return { reason: `${path}: no launch-run-*.json receipt found` };
-  if (launches.some((one) => one.dirty)) {
-    return { reason: `${path}: launch receipt recorded uncommitted changes` };
+  const isCleanReceipt = (dirty: unknown): boolean => isBoolean(dirty) && !dirty;
+  if (launches.some((one) => !isCleanReceipt(one.dirty))) {
+    return { reason: `${path}: launch receipt recorded uncommitted changes or omitted dirty: false` };
+  }
+  if (launches.some((one) => !isString(one.commit) || !/^[0-9a-f]{40}$/u.test(one.commit))) {
+    return { reason: `${path}: launch receipt missing valid 40-char commit SHA` };
+  }
+  if (launches.some((one) => parseReceiptTimestamp(one.at) === null)) {
+    return { reason: `${path}: launch receipt missing valid ISO UTC timestamp` };
   }
   if (!launches.every((one) => one.commit === headSha)) {
     const seen = [...new Set(launches.map((one) => short(one.commit)))].join(", ");
     return { reason: `${path}: ran at ${seen}, not stack top ${short(headSha)}` };
   }
-  const events = read(log);
+  let events: ReturnType<typeof read>;
+  try {
+    events = read(log);
+  } catch (error) {
+    return { reason: `${path}: unreadable log (${errorMessage(error)})` };
+  }
   const opening = openingOf(events);
   if (!opening?.solver) {
     return { reason: `${path}: missing campaign.opened solver record` };
@@ -633,7 +655,6 @@ function inspectProof(
   if (checkerFault !== null) return { reason: checkerFault };
   const comparedProof = comparisonProofFault(path, events);
   if ("reason" in comparedProof) return comparedProof;
-  const { current } = comparedProof;
   const reverts = eventsOf(events, "harness.reverted").length;
   if (reverts > 0) return { reason: `${path}: recorded ${plural(reverts, "revert")}` };
   const { controls, reads } = climbReportData(events);
@@ -642,6 +663,25 @@ function inspectProof(
   }
   const aaSteps = controls.filter((one) => one.step).length;
   if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
+  return {
+    log,
+    events,
+    opening,
+    family: seated.family,
+    model: seated.model,
+    current: comparedProof.current,
+    controls,
+    reads,
+  };
+}
+
+function inspectProof(
+  path: string,
+  headSha: string,
+): { readonly reason: string } | { readonly proof: ProofSummary } {
+  const checked = inspectRunIntegrity(path, headSha);
+  if ("reason" in checked) return checked;
+  const { log, events, opening, family, model, current, reads } = checked;
   const validPromotions = new Set<number>();
   const promotions = eventsOf(events, "harness.promoted");
   for (const [i, { index, event }] of promotions.entries()) {
@@ -670,10 +710,10 @@ function inspectProof(
   }).length;
   return {
     proof: {
-      family: seated.family,
+      family,
       confirmed,
       domain: canonicalDomain(opening.prompt, opening.project, basename(dirname(log))),
-      summary: `${seated.family} (${seated.model} hhmm): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
+      summary: `${family} (${model} hhmm): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
     },
   };
 }
